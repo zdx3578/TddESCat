@@ -157,7 +157,8 @@ function quantity_trace(knowledge,model,pair,context;ranked=false,service=nothin
         decision,prediction=(;predicted_values=frozen),check)
 end
 
-function quantity_control_validation!(knowledge,model,pair,context,groups;confirmation=nothing)
+function quantity_control_validation!(knowledge,model,pair,context,groups;confirmation=nothing,
+                                      offer=true,joint_control_receipt=true,record=false)
     prior,result=pair
     before_ref=prior.event["event_id"]
     action=result.observation.action
@@ -170,7 +171,7 @@ function quantity_control_validation!(knowledge,model,pair,context,groups;confir
             control_validation=true,confirmation_groups=groups,confirmation=other_confirmation)) do q
         get(q,:reason,nothing)=="validate_typed_effect_control" && all(in(refs),q.validation_queries)
     end
-    options=offers(nothing)
+    options=offer ? offers(nothing) : NamedTuple[]
     if !isnothing(confirmation)
         @test length(options)==1 && isempty(offers(confirmation))
     end
@@ -186,7 +187,7 @@ function quantity_control_validation!(knowledge,model,pair,context,groups;confir
     gains=NamedTuple[]
     checks=T.settle_effect_queries!(knowledge,compact.forecasts,after,effects,T.public_components(after);
         boundary=T.receipt_query_boundary(prior.observation,result.observation),sequence=result.event["sequence"],
-        confirmation_groups=groups,typed_control_gains=gains)
+        confirmation_groups=groups,typed_control_gains=gains,joint_control_receipt)
     answers=T.settle_typed_control_validations(contracts,compact.forecasts,checks,knowledge.query_feedback,groups,event)
     settlement=T.settle_service!(service,merge(arb,(;contracts)),result.event;checks,
         observations=(;typed_control_validations=answers))
@@ -197,7 +198,18 @@ function quantity_control_validation!(knowledge,model,pair,context,groups;confir
         @test isempty(proofs) && !only(p.control for p in arb.candidates if p.question==contract.question)
         @test only((r.status,r.reason) for r in settlement.questions if r.question==contract.question)==answers[contract.question]
     end
-    return (;event,proofs,gains,answers)
+    base=(;event,proofs,gains,answers)
+    record || return base
+    claims=[q for f in item.forecasts for q in f.claims]
+    frozen_values=T.freeze_effect_values!(Dict{String,Any}(),item.forecasts)
+    foreach(p->(frozen_values["control-proof-"*p.query_ref]=p),proofs)
+    foreach(c->(frozen_values["question-"*c.question]=c),contracts)
+    reads=sort!(unique([String[r for q in claims for r in q.reads];
+        String[p.control_validation.event for p in proofs if hasproperty(p,:control_validation)]]))
+    decision=(;adopted_proofs=proofs,effect_declarations=claims,question_contracts=contracts,
+        task_arbitration=(;arb.choice,arb.baseline,arb.candidates,arb.ready,arb.served,arb.blocked,arb.round))
+    check=(;action,effect_query_checks=checks,typed_control_gains=gains,question_settlement=settlement)
+    return merge(base,(;decision,check,prediction=(;predicted_values=frozen_values,event_reads=reads)))
 end
 
 function check_new_quantity_class(knowledge,entry,frame,context,directory,limits,game)
@@ -492,6 +504,46 @@ end
         adopted=quantity_control_validation!(validated,compound,following,context,validation_groups)
         @test isempty(adopted.answers) && length(adopted.proofs)==2
         @test all(p->p.control_validation.event==independent_validation.event,adopted.proofs)
+
+        # An earlier public receipt is in the training provenance of the meter
+        # port alone. A matching repeat must keep the earlier common grant.
+        one_source=quantity_pair(game,6,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
+        one_ref=last(one_source).event["event_id"]
+        with_local_reads=map(compound.rule.effects) do effect
+            effect.family==:measurement || return effect
+            relation=effect.output_relation
+            T.bind_open_output(effect,merge(relation,(reads=union(relation.reads,[one_ref]),)))
+        end
+        local_rule=T.replace_open_outputs(compound.rule,with_local_reads)
+        local_model=T.ActiveMechanism(local_rule,compound.condition,compound.counterexamples,compound.unknown,compound.meter_scopes)
+        local_memory=deepcopy(restored)
+        local_memory.active=[local_model]
+        mixed=quantity_pair(game,18,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
+        renewed=quantity_pair(game,19,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
+        used_after=quantity_pair(game,20,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
+        joint_groups=Dict(last(mixed).event["event_id"]=>one_ref)
+        grant=quantity_control_validation!(local_memory,local_model,next,context,joint_groups;offer=false,record=true)
+        @test isempty(grant.proofs) && length(grant.gains)>=2
+        old_memory=deepcopy(local_memory)
+        good=quantity_control_validation!(local_memory,local_model,mixed,context,joint_groups;offer=false,record=true)
+        old=quantity_control_validation!(old_memory,local_model,mixed,context,joint_groups;
+            offer=false,record=true,joint_control_receipt=false)
+        actual_queries=Set(p.query_ref for p in good.proofs)
+        check_queries=[q for q in good.decision.effect_declarations if q.query_ref in actual_queries]
+        @test length(check_queries)==2
+        @test count(q->T.outside_confirmation_sources(joint_groups,good.event,T.control_training_reads(q)),check_queries)==1
+        @test all(r->r.status==:supported,(r for r in good.check.effect_query_checks if r.query_ref in actual_queries))
+        function grants(memory)
+            return Set(memory.query_feedback[(q.definition,q.qualification)].control_validation.event for q in check_queries)
+        end
+        @test grants(local_memory)==Set([grant.event]) && grants(old_memory)==Set([grant.event,old.event])
+        local_memory=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(local_memory))))
+        persisted=quantity_control_validation!(local_memory,local_model,renewed,context,joint_groups;offer=false,record=true)
+        @test length(persisted.proofs)==2 && all(p->p.control_validation.event==grant.event,persisted.proofs)
+        @test grants(local_memory)==Set([persisted.event])
+        later_use=quantity_control_validation!(local_memory,local_model,used_after,context,joint_groups;offer=false,record=true)
+        @test length(later_use.proofs)==2 && all(p->p.control_validation.event==persisted.event,later_use.proofs)
+        @test isempty(persisted.gains) && isempty(later_use.gains)
         blocked=joint_quantity_frame(1,6)
         blocked[3,3]=13
         groups=T.public_components(blocked)
@@ -607,10 +659,12 @@ end
             publication=(;release.signature,entries=release.snapshot.entries,evidence=release.evidence)
             certificates=Dict(ref=>T.read_json(joinpath(dir,"joint-compositions",ref*".json"))
                 for ref in [r["joint_evidence"]["certificate"] for r in release.evidence if haskey(r,"joint_evidence")])
+            joint_control=(;groups=joint_groups,traces=[grant,good,persisted,later_use],
+                packets=[source_packet(p) for pair in [one_source,mixed,renewed,used_after] for p in pair])
             T.atomic_json(ENV["TD_TEST_TYPED_JOINT"],(;composition,certificate,certificates,published,packets=records,
                 traces=[unread,confirmed,used,contradicted],qualified,selected,publication,
                 alternatives=[partial_joint,supported_joint,fresh_joint,final_joint,confirmed_new,independent],
-                frozen_joint,closures=[learned,repeated],
+                frozen_joint,closures=[learned,repeated],joint_control,
                 seed_grounding=T.read_json(T.store_path(store,"grounding",last(seen_pixels).event["event_id"]*".json"))["source_semantics"]))
         end
     end

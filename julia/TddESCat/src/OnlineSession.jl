@@ -363,7 +363,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;
         learn=!frozen,boundary,before_frame=sample.before,original_program_outputs,sequence=event["sequence"],joint_output_gains,
         dependency_updates=effect_updates,learning_changes,confirmation_groups=confirmations.seen,typed_control_gains,
-        residual_omission_queries,remember_residual_omissions=get(ticket,:residual_omission_experiments,false))
+        residual_omission_queries,remember_residual_omissions=get(ticket,:residual_omission_experiments,false),
+        joint_control_receipt=get(ticket,:joint_control_receipt,false))
     typed_control_validations=settle_typed_control_validations(arbitration.contracts,item.forecasts,query_checks,
         knowledge.query_feedback,confirmations.seen,sample.event_id)
     claims = Iterators.flatten(f.claims for f in item.forecasts)
@@ -1336,7 +1337,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     scoped_control_ranking=relation_tasks && get(session_contract,"scoped_control_ranking_version",0)==1
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
-    control_validation=typed_control_sources && get(session_contract,"typed_control_validation_version",0)==1
+    control_validation_version=get(session_contract,"typed_control_validation_version",0)
+    control_validation=typed_control_sources && control_validation_version in (1,2)
+    joint_control_receipt=control_validation && control_validation_version>=2
     prediction_training=typed_control_sources && get(session_contract,"typed_prediction_training_version",0)==1 ?
         typed_prediction_training_reader(store_path(rec.store,"publication")) : nothing
     compare_parent_predictions=!isnothing(prediction_training) && get(session_contract,"parent_prediction_comparison_version",0)==1
@@ -2342,7 +2345,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         relation_proposal,frontier_preparation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
         contact_domain,plan,policy_note,goal_cursor,policy_task,comparison_context,
         conditional_response,effect_history,receipt.read_events,task,learn_circuit_output,residual_omission_experiments,
-            stationary_spatial_effects,decision=decision_input,
+            stationary_spatial_effects,joint_control_receipt,decision=decision_input,
             arbitration=service_ticket,cognitive_independence)
         checkpoint(entry,ticket)
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;

@@ -547,10 +547,29 @@ function settle_parent_predictions(q,row,groups)
     return (;observed,outside,comparisons)
 end
 
+function joint_control_receipt_queries(claims,checks,ports,groups,event)
+    by_guard=Dict{Tuple{String,Symbol},Vector{Int}}()
+    for (i,q) in pairs(claims)
+        q.guard=="proven" && q.holds===true || continue
+        push!(get!(Vector{Int},by_guard,(q.predicate,q.semantics)),i)
+    end
+    qualified=Set{String}()
+    for indices in values(by_guard)
+        Set(claims[i].port for i in indices)==ports || continue
+        all(indices) do i
+            q, row = claims[i], checks[i]
+            hasproperty(q,:qualification_origin) && row.status==:supported &&
+                outside_confirmation_sources(groups,event,control_training_reads(q))
+        end || continue
+        union!(qualified,(claims[i].query_ref for i in indices))
+    end
+    return qualified
+end
+
 function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing,before_frame=nothing,
                                 original_program_outputs=Dict(),sequence=0,joint_output_gains=nothing,dependency_updates=nothing,
                                 learning_changes=nothing,confirmation_groups=nothing,typed_control_gains=nothing,
-                                residual_omission_queries=(),remember_residual_omissions=false)
+                                residual_omission_queries=(),remember_residual_omissions=false,joint_control_receipt=true)
     checks = NamedTuple[]
     for group in forecasts
         isempty(group.claims) && continue
@@ -600,6 +619,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 knowledge.query_feedback[(prediction.definition,prediction.revision)]=(;status,event=effects.event_id)
             end
         end
+        first_check=length(checks)+1
         for q in group.claims
             reread=get(original_program_outputs,get(q,:query_ref,nothing),nothing)
             actual = get(measured.actual,q.channel,nothing)
@@ -675,6 +695,18 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 end
             end
             push!(checks,row)
+        end
+        group_checks=@view checks[first_check:end]
+        whole_joint=joint_control_receipt && composed
+        joint_validations=if learn && whole_joint && joint==:established &&
+                any(q->hasproperty(q,:qualification_origin),group.claims)
+            joint_control_receipt_queries(group.claims,group_checks,Set(eachindex(group.choice.model.effects)),
+                confirmation_groups,effects.event_id)
+        else
+            ()
+        end
+        for (q,row) in zip(group.claims,group_checks)
+            status=row.status
             joint_support=joint==:established && q.guard=="proven" && q.holds===true
             if learn && status in (:supported,:refuted) && (!composed || status==:refuted || joint_support)
                 key=(q.definition,get(q,:qualification,q.context))
@@ -685,10 +717,13 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 if hasproperty(q,:qualification_origin)
                     retained=isnothing(previous) ? nothing : get(previous,:control_validation,nothing)
                     validation=status==:supported ? retained : nothing
-                    if status==:supported && q.holds===true && (independent || composed && joint_support) &&
+                    eligible=whole_joint ? q.query_ref in joint_validations :
+                        status==:supported && q.holds===true && (row.independent || composed && joint_support) &&
                             outside_confirmation_sources(confirmation_groups,effects.event_id,control_training_reads(q))
+                    if eligible
                         validation=(event=effects.event_id,query=q.query_ref,sequence,
                             group=confirmation_group(confirmation_groups,effects.event_id))
+                        comparison=get(row,:parent_comparison,nothing)
                         if !isnothing(comparison)
                             distinctions=[p.definition for p in comparison.comparisons if p.outcome==:derived_supported]
                             isempty(distinctions) || (validation=merge(validation,(parent_distinctions=distinctions,)))

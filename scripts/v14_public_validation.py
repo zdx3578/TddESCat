@@ -889,6 +889,32 @@ def joint_required_ports(composition):
     return range(1, count + 1)
 
 
+def joint_control_receipt_queries(queries, rows, event, groups):
+    rows_by_ref = {row["query_ref"]: row for row in rows}
+    bindings = defaultdict(list)
+    for q in queries:
+        composition = (q.get("expression") or {}).get("joint_output")
+        if composition and q["holds"] is True and q["guard"] == "proven":
+            key = q["definition_version"], q["context"], q["predicate"], q["semantics"]
+            bindings[key].append(q)
+
+    qualified = set()
+    for claims in bindings.values():
+        composition = claims[0]["expression"]["joint_output"]
+        if {q["port"] for q in claims} != set(joint_required_ports(composition)):
+            continue
+        for q in claims:
+            row = rows_by_ref.get(q["query_ref"], {})
+            origin = q.get("qualification_origin")
+            if (q["expression"]["joint_output"] != composition or row.get("status") != "supported"
+                    or row.get("joint_status") != "established" or row.get("event") != event or not origin
+                    or not outside_confirmation_sources(groups, event, q["reads"][:origin["read_count"]])):
+                break
+        else:
+            qualified.update(q["query_ref"] for q in claims)
+    return qualified
+
+
 def recorded_output_observation(public, event, link):
     command = event["command_ref"] + ".json"
     decision, check, prediction = [json.loads(read_public_file(public, Path(folder) / command)[0])
@@ -1583,7 +1609,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                             joint_output_gains=None, control_groups=None, read_training=None, typed_control_gains=None,
                             require_training_ancestry=False, require_parent_comparisons=False,
                             residual_receipt=None, validate_residual_proof=None, residual_omission_readings=None,
-                            typed_control_validations=None):
+                            typed_control_validations=None, joint_control_receipt=False):
     if "adopted_proofs" not in decision:
         if check.get("joint_output_gains"):
             raise ValueError("Joint learning lacks its frozen dispatch declarations")
@@ -1660,6 +1686,8 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
     facts, control_changes = [], []
     open_reads = {"previous_action":(prior or {}).get("action_input",{}).get("id")}
     contracts=check.get("effect_query_checks", [])
+    joint_validations = (joint_control_receipt_queries(queries.values(), contracts, event["event_id"], control_groups)
+                         if joint_control_receipt and control_groups is not None else ())
     omission_queries = {c["residual_omission_probe"]["query"] for c in decision.get("question_contracts", ())
                         if "residual_omission_probe" in c}
     if typed_output_feedback is not None:
@@ -1795,8 +1823,13 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
             if control_groups is not None:
                 retained = None if evidence is None else evidence.get("control_validation")
                 validation = None if row["status"]=="refuted" else retained
-                if (row["status"]=="supported" and (row.get("independent") or expression.get("joint_output")
-                        and row["joint_status"]=="established") and outside_confirmation_sources(control_groups,event["event_id"],training)):
+                if joint_control_receipt and expression.get("joint_output"):
+                    eligible = ref in joint_validations
+                else:
+                    eligible = (row["status"]=="supported" and (row.get("independent") or expression.get("joint_output")
+                                and row["joint_status"]=="established")
+                                and outside_confirmation_sources(control_groups,event["event_id"],training))
+                if eligible:
                     validation = dict(event=event["event_id"],query=ref,sequence=event["sequence"],
                                       group=control_groups.get(event["event_id"],event["event_id"]))
                     if distinctions:
@@ -7206,7 +7239,8 @@ class EffectDependencyAudit:
     """Reconstruct affected uses and associate later adoption on the same binding."""
 
     def __init__(self, *, track_choices=False, same_receipt=False, alternative_controls=False, primary_controls=False,
-                 complete_choices=False, preserve_alternative_joint_ports=False, link_recomputations=False):
+                 complete_choices=False, preserve_alternative_joint_ports=False, link_recomputations=False,
+                 joint_control_receipt=False):
         self.readers = {}
         self.watches = defaultdict(set)
         self.feedback = {}
@@ -7227,6 +7261,7 @@ class EffectDependencyAudit:
         self.complete_choices = complete_choices
         self.preserve_alternative_joint_ports = preserve_alternative_joint_ports
         self.known_recomputations = {} if link_recomputations else None
+        self.joint_control_receipt = joint_control_receipt
 
     @staticmethod
     def query_key(query):
@@ -7259,6 +7294,8 @@ class EffectDependencyAudit:
         ref, sequence = event["event_id"], event["sequence"]
         composed = {q["definition_version"] for q in queries.values()
                     if isinstance(q.get("expression"),dict) and q["expression"].get("joint_output")}
+        joint_validations = (joint_control_receipt_queries(queries.values(), rows, ref, groups)
+                             if self.joint_control_receipt and composed else ())
         changes = {}
         for row in rows:
             q = queries[row["query_ref"]]
@@ -7298,8 +7335,12 @@ class EffectDependencyAudit:
                 previous = self.feedback.get(key) or {}
                 validation = previous.get("control_validation") if status == "supported" else None
                 training = q["reads"][:origin["read_count"]]
-                if (status == "supported" and q["holds"] is True and (row["independent"] or joint)
-                        and outside_confirmation_sources(groups, ref, training)):
+                if self.joint_control_receipt and joint:
+                    eligible = q["query_ref"] in joint_validations
+                else:
+                    eligible = (status == "supported" and q["holds"] is True and (row["independent"] or joint)
+                                and outside_confirmation_sources(groups, ref, training))
+                if eligible:
                     validation = dict(event=ref, query=q["query_ref"], sequence=sequence, group=groups.get(ref, ref))
                     distinctions = checked_parent_comparison(q,row,q.get("parent_predictions",()),row["raw_value"],groups,training)
                     if distinctions:
@@ -8233,9 +8274,10 @@ def audit_game(public, game):
         raise ValueError("Unsupported typed output revalidation version")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
     typed_control_validation_version=closure_session.get("typed_control_validation_version",0)
-    if type(typed_control_validation_version) is not int or typed_control_validation_version not in (0,1):
+    if type(typed_control_validation_version) is not int or typed_control_validation_version not in (0,1,2):
         raise ValueError("Unsupported typed effect control validation version")
-    effect_control_evidence = EffectControlEvidence() if typed_control_sources and typed_control_validation_version == 1 else None
+    effect_control_evidence = EffectControlEvidence() if typed_control_sources and typed_control_validation_version else None
+    joint_control_receipt = typed_control_validation_version >= 2
     typed_prediction_training_version=closure_session.get("typed_prediction_training_version",0)
     if type(typed_prediction_training_version) is not int or typed_prediction_training_version not in (0,1):
         raise ValueError("Unsupported typed prediction training version")
@@ -8266,7 +8308,8 @@ def audit_game(public, game):
                                              alternative_controls=effect_dependencies>=4,primary_controls=effect_dependencies>=5,
                                              complete_choices=effect_choices>=2,
                                              preserve_alternative_joint_ports=effect_dependencies>=6,
-                                             link_recomputations=effect_choices>=3)
+                                             link_recomputations=effect_choices>=3,
+                                             joint_control_receipt=joint_control_receipt)
                          if effect_dependencies>=2 and not closure_session["frozen"] else None)
     effect_choice_history=[]
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
@@ -8516,7 +8559,7 @@ def audit_game(public, game):
                         raise ValueError("Control validation changed its original confirmation group")
                 control_groups[ref]=group
             residual_omission_readings = {} if residual_omission_experiments else None
-            typed_control_validations = {} if typed_control_sources and typed_control_validation_version == 1 else None
+            typed_control_validations = {} if typed_control_sources and typed_control_validation_version else None
             omission_service = checked_residual_omission_offers(decision,event,prior,
                 residual_omission_history if residual_omission_experiments else None,
                 residual_routes=residual_routes,prediction=prediction)
@@ -8530,7 +8573,8 @@ def audit_game(public, game):
                 read_training=read_output_proof if typed_control_sources else None,typed_control_gains=typed_control_gains,
                 require_training_ancestry=require_training_ancestry,require_parent_comparisons=require_parent_comparisons,
                 residual_receipt=receipt if residual_omissions else None,validate_residual_proof=validate_residual_proof,
-                residual_omission_readings=residual_omission_readings,typed_control_validations=typed_control_validations)
+                residual_omission_readings=residual_omission_readings,typed_control_validations=typed_control_validations,
+                joint_control_receipt=joint_control_receipt)
             if typed_control_validations and not check.get("question_settlement"):
                 raise ValueError("Typed effect control validation lost its question settlement")
             checked_stationary_spatial_effects(decision,check,prediction,event,prior,response,receipt,

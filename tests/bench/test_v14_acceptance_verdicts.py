@@ -435,6 +435,47 @@ class OriginalGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Independent dispatch read a pending effect choice"):
             audit.check(event, dict(decision, effect_choice_rechecks=[]), check, [], {}, {}, independent_dispatch=True)
 
+    def test_joint_control_renews_only_with_one_receipt_independent_for_all_ports(self):
+        old = validation.EffectDependencyAudit()
+        current = validation.EffectDependencyAudit(joint_control_receipt=True)
+        composition = dict(definitions=["move", "meter"], version=2)
+        groups = {"partly_training": "meter_training"}
+
+        def observe(ref, sequence, *, counterexample=False):
+            event = dict(event_id=ref, sequence=sequence)
+            claims, rows = {}, []
+            for port, name in enumerate(("move", "meter"), 1):
+                query_ref = f"{ref}-{name}"
+                training = ["joint_training"] if port == 1 else ["joint_training", "meter_training"]
+                q = dict(query_ref=query_ref, definition=name, qualification=name, definition_version="both",
+                         predicate="same_guard", port=port, channel=name, context="scene", phase=-1, window="final",
+                         value=port, expression=dict(joint_output=composition), guard="proven", holds=True,
+                         semantics="sufficient", reads=training, qualification_origin=dict(read_count=len(training)))
+                claims[query_ref] = q
+                matched = not counterexample or port == 1
+                rows.append(dict({k: q[k] for k in ("query_ref", "definition", "qualification", "channel", "context",
+                                                   "phase", "window")},
+                                 event=ref, status="supported" if matched else "refuted", raw_effect=matched,
+                                 observable=True, raw_value=port if matched else -1, independent=False,
+                                 joint_status="refuted" if counterexample else "established"))
+            verified = {r["query_ref"]: r["status"] for r in rows}
+            for audit in (old, current):
+                audit.settle(event, claims, rows, verified, groups)
+
+        def evidence(audit, port):
+            return audit.feedback[port, port]["control_validation"]
+
+        observe("available", 4)
+        observe("partly_training", 5)
+        self.assertEqual(evidence(old, "move")["event"], "partly_training")
+        self.assertEqual(evidence(old, "meter")["event"], "available")
+        self.assertTrue(all(evidence(current, port)["event"] == "available" for port in ("move", "meter")))
+        observe("renewed", 6)
+        self.assertTrue(all(evidence(current, port)["event"] == "renewed" for port in ("move", "meter")))
+        observe("refuted", 7, counterexample=True)
+        self.assertEqual(evidence(current, "move")["event"], "renewed")
+        self.assertIsNone(evidence(current, "meter"))
+
     def test_live_dispatch_gate_uses_measured_original_timeout(self):
         limit=dict(reason="required_cognition_deadline",owner="event_fit",elapsed_seconds=1.2,limit_seconds=1)
         def check(f,**work):
