@@ -315,6 +315,17 @@ end
         @test later.ticket.output_abstraction.event=="ended" && later.ticket.output_abstraction.forecast==second.ticket.digest
         @test [s.event for s in later.ticket.output_abstraction.lineage]==["source","ended"]
         @test later.ticket.output_partitions==[parent,still,full]
+        @test later.ticket.predictive_public_lineage_contract==1
+        original_update=original.feedback["postdictive_update"]
+        later_update=later.feedback["postdictive_update"]
+        @test !haskey(original_update,"public_refinement_kl")
+        @test only(second.feedback["postdictive_update"]["public_refinement_kl"])["event"]=="source"
+        steps=later_update["public_refinement_kl"]
+        @test [(d["parent_event"],d["event"]) for d in steps]==[(nothing,"source"),("source","ended")]
+        projected=[d["outcome"]["kl"] for d in later_update["projections"]]
+        gains=[d["conditional"]["kl"] for d in steps]
+        @test all(>(0),gains) && gains ≈ diff(projected)
+        @test first(projected)+sum(gains) ≈ later_update["prediction"]["kl"]
         @test later.feedback["output_observation"]["result"]==1 && !haskey(later.feedback,"output_refinement")
         @test !hasproperty(later.ticket,:output_refinement_tests)
         @test isnothing(T.circuit_output_projection_learning(memory,later.ticket,later.feedback,

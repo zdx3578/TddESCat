@@ -847,6 +847,28 @@ class QuestionEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"moved to different receipt ports"):
             checked_predictive_change(altered,*logs,record)
 
+        full = {"position":0, "classes":[0,1,2,3]}
+        first = {"event":"split-1", "quotient":learned}
+        second = {"event":"split-2", "quotient":full}
+        prediction.update(predictive_public_lineage_contract=1, public_output_contract=2, provenance="live_decision",
+                          output_abstraction={"quotient":full,"lineage":[first,second]},
+                          output_partitions=[public,learned,full])
+        record["projections"].append(dict(mapping=full,outcome=measured(fine),
+                                          conditional=dict(status="finite_estimate",kl=0.0)))
+        record["public_refinement_kl"] = [
+            dict(event="split-1",parent_event=None,conditional=dict(status="finite_estimate",kl=learned_coarse)),
+            dict(event="split-2",parent_event="split-1",conditional=dict(status="finite_estimate",kl=fine-learned_coarse)),
+        ]
+        checked_predictive_change(prediction,*logs,record)
+        for field in ("parent_event","conditional"):
+            forged=deepcopy(record)
+            forged["public_refinement_kl"][1][field] = forged["public_refinement_kl"][0][field]
+            with self.assertRaisesRegex(ValueError,"confirmation order|did not decompose"):
+                checked_predictive_change(prediction,*logs,forged)
+        without_chain = {k:v for k,v in record.items() if k != "public_refinement_kl"}
+        with self.assertRaisesRegex(ValueError,"lost a confirmed public refinement"):
+            checked_predictive_change(prediction,*logs,without_chain)
+
     def test_advertised_closure_version_cannot_skip_the_receipt_audit(self):
         from scripts.v14_public_prefix import tracks_cognitive_closure
         with TemporaryDirectory() as folder:

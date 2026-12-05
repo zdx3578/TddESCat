@@ -2683,7 +2683,39 @@ function updated_circuit_log_score(prior,outcome)
     return status=="scored" ? prior+response_field(outcome,:log_probability) : prior
 end
 
-function circuit_predictive_change(before,after,targets,partitions)
+function predictive_public_lineage(ticket)
+    contract=get(ticket,"predictive_public_lineage_contract",0)
+    contract===0 && return ()
+    contract===1 && get(ticket,"public_output_contract",0)==2 && ticket["provenance"]=="live_decision" ||
+        error("Invalid predictive public lineage contract")
+    output=get(ticket,"output_abstraction",nothing)
+    return isnothing(output) ? () : output["lineage"]
+end
+
+function public_refinement_divergences(before,after,sizes,base,lineage)
+    response=output_partition_classes(sizes,(;base.position,classes=collect(0:length(base.classes)-1)))
+    prior,updated=projected_output_logs(before,response),projected_output_logs(after,response)
+    parent=base.classes
+    parent_event=nothing
+    return map(lineage) do stage
+        child=stage["quotient"]["classes"]
+        any(s->s.quotient.classes==child,public_response_splits((;base.position,classes=parent))) ||
+            error("Predictive divergence changed its confirmed public refinement")
+        by_child=fill(-1,maximum(child)+1)
+        for (p,c) in zip(parent,child)
+            by_child[c+1]=p
+        end
+        left,right=projected_output_logs(prior,child),projected_output_logs(updated,child)
+        fine=compared_log_distributions(left,right)
+        conditional=projected_predictive_change(left,right,by_child,fine).conditional
+        event=stage["event"]
+        step=(;event,parent_event,conditional)
+        parent,parent_event=child,event
+        step
+    end
+end
+
+function circuit_predictive_change(before,after,targets,partitions;public_lineage=())
     sizes = [length(t["domain"]) for t in targets]
     length(before) == length(after) == prod(sizes) ||
         throw(ArgumentError("Predictive comparison needs the same frozen output carrier"))
@@ -2692,6 +2724,10 @@ function circuit_predictive_change(before,after,targets,partitions)
     quotient = public_response_quotient(targets)
     projection = isnothing(quotient) ? nothing : (;quotient,summary(quotient)...)
     result = (;prediction, projection)
+    if !isnothing(quotient) && !isempty(public_lineage)
+        public_refinement_kl=public_refinement_divergences(before,after,sizes,quotient,public_lineage)
+        result=merge(result,(;public_refinement_kl))
+    end
     isnothing(partitions) && return result
     views = map(partitions) do mapping
         comparison = mapping == quotient ? (;projection.outcome,projection.conditional) : summary(mapping)
@@ -2701,7 +2737,7 @@ function circuit_predictive_change(before,after,targets,partitions)
 end
 
 """Measure the weight update used by the next circuit design at the same inputs."""
-function circuit_postdictive_update(active,targets,log_mass;partitions=nothing)
+function circuit_postdictive_update(active,targets,log_mass;partitions=nothing,public_lineage=())
     isnothing(log_mass) && return nothing
     prior = Float64[get(m,"log_weight",log(m["weight"])) for (m,_) in active]
     isnothing(normalized_probability_total(exp.(prior))) && return nothing
@@ -2714,7 +2750,7 @@ function circuit_postdictive_update(active,targets,log_mass;partitions=nothing)
         isfinite(f["log_probabilities"][i]),1:width),forecasts) || return nothing
     frozen=circuit_predictive_logs(prior,forecasts,width)
     updated=circuit_predictive_logs(after,forecasts,width)
-    change = circuit_predictive_change(frozen,updated,targets,partitions)
+    change = circuit_predictive_change(frozen,updated,targets,partitions;public_lineage)
     return (;scope="structure_update_with_frozen_parameter_estimates",
         members=[(;id=m["id"],log_weight=w) for ((m,_),w) in zip(active,after)],
         structure=compared_log_distributions(prior,after),change...,unit="nats")
@@ -2737,7 +2773,7 @@ function receipt_conditioned_forecast(member, outcome)
     return Dict("log_probabilities"=>logs, "structural_support"=>support)
 end
 
-function circuit_parameter_predictive_update(active,targets,weight_update,partitions)
+function circuit_parameter_predictive_update(active,targets,weight_update,partitions;public_lineage=())
     isnothing(weight_update) && return nothing
     scope = "structure_and_parameters_on_original_input"
     before = Float64[get(m,"log_weight",log(m["weight"])) for (m,_) in active]
@@ -2751,7 +2787,7 @@ function circuit_parameter_predictive_update(active,targets,weight_update,partit
     width = prod(length(t["domain"]) for t in targets)
     frozen = circuit_predictive_logs(before,[m["forecast"] for (m,_) in active],width)
     updated = circuit_predictive_logs(after[retained],forecasts,width)
-    comparison = circuit_predictive_change(frozen,updated,targets,partitions)
+    comparison = circuit_predictive_change(frozen,updated,targets,partitions;public_lineage)
     return (;status="supported",scope,parameter_measure="receipt_conditioned_frozen_posterior_draws",
         unit="nats",comparison...)
 end
@@ -2945,7 +2981,7 @@ function circuit_fit_predictive_comparison(store,worker,job,results,id)
     end
     targets=ticket["targets"][aligned.positions]
     partitions=fit_comparison_partitions(ticket,aligned.positions,classes)
-    change=circuit_predictive_change(before,after,targets,partitions)
+    change=circuit_predictive_change(before,after,targets,partitions;public_lineage=predictive_public_lineage(ticket))
     members=[(;m.id,m.parameters,m.posterior_ref,m.log_weight,m.weight_status) for m in read.members]
     return (;proof...,status="compared",scope="refitted_prediction_on_original_input",aligned,conflicts,targets,
         members,weight_version=read.version,before_prediction=before,after_prediction=after,change...)
@@ -3261,6 +3297,9 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references,
         output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1,mapped_conflict_contract=3,
         extended_surprise_contract,query_views,query_information,numeric_ports)
+    if provenance=="live_decision" && public_output_contract==2
+        prediction=merge(prediction,(;predictive_public_lineage_contract=1))
+    end
     isnothing(control) || (prediction=merge(prediction,(;control_views)))
     isempty(experiment_views) || (prediction=merge(prediction,(;experiment_views)))
     change_rate=frozen_circuit_change_rate(prediction,change_process)
@@ -3596,9 +3635,10 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
             error("Finer event mass changed the original frozen event score")
         end
     end
-    postdictive_update = closed ? circuit_postdictive_update(active,p["targets"],mixture;partitions) : nothing
+    public_lineage=predictive_public_lineage(p)
+    postdictive_update = closed ? circuit_postdictive_update(active,p["targets"],mixture;partitions,public_lineage) : nothing
     parameter_predictive_update = parameter_conditioning ?
-        circuit_parameter_predictive_update(active,p["targets"],postdictive_update,partitions) : nothing
+        circuit_parameter_predictive_update(active,p["targets"],postdictive_update,partitions;public_lineage) : nothing
     bayesian_update = circuit_bayesian_update(active,postdictive_update)
     confidence_comparison = closed ? circuit_confidence_comparison(get(p,"confidence_references",nothing),active,bayesian_update;
         extended=extended_surprise) : nothing

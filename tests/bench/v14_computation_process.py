@@ -2315,6 +2315,61 @@ def checked_distribution_kl(before, after, got):
     return expected
 
 
+def checked_conditional_kl(prior, posterior, fibres, prior_coarse, post_coarse, conditional):
+    if any(math.isfinite(a) and b == -math.inf for a,b in zip(prior_coarse,post_coarse,strict=True)):
+        insist(conditional == {"status": "zero_updated_condition", "kl": None},
+               "An excluded updated parent received a conditional divergence")
+        return None
+    if any(math.isfinite(a) and b == -math.inf for a,b in zip(prior,posterior,strict=True)):
+        insist(conditional == {"status": "support_excluded", "kl": None},
+               "Conditional divergence hid missing fine support under a retained parent")
+        return None
+    # Normalize each fibre independently before weighting by its old mass.
+    within = math.fsum(
+        math.exp(a) * math.fsum(
+            math.exp(prior[i]-a) * (prior[i]-a - (posterior[i]-b))
+            for i in group if math.isfinite(prior[i]))
+        for a,b,group in zip(prior_coarse,post_coarse,fibres,strict=True) if math.isfinite(a)
+    )
+    insist(conditional["status"] == "finite_estimate" and close(conditional["kl"],max(0.0,within)),
+           "Predictive KL did not decompose on the frozen partition")
+    return within
+
+
+def checked_public_refinement_kl(prediction, quotient, dimensions, prior, posterior, record):
+    contract = prediction.get("predictive_public_lineage_contract")
+    insist(contract is None or (type(contract) is int and contract == 1
+           and prediction.get("public_output_contract") == 2 and prediction.get("provenance") == "live_decision"),
+           "Invalid predictive public lineage contract")
+    lineage = ((prediction.get("output_abstraction") or {}).get("lineage",())
+               if contract is not None and quotient is not None else ())
+    if not lineage:
+        insist("public_refinement_kl" not in record, "Predictive KL used an unfrozen public refinement")
+        return
+    steps = record.get("public_refinement_kl")
+    insist(isinstance(steps,list) and len(steps) == len(lineage),
+           "Predictive KL lost a confirmed public refinement")
+    parent = quotient["classes"]
+    parent_event = None
+    for stage,step in zip(lineage,steps,strict=True):
+        insist(step["event"] == stage["event"] and step["parent_event"] == parent_event,
+               "Predictive KL changed the public refinement confirmation order")
+        child = stage["quotient"]["classes"]
+        parents = [set() for _ in range(max(child)+1)]
+        for p,c in zip(parent,child,strict=True):
+            parents[c].add(p)
+        insist(all(len(p) == 1 for p in parents) and len(parents) == max(parent)+2,
+               "Predictive KL did not use consecutive nested public partitions")
+        children = [[i for i,p in enumerate(parents) if p == {group}] for group in range(max(parent)+1)]
+        groups = output_partition_fibres(dict(position=quotient["position"],classes=child),dimensions)
+        left = [log_sum(prior[i] for i in group) for group in groups]
+        right = [log_sum(posterior[i] for i in group) for group in groups]
+        left_parent = [log_sum(left[i] for i in group) for group in children]
+        right_parent = [log_sum(right[i] for i in group) for group in children]
+        checked_conditional_kl(left,right,children,left_parent,right_parent,step["conditional"])
+        parent,parent_event = child,stage["event"]
+
+
 def checked_predictive_change(prediction, prior, posterior, record, *, aligned_views=None):
     targets = prediction["targets"]
     dimensions = [len(t["domain"]) for t in targets]
@@ -2328,23 +2383,9 @@ def checked_predictive_change(prediction, prior, posterior, record, *, aligned_v
         prior_coarse = [log_sum(prior[i] for i in group) for group in fibres]
         post_coarse = [log_sum(posterior[i] for i in group) for group in fibres]
         broad = checked_distribution_kl(prior_coarse, post_coarse, projection["outcome"])
-        conditional = projection["conditional"]
-        if broad is None:
-            insist(conditional == {"status": "zero_updated_condition", "kl": None},
-                   "An excluded updated parent received a conditional divergence")
-        elif fine is None:
-            insist(conditional == {"status": "support_excluded", "kl": None},
-                   "Conditional divergence hid missing fine support under a retained parent")
-        else:
-            # Independently normalize each fibre, then weight by its old probability.
-            within = math.fsum(
-                math.exp(a) * math.fsum(
-                    math.exp(prior[i]-a) * (prior[i]-a - (posterior[i]-b))
-                    for i in group if math.isfinite(prior[i]))
-                for a,b,group in zip(prior_coarse, post_coarse, fibres, strict=True) if math.isfinite(a)
-            )
-            insist(conditional["status"] == "finite_estimate" and close(conditional["kl"], max(0.0, within))
-                   and close(fine, broad+within), "Predictive KL did not decompose on the frozen partition")
+        within = checked_conditional_kl(prior,posterior,fibres,prior_coarse,post_coarse,projection["conditional"])
+        if within is not None:
+            insist(close(fine,broad+within), "Predictive KL did not decompose on the frozen partition")
 
     if quotient is None:
         insist(record["projection"] is None, "Predictive update used an unrelated output quotient")
@@ -2352,6 +2393,7 @@ def checked_predictive_change(prediction, prior, posterior, record, *, aligned_v
         projection = record["projection"]
         insist(projection["quotient"] == quotient, "Predictive divergence changed its public response quotient")
         check_partition(quotient, projection)
+    checked_public_refinement_kl(prediction,quotient,dimensions,prior,posterior,record)
     if aligned_views is None and "output_partitions" not in prediction:
         insist("projections" not in record, "Learned predictive views were not frozen")
         return
@@ -2531,7 +2573,7 @@ def checked_circuit_fit_comparison(ledger, blob, report, values):
                 if projected not in retained:
                     retained.append(projected)
         maps=retained
-    checked_predictive_change({"targets":targets},prior,refitted,result,aligned_views=maps)
+    checked_predictive_change(dict(ticket,targets=targets),prior,refitted,result,aligned_views=maps)
     return True
 
 

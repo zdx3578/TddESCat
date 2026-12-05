@@ -209,6 +209,11 @@ end
     @test full.prediction.kl ≈ 0.5log(0.5/0.68) + 0.5log(0.5/0.32)
     @test full.projection.outcome.kl == 0
     @test full.projection.conditional.kl ≈ full.prediction.kl
+    lineage=[Dict("event"=>"split","quotient"=>Dict("classes"=>[0,1,2,2],"position"=>0))]
+    with_lineage=Layered.circuit_parameter_predictive_update(active,targets,structural,partitions;
+        public_lineage=lineage)
+    @test only(with_lineage.public_refinement_kl).conditional.kl ≈ full.prediction.kl
+    @test only(with_lineage.public_refinement_kl).parent_event === nothing
     unknown = [(member,merge(observed,(;direct=nothing)))]
     debt = Layered.circuit_parameter_predictive_update(unknown,targets,structural,partitions)
     @test debt.status == "unresolved_parameter_prediction"
@@ -245,6 +250,13 @@ end
     @test comparable.conditional.kl ≈ within
     @test all(isapprox(report.prediction.kl,r.outcome.kl+r.conditional.kl;atol=1e-10) for r in report.projections)
     @test only(r for r in report.projections if r.mapping == (;positions=[1,2])).conditional.kl ≈ 0.0 atol=1e-12
+
+    stages=[Dict("event"=>e,"quotient"=>Dict("classes"=>c,"position"=>0)) for
+        (e,c) in (("first",[0,1,2,2]),("second",[0,1,2,3]))]
+    dropped=[log(0.25),log(0.25),nothing,nothing,log(0.25),log(0.25),nothing,nothing]
+    extended=Layered.circuit_predictive_change(fill(log(0.125),8),dropped,targets,views;public_lineage=stages)
+    @test [d.conditional.status for d in extended.public_refinement_kl]==["support_excluded","zero_updated_condition"]
+    @test all(d->d.conditional.kl===nothing,extended.public_refinement_kl)
 end
 
 @testset "Refits compare only aligned input values and output semantics" begin
