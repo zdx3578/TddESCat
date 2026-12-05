@@ -12,7 +12,9 @@ from scripts.v14_public_validation import (
     checked_program_interface_confirmation, checked_query_contracts, checked_question_outcomes, semantic_digest,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
-from tests.bench.check_real_public import frozen_history_priority, offer_choice_rank, offer_merit, prospective_history_offer, scientific_vote
+from tests.bench.check_real_public import (
+    frozen_history_priority, frozen_offer_ranking, offer_merit, planning_service, prospective_history_offer,
+)
 
 
 M1_IDS = tuple(f"P{i:02}" for i in range(9, 25)) + tuple(f"I{i:02}" for i in range(1, 8)) + ("I15",)
@@ -895,22 +897,8 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
     return {p.get("source") for p in arb.get("candidates",arb.get("ranking",())) if isinstance(p,dict)}
 
 
-def select_frozen_offer(offers, frozen, index, *, priority=()):
-    groups=defaultdict(list)
-    for row in offers:
-        action=row["action"]
-        groups[(action["id"],action.get("x",-1),action.get("y",-1))].append(row)
-    selection=set(priority) & frozen or frozen
-    scopes=sorted({p["comparison_scope"] for p in offers if p["question"] in selection})
-    scope=scopes[index%len(scopes)]
-    def allowed(row):
-        return row["question"] in selection and row["comparison_scope"]==scope
-    def score(action):
-        rows=groups[action]
-        return (max((offer_merit(r) for r in rows if allowed(r)),default=float("-inf")),
-                len({scientific_vote(r) for r in rows if r["question"] in selection}))
-    winner=max(sorted(groups),key=score)
-    return max((r for r in groups[winner] if allowed(r)),key=offer_choice_rank)
+def select_frozen_offer(offers, frozen, index, *, priority=(), compatible=False):
+    return frozen_offer_ranking(offers, frozen, index, priority=priority, compatible=compatible)[0]
 
 
 def circuit_dispatch_changed(decision):
@@ -920,9 +908,10 @@ def circuit_dispatch_changed(decision):
     if not trial or "service_index" not in arb:
         return False
     offers = [p for p in arb["candidates"] if p["ready"]]
-    frozen = set(arb["ready"])
+    compatible = arb.get("service_vote_version") == 1
+    frozen = set(arb["ranking_ready"] if compatible else arb["ready"])
     priority=frozen_history_priority(arb)
-    choice = select_frozen_offer(offers, frozen, arb["service_index"],priority=priority)
+    choice = select_frozen_offer(offers, frozen, arb["service_index"],priority=priority,compatible=compatible)
     verify(choice == arb["choice"] and choice["action"] == decision["action"] == trial["action"],
            "Circuit experiment does not match the actual arbitration winner")
     if not any(p["source"] == "circuit" and p["action"] == choice["action"] and
@@ -930,7 +919,8 @@ def circuit_dispatch_changed(decision):
         return False
     remaining = [p for p in offers if p["source"] != "circuit"]
     questions = {p["question"] for p in remaining}
-    alternate = select_frozen_offer(remaining, (frozen & questions) or questions, arb["service_index"],priority=priority)
+    alternate = select_frozen_offer(remaining, (frozen & questions) or questions, arb["service_index"],
+                                    priority=priority,compatible=compatible)
     if "without_circuit" in trial:
         verify(alternate["action"] == trial["without_circuit"], "Removing the circuit reproduces a different recorded alternative")
     return alternate["action"] != choice["action"]
@@ -1034,11 +1024,17 @@ class Fairness:
         retired={p["question"] for p in candidates if "control_refutation" in p and p["question"] not in current}
         verify(retired==set(arb.get("retired_controls",())), "A retired control stayed available to the service round")
         expected_parked = (self.remaining.keys() - current.keys() - retired) | endpoint.keys() | control.keys() | repairs.keys()
+        compatible = arb.get("service_vote_version") == 1
+        if compatible:
+            selected = arb["choice"]
+            group = [p for p in offers if p["action"] == selected["action"]]
+            expected.update(planning_service(group, selected, expected_ranked))
         verify(parked==expected_parked and expected==frozen,
                "A ready scientific question or a parked obligation disappeared")
-        if retired:
+        if retired or compatible:
             verify(expected_ranked==set(arb.get("ranking_ready",())), "The refutation round changed its competing questions")
-        choice = select_frozen_offer(offers,expected_ranked if retired else frozen,arb["service_index"],priority=priority)
+        ranked = expected_ranked if retired or compatible else frozen
+        choice = select_frozen_offer(offers,ranked,arb["service_index"],priority=priority,compatible=compatible)
         verify(choice==arb["choice"] and choice["action"]==event["action"],
                "The stored eligible alternatives select another public command")
         point={"event":event["event_id"],"winner":choice["question"],"round":arb["round"]}

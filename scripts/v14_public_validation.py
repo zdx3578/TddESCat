@@ -5342,14 +5342,69 @@ def checked_scientific_questions(arbitration, event, prior, cutoff=None, relatio
             raise ValueError("Selected scientific vote changed the role or model read by its relation task")
 
 
+def checked_service_votes(arbitration, event, prior, *, required=False):
+    from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking, planning_service
+    from tests.bench.v14_computation_process import digest
+
+    version = arbitration.get("service_vote_version", 0)
+    if type(version) is not int or version not in (0, 1) or required and version != 1:
+        raise ValueError("Unsupported or missing serviceable question vote contract")
+    if not version:
+        return None
+    baseline = arbitration["baseline"]
+    candidates = arbitration["candidates"]
+    offers = [p for p in candidates if p["ready"]]
+    ranked = arbitration["ranking_ready"]
+    if (not ranked or ranked != sorted(set(ranked)) or not set(ranked) <= set(arbitration["ready"])
+            or not set(ranked) <= {p["question"] for p in offers}):
+        raise ValueError("Serviceable question votes changed the ready ranking set")
+    for p in candidates:
+        service = p.get("planning_service")
+        if service is None:
+            if p["ready"] and p != baseline and p["source"] in ("program", "public_goal"):
+                raise ValueError("A ready plan lacks its service contract")
+            continue
+        if not isinstance(service, dict):
+            raise ValueError("Invalid planning service contract")
+        if p["source"] == "program":
+            valid = (set(service) == {"repair", "step", "forecast_length"} and type(service["repair"]) is bool
+                     and type(service["step"]) is int and service["step"] > 0
+                     and type(service["forecast_length"]) is int and service["forecast_length"] >= 0)
+        elif p["source"] == "public_goal":
+            binding = p["reason"] == "observe_program_binding" and p.get("program_binding_scope") is not None
+            valid = (set(service) == {"linked", "binding"} and type(service["linked"]) is bool
+                     and service["binding"] is binding and ("goal_continuation" not in p or service["linked"]))
+        else:
+            valid = False
+        if not valid:
+            raise ValueError("Invalid planning service contract")
+    for p in offers:
+        action, domain = p["action"], p["comparison_domain"]
+        if (type(action["id"]) is not int or action["id"] not in prior["available_actions"]
+                or action["id"] == 6 and any(type(action.get(k)) is not int or not 0 <= action[k] < 64 for k in ("x", "y"))
+                or domain["unit"] != p["unit"] or digest(domain) != p["comparison_scope"]):
+            raise ValueError("Serviceable question offered an illegal command or comparison domain")
+    choice, _, counts = frozen_offer_ranking(offers, set(ranked), arbitration["service_index"],
+        priority=frozen_history_priority(arbitration), compatible=True)
+    if choice != arbitration["choice"] or choice["action"] != event["action"]:
+        raise ValueError("Serviceable questions select a different public command")
+    group = [p for p in offers if p["action"] == event["action"]]
+    awarded = {p["question"] for p in group if "planning_service" in p} & set(arbitration["served"])
+    if awarded != planning_service(group, choice, set(ranked)):
+        raise ValueError("The public receipt served an incompatible set of plans")
+    return counts
+
+
 def check_ledger(decision, check, event, prior, response, preceding_pending, *, interface_recoveries=None,
-                 recovered_refutations=None, prior_sequence=None, require_literals=False, retired_controls=()):
+                 recovered_refutations=None, prior_sequence=None, require_literals=False, retired_controls=(),
+                 require_service_votes=False):
     settled = check.get("question_settlement")
     if settled is None or "question_contracts" not in decision:
         return None
     data = check["coverage"]
     domain = data["domain"]
     ready = decision["task_arbitration"]
+    checked_service_votes(ready,event,prior,required=require_service_votes)
     relation_task = decision.get("public_relation_task")
     old_task = decision.get("relation_task") or {}
     if relation_task is None and "contracts" in old_task:
@@ -8633,6 +8688,9 @@ def audit_game(public, game):
     literal_distinction_version=closure_session.get("literal_distinction_version",0)
     if type(literal_distinction_version) is not int or literal_distinction_version not in (0,1):
         raise ValueError("Unsupported literal distinction version")
+    service_vote_version=closure_session.get("service_vote_version",0)
+    if type(service_vote_version) is not int or service_vote_version not in (0,1):
+        raise ValueError("Unsupported serviceable question vote version")
     prepared_experiments={}
     projected_continuations=[]
     projected_refutations={} if review_projected_successors else None
@@ -9088,7 +9146,8 @@ def audit_game(public, game):
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending,
                                              interface_recoveries=interface_recoveries,recovered_refutations=recovered_refutations,
                                              prior_sequence=previous[0]["sequence"],retired_controls=retired_controls,
-                                             require_literals=literal_distinction_version==1 and not closure_session["frozen"])
+                                             require_literals=literal_distinction_version==1 and not closure_session["frozen"],
+                                             require_service_votes=service_vote_version==1)
             if preceding_pending is not None:
                 ledger_events[ref] = sorted(preceding_pending)
             if (control or scoped_control is not None) and not retired_controls and not frozen_public_experiment(

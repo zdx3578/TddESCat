@@ -50,7 +50,8 @@ end
     relation(id,tests=tests)=(;action=act(id),intent=:test_concrete_effect,tests,obligation=purpose)
     object(id,tests=tests)=(;action=act(id),goal=nothing,reason="extend_observed_object_effect",tests,effect_experiment=purpose)
     choose(rel,inter=nothing;service=T.ServiceRound(),science_scope=scope)=T.task_arbitration(base,nothing,inter,rel,nothing;
-        program=false,continuing_contact=false,conditional=false,object_probes=true,service,science_scope)
+        program=false,continuing_contact=false,conditional=false,object_probes=true,service,science_scope,
+        compatible_service_votes=true)
     relations=[relation(2),relation(3)]
     function question_round(rel,inter=nothing)
         first_round=choose(rel,inter)
@@ -97,6 +98,79 @@ end
         records=[NamedTuple{select_named_keys}(Tuple(getproperty(r,k) for k in select_named_keys)) for r in (single,repeated,both,joined)]
         T.atomic_json(ENV["TD_TEST_SCIENTIFIC_QUESTIONS"],(;records,contracts,event,
             prior=(frame=[[[0 for _ in 1:8] for _ in 1:8]],levels_completed=0,available_actions=[1,2,3]),verdict))
+    end
+end
+
+@testset "Only the plans that can share the selected command count in a tie" begin
+    act(id)=Dict("id"=>id)
+    base=(;action=act(1),reason="uncovered")
+    observed=[(;action=act(id),intent=:compare_models,information=1.0,
+        obligation=(comparison_scope="same-distribution",question_scope=("contrast",id))) for id in (2,3)]
+    public_probe=(;action=act(2),round=1,cursor=1)
+    function program(label)
+        item=(;action=act(3),reason="revalidated_learned_program")
+        return (;item,note=Dict("use_scope"=>label),cursor=(next_step=1,),forecast=nothing)
+    end
+    function goal(label;linked=false)
+        item=(;action=act(3),reason="regress_public_goal")
+        note=Dict{String,Any}("goal"=>Dict("definition"=>label),"operation"=>item.reason,"status"=>"ready")
+        linked || return (;item,note)
+        note["goal_plan"]=(previous=nothing,)
+        return (;item,note,control_use=(scope=label,grant=nothing))
+    end
+    function choose(programs,goals=();service=T.ServiceRound(),compatible=true)
+        T.task_arbitration(base,nothing,nothing,nothing,public_probe;program=false,continuing_contact=false,
+            conditional=false,object_probes=false,circuit=observed,program_offers=programs,goal_offers=goals,
+            service,compatible_service_votes=compatible)
+    end
+    function contest(programs,goals=();compatible=true)
+        preview=choose(programs,goals;compatible)
+        scopes=sort!(unique(getproperty.(preview.candidates,:comparison_scope)))
+        domain=only(unique(p.comparison_scope for p in preview.candidates if p.source==:circuit))
+        service=T.ServiceRound()
+        union!(service.receipts,("prior-$i" for i in 1:(findfirst(==(domain),scopes)-1)))
+        return choose(programs,goals;service,compatible),service
+    end
+    programs=[program("first"),program("backup")]
+    legacy,_=contest(programs;compatible=false)
+    @test legacy.choice.action==act(3) && length(legacy.served)==2
+    baseline,_=contest(programs[1:1])
+    repeated,_=contest(reverse(programs))
+    @test baseline.choice.action==repeated.choice.action==act(2)
+    @test baseline.service_vote_counts==repeated.service_vote_counts==Dict(T.action_key(act(2))=>2,T.action_key(act(3))=>2)
+
+    queued,_=contest(programs,[goal("requires-its-own-dispatch";linked=true)])
+    @test queued.choice.action==act(2) && queued.service_vote_counts==repeated.service_vote_counts
+    duties,service=contest(programs,[goal("compatible"),goal("other-compatible")])
+    @test duties.choice.action==act(3) && duties.service_vote_counts[T.action_key(act(3))]==3
+    @test length(duties.served)==3 && Set(duties.sources)==Set([:circuit,:program,:public_goal])
+    fact=(;root_command="root",state="reached",contract="projection",version="release")
+    locked_choice=merge(duties.choice,(;receipt_goal=fact))
+    group=filter(p->p.action==act(3),duties.candidates)
+    @test isempty(T.planning_service(group,locked_choice,Set(duties.ranking_ready)).questions)
+
+    event=Dict("event_id"=>"receipt","before_ref"=>"prefix","sequence"=>2,"action"=>act(3),"completion"=>"confirmed")
+    contracts=T.freeze_question_contracts(duties,(;action=act(3)),event["before_ref"],(),nothing)
+    checked=T.settle_service!(service,merge(duties,(;contracts)),event)
+    @test Set(q.question for q in checked.questions)==Set(duties.served)
+    @test count(q->q.source==:program,checked.questions)==count(q->q.source==:public_goal,checked.questions)==1
+    @test count(p->p.source==:program && p.question in service.remaining,duties.candidates)==1
+
+    designs=Dict(T.action_key(offer.action)=>(;comparison_domain="same-distribution",declared_model_information=1.0)
+        for offer in observed)
+    comparison=T.circuit_comparison_receipt(duties,designs)
+    @test getproperty.(comparison.rows,:ready_questions)==[2,3]
+    @test comparison.selection.action==act(3)
+    path=get(ENV,"TD_TEST_SERVEABLE_PLAN_VOTES",nothing)
+    if !isnothing(path)
+        cases=map([legacy,baseline,repeated,queued,duties]) do a
+            record=(;a.choice,a.baseline,a.candidates,a.ready,a.blocked,a.ranking_ready,a.served,a.round,
+                a.service_index,a.history_continuations,a.history_starts)
+            a.compatible_service_votes && (record=merge(record,(service_vote_version=1,)))
+            (;arbitration=record,expected=[(;action=Dict("id"=>k[1]),count=v) for (k,v) in sort!(collect(a.service_vote_counts);by=first)])
+        end
+        receipt=(;event,contracts,settled=checked)
+        T.atomic_json(path,(;cases,comparison,receipt,prior=(available_actions=[1,2,3],)))
     end
 end
 

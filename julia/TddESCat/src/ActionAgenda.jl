@@ -30,6 +30,47 @@ output_observation_identity(scope,events)=(scope,events)
 
 question_vote(proposal)=get(proposal,:scientific_question,proposal.question)
 
+offer_merit(p) = p.unit==:nats ? p.information : p.unit==:excluded_models ? Float64(p.separation) : 0.0
+offer_choice_rank(p) = (offer_merit(p),hasproperty(p,:scientific_question) && p.source==:relation)
+
+function planning_service(group,choice,ready)
+    has_ticket(p)=hasproperty(p,:planning_service)
+    binding(p)=p.source==:public_goal && has_ticket(p) && p.planning_service.binding
+    function select(source)
+        choice.source==source && has_ticket(choice) && return choice
+        options=filter(p->p.source==source && has_ticket(p) && p.question in ready &&
+            (source!=:public_goal || !(p.planning_service.linked || p.planning_service.binding)),group)
+        isempty(options) && return nothing
+        if source==:program
+            ordinary=filter(p->p.reason!="test_program_numeric_step",options)
+            isempty(ordinary) || (options=ordinary)
+            return argmax(p->(p.planning_service.repair,offer_merit(p),
+                p.planning_service.step>1,-p.planning_service.forecast_length),options)
+        end
+        return argmax(offer_merit,options)
+    end
+    receipt_goal=hasproperty(choice,:receipt_goal)
+    linked_goal=choice.source==:public_goal && has_ticket(choice) && choice.planning_service.linked
+    committed=receipt_goal || linked_goal
+    program=committed ? nothing : select(:program)
+    if !committed && isnothing(program)
+        numeric=filter(p->p.source==:program && has_ticket(p) && p.reason=="test_program_numeric_step",group)
+        isempty(numeric) || (program=argmax(p->p.planning_service.step,numeric))
+    end
+    goal=receipt_goal ? nothing : select(:public_goal)
+    questions=Set(p.question for p in group if binding(p))
+    for p in (program,goal)
+        isnothing(p) || push!(questions,p.question)
+    end
+    return (;program,goal,questions)
+end
+
+function service_vote_count(group,choice,selection,ready;compatible)
+    served=compatible ? planning_service(group,choice,ready).questions : nothing
+    return length(Set(question_vote(p) for p in group if p.question in selection &&
+        (isnothing(served) || !hasproperty(p,:planning_service) || p.question in served)))
+end
+
 function bound_effect_hypothesis(test)
     rule=get(test,:rule,nothing)
     ports=map(eachindex(test.fragments)) do i
@@ -91,7 +132,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing,
                           science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,control_index=nothing,
                           literal_worker=nothing,literal_available=nothing,receipt_goal=nothing,
-                          projected_predecessor=nothing)
+                          projected_predecessor=nothing,compatible_service_votes=false)
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
     scientific_tests = Dict{String,Vector{NamedTuple}}()
@@ -464,6 +505,21 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         bound=Set(p.question for p in proposals if p.ready && haskey(control_blocked,p.question))
         filter!(p->!hasproperty(p,:evidence) || p.evidence.original ∉ bound,proposals)
     end
+    for (i,p) in pairs(proposals)
+        ticket=get(tickets,ticket_key(p),nothing)
+        isnothing(ticket) && continue
+        plan=if p.source==:program
+            repair=hasproperty(ticket.cursor,:repair) && !isnothing(ticket.cursor.repair)
+            forecast_length=isnothing(ticket.forecast) ? 0 : length(get(ticket.forecast,:path,()))
+            (;repair,step=ticket.cursor.next_step,forecast_length)
+        else
+            linked=haskey(ticket.note,"goal_plan") || haskey(ticket.note,"prepared_goal")
+            binding=p.reason=="observe_program_binding" &&
+                !isnothing(get(something(get(ticket.note,"command_role_query",nothing),(;)),:scope,nothing))
+            (;linked,binding)
+        end
+        proposals[i]=merge(p,(planning_service=plan,))
+    end
     available = filter(p->p.ready,proposals)
     questions = Set(p.question for p in available)
     retired_controls=Set(p.question for p in proposals if hasproperty(p,:control_refutation) && p.question ∉ questions)
@@ -517,14 +573,13 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     history_starts=isempty(history_continuations) && !committed_control ?
         Set(p.question for p in available if starts_history(p)) : Set{String}()
     union!(round_ready,history_starts)
-    merit(p) = p.unit==:nats ? p.information : p.unit==:excluded_models ? Float64(p.separation) : 0.0
-    vote_domain(p)=(p.scientific_question,p.comparison_scope,merit(p))
+    vote_domain(p)=(p.scientific_question,p.comparison_scope,offer_merit(p))
     active_science=Set(vote_domain(p) for p in available if hasproperty(p,:scientific_question) && p.question in round_ready)
     union!(round_ready,(p.question for p in available if hasproperty(p,:scientific_question) && vote_domain(p) in active_science))
     priority=isempty(history_continuations) ? history_starts : history_continuations
     selection=isempty(priority) ? round_ready : priority
     service_index = length(service.receipts)
-    function select_group(offers,ready_questions)
+    function select_group(offers,ready_questions;service_ready=round_ready)
         grouped = Dict{PublicActionKey,Vector{NamedTuple}}()
         for p in offers
             push!(get!(Vector{NamedTuple},grouped,action_key(p.action)),p)
@@ -532,13 +587,19 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         scopes = sort!(unique(p.comparison_scope for p in offers if p.question in ready_questions))
         scope = scopes[mod1(service_index+1,length(scopes))]
         eligible(p) = p.question in ready_questions && p.comparison_scope==scope
-        rank(group) = (maximum((merit(p) for p in group if eligible(p));init=-Inf),
-            length(Set(question_vote(p) for p in group if p.question in ready_questions)))
-        winner = argmax(key->rank(grouped[key]),sort!(collect(keys(grouped))))
-        group = grouped[winner]
-        return group,argmax(p->(merit(p),hasproperty(p,:scientific_question) && p.source==:relation),filter(eligible,group))
+        leaders=Dict{PublicActionKey,NamedTuple}()
+        counts=Dict{PublicActionKey,Int}()
+        for (key,group) in grouped
+            choices=filter(eligible,group)
+            isempty(choices) && continue
+            leader=argmax(offer_choice_rank,choices)
+            leaders[key]=leader
+            counts[key]=service_vote_count(group,leader,ready_questions,service_ready;compatible=compatible_service_votes)
+        end
+        winner=argmax(key->(offer_merit(leaders[key]),counts[key]),sort!(collect(keys(leaders))))
+        return (;group=grouped[winner],choice=leaders[winner],counts)
     end
-    group,choice = select_group(available,selection)
+    (;group,choice,counts)=select_group(available,selection)
     # The selected binding will cease to be unmeasured after this receipt.
     # A matching comparison can read it without competing for a command.
     shared_context_questions = sort!([p.question for p in group if p.source==:relation &&
@@ -546,7 +607,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     unique!(shared_context_questions)
     program_bindings=Dict{String,Dict}()
     for p in group
-        p.source==:public_goal && p.reason=="observe_program_binding" && haskey(tickets,ticket_key(p)) || continue
+        p.source==:public_goal && hasproperty(p,:planning_service) && p.planning_service.binding || continue
         note=tickets[ticket_key(p)].note
         binding=get(note,"command_role_query",nothing)
         !isnothing(binding) && !isnothing(get(binding,:scope,nothing)) || continue
@@ -566,47 +627,16 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         preferred = intersect(priority,questions)
         # If the removed source owned every ready question, open the next round.
         isempty(eligible) && (eligible=questions)
-        return last(select_group(remaining,isempty(preferred) ? eligible : preferred))
+        return select_group(remaining,isempty(preferred) ? eligible : preferred;service_ready=eligible).choice
     end
-    function ticket_for(source)
-        choice.source==source && haskey(tickets,ticket_key(choice)) && return choice
-        options = filter(p->p.source == source && p.question in round_ready &&
-            !haskey(program_bindings,p.question) && haskey(tickets,ticket_key(p)),group)
-        if source==:public_goal
-            filter!(p->!haskey(tickets[ticket_key(p)].note,"goal_plan") &&
-                !haskey(tickets[ticket_key(p)].note,"prepared_goal"),options)
-        end
-        isempty(options) && return nothing
-        if source == :program && any(p->p.reason!="test_program_numeric_step",options)
-            filter!(p->p.reason!="test_program_numeric_step",options)
-        end
-        # A cursor only commits the selected prefix. Other programs sharing
-        # the command remain ready until their own interface is served.
-        return argmax(options) do p
-            t = tickets[ticket_key(p)]
-            (p.question in ready,source == :program && hasproperty(t.cursor,:repair) && !isnothing(t.cursor.repair),
-                merit(p),source == :program && t.cursor.next_step > 1,
-                source == :program && !isnothing(t.forecast) ? -length(t.forecast.path) : 0)
-        end
+    plan=planning_service(group,choice,round_ready)
+    program_ticket,goal_ticket=plan.program,plan.goal
+    if !isnothing(program_ticket) && program_ticket.question ∉ ready
+        push!(ready,program_ticket.question)
+        push!(served,program_ticket.question)
+        sort!(served)
     end
-    selected_receipt_goal=hasproperty(choice,:receipt_goal)
-    chosen_goal=choice.source==:public_goal ? get(tickets,ticket_key(choice),nothing) : nothing
-    selected_learned_goal=!isnothing(chosen_goal) && (haskey(chosen_goal.note,"goal_plan") || haskey(chosen_goal.note,"prepared_goal"))
-    goal_committed=selected_receipt_goal || selected_learned_goal
-    program_ticket=goal_committed ? nothing : ticket_for(:program)
-    goal_ticket=selected_receipt_goal ? nothing : ticket_for(:public_goal)
-    if !goal_committed && isnothing(program_ticket)
-        eligible_numeric = filter(p->p.source==:program && p.reason=="test_program_numeric_step" &&
-            haskey(tickets,ticket_key(p)),group)
-        if !isempty(eligible_numeric)
-            program_ticket = argmax(p->tickets[ticket_key(p)].cursor.next_step,eligible_numeric)
-            push!(ready,program_ticket.question)
-            program_ticket.question in served || push!(served,program_ticket.question)
-            sort!(served)
-        end
-    end
-    selected_tickets = Set{String}(p.question for p in (program_ticket,goal_ticket) if !isnothing(p))
-    union!(selected_tickets,keys(program_bindings))
+    selected_tickets=plan.questions
     filter!(q->!haskey(tickets,(q,action_key(choice.action))) || q in selected_tickets,served)
     sources = unique(p.source for p in group if p.question in served)
     function lookup(p)
@@ -642,7 +672,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         if p.question in served && hasproperty(p,:scientific_question) && haskey(scientific_tests,p.scientific_question))
     return (;choice,baseline,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),output_distinctions,round=service.number+fresh,
-        ready=sort!(collect(ready)),ranking_ready=isempty(retired_controls) ? String[] : sort!(collect(round_ready)),
+        ready=sort!(collect(ready)),ranking_ready=compatible_service_votes || !isempty(retired_controls) ?
+            sort!(collect(round_ready)) : String[],compatible_service_votes,service_vote_counts=counts,
         history_continuations=sort!(collect(history_continuations)),
         branch_continuations=sort!(collect(branch_continuations)),
         history_starts=sort!(collect(history_starts)),shared_context_questions,shared_role_controls,

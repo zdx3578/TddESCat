@@ -3675,7 +3675,9 @@ def verified_output_distinction_order(decision,event,prediction,blob,cache,value
                    scored,preferred["parent"],view,mapping,structural,parameter)),
                "Output experiment used incomparable information in the actual arbiter")
     ready=[p for p in task["candidates"] if p["ready"]]
-    pick=select_frozen_offer(ready,set(task["ready"]),task["service_index"],priority=frozen_history_priority(task))
+    compatible=task.get("service_vote_version")==1
+    ranked=set(task["ranking_ready"] if compatible else task["ready"])
+    pick=select_frozen_offer(ready,ranked,task["service_index"],priority=frozen_history_priority(task),compatible=compatible)
     insist(pick==choice,"Output distinction did not win the original public comparison")
     return {"event":event["event_id"],"domain":comparison_scope,"rows":len(offered),"action":event["action"],
             "numerical_alternatives":len({r["information"] for r in offered}),"output_distinction":True}
@@ -3707,7 +3709,7 @@ def checked_output_distinction_answer(contract,decision,event,prediction,feedbac
 
 
 def verified_information_order(decision,event,prediction,blob,cache):
-    from tests.bench.check_real_public import scientific_vote
+    from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking, scientific_vote
 
     trial=decision.get("circuit_experiment") or {}
     comparison=trial.get("comparison")
@@ -3715,18 +3717,31 @@ def verified_information_order(decision,event,prediction,blob,cache):
     selected,secondary_result=None,None
     if comparison:
         task=decision["task_arbitration"]
-        ready=[p for p in task["candidates"] if p["ready"] and p["question"] in task["ready"]]
-        domains=sorted({p["comparison_scope"] for p in ready})
-        domain=domains[task["service_index"]%len(domains)]
+        compatible=task.get("service_vote_version")==1
+        if compatible:
+            offers=[p for p in task["candidates"] if p["ready"]]
+            ranked=set(task["ranking_ready"])
+            selection=frozen_history_priority(task) or ranked
+            ready=[p for p in offers if p["question"] in selection]
+            winner,domain,counts=frozen_offer_ranking(offers,ranked,task["service_index"],
+                priority=selection,compatible=True)
+            insist(winner==task["choice"],"The circuit comparison selected a different serviceable action")
+            tie_break="more_servable_questions_then_lexicographic_public_action"
+        else:
+            ready=[p for p in task["candidates"] if p["ready"] and p["question"] in task["ready"]]
+            domains=sorted({p["comparison_scope"] for p in ready})
+            domain=domains[task["service_index"]%len(domains)]
+            tie_break="more_ready_questions_then_lexicographic_public_action"
         rows=comparison["rows"]
         candidates=[p for p in ready if p["comparison_scope"]==domain]
         insist(domain==comparison["scope"]==task["choice"]["comparison_scope"] and
                comparison["domain"]==task["choice"]["comparison_domain"] and comparison["domain"]["unit"]=="nats"
                and comparison["merit"]=="information"
-               and comparison["tie_break"]=="more_ready_questions_then_lexicographic_public_action",
+               and comparison["tie_break"]==tie_break,
                "The circuit comparison does not match the actual ready ranking domain")
         for row,candidate in zip(rows,candidates,strict=True):
-            count=len({scientific_vote(p) for p in ready if p["action"]==row["action"]})
+            count=(counts[tuple(action_key(row["action"]))] if compatible else
+                   len({scientific_vote(p) for p in ready if p["action"]==row["action"]}))
             insist(candidate["source"]=="circuit" and all(row[k]==candidate[k] for k in ("action","question","information"))
                    and count==row["ready_questions"] and row["design"]["action"]==row["action"]
                    and row["design"]["comparison_domain"]==comparison["domain"]["target"]

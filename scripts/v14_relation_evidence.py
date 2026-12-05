@@ -16,7 +16,7 @@ ORIGINAL = "59f6d1eeb2820c8a396f2c214b47140ebfd84d9e"
 DESIGN = "c9f5aedaa3f4d5703222038bdbf920018c69ea4c"
 REVIEW = "ae8e9e5af4014a6d7e47dd5975172bb8eb71233a"
 REVIEWED_SOURCE = "393034b21c5cbfbdeeec9d1dce5b751a3508fc3b"
-IMPLEMENTATION = "cd71027ac6588e7a111fadf8d9b824c5625dad48"
+IMPLEMENTATION = "1ef8e2ea59895060525188f1e35d86ddfd11e90a"
 REVIEW_DIR = "docs/changelog/2026-12-04-全景脑图语义与实现审查"
 CONTROL = "scripts/v14_effect_control_evidence.py"
 CHECK = "scripts/v14_public_validation.py"
@@ -65,6 +65,11 @@ CURRENT = {
     453: (RECEIPTS, "function finalize_receipt("),
     492: (PREDICTION, "function predict_public("),
     578: (CIRCUIT, "function freeze_circuit_prediction("),
+    596: (AGENDA, "function task_arbitration("),
+    597: (AGENDA, "    for offer in as_offers(experiment)"),
+    598: (AGENDA, "    for g in goal_offers"),
+    599: (AGENDA, "    function prepare_use(owner,it,use,identity;ports=nothing)"),
+    601: (SESSION, "function dispatch_recorded_action!("),
     667: (CONTRACTS, "function freeze_question_contracts("),
     736: (PLANNING, "    reach=if !legal_projected_experiment(projection.states[target],command)"),
     737: (PLANNING, "function abstraction_experiment_offer("),

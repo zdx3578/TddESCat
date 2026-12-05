@@ -3809,17 +3809,26 @@ end
 function circuit_comparison_receipt(arbitration,designs)
     choice=arbitration.choice
     choice.source==:circuit && !hasproperty(choice,:output_distinction) || return nothing
-    ready=[p for p in arbitration.candidates if p.ready && p.question in arbitration.ready]
+    compatible=get(arbitration,:compatible_service_votes,false)
+    questions=if compatible
+        pending=isempty(arbitration.history_continuations) ? arbitration.history_starts : arbitration.history_continuations
+        isempty(pending) ? arbitration.ranking_ready : pending
+    else
+        arbitration.ready
+    end
+    ready=[p for p in arbitration.candidates if p.ready && p.question in questions]
     compared=[p for p in ready if p.comparison_scope==choice.comparison_scope]
     rows = map(compared) do p
         design=designs[action_key(p.action)]
         p.source==:circuit && design.comparison_domain==choice.comparison_domain.target &&
             p.information==design.declared_model_information || error("A circuit comparison used incompatible information")
-        ready_questions=length(Set(question_vote(q) for q in ready if q.action==p.action))
+        ready_questions=compatible ? arbitration.service_vote_counts[action_key(p.action)] :
+            length(Set(question_vote(q) for q in ready if q.action==p.action))
         return (;p.action,p.question,p.information,ready_questions,design)
     end
     return (;scope=choice.comparison_scope,domain=choice.comparison_domain,
-        merit="information",tie_break="more_ready_questions_then_lexicographic_public_action",
+        merit="information",tie_break=compatible ? "more_servable_questions_then_lexicographic_public_action" :
+            "more_ready_questions_then_lexicographic_public_action",
         selection=(;choice.action,choice.question),rows)
 end
 

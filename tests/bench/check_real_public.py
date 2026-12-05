@@ -219,6 +219,59 @@ def offer_choice_rank(row):
     return offer_merit(row), "scientific_question" in row and row["source"] == "relation"
 
 
+def planning_service(group, choice, ready):
+    def select(source):
+        if choice["source"] == source and "planning_service" in choice:
+            return choice
+        options = [p for p in group if p["source"] == source and "planning_service" in p and p["question"] in ready]
+        if source == "program":
+            ordinary = [p for p in options if p["reason"] != "test_program_numeric_step"]
+            return max(ordinary or options, key=lambda p: (p["planning_service"]["repair"], offer_merit(p),
+                       p["planning_service"]["step"] > 1, -p["planning_service"]["forecast_length"]), default=None)
+        return max((p for p in options if not (p["planning_service"]["linked"] or p["planning_service"]["binding"])),
+                   key=offer_merit, default=None)
+
+    receipt_goal = "receipt_goal" in choice
+    linked_goal = choice["source"] == "public_goal" and choice.get("planning_service", {}).get("linked")
+    program = None
+    if not receipt_goal and not linked_goal:
+        program = select("program")
+        if program is None:
+            program = max((p for p in group if p["source"] == "program" and "planning_service" in p
+                           and p["reason"] == "test_program_numeric_step"),
+                          key=lambda p: p["planning_service"]["step"], default=None)
+    goal = None if receipt_goal else select("public_goal")
+    admitted = {p["question"] for p in group if p["source"] == "public_goal"
+                and p.get("planning_service", {}).get("binding")}
+    admitted.update(p["question"] for p in (program, goal) if p is not None)
+    return admitted
+
+
+def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False):
+    groups = {}
+    for p in offers:
+        action = p["action"]
+        key = (action["id"], action.get("x", -1), action.get("y", -1))
+        groups.setdefault(key, []).append(p)
+    selection = set(priority) & ready or ready
+    scopes = sorted({p["comparison_scope"] for p in offers if p["question"] in selection})
+    if not scopes:
+        raise ValueError("No available comparison domain")
+    scope = scopes[index % len(scopes)]
+    leaders, counts = {}, {}
+    for key, group in groups.items():
+        eligible = [p for p in group if p["question"] in selection and p["comparison_scope"] == scope]
+        if not eligible:
+            continue
+        lead = max(eligible, key=offer_choice_rank)
+        candidates = planning_service(group, lead, ready) if compatible else None
+        leaders[key] = lead
+        counts[key] = len({scientific_vote(p) for p in group if p["question"] in selection and
+                           (candidates is None or "planning_service" not in p or p["question"] in candidates)})
+    winner = max(sorted(leaders), key=lambda k: (offer_merit(leaders[k]), counts[k]))
+    return leaders[winner], scope, counts
+
+
 def frozen_public_experiment(decision, descriptor, before, check, *, exploration_only=True):
     arbitration = decision.get("task_arbitration")
     if not arbitration:
@@ -252,40 +305,35 @@ def frozen_public_experiment(decision, descriptor, before, check, *, exploration
         by_action.setdefault(key, []).append(p)
 
     index = arbitration.get("service_index")
+    key = (action["id"], action.get("x", -1), action.get("y", -1))
     if index is not None:
         from tests.bench.v14_computation_process import digest as typed_digest
         try:
-            priority=frozen_history_priority(arbitration) or ready
-        except ValueError:
+            priority=frozen_history_priority(arbitration)
+            compatible = arbitration.get("service_vote_version") == 1
+            ranked = set(arbitration["ranking_ready"]) if compatible else ready
+            if not ranked or not ranked <= ready:
+                return None
+            offers = [p for p in candidates if p.get("ready", True)] if compatible else eligible
+            winner, scope, _ = frozen_offer_ranking(offers, ranked, index, priority=priority, compatible=compatible)
+        except (ValueError, KeyError):
             return None
         for p in eligible:
             if "comparison_domain" in p:
                 domain=p["comparison_domain"]
                 if domain["unit"]!=p["unit"] or typed_digest(domain)!=p["comparison_scope"]:
                     return None
-        scopes = sorted({p["comparison_scope"] for p in eligible if p["question"] in priority})
-        scope = scopes[index % len(scopes)]
-        if choice["comparison_scope"] != scope:
+        selection = set(priority) & ranked or ranked
+        if (choice["comparison_scope"] != scope or winner["action"] != action or choice["question"] not in selection
+                or (compatible or arbitration.get("scientific_questions")) and winner != choice):
             return None
-
-    def rank(group):
-        if index is not None:
-            merit = max((offer_merit(p) for p in group
-                         if p["comparison_scope"] == scope and p["question"] in priority), default=float("-inf"))
-            return merit, len({scientific_vote(p) for p in group if p["question"] in priority})
-        else:
+    else:
+        def rank(group):
             merit = max((p["separation"], p["control"], p["contrast"] or p.get("unvisited", False),
                          p.get("information", 0.0)) for p in group)
-        return merit, len({p["question"] for p in group})
-
-    key = (action["id"], action.get("x", -1), action.get("y", -1))
-    if key != max(sorted(by_action), key=lambda k: rank(by_action[k])) or (
-            index is not None and choice["question"] not in priority):
-        return None
-    if index is not None and arbitration.get("scientific_questions") and max(
-            (p for p in by_action[key] if p["question"] in priority and p["comparison_scope"] == scope),
-            key=offer_choice_rank) != choice:
-        return None
+            return merit, len({p["question"] for p in group})
+        if key != max(sorted(by_action), key=lambda k: rank(by_action[k])):
+            return None
     return {"event": descriptor["event_id"], "command": descriptor["command_ref"], "action": action,
             "source": choice["source"], "round": arbitration["round"], "question": choice["question"],
             "served": sorted(served)}

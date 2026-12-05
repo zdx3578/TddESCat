@@ -1194,7 +1194,7 @@ function dispatch_proofs(backends,obs,before_ref,factor_role_memo)
     return check
 end
 
-function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false)
+function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false,compatible_service_votes=false)
     isempty(state.intervention_closure.unfinished) && return nothing
     obs=entry.observation
     obs.state=="NOT_FINISHED" && !isempty(obs.available_actions) || return nothing
@@ -1210,7 +1210,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
     item=(;action,chosen=nothing,reason="uncovered",forecasts=NamedTuple[],unvisited=true,experiment=nothing)
     offer=(;round=state.experiments.round,cursor=state.experiments.cursor,action,independent=true)
     ar=task_arbitration(item,nothing,nothing,nothing,offer;program=false,continuing_contact=false,conditional=false,
-        object_probes=false,service=state.service)
+        object_probes=false,service=state.service,compatible_service_votes)
     before=entry.event["event_id"]
     contracts=freeze_question_contracts(ar,item,before,NamedTuple[],nothing)
     predicted_values=Dict("question-"*c.question=>c for c in contracts)
@@ -1227,6 +1227,9 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
             ar.endpoint_blocked,ar.retired_controls,ar.service_index),
         "question_contracts"=>contracts,"pending_before"=>sort!(collect(keys(state.service.pending))),
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
+    if compatible_service_votes
+        record["task_arbitration"]=merge(record["task_arbitration"],(;service_vote_version=1,ar.ranking_ready))
+    end
     if click_evidence && 6 in obs.available_actions
         sites=click_binding_view(last(state.knowledge.receipt.frames),view.enclosure)
         record["click_binding_domain"]=frozen_click_domain(obs,sites,before,action,nothing)
@@ -1382,6 +1385,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     alternate_effect_controls=relation_tasks && effect_dependency_version>=4
     effect_choice_version=get(session_contract,"effect_choice_rechecks_version",0)
     complete_effect_choices=effect_choice_version>=2
+    compatible_service_votes=get(session_contract,"service_vote_version",0)==1
     projected_distinction_version=get(session_contract,"projected_distinction_version",0)
     observable_successors=projected_distinction_version>=2
     check_preparation_receipts=projected_distinction_version>=7
@@ -1443,7 +1447,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         if !isempty(intervention_closure.unfinished)
             state=current_state()
             may_interleave=frozen || all(timed_dispatch_exception,values(intervention_closure.unfinished))
-            probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence) : nothing
+            probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;
+                click_evidence,compatible_service_votes) : nothing
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
             else
@@ -1883,7 +1888,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             comparison,endpoint,service,science_scope,qualify_control_uses=relation_tasks,spatial_use,
             control_index=scoped_control_ranking ? knowledge.dependencies : nothing,
             literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing,
-            receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing)
+            receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing,
+            compatible_service_votes)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         prediction_started = time_ns()
         selected = arbitration.choice
@@ -2372,7 +2378,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 arbitration.shared_role_controls,
                 program_binding_questions=[b.question for b in arbitration.program_binding_offers],arbitration.service_index,
                 arbitration.scientific_questions,arbitration.literal_comparisons)
-            if !isempty(arbitration.retired_controls)
+            if compatible_service_votes
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (;service_vote_version=1,arbitration.ranking_ready))
+            elseif !isempty(arbitration.retired_controls)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;arbitration.ranking_ready))
             end
             isnothing(relation_task) || (decision_record["public_relation_task"] = relation_task)
