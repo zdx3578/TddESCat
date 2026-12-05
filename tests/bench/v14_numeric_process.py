@@ -252,6 +252,29 @@ def conditional_output_entropy(cells, actions, answers):
     return fsum(n / len(scope) * log(masses[cell] / n) for (cell, _), n in counts.items())
 
 
+def residual_omission_witnesses(samples, rows):
+    def conflicting_receipts(column, *, match_command):
+        groups = {}
+        for sample, (action, _, values, residual) in zip(samples, rows, strict=True):
+            remaining = values[:column] + values[column+1:]
+            key = (action, remaining) if match_command else remaining
+            event, omitted, prior = groups.setdefault(key,(sample["event"],values[column],residual))
+            if omitted != values[column] and prior != residual:
+                return [event,sample["event"]]
+        return None
+
+    omissions = []
+    for column in range(len(rows[0][2])):
+        events = conflicting_receipts(column,match_command=True)
+        same_action = events is not None
+        if not same_action:
+            events = conflicting_receipts(column,match_command=False)
+        if events is None:
+            raise ValueError("Residual partition contains an unnecessary before column")
+        omissions.append(dict(column=column,events=events,same_action=same_action))
+    return dict(scope="observed_residual_partition/v1",omissions=omissions)
+
+
 def verified_residual_partition(expression, samples, proof, *, parent=None, forecasts=None, joint=None):
     from scripts.v14_public_validation import QUANTITY_OUTPUT_ATOMS, role_pair_order
     from tests.bench.v16_relation_evidence import guard_operand_rows, guard_registry
@@ -397,12 +420,9 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
                       for v, r in sorted(cases.items())]
     if (not 1 < len(cases) < len(samples) or len(set(cases.values())) < 2 or proof["cases"] != expected_cases):
         raise ValueError("Residual classes do not follow from the original typed outputs")
-    if version in (2, 3, 4, 5, 6, 7):
-        for removed in range(len(columns)):
-            coarser = {}
-            if all(coarser.setdefault(key[:removed]+key[removed+1:], residual) == residual
-                   for key, residual in cases.items()):
-                raise ValueError("Residual partition contains an unnecessary before column")
+    minimality = residual_omission_witnesses(samples,rows)
+    if "minimality" in proof and digest(proof["minimality"]) != digest(minimality):
+        raise ValueError("A residual partition changed its original omission witnesses")
 
     def entropy(field):
         return conditional_output_entropy([r[field] for r in rows], [r[0] for r in rows], [r[-1] for r in rows])
@@ -537,9 +557,13 @@ def verified_typed_source(public, proof, events, ref, *, output_proofs=None, joi
 
     samples=proof["samples"]
     expression=proof["structure"]
-    if (proof["version"]!=1 or semantic_digest(samples)!=proof["evidence_ref"] or
+    proof_version=proof["version"]
+    if (type(proof_version) is not int or proof_version not in (1,2) or semantic_digest(samples)!=proof["evidence_ref"] or
             expression["definition"]["stable_id"]!=ref or [s["event"] for s in samples]!=events):
         raise ValueError("Typed construction changed its measured comparison domain")
+    partition = proof.get("input_partition")
+    if proof_version == 2 and (not isinstance(partition,dict) or "minimality" not in partition):
+        raise ValueError("Typed source evidence lacks its required residual omission witnesses")
     entry = expression["definition"]
     body = entry["definition"]["body"]
     ops, defs = guard_registry(
@@ -552,7 +576,6 @@ def verified_typed_source(public, proof, events, ref, *, output_proofs=None, joi
     root_op = ops.get(body.get("operator"), {})
     root = root_op.get("descriptor", {})
     layout_version = root["layout"]["version"] if root.get("kind") == "ExpectedRows" else None
-    partition = proof.get("input_partition")
     conditioned_joint = partition is not None and partition["version"] == 7
     joint = layout_version == 2 or conditioned_joint
     if joint and (len(predictor_refs) < 2 or len(set(predictor_refs)) != len(predictor_refs)):

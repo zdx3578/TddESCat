@@ -354,6 +354,7 @@ end
         split=candidate.input_partition
         @test split.attribute==(atom="open-role-pair",column=4,sort="Color")
         @test split.cases==[(value=4,residual=(2,0)),(value=6,residual=(4,0))]
+        @test only(split.minimality.omissions).same_action
         @test parse(Float64,split.information.recovered)≈log(2)
         @test iszero(parse(Float64,split.information.after))
         history_sources=map(task.front.sources) do s
@@ -374,6 +375,8 @@ end
                 e["typed_evidence"]["question"]==q
         end
         proof=only(published)
+        @test proof["typed_evidence"]["version"]==2
+        @test proof["typed_evidence"]["input_partition"]["minimality"]==T.parse_json(T.JSON.json(split.minimality))
         adoption=only(r for r in results if r.definition==proof["stable_id"] && r.question==q)
         @test length(adoption.evidence.supported)==4
         @test !any(e->get(get(e,"derived_head",Dict()),"output",nothing)==adoption.definition,current.evidence)
@@ -1193,9 +1196,18 @@ end
             (atom="before-public-action",column=0,sort="Integer")]
         @test part.cases==[(values=(4,2),residual=(2,0)),(values=(4,3),residual=(4,0)),
             (values=(6,2),residual=(4,0))]
+        @test [r.column for r in part.minimality.omissions]==[0,1]
+        @test all(r->r.same_action && length(unique(r.events))==2,part.minimality.omissions)
         @test parse(Float64,part.information.recovered)≈log(3)-2log(2)/3
         @test iszero(parse(Float64,part.information.after))
-        k.constructions.tasks[key]=merge(task,(;residual_seeded=true))
+        ids=getproperty.(task.front.sources,:event)
+        incomplete=(;image=candidate,observation=(supported=ids[1:end-1],refuted=(),errors=()))
+        @test isnothing(T.accept_constructed_output!(k,task,incomplete,dir,limits))
+        old_partition=Base.structdiff(part,(;minimality=nothing))
+        old_candidate=merge(candidate,(;input_partition=old_partition))
+        task.front.seed_next=true
+        k.constructions.tasks[key]=merge(task,(;residual_seeded=T.RESIDUAL_OUTPUT_SEED_VERSION,
+            seeds=NamedTuple[old_candidate;task.seeds]))
         focused=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k))))
         adopted=T.advance_output_constructions!(focused,4length(focused.constructions.queue),dir,limits)
         @test focused.constructions.tasks[key].residual_seeded==T.RESIDUAL_OUTPUT_SEED_VERSION
@@ -1203,6 +1215,20 @@ end
         earlier_library=current
         record=only(e for e in current.evidence if get(get(e,"typed_evidence",Dict()),"question",nothing)==key &&
             get(get(e["typed_evidence"],"input_partition",Dict()),"version",nothing)==2)
+        @test record["typed_evidence"]["version"]==2
+        @test record["typed_evidence"]["input_partition"]["minimality"]==T.parse_json(T.JSON.json(part.minimality))
+        function verify_replacement(other)
+            rows=[e===record ? other : e for e in current.evidence]
+            T.verify_constructed_sources(rows,current.signature,current.snapshot.entries)
+        end
+        old_record=deepcopy(record)
+        delete!(old_record["typed_evidence"]["input_partition"],"minimality")
+        @test_throws ErrorException verify_replacement(old_record)
+        old_record["typed_evidence"]["version"]=1
+        @test verify_replacement(old_record)
+        forged=deepcopy(record)
+        forged["typed_evidence"]["input_partition"]["minimality"]["omissions"][1]["events"][2]=ids[1]
+        @test_throws ErrorException verify_replacement(forged)
         accepted=only(a for a in adopted if a.definition==record["stable_id"] && a.question==key)
         @test Set(accepted.evidence.supported)==Set(r.example.event for r in examples)
         @test !any(e->get(get(e,"derived_head",Dict()),"output",nothing)==accepted.definition,current.evidence)
@@ -1320,6 +1346,16 @@ end
     contradictory=copy(parity)
     contradictory[end]=(1-only(contradictory[end]),)
     @test isempty(T.residual_input_partitions(inputs,contradictory))
+
+    events=["a","other-click","b","same-click"]
+    readings=[(0,0),(1,0),(0,1),(1,0)]
+    outputs=[(0,),(1,),(1,),(1,)]
+    actions=[(6,1,1),(6,1,2),(6,1,1),(6,1,1)]
+    pooled=T.residual_omission_witnesses(events[1:3],readings[1:3],outputs[1:3],actions[1:3])
+    @test pooled.omissions==[(column=0,events=["a","other-click"],same_action=false),
+        (column=1,events=["a","b"],same_action=true)]
+    matched=T.residual_omission_witnesses(events,readings,outputs,actions)
+    @test matched.omissions[1]==(column=0,events=["a","same-click"],same_action=true)
 end
 
 @testset "A learned scalar predicts source-external motion through the ordinary joint model" begin

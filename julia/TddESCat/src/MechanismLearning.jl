@@ -1293,6 +1293,8 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     # Constant answers and duplicate readings do not establish this open relation.
     rows=[s for s in task.front.sources if s.event in good]
     length(unique(s.expected for s in rows))>=2 || return nothing
+    partition=get(image,:input_partition,nothing)
+    isnothing(partition) || length(rows)==length(task.front.sources) || return nothing
     registry,defs=registry_from(image.signature,image.library)
     body=decode_program(image.program,registry)
     vocabulary=construction_vocabulary(image.signature,image.library,[body])
@@ -1308,7 +1310,6 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     selectors=isnothing(task.selector) ? String[] : [task.selector]
     structure=(;input_atoms=atoms,kind="typed_before_rows",family=string(task.family),selectors,
         role_layout=task.role_layout,row_program=image.program,signature=compact.signature,library=compact.library,definition=compiled)
-    partition=get(image,:input_partition,nothing)
     if !isnothing(partition) && partition.version in (6,7)
         before_relations=sort!(unique(a.relation for a in partition.attributes if hasproperty(a,:relation)))
         structure=merge(structure,(;before_relations))
@@ -1326,19 +1327,37 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     predictors=output_prediction_parents(compiled["definition"]["body"],registry,defs)
     # A source question does not relearn its own accepted output through a descendant.
     !isempty(predictors) && any(in(task.accepted),parents) && return nothing
+    legacy_residual=!isnothing(partition) && !hasproperty(partition,:minimality)
+    before=if !isnothing(partition) && (partition.version==7 || legacy_residual && partition.version==6)
+        verified_before_residual_relations(compact,structure.before_relations,task.family,frozen_samples)
+    else
+        ()
+    end
+    forecasts=legacy_residual && length(predictors)==1 ? Dict{String,Tuple}() : nothing
     composition=if length(predictors)>1
         if !isnothing(partition) && partition.version==7
-            before=verified_before_residual_relations(compact,structure.before_relations,task.family,frozen_samples)
             attributes=parse_json(JSON.json(partition.attributes))
             joint_prediction_evidence(compact,predictors,frozen_samples;before,attributes)
         else
             joint_prediction_evidence(compact,predictors,frozen_samples)
         end
     elseif length(predictors)==1
-        proof=prediction_parent_evidence(compact,only(predictors),frozen_samples)
+        proof=prediction_parent_evidence(compact,only(predictors),frozen_samples;forecasts)
         isempty(proof.changed) ? nothing : proof
     end
     !isempty(predictors) && isnothing(composition) && return nothing
+    if legacy_residual
+        # An in-flight candidate from an older checkpoint still has its original rows.
+        original=parse_json(JSON.json(partition))
+        minimality=if isempty(predictors)
+            verify_base_residual_partition(compact,task.family,original,frozen_samples;before)
+        elseif length(predictors)==1
+            verify_parent_residual_partition(compact,only(predictors),original,frozen_samples,forecasts;before)
+        else
+            verify_joint_residual_partition(compact,predictors,original,frozen_samples,composition.readings;before)
+        end
+        partition=merge(partition,(;minimality))
+    end
     reads=unique([sources;[r.before for r in rows];isnothing(task.role_layout) ? String[] : task.role_layout.reads])
     if quantity_output(task.family)
         for source in rows
@@ -1380,7 +1399,8 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
         sub=construction_source_schema(entry,wire,sources,types,i)
         push!(schemas,merge(sub,(derived_head=(;output=id,port=i,columns=used,evidence_ref),)))
     end
-    proof=(;version=1,question=task.base_question,catalog=task.front.catalog,structure,samples,evidence_ref)
+    version=isnothing(partition) ? 1 : 2
+    proof=(;version,question=task.base_question,catalog=task.front.catalog,structure,samples,evidence_ref)
     isnothing(partition) || (proof=merge(proof,(;input_partition=partition)))
     if !isnothing(composition)
         proof=length(predictors)==1 ? merge(proof,(;prediction_parent=composition)) :

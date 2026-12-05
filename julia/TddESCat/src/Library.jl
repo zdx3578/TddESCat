@@ -323,7 +323,7 @@ function prediction_parent_evidence(image,parent,samples;forecasts=nothing)
 end
 
 """Find a measured pair for each input, keeping all the other inputs fixed."""
-function input_distinction_events(events,inputs,answers;actions=fill(nothing,length(events)))
+function input_distinction_events(events,inputs,answers;actions=fill(nothing,length(events)),allow_missing=false)
     isempty(inputs) && return nothing
     distinctions=Vector{String}[]
     for port in eachindex(first(inputs))
@@ -338,9 +338,23 @@ function input_distinction_events(events,inputs,answers;actions=fill(nothing,len
                 break
             end
         end
-        found || return nothing
+        if !found
+            allow_missing || return nothing
+            push!(distinctions,String[])
+        end
     end
     return distinctions
+end
+
+function residual_omission_witnesses(events,inputs,answers,actions)
+    observed=input_distinction_events(events,inputs,answers)
+    isnothing(observed) && return nothing
+    controlled=input_distinction_events(events,inputs,answers;actions,allow_missing=true)
+    omissions=map(eachindex(observed)) do i
+        same_action=!isempty(controlled[i])
+        (;column=i-1,events=same_action ? controlled[i] : observed[i],same_action)
+    end
+    return (;scope="observed_residual_partition/v1",omissions)
 end
 
 function joint_prediction_distinctions(parents,events,inputs,answers)
@@ -390,26 +404,28 @@ residual_proof_sources(samples) = [(event=s["event"],rows=Tuple.(s["rows"]),expe
 
 function verified_residual_partition(sources,attributes,residuals,partition)
     possible=[parse_json(JSON.json(a.attribute)) for a in attributes]
-    selected=[findfirst(==(a),possible) for a in partition["attributes"]]
+    declared=partition["version"]==1 ? [partition["attribute"]] : partition["attributes"]
+    selected=[findfirst(==(a),possible) for a in declared]
     !isempty(selected) && all(!isnothing,selected) && issorted(selected) && allunique(selected) ||
         error("A residual partition must use distinct readable columns")
     columns=Int[selected...]
     fine=residual_input_rows(attributes,length(sources))
     (;cells,conflict)=scan_residual_cells(fine,residuals,columns)
-    isnothing(conflict) && all(i->!isnothing(scan_residual_cells(fine,residuals,
-        [j for j in columns if j!=i]).conflict),columns) ||
-        error("A residual partition is conflicting or redundant")
+    isnothing(conflict) || error("A residual partition has conflicting classes")
     measured=measured_residual_partition(sources,attributes,fine,residuals,columns,cells)
-    isnothing(measured) && error("A residual partition has no shared measured correction")
+    isnothing(measured) && error("A residual partition is redundant or has no shared measured correction")
     return measured
 end
 
 function verify_residual_image(image,partition,rebuilt)
     evidence=parse_json(JSON.json(rebuilt.input_partition))
-    rebuilt.program==image.program && partition["version"]==evidence["version"] && partition["cases"]==evidence["cases"] &&
+    rebuilt.program==image.program && partition["version"]===evidence["version"] && partition["cases"]==evidence["cases"] &&
         same_input_information(partition["information"],evidence["information"]) ||
         error("A residual image changed its measured classes, information or constraint")
-    return true
+    if haskey(partition,"minimality") && canonical_bytes(partition["minimality"])!=canonical_bytes(evidence["minimality"])
+        error("A residual partition changed its original omission witnesses")
+    end
+    return rebuilt.input_partition.minimality
 end
 
 function same_input_information(scores,expected)
@@ -456,7 +472,7 @@ function verify_base_residual_partition(image,family,partition,samples;before=()
     (;base,residuals)=base_output_residuals(family,columns,sources)
     attributes=residual_source_attributes(sources,columns;before)
     measured=verified_residual_partition(sources,attributes,residuals,partition)
-    rebuilt=residual_output_image(base,columns,measured.attributes,measured.cases,measured.information;catalog=image)
+    rebuilt=residual_output_image(base,columns,measured;catalog=image)
     return verify_residual_image(image,partition,rebuilt)
 end
 
@@ -468,7 +484,7 @@ function verify_parent_residual_partition(image,parent,partition,samples,forecas
     residuals=[output_row_residual(output,forecasts[s.event],s.expected) for s in sources]
     measured=verified_residual_partition(sources,attributes,residuals,partition)
     probe=merge(image,(;program=wire_text(wire_call(parent,[wire_slot(0)])),prediction_probe=parent))
-    rebuilt=residual_output_image(probe,output,measured.attributes,measured.cases,measured.information)
+    rebuilt=residual_output_image(probe,output,measured)
     return verify_residual_image(image,partition,rebuilt)
 end
 
@@ -574,6 +590,9 @@ function verify_constructed_sources(rows,signature,entries)
             image=(signature=expr["signature"],library=expr["library"],program=expr["row_program"])
             parents=output_prediction_parents(def["body"],registry,defs)
             partition=get(proof,"input_partition",nothing)
+            version=proof["version"]
+            (version===1 || version===2 && !isnothing(partition) && haskey(partition,"minimality")) ||
+                error("Typed source evidence lacks its required residual omission witnesses")
             measured_before=!isnothing(partition) && partition["version"] in (6,7)
             layout=registry[def["body"]["operator"]]["descriptor"]["layout"]
             (layout["version"]==3)==measured_before || error("A residual prediction changed its unique before binding contract")
@@ -598,7 +617,7 @@ function verify_constructed_sources(rows,signature,entries)
                 !haskey(proof,"prediction_parents") || error("Output claimed a joint prediction it did not call")
                 !haskey(proof,"prediction_parent") || error("Output claimed a prediction it did not call")
                 (isnothing(partition) || partition["version"] in (1,2,5,6)) || error("A parent residual partition has no parent")
-                if !isnothing(partition) && partition["version"] in (5,6)
+                if !isnothing(partition) && (partition["version"] in (5,6) || haskey(partition,"minimality"))
                     verify_base_residual_partition(image,Symbol(expr["family"]),partition,proof["samples"];before)
                 end
             else

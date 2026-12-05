@@ -1972,7 +1972,7 @@ function joint_residual_image(signature,library,operands,output,headers,parents,
     info=partition.information
     scores=(;before=string(info.before),after=string(info.after),recovered=string(info.recovered))
     input_partition=(;version=isempty(relations) ? 4 : 7,baseline=parents[baseline],partition.attributes,
-        partition.cases,information=scores)
+        partition.cases,information=scores,partition.minimality)
     return (;signature=sig,library,program=render_term(image.term),input_partition)
 end
 
@@ -2079,7 +2079,8 @@ function residual_class_expressions!(signature,columns,baseline,ports,cases)
     return (;head,constraint)
 end
 
-function residual_output_image(base,columns,attributes,cases,information;catalog=base)
+function residual_output_image(base,columns,measured;catalog=base)
+    (;attributes,cases,information,minimality)=measured
     signature=deepcopy(base.signature)
     library=get(base,:library,Dict{String,Any}[])
     relations=unique(a.relation for a in attributes if hasproperty(a,:relation))
@@ -2138,7 +2139,7 @@ function residual_output_image(base,columns,attributes,cases,information;catalog
     else
         (;version=2,attributes,cases,information=scores)
     end
-    return (;signature,program=render_term(image.term),library,input_partition=partition)
+    return (;signature,program=render_term(image.term),library,input_partition=merge(partition,(;minimality)))
 end
 
 function scan_residual_cells(fine,residuals,columns)
@@ -2226,8 +2227,11 @@ function measured_residual_partition(sources,attributes,fine,residuals,columns,c
         refined=Tuple(f[j] for j in columns),output=residual) for (s,f,residual) in zip(sources,fine,residuals)]
     information=input_partition_information(rows)
     information.recovered>information.tolerance || return nothing
+    minimality=residual_omission_witnesses(getproperty.(rows,:event),getproperty.(rows,:refined),
+        residuals,getproperty.(rows,:action))
+    isnothing(minimality) && return nothing
     cases=[(;values,residual=residuals[cells[values]]) for values in sort!(collect(keys(cells)))]
-    return (;attributes=[attributes[j].attribute for j in columns],cases,information)
+    return (;attributes=[attributes[j].attribute for j in columns],cases,information,minimality)
 end
 
 function measured_residual_partitions(sources,attributes,residuals)
@@ -2261,7 +2265,7 @@ function conditioned_residual_outputs(front,base,residuals;forecasts=nothing,req
     sources=front.sources
     before=measured_before_relations(front)
     attributes=residual_source_attributes(sources,front.output;parent=get(base,:prediction_probe,nothing),forecasts,before)
-    return [residual_output_image(base,front.output,c.attributes,c.cases,c.information;catalog=front)
+    return [residual_output_image(base,front.output,c;catalog=front)
         for c in measured_residual_partitions(sources,attributes,residuals) if isnothing(required_attribute) ||
             any(a->get(a,:relation,nothing)==required_attribute,c.attributes)]
 end
