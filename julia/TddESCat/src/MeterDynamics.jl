@@ -74,6 +74,8 @@ end
 
 VisualMeterUse(binding) = VisualMeterUse(binding,MeterDynamics(),Dict())
 
+meter_motion(row) = get(row,:motion,row.moved ? :moved : :unread)
+
 # A control use needs an observable consequence under comparable movement
 # and role bindings. A falling reading alone is just a measurement.
 function meter_control_domains(use)
@@ -87,9 +89,9 @@ function meter_control_domains(use)
             push!(get!(Vector{NamedTuple},grouped,get(row,:other_values,())),row)
         end
         for (other_values,rows) in grouped
-            any(r->r.before==0 && r.moved,rows) && continue
-            spent = filter(r->r.before > r.after && r.moved,rows)
-            blocked = filter(r->r.before == 0 && !r.moved,rows)
+            any(r->r.before==0 && meter_motion(r) in (:moved,:returned),rows) && continue
+            spent = filter(r->r.before > r.after && meter_motion(r)==:moved,rows)
+            blocked = filter(r->r.before == 0 && meter_motion(r)==:stationary,rows)
             (isempty(spent) || isempty(blocked)) && continue
             domains[(context,other_values)] = sort!([x.event for x in [spent;blocked]])
         end

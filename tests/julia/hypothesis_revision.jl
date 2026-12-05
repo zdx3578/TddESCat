@@ -71,6 +71,55 @@ end
     @test isnothing(probe.destination)
 end
 
+@testset "A depleted display needs a fully observed stationary role" begin
+    function scene(x,charge)
+        frame=fill(0x00,20,24)
+        if !isnothing(x)
+            frame[6,x+1:x+2].=0x03
+            frame[7,x+1:x+2].=0x08
+        end
+        frame[17:19,1:10].=0x0d
+        frame[18,2:9].=0x00
+        frame[18,2:charge+1].=0x0e
+        return frame
+    end
+    spatial=TS.SpatialLearning()
+    visual=TS.VisualControl()
+    meters=TS.MeterContext()
+    full=observed_step("charged-origin",nothing,5,scene(6,8))
+    empty=observed_step("depleted-origin",nothing,5,scene(6,0))
+    function learn(before,ref,frames)
+        after=(event=Dict("event_id"=>ref,"before_ref"=>before.event["event_id"]),
+            observation=TS.PublicObservation("test-game","test-session",frames,"NOT_FINISHED",
+                0,2,Dict("id"=>4),[3,4,5],false))
+        effects=TS.observed_effects(before,after;meters)
+        move=TS.observe_spatial!(spatial,before,after,effects)
+        return TS.observe_visual!(visual,spatial,before,after,move,effects)
+    end
+
+    @test learn(full,"charged-move",[scene(10,7)]).meter_motion==:moved
+    use=only(values(visual.meters))
+    stayed=learn(full,"charged-stationary",[scene(6,7)])
+    @test stayed.meter_motion==:stationary
+    @test (stayed.counter.before,stayed.counter.after)==(8,7)
+    @test isempty(TS.meter_control_actions(use))
+
+    missing=learn(empty,"missing-role",[scene(nothing,0),scene(6,0)])
+    @test missing.motion==:stationary && missing.meter_motion==:unread
+    @test isempty(TS.meter_control_actions(use))
+    @test learn(empty,"visible-hold",[scene(6,0),scene(6,0)]).meter_motion==:stationary
+    @test TS.meter_control_actions(use)[4]==["charged-move","visible-hold"]
+    saved=TS.unpack_cognition(TS.parse_json(TS.JSON.json(TS.pack_cognition(use))))
+    @test TS.meter_control_actions(saved)==TS.meter_control_actions(use)
+    contrast=only(rows for rows in values(saved.contrasts) if haskey(rows,"visible-hold"))
+    contrast["visible-hold"]=Base.structdiff(contrast["visible-hold"],(motion=nothing,))
+    @test isempty(TS.meter_control_actions(saved))
+
+    bounced=learn(empty,"return",[scene(10,0),scene(6,0)])
+    @test bounced.motion==:stationary && bounced.meter_motion==:returned
+    @test isempty(TS.meter_control_actions(use))
+end
+
 @testset "One learned progress relation rebinds to different first steps" begin
     spatial = TS.SpatialLearning()
     spatial.role = [(0,0,0x0c)]

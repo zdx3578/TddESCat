@@ -318,6 +318,15 @@ function autonomous_visual_plan(control,spatial,obs,decision,event;goal=nothing,
     return isnothing(survey) ? proposed : survey
 end
 
+function meter_motion_status(spatial,before,after,origin,move)
+    (isnothing(origin) || isnothing(move)) && return :unread
+    continuous_scene(before,after) && all(f->size(f)==size(last(before.frames)),after.frames) || return :unread
+    move.after!=origin && return :moved
+    move.first_landing!=origin && return :returned
+    phases=@view after.frames[1:end-1]
+    return all(f->locate_role(f,spatial)==origin,phases) ? :stationary : :unread
+end
+
 function observe_visual!(control, spatial, before, after, move, effects)
     a,b = last(before.observation.frames),last(after.observation.frames)
     here = locate_role(a,spatial)
@@ -332,6 +341,7 @@ function observe_visual!(control, spatial, before, after, move, effects)
     for (id,binding) in bindings
         get!(() -> VisualMeterUse(binding),control.meters,id)
     end
+    meter_motion=isempty(bindings) ? :unread : meter_motion_status(spatial,before.observation,after.observation,here,move)
     control.scene.confirmed_actions += 1
     if moved
         control.scene.tick += 1
@@ -361,7 +371,7 @@ function observe_visual!(control, spatial, before, after, move, effects)
                     all(t->!isnothing(last(t)),pre_readings)
                 site = (here,Tuple(footprint(a,spatial.role,here .+ first(motion))))
                 get!(Dict{String,NamedTuple},use.contrasts,(action,site))[row.event] =
-                    (;row.before,row.after,row.moved,row.event,
+                    (;row.before,row.after,row.moved,row.event,motion=meter_motion,
                         other_values=Tuple(r for r in pre_readings if first(r)!=id))
             end
             acquired |= moved && new > old
@@ -394,9 +404,10 @@ function observe_visual!(control, spatial, before, after, move, effects)
                 VisualTransition(old,last(trace),effects.event_id)))
         end
     end
-    return (before_ref=effects.before_id,event_ref=effects.event_id,
+    result=(before_ref=effects.before_id,event_ref=effects.event_id,
         motion=isnothing(move) ? :unbound : moved ? :moved : :stationary,
         counter,counters,signal,action_count=control.scene.confirmed_actions,movement_count=control.scene.tick)
+    return isempty(counters) ? result : merge(result,(;meter_motion))
 end
 
 function contact_facts(control, previous_action)

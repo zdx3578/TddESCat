@@ -860,7 +860,7 @@ end
         use.contrasts[(1,here)] = t
         t["spend-$i"] = (before=3,after=2,moved=true,event="spend-$i")
         @test isempty(T.meter_control_actions(use))
-        t["zero-$i"] = (before=0,after=0,moved=false,event="zero-$i")
+        t["zero-$i"] = (before=0,after=0,moved=false,motion=:stationary,event="zero-$i")
         @test T.meter_control_actions(use)[1] == ["spend-$i","zero-$i"]
         T.record_meter_transition!(use.dynamics,1,(),false,true,3,2,"spend-$i")
     end
@@ -889,7 +889,7 @@ end
     confounded = T.VisualMeterUse(first(bindings))
     confounded.contrasts[(1,((2,3),()))] = Dict{String,NamedTuple}(
         "a"=>(before=3,after=2,moved=true,event="a",other_values=(("second",3),)),
-        "b"=>(before=0,after=0,moved=false,event="b",other_values=(("second",0),)))
+        "b"=>(before=0,after=0,moved=false,motion=:stationary,event="b",other_values=(("second",0),)))
     @test isempty(T.meter_control_actions(confounded))
     use = ctrl.meters[T.meter_identity(first(bindings))]
     only(values(use.contrasts))["zero-moved"] = (before=0,after=0,moved=true,event="zero-moved")
