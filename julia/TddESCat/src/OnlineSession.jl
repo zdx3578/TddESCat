@@ -396,6 +396,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         push!(continuations,(;answer,fragments))
     end
     scientific=read_scientific_questions(arbitration,entry,event,effects,sample.after;groups=after_groups,boundary)
+    frontier_preparations=nothing
     relation_feedback = if relation_tasks
         context_contract = findfirst(c->hasproperty(c,:public_query) && c.public_query.kind==:changed_context_response,
             arbitration.contracts)
@@ -435,8 +436,14 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
                     observation = merge(observation,(confirmation_history=proof,))
                 end
             end
-            shared=get(ticket,:frontier_preparation_proposal,nothing)
-            route = confirm_frontier_route!(exploration_frontier,relations,isnothing(shared) ? relation_proposal : shared)
+            routes=get(ticket,:frontier_routes,nothing)
+            route = if isnothing(routes)
+                shared=get(ticket,:frontier_preparation_proposal,nothing)
+                confirm_frontier_route!(exploration_frontier,relations,isnothing(shared) ? relation_proposal : shared)
+            else
+                frontier_preparations=settle_frontier_preparations(relations,arbitration.contracts,event)
+                confirm_frontier_routes!(exploration_frontier,routes,frontier_preparations,event["event_id"])
+            end
             isnothing(route) || (observation = merge(observation,(frontier_continuation=route,)))
         end
         if !isempty(historical)
@@ -835,7 +842,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     reading_checks=endpoint_reading_checks(contracts,obs,resulting.observation,event["event_id"];
         groups=(last(before_regions.frames).groups,after_groups))
     history_routes=settle_history_preparations(relations,contracts,event)
-    frontier_preparations=settle_frontier_preparations(relations,contracts,event)
+    if isnothing(frontier_preparations)
+        frontier_preparations=settle_frontier_preparations(relations,contracts,event)
+    end
     use_contract=findfirst(c->hasproperty(c,:control_use),contracts)
     role_bindings=get(something(relation_feedback,(;)),:role_bindings,Dict())
     control_answer=if !isnothing(use_contract)
@@ -1386,6 +1395,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     effect_choice_version=get(session_contract,"effect_choice_rechecks_version",0)
     complete_effect_choices=effect_choice_version>=2
     compatible_service_votes=get(session_contract,"service_vote_version",0)==1
+    receipt_frontier_routes=get(session_contract,"frontier_preparation_version",0)==2
     projected_distinction_version=get(session_contract,"projected_distinction_version",0)
     observable_successors=projected_distinction_version>=2
     check_preparation_receipts=projected_distinction_version>=7
@@ -1889,7 +1899,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             control_index=scoped_control_ranking ? knowledge.dependencies : nothing,
             literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing,
             receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing,
-            compatible_service_votes)
+            compatible_service_votes,receipt_frontier_routes)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         prediction_started = time_ns()
         selected = arbitration.choice
@@ -1969,7 +1979,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 context,before_ref=rec.before_ref,required_endpoint=required_endpoint || :endpoint in arbitration.sources)
         end
         relation_proposal = bind_relation_reads(relations,relation_proposal,obs,item.action)
-        frontier_preparation_proposal=hasproperty(arbitration.frontier_task,:route) &&
+        frontier_preparation_proposal=!receipt_frontier_routes && hasproperty(arbitration.frontier_task,:route) &&
             (!hasproperty(relation_proposal,:route) || arbitration.frontier_task.route isa FrontierBranchRoute) ?
             arbitration.frontier_task : nothing
         checked = isnothing(relation_proposal) ? (role=nothing,resource=nothing) : declared_proofs(relation_proposal)
@@ -2384,6 +2394,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             elseif !isempty(arbitration.retired_controls)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;arbitration.ranking_ready))
             end
+            if receipt_frontier_routes && !isempty(arbitration.frontier_routes)
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (frontier_route_questions=getproperty.(arbitration.frontier_routes,:question),))
+            end
             isnothing(relation_task) || (decision_record["public_relation_task"] = relation_task)
             isnothing(role_proof) || (decision_record["factor_role_proof"] = role_proof)
             isnothing(resource_proof) || (decision_record["resource_constraint_proof"] = resource_proof)
@@ -2457,7 +2471,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item;contracts),program_selected,program_attempt,relation_policy,
         receipt.decision_record,receipt.decision_sha256,receipt.fit_format,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
-        relation_proposal,frontier_preparation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
+        relation_proposal,frontier_preparation_proposal,frontier_routes=arbitration.frontier_routes,
+        policy_gap,projected,projection_choice,program_note,program_forecast,
         contact_domain,plan,policy_note,goal_cursor,learned_preparation,policy_task,comparison_context,
         conditional_response,effect_history,receipt.read_events,task,learn_circuit_output,residual_omission_experiments,
             stationary_spatial_effects,joint_control_receipt,learn_projected_changes=projected_distinction_version>=5,

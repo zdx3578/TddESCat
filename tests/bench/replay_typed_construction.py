@@ -452,7 +452,9 @@ def replay_residual_omissions(packet):
 def replay_prepared_residual(packet):
     from types import SimpleNamespace
 
-    from scripts.v14_public_validation import checked_frontier_preparations, output_observation_proofs
+    from scripts.v14_public_validation import (
+        checked_frontier_continuation, checked_frontier_preparations, output_observation_proofs,
+    )
     from tests.bench.v14_program_process import CoverageHistory, Fairness
 
     rows = packet["rows"]
@@ -465,6 +467,8 @@ def replay_prepared_residual(packet):
     fairness = Fairness()
     evidence = SimpleNamespace(record=lambda *args: None)
     preps = {r["event"]: r for r in packet["preps"]}
+    alternatives = packet.get("alternatives", ())
+    confirmed_alternatives = []
     rejected = 0
 
     def reject(read, reason):
@@ -524,12 +528,18 @@ def replay_prepared_residual(packet):
                     reads.update(r for step in steps for r in (step["before"],step["event"]))
                 reads.update([target["observation"], *target["reads"], *proof["executed"]])
 
-                def audit(candidate, route_index, source_reads=reads):
-                    answers = checked_frontier_preparations(candidate,event,prior,response,receipt,coverage,{},
+                def audit(candidate, route_index, source_reads=reads, *, continuation=record.get("continuation"),
+                          observed_event=event, observed_response=response, settlement=record["settlement"]):
+                    prepared = {} if continuation is not None else None
+                    answers = checked_frontier_preparations(candidate,observed_event,prior,observed_response,receipt,coverage,{},
                         required=True,residual_routes=route_index,output_proofs=proofs,validate_residual_proof=verify,
-                        allow_branches=branched)
-                    return checked_question_outcomes(candidate,dict(question_settlement=record["settlement"]),
-                        event,prior,response,(),(),prediction=dict(event_reads=source_reads),frontier_preparations=answers)
+                        allow_branches=branched,continuations=prepared)
+                    check = dict(question_settlement=settlement)
+                    if prepared is not None:
+                        check["public_relation_feedback"] = dict(frontier_continuation=continuation)
+                        checked_frontier_continuation(candidate,check,observed_event,answers,prepared,route_index)
+                    return checked_question_outcomes(candidate,check,observed_event,prior,observed_response,(),(),
+                        prediction=dict(event_reads=source_reads),frontier_preparations=answers)
 
                 def change_preparation(edit):
                     changed = deepcopy(decision)
@@ -564,6 +574,28 @@ def replay_prepared_residual(packet):
                         ranked = change_preparation(increase_rank)
                         rejected += reject(lambda: audit(ranked, {}), "did not compute its witnessed rank")
                 rejected += reject(lambda: audit(decision, deepcopy(routes), ()), "did not settle its own frozen receipt")
+                if "continuation" in record:
+                    changed = dict(record["continuation"],question="unserved")
+                    rejected += reject(lambda: audit(decision, deepcopy(routes), continuation=changed),
+                                       "did not adopt its first supported frozen route")
+                    if len(decision["task_arbitration"]["frontier_route_questions"]) > 1:
+                        changed_order = deepcopy(decision)
+                        changed_order["task_arbitration"]["frontier_route_questions"].reverse()
+                        rejected += reject(lambda: audit(changed_order, deepcopy(routes)),
+                                           "lost its ordered frozen preparations")
+                for alternative in alternatives:
+                    control_event, control_response = alternative["row"]["event"], alternative["row"]["response"]
+                    if control_event["before_ref"] != event["before_ref"]:
+                        continue
+                    other_routes = deepcopy(routes)
+                    adopted = alternative["continuation"]["question"]
+                    observed = audit(alternative["decision"], other_routes, continuation=alternative["continuation"],
+                                     observed_event=control_event, observed_response=control_response,
+                                     settlement=alternative["settlement"])
+                    if (observed[adopted] != ("resolved","frontier_step_observed")
+                            or control_event["event_id"] in other_routes):
+                        raise ValueError("A co-served branch displaced the observed ordinary preparation")
+                    confirmed_alternatives.append(control_event["event_id"])
                 if audit(decision, routes)[contract["question"]] != ("resolved","frontier_step_observed"):
                     raise ValueError("Original residual preparation did not reach its witnessed successor")
                 if branched:
@@ -595,7 +627,8 @@ def replay_prepared_residual(packet):
             prediction=prediction,residual_omission_readings=readings)[contract["question"]]
         if "policy_sha256" in chain:
             rejected += check_service(event,record)
-    return dict(steps=chain["executed"],event=record["event"],outcome=outcome,corruptions_rejected=rejected)
+    return dict(steps=chain["executed"],event=record["event"],outcome=outcome,corruptions_rejected=rejected,
+                confirmed_alternatives=confirmed_alternatives)
 
 
 if __name__=="__main__":

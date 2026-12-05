@@ -16,7 +16,7 @@ ORIGINAL = "59f6d1eeb2820c8a396f2c214b47140ebfd84d9e"
 DESIGN = "c9f5aedaa3f4d5703222038bdbf920018c69ea4c"
 REVIEW = "ae8e9e5af4014a6d7e47dd5975172bb8eb71233a"
 REVIEWED_SOURCE = "393034b21c5cbfbdeeec9d1dce5b751a3508fc3b"
-IMPLEMENTATION = "1ef8e2ea59895060525188f1e35d86ddfd11e90a"
+IMPLEMENTATION = "a5e42ab0ab25ab4d7915f4913803db1bf3510ea8"
 REVIEW_DIR = "docs/changelog/2026-12-04-全景脑图语义与实现审查"
 CONTROL = "scripts/v14_effect_control_evidence.py"
 CHECK = "scripts/v14_public_validation.py"
@@ -31,6 +31,7 @@ DEPENDENCIES = "julia/TddESCat/src/ActionDependencies.jl"
 CLOSURE = "julia/TddESCat/src/InterventionClosure.jl"
 COGNITION = "julia/TddESCat/src/CognitiveStore.jl"
 AGENDA = "julia/TddESCat/src/ActionAgenda.jl"
+FRONTIER = "julia/TddESCat/src/PublicFrontier.jl"
 PROGRAM = "julia/TddESCat/src/ProgramSemantics.jl"
 PLANNING = "julia/TddESCat/src/ProjectedPlanning.jl"
 PROJECTION = "julia/TddESCat/src/ProjectionRevision.jl"
@@ -53,6 +54,7 @@ CURRENT = {
     29: (PROGRAM, "function current_program_step("),
     55: (PROGRAM, "function collect_program_learning!("),
     61: (PREDICTION, "function predict_public("),
+    66: (FRONTIER, "function branch_residual_frontier_route("),
     74: (PLANNING, "function goal_program("),
     75: (PLANNING, "function project_goal_model("),
     76: (PLANNING, "function forecast_program("),
@@ -100,6 +102,7 @@ CURRENT = {
     1145: (PLANNING, "function experiment_policy_record("),
     1147: (CONTRACTS, "function freeze_question_contracts("),
     1148: (PLANNING, "function settle_experiment_preparation!("),
+    1149: (SESSION, '                    union!(prediction.payload["event_reads"],frontier_preparation_reads(c.frontier_preparation))'),
     1151: (AGENDA, "function task_arbitration("),
     1152: (PREDICTION, "function ranked_public_actions("),
     1153: (CHECK, "def checked_query_contracts("),

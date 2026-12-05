@@ -831,6 +831,16 @@ function current_omission_experiment(search,agenda,obs,decision,context)
     return trial
 end
 
+function advance_frontier_route(route::FrontierBranchRoute,answer)
+    return FrontierBranchRoute(route.policy,route.digest,answer.next_node,route.goal,route.experiment,
+        route.residual,route.witness,[route.executed;answer.event])
+end
+
+function advance_frontier_route(route::FrontierRoute,answer)
+    executed=isnothing(route.residual) ? route.executed : [route.executed;answer.event]
+    return FrontierRoute(route.steps,route.cursor+1,route.target,route.experiment,route.omission,route.residual,executed)
+end
+
 function confirm_frontier_route!(search,agenda,proposal)
     previous = search.route
     search.route = nothing
@@ -846,8 +856,7 @@ function confirm_frontier_route!(search,agenda,proposal)
             error("Residual preparation lost its original confirmed command")
         answer=frontier_preparation_outcome(agenda,proposal.preparation,index)
         answer.status==:confirmed || return (;status=answer.status,step=route.cursor)
-        search.route=FrontierBranchRoute(route.policy,route.digest,answer.next_node,route.goal,route.experiment,
-            route.residual,route.witness,[route.executed;answer.event])
+        search.route=advance_frontier_route(route,answer)
         return (;status=:confirmed,step=route.cursor,next=answer.next_node)
     end
     expected_index = route.steps[route.cursor]
@@ -859,8 +868,7 @@ function confirm_frontier_route!(search,agenda,proposal)
             error("Residual preparation lost its original confirmed command")
         answer=frontier_preparation_outcome(agenda,proposal.preparation,observed_index)
         answer.status==:confirmed || return (;status=answer.status,step=route.cursor)
-        search.route=FrontierRoute(route.steps,route.cursor+1,route.target,route.experiment,route.omission,
-            route.residual,[route.executed;relation_ref(observed)])
+        search.route=advance_frontier_route(route,answer)
         return (;status=:confirmed,step=route.cursor,next=search.route.cursor)
     end
     matches = observed.effects.action == expected.effects.action &&
@@ -872,6 +880,26 @@ function confirm_frontier_route!(search,agenda,proposal)
     matches || return (;status=:withdrawn,step=route.cursor)
     search.route = FrontierRoute(route.steps,route.cursor+1,route.target,route.experiment,route.omission)
     return (;status=:confirmed,step=route.cursor,next=search.route.cursor)
+end
+
+function confirm_frontier_routes!(search,routes,answers,event)
+    if isempty(routes)
+        previous=search.route
+        search.route=nothing
+        return isnothing(previous) ? nothing : (;status=:released,step=previous.cursor)
+    end
+    all(r->haskey(answers,r.question) && answers[r.question].event==event,routes) ||
+        error("A frontier continuation lost its frozen question or receipt")
+    selected=findfirst(r->answers[r.question].matched,routes)
+    if isnothing(selected)
+        status=get(answers[first(routes).question],:status,:withdrawn)
+        search.route=nothing
+        return (;event,question=nothing,status,next_node=nothing)
+    end
+    row=routes[selected]
+    answer=answers[row.question]
+    search.route=advance_frontier_route(row.route,answer)
+    return (;event,row.question,status=:confirmed,next_node=get(answer,:next_node,nothing))
 end
 
 function frontier_preparation_outcome(agenda,proof,index)

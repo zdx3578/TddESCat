@@ -4724,15 +4724,15 @@ def checked_residual_branch_preparation(proof, event, prior, response, receipt, 
             if b["state"] == [outcome["context"],suffix]:
                 next_node = b["next"]
                 break
-    if next_node is not None:
-        routes.setdefault(event["event_id"], {})[residual["scope"]] = dict(proof,policy=policy,next_node=next_node)
-    return dict(event=event["event_id"],outcome=outcome,matched=next_node is not None,next_node=next_node,
-                status="unread" if not readable else "confirmed" if next_node is not None else "withdrawn")
+    continuation = None if next_node is None else dict(proof,policy=policy,next_node=next_node)
+    answer = dict(event=event["event_id"],outcome=outcome,matched=next_node is not None,next_node=next_node,
+                  status="unread" if not readable else "confirmed" if next_node is not None else "withdrawn")
+    return answer, continuation
 
 
 def checked_frontier_preparations(decision, event, prior, response, receipt, coverage, scopes, *, required=False,
                                  residual_routes=None, output_proofs=None, validate_residual_proof=None,
-                                 allow_branches=False):
+                                 allow_branches=False, continuations=None):
     from tests.bench.v14_computation_process import action_key
     from tests.bench.v14_program_process import public_context, public_receipt
 
@@ -4751,6 +4751,12 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
         if descriptor["sequence"] >= event["sequence"]:
             raise ValueError("Frontier preparation read a future observation")
         return descriptor, after
+
+    def retain_residual(question, scope, proof):
+        if continuations is None:
+            residual_routes.setdefault(event["event_id"], {})[scope] = proof
+        else:
+            continuations[question] = (scope, proof)
 
     for contract in decision.get("question_contracts", ()):
         purpose = contract["source"] in ("relation","frontier") and contract["reason"]=="explore_observed_frontier_path"
@@ -4777,8 +4783,11 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
                         [goal["target"],action_key(goal["action"]),None],residual["scope"]]
             if contract["question"] != semantic_digest([contract["source"],identity]):
                 raise ValueError("Frontier preparation changed its original experiment identity")
-            result[contract["question"]] = checked_residual_branch_preparation(
+            answer, continuation = checked_residual_branch_preparation(
                 proof,event,prior,response,receipt,coverage,scopes,residual_routes,output_proofs,validate_residual_proof)
+            result[contract["question"]] = answer
+            if continuation is not None:
+                retain_residual(contract["question"],residual["scope"],continuation)
             continue
         aligned = aligned_frontier_receipt if residual is not None else transition_condition_continuous
         expected = node(current, coverage.previous)
@@ -4857,9 +4866,48 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
             answer["status"] = "confirmed" if readable and matched else "withdrawn" if readable else "unread"
             answer["matched"] = readable and matched
             if answer["matched"]:
-                residual_routes.setdefault(event["event_id"], {})[residual["scope"]] = proof
+                retain_residual(contract["question"],residual["scope"],proof)
         result[contract["question"]] = answer
     return result
+
+
+def checked_frontier_continuation(decision, check, event, answers, continuations, residual_routes):
+    arbitration = decision.get("task_arbitration") or {}
+    served = set(arbitration.get("served", ()))
+    choice = (arbitration.get("choice") or {}).get("question")
+    ready = [p for p in arbitration.get("candidates", ()) if p["source"] == "frontier" and p["question"] in served
+             and p["action"] == event["action"] and p.get("ready", True) and "frontier_preparation" in p]
+
+    def rank(proposal):
+        proof = proposal["frontier_preparation"]
+        return (proposal["question"] != choice, not proof.get("executed"), "policy_sha256" not in proof,
+                proposal["question"])
+
+    questions = [p["question"] for p in sorted(ready, key=rank)]
+    if (arbitration.get("frontier_route_questions", []) != questions or len(questions) != len(set(questions))
+            or any(q not in answers or answers[q]["event"] != event["event_id"] for q in questions)):
+        raise ValueError("Frontier route arbitration lost its ordered frozen preparations")
+    observed = (check.get("public_relation_feedback") or {}).get("frontier_continuation")
+    if not questions:
+        if observed is not None and (set(observed) != {"status", "step"} or observed["status"] != "released"
+                                     or type(observed["step"]) is not int or observed["step"] < 1):
+            raise ValueError("Frontier route advanced without a served question")
+        return None
+
+    selected = next((q for q in questions if answers[q]["matched"]), None)
+    if selected is None:
+        status = answers[questions[0]].get("status", "withdrawn")
+        successor = None
+    else:
+        status = "confirmed"
+        successor = answers[selected].get("next_node")
+    expected = dict(event=event["event_id"],question=selected,status=status,next_node=successor)
+    if observed != expected:
+        raise ValueError("Frontier continuation did not adopt its first supported frozen route")
+    if selected in continuations:
+        scope, proof = continuations[selected]
+        residual_routes.setdefault(event["event_id"], {})[scope] = proof
+    return selected
 
 
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
@@ -8668,7 +8716,7 @@ def audit_game(public, game):
     effect_choice_history=[]
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
     frontier_preparation_version=closure_session.get("frontier_preparation_version",0)
-    if type(frontier_preparation_version) is not int or frontier_preparation_version not in (0,1):
+    if type(frontier_preparation_version) is not int or frontier_preparation_version not in (0,1,2):
         raise ValueError("Unsupported frontier preparation version")
     projected_distinction_version=closure_session.get("projected_distinction_version",0)
     if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1,2,3,4,5,6,7):
@@ -8835,10 +8883,13 @@ def audit_game(public, game):
                 click_confirmations[kind]+=1
                 click_phases.update(p["component"] for p in click_trace["phases"])
             binding_gain=None
+            frontier_continuations={} if frontier_preparation_version==2 else None
             frontier_preparations=checked_frontier_preparations(decision,event,prior,response,receipt,
-                frontier_coverage,frontier_scopes,required=frontier_preparation_version==1,
+                frontier_coverage,frontier_scopes,required=frontier_preparation_version>=1,
                 residual_routes=residual_routes,output_proofs=read_output_proof,validate_residual_proof=validate_residual_proof,
-                allow_branches=residual_omission_version==4)
+                allow_branches=residual_omission_version==4,continuations=frontier_continuations)
+            if frontier_continuations is not None:
+                checked_frontier_continuation(decision,check,event,frontier_preparations,frontier_continuations,residual_routes)
             role_bindings=checked_role_bindings(decision,check,event,prior,response,receipt,effect_check_at,
                 frontier_coverage,frontier_scopes,role_binding_history,enabled=role_binding_version!=0,
                 control_grants=control_grants if role_binding_version>=2 else None,clicked_roles=click_binding_version==1,

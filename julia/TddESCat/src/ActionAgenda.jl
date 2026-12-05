@@ -132,7 +132,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing,
                           science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,control_index=nothing,
                           literal_worker=nothing,literal_available=nothing,receipt_goal=nothing,
-                          projected_predecessor=nothing,compatible_service_votes=false)
+                          projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false)
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
     scientific_tests = Dict{String,Vector{NamedTuple}}()
@@ -657,10 +657,22 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         experiment_offer=merge(experiment_offer,(;duties))
     end
     frontier_task = same_action_ticket(frontier_tickets)
-    for p in group
-        p.question in served && hasproperty(get(p,:frontier_preparation,nothing),:policy_sha256) || continue
-        frontier_task=frontier_tickets[ticket_key(p)]
-        break
+    frontier_routes = if receipt_frontier_routes
+        prepared=filter(p->p.source==:frontier && p.question in served &&
+            hasproperty(p,:frontier_preparation),group)
+        sort!(prepared;by=p->(p.question!=choice.question,isempty(get(p.frontier_preparation,:executed,())),
+            !hasproperty(p.frontier_preparation,:policy_sha256),p.question))
+        if choice.source!=:frontier && !isempty(prepared)
+            frontier_task=frontier_tickets[ticket_key(first(prepared))]
+        end
+        [(;p.question,route=frontier_tickets[ticket_key(p)].route) for p in prepared]
+    else
+        for p in group
+            p.question in served && hasproperty(get(p,:frontier_preparation,nothing),:policy_sha256) || continue
+            frontier_task=frontier_tickets[ticket_key(p)]
+            break
+        end
+        nothing
     end
     program_binding_offers=[(;question,note=program_bindings[question]) for question in sort!(collect(keys(program_bindings)))]
     repair_bindings=Dict(q=>repair_tickets[(q,action_key(choice.action))].fragments for q in served
@@ -670,7 +682,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             literal_count=get(literal_markers,p.scientific_question,nothing))
         for p in group
         if p.question in served && hasproperty(p,:scientific_question) && haskey(scientific_tests,p.scientific_question))
-    return (;choice,baseline,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
+    return (;choice,baseline,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,frontier_routes,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),output_distinctions,round=service.number+fresh,
         ready=sort!(collect(ready)),ranking_ready=compatible_service_votes || !isempty(retired_controls) ?
             sort!(collect(round_ready)) : String[],compatible_service_votes,service_vote_counts=counts,

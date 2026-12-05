@@ -542,9 +542,9 @@ function check_prepared_residual(knowledge,held,examples,proof;branching=false)
     middle[1,2]=0x09
     alternate[1,3]=0x09
     rows=NamedTuple[]
-    function entry(frame,action,available,seq,before;name="route-$seq")
+    function entry(frame,action,available,seq,before;name="route-$seq",earlier=Matrix{UInt8}[])
         command=Dict("id"=>action)
-        observation=T.PublicObservation("game","guid",[frame],"NOT_FINISHED",0,1,command,available,false)
+        observation=T.PublicObservation("game","guid",[earlier;[frame]],"NOT_FINISHED",0,1,command,available,false)
         event=Dict{String,Any}("event_id"=>name,"before_ref"=>before,"sequence"=>seq,
             "action"=>command,"completion"=>"confirmed")
         return (;event,observation)
@@ -570,7 +570,7 @@ function check_prepared_residual(knowledge,held,examples,proof;branching=false)
         T.begin_relation_attempt!(state,nothing;observation=reset.observation)
         push!(rows,reset)
     end
-    function choose(;want=true,queued=false)
+    function choose(;want=true,queued=false,ordinary_winner=false)
         now=last(rows)
         obs=now.observation
         before=now.event["event_id"]
@@ -589,6 +589,7 @@ function check_prepared_residual(knowledge,held,examples,proof;branching=false)
         service=T.ServiceRound()
         baseline=last(decision.ranked)
         picks()=T.task_arbitration(baseline,nothing,nothing,nothing,nothing;frontier,open_questions=questions,service,
+            receipt_frontier_routes=true,
             program=false,continuing_contact=false,conditional=false,object_probes=false)
         candidates=picks().candidates
         residuals=[p for p in candidates if hasproperty(p,:prepared_residual_omission) ||
@@ -599,12 +600,12 @@ function check_prepared_residual(knowledge,held,examples,proof;branching=false)
         end
         desired=isnothing(prepared_residual) ? only(residuals) :
             only(p for p in residuals if hasproperty(p,:prepared_residual_omission))
-        winner=queued ? only(p for p in candidates if p.source==:base) : desired
+        alternatives=[p for p in candidates if p.question!=desired.question &&
+            hasproperty(p,:frontier_preparation) && p.action==desired.action]
+        winner=ordinary_winner ? first(alternatives) : queued ? only(p for p in candidates if p.source==:base) : desired
         if queued
-            older=[p.question for p in candidates if p.question != desired.question &&
-                hasproperty(p,:frontier_preparation) && p.action==desired.action]
-            @test !isempty(older)
-            union!(service.remaining,[winner.question;older])
+            @test !isempty(alternatives)
+            union!(service.remaining,[winner.question;getproperty.(alternatives,:question)])
         end
         waiting=sort!(collect(service.remaining))
         ready=picks().ready
@@ -614,13 +615,18 @@ function check_prepared_residual(knowledge,held,examples,proof;branching=false)
         @test routing.choice==winner && desired.question in routing.served
         if queued
             @test desired.question in routing.branch_continuations
-            @test routing.frontier_task.route isa T.FrontierBranchRoute
+            if ordinary_winner
+                @test routing.frontier_task.preparation==winner.frontier_preparation
+                @test first(routing.frontier_routes).question==winner.question
+            else
+                @test routing.frontier_task.route isa T.FrontierBranchRoute
+            end
         end
         item=only(r for r in decision.ranked if r.action==routing.choice.action)
         contracts=T.freeze_question_contracts(routing,item,before,(),nothing)
         contract=only(c for c in contracts if c.question==desired.question)
         arbitration=(;routing.choice,routing.candidates,routing.ready,routing.served,routing.service_index,routing.round,
-            routing.blocked,routing.branch_continuations)
+            routing.blocked,routing.branch_continuations,frontier_route_questions=getproperty.(routing.frontier_routes,:question))
         frozen=(;task_arbitration=arbitration,question_contracts=contracts,adopted_proofs=(),
             effect_declarations=[q for f in item.forecasts for q in f.claims])
         return (;contract,frozen,item,service,waiting,ticket=merge(routing,(;contracts)))
@@ -633,8 +639,9 @@ function check_prepared_residual(knowledge,held,examples,proof;branching=false)
         settlement=T.settle_service!(chosen.service,chosen.ticket,event;
             observations=(;frontier_preparations,public=public_result(after)))
         answer=only(r for r in settlement.questions if r.question==chosen.contract.question)
-        next=T.confirm_frontier_route!(frontier,agenda,chosen.ticket.frontier_task)
-        return (;settlement,answer,next)
+        routes=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(chosen.ticket.frontier_routes))))
+        next=T.confirm_frontier_routes!(frontier,routes,frontier_preparations,event["event_id"])
+        return (;settlement,answer,next,frontier_preparations)
     end
 
     if branching
@@ -655,8 +662,8 @@ function check_prepared_residual(knowledge,held,examples,proof;branching=false)
             observe!(start,2,[2])
         end
     end
-    first=choose()
-    prep=first.contract.frontier_preparation
+    initial=choose()
+    prep=initial.contract.frontier_preparation
     @test isempty(prep.executed)
     if branching
         @test prep.successor_scope==:open && prep.policy_sha256==T.semantic_hash(prep.policy)
@@ -672,21 +679,35 @@ function check_prepared_residual(knowledge,held,examples,proof;branching=false)
         other,frontier=deepcopy(state),deepcopy(search)
         now=last(rows)
         result=entry(frame,2,[3],now.event["sequence"]+1,now.event["event_id"];name=string(status))
-        reading=settle(deepcopy(first),other,frontier,bring(now,result,other,frontier))
+        reading=settle(deepcopy(initial),other,frontier,bring(now,result,other,frontier))
         @test reading.answer.reason==reason && reading.next.status==status && isnothing(frontier.route)
     end
     observed=observe!(branching ? alternate : middle,2,[3])
-    observed_first=settle(first,state,search,observed)
+    observed_first=settle(initial,state,search,observed)
     @test observed_first.next.status==:confirmed
     snapshot=T.parse_json(T.JSON.json(T.pack_cognition(search)))
     search=T.unpack_cognition(snapshot)
     @test search.route.executed==[observed.event["event_id"]]
     second=choose(;queued=branching)
     @test second.contract.frontier_preparation.executed==search.route.executed
+    alternative_receipts=NamedTuple[]
     if branching
         step=second.contract.frontier_preparation
         @test step.policy===nothing && step.policy_sha256==prep.policy_sha256
         @test step.node==observed_first.answer.frontier_preparation_answer.next_node
+        ordinary=choose(;queued=true,ordinary_winner=true)
+        now=last(rows)
+        for (chosen,name,earlier) in ((ordinary,"selected-ordinary",Matrix{UInt8}[]),
+                (second,"unread-branch",[zeros(UInt8,size(target,1)-1,size(target,2))]))
+            agenda,frontier=deepcopy(state),deepcopy(search)
+            result=entry(target,3,[1,2],now.event["sequence"]+1,now.event["event_id"];name,earlier)
+            reading=settle(deepcopy(chosen),agenda,frontier,bring(now,result,agenda,frontier))
+            @test reading.next.question==ordinary.ticket.choice.question
+            @test reading.next.status==:confirmed && frontier.route isa T.FrontierRoute
+            @test reading.frontier_preparations[second.contract.question].status==
+                (name=="unread-branch" ? :unread : :confirmed)
+            push!(alternative_receipts,(;result,decision=chosen.frozen,reading.settlement,continuation=reading.next))
+        end
     end
     after=observe!(target,3,[1,2])
     observed_second=settle(second,state,search,after)
@@ -714,11 +735,13 @@ function check_prepared_residual(knowledge,held,examples,proof;branching=false)
                 frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
             (;event,response)
         end
-        preps=[(;event=result.event["event_id"],decision=dispatch.frozen,dispatch.waiting,settlement=reading.settlement) for
-            (result,dispatch,reading) in ((observed,first,observed_first),(after,second,observed_second))]
+        preps=[(;event=result.event["event_id"],decision=dispatch.frozen,dispatch.waiting,settlement=reading.settlement,
+            continuation=reading.next) for
+            (result,dispatch,reading) in ((observed,initial,observed_first),(after,second,observed_second))]
         completed=(;event=final.event["event_id"],decision=terminal.frozen,terminal.waiting,checks,values,settlement)
         training=[wire(r) for ex in examples for r in (ex.origin,ex.result)]
-        T.atomic_json(packet,(;proof,training,rows=wire.(rows),preps,completed))
+        alternatives=[(;row=wire(r.result),r.decision,r.settlement,r.continuation) for r in alternative_receipts]
+        T.atomic_json(packet,(;proof,training,rows=wire.(rows),preps,completed,alternatives))
     end
 end
 
