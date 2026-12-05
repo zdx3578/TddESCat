@@ -827,15 +827,39 @@ function experiment_policy_record(projection,policy,target)
         states=experiment_state.(Ref(projection),sort!(collect(states))),nodes)))
 end
 
-function experiment_reachability(projection,target;depth=nothing)
+function experiment_reachability(projection,target;depth=nothing,receipt_census=nothing,game=nothing)
     model=projection.model
     goal=Set([target])
+    census_cache=Dict{Tuple{Int,ConcreteAction},Union{Nothing,Vector{NamedTuple}}}()
     route=solve_policy(model,Set([1]),goal;abstract=false,depth)
-    if !isnothing(route.policy)
+    while !isnothing(route.policy)
         finite_policy_certificate(model,route.policy,Set([1]),goal) ||
             return (;status="uncertified_policy",proof=nothing)
         proof=isnothing(route.policy.action) ? nothing : experiment_policy_record(projection,route.policy,target)
-        return (;route.status,proof)
+        (isnothing(proof) || isnothing(receipt_census)) && return (;route.status,proof)
+        states=Dict(s["id"]=>s for s in proof["states"])
+        rejected=Tuple{Int,ConcreteAction}[]
+        for node in proof["nodes"], scope in node["scopes"]
+            command=Tuple(node["action"])
+            key=(scope["state"],command)
+            sources=get!(census_cache,key) do
+                receipt_census(game,proof["level"],states[scope["state"]],command,[states[t] for t in scope["targets"]])
+            end
+            if isnothing(sources)
+                push!(rejected,key)
+            else
+                scope["receipts"]=sources
+            end
+        end
+        if isempty(rejected)
+            proof["receipt_transition_contract"]=3
+            return (;route.status,proof)
+        end
+        # Keep a contradicted edge open and search again for another route.
+        effects=copy(model.effects)
+        foreach(key->delete!(effects,key),rejected)
+        model=PlanningModel(model.states,model.enabled,effects,model.observations,model.versions)
+        route=solve_policy(model,Set([1]),goal;abstract=false,depth)
     end
     route.status=="no_policy_in_scope" || return (;route.status,proof=nothing)
     # A failure of the common-policy search may still permit an existential
@@ -868,14 +892,16 @@ function legal_projected_experiment(state,command)
     return id in state.actions && (id==6 ? 0<=x<64 && 0<=y<64 : x==y==-1)
 end
 
-function abstraction_experiment_offer(projection,decision,target,note,observations;remaining=nothing)
+function abstraction_experiment_offer(projection,decision,target,note,observations;remaining=nothing,
+                                      receipt_census=nothing,game=nothing)
     command=Tuple(note["command"])
     reach=if !legal_projected_experiment(projection.states[target],command)
         (;status="target_action_unavailable",proof=nothing)
     elseif !isnothing(remaining) && remaining<=0
         (;status="depth_limit",proof=nothing)
     else
-        experiment_reachability(projection,target;depth=isnothing(remaining) ? nothing : remaining-1)
+        experiment_reachability(projection,target;depth=isnothing(remaining) ? nothing : remaining-1,
+            receipt_census,game)
     end
     status=reach.status
     if status in ("policy","achieved")
@@ -900,8 +926,14 @@ function abstraction_experiment_offer(projection,decision,target,note,observatio
 end
 
 function experiment_preparation_reads(proof)
-    return sort!(unique([ref for node in proof["nodes"] for scope in node["scopes"]
-        for ref in projected_receipt_dependencies(scope["versions"])]))
+    reads=String[]
+    for node in proof["nodes"], scope in node["scopes"]
+        append!(reads,projected_receipt_dependencies(scope["versions"]))
+        for source in get(scope,"receipts",())
+            push!(reads,response_field(source,:before),response_field(source,:event))
+        end
+    end
+    return sort!(unique!(reads))
 end
 
 observable_successor(frame,actions) = (frame=frame_key(frame),shape=size(frame),actions=sort(actions))
@@ -925,7 +957,9 @@ end
 candidate at the current dispatch point. No cursor is consumed during preview.
 """
 function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=nothing,
-                                reachability=NamedTuple[],remaining=nothing,observable_successors=false)
+                                reachability=NamedTuple[],remaining=nothing,observable_successors=false,
+                                receipt_census=nothing)
+    game=isnothing(obs) ? nothing : obs.game_id
     for gap in projection.gaps
         gap.reason=="joint_interface_recheck" && gap.issue.reason==:contradictory_pixel_writes || continue
         issue=gap.issue
@@ -945,7 +979,7 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
                 "definition_reads"=>[issue.version],"question"=>question,"command"=>gap.action,
                 "before"=>before,"point"=>[x,y],"competing_values"=>predicted_values,"rule"=>issue.rule,
                 "version"=>issue.version,"history"=>projection.states[gap.state].history,"source"=>issue.source)
-        offer=abstraction_experiment_offer(projection,decision,gap.state,note,reachability;remaining)
+        offer=abstraction_experiment_offer(projection,decision,gap.state,note,reachability;remaining,receipt_census,game)
         isnothing(offer) || return offer
     end
     witnesses = filter(g->g.reason=="abstract_intervention_disagreement",projection.gaps)
@@ -998,7 +1032,7 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
                 "witness_state"=>witness.state,"competing_state"=>witness.other,"command"=>witness.action,
                 "comparisons"=>comparisons)
         observable_successors && (note["observable_successor_version"]=1)
-        offer=abstraction_experiment_offer(projection,decision,witness.state,note,reachability;remaining)
+        offer=abstraction_experiment_offer(projection,decision,witness.state,note,reachability;remaining,receipt_census,game)
         isnothing(offer) || return offer
     end
     return nothing
@@ -1036,7 +1070,7 @@ function preparation_input_states(memory,note,proof,before_ref)
     node=proof["nodes"][note["preparation_node"]]
     version=get(proof,"receipt_transition_contract",0)
     version===0 && return node["belief"]
-    version in (1,2) || error("Unknown preparation receipt contract")
+    version in (1,2,3) || error("Unknown preparation receipt contract")
     previous=get(note,"preparation_previous",nothing)
     if isnothing(previous)
         note["preparation_node"]==proof["root"] && isnothing(get(note,"preparation_origin",nothing)) ||
@@ -1076,7 +1110,7 @@ function settle_experiment_preparation!(memory,note,marker,event,before,after,hi
     boundary=receipt_query_boundary(before,after)
     next_history=[history;event["action"]["id"]]
     version=get(proof,"receipt_transition_contract",0)
-    conditioned=version in (1,2)
+    conditioned=version in (1,2,3)
     known=conditioned ? preparation_targets(node,inputs) : nothing
     possible=conditioned ? preparation_targets(node,[s for (s,truth) in measured if truth!=disproven]) : nothing
     matched=Dict{Int,Set{Int}}()
@@ -1126,7 +1160,7 @@ function live_distinction_projection(knowledge,item,obs,history)
         review_successors=get(item,:review_successors,false),state_history=get(item,:state_history,nothing)).contract
 end
 
-function abstraction_followup(knowledge,decision,obs,history,before_ref;remaining=nothing)
+function abstraction_followup(knowledge,decision,obs,history,before_ref;remaining=nothing,receipt_census=nothing)
     memory=knowledge.projections
     record=get(memory.abstraction_trials,before_ref,nothing)
     isnothing(record) && return nothing
@@ -1171,7 +1205,9 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
     else
         get(active,original["rule"],nothing)==original["version"] || return nothing
     end
-    conditioned=get(proof,"receipt_transition_contract",0) in (1,2)
+    version=get(proof,"receipt_transition_contract",0)
+    conditioned=version in (1,2,3)
+    version==3 && isnothing(receipt_census) && return nothing
     possible=conditioned ? Set{Int}(s for (s,truth) in evaluated if truth!=disproven) : Set{Int}(node["belief"])
     pending=[(index,possible)]
     visited=Dict{Int,Set{Int}}()
@@ -1181,7 +1217,19 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
         isempty(fresh) && continue
         union!(seen,fresh)
         step=proof["nodes"][id]
-        all(r->!(r["state"] in fresh) || valid_versions(r["versions"]),step["scopes"]) || return nothing
+        for transition in step["scopes"]
+            state=transition["state"]
+            state in fresh || continue
+            valid_versions(transition["versions"]) || return nothing
+            if version==3
+                sources=receipt_census(obs.game_id,proof["level"],states[state],step["action"],
+                    [states[t] for t in transition["targets"]])
+                isnothing(sources) && return nothing
+                for source in sources
+                    union!(note["event_reads"],[source.before,source.event])
+                end
+            end
+        end
         targets=preparation_targets(step,fresh)
         for branch in step["branches"]
             next=branch["next"]
@@ -1205,7 +1253,7 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
 end
 
 function choose_observed_goal_step(rec,knowledge,goal,history,decision,pending,max_action_coordinates;
-                                   meters=(),history_agenda=nothing,observable_successors=false)
+                                   meters=(),history_agenda=nothing,observable_successors=false,receipt_census=nothing)
     note = Dict{String,Any}("operation"=>"search_observed_goal","status"=>"unbound_observed_goal")
     isnothing(goal) && return (item=nothing,cursor=nothing,note)
     if !isnothing(pending)
@@ -1232,7 +1280,7 @@ function choose_observed_goal_step(rec,knowledge,goal,history,decision,pending,m
     proof["history_width"] = history_width
     reachability=NamedTuple[]
     distinction = abstraction_experiment(result.projection,decision,goal;knowledge,obs=rec.observation,
-        reachability,remaining=remaining_public_actions(rec),observable_successors)
+        reachability,remaining=remaining_public_actions(rec),observable_successors,receipt_census)
     isempty(reachability) || (proof["experiment_reachability"]=reachability)
     atomic_json(store_path(rec.store,"plans",id * ".json"),proof)
     note["status"] = result.status

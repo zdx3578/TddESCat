@@ -8431,7 +8431,7 @@ def audit_game(public, game):
     from tests.bench.v14_program_process import CoverageHistory
     from tests.bench.v14_policy_evidence import (
         checked_projected_continuations, checked_projected_distinction, checked_projected_receipt_learning,
-        checked_projected_successor_reviews, preparation_history_version,
+        checked_projected_successor_reviews, preparation_history_version, preparation_receipt_reader,
     )
 
     paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
@@ -8556,7 +8556,7 @@ def audit_game(public, game):
     if type(frontier_preparation_version) is not int or frontier_preparation_version not in (0,1):
         raise ValueError("Unsupported frontier preparation version")
     projected_distinction_version=closure_session.get("projected_distinction_version",0)
-    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1,2,3,4,5,6):
+    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1,2,3,4,5,6,7):
         raise ValueError("Unsupported projected distinction version")
     resume_projected_distinctions=projected_distinction_version>=3 and not closure_session["frozen"]
     review_projected_successors=projected_distinction_version>=4
@@ -8733,6 +8733,9 @@ def audit_game(public, game):
                 decision.get("projected_successor_reviews") or projected_refutations and decision.get("projection"))
             preparation_before=(preparation_history_version(prior,frontier_coverage,frontier_scopes)
                                 if projected_preparation or projected_candidates or projected_review else None)
+            preparation_census=(preparation_receipt_reader(frontier_visits,receipt,event["sequence"],
+                frontier_coverage,frontier_scopes)
+                if projected_distinction_version>=7 and (projected_preparation or projected_candidates) else None)
             if frontier_coverage is not None:
                 scope=frontier_scopes.get(raw_context,{"width":1,"receipts":False})
                 frozen_coverage=decision.get("context_coverage")
@@ -8910,7 +8913,7 @@ def audit_game(public, game):
                     receipt=receipt,registry=control_grants,before_typed=before_control_outputs)
             if resume_projected_distinctions:
                 projected_continuations.extend(checked_projected_continuations(decision,event,prior,receipt,
-                    prepared_experiments,preparation_before))
+                    prepared_experiments,preparation_before,receipt_census=preparation_census))
             if review_projected_successors:
                 reviews=checked_projected_successor_reviews(decision,prediction,event,prior,receipt,
                     projected_refutations,preparation_before)
@@ -8920,7 +8923,8 @@ def audit_game(public, game):
                 after_version=(preparation_history_version(response,frontier_coverage,frontier_scopes)
                                if projected_preparation else None),
                 required=projected_distinction_version>=1,require_successors=projected_distinction_version>=2,
-                refutations=projected_refutations)
+                refutations=projected_refutations,receipt_census=preparation_census,
+                require_census=projected_distinction_version>=7)
             projected_learning=checked_projected_receipt_learning(decision,check,event,projected_distinctions,
                 projected_refutations,projected_separators) if learn_projected_changes else ()
             projected_learning_history.extend(projected_learning)

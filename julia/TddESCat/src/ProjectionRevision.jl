@@ -322,14 +322,37 @@ function projection_coverage(memory,id,before,history,action,public_input,target
         source=training,reads=receipts,open_models=String[])
 end
 
-"""Read the comparable confirmed successors from the ordinary public visit index."""
-function receipt_successor_reader(agenda,read_event,read_entry,cutoff,width)
+"""Read comparable confirmed successors from the ordinary public visit index."""
+function receipt_successor_readers(agenda,read_event,read_entry,cutoff,width)
     descriptors=Dict{String,Any}()
     entries=Dict{String,Any}()
     results=Dict{Tuple,Any}()
+    visits=Dict{Tuple,Vector{Int}}()
     event(ref)=get!(()->read_event(ref),descriptors,ref)
     entry(ref)=get!(()->read_entry(event(ref)),entries,ref)
-    return function (input,action,history)
+    function history_version(context,index)
+        haskey(agenda.history_scopes,context) || return nothing
+        cell=public_history_cell(agenda,context,index)
+        return semantic_hash((cell.definition,cell.value))
+    end
+    function matching(game,context,action,preceding,history)
+        key=(game,context,action_key(action),preceding,history)
+        return get!(visits,key) do
+            filter(get(agenda.visits,(context,action_key(action)),Int[])) do index
+                sample=agenda.samples[index]
+                row=event(relation_ref(sample))
+                row["sequence"]<cutoff || return false
+                prior=sample.effects.before_id
+                row["before_ref"]==prior && row["action"]==action ||
+                    error("The indexed public successor changed its original command")
+                receipt_action_history(event,prior,length(preceding)).value==preceding || return false
+                origin=entry(prior).observation
+                return origin.game_id==game && relation_context(origin)==context &&
+                    (isnothing(history) || history_version(context,sample.preceding)==history)
+            end
+        end
+    end
+    function successor(input,action,history)
         preceding=Tuple(last(history,min(length(history),width)))
         context=relation_context(input)
         key=(input.game_id,context,action_key(action),preceding)
@@ -339,18 +362,12 @@ function receipt_successor_reader(agenda,read_event,read_entry,cutoff,width)
             frame=nothing
             actions=nothing
             compatible=true
-            for index in get(agenda.visits,(context,action_key(action)),())
+            for index in matching(input.game_id,context,action,preceding,nothing)
                 sample=agenda.samples[index]
                 ref=relation_ref(sample)
-                row=event(ref)
-                row["sequence"]<cutoff || continue
                 prior=sample.effects.before_id
-                row["before_ref"]==prior && row["action"]==action ||
-                    error("The indexed public successor changed its original command")
-                receipt_action_history(event,prior,length(preceding)).value==preceding || continue
                 origin=entry(prior).observation
-                origin.game_id==input.game_id && origin.levels_completed==input.levels_completed &&
-                    sort(origin.available_actions)==sort(input.available_actions) && last(origin.frames)==before || continue
+                last(origin.frames)==before || continue
                 observed=entry(ref).observation
                 public=projection_public_transition(action,origin,observed,last(observed.frames))
                 push!(sources,(;before=prior,event=ref))
@@ -370,7 +387,39 @@ function receipt_successor_reader(agenda,read_event,read_entry,cutoff,width)
                 actions=compatible ? actions : nothing)
         end
     end
+    function preparation(game,level,state,command,targets)
+        action=concrete_action(Tuple(command))
+        context=semantic_hash([level,state["shape"],state["frame"],state["actions"]])
+        indices=matching(game,context,action,Tuple(state["history"]),state["history_version"])
+        supported=Set{Int}()
+        sources=NamedTuple[]
+        for index in indices
+            sample=agenda.samples[index]
+            ref=relation_ref(sample)
+            before=entry(sample.effects.before_id).observation
+            after=entry(ref).observation
+            receipt_query_boundary(before,after).reason==:continuous && after.state=="NOT_FINISHED" || return nothing
+            outcome=observable_successor(last(after.frames),after.available_actions)
+            matched=false
+            for target in targets
+                outcome.frame==target["frame"] && outcome.shape==Tuple(target["shape"]) &&
+                    outcome.actions==target["actions"] || continue
+                history=target["history"]
+                receipt_action_history(event,ref,length(history)).value==Tuple(history) || continue
+                version=target["history_version"]
+                isnothing(version) || history_version(sample.next_context,index)==version || continue
+                push!(supported,target["id"])
+                matched=true
+            end
+            matched || return nothing
+            push!(sources,(before=sample.effects.before_id,event=ref))
+        end
+        return length(supported)==length(targets) ? sources : nothing
+    end
+    return (;successor,preparation)
 end
+
+receipt_successor_reader(args...) = receipt_successor_readers(args...).successor
 
 function project_qualified_receipt(memory,choice,input,action,history,read_successor)
     rule=choice.model.rule

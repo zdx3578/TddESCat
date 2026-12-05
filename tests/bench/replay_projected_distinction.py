@@ -5,27 +5,37 @@ from pathlib import Path
 import sys
 
 from scripts.v14_public_validation import (
-    checked_question_outcomes, checked_receipt_learning, record_projected_learning, semantic_digest,
+    checked_question_outcomes, checked_receipt_learning, record_projected_learning, response_context, semantic_digest,
 )
 from tests.bench.v14_policy_evidence import (
     checked_projected_continuations, checked_projected_distinction, checked_projected_receipt_learning, checked_projected_successor_reviews,
-    checked_projection_refutation_reads, observable_successor,
+    checked_projection_refutation_reads, observable_successor, preparation_receipt_reader,
 )
 
 
-def replay(run, *, require_successors=False, continuations=None, prepared=None, refutations=None, separators=None):
+def replay(run, *, require_successors=False, continuations=None, prepared=None, refutations=None, separators=None,
+           require_census=False):
     raw = {row["event"]["event_id"]: (row["event"], row["response"]) for row in run["raw"]}
     prepared = {} if prepared is None else prepared
     results = []
+    visits={}
+    if require_census:
+        for ref,(descriptor,_) in raw.items():
+            if descriptor["action"]["id"] and descriptor["before_ref"]:
+                source=raw[descriptor["before_ref"]][1]
+                visits.setdefault(response_context(source),[]).append(ref)
     events = list(raw.values())[-len(run["steps"]):]
     for (event, after), step in zip(events, run["steps"], strict=True):
         prior = raw[event["before_ref"]][1]
         decision, check, prediction = (step[k] for k in ("decision", "check", "prediction"))
+        receipt_census=preparation_receipt_reader(visits,raw.__getitem__,event["sequence"]) if require_census else None
         if continuations is not None:
-            continuations.extend(checked_projected_continuations(decision,event,prior,raw.__getitem__,prepared,None))
+            continuations.extend(checked_projected_continuations(decision,event,prior,raw.__getitem__,prepared,None,
+                receipt_census=receipt_census))
         outcomes = checked_projected_distinction(decision, check, prediction, event, prior, after,
                                                   raw.__getitem__, prepared, required=True,
-                                                  require_successors=require_successors,refutations=refutations)
+                                                  require_successors=require_successors,refutations=refutations,
+                                                  receipt_census=receipt_census,require_census=require_census)
         answer = checked_question_outcomes(decision, check, event, prior, after, (), [], receipt=raw.__getitem__,
                                             prediction=prediction, projected_distinctions=outcomes)
         if separators is not None:
@@ -181,6 +191,8 @@ def observable_successor_cases(packet):
         result.update(projected_learning_cases(packet))
     if "refutation_preparation" in packet:
         result.update(projected_refutation_preparation(packet["refutation_preparation"],refutations))
+    if "preparation_census" in packet:
+        result.update(projected_preparation_census(packet["preparation_census"]))
     return result
 
 
@@ -229,6 +241,62 @@ def projected_refutation_preparation(run, refutations):
     else:
         raise AssertionError("Accepted a successor refutation from another history")
     return dict(refutation_preparation=expected,refutation_mutations_rejected=3)
+
+
+def projected_preparation_census(run):
+    expected=[("census-first","experiment_preparation_confirmed"),
+              ("census-second","experiment_preparation_confirmed"),
+              ("census-third","experiment_preparation_confirmed"),
+              ("census-final","prepared_distinction_observed")]
+    continuations=[]
+    assert replay(run,require_successors=True,require_census=True,continuations=continuations)==expected
+    assert continuations[0]["event"]=="census-second" and continuations[0]["action"]=={"id":2}
+    assert len(continuations)==3 and all(row["served"] for row in continuations)
+
+    def shorten_receipts(case):
+        step=case["steps"][0]
+        scope=step["decision"]["policy"]["preparation"]["nodes"][0]["scopes"][0]
+        scope["receipts"].clear()
+        replace_proof_digest(step)
+
+    def forget_read(case):
+        case["steps"][0]["prediction"]["event_reads"].remove("census-seed")
+
+    def downgrade(case):
+        step=case["steps"][0]
+        step["decision"]["policy"]["preparation"]["receipt_transition_contract"]=2
+        replace_proof_digest(step)
+
+    def insert_comparable_branch(case):
+        raw=case["raw"]
+        start=next(i for i,row in enumerate(raw) if row["event"]["event_id"]=="census-start")
+        original=[deepcopy(row) for row in raw[start:start+3]]
+        original[0]["response"]["frame"]=deepcopy(raw[0]["response"]["frame"])
+        prior=raw[start]["event"]["before_ref"]
+        for i,row in enumerate(original):
+            observed=f"omitted-branch-{i}"
+            row["event"].update(event_id=observed,before_ref=prior)
+            prior=observed
+        original[-1]["response"]["available_actions"]=[4]
+        raw[start]["event"]["before_ref"]=prior
+        for row in raw[start:]:
+            row["event"]["sequence"]+=len(original)
+        raw[start:start]=original
+
+    for change,reason in ((shorten_receipts,"changed its comparable original receipts"),
+                          (forget_read,"original event reads"),
+                          (downgrade,"Unknown preparation receipt contract"),
+                          (insert_comparable_branch,"omitted or unverified public successor")):
+        changed=deepcopy(run)
+        change(changed)
+        try:
+            replay(changed,require_successors=True,require_census=True)
+        except ValueError as exc:
+            if reason not in str(exc):
+                raise
+        else:
+            raise AssertionError(f"Accepted mutation of {reason}")
+    return dict(preparation_census=expected,census_mutations_rejected=4)
 
 
 def successor_review_cases(packet,refutations):

@@ -231,6 +231,92 @@ def observable_successor(raw):
     return dict(frame=frame_digest(frame), shape=[len(frame), len(frame[0])], actions=sorted(raw["available_actions"]))
 
 
+def preparation_receipt_reader(visits, receipt, cutoff, coverage=None, history_scopes=None):
+    from scripts.v14_public_validation import response_context, transition_condition_continuous
+
+    history_scopes=dict(history_scopes or {})
+    cache={}
+
+    def version_matches(required, context, preceding):
+        if required is None:
+            return True
+        scope=history_scopes.get(context)
+        if scope is None or coverage is None:
+            return False
+        definition=semantic_digest(["public_pre_action_suffix",context,scope["width"],scope["receipts"]])
+        return semantic_digest([definition,coverage.suffix(preceding,scope)[0]])==required
+
+    def read(game, level, before_state, command, targets):
+        context=semantic_digest([level,before_state["shape"],before_state["frame"],before_state["actions"]])
+        key=semantic_digest([game,level,before_state,command,targets])
+        if key in cache:
+            return cache[key]
+        action=dict(id=command[0])
+        if command[0]==6:
+            action.update(x=command[1],y=command[2])
+        cache[key]=None
+        supported=set()
+        sources=[]
+        for ref in visits.get(context, ()):
+            witness, after=receipt(ref)
+            if witness["sequence"]>=cutoff or witness["action"]!=action:
+                continue
+            before_ref=witness["before_ref"]
+            _, before=receipt(before_ref)
+            preceding=coverage.rows[ref][0] if coverage is not None else None
+            if (before["game_id"]!=game or response_context(before)!=context
+                    or not projected_state_observed(before_state,before_ref,before,receipt)
+                    or not version_matches(before_state["history_version"],context,preceding)):
+                continue
+            if after["state"]!="NOT_FINISHED" or not transition_condition_continuous(witness,before,after):
+                return None
+            next_context=response_context(after)
+            observed={target["id"] for target in targets if projected_state_observed(target,ref,after,receipt)
+                      and version_matches(target["history_version"],next_context,ref)}
+            if not observed:
+                return None
+            supported.update(observed)
+            sources.append(dict(before=before_ref,event=ref))
+        if supported=={target["id"] for target in targets}:
+            cache[key]=sources
+        return cache[key]
+    return read
+
+
+def confirmed_preparation_reads(receipt_census, game, level, state, command, targets, *, frozen=None):
+    sources=None if receipt_census is None else receipt_census(game,level,state,command,targets)
+    if not sources:
+        raise ValueError("Projected preparation has an omitted or unverified public successor")
+    if frozen is not None and frozen!=sources:
+        raise ValueError("Projected preparation changed its comparable original receipts")
+    return {r[k] for r in sources for k in ("before","event")}
+
+
+def prepared_suffix_reads(proof, states, nodes, start, inputs, game, receipt_census):
+    reads=set()
+    pending=[(start,set(inputs))]
+    visited=defaultdict(set)
+    while pending:
+        index, admitted=pending.pop()
+        fresh=admitted-visited[index]
+        if not fresh:
+            continue
+        visited[index].update(fresh)
+        node=nodes[index]
+        reached=set()
+        for scope in node["scopes"]:
+            if scope["state"] not in fresh:
+                continue
+            targets=[states[t] for t in scope["targets"]]
+            reads.update(confirmed_preparation_reads(receipt_census,game,proof["level"],
+                                                    states[scope["state"]],node["action"],targets))
+            reached.update(scope["targets"])
+        for branch in node["branches"]:
+            target=branch["next"]
+            pending.append((target,reached.intersection(nodes[target]["belief"])))
+    return reads
+
+
 def same_projected_input(original, scope):
     history=original["history"]
     return (all(original[k]==scope[k] for k in ("frame","shape","actions"))
@@ -487,14 +573,15 @@ def checked_observable_distinction(note, found, event, prior, response, receipt,
     return resolved, matched
 
 
-def checked_experiment_policy(proof, note, event, prior, receipt, refutations=None):
+def checked_experiment_policy(proof, note, event, prior, receipt, refutations=None, *,
+                              receipt_census=None, require_census=False):
     from scripts.v14_public_validation import transition_condition_continuous
     states = {s["id"]: s for s in proof["states"]}
     nodes = {n["id"]: n for n in proof["nodes"]}
     root, target = proof["root"], proof["target"]
     comparison = (note.get("comparisons") or [note])[0]
     version = proof.get("receipt_transition_contract", 0)
-    if type(version) is not int or version not in (0, 1, 2):
+    if type(version) is not int or version not in (0, 1, 2, 3) or require_census and version != 3:
         raise ValueError("Unknown preparation receipt contract")
     if (proof["scope"] != "declared_projected_model" or proof["level"] != prior["levels_completed"]
             or len(states) != len(proof["states"]) or list(nodes) != list(range(1, len(proof["nodes"]) + 1))
@@ -531,6 +618,11 @@ def checked_experiment_policy(proof, note, event, prior, receipt, refutations=No
                 raise ValueError("Preparation is illegal or has an empty successor scope")
             sources.update(checked_projection_refutation_reads(scope["versions"],states[s],command,
                                                                event,prior,receipt,refutations))
+            if version==3:
+                if not isinstance(scope.get("receipts"),list):
+                    raise ValueError("Projected preparation lost its frozen receipt census")
+                sources.update(confirmed_preparation_reads(receipt_census,prior["game_id"],proof["level"],
+                    states[s],command,[states[t] for t in scope["targets"]],frozen=scope["receipts"]))
             supported = set()
             for ref, version in scope["versions"].items():
                 if ref != version:
@@ -580,7 +672,7 @@ def checked_experiment_policy(proof, note, event, prior, receipt, refutations=No
     return states, nodes, sources
 
 
-def checked_projected_continuations(decision, event, prior, receipt, prepared, before_version):
+def checked_projected_continuations(decision, event, prior, receipt, prepared, before_version, *, receipt_census=None):
     arbitration = decision.get("task_arbitration") or {}
     projected = [p for p in arbitration.get("candidates", ()) if p.get("projected_distinction")]
     ready = set(arbitration.get("ready", ()))
@@ -618,6 +710,10 @@ def checked_projected_continuations(decision, event, prior, receipt, prepared, b
                 or not observed or not projected_command_legal({"actions": prior["available_actions"]}, command)
                 or not preparing and proof["target"] not in observed):
             raise ValueError("Projected continuation has no legal action in its confirmed state")
+        if proof.get("receipt_transition_contract")==3:
+            possible=[s for s in inputs if projected_state_observed(states[s],previous,prior,receipt) and
+                      (before_version is None or states[s]["history_version"] in (None,before_version))]
+            prepared_suffix_reads(proof,states,nodes,next_node,possible,prior["game_id"],receipt_census)
         if not candidate["ready"]:
             raise ValueError("Confirmed projected continuation lost its service slot")
         frozen = any(c["question"] == question and c.get("projected_distinction") == mark
@@ -638,7 +734,7 @@ def checked_projected_continuations(decision, event, prior, receipt, prepared, b
 
 def checked_projected_distinction(decision, check, prediction, event, prior, response, receipt, prepared, *,
                                   before_version=None, after_version=None, required=False, require_successors=False,
-                                  refutations=None):
+                                  refutations=None, receipt_census=None, require_census=False):
     from scripts.v14_public_validation import receipt_boundary, transition_condition_continuous
     note = decision.get("policy") or {}
     observable_version = note.get("observable_successor_version", 0)
@@ -701,7 +797,8 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
         proof = note["preparation"]
         if previous is not None or mark["phase"] != "preparation" or mark["node"] != proof["root"]:
             raise ValueError("Invalid origin for preparation policy")
-        states, nodes, refs = checked_experiment_policy(proof, note, event, prior, receipt, refutations)
+        states, nodes, refs = checked_experiment_policy(proof, note, event, prior, receipt, refutations,
+            receipt_census=receipt_census, require_census=require_census)
         input_scope = nodes[mark["node"]]["belief"]
         origin = event["event_id"]
         original = note
@@ -715,13 +812,11 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
                 any(v != note.get(k) for k, v in original.items()
                     if k not in ("preparation", "phase", "event_reads", "preparation_node"))):
             raise ValueError("Distinction did not continue its own confirmed preparation")
-        input_scope = prepared[previous][-1] if proof.get("receipt_transition_contract") in (1,2) else nodes[mark["node"]]["belief"]
+        input_scope = prepared[previous][-1] if proof.get("receipt_transition_contract") in (1,2,3) else nodes[mark["node"]]["belief"]
         refs = refs | {origin, previous}
-    if semantic_digest(proof) != mark["digest"] or not refs <= set((prediction or {}).get("event_reads", ())):
-        raise ValueError("Distinction changed its frozen preparation or original event reads")
     node = nodes[mark["node"]]
     version = proof.get("receipt_transition_contract",0)
-    conditioned = version in (1,2)
+    conditioned = version in (1,2,3)
 
     def measured(s, ref, raw, version):
         if not projected_state_observed(states[s], ref, raw, receipt):
@@ -730,6 +825,11 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
         return True if frozen is None else None if version is None else version == frozen
 
     readings = {s: measured(s, event["before_ref"], prior, before_version) for s in input_scope}
+    if previous is not None and version==3:
+        refs.update(prepared_suffix_reads(proof,states,nodes,mark["node"],
+            [s for s, truth in readings.items() if truth is not False],prior["game_id"],receipt_census))
+    if semantic_digest(proof) != mark["digest"] or not refs <= set((prediction or {}).get("event_reads", ())):
+        raise ValueError("Distinction changed its frozen preparation or original event reads")
     inputs = [s for s, value in readings.items() if value is True]
     if prior["state"] != "NOT_FINISHED" or prior["levels_completed"] != proof["level"] or not inputs:
         raise ValueError("Prepared action escaped its frozen before-state")

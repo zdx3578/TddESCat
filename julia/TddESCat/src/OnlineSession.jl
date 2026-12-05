@@ -1384,6 +1384,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     complete_effect_choices=effect_choice_version>=2
     projected_distinction_version=get(session_contract,"projected_distinction_version",0)
     observable_successors=projected_distinction_version>=2
+    check_preparation_receipts=projected_distinction_version>=7
     role_version=get(session_contract,"role_binding_version",0)
     scoped_role_controls=role_version>=2
     click_evidence=get(session_contract,"click_binding_version",0)==1
@@ -1528,8 +1529,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         suspended = (r.suspended for r in values(program_refutations) if
             hasproperty(r,:suspended) && !isnothing(r.suspended.repair))
         program_continuations = Iterators.flatten((values(program_frontier),suspended))
-        receipt_successors=read_projected_receipts ? receipt_successor_reader(relations,
+        successor_readers=read_projected_receipts || check_preparation_receipts ? receipt_successor_readers(relations,
             ref->experiment_event(rec.store,ref),e->experiment_entry(rec.store,e),rec.next_sequence,goal_history_width(knowledge)) : nothing
+        receipt_successors=read_projected_receipts ? successor_readers.successor : nothing
+        receipt_census=check_preparation_receipts ? successor_readers.preparation : nothing
         effect_evidence=(;sequence_by_event=rec.sequence_by_event,
             review_successors=projected_distinction_version>=4,
             confirmation_groups=typed_control_sources ? confirmations.seen : nothing,prediction_training,receipt_successors)
@@ -1557,7 +1560,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         if composing
             observed_pending=goal_pending isa GoalCursor ? goal_pending : nothing
             selection = choose_observed_goal_step(rec,knowledge,goal,history,decision,observed_pending,coordinates;
-                meters,history_agenda=relations,observable_successors)
+                meters,history_agenda=relations,observable_successors,receipt_census)
             item = isnothing(selection.item) ? item : selection.item
             if isnothing(goal)
                 request = argmin(candidate->(get(attempts,action_key(candidate.action),0),
@@ -1607,14 +1610,14 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         resumed_goal=resume_public_goal(goal_pending,relations,knowledge,obs,history,decision,coordinates,meters,remaining;
             before_ref=rec.before_ref,observable_successors)
         goal_offers = public_goal_offers(shared_goals,relations,knowledge,obs,history,decision,
-            coordinates,meters,remaining;before_ref=rec.before_ref,observable_successors,
+            coordinates,meters,remaining;before_ref=rec.before_ref,observable_successors,receipt_census,
             plan_command=learned_goal_plans ? command_id(rec.next_sequence) : nothing)
         isnothing(resumed_goal.offer) || pushfirst!(goal_offers,resumed_goal.offer)
         if composing && !isnothing(get(selection,:distinction,nothing))
             push!(goal_offers,selection.distinction)
         end
         if !frozen
-            followup=abstraction_followup(knowledge,decision,obs,history,rec.before_ref;remaining)
+            followup=abstraction_followup(knowledge,decision,obs,history,rec.before_ref;remaining,receipt_census)
             if !isnothing(followup)
                 filter!(g->get(g.note,"question",nothing)!=followup.note["question"],goal_offers)
                 pushfirst!(goal_offers,followup)

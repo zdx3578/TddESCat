@@ -16,7 +16,7 @@ ORIGINAL = "59f6d1eeb2820c8a396f2c214b47140ebfd84d9e"
 DESIGN = "c9f5aedaa3f4d5703222038bdbf920018c69ea4c"
 REVIEW = "ae8e9e5af4014a6d7e47dd5975172bb8eb71233a"
 REVIEWED_SOURCE = "393034b21c5cbfbdeeec9d1dce5b751a3508fc3b"
-IMPLEMENTATION = "493dfdfa5a1dfbb2118a35b57717dffdf723e11c"
+IMPLEMENTATION = "6d15a2e4db81c664aeeca85bc8fb537058a697f1"
 REVIEW_DIR = "docs/changelog/2026-12-04-全景脑图语义与实现审查"
 CONTROL = "scripts/v14_effect_control_evidence.py"
 CHECK = "scripts/v14_public_validation.py"
@@ -91,10 +91,14 @@ CURRENT = {
     1132: (RECEIPTS, "function reset!("),
     1133: (RECEIPTS, "function decode_receipt("),
     1145: (PLANNING, "function experiment_policy_record("),
+    1147: (CONTRACTS, "function freeze_question_contracts("),
+    1148: (PLANNING, "function settle_experiment_preparation!("),
     1151: (AGENDA, "function task_arbitration("),
     1152: (PREDICTION, "function ranked_public_actions("),
     1153: (CHECK, "def checked_query_contracts("),
+    1155: (PLANNING, "function abstraction_experiment_offer("),
     1156: (GOAL, "function projected_preparation("),
+    1157: (PLANNING, "function preparation_input_states("),
     1158: (PLANNING, "        offer=abstraction_experiment_offer(projection,decision,gap.state,note,reachability;remaining)"),
     1159: (PLANNING, "    witnesses = filter(g->g.reason==\"abstract_intervention_disagreement\",projection.gaps)"),
     1175: (PROGRAM, "function current_program_step("),

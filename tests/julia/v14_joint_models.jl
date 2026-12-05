@@ -289,6 +289,109 @@ const M = TddESCat
     @test answer.reason==:prepared_distinction_observed
     @test route3.check.abstraction_feedback["verdicts"]==["compatible","counterexample"]
 
+    census_root=M.ProjectedState(fill(0x06,3,4),[1],[0])
+    middle=M.ProjectedState(fill(0x07,3,4),[5],[2])
+    seed=packet("census-seed","route-final",census_root,0,22)
+    seen_first=packet("census-seed-first","census-seed",left,1,23)
+    seen_middle=packet("census-seed-middle","census-seed-first",middle,2,24)
+    seen_target=packet("census-seed-target","census-seed-middle",second_result,5,25)
+    census_start=packet("census-start","census-seed-target",census_root,0,26)
+    census_first=packet("census-first","census-start",left,1,27)
+    census_second=packet("census-second","census-first",middle,2,28)
+    census_third=packet("census-third","census-second",second_result,5,29)
+    census_final=packet("census-final","census-third",end_left,2,30)
+    census_prefix=[earlier;route_first;route_second;route_final;seed;seen_first;seen_middle;seen_target;census_start]
+    census_packets=[census_prefix;census_first;census_second;census_third;census_final]
+    agenda=M.RelationAgenda()
+    by_ref=Dict{String,NamedTuple}()
+    for row in census_packets
+        r=row.observation
+        observation=M.PublicObservation(r.game_id,r.guid,r.frames,r.state,r.levels_completed,1,
+            r.action,r.available_actions,r.full_reset)
+        entry=(;row.event,observation)
+        by_ref[row.event["event_id"]]=entry
+        if r.action["id"]==0
+            M.begin_relation_attempt!(agenda,nothing)
+        else
+            prior=by_ref[row.event["before_ref"]]
+            effects=M.observed_effects(prior,entry)
+            M.observe_relations!(agenda,prior,entry,effects,nothing,NamedTuple[],nothing)
+        end
+    end
+    readers(cutoff)=M.receipt_successor_readers(agenda,ref->by_ref[ref].event,
+        event->by_ref[event["event_id"]],cutoff,2)
+    census(cutoff)=readers(cutoff).preparation
+    census_versions=merge(route_versions,Dict(ref=>ref for ref in
+        ("census-seed-first","census-seed-middle","census-seed-target")))
+    census_states=[census_root;route_states[2:end];middle]
+    census_enabled=Dict(i=>Set(key.(s.actions)) for (i,s) in enumerate(census_states))
+    census_labels=Dict(i=>Set([M.frame_key(s.frame)]) for (i,s) in enumerate(census_states))
+    census_edges=merge(route_edges,Dict((1,key(1))=>step_edge(2,["census-seed-first",start_rule.id]),
+        (2,key(2))=>step_edge(7,["census-seed-middle"]),(7,key(5))=>step_edge(3,["census-seed-target"])))
+    census_model=M.PlanningModel(Set(eachindex(census_states)),census_enabled,census_edges,census_labels,census_versions)
+    census_projection=M.GoalProjection(census_model,census_states,Dict(),Set([3]),route_projection.gaps,0,0)
+    prior_route=M.experiment_reachability(census_projection,3)
+    @test first(prior_route.proof["nodes"])["rank"]==2
+    evidence=census(census_first.event["sequence"])
+    function wire_state(i)
+        return M.parse_json(M.canonical_bytes(M.experiment_state(census_projection,i)))
+    end
+    @test isnothing(evidence("observable",0,wire_state(2),key(5),[wire_state(3)]))
+    observed_other=merge(wire_state(3),Dict("id"=>8,"actions"=>first_result.actions))
+    all_branches=evidence("observable",0,wire_state(2),key(5),[wire_state(3),observed_other])
+    @test Set(["left-witness","direct-observation"]) ⊆ Set(r.event for r in all_branches)
+    left_context=M.relation_context(raw(left,1))
+    agenda.history_scopes[left_context]=M.RelationHistoryScope(1,true)
+    sample=only(s for s in agenda.samples if M.relation_ref(s)=="left-witness")
+    cell=M.public_history_cell(agenda,left_context,sample.preceding)
+    scope=merge(wire_state(2),Dict("history_version"=>M.semantic_hash((cell.definition,cell.value))))
+    @test evidence("observable",0,scope,key(5),[wire_state(3),observed_other])==all_branches
+    scope["history_version"]="unseen-history-version"
+    @test isnothing(evidence("observable",0,scope,key(5),[wire_state(3),observed_other]))
+    delete!(agenda.history_scopes,left_context)
+    ordinary=readers(census_first.event["sequence"]).successor
+    single=ordinary(census_start.observation,Dict("id"=>1),[0])
+    @test single.frame==left.frame && single.actions==left.actions &&
+        single.sources==[(before="census-seed",event="census-seed-first")]
+    @test isnothing(ordinary(raw(left,1),Dict("id"=>5),[1]).frame)
+    without_bypass=M.PlanningModel(census_model.states,census_model.enabled,
+        filter(p->first(p)!=(2,key(2)),census_edges),census_labels,census_versions)
+    blocked=M.GoalProjection(without_bypass,census_states,Dict(),Set([3]),route_projection.gaps,0,0)
+    @test M.experiment_reachability(blocked,3;receipt_census=evidence,game="observable").status=="incomplete"
+    census_knowledge=M.OnlineKnowledge()
+    push!(census_knowledge.active,start_model)
+    census_offer=M.abstraction_experiment(census_projection,decision(1),sem;knowledge=census_knowledge,
+        obs=census_start.observation,observable_successors=true,receipt_census=evidence)
+    census_proof=census_offer.note["preparation"]
+    @test census_proof["receipt_transition_contract"]==3
+    @test first(census_proof["nodes"])["rank"]==3 && "census-seed-middle" in census_offer.note["event_reads"]
+    c1,c1_answer=confirm!(census_knowledge.projections,census_offer,census_start,census_first,[0])
+    @test c1_answer.reason==:experiment_preparation_confirmed
+    census_knowledge.projections=M.unpack_cognition(M.parse_json(M.JSON.json(M.pack_cognition(census_knowledge.projections))))
+    function projected_item(action,after)
+        contract=(status="witnessed_base",frame=last(after.observation.frames),
+            coverage=(frame_complete=true,action_complete=true,next_actions=after.observation.available_actions))
+        return (;ranked=[merge(only(decision(action).ranked),(;projection_contract=contract))])
+    end
+    c2_reader=census(census_second.event["sequence"])
+    missing_future(game,level,state,a,targets)=Tuple(a)==key(5) ? nothing : c2_reader(game,level,state,a,targets)
+    c2_item=projected_item(2,census_second)
+    @test isnothing(M.abstraction_followup(census_knowledge,c2_item,census_first.observation,[0,1],"census-first";
+        receipt_census=missing_future))
+    c2_offer=M.abstraction_followup(census_knowledge,c2_item,census_first.observation,[0,1],"census-first";
+        receipt_census=c2_reader)
+    @test c2_offer.item.action==Dict("id"=>2) && c2_offer.note["question"]==census_offer.note["question"]
+    c2,c2_answer=confirm!(census_knowledge.projections,c2_offer,census_first,census_second,[0,1];projected_predecessor="census-first")
+    @test c2_answer.reason==:experiment_preparation_confirmed
+    c3_offer=M.abstraction_followup(census_knowledge,projected_item(5,census_third),census_second.observation,[0,1,2],"census-second";
+        receipt_census=census(census_third.event["sequence"]))
+    c3,c3_answer=confirm!(census_knowledge.projections,c3_offer,census_second,census_third,[0,1,2];projected_predecessor="census-second")
+    @test c3_answer.reason==:experiment_preparation_confirmed
+    c4_offer=M.abstraction_followup(census_knowledge,decision(2),census_third.observation,[0,1,2,5],"census-third";
+        receipt_census=census(census_final.event["sequence"]))
+    c4,c4_answer=confirm!(census_knowledge.projections,c4_offer,census_third,census_final,[0,1,2,5];projected_predecessor="census-third")
+    @test c4_answer.reason==:prepared_distinction_observed
+
     session_changed=packet("preparation-unread","fresh-root",left,1,8;guid="other-session")
     boundary_step,boundary_answer=confirm!(M.ProjectionMemory(),offer,origin,session_changed,[0])
     @test boundary_step.check.abstraction_feedback["boundary"]=="different_session"
@@ -321,6 +424,7 @@ const M = TddESCat
             repeated_refutation=(raw=[base;wire.([direct,reset_for_support,support_input,support])],steps=[duplicate]),
             repeated_separator=(raw=[base;wire.([prepared,confirmed_reset,same_input,same_output])],steps=[duplicate_separator]),
             refutation_preparation=(raw=wire.([earlier;route_first;route_second;route_final]),steps=[route1,route2,route3]),
+            preparation_census=(raw=wire.(census_packets),steps=[c1,c2,c3,c4]),
             successor_review=merge(reuse_evidence,(raw=wire.(reuse_evidence.raw),)),observable=true))
     end
 end
