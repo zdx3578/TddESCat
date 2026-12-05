@@ -224,6 +224,30 @@ function singleton_output_row(table)
     return only(keys(table.rows))
 end
 
+function bound_parent_predictions(relation,inputs,reads,before,families)
+    image=relation.image
+    registry,definitions=registry_from(image.signature,image.library)
+    root=relation.structure.definition["definition"]
+    parents=output_prediction_parents(root["body"],registry,definitions)
+    isempty(parents) && return NamedTuple[]
+    evaluation=relation_effect_inputs(image,inputs.bindings,before;inputs.name,
+        interface_rows=inputs.counts,inputs.previous_action)
+    return map(parents) do definition
+        scope=only(r.scope for r in reads if r.definition==definition)
+        comparable=families[definition]==string(relation.family) &&
+            definitions[definition]["result_sort"]==root["result_sort"]
+        comparable || return (;definition,scope,status=:incomparable,value=nothing)
+        program=wire_text(wire_call(definition,[wire_slot(0)]))
+        table=execute_output_relation(merge(image,(;program)),evaluation)
+        complete=table.enumerated && table.domain_complete && table.witnesses_complete &&
+            !isnothing(table.completion_ref)
+        value=singleton_output_row(table)
+        status=!complete ? :unread : isempty(table.rows) ? :outside_domain :
+            isnothing(value) ? :ambiguous : :predicted
+        return (;definition,scope,status,value)
+    end
+end
+
 """Locate a closed, empty output on a complete and uniquely grounded input."""
 function unobserved_output_cell(relation,inputs,before)
     image=relation.image

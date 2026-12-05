@@ -90,6 +90,26 @@ end
 
 control_training_reads(claim) = view(claim.reads,1:claim.qualification_origin.read_count)
 
+function freeze_parent_predictions(item,training)
+    forecasts=map(item.forecasts) do group
+        parents=Dict{Int,Vector{NamedTuple}}()
+        claims=map(group.claims) do q
+            q.holds===true && !isempty(get(get(q,:qualification_origin,(;)),:ancestor_evidence,())) || return q
+            comparisons=get!(parents,q.port) do
+                part=group.choice.fragments[q.port]
+                relation=group.choice.model.effects[q.port].output_relation
+                sources=training(relation.structure)
+                sources.evidence==q.qualification_origin.ancestor_evidence ||
+                    error("Parent comparison changed the original prediction sources")
+                NamedTuple[bound_parent_predictions(relation,part.output_inputs,q.output_reads,q.before_ref,sources.families)...]
+            end
+            return isempty(comparisons) ? q : merge(q,(parent_predictions=comparisons,))
+        end
+        return merge(group,(;claims))
+    end
+    return merge(item,(;forecasts))
+end
+
 function residual_omission_probe(q)
     comparison=q.residual_omissions
     head=first(q.output_reads)

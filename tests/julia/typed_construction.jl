@@ -189,6 +189,7 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=(),tr
     end
     function settle(k,r,decision)
         item=first(decision.ranked)
+        isnothing(prediction_training) || (item=T.freeze_parent_predictions(item,prediction_training))
         arb=T.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
             conditional=false,object_probes=false)
         @test arb.choice.action==r.result.observation.action
@@ -243,6 +244,12 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=(),tr
         @test any(row->row.status==:supported,read.check.effect_query_checks)
         @test isempty(read.check.typed_control_gains) && isempty(read.decision.adopted_proofs)
         @test isnothing(motion_item(decide(k,ancestor_repeat)).chosen)
+        declared=first(q for q in read.decision.effect_declarations if q.semantics==:sufficient && q.holds===true)
+        observed=only(row for row in read.check.effect_query_checks if row.query_ref==declared.query_ref)
+        parent_prediction=only(declared.parent_predictions)
+        @test parent_prediction.definition==definition && parent_prediction.value==(11,0)
+        @test declared.value==(12,0) && observed.parent_comparison.observed==declared.value
+        @test !observed.parent_comparison.outside && only(observed.parent_comparison.comparisons).outcome==:derived_supported
         push!(traces,read)
     end
     @test isnothing(motion_item(decide(k,supporting)).chosen)
@@ -259,6 +266,14 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=(),tr
         confirmation_groups=groups)).definition==qualified.definition
     actual_use=settle(k,later_use,first_use)
     @test only(actual_use.decision.adopted_proofs).control_validation==confirmation
+    if !isnothing(prediction_training)
+        definition=parent_relation.structure.definition["stable_id"]
+        @test confirmation.parent_distinctions==[definition]
+        @test only(first_validation.check.typed_control_gains).current==confirmation
+        observed=only(row for row in actual_use.check.effect_query_checks
+            if row.query_ref==only(actual_use.decision.adopted_proofs).query_ref)
+        @test observed.parent_comparison.outside && only(observed.parent_comparison.comparisons).outcome==:derived_supported
+    end
     @test isempty(actual_use.check.typed_control_gains)
     @test any(row->row.status==:supported,actual_use.check.effect_query_checks)
     append!(traces,(first_validation,actual_use,settle(k,other,decide(k,other))))
@@ -325,6 +340,10 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=(),tr
     @test own.origin.choice.status==:refuted && own_impact.source==own.id
     @test own_impact.event==own_impact.source_event==first_failure.example.event
     @test own_impact.status==:recheck && isnothing(own_impact.survivor)
+    if !isnothing(prediction_training)
+        comparison=only(row.parent_comparison for row in failed.check.effect_query_checks if row.query_ref==adopted.query_ref)
+        @test only(comparison.comparisons).outcome==:both_refuted
+    end
     @test Set((c.space[2],only(c.values)) for c in own_impact.causes)==
         Set([(own.origin.choice.definition,own.origin.choice.qualification),
             (first(own.origin.choice.operands).definition,first(own.origin.choice.operands).scope)])
@@ -350,6 +369,7 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=(),tr
         end
         T.atomic_json(ENV["TD_TEST_PREDICTION_REVALIDATION"],(;traces,packets,groups,training_proofs,effect_read_dependencies_version=3,
             typed_prediction_training_version=isnothing(prediction_training) ? 0 : 1,
+            parent_prediction_comparison_version=isnothing(prediction_training) ? 0 : 1,
             restored=claims(restored),restored_proof=only(values(motion_item(restored).chosen.proofs))))
     end
 end

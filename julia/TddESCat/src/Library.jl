@@ -809,7 +809,7 @@ function typed_prediction_training_reader(directory)
     return function (structure)
         registry=Dict(op["symbol"]=>op for op in structure.signature["operators"])
         parents=sort!([e["stable_id"] for e in structure.library if scene_prediction_definition(e["definition"],registry)])
-        isempty(parents) && return (;evidence=NamedTuple[],reads=String[])
+        isempty(parents) && return (;evidence=NamedTuple[],reads=String[],families=Dict{String,String}())
         ref=get(learning_head(directory),"construction",nothing)
         isnothing(ref) && error("Prediction parents lack their original construction publication")
         if loaded[]!=ref
@@ -821,14 +821,15 @@ function typed_prediction_training_reader(directory)
                 definition=row["stable_id"]
                 get!(sources,definition) do
                     evidence=(;definition,question=proof["question"],evidence=proof["evidence_ref"])
-                    (;evidence,reads=typed_publication_training_reads(proof))
+                    (;evidence,reads=typed_publication_training_reads(proof),family=proof["structure"]["family"])
                 end
             end
             loaded[]=ref
         end
         all(haskey(sources,p) for p in parents) || error("Prediction parent lacks its original typed proof")
         return (evidence=[sources[p].evidence for p in parents],
-                reads=sort!(unique([r for p in parents for r in sources[p].reads])))
+                reads=sort!(unique([r for p in parents for r in sources[p].reads])),
+                families=Dict(p=>sources[p].family for p in parents))
     end
 end
 

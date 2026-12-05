@@ -60,6 +60,7 @@ def replay_control_sources(packet):
     read_training = output_observation_proofs(None, evidence=published)
     training = set().union(*(typed_publication_training_reads(p) for p in packet["training_proofs"]))
     ancestry = packet.get("typed_prediction_training_version") == 1
+    parent_comparisons = packet.get("parent_prediction_comparison_version") == 1
     ledger, results = {}, {}
     choice_rechecks = any("effect_choice_context" in r["decision"] for r in packet["traces"])
     same_receipt = packet.get("effect_read_dependencies_version") == 3
@@ -97,6 +98,7 @@ def replay_control_sources(packet):
                 declared, record, frozen, event, prior, response, earlier,
                 require_image=True, typed_output_feedback=history, require_typed_output_reads=True,
                 control_groups=packet["groups"], read_training=read_training, require_training_ancestry=ancestry,
+                require_parent_comparisons=parent_comparisons,
             )
 
         facts, adopted = audit(check, prediction, ledger)
@@ -147,6 +149,34 @@ def replay_control_sources(packet):
             reconstruct(decision,check)
         gains = check["typed_control_gains"]
         results[ref] = {"observed":len(facts),"qualification_changes":len(gains),"adopted":len(adopted)}
+        if parent_comparisons and ref == "scope-support":
+            q = next(q for q in decision["effect_declarations"] if q.get("parent_predictions") and q["semantics"]=="sufficient")
+            key = q["query_ref"]
+            for remove in (False,True):
+                declared, forecast = deepcopy(decision), deepcopy(prediction)
+                changed = next(q for q in declared["effect_declarations"] if q["query_ref"]==key)
+                pre = forecast["predicted_values"]["claim-"+key]
+                if remove:
+                    del changed["parent_predictions"]
+                    del pre["parent_predictions"]
+                else:
+                    changed["parent_predictions"][0]["value"] = [12,0]
+                    pre["parent_predictions"] = changed["parent_predictions"]
+                corruptions += expect_rejection(lambda: audit(check,forecast,deepcopy(previous),declared),
+                                                "differ from the original frozen outputs")
+            changed = deepcopy(check)
+            row = next(r for r in changed["effect_query_checks"] if r["query_ref"]==key)
+            row["parent_comparison"]["comparisons"][0]["outcome"] = "shared_support"
+            corruptions += expect_rejection(lambda: audit(changed,prediction,deepcopy(previous)),
+                                            "did not follow the original confirmed output")
+        if parent_comparisons and ref == "scope-adopted":
+            declared, forecast = deepcopy(decision), deepcopy(prediction)
+            proof, = declared["adopted_proofs"]
+            key = proof["query_ref"]
+            assert proof["control_validation"]["parent_distinctions"]
+            del proof["control_validation"]["parent_distinctions"]
+            forecast["predicted_values"]["control-proof-"+key] = proof
+            corruptions += expect_rejection(lambda: audit(check,forecast,deepcopy(previous),declared),"source-qualified")
         if ref == "scope-repeat-parent-training":
             archived = next(q for q in decision["effect_declarations"] if q["semantics"] == "sufficient")
             key = archived["query_ref"]

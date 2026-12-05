@@ -193,6 +193,7 @@ function receipt_action_item(item;contracts=())
             open=merge(compact,(;q.open_owner,q.operand,output_interface=effect_query_interface(q)))
             hasproperty(q,:joint_prediction) && (open=merge(open,(;q.joint_prediction)))
             hasproperty(q,:qualification_origin) && (open=merge(open,(;q.qualification_origin,q.output_revalidation)))
+            hasproperty(q,:parent_predictions) && (open=merge(open,(;q.parent_predictions)))
             hasproperty(q,:residual_omissions) && (open=merge(open,(;q.residual_omissions)))
             return hasproperty(q,:output_reads) ? merge(open,(;q.output_reads)) : open
         end
@@ -1331,6 +1332,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
     prediction_training=typed_control_sources && get(session_contract,"typed_prediction_training_version",0)==1 ?
         typed_prediction_training_reader(store_path(rec.store,"publication")) : nothing
+    compare_parent_predictions=!isnothing(prediction_training) && get(session_contract,"parent_prediction_comparison_version",0)==1
     residual_omission_version=get(session_contract,"residual_omission_contract",0)
     residual_omissions=typed_control_sources && residual_omission_version in (1,2,3,4)
     residual_omission_experiments=residual_omissions && residual_omission_version in (2,3,4)
@@ -1992,6 +1994,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             append!(plan_reads,[projected.training;projected.reads])
         end
         residual_omissions && (item=freeze_residual_omissions(item,knowledge,obs,decision.groups))
+        compare_parent_predictions && (item=freeze_parent_predictions(item,prediction_training))
         claims = [q for group in item.forecasts for q in group.claims]
         for claim in claims
             append!(plan_reads,claim.reads)

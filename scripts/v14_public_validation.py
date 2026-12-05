@@ -665,6 +665,66 @@ def checked_prediction_training_ancestry(query, head, training, origin, predicti
         raise ValueError("Typed output omitted its prediction ancestors' training reads")
 
 
+def checked_parent_predictions(query, frozen, cache, read_training, *, required):
+    from tests.bench.v16_relation_evidence import guard_operand_rows, scene_prediction_definition
+
+    if not required and "parent_predictions" not in query and "parent_predictions" not in frozen:
+        return ()
+    sources = {r["definition"]:r for r in (query.get("qualification_origin") or {}).get("ancestor_evidence", ())}
+    expected = []
+    if query["holds"] is True and sources:
+        expression = query["expression"]
+        ops, definitions = open_effect_registry(expression, cache)
+        root = definitions[expression["definition"]["stable_id"]]
+        operation = ops[root["body"]["operator"]].get("descriptor", {})
+        operands = root["body"]["args"] if operation.get("kind") == "ExpectedRows" else ()
+        scopes = {r["definition"]:r["scope"] for r in query["output_reads"]}
+        for operand in operands:
+            ref = operand.get("operator")
+            parent = definitions.get(ref)
+            if parent is None or not scene_prediction_definition(parent, ops):
+                continue
+            if operand["args"] != [dict(kind="Param",index=0)] or ref not in sources or read_training is None:
+                raise ValueError("Frozen parent prediction lost its original before binding")
+            source = sources[ref]
+            proof = read_training(ref,source["evidence"],source["question"])
+            comparable = (proof["structure"]["family"] == expression["family"]
+                          and parent["result_sort"] == root["result_sort"])
+            value, status = None, "incomparable"
+            if comparable:
+                rows = guard_operand_rows(operand,[None],ops,definitions,cache["selected_relation_tables"])
+                status = "outside_domain" if not rows else "predicted" if len(rows) == 1 else "ambiguous"
+                if len(rows) == 1:
+                    value = list(next(iter(rows)))
+            expected.append(dict(definition=ref,scope=scopes[ref],status=status,value=value))
+    if query.get("parent_predictions") != (expected or None) or frozen.get("parent_predictions") != (expected or None):
+        raise ValueError("Parent predictions differ from the original frozen outputs")
+    return expected
+
+
+def checked_parent_comparison(query, row, parents, observed, groups, training):
+    if not parents:
+        if "parent_comparison" in row:
+            raise ValueError("Parent comparison has no original frozen predictions")
+        return ()
+    outcomes = []
+    value = observed if isinstance(observed,list) else [observed]
+    for parent in parents:
+        status = parent["status"]
+        if status == "predicted":
+            if observed is None:
+                status = "unread"
+            elif value == parent["value"]:
+                status = "shared_support" if observed == query["value"] else "parent_supported"
+            else:
+                status = "derived_supported" if observed == query["value"] else "both_refuted"
+        outcomes.append(dict(definition=parent["definition"],outcome=status))
+    outside = outside_confirmation_sources(groups or {},row["event"],training)
+    if row.get("parent_comparison") != dict(observed=observed,outside=outside,comparisons=outcomes):
+        raise ValueError("Parent comparison did not follow the original confirmed output")
+    return [r["definition"] for r in outcomes if outside and r["outcome"]=="derived_supported"]
+
+
 def checked_typed_control_source(query, frozen, head, evidence, adopted, prediction, event, earlier,
                                  groups, read_training, *, require_training_ancestry=False, cache=None):
     origin = query.get("qualification_origin")
@@ -1464,7 +1524,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                             require_image=False, require_base_outputs=False, typed_output_feedback=None,
                             require_typed_output_reads=False, learn_typed_outputs=True, read_joint_certificate=None,
                             joint_output_gains=None, control_groups=None, read_training=None, typed_control_gains=None,
-                            require_training_ancestry=False,
+                            require_training_ancestry=False, require_parent_comparisons=False,
                             residual_receipt=None, validate_residual_proof=None, residual_omission_readings=None):
     if "adopted_proofs" not in decision:
         if check.get("joint_output_gains"):
@@ -1607,6 +1667,9 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
             evidence = typed_output_feedback.get((q["definition"], q["qualification"])) if head is not None else None
             training = checked_typed_control_source(q,pre,head,evidence,control_proofs.get(ref),prediction,event,earlier,
                 control_groups,read_training,require_training_ancestry=require_training_ancestry,cache=open_reads)
+        parents = checked_parent_predictions(q,pre,open_reads,read_training,required=require_parent_comparisons)
+        if parents and row["event"] != event["event_id"]:
+            raise ValueError("Parent comparison moved to a different confirmed event")
         omission = None
         if residual_receipt is not None or any("residual_omissions" in entry for entry in (q, pre, row)):
             if q.get("residual_omissions") is not None and not set(q["reads"]) <= set(prediction["event_reads"]):
@@ -1650,6 +1713,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         negative_total = (question_effects is not None and q["guard"] == "disproven" and
                           q.get("semantics") == "total" and q["holds"] is False)
         if row["status"] not in ("supported","refuted") or not (positive_guard or negative_total) or q["window"] != "final":
+            checked_parent_comparison(q,row,parents,None,control_groups,training)
             continue
         if negative_total and any(pre.get(k) != q[k] for k in ("guard","semantics")):
             raise ValueError("Negative total forecast changed its frozen qualification")
@@ -1662,6 +1726,9 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
             role = numeric_port_role(numeric_scope,prior["frame"][-1],numeric_groups(-1))
         else:
             role = independently_read_port(q,row,prior["frame"][-1],response["frame"][-1])
+        if parents and not (role or original_output or (q.get("joint_prediction") or {}).get("scope")):
+            raise ValueError("Parent comparison lacks its independently measured output")
+        distinctions = checked_parent_comparison(q,row,parents,row.get("raw_value"),control_groups,training)
         if head is not None and learn_typed_outputs and positive_guard and q["holds"] is True and (
                 role or original_output) and q["reads"] and set(q["reads"]) <= earlier:
             if row["event"] != event["event_id"] or row["applicability"] != "applicable":
@@ -1674,6 +1741,8 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                         and row["joint_status"]=="established") and outside_confirmation_sources(control_groups,event["event_id"],training)):
                     validation = dict(event=event["event_id"],query=ref,sequence=event["sequence"],
                                       group=control_groups.get(event["event_id"],event["event_id"]))
+                    if distinctions:
+                        validation["parent_distinctions"] = distinctions
                 update["control_validation"]=validation
                 pending = bool(q["output_revalidation"])
                 original = None if pending else retained
@@ -7902,6 +7971,10 @@ def audit_game(public, game):
     if type(typed_prediction_training_version) is not int or typed_prediction_training_version not in (0,1):
         raise ValueError("Unsupported typed prediction training version")
     require_training_ancestry=typed_control_sources and typed_prediction_training_version==1
+    parent_prediction_comparison_version=closure_session.get("parent_prediction_comparison_version",0)
+    if type(parent_prediction_comparison_version) is not int or parent_prediction_comparison_version not in (0,1):
+        raise ValueError("Unsupported parent prediction comparison version")
+    require_parent_comparisons=require_training_ancestry and parent_prediction_comparison_version==1
     residual_omission_version=closure_session.get("residual_omission_contract",0)
     if type(residual_omission_version) is not int or residual_omission_version not in (0,1,2,3,4):
         raise ValueError("Unsupported residual omission contract version")
@@ -8177,7 +8250,7 @@ def audit_game(public, game):
                 learn_typed_outputs=not closure_session.get("frozen",False),read_joint_certificate=joint_certificate,
                 joint_output_gains=joint_output_gains,control_groups=control_groups if typed_control_sources else None,
                 read_training=read_output_proof if typed_control_sources else None,typed_control_gains=typed_control_gains,
-                require_training_ancestry=require_training_ancestry,
+                require_training_ancestry=require_training_ancestry,require_parent_comparisons=require_parent_comparisons,
                 residual_receipt=receipt if residual_omissions else None,validate_residual_proof=validate_residual_proof,
                 residual_omission_readings=residual_omission_readings)
             effect_reads=None

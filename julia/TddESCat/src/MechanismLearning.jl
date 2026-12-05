@@ -525,6 +525,25 @@ function settle_residual_omissions(q,model,part,before,after,groups,boundary,eff
     return (;group,actual,results)
 end
 
+function settle_parent_predictions(q,row,groups)
+    observed=row.status in (:supported,:refuted) ? row.raw_value : nothing
+    value=observed isa Tuple ? observed : (observed,)
+    comparisons=map(q.parent_predictions) do parent
+        outcome=if parent.status!=:predicted
+            parent.status
+        elseif isnothing(observed)
+            :unread
+        elseif value==parent.value
+            row.status==:supported ? :shared_support : :parent_supported
+        else
+            row.status==:supported ? :derived_supported : :both_refuted
+        end
+        (;parent.definition,outcome)
+    end
+    outside=outside_confirmation_sources(groups,row.event,control_training_reads(q))
+    return (;observed,outside,comparisons)
+end
+
 function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing,before_frame=nothing,
                                 original_program_outputs=Dict(),sequence=0,joint_output_gains=nothing,dependency_updates=nothing,
                                 learning_changes=nothing,confirmation_groups=nothing,typed_control_gains=nothing,
@@ -626,6 +645,8 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
             isnothing(observation) || (row=merge(row,(;joint_row=observation.row)))
             alternatives && (row=merge(row,(;joint_port_status=Symbol(get(assessments,q.channel,"unknown")))))
             isnothing(settled) || (row=merge(row,(residual_omissions=settled,)))
+            comparison=hasproperty(q,:parent_predictions) ? settle_parent_predictions(q,row,confirmation_groups) : nothing
+            isnothing(comparison) || (row=merge(row,(parent_comparison=comparison,)))
             if get(q,:open_owner,nothing)!==nothing || hasproperty(q,:port) && hasproperty(group.choice.model,:effects) &&
                     hasproperty(group.choice.model.effects[q.port],:output_relation) && !isnothing(group.choice.model.effects[q.port].output_relation)
                 prior=get(knowledge.query_feedback,(row.definition,row.qualification),nothing)
@@ -665,6 +686,10 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                             outside_confirmation_sources(confirmation_groups,effects.event_id,control_training_reads(q))
                         validation=(event=effects.event_id,query=q.query_ref,sequence,
                             group=confirmation_group(confirmation_groups,effects.event_id))
+                        if !isnothing(comparison)
+                            distinctions=[p.definition for p in comparison.comparisons if p.outcome==:derived_supported]
+                            isempty(distinctions) || (validation=merge(validation,(parent_distinctions=distinctions,)))
+                        end
                     end
                     evidence=merge(evidence,(control_validation=validation,))
                     pending=!isempty(q.output_revalidation)
