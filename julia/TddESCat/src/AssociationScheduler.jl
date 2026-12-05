@@ -208,12 +208,12 @@ function experiment_entry(store,event)
     return (;event,observation)
 end
 
-function primitive_experiment_history(store,before)
+function receipt_action_history(read_event,before,width)
     actions=Int[]
     reads=String[]
-    for _ in 1:2
+    for _ in 1:width
         isnothing(before) && break
-        row=experiment_event(store,before)
+        row=read_event(before)
         id=row["action"]["id"]
         pushfirst!(actions,id)
         pushfirst!(reads,before)
@@ -222,6 +222,9 @@ function primitive_experiment_history(store,before)
     end
     return (;value=Tuple(actions),reads)
 end
+
+primitive_experiment_history(store,before) =
+    receipt_action_history(ref->experiment_event(store,ref),before,2)
 
 function freeze_prefix_responses(store,agenda,experiment,item,obs,before;cell=nothing)
     queries=Dict{String,NamedTuple}()

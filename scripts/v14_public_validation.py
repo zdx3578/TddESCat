@@ -598,7 +598,53 @@ def active_effect_control(evidence):
     return evidence.get("control_validation", evidence) if evidence and evidence["status"] == "supported" else None
 
 
-def checked_projected_effect_steps(steps, prediction, event, ledger, decision_at, *, include_head, adopted=()):
+def checked_receipt_successor(witness, action, dispatch, receipt, visits, *, live=False):
+    """Recompute the matching public frame and legal menu from confirmed transactions."""
+    from tests.bench.v14_computation_process import frame_identity
+    from tests.bench.v14_policy_evidence import projected_public_history
+
+    source, actual = receipt(witness["source"])
+    _, origin = receipt(source["before_ref"])
+    before = origin["frame"][-1]
+    after = actual["frame"][-1]
+    cutoff = witness["cutoff"]
+    if (type(cutoff) is not int or not source["sequence"] < cutoff <= dispatch["sequence"]
+            or source["action"] != witness["action"] or witness["action"] != action
+            or witness["game"] != origin["game_id"] or witness["level"] != origin["levels_completed"]
+            or witness["context"] != response_context(origin) or witness["actions"] != sorted(origin["available_actions"])
+            or witness["before"] != frame_identity(before)[1] or witness["after"] != frame_identity(after)[1]
+            or witness["next_actions"] != sorted(actual["available_actions"])):
+        raise ValueError("Receipt successor changed its original public scope")
+    if live:
+        prior_ref = dispatch["before_ref"]
+        _, prior = receipt(prior_ref)
+        if (prior["game_id"] != witness["game"] or response_context(prior) != witness["context"]
+                or prior["frame"][-1] != before
+                or projected_public_history(prior_ref, len(witness["history"]), receipt) != witness["history"]):
+            raise ValueError("Receipt successor does not match the actual dispatch input")
+    matches = []
+    for ref in visits.get(witness["context"], ()):
+        row, response = receipt(ref)
+        if row["sequence"] >= dispatch["sequence"] or row["action"] != action:
+            continue
+        prior_ref = row["before_ref"]
+        _, prior = receipt(prior_ref)
+        if (prior["game_id"] != witness["game"] or prior["frame"][-1] != before or
+                projected_public_history(prior_ref, len(witness["history"]), receipt) != witness["history"]):
+            continue
+        if (not transition_condition_continuous(row, prior, response) or response["state"] != "NOT_FINISHED"
+                or response["frame"][-1] != after or sorted(response["available_actions"]) != witness["next_actions"]):
+            raise ValueError("Comparable public receipts disagree on this successor")
+        if row["sequence"] < cutoff:
+            matches.append(dict(before=prior_ref, event=ref))
+    if (matches != witness["sources"] or not any(row["event"] == witness["source"] for row in matches)
+            or frame_identity(after)[0] != frame_identity(before)[0]):
+        raise ValueError("Receipt successor omitted its comparable original evidence")
+    return before, after
+
+
+def checked_projected_effect_steps(steps, prediction, event, ledger, decision_at, *, include_head, adopted=(),
+                                   receipt_checker=None):
     """Recheck the earlier receipt used by each projected control port."""
     reads = set(prediction.get("event_reads", ()))
     scope_fields = ("port", "channel", "definition", "qualification", "semantic_digest")
@@ -608,6 +654,9 @@ def checked_projected_effect_steps(steps, prediction, event, ledger, decision_at
             aid, x, y = action
             action = dict(id=aid, x=x, y=y) if aid == 6 else dict(id=aid)
         ports = {}
+        joint_widths = set()
+        values = step.get("queries", step.get("expected", {}))
+        witness = step.get("receipt_successor")
         for proof in step.get("control_proofs", ()):
             held = proof["control_validation"]
             scope = proof["definition"], proof["qualification"]
@@ -617,7 +666,6 @@ def checked_projected_effect_steps(steps, prediction, event, ledger, decision_at
                 raise ValueError("Projected control lacks its earlier scoped confirmation")
             source = next((q for q in decision_at(held["event"]).get("effect_declarations", ())
                            if q["query_ref"] == held["query"]), None)
-            values = step.get("queries", step.get("expected", {}))
             if (not source or source["semantics"] != "sufficient" or source["holds"] is not True
                     or source["action"] != action or source["value"] != values.get(proof["channel"])
                     or any(proof[k] != source[k] for k in (*scope_fields, "output_reads"))
@@ -629,6 +677,16 @@ def checked_projected_effect_steps(steps, prediction, event, ledger, decision_at
                 if refutation and held["sequence"] < refutation["sequence"]:
                     raise ValueError("Projected control kept a refuted effect binding")
             ports[proof["port"]] = proof
+            if witness and (joint := (source.get("expression") or {}).get("joint_output")):
+                joint_widths.add(len(joint["widths"]))
+        if witness:
+            if (receipt_checker is None or not ports or {p["channel"] for p in ports.values()} != set(values)
+                    or (joint_widths and (len(joint_widths) != 1 or set(ports) != set(range(1, max(joint_widths)+1))))
+                    or any(p["control_validation"]["event"] != witness["source"] for p in ports.values())
+                    or not {ref for row in witness["sources"] for ref in row.values()} <= reads
+                    or step.get("frame_sha256", witness["after"]) != witness["after"]):
+                raise ValueError("Receipt successor lacks its complete qualified reads")
+            receipt_checker(witness, action)
         if index == 0:
             for used in adopted:
                 if "control_validation" in used and any(
@@ -638,18 +696,48 @@ def checked_projected_effect_steps(steps, prediction, event, ledger, decision_at
                     raise ValueError("Program projection omitted a selected qualified effect")
 
 
-def checked_projected_effect_controls(public, decision, prediction, event, ledger, decision_at, *, include_head):
+def checked_projected_effect_controls(public, decision, prediction, event, ledger, decision_at, *, include_head,
+                                      receipt_checker=None):
+    projection = decision.get("projection") or {}
+    if projection.get("status") == "witnessed_receipt" and not projection.get("receipt_successor"):
+        raise ValueError("Receipt projection omitted its original successor")
+    if witness := projection.get("receipt_successor"):
+        from tests.bench.v14_computation_process import frame_identity
+
+        proofs = projection["receipt_control_proofs"]
+        declarations = {(q["definition"], q["qualification"]): q for q in decision["effect_declarations"]}
+        values = {}
+        for proof in proofs:
+            q = declarations.get((proof["definition"], proof["qualification"]))
+            if (not q or q["action"] != event["action"] or q["holds"] is not True
+                    or q["semantics"] != "sufficient" or q["channel"] != proof["channel"]):
+                raise ValueError("Receipt projection lacks its frozen typed effect")
+            values[q["channel"]] = q["value"]
+        step = dict(action=event["action"], mechanism=projection["mechanism"], queries=values,
+                    control_proofs=proofs, receipt_successor=witness)
+        checked_projected_effect_steps([step], prediction, event, ledger, decision_at, include_head=include_head,
+                                       receipt_checker=receipt_checker)
+        before, after = receipt_checker(witness, event["action"], live=True)
+        writes = [[x, y, old, new] for y, (a, b) in enumerate(zip(before, after, strict=True))
+                  for x, (old, new) in enumerate(zip(a, b, strict=True)) if old != new]
+        if ((witness["history"] and projection["history"][-len(witness["history"]):] != witness["history"])
+                or projection["status"] != "witnessed_receipt"
+                or projection["version"] != semantic_digest([projection["contract"], witness])
+                or projection["base_sha256"] != projection["projected_sha256"]
+                or projection["projected_sha256"] != frame_identity(after)[1]
+                or any(projection[k] != writes for k in ("base_writes", "projected_writes"))):
+            raise ValueError("Receipt projection differs from the original observed frame")
     program = (decision.get("program") or {}).get("goal") or {}
     if program.get("steps"):
         adopted = [p for p in decision.get("adopted_proofs", ()) if p.get("consumer") == "program"]
         checked_projected_effect_steps(program["steps"], prediction, event, ledger, decision_at,
-                                       include_head=include_head, adopted=adopted)
+                                       include_head=include_head, adopted=adopted, receipt_checker=receipt_checker)
         checked_projected_effect_steps(program.get("continuation") or (), prediction, event, ledger, decision_at,
-                                       include_head=include_head)
+                                       include_head=include_head, receipt_checker=receipt_checker)
         producer = (program.get("regression") or {}).get("producer")
         if producer and producer.get("control_proofs"):
             checked_projected_effect_steps([producer], prediction, event, ledger, decision_at,
-                                           include_head=include_head)
+                                           include_head=include_head, receipt_checker=receipt_checker)
     policy = decision.get("policy") or {}
     if "projected_state" not in policy:
         return
@@ -668,7 +756,8 @@ def checked_projected_effect_controls(public, decision, prediction, event, ledge
     if (not steps or steps[0]["before"] != policy["projected_state"]
             or semantic_digest(steps) != policy["projected_steps_sha256"]):
         raise ValueError("Projected goal changed its frozen continuation")
-    checked_projected_effect_steps(steps, prediction, event, ledger, decision_at, include_head=include_head)
+    checked_projected_effect_steps(steps, prediction, event, ledger, decision_at, include_head=include_head,
+                                   receipt_checker=receipt_checker)
 
 
 def checked_typed_output_revalidation(query, frozen, prior, cache, ledger, *, adopted, required, include_head=False):
@@ -8348,6 +8437,9 @@ def audit_game(public, game):
     projected_qualification_version=closure_session.get("projected_effect_qualification_version",0)
     if type(projected_qualification_version) is not int or projected_qualification_version not in (0,1):
         raise ValueError("Unsupported projected effect qualification version")
+    receipt_successor_version=closure_session.get("projected_receipt_successor_version",0)
+    if type(receipt_successor_version) is not int or receipt_successor_version not in (0,1):
+        raise ValueError("Unsupported projected receipt successor version")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
     typed_control_validation_version=closure_session.get("typed_control_validation_version",0)
     if type(typed_control_validation_version) is not int or typed_control_validation_version not in (0,1,2):
@@ -8613,8 +8705,18 @@ def audit_game(public, game):
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
             if projected_qualification_version and typed_control_sources:
+                receipt_checker = None
+                if receipt_successor_version:
+                    witnessed_successors = {}
+
+                    def receipt_checker(witness, action, *, live=False):
+                        key = semantic_digest([witness, action, live])
+                        if key not in witnessed_successors:
+                            witnessed_successors[key] = checked_receipt_successor(
+                                witness, action, event, receipt, frontier_visits, live=live)
+                        return witnessed_successors[key]
                 checked_projected_effect_controls(public,decision,prediction,event,typed_output_feedback,decision_at,
-                    include_head=typed_outputs_version>=2)
+                    include_head=typed_outputs_version>=2,receipt_checker=receipt_checker)
             support_queries = (checked_support_relations(decision,prediction,event,prior,earlier,receipt,
                                                          verified_support_relations,confirmed_support,decision_at=decision_at,require_image=image_version==1)
                                if closure_session.get("cognitive_closure_version",0) >= 17 else set())

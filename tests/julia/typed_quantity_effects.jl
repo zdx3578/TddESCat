@@ -393,6 +393,96 @@ function joint_quantity_frame(count,meter)
     return frame
 end
 
+function check_qualified_joint_successor(knowledge,model,supported,current,context,groups)
+    knowledge=deepcopy(knowledge)
+    knowledge.active=[model]
+    @test isnothing(model.rule.patch)
+    agenda=T.RelationAgenda()
+    packets=Dict{String,Any}()
+    function record_input!(packet)
+        prior=deepcopy(packet)
+        root=quantity_snapshot(prior.observation.game_id,prior.event["sequence"]-1,0,last(prior.observation.frames))
+        prior.event["before_ref"]=root.event["event_id"]
+        packets[root.event["event_id"]]=root
+        packets[prior.event["event_id"]]=prior
+        return prior
+    end
+    function add_observation!(pair)
+        origin=record_input!(pair[1])
+        observed=pair[2]
+        packets[observed.event["event_id"]]=observed
+        delta=T.observed_effects(origin,observed;meters=context)
+        T.observe_relations!(agenda,origin,observed,delta,nothing,NamedTuple[],nothing)
+        return delta
+    end
+    effects=add_observation!(supported)
+    before,after=record_input!(current[1]),current[2]
+    observation=before.observation
+    history=[2]
+    reads(from,cutoff=after.event["sequence"])=T.receipt_successor_reader(
+        from,ref->packets[ref].event,e->packets[e["event_id"]],cutoff,1)
+    ranking(reader;composing=true)=T.ranked_public_actions(knowledge,observation,history,Dict(),0;
+        composing,meters=collect(values(context.bindings)),guard_source=before.event["event_id"],
+        confirmation_groups=groups,receipt_successors=reader)
+    action=after.observation.action
+    item(decision)=only(r for r in decision.ranked if r.action==action)
+    @test isnothing(item(ranking(nothing)).projection)
+    different_history=quantity_pair(observation.game_id,13,3,copy(last(observation.frames)),copy(last(after.observation.frames)))
+    last(different_history[2].observation.frames)[1,1]=13
+    add_observation!(different_history)
+    reader=reads(agenda)
+    ranked=ranking(reader)
+    selected=item(ranked)
+    @test selected.projection==last(after.observation.frames)
+    proof=T.projection_record(selected.projection_contract,last(observation.frames))
+    @test proof["receipt_successor"].source==effects.event_id
+    @test length(proof["receipt_successor"].sources)==1
+    @test length(proof["receipt_control_proofs"])==2
+    @test proof["coverage"].next_actions==after.observation.available_actions
+    witness=T.parse_json(T.JSON.json(proof["receipt_successor"]))
+    @test isnothing(T.replay_receipt_successor(witness,ref->packets[ref],before,after,selected.projection))
+    goal=T.PublicPreparation("published-joint-successor",0,observation.available_actions,action,
+        (kind=:observed_context,context=T.relation_context(after.observation)),String[],nothing)
+    planning_evidence=(;confirmation_groups=groups,receipt_successors=reader)
+    plan=T.search_observed_goal(knowledge,observation,history,goal,1,0,"public-joint-test";
+        meters=collect(values(context.bindings)),effect_evidence=planning_evidence)
+    @test !isnothing(plan.cursor)
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(plan.cursor))))
+    actual=merge(ranked,(;projected_effect_evidence=planning_evidence))
+    @test T.live_goal_step(restored,knowledge,actual,observation).reason=="ready"
+    step=Dict{String,Any}("action"=>action,"effects"=>T.sequence_effect_record.(effects.effects))
+    program=T.LearnedProgram("joint-library","joint-receipt-program",1,[effects.event_id],[step],[],nothing)
+    cursor=T.ProgramCursor(program,1,Any[])
+    forecast=T.forecast_program(knowledge,observation,history,cursor,0,collect(values(context.bindings)),
+        (_,_,_,_)->true,(_,state)->state.frame==last(after.observation.frames),1;
+        effect_evidence=planning_evidence,guard_source=before.event["event_id"])
+    @test !isnothing(forecast) && length(forecast)==1 &&
+        first(forecast).successor.available_actions==after.observation.available_actions
+
+    agreed=deepcopy(agenda)
+    menu=quantity_pair(observation.game_id,21,2,last(observation.frames),last(after.observation.frames))
+    pop!(menu[2].observation.available_actions)
+    add_observation!(menu)
+    after_menu=reads(agenda,menu[2].event["sequence"]+1)
+    @test isnothing(item(ranking(after_menu)).projection)
+    @test !isnothing(item(ranking(after_menu;composing=false)).chosen)
+    changed=merge(ranking(after_menu),(;projected_effect_evidence=(;receipt_successors=after_menu)))
+    @test T.live_goal_step(restored,knowledge,changed,observation).reason=="projected_receipt_successor_changed"
+    agenda=agreed
+    pixels=quantity_pair(observation.game_id,24,2,copy(last(observation.frames)),copy(last(after.observation.frames)))
+    last(pixels[2].observation.frames)[1,1]=13
+    add_observation!(pixels)
+    @test isnothing(item(ranking(reads(agenda,pixels[2].event["sequence"]+1))).projection)
+
+    if haskey(ENV,"TD_TEST_RECEIPT_SUCCESSOR")
+        witnesses=[s for s in values(packets)]
+        frozen=T.goal_program_record((;contract="observed_joint_successor",target=nothing,role=nothing,path=forecast,
+            continuation=nothing))
+        T.atomic_json(ENV["TD_TEST_RECEIPT_SUCCESSOR"],(;proof,frozen,packets=source_packet.(witnesses),
+            dispatch=after.event))
+    end
+end
+
 function record_quantity_source!(store,state,pair,context)
     effects=T.observed_effects(pair...;meters=context)
     state.knowledge.observations[effects.event_id]=effects
@@ -501,6 +591,7 @@ end
         @test count(g->!isnothing(g.current) && g.current.event==independent_validation.event,
             independent_validation.gains)>=2
         following=quantity_pair(game,17,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
+        check_qualified_joint_successor(validated,compound,next,following,context,validation_groups)
         adopted=quantity_control_validation!(validated,compound,following,context,validation_groups)
         @test isempty(adopted.answers) && length(adopted.proofs)==2
         @test all(p->p.control_validation.event==independent_validation.event,adopted.proofs)

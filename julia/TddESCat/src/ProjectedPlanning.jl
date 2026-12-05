@@ -248,6 +248,8 @@ function goal_program_record(forecast)
             "next_action_domain"=>step.successor.available_actions,"successor_reads"=>step.successor.coverage.reads)
         proofs=projected_effect_proofs(step.item.chosen)
         isempty(proofs) || (record["control_proofs"]=proofs)
+        projection=step.item.projection_contract
+        hasproperty(projection,:receipt_successor) && (record["receipt_successor"]=projection.receipt_successor)
         return record
     end
     return Dict("contract"=>forecast.contract,"target"=>forecast.target,"role"=>forecast.role,
@@ -266,9 +268,10 @@ struct ProjectedEdge
     rule::String
     expected::Dict{String,Any}
     control_proofs::Vector{NamedTuple}
+    receipt_successor::Union{Nothing,NamedTuple}
 end
 
-ProjectedEdge(target,rule,expected) = ProjectedEdge(target,rule,expected,NamedTuple[])
+ProjectedEdge(target,rule,expected,proofs=NamedTuple[]) = ProjectedEdge(target,rule,expected,proofs,nothing)
 
 struct GoalProjection
     model::PlanningModel{Int,ConcreteAction,String}
@@ -415,7 +418,8 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
                 else
                     bucket[position]
                 end
-                edges[(index,action)] = ProjectedEdge(target,rule,choice.expected,projected_effect_proofs(choice))
+                edges[(index,action)] = ProjectedEdge(target,rule,choice.expected,projected_effect_proofs(choice),
+                    get(contract,:receipt_successor,nothing))
                 refs=Set([rule;contract.coverage.reads])
                 for ref in contract.coverage.reads
                     model_versions[ref]=ref
@@ -531,6 +535,32 @@ function projected_qualification_change(cursor::GoalCursor,feedback,sequences)
     return nothing
 end
 
+function recheck_receipt_successors(cursor::GoalCursor,obs,read_successor)
+    state,node=cursor.state,cursor.node
+    p=cursor.projection
+    evidence=Set{String}()
+    while !isnothing(node.action)
+        edge=p.edges[(state,node.action)]
+        witness=edge.receipt_successor
+        if !isnothing(witness)
+            before=p.states[state]
+            input=(;game_id=obs.game_id,levels_completed=p.level,frames=[before.frame],available_actions=before.actions)
+            latest=isnothing(read_successor) ? nothing : read_successor(input,concrete_action(node.action),witness.history)
+            target=p.states[edge.target]
+            if isnothing(latest) || latest.frame!=target.frame || latest.actions!=target.actions ||
+                    !issubset(witness.sources,latest.sources)
+                return (;evidence,change=(;state,action=node.action,witness,
+                    current=isnothing(latest) ? nothing : latest.sources))
+            end
+            for row in witness.sources
+                push!(evidence,row.before,row.event)
+            end
+        end
+        state,node=edge.target,only(values(node.branches))
+    end
+    return (;evidence,change=nothing)
+end
+
 function live_goal_step(cursor::GoalCursor, knowledge, decision, obs)
     p = cursor.projection
     state = p.states[cursor.state]
@@ -545,6 +575,11 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs)
     active = Dict(item.rule.id=>active_id(item) for item in knowledge.active)
     evidence=Set(ref for scope in values(knowledge.projections.scopes) for trial in scope.trials
         for ref in (trial.before_ref,trial.event))
+    effect_evidence=get(decision,:projected_effect_evidence,(;))
+    read_successor=get(effect_evidence,:receipt_successors,nothing)
+    observed=recheck_receipt_successors(cursor,obs,read_successor)
+    isnothing(observed.change) || return (reason="projected_receipt_successor_changed",item=nothing,receipt_change=observed.change)
+    union!(evidence,observed.evidence)
     for ref in keys(cursor.node.dependencies)
         ref in evidence && (active[ref]=ref)
         fact = get(knowledge.projections.abstraction_trials,ref,nothing)
@@ -552,7 +587,7 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs)
     end
     all(get(active,rule,nothing) == version for (rule,version) in cursor.node.dependencies) ||
         return (reason="dependency_changed",item=nothing)
-    sequences=get(get(decision,:projected_effect_evidence,(;)),:sequence_by_event,nothing)
+    sequences=get(effect_evidence,:sequence_by_event,nothing)
     effect_change=projected_qualification_change(cursor,knowledge.query_feedback,sequences)
     isnothing(effect_change) || return (reason="projected_effect_qualification_changed",item=nothing,effect_change)
     edge = p.edges[(cursor.state,cursor.node.action)]
@@ -563,6 +598,12 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs)
     isnothing(selected) && return (reason="live_binding_unproved",item=nothing)
     chosen = decision.ranked[selected]
     projected = chosen.projection
+    if isnothing(projected) && !isnothing(edge.receipt_successor)
+        contract=live_distinction_projection(knowledge,chosen,obs,state.history)
+        projection_allowed(contract;require_actions=true) || return (reason="live_successor_unproved",item=nothing)
+        projected=contract.frame
+        chosen=merge(chosen,(;projection=projected,projection_contract=contract))
+    end
     projected == p.states[edge.target].frame || return (reason="frame_patch_changed",item=nothing)
     return (reason="ready",item=chosen)
 end
@@ -608,6 +649,7 @@ function projected_trace(cursor::GoalCursor)
         edge = p.edges[(id,action)]
         step=Dict("before"=>id,"after"=>edge.target,"action"=>action,"rule"=>edge.rule,"expected"=>edge.expected)
         isempty(edge.control_proofs) || (step["control_proofs"]=edge.control_proofs)
+        isnothing(edge.receipt_successor) || (step["receipt_successor"]=edge.receipt_successor)
         push!(trace,step)
         id = edge.target
         node = only(values(node.branches))
@@ -1058,6 +1100,7 @@ function choose_observed_goal_step(rec,knowledge,goal,history,decision,pending,m
         note["withdrawn_suffix"] = checked.reason
         note["invalidation"] = goal_invalidation!(pending,"condition")
         hasproperty(checked,:effect_change) && (note["effect_qualification_change"]=checked.effect_change)
+        hasproperty(checked,:receipt_change) && (note["receipt_successor_change"]=checked.receipt_change)
     end
     history_width = goal_history_width(knowledge)
     id = command_id(rec.next_sequence)

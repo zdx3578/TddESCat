@@ -118,6 +118,9 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
                 if !isempty(proofs)
                     refs=[proof.control_validation.event for proof in proofs]
                     producer=merge(producer,(;reads=unique([producer.reads;refs]),expected=item.chosen.expected,control_proofs=proofs))
+                    if hasproperty(projection,:receipt_successor)
+                        producer=merge(producer,(;projection.receipt_successor,reads=unique([producer.reads;projection.coverage.reads])))
+                    end
                 end
                 break
             end

@@ -31,9 +31,10 @@ class ProjectedEffectQualificationTests(unittest.TestCase):
         self.assertEqual(source, self.grant["event"])
         return {"effect_declarations": [self.source]}
 
-    def check(self, step, *, adopted=()):
+    def check(self, step, *, adopted=(), receipt_checker=None):
         validation.checked_projected_effect_steps([step], self.prediction, self.event, self.ledger,
-                                                  self.decision_at, include_head=True, adopted=adopted)
+                                                  self.decision_at, include_head=True, adopted=adopted,
+                                                  receipt_checker=receipt_checker)
 
     def test_projected_effect_requires_source_at_original_binding(self):
         self.check(self.step, adopted=[self.proof])
@@ -51,6 +52,13 @@ class ProjectedEffectQualificationTests(unittest.TestCase):
         self.prediction["event_reads"].clear()
         with self.assertRaisesRegex(ValueError, "earlier scoped confirmation"):
             self.check(self.step)
+
+    def test_witness_cannot_turn_one_port_of_a_published_joint_into_a_successor(self):
+        self.source["expression"] = {"joint_output": {"widths": [1, 1]}}
+        self.prediction["event_reads"].append("origin")
+        witness = dict(source="independent", sources=[dict(before="origin", event="independent")], after="frame")
+        with self.assertRaisesRegex(ValueError, "complete qualified reads"):
+            self.check(dict(self.step, receipt_successor=witness), receipt_checker=lambda *_: None)
 
     def test_goal_suffix_keeps_exact_qualified_steps_and_honors_later_refutation(self):
         original = [dict(self.step, before=1), self.step]
@@ -74,6 +82,60 @@ class ProjectedEffectQualificationTests(unittest.TestCase):
         with patch.object(validation, "read_public_file", return_value=artifact(shortened)):
             with self.assertRaisesRegex(ValueError, "frozen continuation"):
                 check()
+
+
+class ReceiptSuccessorTests(unittest.TestCase):
+    def setUp(self):
+        from tests.bench.v14_computation_process import frame_identity
+
+        self.action = {"id": 6, "x": 1, "y": 0}
+        self.before = [[0, 2]]
+        self.after = [[0, 3]]
+        self.packets = {}
+        self.add("reset", 1, None, {"id": 0}, self.before)
+        self.add("before", 2, "reset", {"id": 2}, self.before)
+        self.add("support", 3, "before", self.action, self.after)
+        self.add("other", 4, "reset", {"id": 3}, self.before)
+        self.add("different-history", 5, "other", self.action, [[1, 3]])
+        self.context = validation.response_context(self.packets["before"][1])
+        self.visits = {self.context: ["support", "different-history"]}
+        self.witness = dict(source="support", sources=[dict(before="before", event="support")],
+                            history=[2], cutoff=4, context=self.context, game="public", level=0, action=self.action,
+                            before=frame_identity(self.before)[1], after=frame_identity(self.after)[1],
+                            actions=[1, 6], next_actions=[1, 6])
+
+    def add(self, ref, sequence, before, action, frame, legal=(1, 6)):
+        self.packets[ref] = (dict(event_id=ref, sequence=sequence, before_ref=before, action=action),
+                             dict(game_id="public", guid="original-session", levels_completed=0, state="NOT_FINISHED",
+                                  frame=[frame], available_actions=list(legal)))
+
+    def check(self, witness=None, *, live_before=None):
+        return validation.checked_receipt_successor(
+            self.witness if witness is None else witness, self.action, dict(sequence=10, before_ref=live_before),
+            self.packets.__getitem__, self.visits, live=live_before is not None)
+
+    def test_exact_successor_is_confirmed_for_its_complete_command_and_history(self):
+        self.assertEqual(self.check(), (self.before, self.after))
+        self.assertEqual(self.check(live_before="before"), (self.before, self.after))
+        with self.assertRaisesRegex(ValueError, "actual dispatch input"):
+            self.check(live_before="other")
+        with self.assertRaisesRegex(ValueError, "original public scope"):
+            self.check(dict(self.witness, action=dict(self.action, x=0)))
+        with self.assertRaisesRegex(ValueError, "omitted its comparable original evidence"):
+            self.check(dict(self.witness, sources=[]))
+
+    def test_later_comparable_receipt_can_withdraw_either_successor_component(self):
+        self.add("another-before", 6, "reset", {"id": 2}, self.before)
+        self.visits[self.context].append("next-receipt")
+        for frame, actions in (([[1, 3]], (1, 6)), (self.after, (1,))):
+            with self.subTest(frame=frame, actions=actions):
+                self.add("next-receipt", 7, "another-before", self.action, frame, legal=actions)
+                with self.assertRaisesRegex(ValueError, "Comparable public receipts disagree"):
+                    self.check()
+        self.add("next-receipt", 7, "another-before", self.action, self.after)
+        self.assertEqual(self.check(), (self.before, self.after))
+        with self.assertRaisesRegex(ValueError, "omitted its comparable original evidence"):
+            self.check(dict(self.witness, cutoff=8))
 
 
 class EffectControlEvidenceTests(unittest.TestCase):

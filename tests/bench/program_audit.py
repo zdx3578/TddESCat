@@ -76,21 +76,37 @@ def audit_projection_record(claim, feedback, before, response, events, event):
         expected_actions = coverage["next_actions"]
         reads = set(coverage["reads"])
         require(all(events[ref][0]["sequence"] < event["sequence"] for ref in reads), "projection_action_read_cutoff")
-        matches = []
-        for ref in reads:
-            witness, observed = events[ref]
-            if witness["before_ref"] not in reads or witness["action"] != event["action"]:
-                continue
-            _, source = events[witness["before_ref"]]
-            if (source["frame"][-1] == first and source["game_id"] == before["game_id"]
-                    and source["levels_completed"] == before["levels_completed"]
-                    and sorted(source["available_actions"]) == sorted(before["available_actions"])
-                    and projected_public_history(witness["before_ref"], len(claim["history"]), events.__getitem__) == claim["history"]):
-                matches.append((transition_condition_continuous(witness, source, observed)
-                                and observed["state"] == "NOT_FINISHED", sorted(observed["available_actions"])))
-        known = bool(matches) and all(ok and actions == matches[0][1] for ok, actions in matches)
-        require(coverage["action_complete"] is known and expected_actions == (matches[0][1] if known else None),
-                "projection_action_read")
+        if successor := claim.get("receipt_successor"):
+            from scripts.v14_public_validation import checked_receipt_successor, response_context
+
+            candidates = [ref for ref, (row, _) in events.items()
+                          if row["sequence"] < event["sequence"] and row["action"] == event["action"]
+                          and row["before_ref"] is not None
+                          and response_context(events[row["before_ref"]][1]) == successor["context"]]
+            earlier, later = checked_receipt_successor(successor, event["action"], event, events.__getitem__,
+                                                       {successor["context"]: candidates}, live=True)
+            require(base == expected == later and earlier == first
+                    and claim["version"] == semantic_digest([claim["contract"], successor])
+                    and {r for row in successor["sources"] for r in row.values()} <= reads,
+                    "projection_original_successor")
+            known = coverage["action_complete"]
+            require(expected_actions == (successor["next_actions"] if known else None), "projection_action_read")
+        else:
+            matches = []
+            for ref in reads:
+                witness, observed = events[ref]
+                if witness["before_ref"] not in reads or witness["action"] != event["action"]:
+                    continue
+                _, source = events[witness["before_ref"]]
+                if (source["frame"][-1] == first and source["game_id"] == before["game_id"]
+                        and source["levels_completed"] == before["levels_completed"]
+                        and sorted(source["available_actions"]) == sorted(before["available_actions"])
+                        and projected_public_history(witness["before_ref"], len(claim["history"]), events.__getitem__) == claim["history"]):
+                    matches.append((transition_condition_continuous(witness, source, observed)
+                                    and observed["state"] == "NOT_FINISHED", sorted(observed["available_actions"])))
+            known = bool(matches) and all(ok and actions == matches[0][1] for ok, actions in matches)
+            require(coverage["action_complete"] is known and expected_actions == (matches[0][1] if known else None),
+                    "projection_action_read")
         changed = any(k != "available_actions" for k in feedback["public_changes"])
         require(("available_actions" in feedback["public_changes"]) ==
                 (before["available_actions"] != response["available_actions"]), "projection_public_legal_changes")
@@ -160,14 +176,15 @@ def audit_live_goal_programs(public):
                 audit_projection_record(
                     claim, check["projection"], before_response, response, events, event
                 )
-                projection_scope.check(
-                    claim,
-                    check["projection"],
-                    before_response,
-                    event,
-                    before_history,
-                    prior_meter.get(ref, {}),
-                )
+                if not claim.get("receipt_successor"):
+                    projection_scope.check(
+                        claim,
+                        check["projection"],
+                        before_response,
+                        event,
+                        before_history,
+                        prior_meter.get(ref, {}),
+                    )
             if not program:
                 require(not pending, "program_continuation_without_disposition")
                 continue

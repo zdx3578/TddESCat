@@ -1344,6 +1344,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     prediction_training=typed_control_sources && get(session_contract,"typed_prediction_training_version",0)==1 ?
         typed_prediction_training_reader(store_path(rec.store,"publication")) : nothing
     qualify_projected_effects=typed_control_sources && get(session_contract,"projected_effect_qualification_version",0)==1
+    read_projected_receipts=qualify_projected_effects && get(session_contract,"projected_receipt_successor_version",0)==1
     compare_parent_predictions=!isnothing(prediction_training) && get(session_contract,"parent_prediction_comparison_version",0)==1
     residual_omission_version=get(session_contract,"residual_omission_contract",0)
     residual_omissions=typed_control_sources && residual_omission_version in (1,2,3,4)
@@ -1501,8 +1502,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         suspended = (r.suspended for r in values(program_refutations) if
             hasproperty(r,:suspended) && !isnothing(r.suspended.repair))
         program_continuations = Iterators.flatten((values(program_frontier),suspended))
+        receipt_successors=read_projected_receipts ? receipt_successor_reader(relations,
+            ref->experiment_event(rec.store,ref),e->experiment_entry(rec.store,e),rec.next_sequence,goal_history_width(knowledge)) : nothing
         effect_evidence=(;sequence_by_event=rec.sequence_by_event,
-            confirmation_groups=typed_control_sources ? confirmations.seen : nothing,prediction_training)
+            confirmation_groups=typed_control_sources ? confirmations.seen : nothing,prediction_training,receipt_successors)
         projected_effect_evidence=qualify_projected_effects ? effect_evidence : (;)
         projected_guard_source=qualify_projected_effects ? guard_source : nothing
         decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;effect_evidence...,
@@ -1934,6 +1937,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             for step in trace, proof in get(step,"control_proofs",())
                 push!(plan_reads,proof.control_validation.event)
             end
+            for step in trace, source in get(get(step,"receipt_successor",(;)),:sources,())
+                append!(plan_reads,[source.before,source.event])
+            end
         end
         isnothing(live_history) || append!(plan_reads,live_history.reads)
         experiment_sources=get(output_distinctions.sources,action_key(item.action),())
@@ -2016,6 +2022,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                     for step in program_forecast.continuation, proof in get(step,"control_proofs",())
                         push!(plan_reads,proof.control_validation.event)
                     end
+                    for step in program_forecast.continuation, source in get(get(step,"receipt_successor",(;)),:sources,())
+                        append!(plan_reads,[source.before,source.event])
+                    end
                 end
             end
         end
@@ -2030,6 +2039,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         if !isnothing(projected)
             observable_successors && (projected=merge(projected,(observable_successor_version=1,)))
             append!(plan_reads,[projected.training;projected.reads])
+            hasproperty(projected,:receipt_successor) && append!(plan_reads,projected.coverage.reads)
         end
         residual_omissions && (item=freeze_residual_omissions(item,knowledge,obs,decision.groups))
         compare_parent_predictions && (item=freeze_parent_predictions(item,prediction_training))

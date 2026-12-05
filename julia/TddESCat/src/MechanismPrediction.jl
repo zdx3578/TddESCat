@@ -686,7 +686,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         program_continuations=(),include_program_starts=isnothing(program_cursor),
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing,
         observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false,complete_effect_choices=false,
-        compare_residual_omissions=false,prediction_training=nothing,committed_effect_refits=nothing)
+        compare_residual_omissions=false,prediction_training=nothing,committed_effect_refits=nothing,
+        receipt_successors=nothing)
     qualified_state_history=qualified_history_read(state_history)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
@@ -833,7 +834,11 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             candidates=qualified_control_claims(model.rule,claims,knowledge.query_feedback;confirmation_groups)
             proofs = surviving_control_proofs(expected,candidates,retired,prefix,sequence_by_event)
             issubset(keys(expected),keys(proofs)) || continue
-            push!(supports,(;model,selected.fragments,expected,proofs))
+            support=(;model,selected.fragments,expected,proofs)
+            if !isnothing(receipt_successors)
+                support=project_qualified_receipt(knowledge.projections,support,observation,action,history,receipt_successors)
+            end
+            push!(supports,support)
         end
         filter!(choice -> isnothing(choice.model.rule.parent) || choice.model.rule.parent ∉ blocked_parents,supports)
         if !isempty(blocked_resources)

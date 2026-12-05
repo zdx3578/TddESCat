@@ -322,7 +322,101 @@ function projection_coverage(memory,id,before,history,action,public_input,target
         source=training,reads=receipts,open_models=String[])
 end
 
+"""Read the comparable confirmed successors from the ordinary public visit index."""
+function receipt_successor_reader(agenda,read_event,read_entry,cutoff,width)
+    descriptors=Dict{String,Any}()
+    entries=Dict{String,Any}()
+    results=Dict{Tuple,Any}()
+    event(ref)=get!(()->read_event(ref),descriptors,ref)
+    entry(ref)=get!(()->read_entry(event(ref)),entries,ref)
+    return function (input,action,history)
+        preceding=Tuple(last(history,min(length(history),width)))
+        context=relation_context(input)
+        key=(input.game_id,context,action_key(action),preceding)
+        return get!(results,key) do
+            before=last(input.frames)
+            sources=NamedTuple[]
+            frame=nothing
+            actions=nothing
+            compatible=true
+            for index in get(agenda.visits,(context,action_key(action)),())
+                sample=agenda.samples[index]
+                ref=relation_ref(sample)
+                row=event(ref)
+                row["sequence"]<cutoff || continue
+                prior=sample.effects.before_id
+                row["before_ref"]==prior && row["action"]==action ||
+                    error("The indexed public successor changed its original command")
+                receipt_action_history(event,prior,length(preceding)).value==preceding || continue
+                origin=entry(prior).observation
+                origin.game_id==input.game_id && origin.levels_completed==input.levels_completed &&
+                    sort(origin.available_actions)==sort(input.available_actions) && last(origin.frames)==before || continue
+                observed=entry(ref).observation
+                public=projection_public_transition(action,origin,observed,last(observed.frames))
+                push!(sources,(;before=prior,event=ref))
+                if !public.continuous || public.state!="NOT_FINISHED" || size(last(observed.frames))!=size(before)
+                    compatible=false
+                    continue
+                end
+                actual=last(observed.frames)
+                if isnothing(frame)
+                    frame,actions=actual,public.post_actions
+                else
+                    compatible &= actual==frame && public.post_actions==actions
+                end
+            end
+            isempty(sources) && return nothing
+            return (;sources,history=collect(preceding),cutoff,context,frame=compatible ? frame : nothing,
+                actions=compatible ? actions : nothing)
+        end
+    end
+end
+
+function project_qualified_receipt(memory,choice,input,action,history,read_successor)
+    rule=choice.model.rule
+    all(m->!isnothing(m.output_relation),rule.effects) || return choice
+    proofs=required_effect_queries(choice,eachindex(choice.fragments),action)
+    length(proofs)==length(rule.effects) && !isempty(proofs) &&
+        all(q->hasproperty(q,:qualification_origin) && hasproperty(q,:control_validation),proofs) || return choice
+    support=first(proofs).control_validation.event
+    all(q->q.control_validation.event==support,proofs) || return choice
+    observed=read_successor(input,action,history)
+    isnothing(observed) && return choice
+    isnothing(observed.frame) && return merge(choice,(receipt_projection=nothing,))
+    any(s->s.event==support,observed.sources) || return choice
+    frame,before=observed.frame,last(input.frames)
+    checked=measure_joint((model=rule,fragments=choice.fragments),frame)
+    joint_query_truth(checked.assessments)==proven || return merge(choice,(receipt_projection=nothing,))
+    id=projection_identity(memory,rule)
+    writes=Pixel[(x,y) for (x,y,_,_) in projection_changes(before,frame)]
+    evidence=(;source=support,observed.sources,observed.history,observed.cutoff,observed.context,
+        game=input.game_id,level=input.levels_completed,
+        action,before=frame_key(before),after=frame_key(frame),actions=sort(input.available_actions),
+        next_actions=observed.actions)
+    coverage=(frame_complete=true,known_pixels=writes,action_complete=true,next_actions=observed.actions,
+        source=rule.training_event,reads=unique([ref for r in observed.sources for ref in (r.before,r.event)]),
+        open_models=String[])
+    bindings=[(family=string(p.family),port=program_input(p)) for p in choice.fragments]
+    projection=(;id,version=semantic_hash([id,evidence]),status="witnessed_receipt",reads=String[],coverage,
+        frame,base=frame,writes,base_scope=writes,bindings,binding_reads=Pixel[],quantities=Int[],channels=String[],
+        origin=nothing,history=copy(history),mechanism=active_id(choice.model),rule=rule.id,
+        training=rule.training_event,body=nothing,conditions=predicate_record.(choice.model.condition.atoms),
+        receipt_successor=evidence,receipt_control_proofs=projected_effect_proofs(choice),
+        observable_successor_version=1)
+    return merge(choice,(receipt_projection=projection,))
+end
+
 function projected_contract(memory,choice,before,history;action=nothing,public_input=nothing,conflicts=nothing)
+    if hasproperty(choice,:receipt_projection)
+        projection=choice.receipt_projection
+        isnothing(projection) && return nothing
+        witness=projection.receipt_successor
+        !isnothing(public_input) && action==witness.action && public_input.game_id==witness.game &&
+            relation_context(public_input)==witness.context && frame_key(before)==witness.before &&
+            length(history)>=length(witness.history) && last(history,length(witness.history))==witness.history ||
+            return nothing
+        return projection
+    end
     patch = projection_patch(choice,before;conflicts)
     isnothing(patch) && return nothing
     id = projection_identity(memory,choice.model.rule)
@@ -362,7 +456,7 @@ end
 
 function projection_allowed(projection;pixels=nothing,require_actions=false)
     isnothing(projection) && return false
-    projection.status in ("witnessed_base","conditioned_projection") || return false
+    projection.status in ("witnessed_base","conditioned_projection","witnessed_receipt") || return false
     coverage=projection.coverage
     require_actions && !coverage.action_complete && return false
     return coverage.frame_complete || !isnothing(pixels) && issubset(pixels,coverage.known_pixels)
@@ -394,6 +488,10 @@ function projection_record(projection,before)
         "base_sha256"=>frame_key(projection.base),"projected_sha256"=>frame_key(projection.frame))
     version=get(projection,:observable_successor_version,0)
     version==0 || (record["observable_successor_version"]=version)
+    if hasproperty(projection,:receipt_successor)
+        record["receipt_successor"]=projection.receipt_successor
+        record["receipt_control_proofs"]=projection.receipt_control_proofs
+    end
     return record
 end
 
@@ -441,7 +539,7 @@ function check_projection!(memory, projection, before, after, effects, assessmen
     actions=isnothing(next) ? nothing : sort(next.available_actions)
     observed = projection_outcome(projection,before,after,supported,eligible,changes;observed_actions=actions)
     revision = nothing
-    if !frozen
+    if !frozen && !hasproperty(projection,:receipt_successor)
         old = get(memory.scopes,projection.id,nothing)
         trial = ProjectionTrial(effects.event_id,effects.before_id,before,projection.history,
             projection.quantities,observed.outcome,observed.correction,projection.origin,projection.channels,
@@ -473,8 +571,32 @@ function projection_frame_from_writes(before,changes,digest)
     return frame
 end
 
+function replay_receipt_successor(witness,read,prior,current,forecast)
+    before=prior.observation
+    action=current.observation.action
+    witness["action"]==action && witness["game"]==before.game_id &&
+        witness["context"]==relation_context(before) && witness["level"]==before.levels_completed &&
+        witness["actions"]==sort(before.available_actions) && witness["before"]==frame_key(last(before.frames)) &&
+        witness["after"]==frame_key(forecast) && witness["cutoff"]<=current.event["sequence"] ||
+        error("Replayed successor changed its frozen public scope")
+    sources=witness["sources"]
+    allunique(s["event"] for s in sources) && any(s->s["event"]==witness["source"],sources) ||
+        error("Replayed successor lacks its qualified source")
+    for source in sources
+        receipt,origin=read(source["event"]),read(source["before"])
+        history=receipt_action_history(ref->read(ref).event,source["before"],length(witness["history"]))
+        receipt.event["sequence"]<witness["cutoff"] && receipt.event["before_ref"]==source["before"] &&
+            receipt.observation.action==action && origin.observation.game_id==before.game_id &&
+            relation_context(origin.observation)==witness["context"] && collect(history.value)==witness["history"] &&
+            receipt_query_boundary(origin.observation,receipt.observation).reason==:continuous &&
+            receipt.observation.state=="NOT_FINISHED" && sort(receipt.observation.available_actions)==witness["next_actions"] &&
+            last(receipt.observation.frames)==forecast || error("Replayed successor differs from its original receipt")
+    end
+end
+
 function replay_projection_feedback!(memory,directory,events,observations,history_lengths)
     prefix_actions = Int[]
+    entries=nothing
     for (prior,current) in zip(events,Iterators.drop(events,1))
         previous_action = prior.observation.action["id"]
         previous_action == 0 && empty!(prefix_actions)
@@ -498,21 +620,29 @@ function replay_projection_feedback!(memory,directory,events,observations,histor
         quantities = collect(Int,claim["quantities"])
         origin = isnothing(get(claim,"anchor",nothing)) ? nothing : Tuple(Int.(claim["anchor"]))
         channels = collect(String,get(claim,"quantity_channels",String[]))
-        scoped = projection_applicability(memory,id,before,history,quantities;origin,channels)
         status = claim["status"]
-        scoped.version == claim["version"] && scoped.reads == claim["condition_reads"] ||
-            error("Projection claim used a different evidence prefix")
-        if status in ("witnessed_base","conditioned_projection")
-            scoped.status == status || error("Projection scope was unavailable at execution")
-            expected = copy(base)
-            for (x,y,old,from,to) in scoped.correction
-                before[y+1,x+1] == old && expected[y+1,x+1] == from ||
-                    error("Replayed projection correction is outside its binding")
-                expected[y+1,x+1] = UInt8(to)
+        receipt=get(claim,"receipt_successor",nothing)
+        if isnothing(receipt)
+            scoped = projection_applicability(memory,id,before,history,quantities;origin,channels)
+            scoped.version == claim["version"] && scoped.reads == claim["condition_reads"] ||
+                error("Projection claim used a different evidence prefix")
+            if status in ("witnessed_base","conditioned_projection")
+                scoped.status == status || error("Projection scope was unavailable at execution")
+                expected = copy(base)
+                for (x,y,old,from,to) in scoped.correction
+                    before[y+1,x+1] == old && expected[y+1,x+1] == from ||
+                        error("Replayed projection correction is outside its binding")
+                    expected[y+1,x+1] = UInt8(to)
+                end
+                forecast == expected || error("Projection correction differs from its learned scope")
+            elseif forecast != base
+                error("Unproved projection recorded a non-base forecast")
             end
-            forecast == expected || error("Projection correction differs from its learned scope")
-        elseif forecast != base
-            error("Unproved projection recorded a non-base forecast")
+        else
+            status=="witnessed_receipt" && base==forecast && claim["version"]==semantic_hash([id,receipt]) ||
+                error("Projection changed its confirmed successor proof")
+            isnothing(entries) && (entries=Dict(e.event["event_id"]=>e for e in events))
+            replay_receipt_successor(receipt,ref->entries[ref],prior,current,forecast)
         end
         check_path = joinpath(directory,"checks",command)
         feedback = isfile(check_path) ? get(read_json(check_path),"projection",nothing) : nothing
@@ -533,6 +663,7 @@ function replay_projection_feedback!(memory,directory,events,observations,histor
                 for key in keys_to_check) || error("Projection feedback differs from the public replay")
             feedback["observed_sha256"] == frame_key(after) || error("Projection feedback received a different frame")
         end
+        isnothing(receipt) || continue
         trial = ProjectionTrial(ref,prior.event["event_id"],before,history,quantities,
             observed.outcome,observed.correction,origin,channels,
             projection_public_transition(current.observation.action,prior.observation,current.observation,after))
