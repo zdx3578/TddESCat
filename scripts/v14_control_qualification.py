@@ -91,8 +91,9 @@ def preparation_value(query, raw, action, *, history=None, typed=()):
     return UNKNOWN
 
 
-def goal_result(target,event,prior,response,*,history=None,typed=()):
-    from scripts.v14_public_validation import receipt_boundary
+def goal_result(target,event,prior,response,*,history=None,typed=(),successor_history=None,receipt=None):
+    from scripts.v14_public_validation import receipt_boundary, semantic_digest
+    from tests.bench.v14_computation_process import frame_identity
 
     boundary=receipt_boundary(event,prior,response)
     if target["operation"]=="apply_public_goal_producer":
@@ -102,7 +103,110 @@ def goal_result(target,event,prior,response,*,history=None,typed=()):
     extent=list(map(len,response["frame"][-1]))==list(map(len,prior["frame"][-1]))
     value=preparation_value(target["preparation"],response,event["action"],history=history,typed=typed
                             ) if boundary=="continuous" and extent else UNKNOWN
+    if step := target.get("successor"):
+        if boundary not in ("continuous", "level_boundary"):
+            return dict(status="unread", preparation=value, successor=None)
+        expected_history = step["history_version"]
+        observed = successor_history if expected_history is not None else None
+        read = history_evidence(observed,response,event["event_id"],receipt)
+        version = semantic_digest([read["definition"],read["value"]]) if read is not None else None
+        dimensions, frame = frame_identity(response["frame"][-1])
+        measured = dict(frame=frame,shape=dimensions,actions=sorted(response["available_actions"]),
+                        level=response["levels_completed"],state=response["state"],history=observed)
+        matches = (all(measured[k]==step[k] for k in ("frame","shape","actions","level"))
+                   and response["state"]=="NOT_FINISHED" and response["win_levels"]==prior["win_levels"])
+        refuted = (not matches or expected_history is not None and read is not None and version!=expected_history
+                   or step["prepares"] and value==REFUTED)
+        unread = (expected_history is not None and read is None or step["prepares"] and value!=PROVEN)
+        return dict(status="refuted" if refuted else "unread" if unread else "supported",preparation=value,successor=measured)
     return dict(status={PROVEN:"supported",REFUTED:"refuted",UNKNOWN:"unread"}[value],preparation=value)
+
+
+def checked_goal_plan_step(note, projection, action, prior, event):
+    from scripts.v14_public_validation import semantic_digest
+    from tests.bench.v14_computation_process import frame_identity
+
+    plan, steps = note["goal_plan"], note["steps"]
+    if (note["operation"]!="regress_public_goal" or not steps or steps[0]["before"]!=note["projected_state"]
+            or steps[0]["action"]!=action_key(action) or semantic_digest(steps)!=note["projected_steps_sha256"]
+            or plan["previous"] not in (None,event["before_ref"])
+            or plan["previous"] is None and plan["root_command"]!=event["command_ref"]):
+        raise ValueError("Scoped goal changed its frozen preparation path")
+    for i, step in enumerate(steps):
+        last = i==len(steps)-1
+        next_key = action_key(note["goal"]["goal_action"]) if last else steps[i+1]["action"]
+        successor = step["successor"]
+        a, x, y = next_key
+        legal = (a in successor["actions"] and (0<=x<64 and 0<=y<64 if a==6 else x==y==-1))
+        if (not legal or action_key(successor["next_action"])!=next_key or successor["prepares"] is not last
+                or successor["level"]!=prior["levels_completed"] or not last and step["after"]!=steps[i+1]["before"]):
+            raise ValueError("Scoped goal omitted a legal next preparation or goal action")
+    head = steps[0]["successor"]
+    coverage=projection.get("coverage") or {}
+    if (not coverage.get("frame_complete") or not coverage.get("action_complete")
+            or projection["status"] not in ("witnessed_base","conditioned_projection","witnessed_receipt")
+            or coverage["next_actions"]!=head["actions"] or projection["projected_sha256"]!=head["frame"]):
+        raise ValueError("Scoped goal lacks its complete frozen public successor")
+    frame = [row.copy() for row in prior["frame"][-1]]
+    seen=set()
+    for x,y,old,new in projection["projected_writes"]:
+        if ((x,y) in seen or not (0<=y<len(frame) and 0<=x<len(frame[y])) or frame[y][x]!=old):
+            raise ValueError("Scoped goal changed the original public projection")
+        seen.add((x,y))
+        frame[y][x]=new
+    if frame_identity(frame)!=[head["shape"],head["frame"]]:
+        raise ValueError("Scoped goal cannot reproduce its projected successor")
+    return head
+
+
+def checked_goal_recheck(decision, prediction, event, previous, previous_decision, previous_check):
+    plan = (previous_decision.get("policy") or {}).get("goal_plan")
+    row = decision.get("public_goal_recheck")
+    policy = decision.get("policy") or {}
+    resumed = policy.get("prepared_goal") or (policy.get("goal_plan") or {}).get("previous")
+    arb = decision.get("task_arbitration") or {}
+    candidates = [p for p in arb.get("candidates", ()) if p.get("goal_continuation")]
+    if plan is None:
+        if row is not None or resumed or candidates:
+            raise ValueError("Public goal continuation has no original confirmed preparation")
+        return None
+    parent = previous_decision["policy"]
+    prior_control = previous_check["control_qualification"]
+    feedback = previous_check["policy"]["feedback"]
+    next_action = parent["steps"][0]["successor"]["next_action"]
+    link = dict(event=previous["event_id"],root_command=plan["root_command"],state=parent["projected_state"],
+                goal=parent["goal"]["definition"],scope=prior_control["scope"],status=prior_control["status"],
+                feedback=feedback,next_action=next_action)
+    choice = arb["choice"]
+    selected = {k:choice[k] for k in ("source","question","action","control")}
+    selected["qualification"] = choice.get("control_use")
+    if (row is None or row["link"]!=link or row["selected"]!=selected or selected["action"]!=event["action"]
+            or link["event"]!=event["before_ref"] or link["event"] not in prediction["event_reads"]
+            or choice not in arb["candidates"] or choice["question"] not in arb["served"]):
+        raise ValueError("The next actual selection lost its original public goal outcome")
+    ticket = dict(root_command=link["root_command"],previous=link["event"])
+    reason = row["reason"]
+    if reason=="interleaved_public_observation":
+        if "verify_public_parameter_in_isolated_cognitive_scope" not in prediction.get("assumptions", ()) or resumed or candidates:
+            raise ValueError("Public goal reported an interleaved observation without its original command")
+    elif link["status"]!="supported" and (reason!=link["status"] or resumed or candidates):
+        raise ValueError("Public goal continued through a refuted or unread step")
+    for candidate in candidates:
+        operation = "apply_public_goal_producer" if feedback=="achieved" else "regress_public_goal"
+        if (link["status"]!="supported" or feedback not in ("supported","achieved")
+                or candidate["source"]!="public_goal" or candidate["goal_continuation"]!=ticket
+                or candidate["action"]!=next_action or candidate["subject"][:2]!=[link["goal"],operation]
+                or candidate["ready"] and candidate["question"] not in arb.get("branch_continuations", ())):
+            raise ValueError("Candidate lost the next binding of its confirmed public goal")
+    if resumed:
+        binding = policy.get("prepared_goal") or policy["goal_plan"]
+        prepares = "prepared_goal" not in policy
+        if (choice not in candidates or binding!=ticket or policy["goal"]!=parent["goal"]
+                or reason!=("offer_next_step" if prepares else "offer_goal_action")
+                or prepares and (feedback!="supported" or policy["steps"]!=parent["steps"][1:])
+                or not prepares and (feedback!="achieved" or policy["operation"]!="apply_public_goal_producer")):
+            raise ValueError("Actual public goal continuation changed its frozen suffix")
+    return row
 
 
 def history_evidence(h, raw, ref, receipt):
@@ -362,7 +466,16 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
     elif d["owner"]=="public_goal":
         note=decision["policy"]
         g=note["goal"]
-        if (t!=dict(goal=g["definition"],operation=note["operation"],preparation=g["preparation"],goal_action=g["goal_action"])
+        expected=dict(goal=g["definition"],operation=note["operation"],preparation=g["preparation"],goal_action=g["goal_action"])
+        successor_history=None
+        if "goal_plan" in note:
+            projection=decision.get("projection") or {}
+            expected["successor"]=checked_goal_plan_step(note,projection,event["action"],prior,event)
+            reads=[projection["rule_training_event"],*projection["condition_reads"],*projection["coverage"]["reads"]]
+            if not set(reads)<=set(training):
+                raise ValueError("Scoped goal omitted its public successor sources")
+            successor_history=((reported or {}).get("result", {}).get("successor") or {}).get("history")
+        if (t!=expected
                 or not set(note["event_reads"])<=set(training) or note.get("counterexamples")):
             raise ValueError("Public goal qualification changed its original purpose or sources")
         apply=t["operation"]=="apply_public_goal_producer"
@@ -375,7 +488,8 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
             prior_verified=False
         after_history=history_evidence((check.get("policy") or {}).get("public_goal_feedback",{}).get("history"),
                                        response,ref,receipt)
-        result=goal_result(t,event,prior,response,history=after_history,typed=typed)
+        result=goal_result(t,event,prior,response,history=after_history,typed=typed,
+                           successor_history=successor_history,receipt=receipt)
     elif d["owner"]=="relation":
         role=(role_bindings or {}).get(c["question"])
         if role is None or role["scope"]!=t["binding"] or d["ports"]:
@@ -386,8 +500,8 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
     else:
         raise ValueError("Unsupported scoped control owner")
     independently_read=True
-    if result["status"]=="unread" and d["owner"]=="public_goal" and t["preparation"]["kind"] in (
-            "joint_effect_values","interface_query") and reported and reported["result"]["status"]!="unread":
+    if (result["status"]=="unread" and d["owner"]=="public_goal" and "successor" not in t and t["preparation"]["kind"] in (
+            "joint_effect_values","interface_query") and reported and reported["result"]["status"]!="unread"):
         # Some production reads still need a public certificate for the composed input.
         independently_read=False
         result=reported["result"]
@@ -415,4 +529,25 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
     expected=dict(outcome,grant=grant,admitted=admitted,rejection=rejection,withdrawal=withdrawal)
     if reported!=expected:
         raise ValueError("Control qualification did not follow the original receipt and scoped observations")
+    if "successor" in t:
+        settled = check["policy"]
+        feedback = ("withdrawn_public_goal_step" if status=="refuted" else
+                    "suspended_public_goal_step" if status=="unread" else
+                    "achieved" if t["successor"]["prepares"] else "supported")
+        original = decision["policy"]
+        if (settled.get("feedback")!=feedback or settled.get("goal_plan")!=original["goal_plan"]
+                or settled.get("steps")!=original["steps"]):
+            raise ValueError("Public goal settlement changed its frozen path or disposition")
+        invalidation = settled.get("invalidation")
+        if status=="refuted":
+            root,state = original["goal_plan"]["root_command"], original["projected_state"]
+            origin = f"condition:{root}:{state}"
+            invalidated = {origin,f"pending_action:{root}:{state}"}
+            invalidated.update(f"{kind}:{root}:{step['before']}" for step in original["steps"][1:]
+                               for kind in ("binding","relation","condition","pending_action"))
+            if (not invalidation or invalidation.get("event_ref")!=ref or invalidation.get("origin")!=origin
+                    or invalidation.get("invalidated")!=sorted(invalidated)):
+                raise ValueError("A public goal counterexample did not withdraw just the affected suffix")
+        elif invalidation is not None:
+            raise ValueError("Public goal invalidated a step without a confirmed counterexample")
     return dict(receipt=expected,verified=verified and (grant is None or old["verified"]))

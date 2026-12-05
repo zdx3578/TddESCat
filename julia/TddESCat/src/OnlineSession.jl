@@ -224,6 +224,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         conditional_response,task) = ticket
     decision = ticket.decision
     entry,obs,event = before,before.observation,resulting.event
+    if hasproperty(goal_pending,:link)
+        goal_pending.link.event==event["before_ref"] || error("Pending public goal lost its original receipt")
+        goal_pending=nothing
+    end
+    learned_preparation=get(ticket,:learned_preparation,nothing)
     id = event["command_ref"]
     compact_fit=get(ticket,:fit_format,1)==2
     learning_changes=compact_fit ? NamedTuple[] : nothing
@@ -722,7 +727,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             end
         end
     end
-    if !isnothing(goal_cursor)
+    if !isnothing(goal_cursor) && isnothing(learned_preparation)
         feedback = confirm_goal_step(goal_cursor,resulting.observation,assessment;state_history=resulting_history)
         policy_note["feedback"] = feedback.status
         if !isnothing(feedback.invalidation)
@@ -838,6 +843,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             mark_cognitive_write!(:relations)
         end
         result
+    end
+    if !isnothing(learned_preparation)
+        isnothing(control_answer) && error("Learned goal step lost its scoped control outcome")
+        use=contracts[use_contract].control_use
+        goal_pending=settle_public_goal_plan!(goal_cursor,policy_note,learned_preparation,use,control_answer,
+            resulting.observation;state_history=resulting_history)
     end
     role_control_withdrawals=frozen ? NamedTuple[] :
         settle_shared_role_control!(knowledge.dependencies,contracts,role_bindings;changes=learning_changes)
@@ -1213,6 +1224,8 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         sites=click_binding_view(last(state.knowledge.receipt.frames),view.enclosure)
         record["click_binding_domain"]=frozen_click_domain(obs,sites,before,action,nothing)
     end
+    goal_recheck=public_goal_recheck(state.goal_pending,"interleaved_public_observation",ar.choice,before)
+    isnothing(goal_recheck) || (record["public_goal_recheck"]=goal_recheck)
     bytes=JSON.json(Vector{UInt8},record)
     push!(bytes,0x0a)
     receipt=receipt_dispatch_inputs(record,content_hash(bytes),before,prediction,ar.choice)
@@ -1349,6 +1362,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     projected_receipt_successor_version=get(session_contract,"projected_receipt_successor_version",0)
     read_projected_receipts=qualify_projected_effects && projected_receipt_successor_version in (1,2)
     adopt_projected_receipts=read_projected_receipts && projected_receipt_successor_version==2
+    learned_goal_plans=qualify_projected_effects && get(session_contract,"public_goal_plan_version",0)==1
     compare_parent_predictions=!isnothing(prediction_training) && get(session_contract,"parent_prediction_comparison_version",0)==1
     residual_omission_version=get(session_contract,"residual_omission_contract",0)
     residual_omissions=typed_control_sources && residual_omission_version in (1,2,3,4)
@@ -1532,7 +1546,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         policy_note = nothing
         goal_cursor = nothing
         if composing
-            selection = choose_observed_goal_step(rec,knowledge,goal,history,decision,goal_pending,coordinates;
+            observed_pending=goal_pending isa GoalCursor ? goal_pending : nothing
+            selection = choose_observed_goal_step(rec,knowledge,goal,history,decision,observed_pending,coordinates;
                 meters,history_agenda=relations,observable_successors)
             item = isnothing(selection.item) ? item : selection.item
             if isnothing(goal)
@@ -1542,7 +1557,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             end
             goal_cursor = selection.cursor
             policy_note = selection.note
-            goal_pending = nothing
+            isnothing(observed_pending) || (goal_pending = nothing)
         elseif !isnothing(continuation)
             restored = recheck_condition_plan(knowledge,continuation,decision.ranked)
             policy_note = Dict("operation"=>"revalidate_suffix","status"=>restored.status,
@@ -1580,8 +1595,12 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         shared_goals = relation_tasks ?
             public_preparations(relations,obs,learned_goal,contact_domain;access=knowledge.access) : PublicPreparation[]
         remaining = remaining_public_actions(rec)
+        resumed_goal=resume_public_goal(goal_pending,relations,knowledge,obs,history,decision,coordinates,meters,remaining;
+            before_ref=rec.before_ref,observable_successors)
         goal_offers = public_goal_offers(shared_goals,relations,knowledge,obs,history,decision,
-            coordinates,meters,remaining;before_ref=rec.before_ref,observable_successors)
+            coordinates,meters,remaining;before_ref=rec.before_ref,observable_successors,
+            plan_command=learned_goal_plans ? command_id(rec.next_sequence) : nothing)
+        isnothing(resumed_goal.offer) || pushfirst!(goal_offers,resumed_goal.offer)
         if composing && !isnothing(get(selection,:distinction,nothing))
             push!(goal_offers,selection.distinction)
         end
@@ -1831,6 +1850,14 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                     typed_observations=before_outputs,context=goal_context,preparations)
                 return isnothing(use) ? offer : merge(offer,(control_use=use,))
             end
+            if !isnothing(resumed_goal.offer)
+                resumed=findfirst(g->g.note===resumed_goal.offer.note,goal_offers)
+                use=isnothing(resumed) ? nothing : get(goal_offers[resumed],:control_use,nothing)
+                if !isnothing(use)
+                    filter!(g->g.note===resumed_goal.offer.note || get(get(g,:control_use,(;)),:scope,nothing)!=use.scope,
+                        goal_offers)
+                end
+            end
         end
         receipt_goal=adopt_projected_receipts ? projected_receipt_goal(goal_cursor,item) : nothing
         arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;
@@ -1855,9 +1882,11 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         comparison_task = isnothing(comparison) ? nothing : comparison_record(comparison,obs)
         program_selected = !isnothing(arbitration.program_offer)
         goal_selected = !isnothing(arbitration.goal_offer)
+        learned_preparation=nothing
         if goal_selected
             g = arbitration.goal_offer
             item,policy_note,goal_cursor = g.item,g.note,g.cursor
+            haskey(g.note,"goal_plan") && (learned_preparation=g.preparation)
             hasproperty(g,:repair_cursor) && (program_cursor = g.repair_cursor)
         end
         if program_selected
@@ -1935,7 +1964,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             (recovery_reads(rec,model) for model in knowledge.active if haskey(goal_cursor.node.dependencies,model.rule.id));
             init=String[])
         if !isnothing(goal_cursor) && qualify_projected_effects
-            trace=projected_trace(goal_cursor)
+            trace=isnothing(learned_preparation) ? projected_trace(goal_cursor) : policy_note["steps"]
             if !isnothing(policy_note)
                 policy_note["projected_state"]=goal_cursor.state
                 policy_note["projected_steps_sha256"]=semantic_hash(trace)
@@ -2284,6 +2313,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             decision_record["effect_comparison"] = merge(comparison_task,(;baseline=arbitration.without_comparison.action))
         end
         isnothing(policy_note) || (decision_record["policy"] = policy_note)
+        goal_recheck=public_goal_recheck(goal_pending,resumed_goal.reason,selected,rec.before_ref)
+        isnothing(goal_recheck) || (decision_record["public_goal_recheck"]=goal_recheck)
         isnothing(task) || (decision_record["relation_task"] = task)
         if relation_tasks
             decision_record["grounding_read"] = (event=knowledge.receipt.event,
@@ -2384,7 +2415,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         receipt.decision_record,receipt.decision_sha256,receipt.fit_format,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
         relation_proposal,frontier_preparation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
-        contact_domain,plan,policy_note,goal_cursor,policy_task,comparison_context,
+        contact_domain,plan,policy_note,goal_cursor,learned_preparation,policy_task,comparison_context,
         conditional_response,effect_history,receipt.read_events,task,learn_circuit_output,residual_omission_experiments,
             stationary_spatial_effects,joint_control_receipt,decision=decision_input,
             arbitration=service_ticket,cognitive_independence)

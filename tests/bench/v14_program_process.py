@@ -984,6 +984,14 @@ class Fairness:
         expected.update(priority)
         continued=set()
         for p in offers:
+            learned=p.get("goal_continuation")
+            if learned is not None:
+                original=(decision.get("public_goal_recheck") or {}).get("link", {})
+                verify(learned.get("previous")==original.get("event")==event["before_ref"] and
+                       learned.get("root_command")==original.get("root_command") and original.get("status")=="supported" and
+                       p["source"]=="public_goal" and p["action"]==original.get("next_action"),
+                       "Public goal continuation lacks its confirmed preparation")
+                continued.add(p["question"])
             prep=p.get("frontier_preparation") or {}
             terminal=p.get("prepared_residual_omission") or {}
             target=prep if "policy_sha256" in prep else terminal

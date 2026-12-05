@@ -8493,6 +8493,9 @@ def audit_game(public, game):
     receipt_successor_version=closure_session.get("projected_receipt_successor_version",0)
     if type(receipt_successor_version) is not int or receipt_successor_version not in (0,1,2):
         raise ValueError("Unsupported projected receipt successor version")
+    public_goal_plan_version=closure_session.get("public_goal_plan_version",0)
+    if type(public_goal_plan_version) is not int or public_goal_plan_version not in (0,1):
+        raise ValueError("Unsupported public goal plan contract")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
     typed_control_validation_version=closure_session.get("typed_control_validation_version",0)
     if type(typed_control_validation_version) is not int or typed_control_validation_version not in (0,1,2):
@@ -8864,6 +8867,15 @@ def audit_game(public, game):
             context_gain = None
             scoped_control = None
             ranked_control = None
+            goal_recheck = None
+            if public_goal_plan_version:
+                from scripts.v14_control_qualification import checked_goal_recheck
+
+                prior_event = previous[0]
+                prior_decision = decision_at(event["before_ref"]) if prior_event["action"]["id"] else {}
+                prior_check = (effect_check_at(event["before_ref"])
+                               if (prior_decision.get("policy") or {}).get("goal_plan") else {})
+                goal_recheck=checked_goal_recheck(decision,prediction,event,prior_event,prior_decision,prior_check)
             if scoped_control_ranking:
                 from scripts.v14_control_qualification import checked_control_ranking
                 ranked_control=checked_control_ranking(decision,check,prediction,event,prior,
@@ -8925,9 +8937,11 @@ def audit_game(public, game):
                 residual_omission_history.update(residual_omission_probe(declared_by_ref[q])["scope"]
                     for q, reading in residual_omission_readings.items() if reading["actual"] is not None)
             role_control_withdrawals=checked_shared_role_control(decision,check,role_bindings,control_grants)
-            if ranked_control is not None and (ranked_control["retired"] or scoped_control or role_control_withdrawals):
-                scoped_control_decisions.append(dict(ranked_control,confirmation=scoped_control,
-                                                    shared_withdrawals=role_control_withdrawals))
+            if ranked_control is not None and (ranked_control["retired"] or scoped_control or role_control_withdrawals or goal_recheck):
+                evidence=dict(ranked_control,confirmation=scoped_control,shared_withdrawals=role_control_withdrawals)
+                if goal_recheck is not None:
+                    evidence["public_goal_recheck"]=goal_recheck
+                scoped_control_decisions.append(evidence)
             binding_visits[(raw_context, action["id"], action.get("x"), action.get("y"))] = ref
             facts = facts + endpoints
             if closure_tracked:

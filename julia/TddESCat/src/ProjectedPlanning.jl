@@ -333,7 +333,8 @@ function planning_history_version(cell)
 end
 
 function project_goal_model(knowledge,obs,history,goal,history_width,max_action_coordinates;
-                            meters=(),state_history=nothing,history_agenda=nothing,effect_evidence=(;))
+                            meters=(),state_history=nothing,history_agenda=nothing,effect_evidence=(;),
+                            require_goal_action=false)
     initial = ProjectedState(last(obs.frames),sort(obs.available_actions),copy(history))
     states = [initial]
     histories=Union{Nothing,NamedTuple}[state_history]
@@ -352,7 +353,7 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
         current_history=histories[index]
         version=planning_history_version(current_history)
         facts = projected_goal_relations(goal,(;state.frame,state.history,available_actions=state.actions,state_history=current_history))
-        achieved=all(==(proven),facts)
+        achieved=all(==(proven),facts) && (!require_goal_action || goal.outcome_action["id"] in state.actions)
         if !isnothing(version) && (!achieved || goal_reads_history(goal))
             model_versions[planning_history_dependency(index)]=version
         end
@@ -472,9 +473,10 @@ function projected_roles(frame)
 end
 
 function search_observed_goal(knowledge,obs,history,goal,history_width,max_action_coordinates,command;
-                              meters=(),state_history=nothing,history_agenda=nothing,effect_evidence=(;))
+                              meters=(),state_history=nothing,history_agenda=nothing,effect_evidence=(;),
+                              require_goal_action=false)
     projection = project_goal_model(knowledge,obs,last(history,min(history_width,length(history))),
-        goal,history_width,max_action_coordinates;meters,state_history,history_agenda,effect_evidence)
+        goal,history_width,max_action_coordinates;meters,state_history,history_agenda,effect_evidence,require_goal_action)
     role_maps = Dict{String,NamedTuple}()
     for (i,state) in enumerate(projection.states)
         label = only(projection.model.observations[i])
@@ -561,7 +563,7 @@ function recheck_receipt_successors(cursor::GoalCursor,obs,read_successor)
     return (;evidence,change=nothing)
 end
 
-function live_goal_step(cursor::GoalCursor, knowledge, decision, obs)
+function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_successor=false)
     p = cursor.projection
     state = p.states[cursor.state]
     plan_ref("pending_action",cursor.root_command,cursor.state) ∉ cursor.index.invalid ||
@@ -598,13 +600,18 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs)
     isnothing(selected) && return (reason="live_binding_unproved",item=nothing)
     chosen = decision.ranked[selected]
     projected = chosen.projection
-    if isnothing(projected) && !isnothing(edge.receipt_successor)
+    if isnothing(projected) && (require_successor || !isnothing(edge.receipt_successor))
         contract=live_distinction_projection(knowledge,chosen,obs,state.history)
         projection_allowed(contract;require_actions=true) || return (reason="live_successor_unproved",item=nothing)
         projected=contract.frame
         chosen=merge(chosen,(;projection=projected,projection_contract=contract))
     end
     projected == p.states[edge.target].frame || return (reason="frame_patch_changed",item=nothing)
+    if require_successor
+        contract=chosen.projection_contract
+        projection_allowed(contract;require_actions=true) && contract.rule==edge.rule &&
+            contract.coverage.next_actions==p.states[edge.target].actions || return (reason="live_successor_unproved",item=nothing)
+    end
     return (reason="ready",item=chosen)
 end
 
@@ -648,7 +655,7 @@ function confirm_goal_step(cursor::GoalCursor, obs, assessment;state_history=not
         next=GoalCursor(p,live.policy,cursor.root_command,edge.target,cursor.index,cursor.definitions))
 end
 
-function projected_trace(cursor::GoalCursor)
+function projected_trace(cursor::GoalCursor;goal_action=nothing)
     trace = []
     p = cursor.projection
     id = cursor.state
@@ -659,9 +666,16 @@ function projected_trace(cursor::GoalCursor)
         step=Dict("before"=>id,"after"=>edge.target,"action"=>action,"rule"=>edge.rule,"expected"=>edge.expected)
         isempty(edge.control_proofs) || (step["control_proofs"]=edge.control_proofs)
         isnothing(edge.receipt_successor) || (step["receipt_successor"]=edge.receipt_successor)
-        push!(trace,step)
         id = edge.target
         node = only(values(node.branches))
+        if !isnothing(goal_action)
+            successor=p.states[id]
+            prepares=isnothing(node.action)
+            next_action=prepares ? goal_action : concrete_action(node.action)
+            step["successor"]=(;frame=frame_key(successor.frame),shape=size(successor.frame),actions=successor.actions,
+                p.level,history_version=get(p.model.versions,planning_history_dependency(id),nothing),next_action,prepares)
+        end
+        push!(trace,step)
     end
     return trace
 end

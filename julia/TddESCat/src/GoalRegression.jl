@@ -312,9 +312,75 @@ function planned_contact_step(scope,target,obs,event)
 end
 
 
+function planned_public_goal_offer(goal,cursor,item,remaining;record_steps=false,previous=nothing)
+    steps=projected_trace(cursor;goal_action=record_steps ? goal.outcome_action : nothing)
+    length(steps)<remaining || return nothing
+    note = Dict{String,Any}("operation"=>"regress_public_goal","status"=>"ready","goal"=>goal_query_record(goal),
+        "steps"=>steps,"event_reads"=>goal.reads)
+    if record_steps
+        all(s->s["successor"].next_action["id"] in s["successor"].actions,steps) || return nothing
+        note["goal_plan"]=(;cursor.root_command,previous)
+        isnothing(previous) || (note["event_reads"]=unique([goal.reads;previous]))
+    end
+    return (item=merge(item,(reason="regress_public_goal",)),note,cursor,preparation=goal)
+end
+
+function settle_public_goal_plan!(cursor,note,goal,use,answer,observation;state_history=nothing)
+    next=nothing
+    if answer.status==:supported
+        verified=(assessments=Dict(p.channel=>"supported" for p in use.definition.ports),)
+        result=confirm_goal_step(cursor,observation,verified;state_history)
+        feedback,invalidation,next=result.status,result.invalidation,result.next
+    elseif answer.status==:refuted
+        feedback="withdrawn_public_goal_step"
+        invalidation=goal_invalidation!(cursor,"condition")
+    else
+        feedback="suspended_public_goal_step"
+        invalidation=nothing
+    end
+    note["feedback"]=feedback
+    if !isnothing(invalidation)
+        invalidation["event_ref"]=answer.event
+        note["invalidation"]=invalidation
+    end
+    link=(;answer.event,cursor.root_command,cursor.state,goal=goal.definition,answer.scope,answer.status,feedback,
+        use.definition.target.successor.next_action)
+    return (;link,cursor=next,preparation=goal)
+end
+
+function resume_public_goal(pending,agenda,knowledge,obs,history,decision,coordinates,meters,remaining;
+                            before_ref,observable_successors)
+    hasproperty(pending,:link) || return (offer=nothing,reason=nothing)
+    pending.link.event==before_ref || error("Public goal continuation lost its confirming receipt")
+    pending.link.status==:supported || return (offer=nothing,reason=string(pending.link.status))
+    pending.link.feedback in ("supported","achieved") || return (offer=nothing,reason=pending.link.feedback)
+    goal=pending.preparation
+    if isnothing(pending.cursor)
+        offers=public_goal_offers((goal,),agenda,knowledge,obs,history,decision,coordinates,meters,1;
+            before_ref,observable_successors)
+        selected=findfirst(o->o.note["operation"]=="apply_public_goal_producer",offers)
+        isnothing(selected) && return (offer=nothing,reason="goal_action_unavailable")
+        offer=offers[selected]
+        offer.note["prepared_goal"]=(;pending.link.root_command,previous=before_ref)
+        offer.note["event_reads"]=unique([offer.note["event_reads"];before_ref])
+        return (;offer,reason="offer_goal_action")
+    end
+    checked=live_goal_step(pending.cursor,knowledge,decision,obs;require_successor=true)
+    isnothing(checked.item) && return (offer=nothing,reason=checked.reason)
+    offer=planned_public_goal_offer(goal,pending.cursor,checked.item,remaining;record_steps=true,previous=before_ref)
+    return (;offer,reason=isnothing(offer) ? "goal_suffix_unavailable" : "offer_next_step")
+end
+
+function public_goal_recheck(pending,reason,choice,before_ref)
+    hasproperty(pending,:link) || return nothing
+    pending.link.event==before_ref || error("Public goal recheck changed its input receipt")
+    return (;pending.link,reason,selected=(;choice.source,choice.question,choice.action,choice.control,
+        qualification=get(choice,:control_use,nothing)))
+end
+
 """Offer producers of a witnessed public preparation and the legal command that consumes it."""
 function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordinates,meters,remaining;
-                            before_ref=nothing,observable_successors=false)
+                            before_ref=nothing,observable_successors=false,plan_command=nothing)
     offers = NamedTuple[]
     width = goal_history_width(knowledge)
     can_plan=nothing
@@ -359,18 +425,16 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
                 require_actions=true),decision.ranked)
         end
         can_plan || continue
-        result = search_observed_goal(knowledge,obs,history,goal,width,coordinates,goal.definition;
-            meters,state_history,history_agenda=agenda,effect_evidence=get(decision,:projected_effect_evidence,(;)))
+        result = search_observed_goal(knowledge,obs,history,goal,width,coordinates,something(plan_command,goal.definition);
+            meters,state_history,history_agenda=agenda,effect_evidence=get(decision,:projected_effect_evidence,(;)),
+            require_goal_action=!isnothing(plan_command))
         witness = abstraction_experiment(result.projection,decision,goal;knowledge,obs,remaining,observable_successors)
         isnothing(witness) || push!(offers,witness)
         isnothing(result.cursor) && continue
-        trace = projected_trace(result.cursor)
-        length(trace) < remaining || continue
-        live = live_goal_step(result.cursor,knowledge,decision,obs)
+        live = live_goal_step(result.cursor,knowledge,decision,obs;require_successor=!isnothing(plan_command))
         isnothing(live.item) && continue
-        note = Dict("operation"=>"regress_public_goal","status"=>"ready","goal"=>goal_query_record(goal),
-            "steps"=>trace,"event_reads"=>goal.reads)
-        push!(offers,(item=merge(live.item,(reason="regress_public_goal",)),note=note,cursor=result.cursor))
+        offer=planned_public_goal_offer(goal,result.cursor,live.item,remaining;record_steps=!isnothing(plan_command))
+        isnothing(offer) || push!(offers,offer)
     end
     return offers
 end

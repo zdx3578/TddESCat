@@ -1,11 +1,32 @@
 import copy
 import unittest
 
+from scripts.v14_control_qualification import goal_result
 from scripts.v14_public_validation import checked_question_outcomes
+from tests.bench.v14_computation_process import frame_identity
 from tests.bench.v14_preimage_evidence import joint_result
 
 
 class PreparationContracts(unittest.TestCase):
+    def test_intermediate_step_requires_its_successor_not_final_preparation(self):
+        action = {"id":1}
+        event = dict(event_id="step", action=action)
+        before = dict(frame=[[[2,0,0]]], available_actions=[1], game_id="g", guid="s",
+                      levels_completed=0, win_levels=1, state="NOT_FINISHED")
+        after = dict(before, frame=[[[0,2,0]]], available_actions=[1,2])
+        shape, frame = frame_identity(after["frame"][-1])
+        target = dict(operation="regress_public_goal", preparation=dict(kind="joint_public_rows", rows=[[2,0,2]]),
+                      successor=dict(frame=frame, shape=shape, actions=[1,2], level=0,
+                                     history_version=None, prepares=False, next_action={"id":2}))
+        result = goal_result(target,event,before,after)
+        self.assertEqual((result["status"],result["preparation"]),("supported","disproven"))
+        self.assertEqual(goal_result(target,event,before,dict(after,available_actions=[1]))["status"],"refuted")
+        self.assertEqual(goal_result(target,event,before,dict(after,guid="other"))["status"],"unread")
+        target["successor"]["history_version"] = "requires-a-history-read"
+        self.assertEqual(goal_result(target,event,before,after)["status"],"unread")
+        target["successor"].update(prepares=True,history_version=None)
+        self.assertEqual(goal_result(target,event,before,after)["status"],"refuted")
+
     def test_distinct_models_and_unread_ports(self):
         rows = [dict(interface="x",operand=0,value=1),dict(interface="y",operand=0,value=2)]
         self.assertEqual(joint_result(rows, rows[:1]), "unknown_truth")

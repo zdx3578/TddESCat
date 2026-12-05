@@ -16,7 +16,7 @@ ORIGINAL = "59f6d1eeb2820c8a396f2c214b47140ebfd84d9e"
 DESIGN = "c9f5aedaa3f4d5703222038bdbf920018c69ea4c"
 REVIEW = "ae8e9e5af4014a6d7e47dd5975172bb8eb71233a"
 REVIEWED_SOURCE = "393034b21c5cbfbdeeec9d1dce5b751a3508fc3b"
-IMPLEMENTATION = "bf8cb7533e317efa38624b996c8c8e447ec0f2c5"
+IMPLEMENTATION = "4f53c4e9b469aa392b6deb81f254e8827a49e827"
 REVIEW_DIR = "docs/changelog/2026-12-04-全景脑图语义与实现审查"
 CONTROL = "scripts/v14_effect_control_evidence.py"
 CHECK = "scripts/v14_public_validation.py"
@@ -101,7 +101,9 @@ CURRENT = {
     1181: (PLANNING, "function goal_program("),
     1182: (PROGRAM, "function program_step_interface("),
     1183: (PROGRAM, "function read_adopted_program_outputs("),
+    1190: ("julia/TddESCat/src/MechanismLearning.jl", "function settle_effect_queries!("),
     1192: (CONTRACTS, "function freeze_effect_values!("),
+    1194: (SESSION, "                policy_note[\"projected_steps_sha256\"]=semantic_hash(trace)"),
     1195: (SESSION, "        decision_record[\"adopted_proofs\"] = adopted_control_proofs("),
     1196: (CONTRACTS, "function settle_service!("),
     1206: (SESSION, "            \"policy\"=>policy_note,\"program\"=>program_note,\"projection\"=>projection_feedback,"),

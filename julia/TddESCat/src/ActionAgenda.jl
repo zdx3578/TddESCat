@@ -287,14 +287,21 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         distinction=projected_distinction_marker(g.note)
         isnothing(distinction) || (identity=(use,distinction.question,distinction.phase,distinction.digest,distinction.node))
         scoped=get(g,:control_use,nothing)
+        linked=haskey(g.note,"goal_plan") || haskey(g.note,"prepared_goal")
+        linked && isnothing(scoped) && continue
         refutation=control_refutation(control_index,scoped)
-        isnothing(refutation) && isnothing(scope) && !prepare_use(:public_goal,g.item,use,identity) && continue
+        bound_item=linked ? (;g.item.action,chosen=get(g.item,:chosen,nothing)) : g.item
+        isnothing(refutation) && isnothing(scope) && !prepare_use(:public_goal,bound_item,use,identity) && continue
         control=qualify_control_uses ? !isnothing(scoped) && !isnothing(scoped.grant) : g.note["status"]=="ready"
         validation=!isnothing(scoped) && isnothing(scoped.grant)
         isnothing(scoped) || (identity=(identity,scoped.scope))
         add(:public_goal,g.item.action,g.item.reason,use;identity,
             control,contrast=validation || g.note["status"] == "experimental")
         bind_control_use(scoped,refutation)
+        continuation=get(g.note,"prepared_goal",get(g.note,"goal_plan",nothing))
+        if !isnothing(continuation) && !isnothing(continuation.previous)
+            proposals[end]=merge(last(proposals),(goal_continuation=continuation,))
+        end
         isnothing(distinction) || (proposals[end]=merge(last(proposals),(projected_distinction=distinction,)))
         isnothing(scope) || (proposals[end]=merge(last(proposals),(;program_binding_scope=scope)))
         if haskey(g.note,"preparation_query")
@@ -303,7 +310,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
         if isnothing(scope) && (g.note["operation"]=="regress_public_goal" ||
                 !isnothing(scoped) && g.note["operation"]=="observe_goal_preimage")
-            outputs=control_service_outputs(g.item,nothing)
+            outputs=control_service_outputs(bound_item,nothing)
             isempty(outputs) || (proposals[end]=merge(last(proposals),(model_outputs=outputs,)))
         end
         tickets[ticket_key(last(proposals))] = g
@@ -492,6 +499,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     history_continuations=Set(p.question for p in available if continues_history(p))
     function continues_branch(p)
+        hasproperty(p,:goal_continuation) && return true
         for proof in (get(p,:frontier_preparation,nothing),get(p,:prepared_residual_omission,nothing))
             hasproperty(proof,:policy_sha256) && !isempty(proof.executed) && return true
         end
@@ -558,6 +566,10 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         choice.source==source && haskey(tickets,ticket_key(choice)) && return choice
         options = filter(p->p.source == source && p.question in round_ready &&
             !haskey(program_bindings,p.question) && haskey(tickets,ticket_key(p)),group)
+        if source==:public_goal
+            filter!(p->!haskey(tickets[ticket_key(p)].note,"goal_plan") &&
+                !haskey(tickets[ticket_key(p)].note,"prepared_goal"),options)
+        end
         isempty(options) && return nothing
         if source == :program && any(p->p.reason!="test_program_numeric_step",options)
             filter!(p->p.reason!="test_program_numeric_step",options)
@@ -572,8 +584,12 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
     end
     selected_receipt_goal=hasproperty(choice,:receipt_goal)
-    program_ticket,goal_ticket = selected_receipt_goal ? (nothing,nothing) : (ticket_for(:program),ticket_for(:public_goal))
-    if !selected_receipt_goal && isnothing(program_ticket)
+    chosen_goal=choice.source==:public_goal ? get(tickets,ticket_key(choice),nothing) : nothing
+    selected_learned_goal=!isnothing(chosen_goal) && (haskey(chosen_goal.note,"goal_plan") || haskey(chosen_goal.note,"prepared_goal"))
+    goal_committed=selected_receipt_goal || selected_learned_goal
+    program_ticket=goal_committed ? nothing : ticket_for(:program)
+    goal_ticket=selected_receipt_goal ? nothing : ticket_for(:public_goal)
+    if !goal_committed && isnothing(program_ticket)
         eligible_numeric = filter(p->p.source==:program && p.reason=="test_program_numeric_step" &&
             haskey(tickets,ticket_key(p)),group)
         if !isempty(eligible_numeric)

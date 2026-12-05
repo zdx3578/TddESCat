@@ -49,6 +49,13 @@ end
 
 control_goal_operation(op)=op in ("apply_public_goal_producer","regress_public_goal","regress_public_endpoint","observe_goal_preimage")
 
+function projected_goal_use_matches(item,successor)
+    projection=get(item,:projection_contract,nothing)
+    return projection_allowed(projection;require_actions=true) &&
+        size(projection.frame)==successor.shape && frame_key(projection.frame)==successor.frame &&
+        projection.coverage.next_actions==successor.actions && successor.next_action["id"] in successor.actions
+end
+
 function goal_control_use(index,offer,obs;state_history=nothing,typed_observations=(),context=nothing,preparations=nothing)
     note=offer.note
     op=note["operation"]
@@ -89,6 +96,15 @@ function goal_control_use(index,offer,obs;state_history=nothing,typed_observatio
     elseif op=="regress_public_endpoint"
         isempty(ports) && return nothing
     end
+    if haskey(note,"goal_plan")
+        step=first(note["steps"])
+        successor=step["successor"]
+        op=="regress_public_goal" && step["action"]==action_key(action) && successor.level==obs.levels_completed &&
+            projected_goal_use_matches(offer.item,successor) || return nothing
+        projection=offer.item.projection_contract
+        append!(training,[projection.training;projection.reads;projection.coverage.reads])
+        target=merge(target,(;successor))
+    end
     definition=(owner=:public_goal,context=isnothing(context) ? control_use_context(obs,state_history) : context,action,target,ports)
     return proposed_control_use(index,definition,training)
 end
@@ -104,6 +120,10 @@ function freeze_control_use(use,choice,item,before_ref,cutoff,relation_task)
     definition.owner==choice.source && definition.action==choice.action==item.action &&
         use.scope==response_digest(definition) && choice.control==!isnothing(use.grant) ||
         error("Control qualification changed its original use")
+    if hasproperty(definition.target,:successor)
+        projected_goal_use_matches(item,definition.target.successor) ||
+            error("Goal control changed the frozen public successor")
+    end
     ports=map(definition.ports) do p
         if p.kind==:endpoint
             rows=[q for t in get(something(relation_task,(;)),:transitions,())
@@ -145,6 +165,23 @@ function control_goal_result(target,before,after;state_history,typed_observation
     end
     access=query_window(boundary,:final,-1;global_extent=true)
     truth=access.readable ? public_preparation_truth(target.preparation,after;state_history,typed_observations) : unknown_truth
+    if hasproperty(target,:successor)
+        expected=target.successor
+        boundary.reason in (:continuous,:level_boundary) ||
+            return (;status=:unread,preparation=truth,successor=nothing)
+        frame=last(after.frames)
+        cell=isnothing(expected.history_version) ? nothing : qualified_history_read(state_history)
+        history=isnothing(cell) ? nothing : (;cell.definition,cell.value,cell.reads,width=cell.scope.width,receipts=cell.scope.receipts)
+        measured=(;frame=frame_key(frame),shape=size(frame),actions=sort(after.available_actions),
+            level=after.levels_completed,after.state,history)
+        matched=all(k->getproperty(measured,k)==getproperty(expected,k),(:frame,:shape,:actions,:level)) &&
+            after.state=="NOT_FINISHED" && after.win_levels==before.win_levels
+        needs_history=!isnothing(expected.history_version)
+        refuted=!matched || needs_history && !isnothing(history) && planning_history_version(cell)!=expected.history_version ||
+            expected.prepares && truth==disproven
+        unread=needs_history && isnothing(history) || expected.prepares && truth!=proven
+        return (;status=refuted ? :refuted : unread ? :unread : :supported,preparation=truth,successor=measured)
+    end
     return (;status=truth==proven ? :supported : truth==disproven ? :refuted : :unread,preparation=truth)
 end
 

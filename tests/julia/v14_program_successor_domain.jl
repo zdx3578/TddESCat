@@ -63,3 +63,186 @@ end
     pop!(record[3])
     @test isempty(T.unpack_cognition(save).control_proofs)
 end
+
+@testset "A learned public goal settles and resumes its own preparation steps" begin
+    records=Dict{String,Any}()
+    sequence=Ref(0)
+    function observed(x,id,previous=nothing;menu=[1,2],level=0)
+        sequence[]+=1
+        frame=zeros(UInt8,6,9)
+        frame[3:4,x:x+1].=7
+        cmd=T.command_id(sequence[])
+        ref="step-"*cmd
+        action=Dict("id"=>id)
+        event=Dict{String,Any}("event_id"=>ref,"before_ref"=>isnothing(previous) ? nothing : previous.event["event_id"],
+            "command_ref"=>cmd,"sequence"=>sequence[],"completion"=>"confirmed","response_blob"=>T.frame_key(frame),"action"=>action)
+        observation=T.PublicObservation("unit-goal","same-public-session",[frame],"NOT_FINISHED",level,2,action,menu,false)
+        response=(;observation.game_id,observation.guid,observation.state,observation.levels_completed,
+            observation.win_levels,observation.available_actions,observation.full_reset,action_input=action,
+            frame=[[collect(row) for row in eachrow(frame)]])
+        records[ref]=(;event,response)
+        return (;event,observation)
+    end
+    first_sample=observed(2,0)
+    next_sample=observed(3,1,first_sample)
+    final_sample=observed(4,1,next_sample)
+    advancement=observed(4,2,final_sample;level=1)
+    samples=[first_sample,next_sample,final_sample,advancement]
+    knowledge=T.OnlineKnowledge()
+    agenda=T.RelationAgenda()
+    source=T.observed_effects(first_sample,next_sample)
+    translation=only(source.effects)
+    @test translation.family==:translation
+    start=last(first_sample.observation.frames)
+    anchor=T.anchor(translation.before)
+    effect=T.EffectModel(:translation,T.MotionShape(collect(T.shape_template(translation.before))),
+        nothing,translation.values,T.MotionShape(),false)
+    colors=T.destination_entry(start,T.MotionBinding(translation.before,anchor),Tuple(translation.values))
+    rule=T.JointMechanism("verified-step",1,[effect],String[],source.event_id,[anchor],[(0,0)],
+        sort!(collect(colors)),nothing,T.frame_patch(source,start,last(next_sample.observation.frames),[anchor]))
+    guard=T.GuardSearch(T.MotionPredicate[],[source.event_id],String[],String[],true,true,1)
+    push!(knowledge.active,T.ActiveMechanism(rule,guard,String[],String[]))
+    function rank(entry)
+        obs=entry.observation
+        return T.ranked_public_actions(knowledge,obs,[obs.action["id"]],Dict{T.ConcreteAction,Int}(),0;
+            guard_source=entry.event["event_id"],composing=false)
+    end
+    for (before,after) in zip(samples,Iterators.drop(samples,1))
+        effects=T.observed_effects(before,after)
+        T.observe_relations!(agenda,before,after,effects,nothing,NamedTuple[],nothing)
+        after.observation.levels_completed==before.observation.levels_completed || continue
+        item=first(rank(before).ranked)
+        a,b=last(before.observation.frames),last(after.observation.frames)
+        projection=T.projected_contract(knowledge.projections,item.chosen,a,[before.observation.action["id"]];
+            action=item.action,public_input=before.observation)
+        assessment=T.measure_joint((model=item.chosen.model.rule,fragments=item.chosen.fragments),b)
+        result=T.check_projection!(knowledge.projections,projection,a,b,effects,assessment,[1];frozen=false,
+            previous=before.observation,next=after.observation)
+        @test result.local_supported
+    end
+    learned=only(g for g in T.public_preparations(agenda,first_sample.observation,nothing,nothing)
+        if g.condition.kind==:observed_context && g.condition.context==T.relation_context(final_sample.observation))
+    @test learned.outcome_action==Dict("id"=>2)
+    scope_index=knowledge.dependencies
+    service=T.ServiceRound()
+    packets=NamedTuple[]
+    function dispatch(before,x;pending=nothing,menu=[1,2],level=0)
+        current=before.observation
+        decision=rank(before)
+        ref=before.event["event_id"]
+        remaining=6
+        next_command=T.command_id(sequence[]+1)
+        resumed=T.resume_public_goal(pending,agenda,knowledge,current,[current.action["id"]],decision,0,(),remaining;
+            before_ref=ref,observable_successors=true)
+        offers=T.public_goal_offers((learned,),agenda,knowledge,current,[current.action["id"]],decision,0,(),remaining;
+            before_ref=ref,observable_successors=true,plan_command=next_command)
+        offer=isnothing(resumed.offer) ? only(o for o in offers if haskey(o.note,"goal_plan")) : resumed.offer
+        if haskey(offer.note,"goal_plan")
+            offer=merge(offer,(item=merge(offer.item,(program_choice=nothing,)),))
+        end
+        goal_use=T.goal_control_use(scope_index,offer,current)
+        @test !isnothing(goal_use)
+        baseline=(action=Dict("id"=>2),reason="uncovered")
+        if isnothing(pending) || pending.link.status!=:supported
+            # Give this experiment the next service slot.
+            offered=T.task_arbitration(baseline,nothing,nothing,nothing,nothing;program=false,conditional=false,
+                continuing_contact=false,object_probes=false,service,goal_offers=[merge(offer,(control_use=goal_use,))],
+                qualify_control_uses=true,control_index=scope_index)
+            q=only(p.question for p in offered.candidates if p.source==:public_goal)
+            empty!(service.remaining); push!(service.remaining,q)
+        elseif pending.cursor!==nothing || haskey(offer.note,"prepared_goal")
+            q=T.service_question_key(:base,(baseline.reason,T.action_key(baseline.action)))
+            empty!(service.remaining); push!(service.remaining,q)
+        end
+        function choose(base)
+            return T.task_arbitration(base,nothing,nothing,nothing,nothing;program=false,conditional=false,
+                continuing_contact=false,object_probes=false,service,goal_offers=[merge(offer,(control_use=goal_use,))],
+                qualify_control_uses=true,control_index=scope_index)
+        end
+        arbitration=choose(baseline)
+        if !isnothing(pending) && pending.link.status==:supported
+            held=only(p for p in arbitration.candidates if p.source==:public_goal)
+            @test held.question in arbitration.branch_continuations
+            empty!(service.remaining); push!(service.remaining,held.question)
+            arbitration=choose(baseline)
+        end
+        choice=arbitration.choice
+        @test choice.source==:public_goal
+        live=arbitration.goal_offer
+        action=live.item.action
+        note=copy(live.note)
+        projection=get(live.item,:projection_contract,nothing)
+        claim=isnothing(projection) ? nothing : T.projection_record(projection,last(current.frames))
+        if haskey(note,"goal_plan")
+            note["projected_state"]=live.cursor.state
+            note["projected_steps_sha256"]=T.semantic_hash(note["steps"])
+        end
+        use=T.freeze_control_use(arbitration.control_use,choice,live.item,ref,before.event["sequence"],nothing)
+        adopted=T.adopted_control_proofs(choice,live.item,ref,note,nothing)
+        contracts=T.freeze_question_contracts(arbitration,live.item,ref,adopted,nothing;control_use=use)
+        after=observed(x,action["id"],before;menu,level)
+        effects=T.observed_effects(before,after)
+        last_frame=last(after.observation.frames)
+        boundary=T.receipt_query_boundary(current,after.observation)
+        queries=T.settle_effect_queries!(knowledge,live.item.forecasts,last_frame,effects,T.public_components(last_frame);
+            boundary,learn=false)
+        result=T.settle_control_use!(scope_index,use,current,after.observation,after.event,before.event["sequence"],Dict();
+            effects=queries)
+        matched=T.confirmed_control_outputs(Dict("control_qualification"=>result),adopted,choice,())
+        frozen_note=copy(note)
+        T.settle_public_goal!(note,action,current,after.observation,after.event["event_id"])
+        continuation=isnothing(live.cursor) ? nothing :
+            T.settle_public_goal_plan!(live.cursor,note,live.preparation,use,result,after.observation)
+        outcome=T.settle_service!(service,merge(arbitration,(;contracts)),after.event;
+            observations=(;control_answer=result))
+        recheck=T.public_goal_recheck(pending,resumed.reason,choice,ref)
+        fields=(;arbitration.choice,arbitration.baseline,arbitration.candidates,arbitration.ready,arbitration.served,
+            arbitration.branch_continuations,arbitration.retired_controls,arbitration.ranking_ready)
+        decision=(;policy=frozen_note,question_contracts=contracts,adopted_proofs=adopted,projection=claim,
+            effect_declarations=[q for f in live.item.forecasts for q in f.claims],task_arbitration=fields,
+            public_goal_recheck=recheck)
+        check=(;policy=note,control_qualification=result,question_settlement=outcome,effect_query_checks=queries)
+        prediction=(;event_reads=sort!(union([ref],use.training,arbitration.control_rank_reads,
+                isnothing(use.grant) ? String[] : [use.grant.event])),
+            predicted_values=Dict("question-"*c.question=>c for c in contracts))
+        push!(packets,(;event=after.event,decision,check,prediction,matched))
+        return (;after,result,choice,note,continuation,matched)
+    end
+    start=observed(2,0)
+    first_step=dispatch(start,3)
+    @test first_step.result.result.preparation==T.disproven
+    @test first_step.result.status==:supported && !isnothing(first_step.result.admitted)
+    @test first_step.note["feedback"]=="supported" && isempty(first_step.matched)
+    portable=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(first_step.continuation))))
+    @test portable.link==first_step.continuation.link
+    second=dispatch(first_step.after,4;pending=portable)
+    @test second.result.status==:supported && second.result.result.preparation==T.proven
+    @test second.note["feedback"]=="achieved" && only(second.note["steps"])["before"]==portable.cursor.state
+    final=dispatch(second.after,4;pending=second.continuation,level=1)
+    @test final.result.status==:supported && final.result.result.advanced
+    @test final.choice.action==learned.outcome_action
+    alternative=final.result.admitted
+
+    repeated=dispatch(observed(2,0),3)
+    @test repeated.result.grant==first_step.result.admitted && !isempty(repeated.matched)
+    contrary=dispatch(observed(2,0),3;menu=[1,2,3])
+    @test contrary.result.status==:refuted && !isnothing(contrary.result.withdrawal)
+    @test all(p->p.status==:supported,contrary.result.ports) && isempty(contrary.matched)
+    @test contrary.note["feedback"]=="withdrawn_public_goal_step" && isnothing(contrary.continuation.cursor)
+    @test T.active_control_grant(scope_index,alternative.scope)==alternative
+    contrary_ref=contrary.after.event["event_id"]
+    fallback=T.task_arbitration((action=Dict("id"=>3),reason="observe_new_menu"),nothing,nothing,nothing,nothing;
+        program=false,conditional=false,continuing_contact=false,object_probes=false)
+    no_suffix=T.resume_public_goal(contrary.continuation,agenda,knowledge,contrary.after.observation,[1],rank(contrary.after),
+        0,(),5;before_ref=contrary_ref,observable_successors=true)
+    @test isnothing(no_suffix.offer) && no_suffix.reason=="refuted"
+    after_refutation=T.public_goal_recheck(contrary.continuation,no_suffix.reason,fallback.choice,contrary_ref)
+    measured=observed(3,3,contrary.after;menu=[1,2,3])
+    @test after_refutation.selected.action==measured.event["action"]==Dict("id"=>3)
+    push!(packets,(;event=measured.event,decision=(;public_goal_recheck=after_refutation,
+            task_arbitration=(;fallback.choice,fallback.candidates,fallback.served)),
+        check=(;),prediction=(event_reads=[contrary_ref],),matched=String[]))
+    if haskey(ENV,"TD_TEST_PUBLIC_GOAL_PLAN")
+        T.atomic_json(ENV["TD_TEST_PUBLIC_GOAL_PLAN"],(;records,packets))
+    end
+end
