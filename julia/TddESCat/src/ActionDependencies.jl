@@ -72,7 +72,30 @@ function rechecked_effect_basis(original,origins,proofs,queries)
     return [effect_choice_numeric_read(q,queries) for q in candidate]
 end
 
-function effect_choice_rechecks(index,pending,queries,chosen;complete_uses=false)
+function effect_choice_recomputation(index,origin,revision_inputs)
+    isnothing(revision_inputs) && return nothing
+    (;query_feedback,committed)=revision_inputs
+    isnothing(effect_qualification_withdrawal(query_feedback,origin.choice.definition,origin.choice.qualification)) &&
+        return nothing
+    scope=(;origin.scope.channel,origin.scope.window,origin.scope.phase,origin.scope.binding)
+    latest=nothing
+    for id in get(index.readers,origin.query,())
+        haskey(index.owners,id) || continue
+        row=index.owners[id].origin
+        row.kind==:original_query_recomputation && row.query==origin.query && row.source==origin.event &&
+            row.before==origin.before && row.action==origin.action && row.scope==scope &&
+            haskey(committed,row.event) || continue
+        order=(row.cutoff,id)
+        if isnothing(latest) || order>latest.order
+            latest=(;order,id,row)
+        end
+    end
+    isnothing(latest) && return nothing
+    (;event,version,status)=latest.row
+    return status in (:inapplicable,:absent) ? (;latest.id,event,version,status) : nothing
+end
+
+function effect_choice_rechecks(index,pending,queries,chosen;complete_uses=false,revision_inputs=nothing)
     isempty(pending) && return NamedTuple[]
     proofs=isnothing(chosen) ? () : values(chosen.proofs)
     grouped=Dict{String,Vector{NamedTuple}}()
@@ -87,7 +110,9 @@ function effect_choice_rechecks(index,pending,queries,chosen;complete_uses=false
         original=rechecked_original_effect(origin,queries)
         candidates=sort!([q for q in proofs if effect_read_scope(q)==origin.scope];by=q->q.query_ref)
         basis=isempty(candidates) ? nothing : effect_choice_numeric_read(first(candidates),queries)
-        push!(reports,(;impact=impact.id,action=origin.action,original,basis))
+        row=(;impact=impact.id,action=origin.action,original,basis)
+        recomputation=effect_choice_recomputation(index,origin,revision_inputs)
+        push!(reports,isnothing(recomputation) ? row : merge(row,(;recomputation)))
     end
     for impacts in values(grouped)
         ids=sort!(getproperty.(impacts,:id))
@@ -96,7 +121,12 @@ function effect_choice_rechecks(index,pending,queries,chosen;complete_uses=false
         required=getproperty.(origins,:query)
         original=[rechecked_original_effect(o,queries) for o in origins]
         basis=rechecked_effect_basis(first(origin.control_bases),origins,proofs,queries)
-        push!(reports,(;impact=first(ids),action=origin.action,use=(;impacts=ids,required,original,basis)))
+        use=(;impacts=ids,required,original,basis)
+        if !isnothing(revision_inputs)
+            recomputations=[effect_choice_recomputation(index,o,revision_inputs) for o in origins]
+            any(!isnothing,recomputations) && (use=merge(use,(;recomputations)))
+        end
+        push!(reports,(;impact=first(ids),action=origin.action,use))
     end
     return sort!(reports;by=r->r.impact)
 end
@@ -106,10 +136,12 @@ function effect_choice_readable(recheck)
     if !isnothing(use)
         basis=response_field(use,:basis)
         !isnothing(basis) && return true
+        any(!isnothing,response_field(use,:recomputations,())) && return true
         return all(q->!isnothing(q) && response_field(q,:holds)===true,response_field(use,:original))
     end
     original=response_field(recheck,:original)
     return !isnothing(response_field(recheck,:basis)) ||
+        !isnothing(response_field(recheck,:recomputation)) ||
         !isnothing(original) && response_field(original,:holds)===true
 end
 

@@ -384,6 +384,57 @@ class OriginalGateTests(unittest.TestCase):
                                                               changed_output=True,uses_candidate_basis=True)])
         self.assertEqual(audit.result()["awaiting_next_choice"],[])
 
+    def test_one_excluded_required_output_settles_the_old_use_without_a_replacement(self):
+        audit = validation.EffectDependencyAudit(complete_choices=True, link_recomputations=True)
+        action = {"id": 1}
+        ports = [[dict(query="move")], [dict(query="resource")]]
+        priors = []
+        for i, (query, channel) in enumerate((("move", "translation"), ("resource", "numeric")), 1):
+            origin = dict(event="original", before="before-original", query=query, action=action,
+                          scope=dict(context="context", channel=channel, window="final", phase=-1, binding="role"),
+                          choice=dict(definition="earlier", qualification=query), control_lane=i,
+                          control_bases=[dict(ports=ports)])
+            priors.append(origin)
+            audit.readers[validation.semantic_digest(["effect-adjudication", "original", query])] = origin, set()
+        audit.feedback["earlier", "resource"] = dict(status="refuted")
+        revision = dict(id="recalculation", event="fit", version="new-domain", status="absent")
+        record = dict(revision, query="resource", source="original", before="before-original", cutoff=4, action=action,
+                      scope={k: v for k, v in priors[1]["scope"].items() if k != "context"})
+        audit.known_recomputations["original", "resource"] = record
+        use = dict(impacts=["impact"], required=["move", "resource"], original=[None, None], basis=None,
+                   recomputations=[None, revision])
+        event, frame = dict(sequence=5), dict(frame=[[[0]]])
+
+        def checked(use, events=("fit",)):
+            return audit.checked_choice_use(use, ["impact"], priors[1], event, frame, {}, set(events))
+
+        self.assertEqual(checked(use), (True, [None, None], None, None))
+        for changed, events in ((use, ()), (dict(use, recomputations=[revision, None]), ("fit",)),
+                                (dict(use, recomputations=None), ("fit",))):
+            with self.subTest(changed=changed, events=events):
+                with self.assertRaisesRegex(ValueError, "verified original recomputation"):
+                    checked(changed, events)
+        for changed in (dict(record, cutoff=5), dict(record, status="unresolved"),
+                        dict(record, scope=dict(record["scope"], binding="different"))):
+            audit.known_recomputations["original", "resource"] = changed
+            self.assertEqual(checked(dict(use, recomputations=None)), (False, [None, None], None, None))
+            with self.assertRaisesRegex(ValueError, "verified original recomputation"):
+                checked(use)
+
+    def test_independent_dispatch_leaves_the_effect_choice_pending(self):
+        audit = validation.EffectDependencyAudit(track_choices=True, link_recomputations=True)
+        audit.awaiting_choices["impact"] = dict(id="impact")
+        event = dict(event_id="independent", sequence=5)
+        check = dict(effect_query_checks=[])
+        decision = dict(adopted_proofs=[])
+        audit.check(event, decision, check, [], {}, {}, independent_dispatch=True)
+        self.assertEqual(audit.result()["awaiting_next_choice"], ["impact"])
+        self.assertEqual(audit.result()["next_choices"], [])
+        with self.assertRaisesRegex(ValueError, "lost its original before-state context"):
+            audit.check(event, decision, check, [], {}, {})
+        with self.assertRaisesRegex(ValueError, "Independent dispatch read a pending effect choice"):
+            audit.check(event, dict(decision, effect_choice_rechecks=[]), check, [], {}, {}, independent_dispatch=True)
+
     def test_live_dispatch_gate_uses_measured_original_timeout(self):
         limit=dict(reason="required_cognition_deadline",owner="event_fit",elapsed_seconds=1.2,limit_seconds=1)
         def check(f,**work):

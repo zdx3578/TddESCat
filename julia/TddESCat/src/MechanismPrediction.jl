@@ -682,7 +682,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         program_continuations=(),include_program_starts=isnothing(program_cursor),
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing,
         observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false,complete_effect_choices=false,
-        compare_residual_omissions=false,prediction_training=nothing)
+        compare_residual_omissions=false,prediction_training=nothing,committed_effect_refits=nothing)
     qualified_state_history=qualified_history_read(state_history)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
@@ -710,6 +710,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     context = content_hash(JSON.json([effect_choice_context.scene,effect_choice_context.history,effect_choice_context.cell]))
     pending=trace_effect_choices && has_pending_effect_choices(knowledge.dependencies) ?
         pending_effect_choices(knowledge.dependencies,context) : nothing
+    revision_inputs=isnothing(committed_effect_refits) ? nothing : (;knowledge.query_feedback,committed=committed_effect_refits)
     versions = Dict{String,String}()
     version(model) = get!(() -> active_id(model),versions,model.rule.id)
     digests = Dict{String,String}()
@@ -897,7 +898,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         # All declarations in this ranking share the fixed public context.
         separation = query_disagreement(Iterators.flatten(group.claims for group in forecasts),q->q.definition,String)
         effect_rechecks=isempty(pending_choices) ? () :
-            effect_choice_rechecks(knowledge.dependencies,pending_choices,rechecked_queries,chosen;complete_uses=complete_effect_choices)
+            effect_choice_rechecks(knowledge.dependencies,pending_choices,rechecked_queries,chosen;
+                complete_uses=complete_effect_choices,revision_inputs)
         item=(;action,chosen,reason,rejected,follow,experiment,forecasts,effect_sources=supports,meter_predictions,state_history=qualified_state_history,
             separation,unvisited=trial_count==0,projection,projection_contract,
             projection_probe,projection_conflicts,relation_reads,output_observations,

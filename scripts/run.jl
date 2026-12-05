@@ -98,7 +98,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "scoped_control_ranking_version"=>1,"typed_prediction_training_version"=>1,"typed_control_validation_version"=>1,
                 "parent_prediction_comparison_version"=>1,
                 "stationary_spatial_effect_version"=>1,
-                "raw_action_dispatch_version"=>1,"effect_read_dependencies_version"=>6,"effect_choice_rechecks_version"=>2,
+                "raw_action_dispatch_version"=>1,"effect_read_dependencies_version"=>6,"effect_choice_rechecks_version"=>3,
                 "open_query_rechecks_version"=>2,"frontier_preparation_version"=>1,"projected_distinction_version"=>2,
                 "literal_distinction_version"=>1,"role_binding_version"=>3,"click_binding_version"=>1))
         end

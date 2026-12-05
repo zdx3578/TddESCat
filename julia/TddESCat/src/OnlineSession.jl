@@ -1349,7 +1349,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     stationary_spatial_effects=relation_tasks && get(session_contract,"stationary_spatial_effect_version",0)==1
     effect_dependency_version=get(session_contract,"effect_read_dependencies_version",0)
     alternate_effect_controls=relation_tasks && effect_dependency_version>=4
-    complete_effect_choices=get(session_contract,"effect_choice_rechecks_version",0)>=2
+    effect_choice_version=get(session_contract,"effect_choice_rechecks_version",0)
+    complete_effect_choices=effect_choice_version>=2
     observable_successors=get(session_contract,"projected_distinction_version",0)>=2
     role_version=get(session_contract,"role_binding_version",0)
     scoped_role_controls=role_version>=2
@@ -1500,6 +1501,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             program_continuations,include_program_starts=true,observe_unseen_outputs=relation_tasks && !frozen,
             confirmation_groups=typed_control_sources ? confirmations.seen : nothing,prediction_training,
             trace_effect_choices=!frozen,complete_effect_choices,compare_residual_omissions=residual_omission_experiments,
+            committed_effect_refits=effect_choice_version>=3 ? intervention_closure.verdicts : nothing,
             required_action=isnothing(confirmation) ? nothing : confirmation.action)
         condition_view = relation_tasks ? relation_condition_view(knowledge,rec,history,obs) : nothing
         isnothing(condition_view) || (condition_view = merge(condition_view,(;competition,source=guard_source)))
@@ -2174,6 +2176,10 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 union!(prediction.payload["event_reads"],arbitration.scientific_readers[id].reads)
             end
             union!(prediction.payload["event_reads"],arbitration.control_rank_reads)
+            for row in get(decision_record,"effect_choice_rechecks",())
+                revisions=hasproperty(row,:use) ? get(row.use,:recomputations,()) : (get(row,:recomputation,nothing),)
+                union!(prediction.payload["event_reads"],(r.event for r in revisions if !isnothing(r)))
+            end
             for c in contracts
                 prediction.payload["predicted_values"]["question-" * c.question] = c
                 if hasproperty(c,:repair_probe)

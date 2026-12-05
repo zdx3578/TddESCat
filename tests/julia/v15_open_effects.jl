@@ -207,9 +207,9 @@ end
         role=T.ColorCell[(2,2,0x01),(3,2,0x01)]
         effect=T.LocalEffect(:pigment,role,[(x,y,paint) for (x,y,_) in role],[1,Int(paint)],[(2,2),(3,2)],(;))
         pre=(event=Dict("event_id"=>"before-"*event),observation=T.PublicObservation(
-            "public","session",[before],"NOT_FINISHED",0,1,action,[1],nothing))
+            "public","session",[before],"NOT_FINISHED",0,1,action,[1,2],nothing))
         post=(event=Dict("event_id"=>event,"before_ref"=>pre.event["event_id"]),observation=T.PublicObservation(
-            "public","session",[after],"NOT_FINISHED",0,1,action,[1],nothing))
+            "public","session",[after],"NOT_FINISHED",0,1,action,[1,2],nothing))
         return (;before,after,pre,post,before_ref=pre.event["event_id"],effect,event)
     end
     sources=[experience(4,4,"first"),experience(7,7,"second")]
@@ -230,7 +230,9 @@ end
     groups=T.public_components(sample.before)
     fragment=T.result_model(model,sample.before,groups,[],action)
     output=(;query_ref="frozen-open",definition="effect",qualification="bound-role",definition_version=parent,
-        semantic_digest=T.mechanism_digest(only(knowledge.active)),context="input",channel=T.scope_key(fragment),value=11,guard="proven",
+        semantic_digest=T.mechanism_digest(only(knowledge.active)),
+        context=T.semantic_hash([T.relation_context(sample.pre.observation),[1],nothing]),
+        channel=T.scope_key(fragment),value=11,guard="proven",
         semantics=:sufficient,holds=true,port=1,open_owner=rule.id,operand=T.program_input(fragment),
         before_ref=sample.before_ref,action,window=:final,phase=-1)
     prediction=(;choice=(;model=rule,fragments=[fragment]),claims=[output])
@@ -311,10 +313,22 @@ end
         wk=waiting.knowledge
         wk.trial_scope=T.trial_domain(sample.pre.observation)
         filter!(t->t.sample.event_id==sample.event,wk.trials)
+        proofs=[(;kind=:effect,output.query_ref,question=selected.question,consumer=selected.source)]
+        read=T.receipt_effect_reads([output],measured,proofs,(),original)
+        impact=only(T.apply_effect_read_impacts!(wk,(),original;receipt_reads=read))
+        @test impact.source_event==sample.event && impact.status==:recheck
+        T.track_reads!(wk.dependencies,"unregistered-plan-reader",[output.query_ref])
+        function rank_recheck(k,committed)
+            T.ranked_public_actions(k,sample.pre.observation,[1],Dict(T.action_key(action)=>1),0;
+                guard_source="before-next-choice",trace_effect_choices=true,complete_effect_choices=true,
+                committed_effect_refits=committed)
+        end
+        watched(ranking)=only(only(r for r in ranking.ranked if r.action==action).effect_rechecks)
         first_fit=T.adjudicate_intervention!(store,waiting,original,work)
         wait=only(first_fit.open_repairs)
         @test wait.status=="awaiting_supporting_response" && wait.next_query.event==sample.event
         @test only(wait.recomputed).status==:unresolved
+        @test !hasproperty(watched(rank_recheck(wk,waiting.intervention_closure.verdicts)),:recomputation)
         duty=only(required_open)
         other_binding=merge(only(duty.bindings),(;other_query.query_ref))
         other_wait=T.record_open_query_rechecks!(wk,merge(duty,(bindings=[other_binding],)),wait,original;
@@ -371,6 +385,26 @@ end
         @test recomputed.scope.binding==T.semantic_hash(output.operand)
         @test recomputed.status==:inapplicable && isnothing(recomputed.value)
         @test restored.knowledge.dependencies.owners[recomputed.id].origin.kind==:original_query_recomputation
+        missing=watched(rank_recheck(restored.knowledge,Dict(sample.event=>first_fit)))
+        @test isnothing(missing.original) && isnothing(missing.basis) && !T.effect_choice_readable(missing)
+        ranking=rank_recheck(restored.knowledge,restored.intervention_closure.verdicts)
+        compared=watched(ranking)
+        @test isnothing(compared.original) && isnothing(compared.basis) && T.effect_choice_readable(compared)
+        @test compared.recomputation==(;recomputed.id,recomputed.event,recomputed.version,recomputed.status)
+        arbitration=T.task_arbitration(first(ranking.ranked),nothing,nothing,nothing,nothing;
+            program=false,conditional=false,continuing_contact=false,object_probes=false)
+        @test arbitration.choice.action==Dict("id"=>2) && !arbitration.choice.control
+        decision=(;ranking.effect_choice_context,effect_choice_rechecks=[compared],adopted_proofs=[],
+            candidates=[(;r.action,r.rank) for r in ranking.ranked],
+            task_arbitration=(;arbitration.choice,arbitration.candidates,arbitration.ready,arbitration.blocked,
+                arbitration.served,arbitration.round,arbitration.service_index,arbitration.history_starts,
+                arbitration.history_continuations))
+        next_choice=(;decision,event=Dict("event_id"=>"changed-command","before_ref"=>"before-next-choice","sequence"=>6,
+            "completion"=>"confirmed","action"=>arbitration.choice.action,"command_ref"=>"next-dispatch"),
+            check=(;arbitration.choice.action),
+            read=only(read),impact,event_reads=[recomputed.event])
+        @test T.confirm_effect_choice_rechecks!(restored.knowledge.dependencies,[compared])
+        @test !T.has_pending_effect_choices(restored.knowledge.dependencies)
         recheck=only(resumed_fit.result.rechecked_readers)
         @test recheck.reader==reader_id && recheck.prior==prior_read.id
         @test recheck.recomputed.previous_version==prior_read.version
@@ -415,7 +449,7 @@ end
             T.commit_event(exported,source)
             T.atomic_json(T.store_path(exported,"learning","guard-proofs",branch.scope,"input.json"),guard_input)
             T.atomic_json(T.store_path(exported,"cases.json"),(;source,event,output,other_query,wait,other_wait,
-                resumed=resumed_fit.result))
+                resumed=resumed_fit.result,next_choice))
         end
         optimize_open=T.required_endpoint_optimizer(sample.event,1e-12;timing_scope="required_open_effect_optimization")
         @test_throws T.RequiredCognitionTimeout T.adjudicate_intervention!(store,state,original,work;optimize_open)

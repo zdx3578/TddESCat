@@ -6052,7 +6052,7 @@ def checked_open_condition_scope(public, repair, decision, queries, cutoff):
 
 
 def checked_open_effect_fits(public, event, decision, check, proof, opening, *, qualifications=None, waiting=None,
-                            require_recomputations=False, open_readers=None, frozen_guard=False):
+                            require_recomputations=False, open_readers=None, frozen_guard=False, known_recomputations=None):
 
     required={} if proof["frozen"] else required_open_refutations(public,event,decision,check)
     repairs=proof.get("open_repairs",[])
@@ -6083,7 +6083,7 @@ def checked_open_effect_fits(public, event, decision, check, proof, opening, *, 
         checked_open_condition_scope(public,repair,decision,queries,event["sequence"])
         if require_recomputations or open_readers is not None or "recomputed" in repair or "rechecked_readers" in repair:
             checked_open_query_recomputations(public, event, event, repair, queries,
-                                              open_readers=open_readers, frozen_guard=frozen_guard)
+                open_readers=open_readers, frozen_guard=frozen_guard, known_recomputations=known_recomputations)
         if waiting is not None:
             original=repair["original_domain"]
             if (original["version"]!=repair["parent"] or not original["feasible"] or
@@ -6207,7 +6207,8 @@ def checked_open_query_read(public, current, origin, fit, q, row, previous_versi
         raise ValueError("An unresolved or excluded output cannot supply a value")
 
 
-def checked_open_query_recomputations(public, current, origin, fit, queries, *, open_readers=None, frozen_guard=False):
+def checked_open_query_recomputations(public, current, origin, fit, queries, *, open_readers=None, frozen_guard=False,
+                                      known_recomputations=None):
     reports = fit.get("recomputed", [])
     woken = fit.get("rechecked_readers", [])
     if "domain" not in fit:
@@ -6216,8 +6217,18 @@ def checked_open_query_recomputations(public, current, origin, fit, queries, *, 
         return
     if [r["query"] for r in reports] != [q["query_ref"] for q in queries]:
         raise ValueError("Refitted condition lost its original output query")
+
+    def check(original, query, row, previous_version, *, watched=False):
+        checked_open_query_read(public, current, original, fit, query, row, previous_version,
+                                watched=watched, frozen_guard=frozen_guard)
+        if known_recomputations is not None:
+            key = row["source"], row["query"]
+            latest = known_recomputations.get(key)
+            if latest is None or (row["cutoff"], row["id"]) > (latest["cutoff"], latest["id"]):
+                known_recomputations[key] = row
+
     for row, q in zip(reports, queries, strict=True):
-        checked_open_query_read(public, current, origin, fit, q, row, fit["parent"], frozen_guard=frozen_guard)
+        check(origin, q, row, fit["parent"])
     if open_readers is None:
         if woken:
             raise ValueError("Open query readers were rechecked outside the session contract")
@@ -6248,8 +6259,7 @@ def checked_open_query_recomputations(public, current, origin, fit, queries, *, 
         if report["prior"] != previous["id"]:
             raise ValueError("A woken reader changed its previous recomputation")
         read = report["recomputed"]
-        checked_open_query_read(public, current, original, fit, query, read, previous["version"],
-                                watched=True, frozen_guard=frozen_guard)
+        check(original, query, read, previous["version"], watched=True)
         remember(reader, original, query, read)
 
 
@@ -6274,7 +6284,7 @@ def checked_revised_consumer(public,event,fit,probe,revised):
 
 
 def checked_open_continuations(public,event,decision,check,proof,opening,waiting,*,require_recomputations=False,
-                               open_readers=None, frozen_guard=False):
+                               open_readers=None, frozen_guard=False, known_recomputations=None):
     serviced={c["question"]:c for c in decision["question_contracts"] if c.get("repair_probe")}
     answers=[r["repair_answer"] for r in check["question_settlement"]["questions"] if r["question"] in serviced]
     expected=[a["request"] for a in answers]
@@ -6305,7 +6315,8 @@ def checked_open_continuations(public,event,decision,check,proof,opening,waiting
             if require_recomputations or open_readers is not None or "recomputed" in fit or "rechecked_readers" in fit:
                 queries = {q["query_ref"]: q for q in owner["decision"]["effect_declarations"]}
                 checked_open_query_recomputations(public,event,origin,fit,
-                    [queries[q["query_ref"]] for q in owner["roots"]],open_readers=open_readers,frozen_guard=frozen_guard)
+                    [queries[q["query_ref"]] for q in owner["roots"]],open_readers=open_readers,
+                    frozen_guard=frozen_guard,known_recomputations=known_recomputations)
             supported=answer["truth"]=="proven"
             if positives is None or (event["event_id"] in positives)!=supported or (
                     not supported and event["event_id"] not in fit["counterexamples"]):
@@ -7195,7 +7206,7 @@ class EffectDependencyAudit:
     """Reconstruct affected uses and associate later adoption on the same binding."""
 
     def __init__(self, *, track_choices=False, same_receipt=False, alternative_controls=False, primary_controls=False,
-                 complete_choices=False, preserve_alternative_joint_ports=False):
+                 complete_choices=False, preserve_alternative_joint_ports=False, link_recomputations=False):
         self.readers = {}
         self.watches = defaultdict(set)
         self.feedback = {}
@@ -7215,6 +7226,7 @@ class EffectDependencyAudit:
         self.primary_controls = primary_controls
         self.complete_choices = complete_choices
         self.preserve_alternative_joint_ports = preserve_alternative_joint_ports
+        self.known_recomputations = {} if link_recomputations else None
 
     @staticmethod
     def query_key(query):
@@ -7403,7 +7415,19 @@ class EffectDependencyAudit:
         return [self.readers[semantic_digest(["effect-adjudication", origin["event"], port[0]["query"]])]
                 for port in origin["control_bases"][0]["ports"]]
 
-    def checked_choice_use(self, use, impacts, origin, event, prior, groups):
+    def choice_recomputation(self, origin, event):
+        if self.known_recomputations is None:
+            return None
+        row = self.known_recomputations.get((origin["event"], origin["query"]))
+        feedback = self.feedback.get(self.query_key(origin["choice"]), {})
+        scope = {k: v for k, v in origin["scope"].items() if k != "context"}
+        if (row is None or feedback.get("status") != "refuted" or row["cutoff"] >= event["sequence"]
+                or row["status"] not in ("inapplicable", "absent") or row["scope"] != scope
+                or row["before"] != origin["before"] or row["action"] != origin["action"]):
+            return None
+        return {k: row[k] for k in ("id", "event", "version", "status")}
+
+    def checked_choice_use(self, use, impacts, origin, event, prior, groups, event_reads):
         required = self.original_effect_use(origin)
         if (not isinstance(use, dict) or use.get("impacts") != impacts
                 or use.get("required") != [o["query"] for o, _ in required]):
@@ -7411,6 +7435,10 @@ class EffectDependencyAudit:
         originals, basis = use["original"], use["basis"]
         if len(originals) != len(required) or basis is not None and len(basis) != len(required):
             raise ValueError("Effect choice recheck omitted a necessary output")
+        revisions = [self.choice_recomputation(before, event) for before, _ in required]
+        sources = {r["event"] for r in revisions if r is not None}
+        if use.get("recomputations") != (revisions if sources else None) or not sources <= event_reads:
+            raise ValueError("Effect choice lost its verified original recomputation")
         for q, (before, _) in zip(originals, required, strict=True):
             self.checked_choice_original(q, before, event, prior)
         verified = None
@@ -7443,10 +7471,10 @@ class EffectDependencyAudit:
             if not all(0 <= y < len(frame) and 0 <= x < len(frame[y]) and frame[y][x] == color
                        for x, y, color in q["operand"]):
                 raise ValueError("Effect choice use did not read its original public roles")
-        ready = basis is not None or all(q is not None and q["holds"] is True for q in originals)
+        ready = bool(sources) or basis is not None or all(q is not None and q["holds"] is True for q in originals)
         return ready, originals, basis, verified
 
-    def recheck_choices(self, event, decision, check, queries, prior, history, groups=None):
+    def recheck_choices(self, event, decision, check, queries, prior, history, groups=None, *, event_reads=()):
         from tests.bench.check_real_public import frozen_public_experiment
         from tests.bench.v14_program_process import public_context
 
@@ -7488,6 +7516,7 @@ class EffectDependencyAudit:
         if winner is None:
             raise ValueError("Effect choice recheck lacks the actual frozen winner")
         active = decision["adopted_proofs"]
+        event_reads = set(event_reads)
         completed = {}
         for ((kind, _), ids), row in zip(ordered, rows, strict=True):
             origin, observed = self.readers[expected[ids[0]]["source"]]
@@ -7498,21 +7527,29 @@ class EffectDependencyAudit:
                 raise ValueError("Effect choice recheck changed the legal candidate command")
             if kind == "use":
                 use = row.get("use")
-                ready, originals, basis, verified = self.checked_choice_use(use, ids, origin, event, prior, groups or {})
+                if "recomputation" in row:
+                    raise ValueError("Effect choice replaced its joint recomputations with one port")
+                ready, originals, basis, verified = self.checked_choice_use(use, ids, origin, event, prior,
+                                                                            groups or {}, event_reads)
                 if ready:
+                    revisions = use.get("recomputations", [None] * len(originals))
                     for identity in ids:
                         reader, _ = self.readers[expected[identity]["source"]]
                         lane = reader["control_lane"] - 1
-                        completed[identity] = (originals[lane], None if basis is None else basis[lane], verified, use)
+                        completed[identity] = (originals[lane], None if basis is None else basis[lane],
+                                               verified, use, revisions[lane])
                 continue
             if "use" in row:
                 raise ValueError("Unexpected complete effect choice recheck")
             original, basis = row["original"], row["basis"]
             self.checked_choice_original(original, origin, event, prior)
-            if basis is not None or original is not None and original["holds"] is True:
+            revision = self.choice_recomputation(origin, event)
+            if row.get("recomputation") != revision or revision is not None and revision["event"] not in event_reads:
+                raise ValueError("Effect choice lost its verified original recomputation")
+            if revision is not None or basis is not None or original is not None and original["holds"] is True:
                 verified = None if basis is None else self.checked_choice_basis(basis, origin, observed, event, prior)
-                completed[ids[0]] = original, basis, verified, None
-        for identity, (original, basis, basis_verified, use) in sorted(completed.items()):
+                completed[ids[0]] = original, basis, verified, None, revision
+        for identity, (original, basis, basis_verified, use, revision) in sorted(completed.items()):
             impact = expected[identity]
             origin, observed = self.readers[impact["source"]]
             action = origin["action"]
@@ -7552,6 +7589,10 @@ class EffectDependencyAudit:
             whole = {} if use is None else dict(required_queries=use["required"],
                 rechecked_queries=[None if q is None else q["query_ref"] for q in use["original"]],
                 complete_basis=complete_basis)
+            if use is not None and use.get("recomputations"):
+                whole["recomputations"] = use["recomputations"]
+            if revision is not None:
+                whole["original_recomputation"] = revision
             self.choices.append(dict(impact=impact["id"], counterexample=impact["event"], event=event["event_id"],
                 before=event["before_ref"], candidate=action, rank=candidates[semantic_digest(action)]["rank"],
                 original=None if original is None else original["query_ref"],
@@ -7562,7 +7603,8 @@ class EffectDependencyAudit:
                 adopted=[dict(query=p["query_ref"], version=p["definition_version"]) for p in active], **whole))
             del self.awaiting_choices[impact["id"]]
 
-    def check(self, event, decision, check, reads, verified, groups, *, prior=None, history=None):
+    def check(self, event, decision, check, reads, verified, groups, *, prior=None, history=None, event_reads=(),
+              independent_dispatch=False):
         declarations = decision.get("effect_declarations", ())
         rows = check["effect_query_checks"]
         queries = {q["query_ref"]: q for q in declarations}
@@ -7576,9 +7618,11 @@ class EffectDependencyAudit:
         primary = frozen_effect_primary(decision, queries) if self.primary_controls else None
         if decision.get("effect_control_primary") != primary:
             raise ValueError("The frozen control use changed its required effect queries")
-        if self.track_choices and (self.awaiting_choices or "effect_choice_context" in decision or
-                                   "effect_choice_rechecks" in decision):
-            self.recheck_choices(event, decision, check, queries, prior, history, groups)
+        has_rechecks = any(k in decision for k in ("effect_choice_context", "effect_choice_rechecks"))
+        if independent_dispatch and has_rechecks:
+            raise ValueError("Independent dispatch read a pending effect choice")
+        if self.track_choices and not independent_dispatch and (self.awaiting_choices or has_rechecks):
+            self.recheck_choices(event, decision, check, queries, prior, history, groups, event_reads=event_reads)
         self.later_adoptions(event, decision, queries, verified)
         changes = self.settle(event, queries, rows, verified, groups)
         affected = defaultdict(list)
@@ -7698,7 +7742,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
                           circuit_effect_gain=None,circuit_output_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
                           recovered_refutations=None,joint_output_gains=(),output_observation_gains=(),effect_reads=None,
                           control_use=None,typed_control_gains=(),role_bindings=(),role_control_withdrawals=(),
-                          open_readers=None):
+                          open_readers=None, known_recomputations=None):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -7768,11 +7812,11 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
                                          qualifications=qualifications if session["cognitive_closure_version"]>=23 else None,
                                          waiting=open_waiting if session["cognitive_closure_version"]>=23 else None,
                                          require_recomputations=effect_dependencies>=1,open_readers=open_readers,
-                                         frozen_guard=frozen_guard)
+                                         frozen_guard=frozen_guard,known_recomputations=known_recomputations)
         if session["cognitive_closure_version"]>=23:
             changes.extend(checked_open_continuations(public,event,decision,check,proof,
                 parent["cognitive_progress"]["open"][ref],open_waiting,require_recomputations=effect_dependencies>=1,
-                open_readers=open_readers,frozen_guard=frozen_guard))
+                open_readers=open_readers,frozen_guard=frozen_guard,known_recomputations=known_recomputations))
         repairs_learned=repairs_learned or bool(changes)
         if signed_learning:
             for repair in proof.get("open_repairs", []):
@@ -8214,13 +8258,15 @@ def audit_game(public, game):
         raise ValueError("Unsupported effect read dependency version")
     effect_read_origins={}
     effect_choices=closure_session.get("effect_choice_rechecks_version",0)
-    if (type(effect_choices) is not int or effect_choices not in (0,1,2) or
-            effect_choices and effect_dependencies<2 or effect_choices==2 and effect_dependencies<5):
+    if (type(effect_choices) is not int or effect_choices not in (0,1,2,3) or
+            effect_choices and effect_dependencies<2 or effect_choices>=2 and effect_dependencies<5
+            or effect_choices==3 and (open_query_version<2 or not tracked)):
         raise ValueError("Unsupported effect choice recheck version")
     effect_impact_audit=(EffectDependencyAudit(track_choices=effect_choices>=1,same_receipt=effect_dependencies>=3,
                                              alternative_controls=effect_dependencies>=4,primary_controls=effect_dependencies>=5,
                                              complete_choices=effect_choices>=2,
-                                             preserve_alternative_joint_ports=effect_dependencies>=6)
+                                             preserve_alternative_joint_ports=effect_dependencies>=6,
+                                             link_recomputations=effect_choices>=3)
                          if effect_dependencies>=2 and not closure_session["frozen"] else None)
     effect_choice_history=[]
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
@@ -8515,8 +8561,19 @@ def audit_game(public, game):
             facts = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
             verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
+            independent_effect_dispatch = False
+            if effect_choices==3 and effect_impact_audit is not None and (
+                    effect_impact_audit.awaiting_choices or
+                    any(k in decision for k in ("effect_choice_context", "effect_choice_rechecks"))):
+                fit_epoch = json.loads(public_blob(public,epoch["manifest"]))
+                work = fit_epoch["cognitive_progress"]["open"][ref]
+                dispatch = json.loads(public_blob(public,work["dispatch"]))
+                progress_at_dispatch = dispatch["cognitive_progress"]
+                independent_effect_dispatch = (progress_at_dispatch["completed"] != dispatch["event"] and
+                                               progress_at_dispatch.get("independent") is not None)
             effect_refutations = () if effect_impact_audit is None else effect_impact_audit.check(
-                event,decision,check,effect_reads,verified_effects,control_groups,prior=prior,history=effect_choice_history)
+                event,decision,check,effect_reads,verified_effects,control_groups,prior=prior,history=effect_choice_history,
+                event_reads=prediction.get("event_reads", ()),independent_dispatch=independent_effect_dispatch)
             endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses,
                                                                   slot_history=slot_history,receipt=receipt)
             interface_confirmation=checked_program_interface_confirmation(public,event,decision,check)
@@ -8616,7 +8673,8 @@ def audit_game(public, game):
                         recovered_refutations=recovered_refutations,joint_output_gains=joint_output_gains or (),
                         output_observation_gains=output_observation_gains,effect_reads=effect_reads,control_use=scoped_control,
                         typed_control_gains=typed_control_gains,role_bindings=role_bindings.values(),
-                        role_control_withdrawals=role_control_withdrawals,open_readers=open_readers))
+                        role_control_withdrawals=role_control_withdrawals,open_readers=open_readers,
+                        known_recomputations=None if effect_impact_audit is None else effect_impact_audit.known_recomputations))
                     if closure_session["cognitive_closure_version"]>=23 and not closure_session["frozen"]:
                         for row in check["effect_query_checks"]:
                             if row["status"] in ("supported","refuted"):
