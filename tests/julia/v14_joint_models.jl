@@ -5,7 +5,7 @@ const M = TddESCat
     key(a)=(a,-1,-1)
     raw_frame=[fill(UInt8(i),3,4) for i in 1:3]
     root=M.ProjectedState(raw_frame[1],[1],[0])
-    left=M.ProjectedState(raw_frame[2],[5],[1])
+    left=M.ProjectedState(raw_frame[2],[2,5],[1])
     right=M.ProjectedState(raw_frame[2],[4,5],[1])
     first_result=M.ProjectedState(raw_frame[3],[1],[5])
     second_result=M.ProjectedState(raw_frame[3],[2],[5])
@@ -51,11 +51,14 @@ const M = TddESCat
     original=[packet("seed-left",nothing,root,0,1),packet("left-input","seed-left",left,1,2),
         packet("left-witness","left-input",first_result,5,3),packet("seed-right","left-witness",root,0,4),
         packet("right-input","seed-right",right,1,5),packet("right-witness","right-input",second_result,5,6)]
-    function confirm!(memory,proposal,prior,current,history)
+    function arbitrate(baseline,proposal,service;projected_predecessor=nothing)
+        return M.task_arbitration(baseline,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
+            conditional=false,object_probes=false,goal_offers=[proposal],service,projected_predecessor)
+    end
+    function confirm!(memory,proposal,prior,current,history;baseline=proposal.item,service=M.ServiceRound(),
+                      projected_predecessor=nothing)
         item=proposal.item
-        service=M.ServiceRound()
-        arb=M.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
-            conditional=false,object_probes=false,goal_offers=[proposal],service)
+        arb=arbitrate(baseline,proposal,service;projected_predecessor)
         @test arb.goal_offer===proposal && arb.choice.action==current.event["action"]
         e=current.event
         contracts=M.freeze_question_contracts(arb,item,e["before_ref"],(),nothing)
@@ -70,7 +73,8 @@ const M = TddESCat
         public=(;event=e["event_id"],window=:final,current.observation.state,current.observation.available_actions,advanced=false)
         result=M.settle_service!(service,merge(arb,(;contracts)),e;observations=(;abstraction=feedback,public))
         answer=only(x for x in result.questions if x.question==q.question)
-        d=(;policy=proposal.note,question_contracts=contracts,task_arbitration=(;arb.choice,arb.candidates,arb.served))
+        d=(;policy=proposal.note,question_contracts=contracts,
+            task_arbitration=(;arb.choice,arb.candidates,arb.ready,arb.served,arb.branch_continuations))
         return (;decision=d,check=(;abstraction_feedback=feedback,question_settlement=result),
             prediction=(event_reads=proposal.note["event_reads"],),question=q.question),answer
     end
@@ -81,12 +85,39 @@ const M = TddESCat
     step1, answer=confirm!(context.projections,offer,origin,ready,[0])
     @test answer.reason==:experiment_preparation_confirmed
     context.projections=M.unpack_cognition(M.parse_json(M.JSON.json(M.pack_cognition(context.projections))))
-    next=M.abstraction_followup(context,decision(5),ready.observation,[0,1],"confirmed-preparation")
-    step2, answer=confirm!(context.projections,next,ready,prepared,[0,1])
+    predecessor=ready.event["event_id"]
+    next=M.abstraction_followup(context,decision(5),ready.observation,[0,1],predecessor)
+    baseline=only(decision(5).ranked)
+    queued=arbitrate(baseline,next,M.ServiceRound()).baseline.question
+    ongoing=M.ServiceRound(1,Set([queued]),Dict{String,NamedTuple}(),Set([predecessor]))
+    legacy=arbitrate(baseline,next,ongoing)
+    @test isnothing(legacy.goal_offer) && isempty(legacy.branch_continuations)
+    stale=arbitrate(baseline,next,ongoing;projected_predecessor="other-predecessor")
+    @test isnothing(stale.goal_offer) && isempty(stale.branch_continuations)
+    step2, answer=confirm!(context.projections,next,ready,prepared,[0,1];baseline,service=ongoing,
+        projected_predecessor=predecessor)
+    @test step2.decision.task_arbitration.branch_continuations==[step2.question]
+    @test step2.question in step2.decision.task_arbitration.ready
+    @test step2.question in step2.decision.task_arbitration.served
     @test answer.reason==:prepared_distinction_observed
     @test step2.check.abstraction_feedback["verdicts"]==["compatible","counterexample"]
-    @test step2.check.abstraction_feedback["separator"]==Dict("kind"=>"legal_actions","value"=>[5])
+    @test step2.check.abstraction_feedback["separator"]==Dict("kind"=>"legal_actions","value"=>[2,5])
     @test only(M.abstraction_queries(context.projections,ready.observation,[left,right]).queries)==Dict(1=>true,2=>false)
+
+    other_item=only(decision(2).ranked)
+    queued_other=arbitrate(other_item,next,M.ServiceRound()).baseline.question
+    alternatives=map((Set([predecessor]),Set(["earlier",predecessor]))) do receipts
+        service=M.ServiceRound(1,Set([queued_other]),Dict{String,NamedTuple}(),receipts)
+        arbitrate(other_item,next,service;projected_predecessor=predecessor)
+    end
+    unserved=only(a for a in alternatives if a.choice.action==other_item.action)
+    @test unserved.branch_continuations==[step2.question] && step2.question in unserved.ready
+    @test step2.question ∉ unserved.served && isnothing(unserved.goal_offer)
+    other=packet("other-choice",predecessor,second_result,2,9)
+    held_contracts=M.freeze_question_contracts(unserved,other_item,predecessor,(),nothing)
+    @test all(c->!hasproperty(c,:projected_distinction),held_contracts)
+    held=(;question_contracts=held_contracts,task_arbitration=(;unserved.choice,unserved.candidates,unserved.ready,
+        unserved.served,unserved.branch_continuations))
 
     direct_start=M.abstraction_experiment(projection(false),decision(5),sem;observable_successors=true)
     @test isnothing(M.projected_distinction_marker(direct_start.note).digest)
@@ -112,6 +143,7 @@ const M = TddESCat
         base=wire.([original;origin;ready])
         M.atomic_json(ENV["TD_TEST_OBSERVABLE_DISTINCTION"],(;
             prepared=(raw=[base;wire(prepared)],steps=[step1,step2]),
+            unserved=(raw=wire(other),decision=held),continuation_readiness=true,
             direct=(raw=[base;wire(direct)],steps=[during]),
             unread=(raw=[base;wire(direct)],steps=[unread]),
             boundary=(raw=[base;wire(changed_level)],steps=[boundary]),observable=true))

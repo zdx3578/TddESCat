@@ -1375,7 +1375,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     alternate_effect_controls=relation_tasks && effect_dependency_version>=4
     effect_choice_version=get(session_contract,"effect_choice_rechecks_version",0)
     complete_effect_choices=effect_choice_version>=2
-    observable_successors=get(session_contract,"projected_distinction_version",0)>=2
+    projected_distinction_version=get(session_contract,"projected_distinction_version",0)
+    observable_successors=projected_distinction_version>=2
     role_version=get(session_contract,"role_binding_version",0)
     scoped_role_controls=role_version>=2
     click_evidence=get(session_contract,"click_binding_version",0)==1
@@ -1871,7 +1872,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             comparison,endpoint,service,science_scope,qualify_control_uses=relation_tasks,spatial_use,
             control_index=scoped_control_ranking ? knowledge.dependencies : nothing,
             literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing,
-            receipt_goal)
+            receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         prediction_started = time_ns()
         selected = arbitration.choice

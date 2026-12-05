@@ -963,7 +963,7 @@ class Fairness:
                 blockers[question] = "endpoint_binding_or_models_unavailable"
         return blockers
 
-    def consume(self,event,decision,check,state):
+    def consume(self,event,decision,check,state,projected_continuations=()):
         arb=decision.get("task_arbitration") or {}
         claims=decision.get("question_contracts")
         if claims is None or "service_index" not in arb or "comparison_scope" not in arb["choice"]:
@@ -982,7 +982,7 @@ class Fairness:
             observed={q for q in self.history_pending & current.keys() if prospective_history_offer(current[q]).get("continuation")}
             verify(observed==set(arb["history_continuations"]), "History continuation lost its previous confirmed question")
         expected.update(priority)
-        continued=set()
+        continued=set(projected_continuations)
         for p in offers:
             learned=p.get("goal_continuation")
             if learned is not None:
@@ -1004,7 +1004,7 @@ class Fairness:
                    (target is terminal or previous[1]==prep["node"]),
                    "Residual branch continuation lacks its previous confirmed question")
             continued.add(p["question"])
-        verify(continued==set(arb.get("branch_continuations",())), "Residual branch continuation lost its service slot")
+        verify(continued==set(arb.get("branch_continuations",())), "A verified branch continuation lost its service slot")
         expected.update(continued)
         aliases=[p for p in offers if "scientific_question" in p]
         def vote_domain(p):
@@ -1311,6 +1311,9 @@ def observe(public, *, audited=None):
     contexts=CoverageHistory()
     domains=ActionDomains()
     fairness=Fairness()
+    projected_continuations=defaultdict(set)
+    for row in report.get("projected_distinction_continuations", ()):
+        projected_continuations[row["event"]].add(row["question"])
     for ref in report["event_ids"]:
         event=read(public/"events"/(ref+".json")); check_command_binding(public,event,game)
         verify(event["event_id"]==ref and event["before_ref"]==prior_ref,"Public chain identity mismatch")
@@ -1329,7 +1332,7 @@ def observe(public, *, audited=None):
             original_decision(public,state,event,prior,raw,seq,dec,check,pred,report)
             inspect_residuals(public,state,event,dec,check,pred)
             contexts.consume(event,dec,check,prior,raw,state)
-            fairness.consume(event,dec,check,state)
+            fairness.consume(event,dec,check,state,projected_continuations.get(ref, ()))
             domains.consume(event,prior,dec,check,state)
         else:
             contexts.previous=None

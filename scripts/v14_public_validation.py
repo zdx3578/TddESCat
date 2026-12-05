@@ -8417,7 +8417,9 @@ def audit_game(public, game):
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
     )
     from tests.bench.v14_program_process import CoverageHistory
-    from tests.bench.v14_policy_evidence import checked_projected_distinction, preparation_history_version
+    from tests.bench.v14_policy_evidence import (
+        checked_projected_continuations, checked_projected_distinction, preparation_history_version,
+    )
 
     paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
     if not paths:
@@ -8541,8 +8543,9 @@ def audit_game(public, game):
     if type(frontier_preparation_version) is not int or frontier_preparation_version not in (0,1):
         raise ValueError("Unsupported frontier preparation version")
     projected_distinction_version=closure_session.get("projected_distinction_version",0)
-    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1,2):
+    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1,2,3):
         raise ValueError("Unsupported projected distinction version")
+    resume_projected_distinctions=projected_distinction_version>=3 and not closure_session["frozen"]
     role_binding_version=closure_session.get("role_binding_version",0)
     if type(role_binding_version) is not int or role_binding_version not in (0,1,2,3):
         raise ValueError("Unsupported motion-role experiment version")
@@ -8556,6 +8559,7 @@ def audit_game(public, game):
     if type(literal_distinction_version) is not int or literal_distinction_version not in (0,1):
         raise ValueError("Unsupported literal distinction version")
     prepared_experiments={}
+    projected_continuations=[]
     final_progress = None
     if closure_tracked:
         head = json.loads(read_public_file(public,Path("learning/cognitive-current.json"))[0])
@@ -8703,8 +8707,11 @@ def audit_game(public, game):
                 control_grants=control_grants if role_binding_version>=2 else None,clicked_roles=click_binding_version==1,
                 joint_roles=role_binding_version>=3)
             projected_preparation=any(c.get("projected_distinction") for c in decision.get("question_contracts", ()))
+            projected_candidates=resume_projected_distinctions and any(
+                (p.get("projected_distinction") or {}).get("previous") is not None
+                for p in (decision.get("task_arbitration") or {}).get("candidates", ()))
             preparation_before=(preparation_history_version(prior,frontier_coverage,frontier_scopes)
-                                if projected_preparation else None)
+                                if projected_preparation or projected_candidates else None)
             if frontier_coverage is not None:
                 scope=frontier_scopes.get(raw_context,{"width":1,"receipts":False})
                 frozen_coverage=decision.get("context_coverage")
@@ -8880,6 +8887,9 @@ def audit_game(public, game):
                 from scripts.v14_control_qualification import checked_control_ranking
                 ranked_control=checked_control_ranking(decision,check,prediction,event,prior,
                     receipt=receipt,registry=control_grants,before_typed=before_control_outputs)
+            if resume_projected_distinctions:
+                projected_continuations.extend(checked_projected_continuations(decision,event,prior,receipt,
+                    prepared_experiments,preparation_before))
             projected_distinctions=checked_projected_distinction(decision,check,prediction,event,prior,response,receipt,
                 prepared_experiments,before_version=preparation_before,
                 after_version=(preparation_history_version(response,frontier_coverage,frontier_scopes)
@@ -9057,6 +9067,7 @@ def audit_game(public, game):
         "support_prediction_uses":support_prediction_uses,
         "effect_dependency_audit":None if effect_impact_audit is None else effect_impact_audit.result(),
         "scoped_control_decisions":scoped_control_decisions,
+        "projected_distinction_continuations":projected_continuations,
         "history_input_recomputations":history_partitions,
         "cognitive_closure":dict(counts=dict(closure_counts),fixed_cut=action_closure_totals(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),

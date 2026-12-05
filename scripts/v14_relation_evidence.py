@@ -16,7 +16,7 @@ ORIGINAL = "59f6d1eeb2820c8a396f2c214b47140ebfd84d9e"
 DESIGN = "c9f5aedaa3f4d5703222038bdbf920018c69ea4c"
 REVIEW = "ae8e9e5af4014a6d7e47dd5975172bb8eb71233a"
 REVIEWED_SOURCE = "393034b21c5cbfbdeeec9d1dce5b751a3508fc3b"
-IMPLEMENTATION = "4f53c4e9b469aa392b6deb81f254e8827a49e827"
+IMPLEMENTATION = "123c36189b293c32e495059da845fbc0b9d2ab71"
 REVIEW_DIR = "docs/changelog/2026-12-04-全景脑图语义与实现审查"
 CONTROL = "scripts/v14_effect_control_evidence.py"
 CHECK = "scripts/v14_public_validation.py"
@@ -64,6 +64,8 @@ CURRENT = {
     492: (PREDICTION, "function predict_public("),
     578: (CIRCUIT, "function freeze_circuit_prediction("),
     667: (CONTRACTS, "function freeze_question_contracts("),
+    736: (PLANNING, "    reach=if !legal_projected_experiment(projection.states[target],command)"),
+    737: (PLANNING, "function abstraction_experiment_offer("),
     759: (PROJECTION, "function project_qualified_receipt("),
     777: (CIRCUIT, "function freeze_circuit_prediction("),
     783: (RECEIPTS, "function recover_public_frame("),
@@ -92,6 +94,8 @@ CURRENT = {
     1152: (PREDICTION, "function ranked_public_actions("),
     1153: (CHECK, "def checked_query_contracts("),
     1156: (GOAL, "function projected_preparation("),
+    1158: (PLANNING, "        offer=abstraction_experiment_offer(projection,decision,gap.state,note,reachability;remaining)"),
+    1159: (PLANNING, "    witnesses = filter(g->g.reason==\"abstract_intervention_disagreement\",projection.gaps)"),
     1175: (PROGRAM, "function current_program_step("),
     1176: (PROGRAM, "function frozen_step_confirmation("),
     1177: (PROGRAM, "function confirm_program_interface!("),
@@ -101,6 +105,7 @@ CURRENT = {
     1181: (PLANNING, "function goal_program("),
     1182: (PROGRAM, "function program_step_interface("),
     1183: (PROGRAM, "function read_adopted_program_outputs("),
+    1189: (PLANNING, "function settle_experiment_preparation!("),
     1190: ("julia/TddESCat/src/MechanismLearning.jl", "function settle_effect_queries!("),
     1192: (CONTRACTS, "function freeze_effect_values!("),
     1194: (SESSION, "                policy_note[\"projected_steps_sha256\"]=semantic_hash(trace)"),
@@ -108,6 +113,7 @@ CURRENT = {
     1196: (CONTRACTS, "function settle_service!("),
     1206: (SESSION, "            \"policy\"=>policy_note,\"program\"=>program_note,\"projection\"=>projection_feedback,"),
     1217: (CHECK, "    def check(self, event, decision, check, reads, verified, groups,"),
+    1251: (PLANNING, "function abstraction_followup("),
     1257: (CHECK, "def checked_open_query_recomputations("),
     1270: (CONTROL, "    def observe("),
     1271: (DEPENDENCIES, "function apply_effect_read_impacts!("),

@@ -5,16 +5,19 @@ from pathlib import Path
 import sys
 
 from scripts.v14_public_validation import checked_question_outcomes, semantic_digest
-from tests.bench.v14_policy_evidence import checked_projected_distinction
+from tests.bench.v14_policy_evidence import checked_projected_continuations, checked_projected_distinction
 
 
-def replay(run, *, require_successors=False):
+def replay(run, *, require_successors=False, continuations=None, prepared=None):
     raw = {row["event"]["event_id"]: (row["event"], row["response"]) for row in run["raw"]}
-    prepared, results = {}, []
+    prepared = {} if prepared is None else prepared
+    results = []
     events = list(raw.values())[-len(run["steps"]):]
     for (event, after), step in zip(events, run["steps"], strict=True):
         prior = raw[event["before_ref"]][1]
         decision, check, prediction = (step[k] for k in ("decision", "check", "prediction"))
+        if continuations is not None:
+            continuations.extend(checked_projected_continuations(decision,event,prior,raw.__getitem__,prepared,None))
         outcomes = checked_projected_distinction(decision, check, prediction, event, prior, after,
                                                   raw.__getitem__, prepared, required=True,
                                                   require_successors=require_successors)
@@ -71,7 +74,9 @@ def mutation_checks(run):
 
 
 def observable_successor_cases(packet):
-    assert replay(packet["prepared"], require_successors=True) == [
+    continuations = [] if packet.get("continuation_readiness") else None
+    prepared = {}
+    assert replay(packet["prepared"], require_successors=True, continuations=continuations, prepared=prepared) == [
         ("confirmed-preparation", "experiment_preparation_confirmed"), ("prepared-observation", "prepared_distinction_observed")]
     assert replay(packet["direct"], require_successors=True) == [("direct-observation", "direct_distinction_observed")]
     assert replay(packet["unread"], require_successors=True) == [("direct-observation", "direct_distinction_unread")]
@@ -113,7 +118,49 @@ def observable_successor_cases(packet):
                 continue
             raise
         raise AssertionError(f"Accepted mutation of {reason}")
-    return dict(cases=4, projected_distinctions=2, pending=2, mutations_rejected=len(mutations))
+    result = dict(cases=4, projected_distinctions=2, pending=2, mutations_rejected=len(mutations))
+    if continuations is None:
+        return result
+    served, = continuations
+    assert served["served"] and served["action"] == served["selected_action"] == {"id": 5}
+    before = next(row for row in packet["prepared"]["raw"]
+                  if row["event"]["event_id"] == served["previous"])
+    decision, raw = (packet["unserved"][k] for k in ("decision","raw"))
+
+    def check_unserved(current):
+        return checked_projected_continuations(current,raw["event"],before["response"],
+            {before["event"]["event_id"]: (before["event"],before["response"])}.__getitem__,prepared,None)
+
+    unserved, = check_unserved(decision)
+    assert not unserved["served"] and unserved["action"] == {"id": 5} and unserved["selected_action"] == {"id": 2}
+    assert (unserved["original_question"], unserved["node"], unserved["inputs"]) == (
+        served["original_question"], served["node"], served["inputs"])
+    arb = decision["task_arbitration"]
+    candidate_index = next(i for i,p in enumerate(arb["candidates"]) if p["question"]==unserved["question"])
+    wrong_predecessor = deepcopy(decision)
+    wrong_predecessor["task_arbitration"]["candidates"][candidate_index]["projected_distinction"]["previous"] = "another"
+    wrong_origin = deepcopy(decision)
+    wrong_origin["task_arbitration"]["candidates"][candidate_index]["projected_distinction"]["origin"] = "another"
+    missing_slot = deepcopy(decision)
+    missing_slot["task_arbitration"]["branch_continuations"].clear()
+    falsely_parked = deepcopy(decision)
+    falsely_parked["task_arbitration"]["candidates"][candidate_index]["ready"] = False
+    false_service = deepcopy(decision)
+    false_service["task_arbitration"]["served"].append(unserved["question"])
+    additional = [
+        (wrong_predecessor, "preceding confirmed receipt"), (wrong_origin, "frozen experiment"),
+        (missing_slot, "service slot"), (falsely_parked, "service slot"),
+        (false_service, "actual frozen question"),
+    ]
+    for mutated, reason in additional:
+        try:
+            check_unserved(mutated)
+        except ValueError as error:
+            if reason in str(error):
+                continue
+            raise
+        raise AssertionError(f"Accepted mutation of {reason}")
+    return dict(result, continuations=[served, unserved], mutations_rejected=len(mutations)+len(additional))
 
 
 def projection_roster_cases(packet):

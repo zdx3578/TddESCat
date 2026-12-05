@@ -90,7 +90,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           distinguish_outputs=nothing,
                           service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing,
                           science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,control_index=nothing,
-                          literal_worker=nothing,literal_available=nothing,receipt_goal=nothing)
+                          literal_worker=nothing,literal_available=nothing,receipt_goal=nothing,
+                          projected_predecessor=nothing)
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
     scientific_tests = Dict{String,Vector{NamedTuple}}()
@@ -500,6 +501,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     history_continuations=Set(p.question for p in available if continues_history(p))
     function continues_branch(p)
         hasproperty(p,:goal_continuation) && return true
+        projected=get(p,:projected_distinction,nothing)
+        if !isnothing(projected_predecessor) && !isnothing(projected) &&
+                projected.previous==projected_predecessor && !isnothing(projected.origin) && !isnothing(projected.digest)
+            return true
+        end
         for proof in (get(p,:frontier_preparation,nothing),get(p,:prepared_residual_omission,nothing))
             hasproperty(proof,:policy_sha256) && !isempty(proof.executed) && return true
         end

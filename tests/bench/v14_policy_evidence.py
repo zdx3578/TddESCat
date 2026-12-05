@@ -425,6 +425,62 @@ def checked_experiment_policy(proof, note, event, prior, receipt):
     return states, nodes, sources
 
 
+def checked_projected_continuations(decision, event, prior, receipt, prepared, before_version):
+    arbitration = decision.get("task_arbitration") or {}
+    projected = [p for p in arbitration.get("candidates", ()) if p.get("projected_distinction")]
+    ready = set(arbitration.get("ready", ()))
+    served = set(arbitration.get("served", ()))
+    outcomes = []
+    admitted = set()
+    for candidate in projected:
+        mark = candidate["projected_distinction"]
+        previous = mark["previous"]
+        if previous is None:
+            continue
+        saved = prepared.get(previous)
+        if previous != event["before_ref"] or saved is None:
+            raise ValueError("Projected continuation lost its preceding confirmed receipt")
+        proof, states, nodes, _, original, origin, next_node, inputs = saved
+        if next_node is None or not inputs:
+            raise ValueError("Projected continuation used an unconfirmed preparation")
+        node = nodes[next_node]
+        preparing = node["action"] is not None
+        command = node["action"] if preparing else original["command"]
+        phase = "preparation" if preparing else "intervention"
+        expected = dict(origin=origin, previous=previous, node=next_node, question=original["question"],
+                        phase=phase, digest=original["preparation_sha256"])
+        action = candidate["action"]
+        use = [original["goal"]["definition"], original["operation"], command]
+        identity = [use, expected["question"], phase, expected["digest"], next_node]
+        question = candidate["question"]
+        if (mark != expected or candidate["source"] != "public_goal" or candidate["subject"] != use
+                or question != semantic_digest(["public_goal", identity])
+                or command != [action["id"], action.get("x", -1), action.get("y", -1)]):
+            raise ValueError("Projected continuation changed the frozen experiment or successor node")
+        observed = [s for s in inputs if projected_state_observed(states[s], previous, prior, receipt)
+                    and (states[s]["history_version"] is None or states[s]["history_version"] == before_version)]
+        if (prior["state"] != "NOT_FINISHED" or prior["levels_completed"] != proof["level"]
+                or not observed or not projected_command_legal({"actions": prior["available_actions"]}, command)
+                or not preparing and proof["target"] not in observed):
+            raise ValueError("Projected continuation has no legal action in its confirmed state")
+        if not candidate["ready"]:
+            raise ValueError("Confirmed projected continuation lost its service slot")
+        frozen = any(c["question"] == question and c.get("projected_distinction") == mark
+                     and c["action"] == event["action"] == action for c in decision.get("question_contracts", ()))
+        if frozen != (question in served):
+            raise ValueError("Served projected continuation lacks its actual frozen question")
+        if question in admitted:
+            continue
+        admitted.add(question)
+        outcomes.append(dict(event=event["event_id"], question=question, original_question=mark["question"],
+                             origin=origin, previous=previous, node=next_node, inputs=observed, action=action,
+                             selected_action=event["action"], served=question in served))
+    announced = set(arbitration.get("branch_continuations", ())) & {p["question"] for p in projected}
+    if admitted != announced or not admitted <= ready:
+        raise ValueError("Confirmed projected continuation lost its service slot")
+    return outcomes
+
+
 def checked_projected_distinction(decision, check, prediction, event, prior, response, receipt, prepared, *,
                                   before_version=None, after_version=None, required=False, require_successors=False):
     from scripts.v14_public_validation import transition_condition_continuous
@@ -481,9 +537,9 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
     else:
         if origin not in prepared:
             raise ValueError("Distinction lost its confirmed preparation origin")
-        proof, states, nodes, refs, original, _, _ = prepared[origin]
+        proof, states, nodes, refs, original, root, _, _ = prepared[origin]
         if (previous != event["before_ref"] or previous not in prepared or
-                prepared[previous][-2] != mark["node"] or prepared[previous][0] is not proof or
+                origin != root or prepared[previous][-2] != mark["node"] or prepared[previous][0] is not proof or
                 "preparation" in note or not {"command", "question", "operation", "goal"} <= original.keys() or
                 any(v != note.get(k) for k, v in original.items()
                     if k not in ("preparation", "phase", "event_reads", "preparation_node"))):
@@ -536,7 +592,7 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
             expected["next_states"] = successor_scope
         if found != expected:
             raise ValueError("Preparation feedback disagrees with the confirmed public successor")
-        prepared[event["event_id"]] = (proof, states, nodes, refs, original, successor, successor_scope)
+        prepared[event["event_id"]] = (proof, states, nodes, refs, original, origin, successor, successor_scope)
         outcome = ("pending" if status == "unread" else "resolved", "experiment_preparation_" + status)
     else:
         if (mark["phase"] != "intervention" or node["action"] is not None or command != note["command"]
