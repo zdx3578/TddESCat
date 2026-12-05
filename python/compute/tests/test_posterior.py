@@ -167,6 +167,27 @@ class JointReceiptPosterior(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"one class per assignment"):
             posterior.projection_axes([{"classes":[0,2,2,0]}],2,[2,2])
 
+    def test_successive_response_projections_keep_effects_out_of_the_parameter_measure(self):
+        response=np.array([[0.30,0.20,0.40,0.10],[0.10,0.40,0.15,0.35]])
+        effect=np.array([[0.80,0.20],[0.30,0.70]])
+        joint=(response[:,:,None]*effect[:,None,:]).reshape(2,8)
+        draws=np.asarray([list(joint)*32]*2)
+        weights=np.full(128,1/128)
+        mappings=[dict(position=0,classes=classes) for classes in ([0,0,1,1],[0,1,2,2],[0,0,1,2],[0,1,2,3])]
+        query=[*mappings,[0,1]]
+        axes=posterior.projection_axes(query,2,[4,2])
+        policy={**self.policy,"max_rhat":2,"min_ess":1,"max_probability_mcse":1}
+        rows=posterior.projected_parameter_information(draws,[4,2],query,axes,weights,policy)
+        def information(values):
+            return float(np.mean(np.sum(values*np.log(values / values.mean(axis=0)),axis=1)))
+        expected=[information(np.column_stack([response[:,np.array(m["classes"])==c].sum(axis=1)
+                    for c in range(max(m["classes"])+1)])) for m in mappings]
+        for row,value in zip(rows,[*expected,information(joint)],strict=True):
+            self.assertEqual(row["status"],"supported")
+            self.assertAlmostEqual(row["parameter_information"],value)
+        self.assertGreater(expected[3],max(expected[1],expected[2]))
+        self.assertGreater(rows[-1]["parameter_information"],expected[3])
+
     def test_same_generation_resume_and_target_change(self):
         policy = {**self.policy,"chains":2,"warmup":3,"min_draws":8,"transitions_per_slice":3}
         payload = {**self.payload,"policy":policy}

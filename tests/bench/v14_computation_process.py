@@ -823,32 +823,93 @@ def checked_projected_information(prediction, loss, weights, projections):
                "Coarse information mixed structural and parameter uncertainty")
 
 
+def public_output_splits(parent):
+    classes = parent["classes"]
+    for cells in ([0,1], [2,3]):
+        if classes[cells[0]] != classes[cells[1]]:
+            continue
+        labels = {}
+        child = [labels.setdefault((value, i if i in cells else None), len(labels))
+                 for i, value in enumerate(classes)]
+        yield cells, dict(position=parent["position"],classes=child)
+
+
+def checked_public_output_scope(prediction, report, prior):
+    job=report["job"]
+    members=[]
+    for s in job["structures"]:
+        identity=s["identity"]
+        published=report["members"].get(identity,{})
+        if published.get("status")=="conflict":
+            continue
+        posterior=published.get("posterior") if published.get("parameter_status")=="qualified" else None
+        members.append([identity,published.get("parameters"),posterior])
+    scope=digest(dict(job=report["id"],members=members))
+    context=response_context(prior)
+    p=prediction
+    stratum=digest(dict(scope=scope,context=context,role=p["role"],conditions=[p["conditions"],p["random"]],
+                        targets=job["targets"]))
+    insist((p["scope"],p["context"],p["stratum"])==(scope,context,stratum),
+           "Public output forecast changed its fitted or before-action scope")
+
+
+def checked_public_output_lineage(p, base, values):
+    candidates = [(ref,src) for ref in p["weight_events"]
+                  if (src:=values(ref)[1].get("circuit_prediction_feedback")) and src.get("output_refinement")]
+    if p.get("public_output_contract",1) == 1:
+        return [dict(event=src["event"],forecast=src["prediction"],quotient=src["output_refinement"]["refined"]["quotient"])
+                for _,src in candidates[:1]]
+    command=action_key(p["action"])
+    candidates=[entry for entry in candidates if entry[1]["output_refinement"].get("action")==command]
+    parent, parent_event = base, None
+    lineage = []
+    while candidates:
+        linked = [entry for entry in candidates if entry[1]["output_refinement"].get("parent_event") == parent_event]
+        insist(len(linked)==1,"Output partition lost its original parent observation")
+        ref,source = linked[0]
+        candidates.remove(linked[0])
+        change = source["output_refinement"]
+        child = change["refined"]["quotient"]
+        insist(source["event"]==ref and
+               source["qualification"]=="frozen_forecast_on_confirmed_intervention" and
+               (source["scope"],source["stratum"])==(p["scope"],p["stratum"])
+               and change["coarse"]==parent and (change["values"],child) in public_output_splits(parent),
+               "Output partition no longer refines its original observed class")
+        parent, parent_event = child, source["event"]
+        lineage.append(dict(event=parent_event,forecast=source["prediction"],quotient=child))
+    return lineage
+
+
 def checked_output_abstraction(p, feedback, actual, member_logs, weights, projections, values, *, include_current=False):
     loss = p["public_outcome_loss"]
     position = loss["quotient"]["position"]
     raw = actual[position]
+    progressive = p.get("public_output_contract",1)==2
     shape = [len(t["domain"]) for t in p["targets"]]
     domain = list(itertools.product(*(range(size) for size in shape)))
     fitted = [m for m in p["members"] if m["weight_status"]=="supported"]
     mixture = [log_sum(math.log(w)+member_logs[m["id"]][i] for w,m in zip(weights,fitted,strict=True))
                for i in range(len(domain))]
     frozen = p.get("output_abstraction")
-    previous = next((src for eid in p["weight_events"] if
-                     (src:=values(eid)[1].get("circuit_prediction_feedback")) and src.get("output_refinement")),None)
+    lineage = checked_public_output_lineage(p,loss["quotient"],values)
+    previous = lineage[-1] if lineage else None
     tests = p.get("output_refinement_tests",[])
     if previous is not None:
-        quotient = previous["output_refinement"]["refined"]["quotient"]
-        log_probs = [log_sum(lp for row,lp in zip(domain,mixture,strict=True) if quotient["classes"][row[position]]==c)
-                     for c in range(max(quotient["classes"])+1)]
-        insist(not tests and (previous["scope"],previous["stratum"])==(p["scope"],p["stratum"])
-               and frozen and (frozen["event"],frozen["forecast"],frozen["quotient"])==
-                   (previous["event"],previous["prediction"],quotient)
+        parent = previous["quotient"]
+        log_probs = [log_sum(lp for row,lp in zip(domain,mixture,strict=True) if parent["classes"][row[position]]==c)
+                     for c in range(max(parent["classes"])+1)]
+        insist(frozen and all(frozen[k]==v for k,v in previous.items())
+               and (frozen.get("lineage")==lineage if progressive else "lineage" not in frozen)
                and all(y is None if x==-math.inf else close(x,y)
                        for x,y in zip(log_probs,frozen["log_probabilities"],strict=True)),
                "Ordinary circuit omitted or changed a published output distinction")
+        if not progressive:
+            older=values(previous["event"])[1]["circuit_prediction_feedback"]
+            insist((older["scope"],older["stratum"])==(p["scope"],p["stratum"]),
+                   "Ordinary circuit read a foreign output distinction")
         observed = None
         if raw is not None and p["provenance"]=="live_decision":
-            result = quotient["classes"][raw]
+            result = parent["classes"][raw]
             score = log_probs[result]
             status = ("structural_zero" if score==-math.inf else
                       "numeric_underflow" if math.exp(score)==0. else "finite_posterior_estimate")
@@ -860,20 +921,34 @@ def checked_output_abstraction(p, feedback, actual, member_logs, weights, projec
             observed["log_probability"] = recorded["log_probability"]
         if observed is not None and observed["log_probability"]==-math.inf:
             observed["log_probability"] = None
-        insist(recorded==observed and feedback.get("output_refinement") is None,
-               "Raw response did not settle its published output abstraction")
-        return {"event":previous["event"],"applied":True}
-    insist(frozen is None and feedback.get("output_observation") is None,
-           "An output map was used before its original confirmed observation")
-    expected = []
-    for key, cells in zip(projections,([0,1],[2,3]),strict=True):
-        spec = dict(position=key[0],classes=list(key[1]))
-        parameters = [next(r for r in m["forecast"]["projections"] if r.get("quotient")==spec)
+        insist(recorded==observed,"Raw response did not settle its published output abstraction")
+        if not progressive:
+            insist(not tests and feedback.get("output_refinement") is None,
+                   "A fixed output partition supplied another refinement")
+            return dict(event=previous["event"],applied=True)
+    else:
+        insist(frozen is None and feedback.get("output_observation") is None,
+               "An output map was used before its original confirmed observation")
+        parent = loss["quotient"]
+
+    def retained_parameter(mapping, projected):
+        parameters = [next((r for r in m["forecast"].get("projections",()) if r.get("quotient")==mapping),None)
                       for m in fitted]
-        projected = projections[key]
-        structural_gain = information(weights,[v[0] for v in projected])-loss["structure_retained"]
-        param_gain = (None if loss["parameter_retained"] is None or any(r["status"]!="supported" for r in parameters)
-                      else max(0.,sum(w*v[1] for w,v in zip(weights,projected,strict=True))-loss["parameter_retained"]))
+        if p.get("parameter_information") is None or any(r is None or r["status"]!="supported" for r in parameters):
+            return None
+        return sum(w*v[1] for w,v in zip(weights,projected,strict=True))
+
+    expected = []
+    parent_structure, parent_parameter = loss["structure_retained"], loss["parameter_retained"]
+    if previous is not None:
+        parent_rows = projections[(position,tuple(parent["classes"]))]
+        parent_structure = information(weights,[r[0] for r in parent_rows])
+        parent_parameter = retained_parameter(parent,parent_rows)
+    for cells, spec in public_output_splits(parent):
+        projected = projections[(position,tuple(spec["classes"]))]
+        structural_gain = information(weights,[v[0] for v in projected])-parent_structure
+        parameter = retained_parameter(spec,projected)
+        param_gain = None if parent_parameter is None or parameter is None else max(0.,parameter-parent_parameter)
         target = "structure" if param_gain is None else "structure_and_finite_posterior_draws"
         gain = max(0.,structural_gain)+(param_gain or 0.)
         mass = [math.exp(log_sum(lp for row,lp in zip(domain,mixture,strict=True) if row[position]==c)) for c in cells]
@@ -881,7 +956,10 @@ def checked_output_abstraction(p, feedback, actual, member_logs, weights, projec
             continue
         expected.append(cells)
         selected = next((test for test in tests if test["values"]==cells),None)
-        insist(selected and selected["coarse"]==loss["quotient"] and selected["refined"]["quotient"]==spec
+        insist(selected and selected["coarse"]==parent and selected["refined"]["quotient"]==spec
+               and (selected.get("parent_event",False)==(previous["event"] if previous else None) if progressive
+                    else "parent_event" not in selected)
+               and (selected.get("action")==action_key(p["action"]) if progressive else "action" not in selected)
                and all(close(x,y) for x,y in zip(selected["mass"],mass,strict=True))
                and close(selected["structure_gain"],max(0.,structural_gain))
                and selected["information_target"]==target
@@ -894,12 +972,16 @@ def checked_output_abstraction(p, feedback, actual, member_logs, weights, projec
     insist(feedback.get("output_refinement")==applied,
            "Output refinement was published without its declared observed fibre")
     if applied is None:
-        return None
+        return None if previous is None else dict(event=previous["event"],applied=True)
     result = dict(event=feedback["event"],applied=False)
     if include_current:
         parent, mapping = applied["coarse"], applied["refined"]["quotient"]
         result["current"] = dict(parent=parent,mapping=mapping,observed=raw,
                                  before=parent["classes"][raw],after=mapping["classes"][raw])
+        if progressive:
+            result["current"]["parent_event"] = applied["parent_event"]
+    if previous is not None:
+        result["read_event"] = previous["event"]
     return result
 
 
@@ -1739,6 +1821,7 @@ def frozen_predictive_partitions(prediction, quotient, *, control=True, learned_
             views.append({"parts":[quotient, {"positions":effects}]})
     public = prediction.get("output_abstraction")
     if public is not None:
+        views.extend(stage["quotient"] for stage in public.get("lineage",()))
         views.append(public["quotient"])
         if effects:
             views.append({"parts":[public["quotient"], {"positions":effects}]})
@@ -2756,6 +2839,14 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
            (p["before_ref"],p["command"],p["action"],p["digest"],p["weight_version"]) ==
            (event["before_ref"],event["command_ref"],event["action"],feedback["prediction"],feedback["weight_version"]),
            "Circuit forecast does not match its public receipt")
+    session_key=("circuit_public_output_version", public)
+    if session_key not in cache:
+        session=public/"learning/session.json"
+        cache[session_key]=load(session).get("cognitive_closure_version",0) if session.is_file() else 0
+    public_output_contract=p.get("public_output_contract",1)
+    insist(type(public_output_contract) is int and public_output_contract in (1,2) and
+           (p["provenance"]!="live_decision" or cache[session_key]<32 or public_output_contract==2),
+           "Circuit forecast lost its session's public output contract")
     config_path = public / "agent.toml"
     config_key = ("circuit_change_config", config_path)
     if config_key not in cache:
@@ -2763,6 +2854,8 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     checked_frozen_change_rate(p, cache[config_key])
     report = blob(p["model_ref"])
     job = report["job"]
+    if public_output_contract==2:
+        checked_public_output_scope(p,report,ledger[event["before_ref"]][1])
     if report["id"] not in cache:
         cache[report["id"]] = training(public,ledger,blob,report,values)
     fit_key=("fit_comparison",p["model_ref"])
@@ -2831,7 +2924,10 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
                "Forecast quotient does not represent the original public outcome classes")
         quotient=(response,(0,0,1,1))
         candidates=((response,(0,1,2,2)),(response,(0,0,1,2)))
-        if any(r.get("quotient",{}).get("classes") in ([0,1,2,2],[0,0,1,2])
+        if public_output_contract==2:
+            alternative=(*candidates,(response,(0,1,2,3)))
+            reduced={q:[] for q in alternative}
+        elif any(r.get("quotient",{}).get("classes") in ([0,1,2,2],[0,0,1,2])
                for m in p["members"] for r in m["forecast"].get("projections",())):
             alternative=candidates
             reduced={q:[] for q in alternative}

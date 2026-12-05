@@ -25,7 +25,7 @@ from tests.bench.v14_computation_process import (
     checked_history_preparation, checked_later_history_counterexample, frame_identity,
     checked_control_output_reads, checked_mapped_observation, checked_output_abstraction, checked_output_revision, checked_predictive_change,
     checked_query_output_information, checked_receipt_predictive_change, checked_refined_effect_partitions,
-    checked_effect_history, checked_output_selection, digest, effect_evidence_scope, effect_input_scope,
+    checked_effect_history, checked_output_selection, checked_public_output_lineage, digest, effect_evidence_scope, effect_input_scope,
     effect_view_identity, align_effect_targets, lift_effect_mapping, lift_effect_view, planned_effect_refinements,
     same_effect_partition,
     frozen_control_output_views, frozen_effect_query_views, frozen_event_mass_verifier, frozen_experiment_output_views,
@@ -2061,6 +2061,37 @@ class QuestionEvidenceTest(unittest.TestCase):
         self.assertIsNone(checked_current_output_learning(p,conflict,None,verified))
         with self.assertRaisesRegex(ValueError,"verified current forecast consumer"):
             checked_current_output_learning(p,conflict,gain,verified)
+
+    def test_successive_public_output_splits_keep_the_original_parent(self):
+        base=dict(position=0,classes=[0,0,1,1])
+        first=dict(position=0,classes=[0,1,2,2])
+        complete=dict(position=0,classes=[0,1,2,3])
+        qualification="frozen_forecast_on_confirmed_intervention"
+        saved = {
+            "z-first": dict(event="z-first",prediction="first-ticket",scope="scope",stratum="stratum",model_ref="model",
+                            qualification=qualification,output_refinement=dict(parent_event=None,coarse=base,
+                                refined=dict(quotient=first),values=[0,1],action=[1,-1,-1])),
+            "a-second": dict(event="a-second",prediction="second-ticket",scope="scope",stratum="stratum",model_ref="model",
+                             qualification=qualification,output_refinement=dict(parent_event="z-first",coarse=first,
+                                 refined=dict(quotient=complete),values=[2,3],action=[1,-1,-1])),
+        }
+        p=dict(public_output_contract=2,weight_events=sorted(saved),scope="scope",stratum="stratum",model_ref="model",
+               action={"id":1})
+        def read(ref):
+            return {}, dict(circuit_prediction_feedback=saved[ref]), {}, {}
+        lineage=checked_public_output_lineage(p,base,read)
+        self.assertEqual([row["event"] for row in lineage],["z-first","a-second"])
+        self.assertEqual([row["quotient"] for row in lineage],[first,complete])
+        self.assertEqual(checked_public_output_lineage(dict(p,action={"id":2}),base,read),[])
+        with self.assertRaisesRegex(ValueError,"original parent observation"):
+            checked_public_output_lineage(dict(p,weight_events=["a-second"]),base,read)
+        saved["a-second"]["output_refinement"]["coarse"]=base
+        with self.assertRaisesRegex(ValueError,"original observed class"):
+            checked_public_output_lineage(p,base,read)
+        saved["a-second"]["output_refinement"]["coarse"]=first
+        saved["a-second"]["scope"]="another-fit"
+        with self.assertRaisesRegex(ValueError,"original observed class"):
+            checked_public_output_lineage(p,base,read)
 
     def test_controlled_history_reads_the_qualified_anchor_once_and_withdraws_refuted_use(self):
         def row(eid, before, action, sequence):

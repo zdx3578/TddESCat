@@ -195,14 +195,18 @@ end
     @test structural.information_target=="structure" && structural.parameter_gain===nothing && structural.gain≈structure
 end
 
-@testset "A confirmed public output refinement reaches the original learning ledger" begin
+@testset "Successive public output refinements keep both original learning receipts" begin
     T=V15Progress
     mktempdir() do dir
         store=T.RunStore(dir)
         memory,agenda=T.ResponseLearning(),T.RelationAgenda()
         targets=[Dict("kind"=>"response","id"=>"public-action-response","phase"=>"receipt","domain"=>[0,1,2,3])]
         parent=T.public_response_quotient(targets)
-        maps=[parent;[split.quotient for split in T.public_response_splits(parent)]]
+        still,terminal=[split.quotient for split in T.public_response_splits(parent)]
+        full=only(T.public_response_splits(still)).quotient
+        @test full==only(T.public_response_splits(terminal)).quotient && full.classes==[0,1,2,3]
+        @test isempty(T.public_response_splits(full))
+        maps=[parent,still,terminal,full]
         projections=[Dict("quotient"=>Dict("position"=>q.position,"classes"=>q.classes),
             "status"=>"supported","parameter_information"=>0.0) for q in maps]
         models=[(;id,prior=0.5,parameters=id*"-parameters",parameter_status="qualified",
@@ -216,65 +220,103 @@ end
             Dict(m.id=>Dict("status"=>"supported","parameters"=>m.parameters,
                 "posterior"=>m.posterior_ref,"parameter_status"=>"qualified") for m in models))
         memory.circuit_ref=T.save_circuit_blob(store,publication)
-        memory.scope="scope"
+        memory.scope=T.response_digest((;job=publication["id"],members=[(m.id,m.parameters,m.posterior_ref) for m in models]))
         memory.ensemble=(;job,read_scope=memory.scope,models,conflicts=String[])
-        for (m,probabilities) in zip(models,([0.2,0.5,0.2,0.1],[0.2,0.2,0.4,0.2]))
-            memory.design_cache[(memory.scope,m.id,((),()))]=Dict("status"=>"supported","probabilities"=>probabilities,
+        public_output_contract=2
+        for (m,probabilities) in zip(models,([0.2,0.5,0.2,0.1],[0.2,0.2,0.1,0.5]))
+            memory.design_cache[(memory.scope,m.id,((),()),public_output_contract)]=Dict("status"=>"supported","probabilities"=>probabilities,
                 "structural_support"=>fill(true,4),"log_probabilities"=>log.(probabilities),
                 "parameter_information"=>0.0,"projections"=>projections)
         end
-        T.atomic_json(T.store_path(store,"learning","session.json"),Dict("cognitive_closure_version"=>31))
+        T.atomic_json(T.store_path(store,"learning","session.json"),Dict("cognitive_closure_version"=>32))
         action=Dict("id"=>1)
         item=(;action,forecasts=())
         decision=(ranked=[item],groups=nothing)
         worker=(pin="fixture",config_digest="fixture")
         before_raw=Dict("state"=>"NOT_FINISHED","levels_completed"=>0,"available_actions"=>[1],"frame"=>[[[0]]])
+        context=T.semantic_hash([0,[1,1],T.content_hash(UInt8[0]),[1]])
+        ended=merge(before_raw,Dict("state"=>"GAME_OVER"))
         after_raw=merge(before_raw,Dict("frame"=>[[[1]]]))
         function dispatch(before,id,command,sequence,prior,raw)
-            row=only(values(T.evaluate_circuit_designs(memory,agenda,"context",decision,worker;before_ref=before)))
-            frozen_prediction=T.freeze_circuit_prediction(memory,agenda,"context",decision,item,worker,before,command,
-                Dict(T.action_key(action)=>row))
+            row=only(values(T.evaluate_circuit_designs(memory,agenda,context,decision,worker;
+                before_ref=before,public_output_contract)))
+            frozen_prediction=T.freeze_circuit_prediction(memory,agenda,context,decision,item,worker,before,command,
+                Dict(T.action_key(action)=>row);public_output_contract)
             receipt=Dict("event_id"=>id,"before_ref"=>before,"action"=>action,"command_ref"=>command,
                 "sequence"=>sequence,"completion"=>"confirmed",
                 "response_blob"=>T.write_blob(store,codeunits(T.JSON.json(raw))))
             effects=T.PublicEffects(id,before,action,0,1,T.LocalEffect[],T.Pixel[],String[],Dict{String,Any}(),
                 true,0,T.MeterBinding[],String[])
             unchanged=prior["frame"]==raw["frame"]
-            push!(agenda.samples,T.RelationSample(effects,0,1,"context","context","response",0,1,
+            push!(agenda.samples,T.RelationSample(effects,0,1,context,context,"response",0,1,
                 raw["state"],false,unchanged,[1],nothing,nothing,nothing,NamedTuple[]))
             T.atomic_json(T.store_path(store,"events",id*".json"),receipt)
             T.atomic_json(T.store_path(store,"decisions",command*".json"),(;circuit_prediction=frozen_prediction))
             settled=T.settle_circuit_prediction!(memory,store,frozen_prediction,agenda;event=receipt)
             return (;ticket=frozen_prediction,event=receipt,feedback=settled,raw)
         end
+        function settle_learning(row)
+            ticket,event,feedback=row.ticket,row.event,row.feedback
+            ref=event["event_id"]
+            read=T.confirmed_circuit_read(memory,ticket,feedback)
+            changes=NamedTuple[]
+            weights=T.circuit_weight_learning(memory,ticket,feedback;read,changes)
+            gain=T.circuit_output_projection_learning(memory,ticket,feedback,read;changes)
+            check=Dict("event_ref"=>ref,"action"=>action,"question_settlement"=>(;event=ref,questions=NamedTuple[]),
+                "effect_query_checks"=>(),"circuit_output_projection_gain"=>gain,"circuit_weight_gain"=>weights)
+            choice=(;action,source=:base,question="none",control=false)
+            fit=T.intervention_fit(check,(),(),choice,(),event;frozen=false,compact=true,learning_changes=changes)
+            work=(;fit=merge(fit,(;check="original")),fit.required_endpoints,source=(;learned=false),
+                ticket=(;decision_sha256="original"),frozen=false)
+            state=(intervention_closure=T.InterventionClosure(),relations=(transitions=T.TransitionMemory(),))
+            restored_work=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(work))))
+            proof=T.adjudicate_intervention!(store,state,event,restored_work)
+            @test proof.verdict=="L" && isempty(proof.control) && proof.circuit_output_gain==gain
+            @test proof.learning==T.receipt_learning_ledger(copy(changes),event;frozen=false)
+            @test count(c->c.consumer=="published_output_projection",changes)==1
+            return (;gain,check,proof,read,weights)
+        end
         original=dispatch("initial","source","c000000001",1,before_raw,before_raw)
-        (;ticket,event,feedback)=original
-        @test feedback["actual"]==[0] && feedback["output_refinement"]["values"]==[0,1]
-        read=T.confirmed_circuit_read(memory,ticket,feedback)
-        @test isnothing(T.circuit_weight_learning(memory,ticket,feedback;read))
-        changes=NamedTuple[]
-        gain=T.circuit_output_projection_learning(memory,ticket,feedback,read;changes)
-        @test gain.consumer=="published_output_projection" && gain.before==gain.after==gain.observed==0
-        @test gain.parent!=gain.mapping && only(changes).before!=only(changes).after
-        @test gain.weight_events==["source"] && gain.forecast==ticket.digest
-        check=Dict("event_ref"=>"source","action"=>action,"question_settlement"=>(;event="source",questions=NamedTuple[]),
-            "effect_query_checks"=>(),"circuit_output_projection_gain"=>gain)
-        choice=(;action,source=:base,question="none",control=false)
-        fit=T.intervention_fit(check,(),(),choice,(),event;frozen=false,compact=true,learning_changes=changes)
-        work=(;fit=merge(fit,(;check="original")),fit.required_endpoints,source=(;learned=false),
-            ticket=(;decision_sha256="original"),frozen=false)
-        state=(intervention_closure=T.InterventionClosure(),relations=(transitions=T.TransitionMemory(),))
-        restored_work=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(work))))
-        proof=T.adjudicate_intervention!(store,state,event,restored_work)
-        @test proof.verdict=="L" && isempty(proof.control) && proof.circuit_output_gain==gain
-        @test proof.learning==T.receipt_learning_ledger(copy(changes),event;frozen=false)
-        @test_throws ErrorException T.circuit_output_projection_learning(memory,merge(ticket,(stratum="other",)),feedback,read)
-        unqualified=merge(read,(members=[merge(m,(weight_status="numeric_unknown",)) for m in read.members],))
-        @test isnothing(T.circuit_output_projection_learning(memory,ticket,feedback,unqualified))
+        first_learning=settle_learning(original)
+        first_gain=first_learning.gain
+        @test original.feedback["actual"]==[0] && original.feedback["output_refinement"]["values"]==[0,1]
+        @test isnothing(first_learning.weights) && isnothing(first_gain.parent_event)
+        @test first_gain.before==first_gain.after==first_gain.observed==0 && first_gain.mapping==still
+        @test first_gain.weight_events==["source"] && first_gain.forecast==original.ticket.digest
+        @test_throws ErrorException T.circuit_output_projection_learning(memory,
+            merge(original.ticket,(stratum="other",)),original.feedback,first_learning.read)
+        unqualified=merge(first_learning.read,(members=[merge(m,(weight_status="numeric_unknown",)) for m in first_learning.read.members],))
+        @test isnothing(T.circuit_output_projection_learning(memory,original.ticket,original.feedback,unqualified))
 
-        later=dispatch("source","later","c000000002",2,before_raw,after_raw)
-        @test later.ticket.output_abstraction.event=="source" && later.ticket.output_abstraction.forecast==ticket.digest
+        second=dispatch("source","ended","c000000002",2,before_raw,ended)
+        second_learning=settle_learning(second)
+        second_gain=second_learning.gain
+        @test second.ticket.output_abstraction.event=="source" && second.ticket.output_abstraction.forecast==original.ticket.digest
+        @test second.feedback["actual"]==[3] && second.feedback["output_observation"]["source"]=="source"
+        @test only(second.ticket.output_refinement_tests).values==[2,3]
+        @test second_gain.parent_event=="source" && second_gain.parent==still && second_gain.mapping==full
+        @test second_gain.before==2 && second_gain.after==3 && second_gain.weight_events==["ended","source"]
+        @test !isnothing(second_learning.weights)
+        @test_throws ErrorException T.public_output_lineage(memory,["ended"],parent;contract=2,action)
+        @test only(T.public_output_lineage(memory,["ended","source"],parent;contract=1)).event=="source"
+        @test isempty(T.public_output_lineage(memory,["ended","source"],parent;contract=2,action=Dict("id"=>2)))
+        frozen_second=T.parse_json(T.JSON.json(second.ticket))
+        other=T.confirm_output_projection(memory,frozen_second,[1])
+        @test isnothing(other.refinement) && other.observation.source=="source"
+        @test isnothing(T.confirm_output_projection(memory,frozen_second,[nothing]).refinement)
+        remaining=only(second.ticket.output_refinement_tests).gain
+        @test 0<remaining<second.ticket.public_outcome_loss.structure_lost
+
+        reset=Dict("event_id"=>"reset","before_ref"=>"ended","action"=>Dict("id"=>0),
+            "sequence"=>3,"command_ref"=>"c000000003","completion"=>"confirmed",
+            "response_blob"=>T.write_blob(store,codeunits(T.JSON.json(before_raw))))
+        T.atomic_json(T.store_path(store,"events","reset.json"),reset)
+        later=dispatch("reset","later","c000000004",4,before_raw,after_raw)
+        @test later.ticket.output_abstraction.event=="ended" && later.ticket.output_abstraction.forecast==second.ticket.digest
+        @test [s.event for s in later.ticket.output_abstraction.lineage]==["source","ended"]
+        @test later.ticket.output_partitions==[parent,still,full]
         @test later.feedback["output_observation"]["result"]==1 && !haskey(later.feedback,"output_refinement")
+        @test !hasproperty(later.ticket,:output_refinement_tests)
         @test isnothing(T.circuit_output_projection_learning(memory,later.ticket,later.feedback,
             T.confirmed_circuit_read(memory,later.ticket,later.feedback)))
         restored=T.ResponseLearning()
@@ -282,12 +324,17 @@ end
         T.restore_circuit_evaluations!(restored,store,agenda,refs)
         @test restored.evaluations==memory.evaluations
         for changed in (Dict("actual"=>[1]),Dict("qualification"=>"ordered_recorded_recomputation"))
-            forged=T.store_response_record(store,"forgery",merge(feedback,changed))
+            forged=T.store_response_record(store,"forgery",merge(original.feedback,changed))
             invalid=(evaluation_refs=merge(refs.evaluation_refs,Dict("source"=>forged)),)
             @test_throws ErrorException T.restore_circuit_evaluations!(restored,store,agenda,invalid)
         end
-        if haskey(ENV,"TD_TEST_PUBLIC_OUTPUT_LEARNING")
-            T.atomic_json(ENV["TD_TEST_PUBLIC_OUTPUT_LEARNING"],(;before_raw,original,later,check,proof))
+        forged_change=merge(second.feedback["output_refinement"],Dict("parent_event"=>"elsewhere"))
+        forged=T.store_response_record(store,"forgery",merge(second.feedback,Dict("output_refinement"=>forged_change)))
+        invalid=(evaluation_refs=merge(refs.evaluation_refs,Dict("ended"=>forged)),)
+        @test_throws ErrorException T.restore_circuit_evaluations!(restored,store,agenda,invalid)
+        if haskey(ENV,"TD_TEST_PROGRESSIVE_PUBLIC_OUTPUT")
+            T.atomic_json(ENV["TD_TEST_PROGRESSIVE_PUBLIC_OUTPUT"],(;before_raw,publication,
+                original,second,reset,later,first_learning,second_learning))
         end
     end
 end

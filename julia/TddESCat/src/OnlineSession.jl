@@ -1326,6 +1326,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
     learn_circuit_output=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=31
+    public_output_contract=get(session_contract,"cognitive_closure_version",0)>=32 ? 2 : 1
     effect_dependency_version=get(session_contract,"effect_read_dependencies_version",0)
     alternate_effect_controls=relation_tasks && effect_dependency_version>=4
     complete_effect_choices=get(session_contract,"effect_choice_rechecks_version",0)>=2
@@ -1720,7 +1721,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         end
         context = relation_tasks ? relation_context(obs) : nothing
         circuit_designs = relation_tasks && haskey(backends,"circuit_query") ?
-            evaluate_circuit_designs(responses,relations,context,decision,backends["circuit_query"];before_ref=rec.before_ref) : Dict()
+            evaluate_circuit_designs(responses,relations,context,decision,backends["circuit_query"];
+                before_ref=rec.before_ref,public_output_contract) : Dict()
         circuit_scores = circuit_design_scores(circuit_designs)
         circuit_offers = relation_tasks ? circuit_information_proposals(decision,circuit_scores,responses.scope;designs=circuit_designs) : NamedTuple[]
         distinguish_outputs = if !isempty(circuit_scores)
@@ -2104,7 +2106,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             circuit_prediction = freeze_circuit_prediction(responses,relations,context,decision,item,
                 backends["circuit_query"],rec.before_ref,id,selected_designs;
                 preference=get(selected,:output_distinction,nothing),control,experiment_sources,
-                change_process=circuit_change_process(config))
+                change_process=circuit_change_process(config),public_output_contract)
             isnothing(circuit_prediction) || (decision_record["circuit_prediction"] = circuit_prediction)
             isempty(experiment_sources) || (decision_record["control_experiment_sources"] = experiment_sources)
         end
@@ -2129,6 +2131,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             frozen_circuit=get(decision_record,"circuit_prediction",nothing)
             if !isnothing(frozen_circuit)
                 union!(prediction.payload["event_reads"],get(frozen_circuit,:effect_history,()))
+                output=get(frozen_circuit,:output_abstraction,nothing)
+                isnothing(output) || union!(prediction.payload["event_reads"],[s.event for s in get(output,:lineage,())])
             end
             for id in sort!(collect(keys(arbitration.scientific_readers)))
                 union!(prediction.payload["event_reads"],arbitration.scientific_readers[id].reads)

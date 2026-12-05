@@ -1288,6 +1288,9 @@ function declared_output_partitions(targets, output, effect;query_views=(),contr
         isnothing(quotient) || add((;parts=[quotient, (;positions=effects)]))
     end
     public_view = if !isnothing(output)
+        for stage in response_field(output,:lineage,())
+            add(response_field(stage,:quotient))
+        end
         q = response_field(output, :quotient)
         learned = (;position=response_field(q, :position), classes=response_field(q, :classes))
         add(learned)
@@ -1618,8 +1621,14 @@ end
 
 function public_response_splits(quotient)
     isnothing(quotient) && return ()
-    return ((;values=[0,1],quotient=(;quotient.position,classes=[0,1,2,2])),
-            (;values=[2,3],quotient=(;quotient.position,classes=[0,0,1,2])))
+    splits=NamedTuple[]
+    for (values,separation) in (([0,1],[0,1,2,2]),([2,3],[0,0,1,2]))
+        allequal(quotient.classes[values.+1]) || continue
+        parts=[(;classes=quotient.classes),(;classes=separation)]
+        classes=output_partition_classes([4],(;parts))
+        push!(splits,(;values,quotient=(;quotient.position,classes)))
+    end
+    return splits
 end
 
 function qualified_output_splits(weights,forecasts,targets,coarse,splits;structure,parameter)
@@ -2389,26 +2398,74 @@ function circuit_effect_projection_learning(memory,ticket,feedback;changes=nothi
     return record_projection_learning!(changes,gain,gain.positions)
 end
 
-function published_output_projection(memory,prior_events,targets,weights,forecasts)
-    isempty(forecasts) && return nothing
+function public_output_lineage(memory,prior_events,base;contract,action=nothing)
+    isnothing(base) && return NamedTuple[]
+    command=isnothing(action) ? nothing : collect(action_key(action))
+    contract!=2 || !isnothing(command) || error("Public output refinement requires its concrete action")
+    lineage=NamedTuple[]
+    pending=NamedTuple[]
     for event in prior_events
         feedback=memory.evaluations[event]
         source=get(feedback,"output_refinement",nothing)
         isnothing(source) && continue
+        contract!=2 || get(source,"action",nothing)==command || continue
         q=source["refined"]["quotient"]
         quotient=(position=q["position"],classes=q["classes"])
-        coarse=public_response_quotient(targets)
-        any(split->split.quotient==quotient && split.values==source["values"],public_response_splits(coarse)) ||
-            continue
-        sizes=length.(getindex.(targets,"domain"))
-        width=prod(sizes)
-        any(f->any(f["structural_support"][i] && isnothing(f["log_probabilities"][i]) for i in 1:width),forecasts) &&
-            return nothing
-        log_fine=circuit_predictive_logs(log.(weights),forecasts,width)
-        log_probabilities=projected_output_logs(log_fine,output_partition_classes(sizes,quotient))
-        return (;event,forecast=feedback["prediction"],quotient,log_probabilities)
+        stage=(;event,forecast=feedback["prediction"],quotient)
+        if contract==1
+            any(s->s.quotient==quotient && s.values==source["values"],public_response_splits(base)) || continue
+            return [stage]
+        end
+        feedback["event"]==event && feedback["qualification"]=="frozen_forecast_on_confirmed_intervention" ||
+            error("Output partition source lost its confirmed intervention")
+        push!(pending,(;stage,source))
     end
-    return nothing
+    parent=base
+    parent_event=nothing
+    while !isempty(pending)
+        index=findfirst(row->get(row.source,"parent_event",nothing)==parent_event,pending)
+        isnothing(index) && error("Output partition lost its original parent observation")
+        row=popat!(pending,index)
+        source=row.source
+        original=source["coarse"]
+        original["position"]==parent.position && original["classes"]==parent.classes &&
+            any(s->s.quotient==row.stage.quotient && s.values==source["values"],public_response_splits(parent)) ||
+            error("Output partition no longer refines its original observed class")
+        push!(lineage,row.stage)
+        parent=row.stage.quotient
+        parent_event=row.stage.event
+    end
+    return lineage
+end
+
+function published_output_projection(memory,prior_events,targets,weights,forecasts;contract=1,action=nothing)
+    isempty(forecasts) && return nothing
+    lineage=public_output_lineage(memory,prior_events,public_response_quotient(targets);contract,action)
+    isempty(lineage) && return nothing
+    stage=last(lineage)
+    sizes=length.(getindex.(targets,"domain"))
+    width=prod(sizes)
+    any(f->any(f["structural_support"][i] && isnothing(f["log_probabilities"][i]) for i in 1:width),forecasts) &&
+        return nothing
+    log_fine=circuit_predictive_logs(log.(weights),forecasts,width)
+    log_probabilities=projected_output_logs(log_fine,output_partition_classes(sizes,stage.quotient))
+    result=(;stage...,log_probabilities)
+    return contract==2 ? merge(result,(;lineage)) : result
+end
+
+function public_output_tests(weights,forecasts,targets,coarse,published;structure,parameter,contract,action)
+    isnothing(coarse) && return NamedTuple[]
+    if !isnothing(published)
+        contract==1 && return NamedTuple[]
+        isempty(public_response_splits(published.quotient)) && return NamedTuple[]
+        coarse=output_information_loss(weights,forecasts,targets,published.quotient;structure,parameter)
+    end
+    tests=qualified_output_splits(weights,forecasts,targets,coarse,public_response_splits(coarse.quotient);
+        structure,parameter)
+    contract==1 && return tests
+    parent_event=isnothing(published) ? nothing : published.event
+    command=collect(action_key(action))
+    return [merge(test,(;parent_event,action=command)) for test in tests]
 end
 
 function confirm_output_projection(memory,prediction,actual)
@@ -2423,18 +2480,21 @@ function confirm_output_projection(memory,prediction,actual)
     weights=Float64[m["weight"] for m in active]
     relative=weights./sum(weights)
     forecasts=[m["forecast"] for m in active]
-    expected=published_output_projection(memory,p["weight_events"],p["targets"],relative,forecasts)
+    contract=get(p,"public_output_contract",1)
+    action=get(p,"action",nothing)
+    expected=published_output_projection(memory,p["weight_events"],p["targets"],relative,forecasts;contract,action)
     published==parse_json(JSON.json(expected)) || error("Output projection lost its original confirmed distinction")
-    if isnothing(published)
+    refinement=nothing
+    if isnothing(published) || contract==2
         structure,parameter=p["structure_information"],p["parameter_information"]
         quotient=public_response_quotient(p["targets"])
         coarse=output_information_loss(relative,forecasts,p["targets"],quotient;structure,parameter)
-        tests=qualified_output_splits(relative,forecasts,p["targets"],coarse,public_response_splits(quotient);
-            structure,parameter)
-        candidates==parse_json(JSON.json(tests)) || error("The frozen output refinement lost its distinguishing evidence")
+        tests=public_output_tests(relative,forecasts,p["targets"],coarse,expected;structure,parameter,contract,action)
+        collect(candidates)==parse_json(JSON.json(tests)) || error("The frozen output refinement lost its distinguishing evidence")
         match=findfirst(test->actual[test["coarse"]["position"]+1] in test["values"],candidates)
-        return (;refinement=isnothing(match) ? nothing : candidates[match],observation=nothing)
+        isnothing(match) || (refinement=candidates[match])
     end
+    isnothing(published) && return (;refinement,observation=nothing)
     position=published["quotient"]["position"]+1
     value=findfirst(isequal(actual[position]),p["targets"][position]["domain"])
     isnothing(value) && return (;refinement=nothing,observation=nothing)
@@ -2442,7 +2502,7 @@ function confirm_output_projection(memory,prediction,actual)
     log_probability=published["log_probabilities"][result+1]
     status=isnothing(log_probability) ? "structural_zero" :
         iszero(exp(log_probability)) ? "numeric_underflow" : "finite_posterior_estimate"
-    return (;refinement=nothing,observation=(;source=published["event"],result,log_probability,
+    return (;refinement,observation=(;source=published["event"],result,log_probability,
         status))
 end
 
@@ -2463,11 +2523,13 @@ function circuit_output_projection_learning(memory,ticket,feedback,read;changes=
     !isempty(active) && all(m->m.weight_status=="supported" && m.forecast["status"]=="supported",active) || return nothing
     weights=Float64[m.weight for m in active]
     targets=p["targets"]
+    contract=get(p,"public_output_contract",1)
     published=published_output_projection(memory,read.prior_events,targets,weights./sum(weights),
-        [m.forecast for m in active])
+        [m.forecast for m in active];contract,action=get(p,"action",nothing))
     !isnothing(published) && published.event==event && published.forecast==forecast ||
         error("The witnessed public output partition did not reach the ordinary reader")
-    parent=public_response_quotient(targets)
+    original=refinement["coarse"]
+    parent=(position=original["position"],classes=original["classes"])
     mapping=published.quotient
     observed=feedback["actual"][parent.position+1]
     observed in refinement["values"] || error("Output learning has no observed distinction")
@@ -2477,6 +2539,7 @@ function circuit_output_projection_learning(memory,ticket,feedback,read;changes=
         error("The ordinary output partition did not read the witnessed class")
     gain=(;event,forecast,scope=p["scope"],stratum=p["stratum"],parent,mapping,observed,before,after,
         weight_events=read.prior_events,consumer="published_output_projection")
+    contract==2 && (gain=merge(gain,(parent_event=refinement["parent_event"],)))
     return record_projection_learning!(changes,gain,gain.mapping)
 end
 
@@ -2951,7 +3014,7 @@ function circuit_weight_learning(memory,ticket,feedback;changes=nothing,read=con
     return gain
 end
 
-function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_ref,declarations=())
+function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_ref,declarations=(),public_output_contract=1)
     results = Dict{PublicActionKey,Any}()
     ensemble = memory.ensemble
     isnothing(ensemble) && return results
@@ -2966,13 +3029,17 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
     isnothing(outcome_quotient) || push!(projections,outcome_quotient)
     output_splits=public_response_splits(outcome_quotient)
     append!(projections,[test.quotient for test in output_splits])
+    if public_output_contract==2 && !isnothing(outcome_quotient)
+        push!(projections,(;outcome_quotient.position,classes=[0,1,2,3]))
+    end
     inputs = [circuit_design_input(memory,agenda,context,item,decision.groups,declarations) for item in decision.ranked]
     rows = unique([(Tuple(inpt.conditions),Tuple(inpt.random)) for inpt in inputs if isempty(inpt.outside)])
     # Cache only the mathematical conditional. Weights, provenance, and the live
     # binding are attached again for each distinct design and public predecessor.
+    cache_key(m,row)=public_output_contract==1 ? (ensemble.read_scope,m.id,row) : (ensemble.read_scope,m.id,row,public_output_contract)
     for m in ensemble.models
         isnothing(m.posterior) && continue
-        fresh = [r for r in rows if !haskey(memory.design_cache,(ensemble.read_scope,m.id,r))]
+        fresh = [r for r in rows if !haskey(memory.design_cache,cache_key(m,r))]
         isempty(fresh) && continue
         evidence = [Any[r...;fill(nothing,length(job["schema"])-length(r))] for (r,_) in fresh]
         payload = (;artifact=m.model["artifact"],evidence,target=targets.-1,random_evidence=[collect(last(r)) for r in fresh],projections,
@@ -2982,7 +3049,7 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             [Dict("status"=>"unknown","reason"=>answer.execution_status,"detail"=>answer.detail) for _ in fresh]
         length(values)==length(fresh) || error("Inference omitted a frozen design")
         for (r,value) in zip(fresh,values)
-            memory.design_cache[(ensemble.read_scope,m.id,r)] = value
+            memory.design_cache[cache_key(m,r)] = value
         end
     end
     for inpt in inputs
@@ -2996,7 +3063,7 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             elseif !isempty(inpt.outside)
                 Dict("status"=>"out_of_domain","reason"=>"observed_input_outside_schema")
             else
-                memory.design_cache[(ensemble.read_scope,m.id,(Tuple(inpt.conditions),Tuple(inpt.random)))]
+                memory.design_cache[cache_key(m,(Tuple(inpt.conditions),Tuple(inpt.random)))]
             end
         end
         (;members,prior_events)=read
@@ -3050,15 +3117,14 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             conditioning=isempty(inpt.random) ? "fixed_covariates_in_conditional_likelihood" : "additional_random_evidence_reweighted",
             intervention_control="unqualified")
         if !isnothing(public_outcome_loss)
-            abstraction=published_output_projection(memory,prior_events,target_definitions,relative,forecasts)
-            if isnothing(abstraction)
-                tests=qualified_output_splits(relative,forecasts,target_definitions,public_outcome_loss,output_splits;
-                    structure=info,parameter=parameter_information)
-                isempty(tests) || (results[key]=merge(results[key],(output_refinement_tests=tests,)))
-            else
-                results[key]=merge(results[key],(output_abstraction=abstraction,))
-            end
+            abstraction=published_output_projection(memory,prior_events,target_definitions,relative,forecasts;
+                contract=public_output_contract,action=inpt.action)
+            isnothing(abstraction) || (results[key]=merge(results[key],(output_abstraction=abstraction,)))
+            tests=public_output_tests(relative,forecasts,target_definitions,public_outcome_loss,abstraction;
+                structure=info,parameter=parameter_information,contract=public_output_contract,action=inpt.action)
+            isempty(tests) || (results[key]=merge(results[key],(output_refinement_tests=tests,)))
         end
+        public_output_contract==2 && (results[key]=merge(results[key],(;public_output_contract)))
     end
     # A temporary backend error must remain a retryable debt, not a permanently cached answer.
     filter!(kv->last(kv)["status"]!="unknown",memory.design_cache)
@@ -3150,15 +3216,17 @@ function verify_frozen_variational_contract(ticket)
 end
 
 function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,before_ref,command,designs;
-        provenance="live_decision",preference=nothing,control=nothing,experiment_sources=(),change_process=nothing)
+        provenance="live_decision",preference=nothing,control=nothing,experiment_sources=(),change_process=nothing,
+        public_output_contract=1)
     isnothing(memory.ensemble) && return nothing
     key = action_key(item.action)
     design = get(designs,key,nothing)
     if isnothing(design) || design.before_ref!=before_ref || design.scope!=memory.scope ||
+            get(design,:public_output_contract,1)!=public_output_contract ||
             let live=circuit_design_input(memory,agenda,context,item,decision.groups,())
                 (live.conditions,live.random,live.role,live.reads)!=(design.conditions,design.random,design.role,design.reads)
             end
-        rows = evaluate_circuit_designs(memory,agenda,context,(ranked=[item],groups=decision.groups),worker;before_ref)
+        rows = evaluate_circuit_designs(memory,agenda,context,(ranked=[item],groups=decision.groups),worker;before_ref,public_output_contract)
         design = rows[key]
     end
     provenance in ("live_decision","ordered_recorded_recomputation") || error("Unknown forecast provenance")
@@ -3331,6 +3399,8 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     p = parse_json(JSON.json(ticket))
     checksum = pop!(p,"digest")
     response_digest(p)==checksum && p["format"]=="circuit-prediction/v3" || error("Corrupt frozen circuit prediction")
+    output_contract=get(p,"public_output_contract",1)
+    output_contract isa Int && output_contract in (1,2) || error("Unsupported public output contract")
     extended_surprise=verify_frozen_variational_contract(p)>0
     id = event["event_id"]
     p["command"]==event["command_ref"] && p["before_ref"]==event["before_ref"] && p["action"]==event["action"] ||
@@ -4784,7 +4854,7 @@ function restore_circuit_evaluations!(memory,store,agenda,refs;change_process=no
     prior=(;evaluations=Dict{String,Any}(),effect_evidence=Dict{String,Vector{String}}(),effect_carriers=Dict{String,NamedTuple}())
     schemas=Dict{String,Any}()
     session=store_path(store,"learning","session.json")
-    verify_outputs=isfile(session) && get(read_json(session),"cognitive_closure_version",0)>=31
+    closure_version=isfile(session) ? get(read_json(session),"cognitive_closure_version",0) : 0
     for row in agenda.samples
         event=relation_ref(row)
         ref=get(saved,event,nothing)
@@ -4796,6 +4866,9 @@ function restore_circuit_evaluations!(memory,store,agenda,refs;change_process=no
         frozen=get(decision,"circuit_prediction",nothing)
         !isnothing(frozen) && frozen["digest"]==recovered["prediction"] &&
             frozen["model_ref"]==recovered["model_ref"] || error("Missing frozen source of circuit score")
+        if closure_version>=32 && frozen["provenance"]=="live_decision"
+            get(frozen,"public_output_contract",nothing)===2 || error("Restored circuit lost its public output contract")
+        end
         verify_frozen_change_rate(frozen,change_process)
         if verify_frozen_variational_contract(frozen)==2
             ticket,_=confirmed_circuit_ticket(store,recovered)
@@ -4808,7 +4881,7 @@ function restore_circuit_evaluations!(memory,store,agenda,refs;change_process=no
         elseif !isnothing(get(frozen,"change_rate",nothing))
             confirmed_circuit_ticket(store,recovered)
         end
-        if verify_outputs && (haskey(recovered,"output_refinement") || haskey(recovered,"output_observation") ||
+        if closure_version>=31 && (haskey(recovered,"output_refinement") || haskey(recovered,"output_observation") ||
                 frozen["provenance"]=="live_decision" && (haskey(frozen,"output_refinement_tests") || haskey(frozen,"output_abstraction")))
             ticket,_=confirmed_circuit_ticket(store,recovered)
             actual=recovered["actual"]
