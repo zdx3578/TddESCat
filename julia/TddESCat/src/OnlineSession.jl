@@ -2228,6 +2228,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         if !frozen && has_pending_effect_choices(knowledge.dependencies)
             decision_record["effect_choice_context"]=decision.effect_choice_context
             rechecks=sort!(collect(Iterators.flatten(p.effect_rechecks for p in decision.ranked));by=r->r.impact)
+            if effect_choice_version>=4
+                rechecks=freeze_effect_choice_adoptions(knowledge.dependencies,rechecks,item.action,
+                    decision_record["adopted_proofs"],claims)
+            end
             isempty(rechecks) || (decision_record["effect_choice_rechecks"]=rechecks)
         end
         if !isempty(decision_record["adopted_proofs"])

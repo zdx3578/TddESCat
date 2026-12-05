@@ -34,9 +34,10 @@ def replay(data):
     return audit
 
 
-def replay_complete_choices(data):
+def replay_complete_choices(data, *, match_adopted_choices=False):
     audit = EffectDependencyAudit(track_choices=True, same_receipt=True, alternative_controls=True,
-                                  primary_controls=True, complete_choices=True)
+                                  primary_controls=True, complete_choices=True,
+                                  match_adopted_choices=match_adopted_choices)
     pending = {}
     for trace in data["traces"]:
         event, decision, check = (trace[k] for k in ("event", "decision", "check"))
@@ -107,6 +108,64 @@ def check_complete_choices(data):
         raise AssertionError("A single adopted output was credited as the complete proof")
     return dict(unresolved_after_partial=len(refuted), completed_choices=len(audit.choices),
                 changed_action_choices=len(switched.choices), rejected_mutations=len(mutations))
+
+
+def check_adopted_choices(data):
+    def replay(trace):
+        return replay_complete_choices(dict(data, traces=[*data["traces"], trace]), match_adopted_choices=True)
+
+    def substituted_unused_ports(trace):
+        decision = trace["decision"]
+        scopes = {p["channel"] for p in decision["adopted_proofs"]}
+        chosen = decision["adopted_proofs"][0]["definition_version"]
+        different = [q["query_ref"] for q in decision["effect_declarations"] if
+                     q["channel"] in scopes and q["definition_version"] == chosen and q["semantics"] == "total"]
+        if len(different) != len(scopes):
+            raise AssertionError("Expected an unused declaration for every adopted output")
+        trace["decision"]["effect_choice_rechecks"][0]["adopted_queries"] = different
+
+    results = {}
+    for trace in data["planned"]:
+        audit, pending = replay(trace)
+        event = trace["event"]["event_id"]
+        proofs = trace["decision"]["adopted_proofs"]
+        consumer = proofs[0]["consumer"]
+        rank_has_basis = consumer == "public_goal"
+        refs = {p["query_ref"] for p in proofs}
+        if (pending[event] or len(audit.choices) != 2 or len(audit.adoptions) != 2
+                or any(a["event"] != event or a["outcome"] != "supported" for a in audit.adoptions)
+                or any(c["event"] != event or c["source"] != consumer
+                    or bool(c["complete_basis"]) != rank_has_basis or not c["adopted_basis"]["verified"]
+                    or set(c["adopted_basis"]["queries"]) != refs
+                    or not any(p["uses_adopted_basis"] and p["uses_candidate_basis"] == rank_has_basis
+                               for p in c["comparable_adoptions"])
+                    for c in audit.choices)):
+            raise AssertionError("The selected complete use was not traced through the confirmed decision")
+        mutations = (
+            lambda r: r["decision"]["effect_choice_rechecks"][0].pop("adopted_queries"),
+            lambda r: r["decision"]["effect_choice_rechecks"][0]["adopted_queries"].pop(),
+            substituted_unused_ports,
+        )
+        for mutate in mutations:
+            altered = deepcopy(trace)
+            mutate(altered)
+            try:
+                replay(altered)
+            except ValueError as error:
+                if "changed the actually adopted outputs" in str(error):
+                    continue
+                raise
+            raise AssertionError("Accepted altered adopted outputs")
+        results[consumer] = dict(completed=len(audit.choices), adopted=len(audit.adoptions),
+                                 rejected_mutations=len(mutations))
+    broad, pending = replay(data["broad_trace"])
+    if broad.choices or pending["wider-control"] != pending["counterexample-to-second-output"]:
+        raise AssertionError("A different collection of outputs closed the original joint use")
+    switched, pending = replay(data["switched_trace"])
+    if pending["later-different-action"] or len(switched.choices) != 2 or any(
+            c["adopted_basis"] is not None or not c["changed_action"] for c in switched.choices):
+        raise AssertionError("A different confirmed command supplied the old command's adopted outputs")
+    return results
 
 
 def check_scoped_alternatives(data):
@@ -182,6 +241,9 @@ def check_planned_alternatives(data):
 
 def main():
     original = json.loads(Path(sys.argv[1]).read_bytes())
+    if "planned" in original:
+        print(json.dumps(check_adopted_choices(original), sort_keys=True))
+        return
     if "sessions" in original:
         print(json.dumps(check_planned_alternatives(original), sort_keys=True))
         return

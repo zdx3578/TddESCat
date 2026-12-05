@@ -309,11 +309,14 @@ end
     before=zeros(UInt8,7,7)
     before[2,2:3].=0x01
     before[5,2:3].=0x03
+    before[4,5:6].=0x04
     expected=copy(before)
     expected[2,2:3].=0x05
     expected[5,2:3].=0x07
     counter=copy(expected)
     counter[5,2:3].=0x09
+    broad_after=copy(counter)
+    broad_after[4,5:6].=0x08
     roles=Dict(Int(first(role)[3])=>role for role in T.public_components(before))
     function model(id,outputs)
         supports=[roles[c] for (c,_) in outputs]
@@ -328,30 +331,62 @@ end
     earlier=model("whole-use",[(1,5),(3,7)])
     smaller=model("one-output",[(1,5)])
     revised=model("revised-use",[(1,5),(3,9)])
+    wider=model("wider-use",[(1,5),(3,9),(4,8)])
     knowledge=T.OnlineKnowledge()
     traces=NamedTuple[]
     groups=Dict{String,String}()
     history=[2]
     observation(frame,action)=T.PublicObservation("choice","session",[frame],"NOT_FINISHED",0,1,action,[1,2],false)
     prior=observation(before,previous)
+    program_prior=(event=Dict("event_id"=>"program-input"),observation=prior)
+    program_receipt=(event=Dict("event_id"=>"two-output-sample","before_ref"=>"program-input"),
+        observation=observation(counter,action))
+    ports=T.sequence_effect_record.(T.observed_effects(program_prior,program_receipt).effects)
+    program=T.LearnedProgram("publication","two-output-program",1,["two-output-sample"],
+        [Dict{String,Any}("action"=>action,"effects"=>ports)],[],"two-output-sample")
     function rank(event;complete=true,attempts=Dict())
         return T.ranked_public_actions(knowledge,prior,history,attempts,0;guard_source="before-"*event,
             trace_effect_choices=true,complete_effect_choices=complete)
     end
-    function step(event_id,after;adopt=true,attempts=Dict(),expected_action=action)
+    function step(event_id,after;adopt=true,attempts=Dict(),expected_action=action,consumer=:base,
+                  match_adopted_choices=false)
         sequence=2*length(traces)+2
         before_ref="before-"*event_id
         ranking=rank(event_id;attempts)
-        item=first(ranking.ranked)
-        arbitration=T.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,conditional=false,
-            continuing_contact=false,object_probes=false)
+        baseline=first(ranking.ranked)
+        item=baseline
+        goal=nothing
+        offers=(;)
+        service=T.ServiceRound()
+        if consumer != :base
+            if consumer==:program
+                cursor=T.ProgramCursor(program,1,[])
+                item=T.current_program_step(cursor,ranking)
+                @test item.chosen.model.rule.id==wider.rule.id && length(item.program_ports)==2
+                offer=(;item,note=Dict("use_scope"=>"two-output-program"),cursor,forecast=nothing)
+                offers=(program_offers=[offer],)
+                identity=("two-output-program",nothing)
+            else
+                item=merge(baseline,(reason="regress_public_goal",))
+                @test item.chosen.model.rule.id==revised.rule.id
+                goal=Dict("goal"=>Dict("definition"=>"two-output-goal"),"operation"=>item.reason,"status"=>"ready")
+                offers=(goal_offers=[(;item,note=goal)],)
+                identity=("two-output-goal",item.reason,T.action_key(item.action))
+            end
+            push!(service.remaining,T.service_question_key(consumer,identity))
+        end
+        arbitration=T.task_arbitration(baseline,nothing,nothing,nothing,nothing;program=false,conditional=false,
+            continuing_contact=false,object_probes=false,service,offers...)
         selected=arbitration.choice
-        @test selected.action==expected_action
-        specs=adopt ? T.adopted_control_proofs(selected,item,before_ref,nothing,nothing) : NamedTuple[]
+        @test selected.action==expected_action && selected.source==consumer
+        specs=adopt ? T.adopted_control_proofs(selected,item,before_ref,goal,nothing) : NamedTuple[]
         claims=[q for f in item.forecasts for q in f.claims]
         primary=T.frozen_effect_primary(specs,claims)
         alternatives=T.frozen_effect_alternatives(specs,claims,knowledge.query_feedback,groups)
         rechecks=sort!([r for candidate in ranking.ranked for r in candidate.effect_rechecks];by=r->r.impact)
+        if match_adopted_choices
+            rechecks=T.freeze_effect_choice_adoptions(knowledge.dependencies,rechecks,item.action,specs,claims)
+        end
         decision=(;effect_declarations=claims,adopted_proofs=specs,question_contracts=(),
             effect_control_primary=primary,effect_control_alternatives=alternatives,
             effect_choice_context=ranking.effect_choice_context,effect_choice_rechecks=rechecks,
@@ -377,8 +412,8 @@ end
         return (;decision,reads,impacts,changed)
     end
 
-    knowledge.active=[revised]
-    step("validate-replacement",counter;adopt=false)
+    knowledge.active=[wider,revised]
+    step("validate-replacement",broad_after;adopt=false)
     knowledge.active=[earlier]
     adopted=step("original-whole-use",expected)
     @test length(adopted.reads)==2
@@ -407,6 +442,7 @@ end
     @test switched.changed && !T.has_pending_effect_choices(knowledge.dependencies)
     switched_trace=pop!(traces)
     knowledge=branch
+    checkpoint=deepcopy(branch)
 
     knowledge.active=[revised]
     complete=step("later-complete-use",counter)
@@ -417,4 +453,28 @@ end
     @test Set(q.value for q in recheck.use.basis)==Set([5,9])
     path=get(ENV,"TD_TEST_COMPLETE_EFFECT_CHOICES",nothing)
     isnothing(path) || T.atomic_json(path,(;traces,groups,history,switched_trace))
+
+    @testset "The actually selected program or goal settles the complete original use" begin
+        planned=NamedTuple[]
+        for consumer in (:program,:public_goal)
+            knowledge=deepcopy(checkpoint)
+            knowledge.active=consumer==:program ? [wider,revised] : [revised]
+            adopted=step(string(consumer)*"-complete-use",counter;consumer,match_adopted_choices=true)
+            row=only(adopted.decision.effect_choice_rechecks)
+            @test isnothing(row.use.basis)==(consumer==:program) && all(isnothing,row.use.original)
+            @test length(adopted.decision.adopted_proofs)==2
+            @test Set(row.adopted_queries)==Set(p.query_ref for p in adopted.decision.adopted_proofs)
+            @test adopted.changed && !T.has_pending_effect_choices(knowledge.dependencies)
+            push!(planned,pop!(traces))
+        end
+        knowledge=deepcopy(checkpoint)
+        knowledge.active=[wider,revised]
+        broad=step("wider-control",broad_after;match_adopted_choices=true)
+        row=only(broad.decision.effect_choice_rechecks)
+        @test length(broad.decision.adopted_proofs)==3 && !hasproperty(row,:adopted_queries)
+        @test !broad.changed && T.has_pending_effect_choices(knowledge.dependencies)
+        broad_trace=pop!(traces)
+        path=get(ENV,"TD_TEST_ADOPTED_EFFECT_CHOICES",nothing)
+        isnothing(path) || T.atomic_json(path,(;traces=traces[1:end-1],groups,history,planned,broad_trace,switched_trace))
+    end
 end

@@ -58,7 +58,7 @@ function effect_choice_numeric_read(query,queries)
     return isnothing(i) ? query : merge(query,(candidate_numeric=queries[i].candidate_numeric,))
 end
 
-function rechecked_effect_basis(original,origins,proofs,queries)
+function rechecked_effect_basis(original,origins,proofs)
     length(proofs)==length(origins) || return nothing
     by_scope=Dict(effect_read_scope(q)=>q for q in proofs)
     candidate=[get(by_scope,o.scope,nothing) for o in origins]
@@ -69,7 +69,7 @@ function rechecked_effect_basis(original,origins,proofs,queries)
     all(i->joint_effect_proof(candidate[i]),joint) || return nothing
     events=[get(something(get(candidate[i],:control_validation,nothing),(;)),:event,nothing) for i in joint]
     all(e->e isa String,events) && allequal(events) || return nothing
-    return [effect_choice_numeric_read(q,queries) for q in candidate]
+    return candidate
 end
 
 function effect_choice_recomputation(index,origin,revision_inputs)
@@ -120,7 +120,8 @@ function effect_choice_rechecks(index,pending,queries,chosen;complete_uses=false
         origins=original_effect_use(index,origin)
         required=getproperty.(origins,:query)
         original=[rechecked_original_effect(o,queries) for o in origins]
-        basis=rechecked_effect_basis(first(origin.control_bases),origins,proofs,queries)
+        basis=rechecked_effect_basis(first(origin.control_bases),origins,proofs)
+        isnothing(basis) || (basis=[effect_choice_numeric_read(q,queries) for q in basis])
         use=(;impacts=ids,required,original,basis)
         if !isnothing(revision_inputs)
             recomputations=[effect_choice_recomputation(index,o,revision_inputs) for o in origins]
@@ -131,7 +132,34 @@ function effect_choice_rechecks(index,pending,queries,chosen;complete_uses=false
     return sort!(reports;by=r->r.impact)
 end
 
+"""Bind a recheck to the required outputs actually selected for the dispatched command."""
+function freeze_effect_choice_adoptions(index,rechecks,action,adopted,claims)
+    (isempty(rechecks) || isempty(adopted)) && return rechecks
+    choice=first(adopted)
+    all(p->p.kind==:effect && p.action==action && p.question==choice.question && p.consumer==choice.consumer,adopted) ||
+        return rechecks
+    by_ref=Dict(q.query_ref=>q for q in claims)
+    proofs=map(adopted) do p
+        q=by_ref[p.query_ref]
+        return hasproperty(p,:control_validation) ? merge(q,(;p.control_validation)) : q
+    end
+    return map(rechecks) do row
+        row.action==action || return row
+        impact=index.owners[row.impact].origin
+        origin=index.owners[impact.source].origin
+        if hasproperty(row,:use)
+            basis=rechecked_effect_basis(first(origin.control_bases),original_effect_use(index,origin),proofs)
+            isnothing(basis) && return row
+        else
+            basis=[q for q in proofs if effect_read_scope(q)==origin.scope]
+            length(basis)==1 || return row
+        end
+        return merge(row,(adopted_queries=getproperty.(basis,:query_ref),))
+    end
+end
+
 function effect_choice_readable(recheck)
+    isnothing(response_field(recheck,:adopted_queries)) || return true
     use=response_field(recheck,:use)
     if !isnothing(use)
         basis=response_field(use,:basis)

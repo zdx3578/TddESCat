@@ -86,7 +86,8 @@ const RAW_INTERVENTION_SOURCES = (:base,:frontier,:experiment)
 const COGNITIVE_DISPATCH_READS = ("effect_declarations","definition_refs","adopted_proofs",
     "circuit_prediction","history_prediction","state_definition","mechanism_version","public_relation_task",
     "program","policy","learned_policy","relation_policy","projection","intervention",
-    "spatial_experiment","factor_role_proof","resource_constraint_proof")
+    "spatial_experiment","factor_role_proof","resource_constraint_proof","effect_control_primary",
+    "effect_control_alternatives","effect_choice_context","effect_choice_rechecks")
 
 function isolated_endpoint_fits(memory,scopes)
     isolated=TransitionMemory()

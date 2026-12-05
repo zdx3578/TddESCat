@@ -16,7 +16,7 @@ ORIGINAL = "59f6d1eeb2820c8a396f2c214b47140ebfd84d9e"
 DESIGN = "c9f5aedaa3f4d5703222038bdbf920018c69ea4c"
 REVIEW = "ae8e9e5af4014a6d7e47dd5975172bb8eb71233a"
 REVIEWED_SOURCE = "393034b21c5cbfbdeeec9d1dce5b751a3508fc3b"
-IMPLEMENTATION = "a52e3845ccdd4795fea972751ab178d9035898ba"
+IMPLEMENTATION = "cd71027ac6588e7a111fadf8d9b824c5625dad48"
 REVIEW_DIR = "docs/changelog/2026-12-04-全景脑图语义与实现审查"
 CONTROL = "scripts/v14_effect_control_evidence.py"
 CHECK = "scripts/v14_public_validation.py"
@@ -28,6 +28,8 @@ CONTRACTS = "julia/TddESCat/src/QuestionContracts.jl"
 PREDICTION = "julia/TddESCat/src/MechanismPrediction.jl"
 CIRCUIT = "julia/TddESCat/src/CircuitLearning.jl"
 DEPENDENCIES = "julia/TddESCat/src/ActionDependencies.jl"
+CLOSURE = "julia/TddESCat/src/InterventionClosure.jl"
+COGNITION = "julia/TddESCat/src/CognitiveStore.jl"
 AGENDA = "julia/TddESCat/src/ActionAgenda.jl"
 PROGRAM = "julia/TddESCat/src/ProgramSemantics.jl"
 PLANNING = "julia/TddESCat/src/ProjectedPlanning.jl"
@@ -138,6 +140,10 @@ CURRENT = {
     1275: ("julia/TddESCat/src/ControlQualifications.jl", "function goal_control_use("),
     1277: (CONTRACTS, "function settle_typed_control_validations("),
     1281: (CHECK, "    def checked_choice_use("),
+    1282: (CLOSURE, "    all(unread,COGNITIVE_DISPATCH_READS) || return nothing"),
+    1285: (CLOSURE, "    receipt.read_events==[before] && choice.action["),
+    1286: (COGNITION, "function cognitive_progress("),
+    1287: (COGNITION, "    if phase==\"dispatch\" && !isempty(pending)"),
     1288: (CHECK, "    def recheck_choices("),
     1289: (CHECK, "def audit_game("),
 }

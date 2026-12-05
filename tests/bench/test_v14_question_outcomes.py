@@ -2776,7 +2776,7 @@ class QuestionEvidenceTest(unittest.TestCase):
             session.write_text(json.dumps(dict(cognitive_closure_version=15)))
             self.assertEqual(set(required_endpoint_revisions(decision,check,False,public=public,event=event)),
                              {"support","joint"})
-            session.write_text(json.dumps(dict(cognitive_closure_version=20)))
+            session.write_text(json.dumps(dict(cognitive_closure_version=20,effect_choice_rechecks_version=4)))
             (public/"agent.toml").write_text("[execution]\n")
             for folder,value in (("events",event),("decisions",decision),("checks",check)):
                 (public/folder).mkdir(exist_ok=True)
@@ -2808,6 +2808,10 @@ class QuestionEvidenceTest(unittest.TestCase):
             checked_independent_dispatch(public,dispatch,later,"later-decision")
             work.update(status="O",failure=None)
             checked_independent_dispatch(public,dispatch,later,"later-decision")
+            for reads in (dict(effect_choice_context=dict(scene="room")),
+                          dict(effect_choice_rechecks=[dict(impact="old-use", action=other)])):
+                with self.subTest(reads=reads), self.assertRaisesRegex(ValueError,"read an unfinished intervention"):
+                    checked_independent_dispatch(public,dispatch,dict(later, **reads),"later-decision")
             with self.assertRaisesRegex(ValueError,"original failed endpoint scope"):
                 checked_independent_dispatch(public,dict(dispatch,parent=None),later,"later-decision")
             evidence["withdrawals"] = []

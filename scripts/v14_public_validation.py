@@ -5669,6 +5669,7 @@ def checked_ordinary_dispatch_gate(progress):
 
 def checked_independent_dispatch(public,dispatch,decision,decision_digest):
     p=dispatch["cognitive_progress"]
+    metadata={}
     if (public/"learning/session.json").is_file():
         metadata=json.loads(read_public_file(public,Path("learning/session.json"))[0])
         if metadata.get("cognitive_closure_version",0)>=24 and not metadata["frozen"]:
@@ -5683,6 +5684,8 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
            "state_definition","mechanism_version","public_relation_task","program","policy","learned_policy",
            "relation_policy","projection","intervention","spatial_experiment","factor_role_proof","resource_constraint_proof",
            "effect_control_primary")
+    if metadata.get("effect_choice_rechecks_version",0)>=4:
+        reads+=("effect_control_alternatives","effect_choice_context","effect_choice_rechecks")
     if (not independent or independent["before"]!=before
             or independent["decision"]!=decision_digest
             or independent["unfinished"]!=sorted(p["open"])
@@ -7448,7 +7451,7 @@ class EffectDependencyAudit:
 
     def __init__(self, *, track_choices=False, same_receipt=False, alternative_controls=False, primary_controls=False,
                  complete_choices=False, preserve_alternative_joint_ports=False, link_recomputations=False,
-                 joint_control_receipt=False, include_planned_control=False):
+                 joint_control_receipt=False, include_planned_control=False, match_adopted_choices=False):
         self.readers = {}
         self.watches = defaultdict(set)
         self.feedback = {}
@@ -7467,6 +7470,7 @@ class EffectDependencyAudit:
         self.alternative_controls = alternative_controls
         self.primary_controls = primary_controls
         self.complete_choices = complete_choices
+        self.match_adopted_choices = match_adopted_choices
         self.preserve_alternative_joint_ports = preserve_alternative_joint_ports
         self.include_planned_control = include_planned_control
         self.known_recomputations = {} if link_recomputations else None
@@ -7665,6 +7669,12 @@ class EffectDependencyAudit:
         return [self.readers[semantic_digest(["effect-adjudication", origin["event"], port[0]["query"]])]
                 for port in origin["control_bases"][0]["ports"]]
 
+    @staticmethod
+    def choice_joint_ports(origin):
+        original = origin["control_bases"][0]
+        return {i - 1 for i in original.get("joint_ports",
+                range(1, len(original["ports"]) + 1) if original["joint"] else ())}
+
     def choice_recomputation(self, origin, event):
         if self.known_recomputations is None:
             return None
@@ -7676,6 +7686,37 @@ class EffectDependencyAudit:
                 or row["before"] != origin["before"] or row["action"] != origin["action"]):
             return None
         return {k: row[k] for k in ("id", "event", "version", "status")}
+
+    def checked_choice_group_basis(self, basis, required, origin, event, prior, groups):
+        if len({q["definition_version"] for q in basis}) != 1:
+            raise ValueError("Effect choice recheck combined different control versions")
+        verified = all([self.checked_choice_basis(q, before, observed, event, prior)
+                        for q, (before, observed) in zip(basis, required, strict=True)])
+        joint = self.choice_joint_ports(origin)
+        joint.update(i for i, q in enumerate(basis) if joint_effect_proof(q))
+        events = set()
+        for i, q in enumerate(basis):
+            if q.get("qualification_origin") and alternate_validation(q, self.feedback, groups) is None:
+                raise ValueError("Effect choice basis lacks a source-outside confirmation")
+            if i in joint:
+                row = self.feedback.get(self.query_key(q), {})
+                support = active_effect_control(row)
+                if (not joint_effect_proof(q) or not row.get("joint") or support is None
+                        or q.get("control_validation") != support):
+                    raise ValueError("Effect choice recheck lost a necessary joint output")
+                events.add(support["event"])
+        if len(events) > 1:
+            raise ValueError("Effect choice recheck lacks one joint confirmation")
+        return verified
+
+    @staticmethod
+    def checked_choice_roles(queries, frame):
+        for q in queries:
+            if q is None or q["channel"].split("-", 1)[0] not in ("translation", "selection", "pigment"):
+                continue
+            if not all(0 <= y < len(frame) and 0 <= x < len(frame[y]) and frame[y][x] == color
+                       for x, y, color in q["operand"]):
+                raise ValueError("Effect choice use did not read its original public roles")
 
     def checked_choice_use(self, use, impacts, origin, event, prior, groups, event_reads):
         required = self.original_effect_use(origin)
@@ -7691,40 +7732,41 @@ class EffectDependencyAudit:
             raise ValueError("Effect choice lost its verified original recomputation")
         for q, (before, _) in zip(originals, required, strict=True):
             self.checked_choice_original(q, before, event, prior)
-        verified = None
-        if basis is not None:
-            if len({q["definition_version"] for q in basis}) != 1:
-                raise ValueError("Effect choice recheck combined different control versions")
-            verified = all([self.checked_choice_basis(q, before, observed, event, prior)
-                            for q, (before, observed) in zip(basis, required, strict=True)])
-            original = origin["control_bases"][0]
-            joint = {i - 1 for i in original.get("joint_ports",
-                        range(1, len(required) + 1) if original["joint"] else ())}
-            joint.update(i for i, q in enumerate(basis) if joint_effect_proof(q))
-            events = set()
-            for i, q in enumerate(basis):
-                if q.get("qualification_origin") and alternate_validation(q, self.feedback, groups) is None:
-                    raise ValueError("Effect choice basis lacks a source-outside confirmation")
-                if i in joint:
-                    row = self.feedback.get(self.query_key(q), {})
-                    support = active_effect_control(row)
-                    if (not joint_effect_proof(q) or not row.get("joint") or support is None
-                            or q.get("control_validation") != support):
-                        raise ValueError("Effect choice recheck lost a necessary joint output")
-                    events.add(support["event"])
-            if len(events) > 1:
-                raise ValueError("Effect choice recheck lacks one joint confirmation")
-        frame = prior["frame"][-1]
-        for q in [*originals, *(basis or ())]:
-            if q is None or q["channel"].split("-", 1)[0] not in ("translation", "selection", "pigment"):
-                continue
-            if not all(0 <= y < len(frame) and 0 <= x < len(frame[y]) and frame[y][x] == color
-                       for x, y, color in q["operand"]):
-                raise ValueError("Effect choice use did not read its original public roles")
+        verified = (None if basis is None else
+                    self.checked_choice_group_basis(basis, required, origin, event, prior, groups))
+        self.checked_choice_roles([*originals, *(basis or ())], prior["frame"][-1])
         ready = bool(sources) or basis is not None or all(q is not None and q["holds"] is True for q in originals)
         return ready, originals, basis, verified
 
-    def recheck_choices(self, event, decision, check, queries, prior, history, groups=None, *, event_reads=()):
+    def checked_choice_adoption(self, row, origin, observed, selected, event, prior, groups, event_reads, frozen_values):
+        whole = "use" in row
+        required = self.original_effect_use(origin) if whole else [(origin, observed)]
+        basis = []
+        if row["action"] == event["action"] and (not whole or len(selected) == len(required)):
+            matches = [[q for q in selected if effect_read_scope(q) == reader["scope"]] for reader, _ in required]
+            if all(len(port) == 1 for port in matches):
+                basis = [port[0] for port in matches]
+                if whole and (len({q["definition_version"] for q in basis}) != 1
+                              or any(not joint_effect_proof(basis[i]) for i in self.choice_joint_ports(origin))):
+                    basis = []
+        refs = [q["query_ref"] for q in basis]
+        if row.get("adopted_queries") != (refs or None):
+            raise ValueError("Effect choice recheck changed the actually adopted outputs")
+        if not basis:
+            return None
+        for q in basis:
+            validation = q.get("control_validation")
+            if validation is not None and validation["event"] not in event_reads:
+                raise ValueError("Adopted effect choice lost its original confirmation read")
+        basis = [dict(q, candidate_numeric=frozen_values.get("numeric-scope-" + q["numeric_scope"]))
+                 if q.get("numeric_scope") else q for q in basis]
+        verified = (self.checked_choice_group_basis(basis, required, origin, event, prior, groups) if whole else
+                    self.checked_choice_basis(basis[0], origin, observed, event, prior))
+        self.checked_choice_roles(basis, prior["frame"][-1])
+        return dict(queries=refs, verified=verified)
+
+    def recheck_choices(self, event, decision, check, queries, prior, history, groups=None, *, event_reads=(),
+                        frozen_values=None):
         from tests.bench.check_real_public import frozen_public_experiment
         from tests.bench.v14_program_process import public_context
 
@@ -7767,6 +7809,12 @@ class EffectDependencyAudit:
             raise ValueError("Effect choice recheck lacks the actual frozen winner")
         active = decision["adopted_proofs"]
         event_reads = set(event_reads)
+        selected = ()
+        if self.match_adopted_choices and all(
+                p["kind"] == "effect" and (p["consumer"], p["question"]) == (winner["source"], winner["question"])
+                and p["action"] == event["action"] for p in active):
+            selected = [dict(queries[p["query_ref"]], control_validation=p.get("control_validation")) for p in active]
+        groups = groups or {}
         completed = {}
         for ((kind, _), ids), row in zip(ordered, rows, strict=True):
             origin, observed = self.readers[expected[ids[0]]["source"]]
@@ -7775,19 +7823,21 @@ class EffectDependencyAudit:
                     or (action["id"] == 6 and any(type(action.get(k)) is not int or not 0 <= action[k] < 64
                                                   for k in ("x", "y")))):
                 raise ValueError("Effect choice recheck changed the legal candidate command")
+            adoption = (self.checked_choice_adoption(row, origin, observed, selected, event, prior,
+                                                     groups, event_reads, frozen_values or {})
+                        if self.match_adopted_choices else None)
             if kind == "use":
                 use = row.get("use")
                 if "recomputation" in row:
                     raise ValueError("Effect choice replaced its joint recomputations with one port")
-                ready, originals, basis, verified = self.checked_choice_use(use, ids, origin, event, prior,
-                                                                            groups or {}, event_reads)
-                if ready:
+                ready, originals, basis, verified = self.checked_choice_use(use, ids, origin, event, prior, groups, event_reads)
+                if ready or adoption is not None:
                     revisions = use.get("recomputations", [None] * len(originals))
                     for identity in ids:
                         reader, _ = self.readers[expected[identity]["source"]]
                         lane = reader["control_lane"] - 1
                         completed[identity] = (originals[lane], None if basis is None else basis[lane],
-                                               verified, use, revisions[lane])
+                                               verified, use, revisions[lane], adoption)
                 continue
             if "use" in row:
                 raise ValueError("Unexpected complete effect choice recheck")
@@ -7796,10 +7846,11 @@ class EffectDependencyAudit:
             revision = self.choice_recomputation(origin, event)
             if row.get("recomputation") != revision or revision is not None and revision["event"] not in event_reads:
                 raise ValueError("Effect choice lost its verified original recomputation")
-            if revision is not None or basis is not None or original is not None and original["holds"] is True:
+            if (adoption is not None or revision is not None or basis is not None
+                    or original is not None and original["holds"] is True):
                 verified = None if basis is None else self.checked_choice_basis(basis, origin, observed, event, prior)
-                completed[ids[0]] = original, basis, verified, None, revision
-        for identity, (original, basis, basis_verified, use, revision) in sorted(completed.items()):
+                completed[ids[0]] = original, basis, verified, None, revision, adoption
+        for identity, (original, basis, basis_verified, use, revision, adoption) in sorted(completed.items()):
             impact = expected[identity]
             origin, observed = self.readers[impact["source"]]
             action = origin["action"]
@@ -7836,6 +7887,8 @@ class EffectDependencyAudit:
                     actual_predictions.append(dict(query=q["query_ref"], version=q["definition_version"],
                         changed_output=tuple(q[k] for k in ("value","holds")) != prior_prediction,
                         uses_candidate_basis=uses_basis))
+                    if self.match_adopted_choices:
+                        actual_predictions[-1]["uses_adopted_basis"] = adoption is not None and q["query_ref"] in adoption["queries"]
             whole = {} if use is None else dict(required_queries=use["required"],
                 rechecked_queries=[None if q is None else q["query_ref"] for q in use["original"]],
                 complete_basis=complete_basis)
@@ -7843,6 +7896,8 @@ class EffectDependencyAudit:
                 whole["recomputations"] = use["recomputations"]
             if revision is not None:
                 whole["original_recomputation"] = revision
+            if self.match_adopted_choices:
+                whole["adopted_basis"] = adoption
             self.choices.append(dict(impact=impact["id"], counterexample=impact["event"], event=event["event_id"],
                 before=event["before_ref"], candidate=action, rank=candidates[semantic_digest(action)]["rank"],
                 original=None if original is None else original["query_ref"],
@@ -7854,7 +7909,7 @@ class EffectDependencyAudit:
             del self.awaiting_choices[impact["id"]]
 
     def check(self, event, decision, check, reads, verified, groups, *, prior=None, history=None, event_reads=(),
-              independent_dispatch=False):
+              independent_dispatch=False, frozen_values=None):
         declarations = decision.get("effect_declarations", ())
         rows = check["effect_query_checks"]
         queries = {q["query_ref"]: q for q in declarations}
@@ -7873,7 +7928,8 @@ class EffectDependencyAudit:
         if independent_dispatch and has_rechecks:
             raise ValueError("Independent dispatch read a pending effect choice")
         if self.track_choices and not independent_dispatch and (self.awaiting_choices or has_rechecks):
-            self.recheck_choices(event, decision, check, queries, prior, history, groups, event_reads=event_reads)
+            self.recheck_choices(event, decision, check, queries, prior, history, groups, event_reads=event_reads,
+                                 frozen_values=frozen_values)
         self.later_adoptions(event, decision, queries, verified)
         changes = self.settle(event, queries, rows, verified, groups)
         affected = defaultdict(list)
@@ -8541,9 +8597,9 @@ def audit_game(public, game):
         raise ValueError("Unsupported effect read dependency version")
     effect_read_origins={}
     effect_choices=closure_session.get("effect_choice_rechecks_version",0)
-    if (type(effect_choices) is not int or effect_choices not in (0,1,2,3) or
+    if (type(effect_choices) is not int or effect_choices not in (0,1,2,3,4) or
             effect_choices and effect_dependencies<2 or effect_choices>=2 and effect_dependencies<5
-            or effect_choices==3 and (open_query_version<2 or not tracked)):
+            or effect_choices>=3 and (open_query_version<2 or not tracked)):
         raise ValueError("Unsupported effect choice recheck version")
     effect_impact_audit=(EffectDependencyAudit(track_choices=effect_choices>=1,same_receipt=effect_dependencies>=3,
                                              alternative_controls=effect_dependencies>=4,primary_controls=effect_dependencies>=5,
@@ -8551,6 +8607,7 @@ def audit_game(public, game):
                                              preserve_alternative_joint_ports=effect_dependencies>=6,
                                              include_planned_control=effect_dependencies>=7,
                                              link_recomputations=effect_choices>=3,
+                                             match_adopted_choices=effect_choices>=4,
                                              joint_control_receipt=joint_control_receipt)
                          if effect_dependencies>=2 and not closure_session["frozen"] else None)
     effect_choice_history=[]
@@ -8878,7 +8935,7 @@ def audit_game(public, game):
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
             verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
             independent_effect_dispatch = False
-            if effect_choices==3 and effect_impact_audit is not None and (
+            if effect_choices>=3 and effect_impact_audit is not None and (
                     effect_impact_audit.awaiting_choices or
                     any(k in decision for k in ("effect_choice_context", "effect_choice_rechecks"))):
                 fit_epoch = json.loads(public_blob(public,epoch["manifest"]))
@@ -8889,7 +8946,8 @@ def audit_game(public, game):
                                                progress_at_dispatch.get("independent") is not None)
             effect_refutations = () if effect_impact_audit is None else effect_impact_audit.check(
                 event,decision,check,effect_reads,verified_effects,control_groups,prior=prior,history=effect_choice_history,
-                event_reads=prediction.get("event_reads", ()),independent_dispatch=independent_effect_dispatch)
+                event_reads=prediction.get("event_reads", ()),independent_dispatch=independent_effect_dispatch,
+                frozen_values=prediction.get("predicted_values"))
             endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses,
                                                                   slot_history=slot_history,receipt=receipt)
             interface_confirmation=checked_program_interface_confirmation(public,event,decision,check)
