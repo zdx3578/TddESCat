@@ -269,7 +269,8 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=(),tr
     if !isnothing(prediction_training)
         definition=parent_relation.structure.definition["stable_id"]
         @test confirmation.parent_distinctions==[definition]
-        @test only(first_validation.check.typed_control_gains).current==confirmation
+        grant=only(g for g in first_validation.check.typed_control_gains if g.query_ref==confirmation.query)
+        @test grant.current==confirmation
         observed=only(row for row in actual_use.check.effect_query_checks
             if row.query_ref==only(actual_use.decision.adopted_proofs).query_ref)
         @test observed.parent_comparison.outside && only(observed.parent_comparison.comparisons).outcome==:derived_supported

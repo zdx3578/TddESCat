@@ -16,7 +16,7 @@ ORIGINAL = "59f6d1eeb2820c8a396f2c214b47140ebfd84d9e"
 DESIGN = "c9f5aedaa3f4d5703222038bdbf920018c69ea4c"
 REVIEW = "ae8e9e5af4014a6d7e47dd5975172bb8eb71233a"
 REVIEWED_SOURCE = "393034b21c5cbfbdeeec9d1dce5b751a3508fc3b"
-IMPLEMENTATION = "fce5ccbf328a1ab6966b43304173f204cb8a2b10"
+IMPLEMENTATION = "d7266305f7aa0459301b65d7ea1911587016c6e1"
 REVIEW_DIR = "docs/changelog/2026-12-04-全景脑图语义与实现审查"
 CONTROL = "scripts/v14_effect_control_evidence.py"
 CHECK = "scripts/v14_public_validation.py"
@@ -28,6 +28,7 @@ CONTRACTS = "julia/TddESCat/src/QuestionContracts.jl"
 PREDICTION = "julia/TddESCat/src/MechanismPrediction.jl"
 CIRCUIT = "julia/TddESCat/src/CircuitLearning.jl"
 DEPENDENCIES = "julia/TddESCat/src/ActionDependencies.jl"
+AGENDA = "julia/TddESCat/src/ActionAgenda.jl"
 CURRENT = {
     1: (RECEIPTS, "function submit_action!("),
     2: (RECEIPTS, "function submit_action!("),
@@ -54,6 +55,8 @@ CURRENT = {
     667: (CONTRACTS, "function freeze_question_contracts("),
     777: (CIRCUIT, "function freeze_circuit_prediction("),
     783: (RECEIPTS, "function recover_public_frame("),
+    963: ("julia/TddESCat/src/MechanismLearning.jl", "function settle_parent_predictions("),
+    964: (PREDICTION, "function freeze_parent_predictions("),
     967: (CHECK, "def checked_typed_control_validations("),
     968: (CONTROL, "    def register_construction("),
     969: (CHECK, "def checked_typed_control_source("),
@@ -73,11 +76,16 @@ CURRENT = {
     1127: (ARCHIVE_CHECK, "def check_command_binding("),
     1132: (RECEIPTS, "function reset!("),
     1133: (RECEIPTS, "function decode_receipt("),
-    1151: ("julia/TddESCat/src/ActionAgenda.jl", "function task_arbitration("),
+    1151: (AGENDA, "function task_arbitration("),
     1153: (CHECK, "def checked_query_contracts("),
     1217: (CHECK, "    def check(self, event, decision, check, reads, verified, groups,"),
     1257: (CHECK, "def checked_open_query_recomputations("),
     1270: (CONTROL, "    def observe("),
+    1271: (DEPENDENCIES, "function apply_effect_read_impacts!("),
+    1273: (AGENDA, "function open_effect_questions("),
+    1274: (PREDICTION, "function ranked_public_actions("),
+    1275: ("julia/TddESCat/src/ControlQualifications.jl", "function goal_control_use("),
+    1277: (CONTRACTS, "function settle_typed_control_validations("),
     1281: (CHECK, "    def checked_choice_use("),
     1288: (CHECK, "    def recheck_choices("),
     1289: (CHECK, "def audit_game("),

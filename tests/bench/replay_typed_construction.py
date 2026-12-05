@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from scripts.v14_effect_control_evidence import EffectControlEvidence
 from scripts.v14_public_validation import (
     EffectDependencyAudit, checked_query_contracts, checked_question_outcomes, checked_residual_omission_offers,
     output_observation_proofs, read_open_effect_value, receipt_effect_reads, required_open_refutations,
@@ -70,6 +71,7 @@ def replay_control_sources(packet):
 
     dependency_audits = ([dependencies()]
                          if any("effect_reads" in r for r in packet["traces"]) else [])
+    control_evidence = EffectControlEvidence() if dependency_audits and choice_rechecks else None
     corruptions = 0
 
     def expect_rejection(audit, reason):
@@ -89,6 +91,8 @@ def replay_control_sources(packet):
                 dependency_audits.append(dependencies())
         event, response = receipts[ref]
         _, prior = receipts[event["before_ref"]]
+        if control_evidence is not None and (control_evidence.session_start is None or ref == "scope-independent-support"):
+            control_evidence.start_session(event["before_ref"])
         earlier = training | {key for key,(row, _) in receipts.items() if row["sequence"] < event["sequence"]}
         decision, check, prediction = (trace[k] for k in ("decision", "check", "prediction"))
         previous = deepcopy(ledger)
@@ -114,7 +118,7 @@ def replay_control_sources(packet):
             inputs = dict(prior=prior, history=[prior["action_input"]["id"]])
 
             def reconstruct(d, c, audit=audit_state):
-                audit.check(event,d,c,reads,measured,packet["groups"],**inputs)
+                return audit.check(event,d,c,reads,measured,packet["groups"],**inputs)
 
             if check["effect_read_impacts"]:
                 omitted = dict(check,effect_read_impacts=[])
@@ -146,13 +150,20 @@ def replay_control_sources(packet):
                 wrong_winner["task_arbitration"]["choice"]["action"] = recheck["action"]
                 corruptions += expect_rejection(
                     lambda: reconstruct(wrong_winner,check,deepcopy(audit_state)), "actual frozen winner")
-            reconstruct(decision,check)
+            impacts = reconstruct(decision,check)
+            if control_evidence is not None:
+                confirmed = [ref for ref in adopted if measured.get(ref) == "supported"]
+                verdict = "L" if check["typed_control_gains"] else "R" if confirmed else "F"
+                closed = dict(verdict=verdict, independent=True, confirmed_control=confirmed)
+                sealed = dict(event, response_blob=sha256(json.dumps(response).encode()).hexdigest())
+                control_evidence.observe(sealed, decision, closed, {}, ledger, packet["groups"], impacts,
+                                         read_training, read_training)
         gains = check["typed_control_gains"]
         if parent_comparisons and dependency_audits and ref == "scope-support":
-            grant, = gains
-            derived = dependency_audits[-1].feedback[grant["definition"], grant["qualification"]]
-            if derived["control_validation"] != grant["current"]:
-                raise ValueError("The recheck ledger lost the original parent distinction")
+            for grant in gains:
+                derived = dependency_audits[-1].feedback[grant["definition"], grant["qualification"]]
+                if derived["control_validation"] != grant["current"]:
+                    raise ValueError("The recheck ledger lost the original parent distinction")
         results[ref] = {"observed":len(facts),"qualification_changes":len(gains),"adopted":len(adopted)}
         if parent_comparisons and ref == "scope-support":
             q = next(q for q in decision["effect_declarations"] if q.get("parent_predictions") and q["semantics"]=="sufficient")
@@ -226,6 +237,36 @@ def replay_control_sources(packet):
            for ref,status in expected.items()):
         raise ValueError("Recursive control changed the admission or later use of a frozen proof")
     result = {"receipts":results,"corruptions_rejected":corruptions}
+    if control_evidence is not None:
+        evidence = control_evidence.result([row for audit in dependency_audits for row in audit.choices])
+        linked = [row for row in evidence["validations"] if row["event"] == "scope-support"
+                  and row.get("first_adoption", {}).get("event") == "scope-adopted"]
+        first = linked[0] if len(linked) == 1 else None
+        followup = next((r for r in (first or {}).get("counterexamples", ())
+                         if r["event"] == "scope-parent-refuted"), None)
+        if (first is None or first["question"] is not None or first["qualification_ended"] != "scope-parent-refuted"
+                or followup is None or followup["next_choice"]["event"] != "scope-changed-command"):
+            raise ValueError("Ordinary qualification did not reach its adopted and revised control use")
+        if parent_comparisons:
+            port, = first["ports"]
+            separated = set(port["validation"].get("parent_distinctions", ()))
+            if not separated or not separated <= {source["definition"] for source in port["ancestors"]}:
+                raise ValueError("Ordinary qualification lost its independently distinguished parent prediction")
+        other = [row for row in evidence["validations"] if row["event"] == "scope-other"]
+        if not other or any("qualification_ended" in row for row in other):
+            raise ValueError("The counterexample withdrew an unrelated ordinary qualification")
+        result["ordinary_control_lineage"] = dict(
+            grant=first["event"], adoption=first["first_adoption"]["event"],
+            counterexample=followup["event"], next_choice=followup["next_choice"]["event"])
+        if same_receipt:
+            failed = [(row, impact) for row in evidence["validations"] if row["event"] == "scope-independent-support"
+                      for impact in row["counterexamples"] if impact["event"] == "scope-first-use-refuted"]
+            if len(failed) != 1:
+                raise ValueError("The ordinary qualification lost its refuted first use")
+            row, impact = failed[0]
+            if (row["adoption_count"] or impact["affected_use"]["outcome"] != "refuted"
+                    or impact["next_choice"]["event"] != "scope-first-use-switched"):
+                raise ValueError("The refuted first use was counted as confirmed or lost its next choice")
     if dependency_audits:
         original = dependency_audits[0].result()
         followup, = original["later_adoptions"]

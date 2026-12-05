@@ -13,47 +13,93 @@ class EffectControlEvidenceTests(unittest.TestCase):
         self.evidence = EffectControlEvidence()
         self.evidence.start_session("reset")
         self.feedback = {}
+        self.groups = {}
         self.read_training = []
         self.previous = "reset"
         self.sequence = 0
 
     def step(self, ref, *, read_ports=(), support=(), adopt=(), independent=True, experiment=False,
-             refutations=(), pending=False):
+             refutations=(), pending=False, width=2, confirmed_scope=()):
         self.sequence += 1
         declarations = []
         proofs = []
+        action = {"id": 1}
+        compiled = dict(joint_output=dict(version=3, definitions=["typed1", "typed2"])) if width == 2 else {}
         for port in read_ports:
             ancestor = dict(definition="parent", evidence="parent-proof", question="parent-fit")
-            q = dict(port=port, definition=f"d{port}", definition_version="joint-version",
+            q = dict(port=port, definition=f"d{port}", definition_version="joint-version" if width == 2 else "single-version",
                      qualification=f"s{port}", query_ref=f"{ref}-q{port}", value=port,
-                     expression=dict(joint_output=dict(version=3)), guard="proven", holds=True,
+                     expression=compiled, guard="proven", holds=True, semantics="sufficient",
+                     action=action, before_ref=self.previous, predicate="applicable-predicate", context="scene",
                      qualification_origin=dict(question=f"fit{port}", evidence=f"proof{port}", read_count=2,
                                                ancestor_evidence=[ancestor]),
                      reads=["reset", "formation"], output_reads=[dict(definition=f"typed{port}", scope=f"input{port}")])
+            if width == 2:
+                q["joint_prediction"] = dict(row=[1, 2])
             declarations.append(q)
             key = (q["definition"], q["qualification"])
             if port in adopt:
                 proofs.append(dict(kind="effect", query_ref=q["query_ref"], consumer="base", question="apply",
                                    control_validation=self.feedback[key]["control_validation"]))
             if port in support:
-                grant = dict(event=ref, query=q["query_ref"], sequence=self.sequence, group=ref,
+                grant = dict(event=ref, query=q["query_ref"], sequence=self.sequence, group=self.groups.get(ref, ref),
                              parent_distinctions=["parent"])
                 self.feedback[key] = dict(status="supported", joint=True, control_validation=grant)
-        event = dict(event_id=ref, before_ref=self.previous, action={"id": 1}, response_blob=f"blob-{ref}")
+        event = dict(event_id=ref, before_ref=self.previous, action=action, response_blob=f"blob-{ref}")
         self.previous = ref
         contracts = [dict(question="validate", queries=[q["query_ref"] for q in declarations])] if experiment else []
         verified = {"validate": ("resolved", "effect_control_validated")} if experiment else {}
         decision = dict(effect_declarations=declarations, adopted_proofs=proofs, question_contracts=contracts,
                         task_arbitration=dict(choice=dict(question="selected", source="base")))
+        confirmed = [p["query_ref"] for p in proofs] + list(confirmed_scope)
         closed = dict(independent=independent, verdict="O" if pending else "L",
-                      confirmed_control=[p["query_ref"] for p in proofs] if independent else [])
+                      confirmed_control=confirmed if independent else [])
 
         def training_proof(*identity):
             self.assertIn(identity, self.read_training)
             return dict(samples=[dict(before="reset", event="formation")])
 
-        self.evidence.observe(event, decision, closed, verified, self.feedback, {}, refutations,
+        self.evidence.observe(event, decision, closed, verified, self.feedback, self.groups, refutations,
                               training_proof, lambda *identity: self.read_training.append(identity))
+
+    def test_ordinary_receipt_can_start_the_complete_adoption_and_refutation_chain(self):
+        self.step("formation")
+        self.step("partial-one", read_ports=[1], support=[1])
+        self.step("partial-two", read_ports=[2], support=[2])
+        self.step("pending", read_ports=[1, 2], support=[1, 2], pending=True)
+        self.groups["same-training-group"] = "formation"
+        self.step("same-training-group", read_ports=[1, 2], support=[1, 2])
+        self.assertEqual(self.evidence.result(())["validations"], [])
+
+        self.step("first-qualified", read_ports=[1, 2], support=[1, 2])
+        self.step("renewed", read_ports=[1, 2], support=[1, 2])
+        self.step("pending-adoption", read_ports=[1, 2], adopt=[1, 2], pending=True)
+        self.step("actual-adoption", read_ports=[1, 2], adopt=[1, 2], confirmed_scope=("public-goal-scope",))
+        self.feedback["typed1", "input1"] = dict(status="refuted", event="counterexample", sequence=self.sequence + 1)
+        impact = dict(id="withdrawn-basis", event="counterexample", source_event="actual-adoption",
+                      query="actual-adoption-q1", status="recheck", survivor=None)
+        self.step("counterexample", read_ports=[1], refutations=[impact])
+        self.step("next")
+        next_choice = dict(impact="withdrawn-basis", event="next", changed_action=True)
+        row, = self.evidence.result([next_choice])["validations"]
+        self.assertEqual(row["event"], "first-qualified")
+        self.assertIsNone(row["question"])
+        self.assertEqual(row["selected_question"], "selected")
+        self.assertEqual(row["first_adoption"]["event"], "actual-adoption")
+        self.assertEqual({q["validation"]["event"] for q in row["first_adoption"]["queries"]}, {"renewed"})
+        self.assertEqual(row["adoption_count"], 1)
+        self.assertEqual(row["qualification_ended"], "counterexample")
+        self.assertEqual(row["counterexamples"][0]["next_choice"], next_choice)
+
+    def test_ordinary_receipt_cannot_treat_a_missing_joint_port_as_a_single_effect(self):
+        self.step("formation")
+        self.step("incomplete-joint", read_ports=[1], support=[1])
+        self.assertEqual(self.evidence.result(())["validations"], [])
+        self.step("single", read_ports=[1], support=[1], width=1)
+        self.step("single-use", read_ports=[1], adopt=[1], width=1)
+        row, = self.evidence.result(())["validations"]
+        self.assertEqual(row["event"], "single")
+        self.assertEqual(row["first_adoption"]["event"], "single-use")
 
     def test_same_session_verification_through_refresh_adoption_and_next_choice(self):
         self.step("formation")
