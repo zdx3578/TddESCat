@@ -7960,6 +7960,17 @@ def record_learning_change(changes, event, consumer, query, scope, previous, cur
                         before=before, after=after, evidence=digest(evidence)))
 
 
+def record_projected_learning(changes,event,gains):
+    for gain in gains:
+        scope=gain["scope"]
+        if gain["kind"]=="separator":
+            feature=gain["feature"]
+            record_learning_change(changes,event,"projected_state_abstraction",feature,scope,"unobserved",feature,gain)
+        else:
+            query=[scope["rule"],scope["mechanism"],gain["successor"]]
+            record_learning_change(changes,event,"projected_successor",query,scope,"possible","excluded",gain)
+
+
 def checked_receipt_learning(event, reported, changes, *, frozen=False):
     def identity(change):
         return change["consumer"], change["query"], change["scope"]
@@ -7991,7 +8002,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
                           circuit_effect_gain=None,circuit_output_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
                           recovered_refutations=None,joint_output_gains=(),output_observation_gains=(),effect_reads=None,
                           control_use=None,typed_control_gains=(),role_bindings=(),role_control_withdrawals=(),
-                          open_readers=None, known_recomputations=None):
+                          open_readers=None, known_recomputations=None, projected_learning=()):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -8222,6 +8233,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         for r in role_control_withdrawals:
             record_learning_change(learning_changes,ref,"control_qualification",r["question"],r["scope"],
                                    "qualified","withdrawn",r["withdrawal"])
+        record_projected_learning(learning_changes,ref,projected_learning)
         learning=checked_receipt_learning(event,proof.get("learning"),learning_changes,frozen=frozen)
     else:
         learning=(learned or repairs_learned or history_learned or endpoint_gains or context_gain or binding_gain
@@ -8418,8 +8430,8 @@ def audit_game(public, game):
     )
     from tests.bench.v14_program_process import CoverageHistory
     from tests.bench.v14_policy_evidence import (
-        checked_projected_continuations, checked_projected_distinction, checked_projected_successor_reviews,
-        preparation_history_version,
+        checked_projected_continuations, checked_projected_distinction, checked_projected_receipt_learning,
+        checked_projected_successor_reviews, preparation_history_version,
     )
 
     paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
@@ -8544,10 +8556,11 @@ def audit_game(public, game):
     if type(frontier_preparation_version) is not int or frontier_preparation_version not in (0,1):
         raise ValueError("Unsupported frontier preparation version")
     projected_distinction_version=closure_session.get("projected_distinction_version",0)
-    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1,2,3,4):
+    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1,2,3,4,5):
         raise ValueError("Unsupported projected distinction version")
     resume_projected_distinctions=projected_distinction_version>=3 and not closure_session["frozen"]
     review_projected_successors=projected_distinction_version>=4
+    learn_projected_changes=projected_distinction_version>=5 and not closure_session["frozen"]
     role_binding_version=closure_session.get("role_binding_version",0)
     if type(role_binding_version) is not int or role_binding_version not in (0,1,2,3):
         raise ValueError("Unsupported motion-role experiment version")
@@ -8564,6 +8577,8 @@ def audit_game(public, game):
     projected_continuations=[]
     projected_refutations={} if review_projected_successors else None
     projected_successor_reviews=[]
+    projected_separators=set()
+    projected_learning_history=[]
     final_progress = None
     if closure_tracked:
         head = json.loads(read_public_file(public,Path("learning/cognitive-current.json"))[0])
@@ -8906,6 +8921,9 @@ def audit_game(public, game):
                                if projected_preparation else None),
                 required=projected_distinction_version>=1,require_successors=projected_distinction_version>=2,
                 refutations=projected_refutations)
+            projected_learning=checked_projected_receipt_learning(decision,check,event,projected_distinctions,
+                projected_refutations,projected_separators) if learn_projected_changes else ()
+            projected_learning_history.extend(projected_learning)
             if projected_distinctions and not check.get("question_settlement"):
                 raise ValueError("A prepared distinction lost its question settlement")
             if role_bindings and not check.get("question_settlement"):
@@ -8988,7 +9006,8 @@ def audit_game(public, game):
                         output_observation_gains=output_observation_gains,effect_reads=effect_reads,control_use=scoped_control,
                         typed_control_gains=typed_control_gains,role_bindings=role_bindings.values(),
                         role_control_withdrawals=role_control_withdrawals,open_readers=open_readers,
-                        known_recomputations=None if effect_impact_audit is None else effect_impact_audit.known_recomputations))
+                        known_recomputations=None if effect_impact_audit is None else effect_impact_audit.known_recomputations,
+                        projected_learning=projected_learning))
                     if closure_session["cognitive_closure_version"]>=23 and not closure_session["frozen"]:
                         for row in check["effect_query_checks"]:
                             if row["status"] in ("supported","refuted"):
@@ -9080,6 +9099,7 @@ def audit_game(public, game):
         "scoped_control_decisions":scoped_control_decisions,
         "projected_distinction_continuations":projected_continuations,
         "projected_successor_reviews":projected_successor_reviews,
+        "projected_receipt_learning":projected_learning_history,
         "history_input_recomputations":history_partitions,
         "cognitive_closure":dict(counts=dict(closure_counts),fixed_cut=action_closure_totals(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),

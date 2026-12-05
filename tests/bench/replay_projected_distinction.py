@@ -4,14 +4,16 @@ import json
 from pathlib import Path
 import sys
 
-from scripts.v14_public_validation import checked_question_outcomes, semantic_digest
+from scripts.v14_public_validation import (
+    checked_question_outcomes, checked_receipt_learning, record_projected_learning, semantic_digest,
+)
 from tests.bench.v14_policy_evidence import (
-    checked_projected_continuations, checked_projected_distinction, checked_projected_successor_reviews,
+    checked_projected_continuations, checked_projected_distinction, checked_projected_receipt_learning, checked_projected_successor_reviews,
     observable_successor,
 )
 
 
-def replay(run, *, require_successors=False, continuations=None, prepared=None, refutations=None):
+def replay(run, *, require_successors=False, continuations=None, prepared=None, refutations=None, separators=None):
     raw = {row["event"]["event_id"]: (row["event"], row["response"]) for row in run["raw"]}
     prepared = {} if prepared is None else prepared
     results = []
@@ -26,6 +28,13 @@ def replay(run, *, require_successors=False, continuations=None, prepared=None, 
                                                   require_successors=require_successors,refutations=refutations)
         answer = checked_question_outcomes(decision, check, event, prior, after, (), [], receipt=raw.__getitem__,
                                             prediction=prediction, projected_distinctions=outcomes)
+        if separators is not None:
+            gains=checked_projected_receipt_learning(decision,check,event,outcomes,refutations,separators)
+            changes=[]
+            record_projected_learning(changes,event["event_id"],gains)
+            proof=step["proof"]
+            learned=checked_receipt_learning(event,proof["learning"],changes)
+            assert proof["control"]==[] and proof["verdict"]==("L" if learned else "F")
         results.append((event["event_id"], answer[step["question"]][1]))
     return results
 
@@ -168,6 +177,8 @@ def observable_successor_cases(packet):
     result=dict(result, continuations=[served, unserved], mutations_rejected=len(mutations)+len(additional))
     if "successor_review" in packet:
         result.update(successor_review_cases(packet,refutations))
+    if packet.get("learning_receipts"):
+        result.update(projected_learning_cases(packet))
     return result
 
 
@@ -220,6 +231,47 @@ def successor_review_cases(packet,refutations):
         raise AssertionError(f"Accepted mutation of {reason}")
     return dict(scope_review_mutations_rejected=len(changes), surviving_rule=review["selected"]["rule"],
                 refutation="direct-observation", actual_action=event["action"])
+
+
+def projected_learning_cases(packet):
+    refutations,separators={},set()
+    cases=("prepared","repeated_separator","direct","repeated_refutation","failed_preparation","preparation_boundary")
+    verdicts={}
+    for key in cases:
+        completed=replay(packet[key],require_successors=True,refutations=refutations,separators=separators)
+        for (event,_),step in zip(completed,packet[key]["steps"],strict=True):
+            verdicts[event]=step["proof"]["verdict"]
+    assert verdicts=={"confirmed-preparation":"F","prepared-observation":"L","separator-repeat":"F",
+                      "direct-observation":"L","independent-support":"F","prepare-outside-scope":"L",
+                      "preparation-unread":"F"}
+
+    def reject_learning(run,phrase,earlier=None):
+        refutations,separators={},set()
+        if earlier is not None:
+            replay(packet[earlier],require_successors=True,refutations=refutations,separators=separators)
+        try:
+            replay(run,require_successors=True,refutations=refutations,separators=separators)
+        except ValueError as error:
+            if phrase in str(error):
+                return
+            raise
+        raise AssertionError(f"Accepted mutation of {phrase}")
+
+    omitted=deepcopy(packet["direct"])
+    omitted["steps"][0]["check"]["projected_learning"].clear()
+    reject_learning(omitted,"newly answered scoped queries")
+    wrong_scope=deepcopy(packet["direct"])
+    wrong_scope["steps"][0]["check"]["projected_learning"][0]["scope"]["history"]=[5]
+    reject_learning(wrong_scope,"newly answered scoped queries")
+    repeated=deepcopy(packet["repeated_refutation"])
+    gain=deepcopy(packet["direct"]["steps"][0]["check"]["projected_learning"][0])
+    gain.update(event="independent-support",question=repeated["steps"][0]["question"])
+    repeated["steps"][0]["check"]["projected_learning"]=[gain]
+    reject_learning(repeated,"newly answered scoped queries",earlier="direct")
+    signed=deepcopy(packet["direct"])
+    signed["steps"][0]["proof"]["learning"]["changes"][0]["after"]="wrong-meaning"
+    reject_learning(signed,"independently re-read query changes")
+    return dict(projected_learning_verdicts=verdicts,learning_mutations_rejected=4)
 
 
 def projection_roster_cases(packet):

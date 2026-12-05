@@ -15,18 +15,23 @@ const M = TddESCat
     guards=M.GuardSearch(M.MotionPredicate[],["left-witness"],String[],String[],true,true,1)
     active=M.ActiveMechanism(rule,guards,String[],String[])
     version=M.active_id(active)
+    start_role=M.ColorCell[(0,0,0x01)]
+    start_effect=M.EffectModel(:pigment,M.shape_template(start_role),nothing,[1,2],M.ColorCell[],false)
+    start_rule=M.JointMechanism("prepare-rule",1,[start_effect],String[],"left-input",
+        [(0,0)],[(0,0)],UInt8[0],nothing,nothing)
+    start_model=M.ActiveMechanism(start_rule,guards,String[],String[])
     context=M.OnlineKnowledge()
-    push!(context.active,active)
+    append!(context.active,[active,start_model])
     function projection(prepared;complete=true)
         offset=Int(prepared)
         states=prepared ? [root,left,right,first_result,second_result] : [left,right,first_result,second_result]
         enabled=Dict(i=>Set(key.(s.actions)) for (i,s) in enumerate(states))
         versions=Dict("left-witness"=>"left-witness","right-witness"=>"right-witness",
-            "left-input"=>"left-input",rule.id=>version)
+            "left-input"=>"left-input",rule.id=>version,start_rule.id=>M.active_id(start_model))
         scopes=Dict((1+offset,key(5))=>M.SuccessorScope(Set([3+offset]),M.proven,complete,Set(["left-witness",rule.id])),
             (2+offset,key(5))=>M.SuccessorScope(Set([4+offset]),M.proven,true,Set(["right-witness"])))
         if prepared
-            scopes[(1,key(1))]=M.SuccessorScope(Set([2]),M.proven,true,Set(["left-input"]))
+            scopes[(1,key(1))]=M.SuccessorScope(Set([2]),M.proven,true,Set(["left-input",start_rule.id]))
         end
         labels=Dict(i=>Set([M.frame_key(s.frame)]) for (i,s) in enumerate(states))
         model=M.PlanningModel(Set(eachindex(states)),enabled,scopes,labels,versions)
@@ -46,6 +51,7 @@ const M = TddESCat
         event=Dict("event_id"=>id,"before_ref"=>parent,"action"=>o.action,"sequence"=>seq,"completion"=>"confirmed")
         response=(;o.game_id,o.guid,o.levels_completed,o.state,o.full_reset,o.available_actions,action_input=o.action,
             frame=[collect.(eachrow(f)) for f in o.frames])
+        event["response_blob"]=M.content_hash(M.JSON.json(response))
         return (;event,observation,response)
     end
     original=[packet("seed-left",nothing,root,0,1),packet("left-input","seed-left",left,1,2),
@@ -75,8 +81,21 @@ const M = TddESCat
         answer=only(x for x in result.questions if x.question==q.question)
         d=(;policy=proposal.note,question_contracts=contracts,
             task_arbitration=(;arb.choice,arb.candidates,arb.ready,arb.served,arb.branch_continuations))
-        return (;decision=d,check=(;abstraction_feedback=feedback,question_settlement=result),
-            prediction=(event_reads=proposal.note["event_reads"],),question=q.question),answer
+        changes=NamedTuple[]
+        projected_learning=M.projected_receipt_learning!(changes,memory,feedback,q,e)
+        check=(;abstraction_feedback=feedback,question_settlement=result,projected_learning,
+            event_ref=e["event_id"],action=e["action"],effect_query_checks=())
+        fields=Dict(string(k)=>v for (k,v) in pairs(check))
+        fit=M.intervention_fit(fields,(),(),arb.choice,contracts,e;frozen=false,compact=true,learning_changes=changes)
+        proof=mktempdir() do dir
+            store=M.RunStore(dir)
+            state=(intervention_closure=M.InterventionClosure(),relations=(transitions=nothing,))
+            work=(;fit=merge(fit,(check=M.content_hash(M.JSON.json(check)),)),fit.required_endpoints,
+                source=(;learned=false),ticket=(decision_sha256=M.content_hash(M.JSON.json(d)),),frozen=false)
+            restored=M.unpack_cognition(M.parse_json(M.JSON.json(M.pack_cognition(work))))
+            M.adjudicate_intervention!(store,state,e,restored)
+        end
+        return (;decision=d,check,proof,prediction=(event_reads=proposal.note["event_reads"],),question=q.question),answer
     end
     origin=packet("fresh-root","right-witness",root,0,7)
     ready=packet("confirmed-preparation","fresh-root",left,1,8)
@@ -84,6 +103,7 @@ const M = TddESCat
     offer=M.abstraction_experiment(projection(true),decision(1),sem;knowledge=context,observable_successors=true)
     step1, answer=confirm!(context.projections,offer,origin,ready,[0])
     @test answer.reason==:experiment_preparation_confirmed
+    @test step1.proof.verdict=="F" && isempty(step1.proof.learning.changes)
     context.projections=M.unpack_cognition(M.parse_json(M.JSON.json(M.pack_cognition(context.projections))))
     predecessor=ready.event["event_id"]
     next=M.abstraction_followup(context,decision(5),ready.observation,[0,1],predecessor)
@@ -102,6 +122,8 @@ const M = TddESCat
     @test answer.reason==:prepared_distinction_observed
     @test step2.check.abstraction_feedback["verdicts"]==["compatible","counterexample"]
     @test step2.check.abstraction_feedback["separator"]==Dict("kind"=>"legal_actions","value"=>[2,5])
+    @test step2.proof.verdict=="L" && isempty(step2.proof.control)
+    @test only(step2.proof.learning.changes).consumer=="projected_state_abstraction"
     @test only(M.abstraction_queries(context.projections,ready.observation,[left,right]).queries)==Dict(1=>true,2=>false)
 
     other_item=only(decision(2).ranked)
@@ -126,6 +148,15 @@ const M = TddESCat
     during, answer=confirm!(isolated,direct_start,ready,direct,[0,1])
     @test answer.reason==:direct_distinction_observed
     @test during.check.abstraction_feedback["verdicts"]==["counterexample","compatible"]
+    @test during.proof.verdict=="L" && isempty(during.proof.control)
+    @test only(during.proof.learning.changes).consumer=="projected_successor"
+    gain=only(during.check.projected_learning)
+    @test gain.scope.mechanism==version
+    fact=M.projection_refutation(isolated,isolated.abstraction_trials["direct-observation"])
+    more_history=merge(gain.scope,(history=[0,1],))
+    narrow=merge(fact,(scopes=[merge(only(fact.scopes),(history=[0,1],))],))
+    @test M.refutes_projected_scope(fact,more_history,rule.id,version,gain.successor)
+    @test !M.refutes_projected_scope(narrow,gain.scope,rule.id,version,gain.successor)
     isolated=M.unpack_cognition(M.parse_json(M.JSON.json(M.pack_cognition(isolated))))
     @test M.disproved_projection(isolated,ready.observation,left,key(5),rule.id,version,first_result.frame;next_actions=[1])=="direct-observation"
     @test isnothing(M.disproved_projection(isolated,ready.observation,left,key(5),rule.id,version,second_result.frame;next_actions=[2]))
@@ -167,6 +198,21 @@ const M = TddESCat
     reset_for_support=packet("independent-start","direct-observation",root,0,10)
     support_input=packet("independent-input","independent-start",left,1,11)
     support=packet("independent-support","independent-input",second_result,5,12)
+    other_goal=M.ObservedGoal(0x02,[(0,0)],[(2,2,0x07)],nothing,0)
+    repeated_probe=M.abstraction_experiment(projection(false),decision(5),other_goal;observable_successors=true)
+    for alternative in repeated_probe.note["comparisons"]
+        alternative["history"]=[0,1]
+    end
+    repeated_probe.note["question"]=M.semantic_hash([
+        repeated_probe.note["goal"]["definition"],repeated_probe.note["command"],repeated_probe.note["comparisons"]])
+    duplicate,_=confirm!(isolated,repeated_probe,support_input,support,[0,1])
+    @test duplicate.question!=during.question && duplicate.check.abstraction_feedback["verdicts"]==["counterexample","compatible"]
+    @test duplicate.proof.verdict=="F" && isempty(duplicate.proof.learning.changes)
+    confirmed_reset=packet("separator-repeat-reset","prepared-observation",root,0,10)
+    same_input=packet("separator-repeat-input","separator-repeat-reset",left,1,11)
+    same_output=packet("separator-repeat","separator-repeat-input",first_result,5,12)
+    duplicate_separator,_=confirm!(context.projections,repeated_probe,same_input,same_output,[0,1])
+    @test duplicate_separator.proof.verdict=="F" && isempty(duplicate_separator.proof.learning.changes)
     restart=packet("restart","independent-support",root,0,13)
     next_input=packet("review-input","restart",left,1,14)
     used=packet("alternate-use","review-input",second_result,5,15)
@@ -180,6 +226,11 @@ const M = TddESCat
     boundary_step,boundary_answer=confirm!(M.ProjectionMemory(),offer,origin,session_changed,[0])
     @test boundary_step.check.abstraction_feedback["boundary"]=="different_session"
     @test boundary_answer.reason==:experiment_preparation_unread
+    @test boundary_step.proof.verdict=="F" && isempty(boundary_step.proof.learning.changes)
+    failed_preparation=packet("prepare-outside-scope","fresh-root",first_result,1,8)
+    failed_step,failed_answer=confirm!(M.ProjectionMemory(),offer,origin,failed_preparation,[0])
+    @test failed_answer.reason==:experiment_preparation_refuted
+    @test failed_step.proof.verdict=="L" && only(failed_step.check.projected_learning).scope.rule==start_rule.id
     changed_level=packet("left-scene","confirmed-preparation",second_result,5,9;level=1)
     boundary, answer=confirm!(M.ProjectionMemory(),direct_start,ready,changed_level,[0,1])
     @test answer.reason==:direct_distinction_unread && isnothing(boundary.check.abstraction_feedback)
@@ -192,11 +243,14 @@ const M = TddESCat
         base=wire.([original;origin;ready])
         M.atomic_json(ENV["TD_TEST_OBSERVABLE_DISTINCTION"],(;
             prepared=(raw=[base;wire(prepared)],steps=[step1,step2]),
-            unserved=(raw=wire(other),decision=held),continuation_readiness=true,
+            unserved=(raw=wire(other),decision=held),continuation_readiness=true,learning_receipts=true,
             direct=(raw=[base;wire(direct)],steps=[during]),
             unread=(raw=[base;wire(direct)],steps=[unread]),
             boundary=(raw=[base;wire(changed_level)],steps=[boundary]),
             preparation_boundary=(raw=[wire.([original;origin]);wire(session_changed)],steps=[boundary_step]),
+            failed_preparation=(raw=[wire.([original;origin]);wire(failed_preparation)],steps=[failed_step]),
+            repeated_refutation=(raw=[base;wire.([direct,reset_for_support,support_input,support])],steps=[duplicate]),
+            repeated_separator=(raw=[base;wire.([prepared,confirmed_reset,same_input,same_output])],steps=[duplicate_separator]),
             successor_review=merge(reuse_evidence,(raw=wire.(reuse_evidence.raw),)),observable=true))
     end
 end

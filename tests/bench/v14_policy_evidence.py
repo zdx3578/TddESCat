@@ -231,22 +231,65 @@ def observable_successor(raw):
     return dict(frame=frame_digest(frame), shape=[len(frame), len(frame[0])], actions=sorted(raw["available_actions"]))
 
 
+def refutes_projected_scope(fact,scope,rule,mechanism,successor):
+    if any(fact[k]!=scope[k] for k in ("game","level","action")):
+        return False
+    for original in fact["scopes"]:
+        history=original["history"]
+        if (all(original[k]==scope[k] for k in ("frame","shape","actions"))
+                and (not history or scope["history"][-len(history):]==history)
+                and (original["history_version"] is None or original["history_version"]==scope["history_version"])
+                and original["versions"].get(rule)==mechanism and successor in original["successors"]):
+            return True
+    return False
+
+
+def checked_projected_receipt_learning(decision,check,event,distinctions,refutations,separators):
+    ref=event["event_id"]
+    gains=[]
+    if distinctions and (observed := check.get("abstraction_feedback")) is not None:
+        contract,=(c for c in decision["question_contracts"] if c["question"] in distinctions)
+        if observed["event"]!=ref or contract["action"]!=event["action"] or contract["before_ref"]!=event["before_ref"]:
+            raise ValueError("Projection learning changed its original frozen experiment")
+        material=dict(event=ref,question=contract["question"])
+        if "successor" in observed and (feature := observed["separator"]) is not None:
+            domain={k:observed[k] for k in ("game","level")}
+            signature=semantic_digest([domain,feature])
+            if signature not in separators:
+                gains.append(dict(material,kind="separator",scope=domain,feature=feature))
+            separators.add(signature)
+        if fact := refutations.get(ref):
+            earlier=[value for key,value in refutations.items() if key!=ref]
+            seen=set()
+            for source in fact["scopes"]:
+                base={k:fact[k] for k in ("game","level","action")}
+                base.update({k:source[k] for k in ("frame","shape","actions","history","history_version")})
+                for rule,mechanism in source["versions"].items():
+                    if not mechanism.startswith("mechanism-") or rule==mechanism:
+                        continue
+                    scope=dict(base,rule=rule,mechanism=mechanism)
+                    for successor in source["successors"]:
+                        key=semantic_digest([scope,successor])
+                        if key in seen or any(refutes_projected_scope(other,scope,rule,mechanism,successor)
+                                              for other in earlier):
+                            continue
+                        seen.add(key)
+                        gains.append(dict(material,kind="excluded_successor",scope=scope,successor=successor))
+    gains.sort(key=semantic_digest)
+    if check.get("projected_learning",[])!=gains:
+        raise ValueError("Projection learning differs from the newly answered scoped queries")
+    return gains
+
+
 def checked_projected_successor_reviews(decision,prediction,event,prior,receipt,refutations,before_version):
     from scripts.v14_public_validation import transition_condition_continuous
     public = observable_successor(prior)
-
     def disproved(action,history,history_version,outcome):
+        scope=dict(public,action=action,game=prior["game_id"],level=prior["levels_completed"],
+                   history=history,history_version=history_version)
         for ref,fact in sorted(refutations.items()):
-            if fact["action"]!=action or fact["game"]!=prior["game_id"] or fact["level"]!=prior["levels_completed"]:
-                continue
-            for scope in fact["scopes"]:
-                expected_history=scope["history"]
-                if ({k:scope[k] for k in ("frame","shape","actions")}==public
-                        and (not expected_history or history[-len(expected_history):]==expected_history)
-                        and (scope["history_version"] is None or scope["history_version"]==history_version)
-                        and scope["versions"].get(outcome["rule"])==outcome["mechanism"]
-                        and outcome["successor"] in scope["successors"]):
-                    return ref
+            if refutes_projected_scope(fact,scope,outcome["rule"],outcome["mechanism"],outcome["successor"]):
+                return ref
         return None
 
     def check(review):

@@ -543,6 +543,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             before_history=get(decision,:state_history,nothing))
     end
     isnothing(abstraction_feedback) || mark_cognitive_write!(:knowledge)
+    projection_learning = if !frozen && get(ticket,:learn_projected_changes,false) && !isnothing(abstraction)
+        projected_receipt_learning!(learning_changes,knowledge.projections,abstraction_feedback,
+            arbitration.contracts[abstraction],event)
+    else
+        ()
+    end
     projection_feedback = if !isnothing(projected)
         local_feedback = projection_choice === item.chosen ? assessment :
             measure_joint((model=projection_choice.model.rule,fragments=projection_choice.fragments),sample.after;
@@ -908,6 +914,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(typed_control_gains) || (check_record["typed_control_gains"]=typed_control_gains)
     isempty(output_observation_gains) || (check_record["output_observation_gains"]=sort!(output_observation_gains;by=g->g.scope))
     isempty(effect_read_impacts) || (check_record["effect_read_impacts"]=effect_read_impacts)
+    isempty(projection_learning) || (check_record["projected_learning"]=projection_learning)
     check_path = store_path(store,"checks",id * ".json")
     check_digest = atomic_json(check_path,check_record;digest=compact_fit)
     if !frozen && !isempty(revisions)
@@ -2434,7 +2441,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         relation_proposal,frontier_preparation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
         contact_domain,plan,policy_note,goal_cursor,learned_preparation,policy_task,comparison_context,
         conditional_response,effect_history,receipt.read_events,task,learn_circuit_output,residual_omission_experiments,
-            stationary_spatial_effects,joint_control_receipt,decision=decision_input,
+            stationary_spatial_effects,joint_control_receipt,learn_projected_changes=projected_distinction_version>=5,
+            decision=decision_input,
             arbitration=service_ticket,cognitive_independence)
         checkpoint(entry,ticket)
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;

@@ -1338,25 +1338,123 @@ function verified_projection_counterexample(row)
     return !isnothing(get(row,"successor",nothing)) && first(row["verdicts"])=="counterexample"
 end
 
+function projection_refutation_input(row)
+    if get(row,"phase",nothing)=="preparation"
+        result=row["result"]
+        return result["before"],action_key(result["action"])
+    end
+    return row["before"],Tuple(row["command"])
+end
+
 function projection_refutation_actions(memory,obs)
     isempty(memory.abstraction_trials) && return Set{ConcreteAction}()
     frame=frame_key(last(obs.frames))
-    source(row)=get(row,"phase",nothing)=="preparation" ? row["result"] : row
-    action(row)=get(row,"phase",nothing)=="preparation" ? action_key(row["result"]["action"]) : Tuple(row["command"])
-    return Set{ConcreteAction}(action(row)
-        for row in values(memory.abstraction_trials)
-        if row["game"]==obs.game_id && row["level"]==obs.levels_completed && verified_projection_counterexample(row) &&
-            source(row)["before"]==frame)
+    actions=Set{ConcreteAction}()
+    for row in values(memory.abstraction_trials)
+        row["game"]==obs.game_id && row["level"]==obs.levels_completed && verified_projection_counterexample(row) || continue
+        input,action=projection_refutation_input(row)
+        input==frame && push!(actions,action)
+    end
+    return actions
+end
+
+function projection_refutation(memory,row)
+    verified_projection_counterexample(row) || return nothing
+    if get(row,"phase",nothing)=="preparation"
+        result=row["result"]
+        proof=declared_experiment_policy(memory,row["note"])
+        node=proof["nodes"][result["node"]]
+        states=Dict(s["id"]=>s for s in proof["states"])
+        scopes=map(filter(s->s["state"] in result["inputs"],node["scopes"])) do scope
+            state=states[scope["state"]]
+            successors=[(;frame=states[i]["frame"],shape=states[i]["shape"],actions=states[i]["actions"]) for i in scope["targets"]]
+            return (;frame=state["frame"],shape=state["shape"],actions=state["actions"],history=state["history"],
+                history_version=state["history_version"],versions=scope["versions"],successors)
+        end
+        action=result["action"]
+    else
+        source=first(row["comparisons"])
+        scopes=[(;frame=source["before"],shape=source["source_shape"],actions=source["source_actions"],
+            history=source["history"],history_version=source["source_history_version"],
+            versions=source["versions"],successors=source["successors"])]
+        action=concrete_action(Tuple(row["command"]))
+    end
+    return (;game=row["game"],level=row["level"],action,scopes)
+end
+
+function refutes_projected_scope(fact,scope,rule,mechanism,successor)
+    (fact.game,fact.level,fact.action)==(scope.game,scope.level,scope.action) || return false
+    return any(fact.scopes) do original
+        original.frame==scope.frame && Tuple(original.shape)==Tuple(scope.shape) && original.actions==scope.actions &&
+            length(original.history)<=length(scope.history) && last(scope.history,length(original.history))==original.history &&
+            (isnothing(original.history_version) || original.history_version==scope.history_version) &&
+            get(original.versions,rule,nothing)==mechanism && successor_key(successor) in successor_key.(original.successors)
+    end
+end
+
+function projected_receipt_learning!(changes,memory,feedback,contract,event)
+    gains=NamedTuple[]
+    (isnothing(changes) || isnothing(feedback) || isnothing(contract)) && return gains
+    ref=event["event_id"]
+    haskey(memory.abstraction_trials,ref) && feedback["event"]==ref || error("Projection learning lost its confirmed receipt")
+    row=memory.abstraction_trials[ref]
+    marker=contract.projected_distinction
+    row["question"]==feedback["question"]==marker.question && contract.action==event["action"] &&
+        contract.before_ref==event["before_ref"] || error("Projection learning changed its frozen experiment")
+    prior=[r for (e,r) in memory.abstraction_trials if e!=ref && r["game"]==row["game"] && r["level"]==row["level"]]
+    question=contract.question
+    domain=(;game=row["game"],level=row["level"])
+    feature=row["separator"]
+    if !isnothing(feature) && haskey(row,"successor") && !any(r->r["separator"]==feature,prior)
+        push!(gains,(;kind="separator",event=ref,question,scope=domain,feature))
+    end
+    fact=projection_refutation(memory,row)
+    if !isnothing(fact)
+        input=projection_refutation_input(row)
+        earlier=[projection_refutation(memory,r) for r in prior
+            if verified_projection_counterexample(r) && projection_refutation_input(r)==input]
+        seen=Set{String}()
+        for input in fact.scopes, (rule,mechanism) in input.versions, successor in input.successors
+            startswith(mechanism,"mechanism-") && rule!=mechanism || continue
+            scope=(;domain...,fact.action,input.frame,input.shape,input.actions,input.history,input.history_version,rule,mechanism)
+            key=semantic_hash([scope,successor])
+            (key in seen || any(r->refutes_projected_scope(r,scope,rule,mechanism,successor),earlier)) && continue
+            push!(seen,key)
+            push!(gains,(;kind="excluded_successor",event=ref,question,scope,successor))
+        end
+    end
+    sort!(gains;by=semantic_hash)
+    for gain in gains
+        if gain.kind=="separator"
+            record_learning_change!(changes,ref,"projected_state_abstraction",gain.feature,gain.scope,"unobserved",gain.feature,gain)
+        else
+            query=(gain.scope.rule,gain.scope.mechanism,gain.successor)
+            record_learning_change!(changes,ref,"projected_successor",query,gain.scope,"possible","excluded",gain)
+        end
+    end
+    return gains
 end
 
 function disproved_projection(memory,obs,state,action,rule,version,frame;next_actions=nothing,state_history=nothing,
                               verified=false)
     rows=memory.abstraction_trials
-    events=verified ? sort!(collect(keys(rows))) : keys(rows)
-    for event in events
-        row=rows[event]
+    if verified
+        isnothing(next_actions) && return nothing
+        scope=(;game=obs.game_id,level=obs.levels_completed,action=concrete_action(action),
+            frame=frame_key(state.frame),shape=size(state.frame),state.actions,state.history,
+            history_version=planning_history_version(qualified_history_read(state_history)))
+        successor=observable_successor(frame,next_actions)
+        for event in sort!(collect(keys(rows)))
+            row=rows[event]
+            (row["game"],row["level"])==(scope.game,scope.level) || continue
+            verified_projection_counterexample(row) && projection_refutation_input(row)==(scope.frame,action) || continue
+            fact=projection_refutation(memory,row)
+            !isnothing(fact) && refutes_projected_scope(fact,scope,rule,version,successor) && return event
+        end
+        return nothing
+    end
+    for (event,row) in rows
         row["game"]==obs.game_id && row["level"]==obs.levels_completed || continue
-        verified && !verified_projection_counterexample(row) && continue
         if get(row,"phase",nothing)=="preparation"
             row["status"]=="refuted" || continue
             proof=declared_experiment_policy(memory,row["note"])
@@ -1367,10 +1465,8 @@ function disproved_projection(memory,obs,state,action,rule,version,frame;next_ac
             for scope in node["scopes"]
                 scope["state"] in result["inputs"] && get(scope["versions"],rule,nothing)==version || continue
                 source=states[scope["state"]]
-                history_width=length(source["history"])
-                history=verified ? last(state.history,min(length(state.history),history_width)) : state.history
                 source["frame"]==frame_key(state.frame) && size(state.frame)==Tuple(source["shape"]) &&
-                    source["actions"]==state.actions && source["history"]==history || continue
+                    source["actions"]==state.actions && source["history"]==state.history || continue
                 history_version=source["history_version"]
                 isnothing(history_version) || !isnothing(qualified_history_read(state_history)) &&
                     history_version==planning_history_version(state_history) || continue
