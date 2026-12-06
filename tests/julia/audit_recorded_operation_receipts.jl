@@ -2,7 +2,7 @@
 # belongs to the named replay directory and cannot qualify a live dispatch.
 include("audit_partial_public_queries.jl")
 
-function replay_operations(public,out,limit;worker=nothing)
+function replay_operations(public,out,limit;worker=nothing,full=false)
     game=pinned_source(public)
     isdir(out) && !isempty(readdir(out)) && error("A fresh replay output directory is required")
     mkpath(out)
@@ -13,6 +13,7 @@ function replay_operations(public,out,limit;worker=nothing)
     history=Int[]
     indexes=Dict{Any,T.AssociationIndex}()
     query_events=String[]
+    answers=NamedTuple[]
     for entry in entries
         if isnothing(previous) || entry.observation.action["id"]==0 || T.trial_domain(previous.observation)!=T.trial_domain(entry.observation)
             previous=entry
@@ -39,7 +40,9 @@ function replay_operations(public,out,limit;worker=nothing)
                     "sorts"=>Dict{String,Any}[],"operators"=>Dict{String,Any}[])
                 for c in unique(vec(sample.before))
                     condition=T.relation_condition!(signature,4,Int(c))
-                    T.relation_truth(condition.term,signature,input,4)
+                    answer=T.relation_truth(condition.term,signature,input,4)
+                    full && push!(answers,(;event=sample.event_id,before=sample.before_id,color=Int(c),
+                        expression=T.render_term(condition.term),result=string(answer)))
                 end
                 if !isnothing(worker)
                     colors=unique(vec(sample.before))
@@ -50,27 +53,33 @@ function replay_operations(public,out,limit;worker=nothing)
                     T.compute_has_value(result) && result.value["entailed"] ||
                         error("Bound public pigments disappeared from the complete pre-action frame")
                 end
-                push!(query_events,sample.event_id)
-                break
+                (isempty(query_events) || last(query_events)!=sample.event_id) && push!(query_events,sample.event_id)
+                full || break
             end
         end
         previous=entry
         push!(history,sample.action)
         T.meter_context!(meters,entry.observation)
-        length(query_events)>=4 && break
+        !full && length(query_events)>=4 && break
     end
     dirs=joinpath(out,"learning","operations")
     @assert !isempty(query_events) && isdir(dirs)
     report=(;game,original=public,sequence=Dict(e.event["event_id"]=>e.event["sequence"] for e in entries),
-        receipts=query_events,operations=length(readdir(dirs)))
+        receipts=query_events,operations=length(readdir(dirs)),full,query_count=length(answers),
+        semantic_sha256=full ? T.semantic_hash(answers) : nothing)
     T.atomic_json(joinpath(out,"replayed-operations.json"),report)
     return (;game,receipts=query_events,operations=report.operations)
 end
 
-length(ARGS) in (3,4) || error("MAX_COMMANDS ORIGINAL_PUBLIC FRESH_REPLAY_DIRECTORY [NATIVE_FACTOR_KERNEL]")
-worker=length(ARGS)==4 ? T.ComputeWorker(Cmd([abspath(ARGS[4])])) : nothing
+full="--full" in ARGS
+args=filter(!=("--full"),ARGS)
+length(args) in (3,4) || error("MAX_COMMANDS ORIGINAL_PUBLIC FRESH_REPLAY_DIRECTORY [NATIVE_FACTOR_KERNEL] [--full]")
+worker=length(args)==4 ? T.ComputeWorker(Cmd([abspath(args[4])])) : nothing
 try
-    println(T.JSON.json(replay_operations(abspath(ARGS[2]),abspath(ARGS[3]),parse(Int,ARGS[1]);worker)))
+    public,out,limit=abspath(args[2]),abspath(args[3]),parse(Int,args[1])
+    report=full ? T.with_compression_run(_ -> replay_operations(public,out,limit;worker,full),T.RunStore(out)) :
+        replay_operations(public,out,limit;worker,full)
+    println(T.JSON.json(report))
 finally
     isnothing(worker) || close(worker)
 end

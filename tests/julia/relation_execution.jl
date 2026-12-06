@@ -87,6 +87,90 @@ end
     end
 end
 
+@testset "Exact physical join preserves duplicate keys and counts ordinary deliveries once" begin
+    left=[(1,),(2,),(1,)]
+    right=[(1,),(1,),(3,)]
+    context=(types=(left=("Integer",),right=("Integer",)),layout=(shared=((0,0),),output=(0,),distinct=()))
+    expected=[(1,1),(1,2),(3,1),(3,2)]
+    @test T.expected_join_pair_count(left,right)==4
+    @test T.execute_exact_join(Tuple[],right;consumer="exact-relation-join").backend=="empty_input"
+    @test T.exact_join_pairs([(),()],[(),(),()])==[(i,j) for i in 1:2 for j in 1:3]
+    @test !T.exact_join_pair_certificate(left,right,
+        T.ExactJoinPairResult([(1,1),(1,2),(3,1),(3,1)],"index"),T.ExactJoinPairResult(expected,"galley"))
+    mktempdir() do temporary
+        dir=isempty(ARGS) ? temporary : mktempdir(only(ARGS);prefix="exact-join-",cleanup=false)
+        T.with_compression_run(T.RunStore(dir)) do store
+            for _ in 1:3
+                r=T.execute_exact_join(left,right;consumer="exact-relation-join",request_context=context)
+                @test sort(r.pairs)==expected
+            end
+            observed=T.execute_exact_join(left[2:2],right;consumer="exact-relation-join",request_context=context)
+            @test isempty(observed.pairs) && observed.backend=="index"
+            hold=T.execute_exact_join(Tuple[],right;consumer="exact-relation-join",request_context=context)
+            @test isempty(hold.pairs) && hold.backend=="empty_input"
+            Base.ScopedValues.with(T.COMPRESSION_TRIAL=>:direct) do
+                r=T.execute_exact_join(left,right;consumer="exact-relation-join",request_context=context)
+                @test isnothing(r.request) && r.backend=="index" && r.pairs==expected
+            end
+        end
+        store=T.RunStore(dir)
+        rows=T.read_compression_decisions(store)
+        choice=only(rows)
+        @test choice["consumer"]=="exact-relation-join" && choice["shared_output_material"]
+        @test choice["account"]["direct_storage"]==choice["account"]["alternative_storage"]==0
+        @test choice["account"]["common_storage"]==choice["total"]["record_ns"]
+        report=T.read_json(only(readdir(T.store_path(store,"learning","compression");join=true)))
+        counts=report["exact_joins"]["rows"]
+        @test sum(r["counts"]["requests"] for r in counts)==5
+        @test sum(r["counts"]["deliveries"] for r in counts)==5
+        @test any(r->r["lane"]=="outer_trial" && r["counts"]["attempts"]==1,counts)
+        @test any(r->r["lane"]=="paired_alternative" && r["counts"]["attempts"]>=1,counts)
+    end
+end
+
+@testset "One resumable join is completed once across slices and cache reuse" begin
+    sig=Dict{String,Any}("schema_version"=>3,"signature_id"=>"join-account",
+        "sorts"=>[Dict{String,Any}("id"=>"Integer")],"operators"=>Dict{String,Any}[])
+    cols=fill(("Integer","before"),2)
+    atom=T.relation_atom!(sig,"pairs",cols)
+    term=T.relation_join!(sig,atom,atom;shared=[(1,0)],output=[0,3]).term
+    domain=T.RelationScope("game","before","owner","graph","before")
+    function context()
+        e=T.RelationEvaluation(domain,Dict("before"=>1),2)
+        T.observe_relation!(e,"pairs",cols,[(1,2),(1,3),(2,4),(3,4)];event_reads=["before"],domain_complete=true)
+        return e
+    end
+    mktempdir() do temporary
+        dir=isempty(ARGS) ? temporary : mktempdir(only(ARGS);prefix="resumable-join-",cleanup=false)
+        T.with_compression_run(T.RunStore(dir)) do store
+            capture=T.OperationReceipts((;store,before_ref="before"),ReentrantLock(),Dict(),Set())
+            Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
+                eager=context()
+                expected=T.evaluate_relation(term,eager,sig;slots=["SceneBefore"])
+                @test length(expected.rows)==1 && haskey(expected.rows,(1,4))
+                @test eager.witnesses[expected.rows[(1,4)]]["kind"]=="or"
+                sliced=context()
+                first=T.relation_execution(term,sliced,sig;slots=["SceneBefore"])
+                result=T.advance_relation_execution!(first,sliced,2)
+                @test result.status==:incomplete
+                while result.status==:incomplete
+                    result=T.advance_relation_execution!(first,sliced,2)
+                end
+                @test T.same_relation(expected,result.table)
+                again=T.relation_execution(term,sliced,sig;slots=["SceneBefore"])
+                @test T.same_relation(expected,T.advance_relation_execution!(again,sliced,99).table)
+            end
+        end
+        report=T.read_json(only(readdir(joinpath(dir,"learning","compression");join=true)))["exact_joins"]
+        sliced=only(filter(r->r["backend"]=="resumable-index",report["rows"]))
+        @test sliced["counts"]["attempts"]==sliced["counts"]["deliveries"]==1
+        @test sliced["counts"]["fragments"]>1
+        cached=only(filter(r->r["backend"]=="result_cache",report["rows"]))
+        @test cached["counts"]["cache_hits"]==1 && cached["counts"]["attempts"]==0
+        @test length(report["delivered"])==2 && isempty(report["open"])
+    end
+end
+
 @testset "Accumulated maintenance changes a later selected realization on the same contract" begin
     mktempdir() do dir
         path=isempty(ARGS) ? dir : mkpath(only(ARGS))

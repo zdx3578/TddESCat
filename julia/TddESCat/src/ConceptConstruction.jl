@@ -1770,10 +1770,11 @@ end
 
 function construction_source_row(event,before,domain,group,query,scope,answer,reason;binding=nothing)
     action=event["action"]
-    family=response_digest([domain,action_key(action),scope,binding])
+    rule=isnothing(binding) ? nothing : (;(k=>getproperty(binding,k) for k in keys(binding) if k!=:source_contract)...)
+    family=response_digest([domain,action_key(action),scope,rule])
     origin=(;kind=:construction_source,event=event["event_id"],before=before.event["event_id"],
         response=event["response_blob"],cutoff=event["sequence"],action,domain,group,
-        source_query=query,question_family=family,read_scope=scope,answer,reason,before_binding=binding)
+        source_query=query,question_family=family,family_version=1,read_scope=scope,answer,reason,before_binding=binding)
     id="construction-source/"*semantic_hash([origin.event,query])
     return (;id,origin)
 end
@@ -1865,9 +1866,17 @@ function register_construction_source!(knowledge,observation,before,after,effect
         push!(rows,construction_source_row(event,before,domain,group,query,scope,:changed,:visible_effect))
     end
     index=knowledge.dependencies
-    for row in rows
+    for i in eachindex(rows)
+        row=rows[i]
         old=get(index.owners,row.id,nothing)
-        isnothing(old) || isequal(old.origin,row.origin) || error("Confirmed construction source changed on re-read")
+        isnothing(old) && continue
+        if !hasproperty(old.origin,:family_version)
+            all(k->k in (:family_version,:question_family) || isequal(get(old.origin,k,nothing),getproperty(row.origin,k)),keys(row.origin)) ||
+                error("Confirmed construction source changed on re-read")
+            rows[i]=(;row.id,origin=old.origin)
+        else
+            isequal(old.origin,row.origin) || error("Confirmed construction source changed on re-read")
+        end
     end
     for row in rows
         haskey(index.owners,row.id) && continue
@@ -1920,7 +1929,7 @@ function construction_observation_offers(knowledge,obs,before_ref,ranked_actions
                     string(q.window)==scope.window && q.phase==scope.phase && q.holds===true && !isnothing(q.value) &&
                     Set(points)==construction_operand_points(get(q,:operand,nothing))]
             length(unique(q.value for q in expected))>=2 || continue
-            family=response_digest([domain,action_key(item.action),scope, binding.kind,binding.colors])
+            family=r.question_family
             id=response_digest([family,sort!(unique(response_digest([q.definition,q.value]) for q in expected))])
             candidate=(;id,question_family=family,before_ref,item.action,origin=hit.id,scope,binding,
                 expected,training=[r.event,r.before],source_group=r.group)
@@ -2055,7 +2064,8 @@ function record_partition_conflicts!(knowledge,task,diagnostics)
         end
         origin=(;kind=:construction_residual,key=task.base_question,task.family,d.baseline,front.output,task.selector,
             receipts,source_set,scopes,status,language,versions,reopen,uses=get(something(prior,(;)),:uses,NamedTuple[]),
-            publications=get(something(prior,(;)),:publications,NamedTuple[]))
+            publications=get(something(prior,(;)),:publications,NamedTuple[]),
+            physical_sources=get(something(prior,(;)),:physical_sources,NamedTuple[]))
         reads=unique([task.base_question;[r.event for r in receipts];[r.before for r in receipts];before_reads;
             isnothing(old) ? String[] : old.reads])
         write_construction_owner!(knowledge,id,origin;reads,watches)
@@ -2462,7 +2472,7 @@ function joint_residual_images(signature,library,operands,output,headers,parents
     return images
 end
 
-function joint_prediction_seeds(front;required=nothing,required_attribute=nothing,diagnostics=nothing)
+function joint_prediction_seeds(front;required=nothing,required_attribute=nothing,parents_in_scope=nothing,diagnostics=nothing)
     sources=front.sources
     if !residual_sources_readable(sources)
         residual_diagnostic!(diagnostics,(:joint,),isempty(sources) ? :empty : :missing_read)
@@ -2475,6 +2485,7 @@ function joint_prediction_seeds(front;required=nothing,required_attribute=nothin
     available=Dict{String,Vector{Tuple}}()
     for entry in front.library
         id=entry["stable_id"]
+        isnothing(parents_in_scope) || id in parents_in_scope || continue
         scene_prediction_definition(entry["definition"],registry) || continue
         tested=get(front.tested,wire_text(call(id)),(;))
         readings=get(tested,:forecasts,nothing)
@@ -2484,6 +2495,10 @@ function joint_prediction_seeds(front;required=nothing,required_attribute=nothin
     end
     if length(available)<2 || (!isnothing(required) && !haskey(available,required))
         residual_diagnostic!(diagnostics,(:joint,),:missing_parent_read)
+        return NamedTuple[]
+    end
+    if !isnothing(parents_in_scope) && length(available)!=length(parents_in_scope)
+        residual_diagnostic!(diagnostics,(:joint,parents_in_scope),:missing_parent_read)
         return NamedTuple[]
     end
     names=sort!(collect(keys(available)))
@@ -2528,6 +2543,17 @@ function joint_prediction_seeds(front;required=nothing,required_attribute=nothin
         end
     end
     return seeds
+end
+
+function reopened_joint_parent_scopes(knowledge,task,attribute)
+    scopes=Tuple[]
+    for hit in affected_by(knowledge.dependencies;changed=(task.base_question,attribute))
+        r=hit.origin
+        r.kind==:construction_residual && r.key==task.base_question && haskey(r.reopen,attribute) || continue
+        length(r.baseline)==2 && last(r.baseline) isa Tuple || continue
+        push!(scopes,last(r.baseline))
+    end
+    return sort!(unique!(scopes))
 end
 
 residual_attribute_source(a) = hasproperty(a,:relation) ? a.relation : hasproperty(a,:definition) ? a.definition : a.atom
@@ -2921,6 +2947,55 @@ function stage_output_catalogs!(knowledge,library,added)
         write_construction_owner!(knowledge,hit.id,merge(r,(;reopen));reads=[old.reads;introduced],watches=old.watches)
         stage_output_catalog!(knowledge,original,language,Set(introduced))
     end
+end
+
+function stage_join_attribute_suggestions!(knowledge,library)
+    ledger=COMPRESSION_RUN[]
+    (isnothing(ledger) || !isnothing(COMPRESSION_TRIAL[]) || isnothing(library)) && return
+    return stage_join_attribute_suggestions!(knowledge,library,ledger)
+end
+
+function stage_join_attribute_suggestions!(knowledge,library,ledger)
+    suggestions=lock(() -> collect(values(ledger.exact_joins.suggestions)),ledger.lock)
+    isempty(suggestions) && return
+    index=knowledge.dependencies
+    bank=knowledge.constructions
+    for suggestion in sort!(suggestions;by=s->s.id)
+        before=suggestion.before
+        isnothing(before) && continue
+        c=suggestion.column
+        for candidate in affected_by(index;changed=(before,))
+            r=candidate.origin
+            r.kind==:construction_residual && any(s->s.before==before,r.receipts) || continue
+            original=get(bank.tasks,r.key,nothing)
+            isnothing(original) && continue
+            marker=(suggestion.id,candidate.id)
+            visited=lock(() -> marker in ledger.exact_joins.routed_suggestions,ledger.lock)
+            visited && continue
+            vocabulary=before_residual_vocabulary(library.signature,library.snapshot.entries,c.definition,original.family)
+            isnothing(vocabulary) && continue
+            checkbounds(Bool,vocabulary.header,c.column+1) && vocabulary.header[c.column+1]==(c.sort,c.phase) || continue
+            language=output_construction_language(original.family,library;access=knowledge.access)
+            registered=Set(e["stable_id"] for e in language.entries)
+            c.definition in registered || continue
+            stage_output_catalog!(knowledge,original,language,Set([c.definition]))
+            key=semantic_hash([original.base_question,sort!(collect(registered))])
+            task=bank.tasks[key]
+            candidates=output_construction_seeds(task.front,task.family)
+            probe=findfirst(image->get(image,:attribute_probe,nothing)==c.definition,candidates)
+            isnothing(probe) && continue
+            image=candidates[probe]
+            any(s->s.program==image.program,task.seeds) || pushfirst!(task.seeds,image)
+            reopen=copy(r.reopen)
+            get!(reopen,c.definition,(;source_set=r.source_set,library=library.snapshot.version,status=:awaiting_read))
+            findings=get(r,:physical_sources,NamedTuple[])
+            old=index.owners[candidate.id]
+            write_construction_owner!(knowledge,candidate.id,merge(r,(;reopen,physical_sources=[findings;suggestion]));
+                reads=[old.reads;c.definition;before],watches=old.watches)
+            lock(() -> push!(ledger.exact_joins.routed_suggestions,marker),ledger.lock)
+        end
+    end
+    return nothing
 end
 
 function reopen_prediction_catalog!(knowledge,task,library)

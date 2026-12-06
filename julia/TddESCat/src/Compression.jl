@@ -1,3 +1,21 @@
+mutable struct ExactJoinMeasurements
+    generation::String
+    ordinal::Int
+    census::Dict{String,Int}
+    warmed::Set{Tuple{String,String}}
+    totals::Dict{Tuple,NamedTuple}
+    resumable::Dict{Tuple,NamedTuple}
+    delivery_samples::Dict{String,NamedTuple}
+    suggestions::Dict{String,NamedTuple}
+    routed_suggestions::Set{Tuple{String,String}}
+end
+
+ExactJoinMeasurements() = ExactJoinMeasurements(string(getpid(),"-",time_ns()),0,Dict(),Set(),Dict(),Dict(),Dict(),Dict(),Set())
+
+const EMPTY_JOIN_ACCOUNT=(requests=0,attempts=0,deliveries=0,failures=0,pairs=0,repeated=0,verified_reuses=0,
+    fragments=0,cache_hits=0,invalidations=0,wall_ns=0,allocated=0,exclusive_ns=0,bridge_ns=0,nested_ns=0,
+    lock_wait_ns=0,identity_ns=0,identity_allocated=0)
+
 """Physical choices share the run transaction. The source and all epistemic
 qualifications remain owned by their ordinary producers, including after restart."""
 mutable struct CompressionDecisions
@@ -8,11 +26,72 @@ mutable struct CompressionDecisions
     monitoring::Dict{Symbol,NamedTuple}
     maintenance::Dict{Tuple{Symbol,String},Int}
     preparations::Set{String}
+    exact_joins::ExactJoinMeasurements
     lock::ReentrantLock
 end
 
 const COMPRESSION_RUN = Base.ScopedValues.ScopedValue{Union{Nothing,CompressionDecisions}}(nothing)
 const MEASURE_COMPRESSION = Base.ScopedValues.ScopedValue(true)
+const COMPRESSION_TRIAL = Base.ScopedValues.ScopedValue{Union{Nothing,Symbol}}(nothing)
+
+function charge_join!(ledger,workload,backend,lane;charges...)
+    lock(ledger.lock) do
+        key=(workload,backend,lane)
+        prior=get(ledger.exact_joins.totals,key,EMPTY_JOIN_ACCOUNT)
+        ledger.exact_joins.totals[key]=plan_charge(prior;charges...)
+    end
+    return nothing
+end
+
+function next_join_request!(ledger,key)
+    return lock(ledger.lock) do
+        joins=ledger.exact_joins
+        joins.ordinal+=1
+        count=0
+        if !isnothing(key)
+            count=get(joins.census,key,0)
+            joins.census[key]=count+1
+        end
+        (;id=string(joins.generation,"/",joins.ordinal),first=count==0)
+    end
+end
+
+function exact_join_cold!(ledger,consumer,backend)
+    return lock(ledger.lock) do
+        key=(consumer,backend)
+        seen=key in ledger.exact_joins.warmed
+        push!(ledger.exact_joins.warmed,key)
+        !seen
+    end
+end
+
+function join_snapshot_inputs(joins)
+    return (;joins.generation,joins.ordinal,distinct_exact_requests=length(joins.census),totals=copy(joins.totals),
+        resumable=collect(values(joins.resumable)),suggestions=collect(values(joins.suggestions)),
+        routed=collect(joins.routed_suggestions),delivered=collect(values(joins.delivery_samples)))
+end
+
+function join_measurement_snapshot(joins)
+    isempty(joins.totals) && return nothing
+    rows=[(;workload,backend,lane,counts) for ((workload,backend,lane),counts) in joins.totals]
+    sort!(rows;by=r->canonical_bytes((r.workload,r.backend,r.lane)))
+    open=[r for r in joins.resumable if r.status=="open"]
+    sort!(open;by=r->r.id)
+    suggestions=sort!(joins.suggestions;by=r->r.id)
+    routed=sort!(joins.routed)
+    delivered=sort!(joins.delivered;by=r->r.request)
+    return (;joins.generation,host=Sys.MACHINE,cpu=Sys.CPU_NAME,julia=string(VERSION),galley=join_backend_version(),
+        requests=joins.ordinal,joins.distinct_exact_requests,rows,open,delivered,suggestions,routed)
+end
+
+function sample_join_delivery!(request,backend,cutoff,pairs,consumer)
+    ledger=COMPRESSION_RUN[]
+    (!isnothing(ledger) && !isnothing(request)) || return
+    record=(;request,backend,cutoff,pairs,consumer)
+    lock(ledger.lock) do
+        get!(ledger.exact_joins.delivery_samples,request,record)==record || error("A join sample changed its physical delivery")
+    end
+end
 
 mutable struct PhysicalStage
     nested::Int
@@ -50,28 +129,29 @@ end
 
 function with_compression_run(f,store)
     (!MEASURE_COMPRESSION[] || !isnothing(COMPRESSION_RUN[])) && return f(store)
-    ledger = CompressionDecisions(store,Dict(),Dict(),Dict(),Dict(),Dict(),Set(),ReentrantLock())
+    ledger = CompressionDecisions(store,Dict(),Dict(),Dict(),Dict(),Dict(),Set(),ExactJoinMeasurements(),ReentrantLock())
     return Base.ScopedValues.with(COMPRESSION_RUN=>ledger) do
         try
             f(store)
         finally
-            lock(ledger.lock) do
-                if !isempty(ledger.choices)
-                    # Recovery never trusts an earlier process's performance
-                    # choice or handle. Persist the measured attempts by content.
-                    directory = store_path(store,"learning","compression")
-                    publication = @timed begin
-                        rows = sort!(collect(values(ledger.choices));by=row->(row.kind,row.consumer,row.scope,row.dependency))
-                        monitoring = Dict(String(k)=>v for (k,v) in ledger.monitoring)
-                        record = (;schema_version=1,decisions=rows,monitoring)
-                        id = semantic_hash(record)
-                        path = joinpath(directory,id * ".json")
-                        isfile(path) || atomic_json(path,record)
-                        (;id,stored_bytes=filesize(path))
-                    end
-                    atomic_json(store_path(store,"learning","compression-publication",publication.value.id*".json"),
-                        (;publication.value...,elapsed_ns=compression_ns(publication),allocated=publication.bytes))
+            snapshot=lock(ledger.lock) do
+                (;decisions=collect(values(ledger.choices)),monitoring=Dict(String(k)=>v for (k,v) in ledger.monitoring),
+                    join_inputs=join_snapshot_inputs(ledger.exact_joins))
+            end
+            exact_joins=join_measurement_snapshot(snapshot.join_inputs)
+            if !isempty(snapshot.decisions) || !isnothing(exact_joins)
+                directory=store_path(store,"learning","compression")
+                publication=@timed begin
+                    sort!(snapshot.decisions;by=row->(row.kind,row.consumer,row.scope,row.dependency))
+                    record=(;schema_version=1,snapshot.decisions,snapshot.monitoring)
+                    isnothing(exact_joins) || (record=merge(record,(;exact_joins)))
+                    id=semantic_hash(record)
+                    path=joinpath(directory,id*".json")
+                    isfile(path) || atomic_json(path,record)
+                    (;id,stored_bytes=filesize(path))
                 end
+                atomic_json(store_path(store,"learning","compression-publication",publication.value.id*".json"),
+                    (;publication.value...,elapsed_ns=compression_ns(publication),allocated=publication.bytes))
             end
         end
     end
@@ -104,7 +184,8 @@ negative cost decision changes the representation only. Each family uses one
 declared objective and preserves all other measured units separately."""
 function compression_choice(kind::Symbol,scope,dependencies,direct,alternative,certificate;
                             consumer,objective=:elapsed_ns,size_cost=nothing,current=()->true,
-                            default_alternative=true,setup_ns=0,setup_allocated=0,setup_token=nothing,lookup_ns=0,lookup_allocated=0,validation_context=nothing)
+                            default_alternative=true,setup_ns=0,setup_allocated=0,setup_token=nothing,lookup_ns=0,
+                            lookup_allocated=0,validation_context=nothing,shared_output_material=false)
     ledger = COMPRESSION_RUN[]
     if isnothing(ledger)
         return (;value=default_alternative ? alternative() : direct(),alternate=default_alternative)
@@ -127,7 +208,8 @@ function compression_choice(kind::Symbol,scope,dependencies,direct,alternative,c
             pop!(ledger.maintenance,(kind,scope_id),0)
         end
         measured_compression!(ledger,key,reads,direct,alternative,certificate,consumer,objective,
-            size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated,validation_context,wait_ns,maintenance,setup_token)
+            size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated,validation_context,wait_ns,maintenance,setup_token,
+            shared_output_material)
     end
     elapsed = Int(time_ns()-started)
     lock(ledger.lock) do
@@ -207,7 +289,8 @@ function charge_costs(prior;charges...)
 end
 
 function measured_compression!(ledger,key,reads,direct,alternative,certificate,consumer,objective,
-                              size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated,validation_context,wait_ns,maintenance,setup_token)
+                              size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated,validation_context,
+                              wait_ns,maintenance,setup_token,shared_output_material)
     kind,scope_id,dependency = key
     prior = lock(ledger.lock) do
         get(ledger.choices,key,nothing)
@@ -255,7 +338,7 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
         end
         return (;value=measured.value,alternate=chosen)
     end
-    base=measure_physical(direct)
+    base=live ? Base.ScopedValues.with(() -> measure_physical(direct),COMPRESSION_TRIAL=>:direct) : measure_physical(direct)
     account=plan_charge(account;direct_calls=1,direct_exclusive=base.exclusive,direct_bridge=base.bridge,direct_nested=base.nested)
     history = isnothing(prior) ? String[] : [prior.history;prior.status]
     uses = isnothing(prior) ? 1 : prior.uses+1
@@ -271,7 +354,7 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
         lock(() -> (ledger.choices[key]=row),ledger.lock)
         return (;value=base.value,alternate=false)
     end
-    opt=measure_physical(alternative)
+    opt=Base.ScopedValues.with(() -> measure_physical(alternative),COMPRESSION_TRIAL=>:alternative)
     check = @timed (live && current() ? certificate(base.value,opt.value) : nothing)
     check.value isa Union{Nothing,Bool} || throw(ArgumentError("Invalid compression certificate result"))
     measured_cost = @timed (isnothing(size_cost) ? nothing : size_cost(base.value,opt.value))
@@ -292,8 +375,14 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
         (;operands=(direct=source_write.value,alternative=alternative_write.value,context=context_write.value),
             direct_ns=compression_ns(source_write),alternative_ns=compression_ns(alternative_write))
     end
-    shared_ns=max(0,compression_ns(record)-record.value.direct_ns-record.value.alternative_ns)
-    account=plan_charge(account;direct_storage=record.value.direct_ns,alternative_storage=record.value.alternative_ns,
+    same_material=shared_output_material && check.value===true &&
+        record.value.operands.direct.sha256==record.value.operands.alternative.sha256
+    # When both routes certify identical serialized rows, the single stored
+    # object serves the paired proof. Whichever arm writes it first is immaterial.
+    direct_storage=same_material ? 0 : record.value.direct_ns
+    alternative_storage=same_material ? 0 : record.value.alternative_ns
+    shared_ns=max(0,compression_ns(record)-direct_storage-alternative_storage)
+    account=plan_charge(account;direct_storage,alternative_storage,
         common_storage=shared_ns)
     basis=account
     estimate=plan_cost(basis)
@@ -321,6 +410,7 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
         alternative_allocated=opt.bytes+setup_allocated+lookup_allocated,
         verification_allocated=check.bytes+measured_cost.bytes,uses,reuse_ns,reuse_allocated,
         paired_trials=isnothing(prior) ? 1 : prior.paired_trials+1)
+    shared_output_material && (row=merge(row,(;shared_output_material=same_material)))
     lock(ledger.lock) do
         ledger.choices[key] = row
     end

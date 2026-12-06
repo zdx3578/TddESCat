@@ -1,5 +1,5 @@
 """Constructive learning observations from original public events and actual consumers."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from functools import lru_cache
 from itertools import product
 import math
@@ -688,9 +688,113 @@ def stochastic_pruning(public,events):
     return results
 
 
+def exact_join_key(row):
+    return tuple(json.dumps(v,sort_keys=True,ensure_ascii=False,separators=(",",":")) for v in row)
+
+
+def verify_join_pair_material(left, right, pairs):
+    left_keys,right_keys=list(map(exact_join_key,left)),list(map(exact_join_key,right))
+    left_counts,right_counts=Counter(left_keys),Counter(right_keys)
+    expected=sum(n*right_counts[key] for key,n in left_counts.items())
+    if len(pairs)!=expected:
+        raise ValueError("Exact join omitted or added a duplicate-key pairing")
+    seen=set()
+    for pair in pairs:
+        if (len(pair)!=2 or any(type(n) is not int for n in pair) or not 1<=pair[0]<=len(left_keys)
+                or not 1<=pair[1]<=len(right_keys) or left_keys[pair[0]-1]!=right_keys[pair[1]-1]
+                or tuple(pair) in seen):
+            raise ValueError("Exact join returned an invalid or duplicate original row pair")
+        seen.add(tuple(pair))
+    return seen, {side:dict(distinct=len(counts),maximum=max(counts.values(),default=0))
+                  for side,counts in (("left",left_counts),("right",right_counts))}
+
+
+def checked_join_compression(row, context, direct, alternate):
+    left,right=context["left_keys"],context["right_keys"]
+    if (context["version"]!="exact-row-pairs/v1" or not left or not right or context["consumer"]!=row["consumer"]
+            or any(len(k)!=len(context["types"]["left"]) for k in left)
+            or any(len(k)!=len(context["types"]["right"]) for k in right)
+            or context["direct"]!=("index" if max(len(left),len(right))<=32 else "galley")
+            or {context["direct"],context["alternative"]}!={"index","galley"}):
+        raise ValueError("Join comparison changed its frozen key layout or physical routes")
+    left_digest,right_digest=digest(left),digest(right)
+    identity=digest(dict(left=left_digest,right=right_digest,scope=row["scope"]))
+    if (identity!=context["identity"] or sorted({identity,left_digest,right_digest})!=row["reads"] or
+            digest(row["reads"])!=row['dependency']):
+        raise ValueError("Exact join comparison changed its ordered key dependency")
+    first,frequency=verify_join_pair_material(left,right,direct)
+    second,_=verify_join_pair_material(left,right,alternate)
+    if direct!=sorted(direct) or alternate!=sorted(alternate) or context.get("frequency")!=frequency or context["frequency_ns"]<0:
+        raise ValueError("Exact join certificate lost canonical pairs or the measured frequency census")
+    return first==second
+
+
+def checked_join_account(snapshot, decisions, operation_deliveries):
+    if not isinstance(snapshot.get("generation"),str) or not all(snapshot.get(k) for k in ("host","cpu","julia","galley")):
+        raise ValueError("Physical join ledger omitted the executing native build")
+    cases=set()
+    totals=Counter()
+    paired=Counter()
+    lanes=defaultdict(Counter)
+    for row in snapshot["rows"]:
+        workload,backend,lane,counts=(row[k] for k in ("workload","backend","lane","counts"))
+        identity=json.dumps([workload,backend,lane],sort_keys=True)
+        if identity in cases or any(type(v)!=int or v<0 for v in counts.values()):
+            raise ValueError("Physical join counts are duplicated or unsigned")
+        cases.add(identity)
+        if (backend not in ("empty_input","index","galley","resumable-index","result_cache","failed")
+                or min(workload["left"],workload["right"],workload["columns"])<0
+                or counts["lock_wait_ns"]>counts["wall_ns"] or counts["verified_reuses"]>counts["deliveries"]
+                or counts["exclusive_ns"]+counts["nested_ns"]+counts["bridge_ns"]>counts["wall_ns"]
+                or counts["cache_hits"] and (backend!="result_cache" or counts["attempts"])
+                or counts["repeated"]>counts["requests"]):
+            raise ValueError("Physical join charge mixed work, cache reuse or an unavailable route")
+        if lane=="request" and (counts["attempts"] or counts["requests"]!=counts["deliveries"]+counts["failures"]):
+            raise ValueError("A physical trial was charged as an ordinary delivery")
+        if lane.startswith("paired_"):
+            if counts["deliveries"] or counts["requests"]:
+                raise ValueError("Paired physical attempts were published as ordinary connections")
+            paired[lane]+=counts["attempts"]
+        if lane.startswith("outer_trial") and (counts["requests"] or counts["deliveries"]):
+            raise ValueError("A nested physical attempt was counted as an independent request")
+        totals.update(counts)
+        lanes[lane].update(counts)
+    trials=sum(r["paired_trials"] for r in decisions if r["consumer"]=="exact-relation-join")
+    if (snapshot["requests"]!=totals["requests"] or snapshot["distinct_exact_requests"]>totals["requests"]
+            or trials>min(paired["paired_direct"],paired["paired_alternative"])):
+        raise ValueError("Physical join ledger omitted a request or its comparison attempts")
+    if len({r["id"] for r in snapshot["open"]})!=len(snapshot["open"]) or any(r["status"]!="open" for r in snapshot["open"]):
+        raise ValueError("Resumable joins repeated a checkpoint or completion")
+    samples=snapshot["delivered"]
+    expected={k:v for k,v in operation_deliveries.items() if k.startswith(snapshot["generation"]+"/")}
+    if ({r["request"]:r for r in samples}!=expected or len(samples)!=len(expected) or len(samples)>totals["deliveries"]
+            or any(not 1<=int(r["request"].rsplit("/",1)[-1])<=snapshot["requests"] for r in samples)):
+        raise ValueError("Physical join deliveries do not match the ordinary consumers' operation receipts")
+    suggestions={s["id"] for s in snapshot["suggestions"]}
+    if len(suggestions)!=len(snapshot["suggestions"]) or any(s not in suggestions for s,_ in snapshot["routed"]):
+        raise ValueError("A physical factor lost its original construction suggestion")
+    count_fields=("requests","deliveries","attempts","failures","repeated","verified_reuses","fragments","cache_hits","invalidations")
+    return dict(generation=snapshot["generation"],totals={k:totals[k] for k in count_fields},
+                by_stage={k:dict(v) for k,v in lanes.items()},completed_comparisons=trials,
+                stages=dict(paired),incomplete=len(snapshot["open"]),suggestions=snapshot["suggestions"],routed=snapshot["routed"])
+
+
 def compressions(public):
     outcomes=defaultdict(list)
     base=public/"learning"
+    deliveries={}
+    for operation in (base/"operations").glob("*.json"):
+        evidence=load(operation)
+        if evidence.get("family")!="relations" or evidence.get("operation")!="Join" or "body" not in evidence:
+            continue
+        body=evidence["body"]
+        join=body.get("join") or {}
+        ref=join.get("request") or body.get("execution")
+        if ref:
+            if ref in deliveries:
+                raise ValueError("An exact join delivery was published twice")
+            deliveries[ref]=dict(request=ref,backend=body["backend"],cutoff=evidence["cutoff"],
+                pairs=len(join["pairs"]) if join else None,consumer="exact-relation-join" if join else "relation-execution")
     for path in (base/"compression").glob("*.json"):
         data=load(path)
         if digest(data)!=path.stem:
@@ -701,6 +805,12 @@ def compressions(public):
         published=load(receipt)
         if published["id"]!=path.stem or published["stored_bytes"]!=path.stat().st_size:
             raise ValueError("Compression publication differs from its physical artifact")
+        if "exact_joins" in data:
+            physical=checked_join_account(data["exact_joins"],data["decisions"],deliveries)
+            generations={r["generation"] for r in outcomes["exact_join_workload"]}
+            if physical["generation"] in generations:
+                raise ValueError("Physical join process was counted more than once")
+            outcomes["exact_join_workload"].append(physical)
         for row in data["decisions"]:
             op=row.get("operands")
             if not op or "total" not in row:
@@ -721,7 +831,18 @@ def compressions(public):
                 artifacts[name]=raw
             a,b=artifacts["direct"],artifacts["alternative"]
             kind=row["kind"]
-            if kind=="raw":
+            if kind=="relation" and row["consumer"]=="exact-relation-join":
+                env=op["context"]
+                directory=public/"blobs" if env.get("storage")=="blobs" else base/"compression-operands"
+                raw=(directory/env["sha256"]).read_bytes()
+                if sha256(raw).hexdigest()!=env["sha256"] or len(raw)!=env["bytes"]:
+                    raise ValueError("Join instance certificate changed its frozen request")
+                equal=checked_join_compression(row,json.loads(raw),json.loads(a),json.loads(b))
+                if row.get("shared_output_material") and (not equal or op["direct"]["sha256"]!=op["alternative"]["sha256"] or
+                        row["account"]["direct_storage"] or row["account"]["alternative_storage"] or
+                        row["account"]["common_storage"]!=row["total"]["record_ns"]):
+                    raise ValueError("A shared pair certificate was charged to only one exact route")
+            elif kind=="raw":
                 equal=zlib.decompress(b)==a
             elif kind=="search":
                 equal=set(map(tuple,json.loads(a)))==set(map(tuple,json.loads(b)))
@@ -994,7 +1115,8 @@ def observe(public: Path, *, mechanisms=None, functions=None):
     validated=numeric["P20.numeric_domain"][1]["verified_queries"]
     consumed=numeric["P25.constructed_definition"][1]["prospective_uses"]
     physical={"raw","relation","algebra","semantic","program","state","search"}
-    preserved={k for k,v in compression.items() if any(r["equivalent"] and r["uses"]>1 and r["paired"] and "record_storage_bytes" in r["total"] for r in v)}
+    preserved={k for k,v in compression.items() if k in physical and
+        any(r["equivalent"] and r["uses"]>1 and r["paired"] and "record_storage_bytes" in r["total"] for r in v)}
     revisions=[]
     checked={(r["event"],r["query"]):r["status"] for r in validated}
     by_version=defaultdict(list)

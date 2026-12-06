@@ -2,6 +2,21 @@ import Galley
 
 const GALLEY_QUERY_LOCK = ReentrantLock()
 const GALLEY_JOIN_SCHEDULER = Galley.galley_scheduler(;cache=true)
+const EXACT_JOIN_VERSION = "exact-row-pairs/v1"
+const JOIN_DEFINITION_CONTEXT = Base.ScopedValues.ScopedValue{Tuple}(())
+const GALLEY_JOIN_WAIT = Base.ScopedValues.ScopedValue{Union{Nothing,Ref{Int}}}(nothing)
+
+join_backend_version()=string(Base.pkgversion(Galley))
+
+struct ExactJoinPairResult
+    pairs::Vector{Tuple{Int,Int}}
+    backend::String
+end
+
+function compression_operand(store,kind,result::ExactJoinPairResult;shared=false)
+    kind==:relation || throw(ArgumentError("Exact row pairs need a relation certificate"))
+    return compression_operand(store,:join_pair_material,sort(result.pairs);shared)
+end
 
 function indexed_join_pairs(left_keys,right_keys)
     postings = Dict{Tuple,Vector{Int}}()
@@ -12,13 +27,163 @@ function indexed_join_pairs(left_keys,right_keys)
     return [(i,j) for (i,key) in enumerate(left_keys) for j in get(postings,key,absent)]
 end
 
-function exact_join_pairs(left_keys,right_keys)
-    # Tiny relations can stay in their ordered logical columns without
-    # constructing and lowering sparse tensors for an equality join.
-    if max(length(left_keys),length(right_keys)) <= 32
-        return indexed_join_pairs(left_keys,right_keys)
+function expected_join_pair_count(left_keys,right_keys)
+    frequency=Dict{Tuple,Int}()
+    for key in right_keys
+        frequency[key]=get(frequency,key,0)+1
     end
-    return galley_join_pairs(left_keys,right_keys)
+    return sum((BigInt(get(frequency,key,0)) for key in left_keys);init=BigInt(0))
+end
+
+function exact_join_pair_certificate(left_keys,right_keys,direct,alternative)
+    expected=expected_join_pair_count(left_keys,right_keys)
+    function verified(result)
+        pairs=result.pairs
+        length(pairs)==expected && allunique(pairs) || return false
+        return all(1<=l<=length(left_keys) && 1<=r<=length(right_keys) && isequal(left_keys[l],right_keys[r]) for (l,r) in pairs)
+    end
+    return verified(direct) && verified(alternative) && Set(direct.pairs)==Set(alternative.pairs)
+end
+
+function execute_join_backend(left_keys,right_keys,backend)
+    if backend=="empty_input"
+        return ExactJoinPairResult(Tuple{Int,Int}[],backend)
+    end
+    pairs=backend=="index" ? indexed_join_pairs(left_keys,right_keys) : galley_join_pairs(left_keys,right_keys)
+    return ExactJoinPairResult(pairs,backend)
+end
+
+function measured_join_backend(ledger,workload,left_keys,right_keys,backend,lane)
+    started=time_ns()
+    workload=merge(workload,(cold=exact_join_cold!(ledger,workload.consumer,backend),))
+    parent=PHYSICAL_STAGE[]
+    waiting=Ref(0)
+    measured=try
+        measure_physical() do
+            Base.ScopedValues.with(() -> execute_join_backend(left_keys,right_keys,backend),GALLEY_JOIN_WAIT=>waiting)
+        end
+    catch
+        elapsed=Int(time_ns()-started)
+        charge_join!(ledger,workload,backend,lane;attempts=1,failures=1,wall_ns=elapsed,
+            exclusive_ns=max(0,elapsed-waiting[]),bridge_ns=waiting[],lock_wait_ns=waiting[])
+        rethrow()
+    end
+    isnothing(parent) || begin
+        parent.bridge+=measured.bridge
+        parent.nested+=measured.nested
+    end
+    charge_join!(ledger,workload,backend,lane;attempts=1,pairs=length(measured.value.pairs),wall_ns=compression_ns(measured),
+        allocated=measured.bytes,exclusive_ns=measured.exclusive,bridge_ns=measured.bridge,nested_ns=measured.nested,
+        lock_wait_ns=waiting[])
+    return measured.value
+end
+
+function join_key_frequency(keys)
+    counts=Dict{Tuple,Int}()
+    for key in keys
+        counts[key]=get(counts,key,0)+1
+    end
+    return (distinct=length(counts),maximum=maximum(values(counts);init=0))
+end
+
+function note_join_suggestions!(ledger,context,request,identity,distribution)
+    definitions=get(context,:definitions,())
+    expressions=get(context,:attribute_columns,())
+    (isempty(definitions) || isempty(expressions)) && return
+    dist=distribution.value
+    max(dist.left.maximum,dist.right.maximum)>1 || return
+    library=current_learning_library(store_path(ledger.store,"publication"))
+    entries=Set(e["stable_id"] for e in library.snapshot.entries)
+    all(in(entries),definitions) || return
+    for column in expressions
+        column.definition in entries || continue
+        id=semantic_hash([column,definitions,identity])
+        suggestion=(;id,request,identity,column,definitions,library=library.snapshot.version,cutoff=get(context,:cutoff,nothing),
+            before=get(context,:before,nothing),reads=get(context,:reads,String[]))
+        lock(ledger.lock) do
+            get!(ledger.exact_joins.suggestions,id,suggestion)
+        end
+    end
+end
+
+"""Deliver one result from the physical route that actually computed these exact public row pairs."""
+function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
+    ledger=COMPRESSION_RUN[]
+    empty_input=isempty(left_keys) || isempty(right_keys)
+    direct=empty_input ? "empty_input" : max(length(left_keys),length(right_keys))<=32 ? "index" : "galley"
+    if isnothing(ledger)
+        result=execute_join_backend(left_keys,right_keys,direct)
+        return (;result.pairs,result.backend,request=nothing)
+    end
+    started=time_ns()
+    types=get(request_context,:types,(;left=(),right=()))
+    columns=isempty(left_keys) ? (isempty(right_keys) ? length(types.left) : length(first(right_keys))) : length(first(left_keys))
+    dimensions=(;consumer,left=length(left_keys),right=length(right_keys),columns,types)
+    if !isnothing(COMPRESSION_TRIAL[])
+        result=measured_join_backend(ledger,merge(dimensions,(first=false,)),left_keys,right_keys,direct,"outer_trial")
+        return (;result.pairs,result.backend,request=nothing)
+    end
+
+    adaptive=consumer=="exact-relation-join" && !empty_input
+    layout=get(request_context,:layout,())
+    key_material=adaptive ? @timed((;left=semantic_hash(compression_wire(left_keys)),right=semantic_hash(compression_wire(right_keys)),
+        scope=semantic_hash([consumer,EXACT_JOIN_VERSION,join_backend_version(),types,layout]))) : nothing
+    keys_digest=isnothing(key_material) ? nothing : key_material.value
+    exact_identity=isnothing(keys_digest) ? nothing : semantic_hash(keys_digest)
+    request=next_join_request!(ledger,exact_identity)
+    workload=merge(dimensions,(;request.first))
+    paired=Ref(false)
+    carried=false
+    result=try
+        if !adaptive || request.first
+            measured_join_backend(ledger,workload,left_keys,right_keys,direct,"ordinary")
+        else
+            alternative=direct=="index" ? "galley" : "index"
+            function backend(name)
+                stage=COMPRESSION_TRIAL[]
+                paired[] |= !isnothing(stage)
+                lane=isnothing(stage) ? "ordinary" : stage==:direct ? "paired_direct" : "paired_alternative"
+                return measured_join_backend(ledger,workload,left_keys,right_keys,name,lane)
+            end
+            distribution=Ref{Any}(nothing)
+            validated=Ref(false)
+            function certificate(a,b)
+                validated[]=exact_join_pair_certificate(left_keys,right_keys,a,b)
+                distribution[]=@timed (;left=join_key_frequency(left_keys),right=join_key_frequency(right_keys))
+                return validated[]
+            end
+            reads=[keys_digest.left,keys_digest.right,exact_identity]
+            selected=compression_choice(:relation,keys_digest.scope,reads,()->backend(direct),()->backend(alternative),
+                certificate;consumer,default_alternative=false,lookup_ns=compression_ns(key_material),lookup_allocated=key_material.bytes,
+                shared_output_material=true,
+                validation_context=()->(;left_keys,right_keys,types,layout,request_context,request=request.id,
+                    identity=exact_identity,consumer,direct,alternative,version=EXACT_JOIN_VERSION,
+                    frequency=isnothing(distribution[]) ? nothing : distribution[].value,
+                    frequency_ns=isnothing(distribution[]) ? 0 : compression_ns(distribution[])))
+            validated[] && note_join_suggestions!(ledger,request_context,request.id,exact_identity,distribution[])
+            carried=selected.alternate && !paired[]
+            selected.value
+        end
+    catch
+        charge_join!(ledger,workload,"failed","request";requests=1,failures=1,repeated=Int(!request.first),
+            wall_ns=Int(time_ns()-started),identity_ns=isnothing(key_material) ? 0 : compression_ns(key_material),
+            identity_allocated=isnothing(key_material) ? 0 : key_material.bytes)
+        rethrow()
+    end
+    charge_join!(ledger,workload,result.backend,"request";requests=1,deliveries=1,pairs=length(result.pairs),
+        repeated=Int(!request.first),verified_reuses=Int(carried),wall_ns=Int(time_ns()-started),
+        identity_ns=isnothing(key_material) ? 0 : compression_ns(key_material),
+        identity_allocated=isnothing(key_material) ? 0 : key_material.bytes)
+    return (;result.pairs,result.backend,request=request.id)
+end
+
+function exact_join_pairs(left_keys,right_keys)
+    if isnothing(COMPRESSION_RUN[])
+        return execute_exact_join(left_keys,right_keys;consumer="role-binding").pairs
+    end
+    keys=isempty(left_keys) ? right_keys : left_keys
+    shape=isempty(keys) ? () : map(v->string(typeof(v)),first(keys))
+    return execute_exact_join(left_keys,right_keys;consumer="role-binding",request_context=(types=(left=shape,right=shape),)).pairs
 end
 
 """Return exact row pairs for an equality join over externally encoded keys."""
@@ -34,7 +199,13 @@ function galley_join_pairs(left_keys::AbstractVector{<:Tuple}, right_keys::Abstr
     left = Galley.lazy(indicator(left_codes))
     right = Galley.lazy(indicator(right_codes))
     contraction = Galley.tensordot(left,right,((2,),(2,));mult_op=(&),add_op=(|),init=false)
+    start=time_ns()
     tensor = lock(GALLEY_QUERY_LOCK) do
+        wait=Int(time_ns()-start)
+        counter=GALLEY_JOIN_WAIT[]
+        isnothing(counter) || (counter[]+=wait)
+        stage=PHYSICAL_STAGE[]
+        isnothing(stage) || (stage.bridge+=wait)
         Galley.compute(contraction;ctx=GALLEY_JOIN_SCHEDULER)
     end
     size(tensor) == (length(left_keys),length(right_keys)) || error("Galley returned an invalid join domain")

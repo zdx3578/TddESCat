@@ -403,27 +403,53 @@ function finite_relation_result(evaluation, kind, header, rows, tables; detail=n
         domain_complete,all(table->table.witnesses_complete,tables),completion,role)
 end
 
-function record_relation_operation!(evaluation,operation,tables,layout,result,backend)
+function record_relation_operation!(evaluation,operation,tables,layout,result,backend;join=nothing,execution=nothing)
     isnothing(OPERATION_RECEIPTS[]) && return result
+    operation=="Join" && !isnothing(COMPRESSION_TRIAL[]) && return result
     work = sum(t->length(t.rows),tables) + length(result.rows)
+    isnothing(join) || (work+=length(join.pairs))
     record_operation!("relations",operation,work) do
+        cutoff=OPERATION_RECEIPTS[].recorder.before_ref
+        if !isnothing(join)
+            sample_join_delivery!(join.request,backend,cutoff,length(join.pairs),"exact-relation-join")
+        elseif !isnothing(execution)
+            sample_join_delivery!(execution,backend,cutoff,nothing,"relation-execution")
+        end
         sources = Set{String}()
         memo = Dict{String,NamedTuple}()
         function wire(t)
             rows = map(sort!(collect(t.rows);by=x->repr(first(x)))) do (row,ref)
                 support = relation_support(evaluation,ref;memo)
                 union!(sources,support.events)
-                (;values=row,sources=sort!(collect(support.events)),valid=support.valid)
+                base=(;values=row,sources=sort!(collect(support.events)),valid=support.valid)
+                isnothing(join) ? base : merge(base,(;witness=ref))
             end
-            (;columns=t.columns,closed=t.enumerated && t.domain_complete,rows)
+            base=(;columns=t.columns,closed=t.enumerated && t.domain_complete,rows)
+            return isnothing(join) ? base : merge(base,(;scope=scope_identity(t.scope),t.enumerated,t.domain_complete,
+                t.witnesses_complete,t.completion_ref,role=string(t.role)))
         end
         inputs,output = wire.(tables),wire(result)
-        (;backend,scope=scope_identity(evaluation.scope),layout,inputs,output,sources=sort!(collect(sources)))
+        info=(;backend,scope=scope_identity(evaluation.scope),layout,inputs,output,sources=sort!(collect(sources)))
+        isnothing(execution) || (info=merge(info,(;execution)))
+        if !isnothing(join)
+            proof=Dict{String,Any}()
+            for ref in values(result.rows)
+                node=proof[ref]=evaluation.witnesses[ref]
+                if node["kind"]=="or"
+                    for parent in node["parents"]
+                        proof[parent]=evaluation.witnesses[parent]
+                    end
+                end
+            end
+            isnothing(result.completion_ref) || (proof[result.completion_ref]=evaluation.witnesses[result.completion_ref])
+            info=merge(info,(;join,proof))
+        end
+        info
     end
     return result
 end
 
-function exact_relation_join(evaluation, left, right, layout)
+function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_columns=())
     domains=(scope_identity(evaluation.scope),scope_identity(left.scope),scope_identity(right.scope))
     if !(domains[1]==domains[2]==domains[3])
         record_operation!("relation_contract","different_join_domains",length(left.rows)+length(right.rows)) do
@@ -435,10 +461,15 @@ function exact_relation_join(evaluation, left, right, layout)
     header = joined_columns(left.columns,right.columns,shared,output,distinct)
     key(row,side) = Tuple(row[pair[side]+1] for pair in shared)
     left_rows, right_rows = collect(left.rows), collect(right.rows)
-    row_pairs = exact_join_pairs([key(row,1) for (row,_) in left_rows],
-        [key(row,2) for (row,_) in right_rows])
+    types=(;left=Tuple(left.columns[a+1][1] for (a,_) in shared),right=Tuple(right.columns[b+1][1] for (_,b) in shared))
+    inputs=sort!(unique([(name=r.name,pattern=r.pattern,digest=r.digest,completion=r.completion_ref) for r in reads]);
+        by=canonical_bytes)
+    definitions=JOIN_DEFINITION_CONTEXT[]
+    context=(;types,layout,definitions,attribute_columns,before=evaluation.scope.frame_ref,cutoff=evaluation.cutoff,reads=inputs)
+    joined=execute_exact_join([key(row,1) for (row,_) in left_rows],[key(row,2) for (row,_) in right_rows];
+        consumer="exact-relation-join",request_context=context)
     result = Dict{Tuple,Vector{String}}()
-    for (l,r) in row_pairs
+    for (l,r) in joined.pairs
         lrow,lref = left_rows[l]
         rrow,rref = right_rows[r]
         row = (lrow...,rrow...)
@@ -448,8 +479,9 @@ function exact_relation_join(evaluation, left, right, layout)
         push!(get!(Vector{String},result,values),witness)
     end
     table = finite_relation_result(evaluation,"join",header,result,[left,right];detail=layout)
-    backend = max(length(left_rows),length(right_rows))>32 && !isempty(left_rows) && !isempty(right_rows) ? "galley" : "index"
-    return record_relation_operation!(evaluation,"Join",[left,right],layout,table,backend)
+    isnothing(OPERATION_RECEIPTS[]) && return table
+    join=(;joined.request,joined.pairs,left=first.(left_rows),right=first.(right_rows),context)
+    return record_relation_operation!(evaluation,"Join",[left,right],layout,table,joined.backend;join)
 end
 
 function exact_count_distinct(evaluation,input,domain,layout)
@@ -788,8 +820,9 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
             append!(deps,[semantic_hash([read.name,read.pattern,read.digest,read.completion_ref]) for read in values(previous.reads)])
             # The materialized table points into this very evaluation's proof
             # DAG. Reads include witnessed absences and incomplete domains.
+            equivalent(a,b)=scope_identity(a.scope)==scope_identity(b.scope) && same_relation(a,b)
             chosen = compression_choice(:relation,content_hash(last(key)),deps,()->apply(node,parent),
-                ()->copy_relation_table(previous.table),same_relation;consumer="finite-relation-query",
+                ()->copy_relation_table(previous.table),equivalent;consumer="finite-relation-query",
                 setup_ns=previous.setup_ns,setup_allocated=previous.setup_allocated,setup_token=string(objectid(previous.table.rows)),
                 lookup_ns=compression_ns(check),lookup_allocated=check.bytes)
             record!(previous.reads,parent)
@@ -809,7 +842,9 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
         node["kind"] == "Call" || error("Expected relation operator")
         name = node["operator"]
         if haskey(definitions,name)
-            return evaluate(instantiate_wire(definitions[name]["body"],node["args"]),reads)
+            body=instantiate_wire(definitions[name]["body"],node["args"])
+            chain=JOIN_DEFINITION_CONTEXT[]
+            return Base.ScopedValues.with(() -> evaluate(body,reads),JOIN_DEFINITION_CONTEXT=>(chain...,name))
         end
         op = registry[name]
         operation = op["descriptor"]["kind"]
@@ -834,6 +869,24 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
             args = [evaluate(child,reads) for child in node["args"]]
             table = if operation == "ExpectedRows"
                 exact_expected_rows(evaluation,args,op,header,registry,definitions)
+            elseif operation == "Join"
+                columns=NamedTuple[]
+                if !isempty(JOIN_DEFINITION_CONTEXT[]) && evaluation.scope.phase=="before"
+                    for (side,operand) in enumerate(node["args"])
+                        id=get(operand,"operator",nothing)
+                        haskey(definitions,id) || continue
+                        operand_header=before_residual_header(signature,definitions[id])
+                        isnothing(operand_header) && continue
+                        for key in layout["shared"]
+                            col=key[side]
+                            sort,phase=operand_header[col+1]
+                            sort in ("Integer","Color") || continue
+                            push!(columns,(;definition=id,column=col,sort,phase,side))
+                        end
+                    end
+                end
+                members=isnothing(reads) ? values(evaluation.reads) : values(reads)
+                exact_relation_join(evaluation,args...,layout;reads=members,attribute_columns=columns)
             else
                 apply_relation_operator(evaluation,operation,args,layout)
             end

@@ -219,6 +219,77 @@ def public_read_set(rows, cutoff, sequence):
     return bool(rows) and all(r in sequence and sequence[r]<=sequence[cutoff] for r in rows)
 
 
+def checked_join_operation(info):
+    from tests.bench.v14_construction_process import verify_join_pair_material
+
+    join=info["join"]
+    tables, output, layout=info["inputs"],info["output"],info["layout"]
+    left,right=join["left"],join["right"]
+    backend=info["backend"]
+    if (backend not in ("index","galley","empty_input") or (backend=="empty_input")!=(not left or not right)
+            or any(t["scope"]!=info["scope"] for t in [*tables,output])):
+        raise ValueError("Exact join route or evaluation scope differs from its input")
+    ordered=[left,right]
+    input_rows=[{key(row["values"]):row for row in table["rows"]} for table in tables]
+    if any(len(values)!=len(rows) or set(map(key,values))!=rows.keys() for values,rows in zip(ordered,input_rows)):
+        raise ValueError("Exact join certificate refers to different original input rows")
+    if any(a<0 or b<0 or tables[0]["columns"][a]!=tables[1]["columns"][b] for a,b in layout["shared"]):
+        raise ValueError("Exact join changed a shared column type or phase")
+    header=tables[0]["columns"]+tables[1]["columns"]
+    if (output["columns"]!=[header[i] for i in layout["output"]] or
+            any(k<0 or k>=len(header) for k in layout["output"]) or len(set(layout["output"]))!=len(layout["output"])):
+        raise ValueError("Exact join changed its ordered projection header")
+    for flag in ("enumerated","domain_complete","witnesses_complete"):
+        if output[flag] is not all(t[flag] for t in tables):
+            raise ValueError("Exact join changed its source completeness")
+    if any(t["closed"]!=(t["enumerated"] and t["domain_complete"]) or t["closed"]!=(t["completion_ref"] is not None)
+           for t in [*tables,output]):
+        raise ValueError("An unread relation was closed by its empty output")
+    roles={t["role"] for t in tables}
+    role="prediction" if "prediction" in roles else "input" if "input" in roles else "observation"
+    if output["role"]!=role:
+        raise ValueError("Exact join changed its observation or prediction role")
+    left_keys=[[x[i] for i,_j in layout["shared"]] for x in left]
+    right_keys=[[y[j] for _i,j in layout["shared"]] for y in right]
+    pairs,_=verify_join_pair_material(left_keys,right_keys,join["pairs"])
+    read_proofs={}
+
+    def witness(kind, parents, detail):
+        body=dict(kind=kind,parents=sorted(set(parents)),detail=detail,event_reads=[],scope=info["scope"])
+        ref="witness-"+sha256(key(body).encode()).hexdigest()
+        read_proofs[ref]=body
+        return ref
+
+    projected={}
+    for l,r in pairs:
+        x,y=left[l-1],right[r-1]
+        both=x+y
+        if any(both[a]==both[b] for a,b in layout["distinct"]):
+            continue
+        value=key([both[i] for i in layout["output"]])
+        parents=[input_rows[0][key(x)]["witness"],input_rows[1][key(y)]["witness"]]
+        conjunction=witness("and",parents,[layout["shared"],layout["output"],layout["distinct"],both])
+        sources=set(input_rows[0][key(x)]["sources"])|set(input_rows[1][key(y)]["sources"])
+        group=projected.setdefault(value,dict(proofs=set(),sources=set(),valid=False))
+        group["proofs"].add(conjunction)
+        if input_rows[0][key(x)]["valid"] and input_rows[1][key(y)]["valid"]:
+            group["valid"]=True
+            group["sources"].update(sources)
+    actual={key(r["values"]):r for r in output["rows"]}
+    if actual.keys()!=projected.keys():
+        raise ValueError("Exact join delivered a different projected row set")
+    for value,row in actual.items():
+        paths=projected[value]
+        ref=next(iter(paths["proofs"])) if len(paths["proofs"])==1 else witness("or",paths["proofs"],None)
+        if row["witness"]!=ref or row["valid"] is not paths["valid"] or set(row["sources"])!=paths["sources"]:
+            raise ValueError("Exact join lost a contributing witness or its complete support")
+    if output["closed"] and witness("join_complete",[t["completion_ref"] for t in tables],layout)!=output["completion_ref"]:
+        raise ValueError("Exact join changed its original completion witness")
+    if read_proofs!=info["proof"]:
+        raise ValueError("Exact join proof no longer preserves all distinct source combinations")
+    return join.get("request")
+
+
 def finite_relation(info, op, state, ref):
     tables, out, layout = info["inputs"], info["output"], info["layout"]
     rows = [set(tuple(map(key,r["values"])) for r in t["rows"]) for t in tables]
@@ -226,6 +297,8 @@ def finite_relation(info, op, state, ref):
     first = rows[0]
     duplicate = False
     if op=="Join":
+        if "join" in info:
+            checked_join_operation(info)
         shared, output = layout["shared"], layout["output"]
         paths = [tuple((x+y)[i] for i in output) for x in first for y in rows[1]
                  if all(x[i]==y[j] for i,j in shared) and all((x+y)[i]!=(x+y)[j] for i,j in layout["distinct"])]
@@ -260,7 +333,7 @@ def finite_relation(info, op, state, ref):
         state.record("P10","shared_binding",ref)
     if duplicate:
         state.record("P10","repeated_path",ref)
-    if op=="Join" and info["backend"]=="galley" and actual:
+    if op=="Join" and info["backend"]=="galley" and (actual or info.get("join",{}).get("request")):
         state.record("I03","galley_join",ref)
         state.record("I03","consumer",ref)
         if duplicate:

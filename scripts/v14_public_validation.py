@@ -2346,12 +2346,14 @@ def receipt_boundary(event, prior, response):
     return "continuous"
 
 
-def checked_construction_sources(check, event, prior, response):
+def checked_construction_sources(check, event, prior, response, *, required=False):
     from tests.bench.v14_computation_process import digest
 
     feedback=check.get("public_relation_feedback") or {}
     rows=feedback.get("construction_sources",())
     if not rows:
+        if required:
+            raise ValueError("Confirmed intervention omitted its construction source")
         return
     problems={q["id"]:q for q in feedback["residual_questions"]}
     original, frames=prior["frame"][-1],response["frame"]
@@ -2365,11 +2367,15 @@ def checked_construction_sources(check, event, prior, response):
         q=r["source_query"]
         scope=r["read_scope"]
         binding=r["before_binding"]
+        version=r.get("family_version",0)
+        if version not in (0,1):
+            raise ValueError("Construction question has an unknown family contract")
+        rule={k:v for k,v in binding.items() if k!="source_contract"} if binding is not None and version==1 else binding
         action=[event["action"]["id"],event["action"].get("x",-1),event["action"].get("y",-1)]
         if (r["kind"]!="construction_source" or r["event"]!=event["event_id"] or r["before"]!=event["before_ref"]
                 or r["cutoff"]!=event["sequence"] or r["response"]!=event["response_blob"] or r["action"]!=event["action"]
                 or r["domain"]!=domain or r["group"]!=feedback["confirmation_group"]
-                or r["question_family"]!=digest([domain,action,scope,binding])
+                or r["question_family"]!=digest([domain,action,scope,rule])
                 or row["id"]!="construction-source/"+semantic_digest([r["event"],q]) or row["id"] in ids):
             raise ValueError("Construction source changed its original confirmation, query or command")
         ids.add(row["id"])
@@ -9175,7 +9181,8 @@ def audit_game(public, game):
             checked_partition_sources(decision,prediction,event,earlier,receipt,verified_partition_members)
             program_role_source=checked_reused_program_role(public,decision,check,prediction,event,prior,receipt)
             question_effects = {}
-            checked_construction_sources(check,event,prior,response)
+            checked_construction_sources(check,event,prior,response,
+                required=new_comparison_version==1 and not closure_session.get("frozen",False))
             joint_output_gains=[] if closure_session.get("cognitive_closure_version",0)>=26 or "joint_output_gains" in check else None
             output_observation_gains=[]
             typed_control_gains=[]

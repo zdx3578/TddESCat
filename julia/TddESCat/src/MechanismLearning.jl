@@ -1595,7 +1595,8 @@ const RESIDUAL_OUTPUT_SEED_VERSION=4
 function queue_output_seeds!(task,seeds)
     isempty(seeds) && return
     pending=Set(s.program for s in task.seeds)
-    prepend!(task.seeds,[s for s in seeds if s.program ∉ pending && !haskey(task.front.tested,s.program)])
+    fresh=unique(s->s.program,[s for s in seeds if s.program ∉ pending && !haskey(task.front.tested,s.program)])
+    prepend!(task.seeds,fresh)
 end
 
 function extend_output_construction!(knowledge,probe,relation,observations,library)
@@ -1652,7 +1653,10 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
     positive_integer(query_work) || throw(ArgumentError("Invalid output evaluation slice"))
     bank=knowledge.constructions
     activated=NamedTuple[]
-    library=nothing
+    ledger=COMPRESSION_RUN[]
+    suggestions=!isnothing(ledger) && lock(() -> !isempty(ledger.exact_joins.suggestions),ledger.lock)
+    library=suggestions ? current_learning_library(directory) : nothing
+    suggestions && stage_join_attribute_suggestions!(knowledge,library)
     for _ in 1:work
         isempty(bank.queue) && break
         key=popfirst!(bank.queue)
@@ -1700,6 +1704,9 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
                 if isempty(missing)
                     append!(seeds,residual_output_seeds(task.front,task.family;required_attribute=attribute,diagnostics))
                     append!(seeds,joint_prediction_seeds(task.front;required_attribute=attribute,diagnostics))
+                    for parents_in_scope in reopened_joint_parent_scopes(knowledge,task,attribute)
+                        append!(seeds,joint_prediction_seeds(task.front;required_attribute=attribute,parents_in_scope,diagnostics))
+                    end
                     for parent in output_construction_seeds(task.front,task.family)
                         hasproperty(parent,:prediction_probe) || continue
                         prior=get(get(task.front.tested,parent.program,(;)),:forecasts,nothing)

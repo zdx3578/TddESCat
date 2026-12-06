@@ -163,15 +163,98 @@ function advance_relation_product!(run,evaluation,node,f)
     end
 end
 
+function resumable_join_workload(args,layout)
+    shared=layout["shared"]
+    return (consumer="relation-execution",left=length(args[1].rows),right=length(args[2].rows),columns=length(shared),
+        types=(left=Tuple(args[1].columns[i+1][1] for (i,_) in shared),
+               right=Tuple(args[2].columns[j+1][1] for (_,j) in shared)),first=false)
+end
+
+function resumable_join_key(run)
+    return (run.identity,objectid(run),run.position)
+end
+
+function invalidate_join_measurement!(run)
+    ledger=COMPRESSION_RUN[]
+    isnothing(ledger) && return
+    key=resumable_join_key(run)
+    row=lock(() -> pop!(ledger.exact_joins.resumable,key,nothing),ledger.lock)
+    isnothing(row) || charge_join!(ledger,row.workload,"resumable-index",row.lane;invalidations=1)
+end
+
+function advance_resumable_join!(run,evaluation,node,args,budget)
+    function execute()
+        isnothing(run.frontier) && (run.frontier=begin_relation_product(args))
+        f=run.frontier
+        work=1
+        advance_relation_product!(run,evaluation,node,f)
+        while !f.done && work<budget
+            advance_relation_product!(run,evaluation,node,f)
+            work+=1
+        end
+        result=f.done ? finite_relation_result(evaluation,"join",node.header,f.rows,args;detail=node.layout) : nothing
+        return (;work,result)
+    end
+    ledger=COMPRESSION_RUN[]
+    if isnothing(ledger)
+        value=execute()
+        return (;value...,request=nothing)
+    end
+    key=resumable_join_key(run)
+    workload=resumable_join_workload(args,node.layout)
+    lane=isnothing(COMPRESSION_TRIAL[]) ? "resumable" : "outer_trial_resumable"
+    started=time_ns()
+    info,first=lock(ledger.lock) do
+        old=get(ledger.exact_joins.resumable,key,nothing)
+        isnothing(old) || return (old,false)
+        request=lane=="resumable" ? next_join_request!(ledger,nothing).id : nothing
+        id=something(request,string(ledger.exact_joins.generation,"/trial/",key[2],"/",key[3]))
+        entry=(;id,request,execution=run.identity,node=run.position,workload,lane,status="open",
+            resumed=!isnothing(run.frontier),fragments=0)
+        ledger.exact_joins.resumable[key]=entry
+        (entry,true)
+    end
+    measured=try
+        measure_physical(execute)
+    catch
+        lock(() -> delete!(ledger.exact_joins.resumable,key),ledger.lock)
+        elapsed=Int(time_ns()-started)
+        charge_join!(ledger,workload,"resumable-index",lane;requests=Int(first && lane=="resumable"),
+            attempts=Int(first),fragments=1,failures=1,wall_ns=elapsed,exclusive_ns=elapsed)
+        rethrow()
+    end
+    done=!isnothing(measured.value.result)
+    lock(ledger.lock) do
+        if done
+            delete!(ledger.exact_joins.resumable,key)
+        else
+            ledger.exact_joins.resumable[key]=merge(info,(fragments=info.fragments+1,))
+        end
+    end
+    count=0
+    if done
+        shared=node.layout["shared"]
+        frontier=run.frontier
+        count=sum((length(get(frontier.right_index,Tuple(row[i+1] for (i,_) in shared),()))
+            for (row,_) in frontier.inputs[1]);init=0)
+    end
+    charge_join!(ledger,workload,"resumable-index",lane;requests=Int(first && lane=="resumable"),
+        attempts=Int(first),fragments=1,deliveries=Int(done && lane=="resumable"),pairs=count,
+        wall_ns=Int(time_ns()-started),allocated=measured.bytes,exclusive_ns=measured.exclusive,
+        bridge_ns=measured.bridge,nested_ns=measured.nested)
+    return (;measured.value...,info.request)
+end
+
 function advance_relation_execution!(run,evaluation,limit)
     positive_integer(limit) || throw(ArgumentError("Invalid relation execution slice"))
-    run.scene==scope_identity(evaluation.scope) && run.cutoff==evaluation.cutoff &&
-        run.slot==evaluation.slot && run.role_slots==evaluation.role_slots && run.withdrawn==evaluation.withdrawn ||
+    live=run.scene==scope_identity(evaluation.scope) && run.cutoff==evaluation.cutoff &&
+        run.slot==evaluation.slot && run.role_slots==evaluation.role_slots && run.withdrawn==evaluation.withdrawn
+    if !live || !all(r->relation_read_current(r,evaluation;preserve_proof=true),values(run.reads))
+        invalidate_join_measurement!(run)
         return (;status=:invalidated,table=nothing,work=0)
-    all(r->relation_read_current(r,evaluation;preserve_proof=true),values(run.reads)) ||
-        return (;status=:invalidated,table=nothing,work=0)
+    end
     work=0
-    for _ in 1:limit
+    while work<limit
         run.position>length(run.nodes) && break
         work+=1
         node=run.nodes[run.position]
@@ -182,6 +265,12 @@ function advance_relation_execution!(run,evaluation,limit)
         reusable=isnothing(run.frontier) && !isnothing(cached) && cached.reads==reads &&
             (isempty(evaluation.withdrawn) || same_relation(live_relation_table(evaluation,cached.table),cached.table))
         if reusable
+            ledger=COMPRESSION_RUN[]
+            if node.kind=="Join" && !isnothing(ledger) && isnothing(COMPRESSION_TRIAL[])
+                next_join_request!(ledger,nothing)
+                charge_join!(ledger,resumable_join_workload(args,node.layout),"result_cache","resumable";
+                    requests=1,deliveries=1,cache_hits=1)
+            end
             push!(run.tables,cached.table)
             push!(run.node_reads,reads)
             run.position+=1
@@ -199,19 +288,21 @@ function advance_relation_execution!(run,evaluation,limit)
             (t.role==:observation || run.purpose==:prediction && t.role==:input) ||
                 error("An observed atom requires public evidence")
             reads[k]=run.reads[k]=evaluation.reads[k]
-        elseif node.kind in ("Join","ExpectedRows")
-            t=node.kind=="ExpectedRows" ? joint_prediction_unresolved(evaluation,args,node.header,node.layout) : nothing
+        elseif node.kind=="Join"
+            join=advance_resumable_join!(run,evaluation,node,args,limit-work+1)
+            work+=join.work-1
+            isnothing(join.result) && continue
+            t=record_relation_operation!(evaluation,"Join",args,node.layout,join.result,"resumable-index";
+                execution=join.request)
+            run.frontier=nothing
+        elseif node.kind=="ExpectedRows"
+            t=joint_prediction_unresolved(evaluation,args,node.header,node.layout)
             if isnothing(t)
                 isnothing(run.frontier) && (run.frontier=begin_relation_product(args))
                 f=run.frontier
                 advance_relation_product!(run,evaluation,node,f)
                 f.done || continue
-                t=if node.kind=="Join"
-                    result=finite_relation_result(evaluation,"join",node.header,f.rows,args;detail=node.layout)
-                    record_relation_operation!(evaluation,"Join",args,node.layout,result,"resumable-index")
-                else
-                    finite_relation_result(evaluation,"expected_rows",node.header,f.rows,args;detail=node.name,role=:prediction)
-                end
+                t=finite_relation_result(evaluation,"expected_rows",node.header,f.rows,args;detail=node.name,role=:prediction)
             end
             run.frontier=nothing
         else
