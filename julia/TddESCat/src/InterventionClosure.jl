@@ -363,6 +363,11 @@ end
 function confirmed_control_outputs(check,proofs,choice,endpoints)
     response_field(choice,:control)===true || return String[]
     qualification=get(check,"control_qualification",nothing)
+    if haskey(check,"control_qualifications")
+        matches=[q for q in check["control_qualifications"] if response_field(q,:question)==response_field(choice,:question) &&
+            string(response_field(q,:participation))=="dispatch"]
+        isempty(matches) || (qualification=only(matches))
+    end
     if !isnothing(qualification)
         grant=response_field(qualification,:grant)
         !isnothing(grant) && response_field(qualification,:question)==response_field(choice,:question) &&

@@ -59,13 +59,13 @@ end
 
 """For open transition scopes, `observed_only` searches conditionally over the
 explicitly supplied successors and reports an observed policy, never a guarantee."""
-function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_work=nothing,abstract=true,on_revision=nothing,observation=identity,queries=(),query_reads=String[],observed_only=false) where {S,A,O}
+function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_work=nothing,abstract=true,on_revision=nothing,observation=identity,queries=(),query_reads=String[],observed_only=false,root_frontier=false) where {S,A,O}
     (isnothing(depth) || strict_integer(depth) && depth >= 0) &&
         (isnothing(max_work) || positive_integer(max_work)) || throw(ArgumentError("Invalid policy query limit"))
     issubset(belief,model.states) && issubset(goal,model.states) ||
         throw(ArgumentError("Policy query is outside the model"))
     isempty(belief) && return (status="belief_needs_revision",policy=nothing,work=0)
-    if !observed_only && abstract && isnothing(max_work)
+    if !root_frontier && !observed_only && abstract && isnothing(max_work)
         query = Dict(s=>(s in goal) for s in model.states)
         features = [(Set(observation(o) for o in get(model.observations,s,Set{O}())),query[s],
             Tuple(get(q,s,nothing) for q in queries)) for s in model.states]
@@ -112,7 +112,7 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
             end
         end
     end
-    if !observed_only && isnothing(depth) && isnothing(max_work)
+    if !root_frontier && !observed_only && isnothing(depth) && isnothing(max_work)
         determined = policy_from_deterministic_plan(model,belief,goal)
         isnothing(determined) || return determined
     end
@@ -127,9 +127,9 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
     index = 1
     while index <= length(beliefs)
         selected = beliefs[index]
-        if issubset(selected,goal)
-            push!(goals,index)
-        else
+        reached=issubset(selected,goal)
+        reached && push!(goals,index)
+        if !reached || root_frontier && index==1
             for action in sort!(collect(common_actions(model,selected));by=repr)
                 if work == max_work
                     interrupted = true
@@ -161,7 +161,7 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
 
     nodes = Dict(i=>PolicyNode{S,A,O}(beliefs[i],nothing,Dict(),Dict()) for i in goals)
     ranks = Dict(i=>0 for i in goals)
-    while !haskey(nodes,1)
+    while root_frontier || !haskey(nodes,1)
         discovered = Dict{Int,Tuple{Int,PolicyNode{S,A,O}}}()
         for i in eachindex(beliefs)
             haskey(nodes,i) && continue
@@ -185,6 +185,9 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
         end
     end
 
+    if root_frontier
+        return (;nodes,ranks,ids,beliefs,edges,missing,interrupted,work)
+    end
     if haskey(nodes,1)
         !isnothing(depth) && ranks[1] > depth &&
             return (status="depth_limit",policy=nothing,work)
@@ -193,6 +196,58 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
     end
     status = interrupted ? "work_limit" : missing || observed_only ? "incomplete" : "no_policy_in_scope"
     return (;status,policy=nothing,work)
+end
+
+function root_action_consequences(model::PlanningModel{S,A,O},belief,goal,actions;before_ref,goal_ref,max_work=nothing) where {S,A,O}
+    isempty(belief) && return nothing
+    graph=solve_policy(model,belief,goal;root_frontier=true,max_work)
+    common=common_actions(model,belief)
+    states=sort!(collect(model.states);by=repr)
+    wire=(;states,max_work,goal=sort!(collect(goal);by=repr),belief=sort!(collect(belief);by=repr),
+        observations=[(;state,labels=sort!(collect(get(model.observations,state,Set{O}()));by=repr)) for state in states],
+        enabled=[(;state,actions=sort!(collect(get(model.enabled,state,Set{A}()));by=repr)) for state in states],
+        transitions=[(;state,action,successors=sort!(collect(t.states);by=repr),domain=string(t.domain),t.complete,t.failed,
+            reads=sort!(collect(t.dependencies))) for (state,action) in sort!(collect(keys(model.effects));by=repr)
+            for t in (model.effects[(state,action)],)],versions=model.versions)
+    domain=(;before_ref,goal_ref,wire.belief,wire.goal,projection=semantic_hash(wire))
+    policies=Dict{A,PolicyNode{S,A,O}}()
+    results=Dict{A,NamedTuple}()
+    certified=Dict{Int,Bool}()
+    for action in unique(actions)
+        status=:action_unavailable
+        branches=NamedTuple[]
+        cost=nothing
+        if action in common
+            outcome=observable_successors(model,belief,action;goal)
+            status=Symbol(outcome.reason)
+            if outcome.complete && !isempty(outcome.branches)
+                children=Dict{O,PolicyNode{S,A,O}}()
+                reads=Dict(ref=>model.versions[ref] for ref in outcome.dependencies)
+                for (label,states) in sort!(collect(outcome.branches);by=p->repr(first(p)))
+                    id=get(graph.ids,states,0)
+                    child=get(graph.nodes,id,nothing)
+                    qualified=!isnothing(child) && get!(() -> finite_policy_certificate(model,child,states,goal),certified,id)
+                    if qualified
+                        children[label]=child
+                        merge!(reads,child.dependencies)
+                    end
+                    push!(branches,(;label,belief=sort!(collect(states);by=repr),
+                        guaranteed=qualified ? graph.ranks[id] : nothing))
+                end
+                if length(children)==length(branches)
+                    node=PolicyNode{S,A,O}(Set{S}(belief),action,children,reads)
+                    policies[action]=node
+                    cost=1+maximum(b.guaranteed for b in branches)
+                    status=graph.interrupted || graph.missing ? :guaranteed_bound : :minimal_guarantee
+                else
+                    status=graph.interrupted ? :work_limit : graph.missing ? :incomplete : :no_policy_in_scope
+                end
+            end
+        end
+        results[action]=(;domain,action,status,branches,guaranteed=cost,
+            reads=haskey(policies,action) ? policies[action].dependencies : Dict{String,String}())
+    end
+    return (;domain,proof=wire,results,policies)
 end
 
 """Compose the chosen action with each observed successor policy on the

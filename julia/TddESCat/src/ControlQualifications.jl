@@ -114,15 +114,15 @@ function control_use_summary(use)
     return (;use.scope,mode=isnothing(grant) ? :validate : :adopt,grant=isnothing(grant) ? nothing : grant.id)
 end
 
-function freeze_control_use(use,choice,item,before_ref,cutoff,relation_task)
+function freeze_control_use(use,choice,item,before_ref,cutoff,relation_task;strict=true)
     isnothing(use) && return nothing
     definition=use.definition
     definition.owner==choice.source && definition.action==choice.action==item.action &&
         use.scope==response_digest(definition) && choice.control==!isnothing(use.grant) ||
         error("Control qualification changed its original use")
-    if hasproperty(definition.target,:successor)
-        projected_goal_use_matches(item,definition.target.successor) ||
-            error("Goal control changed the frozen public successor")
+    if hasproperty(definition.target,:successor) && !projected_goal_use_matches(item,definition.target.successor)
+        strict && error("Goal control changed the frozen public successor")
+        return nothing
     end
     ports=map(definition.ports) do p
         if p.kind==:endpoint
@@ -138,6 +138,40 @@ function freeze_control_use(use,choice,item,before_ref,cutoff,relation_task)
         return (kind=p.kind,query=length(refs)==1 ? only(refs) : nothing)
     end
     return (;use...,choice.question,before_ref,cutoff,ports=collect(ports))
+end
+
+function control_observation_forecasts(item,offers)
+    forecasts=collect(NamedTuple,get(item,:forecasts,()))
+    known=Set(q.query_ref for f in forecasts for q in f.claims)
+    for offer in offers
+        ports=filter(p->p.kind==:effect,collect(offer.use.definition.ports))
+        isempty(ports) && continue
+        for forecast in get(something(offer.item,(;)),:forecasts,())
+            any(q->any(p->all(k->k==:kind || get(q,k,nothing)==getproperty(p,k),keys(p)),ports),forecast.claims) || continue
+            refs=[q.query_ref for q in forecast.claims]
+            any(in(known),refs) && continue
+            all(q->q.action==item.action,forecast.claims) || continue
+            push!(forecasts,forecast)
+            union!(known,refs)
+        end
+    end
+    return merge(item,(;forecasts))
+end
+
+function freeze_control_uses(offers,item,before_ref,cutoff,relation_task)
+    uses=Dict{String,NamedTuple}()
+    gaps=NamedTuple[]
+    for offer in offers
+        p=offer.proposal
+        primary=offer.participation==:dispatch
+        use=freeze_control_use(offer.use,p,item,before_ref,cutoff,relation_task;strict=primary)
+        if isnothing(use) || any(port->isnothing(port.query),use.ports)
+            push!(gaps,(;p.question,offer.use.scope,reason=isnothing(use) ? :successor_unbound : :missing_required_port))
+            primary && !isnothing(use) || continue
+        end
+        uses[p.question]=merge(use,(;offer.participation,origin=deepcopy(offer.origin)))
+    end
+    return (;uses,gaps)
 end
 
 function control_spatial_result(target,before,after)
@@ -203,28 +237,27 @@ function readable_control_port(row,kind)
         row.agreement in (:established,:refuted) && row.status in (:established,:refuted)
 end
 
-function withdraw_control_use!(index,scope,question,grant,evidence;changes)
+function withdraw_control_use!(index,scope,question,grant,evidence;changes,aliases=nothing)
     withdrawal=(;event=evidence.event,grant=grant.id,evidence=response_digest(evidence))
     entry=index.owners[scope]
-    register_consumer!(index,scope,(;entry.origin.kind,grant,withdrawal);
+    owner=merge(entry.origin,(;grant,withdrawal))
+    isnothing(aliases) || (owner=merge(owner,(;representative=question,aliases)))
+    register_consumer!(index,scope,owner;
         reads=[entry.reads;evidence.event],watches=entry.watches)
     record_learning_change!(changes,evidence.event,"control_qualification",question,scope,
         :qualified,:withdrawn,withdrawal)
     return withdrawal
 end
 
-function settle_control_use!(index,use,before,after,event,prior_sequence,confirmation_groups;
-                            effects=(),endpoints=(),before_history=nothing,state_history=nothing,typed_observations=(),
-                            role_bindings=nothing,learning_changes=nothing,learn=true)
-    isnothing(use) && return nothing
+function evaluate_control_use(use,before,after,event,prior_sequence,confirmation_groups;
+                              effects=(),endpoints=(),before_history=nothing,state_history=nothing,
+                              typed_observations=(),role_bindings=nothing)
     d=use.definition
     ref=event["event_id"]
     use.before_ref==event["before_ref"] && use.cutoff==prior_sequence<event["sequence"] &&
         d.action==event["action"]==after.action && use.scope==response_digest(d) &&
         d.context==control_use_context(before,isnothing(d.context.history) ? nothing : before_history) &&
         event["completion"]=="confirmed" || error("Control qualification requires the original confirmed dispatch")
-    live=active_control_grant(index,use.scope)
-    use.grant==live || error("Control qualification changed after dispatch")
     result=if d.owner==:spatial
         control_spatial_result(d.target,before,after)
     elseif d.owner==:relation
@@ -239,24 +272,95 @@ function settle_control_use!(index,use,before,after,event,prior_sequence,confirm
     status=:refuted in statuses ? :refuted : all(==(:supported),statuses) ? :supported : :unread
     origin=confirmation_group(confirmation_groups,ref)
     source_outside=outside_confirmation_sources(confirmation_groups,ref,use.training)
+    return (;event=ref,use.scope,use.question,result,ports,status,group=origin,source_outside)
+end
+
+function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=nothing,training=use.training)
+    ref=evidence.event
+    live=use.grant
+    d=use.definition
     admitted=rejection=withdrawal=nothing
-    evidence=(;event=ref,use.scope,use.question,result,ports,status,group=origin,source_outside)
-    if learn && isnothing(live) && !haskey(index.owners,use.scope) && status==:supported && source_outside
-        material=(;scope=use.scope,event=ref,before=use.before_ref,sequence=event["sequence"],group=origin,
+    if learn && isnothing(live) && !haskey(index.owners,use.scope) && evidence.status==:supported && evidence.source_outside
+        material=(;scope=use.scope,event=ref,before=use.before_ref,sequence=event["sequence"],group=evidence.group,
             response=event["response_blob"],proof=response_digest(evidence))
         admitted=(;material...,id=response_digest(material))
         owner=(kind=:control_qualification,grant=admitted,withdrawal=nothing)
-        refs=[ref;use.training;[p.definition_version for p in d.ports if p.kind==:effect];
+        isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases)))
+        refs=[ref;training;[p.definition_version for p in d.ports if p.kind==:effect];
             [p.version for p in d.ports if p.kind==:endpoint]]
         register_consumer!(index,use.scope,owner;reads=refs)
-        record_learning_change!(learning_changes,ref,"control_qualification",use.question,use.scope,
+        record_learning_change!(changes,ref,"control_qualification",use.question,use.scope,
             :unqualified,:qualified,admitted)
-    elseif learn && !haskey(index.owners,use.scope) && status==:refuted
+    elseif learn && !haskey(index.owners,use.scope) && evidence.status==:refuted
         rejection=(;event=ref,evidence=response_digest(evidence))
         owner=(kind=:control_qualification,grant=nothing,withdrawal=rejection)
-        register_consumer!(index,use.scope,owner;reads=[ref;use.training])
-    elseif learn && !isnothing(live) && status==:refuted
-        withdrawal=withdraw_control_use!(index,use.scope,use.question,live,evidence;changes=learning_changes)
+        isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases)))
+        register_consumer!(index,use.scope,owner;reads=[ref;training])
+    elseif learn && !isnothing(live) && evidence.status==:refuted
+        withdrawal=withdraw_control_use!(index,use.scope,use.question,live,evidence;changes,aliases)
     end
     return (;evidence...,use.grant,admitted,rejection,withdrawal)
+end
+
+function settle_control_use!(index,use,before,after,event,prior_sequence,confirmation_groups;
+                             learning_changes=nothing,learn=true,options...)
+    isnothing(use) && return nothing
+    use.grant==active_control_grant(index,use.scope) || error("Control qualification changed after dispatch")
+    evidence=evaluate_control_use(use,before,after,event,prior_sequence,confirmation_groups;options...)
+    return apply_control_evidence!(index,use,evidence,event;changes=learning_changes,learn)
+end
+
+function settle_control_uses!(index,uses,before,after,event,prior_sequence,groups;
+                              learning_changes=nothing,learn=true,options...)
+    uses=sort!(collect(uses);by=u->u.question)
+    allunique(u.question for u in uses) || error("A frozen question has multiple formal control uses")
+    scopes=Dict{String,Vector{NamedTuple}}()
+    for use in uses
+        owner=get(index.owners,use.scope,nothing)
+        previous=isnothing(owner) ? nothing : owner.origin
+        ref=event["event_id"]
+        replay=!isnothing(previous) && any(r->!isnothing(r) && r.event==ref,(previous.grant,previous.withdrawal))
+        (replay || use.grant==active_control_grant(index,use.scope)) || error("Control qualification changed after dispatch")
+        evidence=evaluate_control_use(use,before,after,event,prior_sequence,groups;options...)
+        push!(get!(Vector{NamedTuple},scopes,use.scope),(;use,evidence,replay,previous))
+    end
+    results=Dict{String,NamedTuple}()
+    for scope in sort!(collect(keys(scopes)))
+        rows=scopes[scope]
+        selected=findfirst(r->r.use.participation==:dispatch,rows)
+        primary=rows[something(selected,1)]
+        aliases=[r.use.question for r in rows]
+        training=sort!(unique([ref for r in rows for ref in r.use.training]))
+        outside=outside_confirmation_sources(groups,event["event_id"],training)
+        compatible=all(r->r.use.definition==primary.use.definition && r.use.ports==primary.use.ports &&
+            r.evidence.result==primary.evidence.result && r.evidence.ports==primary.evidence.ports,rows)
+        evidence=merge(primary.evidence,(;source_outside=outside))
+        change=if primary.replay
+            previous=primary.previous
+            previous.representative==primary.use.question && previous.aliases==aliases || error("Control aliases changed on recovery")
+            revoke=previous.withdrawal
+            admitted=isnothing(revoke) ? previous.grant : nothing
+            if isnothing(admitted)
+                revoke.evidence==response_digest(evidence) || error("Control refutation changed on recovery")
+            else
+                admitted.proof==response_digest(evidence) || error("Control grant changed on recovery")
+            end
+            (;admitted,rejection=isnothing(previous.grant) ? revoke : nothing,
+                withdrawal=isnothing(previous.grant) ? nothing : revoke)
+        else
+            apply_control_evidence!(index,primary.use,evidence,event;changes=learning_changes,
+                learn=learn && compatible,aliases,training)
+        end
+        changed=something(change.admitted,change.rejection,change.withdrawal,(;))
+        change_ref=isempty(changed) ? nothing : response_digest(changed)
+        for r in rows
+            own=r.use.question==primary.use.question
+            reported=(;r.evidence...,r.use.grant,source_outside=outside,aliases,representative=primary.use.question,
+                r.use.participation,qualification_change_ref=change_ref,scope_conflict=!compatible,
+                admitted=own ? change.admitted : nothing,rejection=own ? change.rejection : nothing,
+                withdrawal=own ? change.withdrawal : nothing)
+            results[r.use.question]=merge(reported,(evidence_ref=response_digest(merge(r.evidence,(;source_outside=outside))),))
+        end
+    end
+    return results
 end

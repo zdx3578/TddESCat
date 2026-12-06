@@ -1520,6 +1520,7 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     primary=construction_source_schema(compiled,compiled["definition"]["body"],sources,["SceneBefore"],1)
     push!(schemas,merge(primary,(typed_evidence=proof,)))
     publish_constructed_definitions!(directory,schemas,compact.signature)
+    bind_partition_publication!(knowledge,task,partition,id,evidence_ref,compact)
     if !any(r->r.id==rid,knowledge.rules)
         active=fit_joint_condition(rule,knowledge.trials,limits;knowledge)
         push!(knowledge.rules,rule)
@@ -1589,7 +1590,7 @@ function advance_output_judgment!(bank,key,task,image,work)
     return (;state.image,state.observation,forecasts)
 end
 
-const RESIDUAL_OUTPUT_SEED_VERSION=3
+const RESIDUAL_OUTPUT_SEED_VERSION=4
 
 function queue_output_seeds!(task,seeds)
     isempty(seeds) && return
@@ -1657,16 +1658,17 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         key=popfirst!(bank.queue)
         push!(bank.queue,key)
         task=bank.tasks[key]
+        diagnostics=NamedTuple[]
         if get(task,:prediction_catalog_version,0)!=OUTPUT_PREDICTION_CATALOG_VERSION && !haskey(bank.evaluations,key)
             key==task.base_question && register_output_construction_interest!(knowledge,task)
             isnothing(library) && (library=current_learning_library(directory))
             reopen_prediction_catalog!(knowledge,task,library)
-            queue_output_seeds!(task,joint_prediction_seeds(task.front))
+            queue_output_seeds!(task,joint_prediction_seeds(task.front;diagnostics))
             task=bank.tasks[key]=merge(task,(;prediction_catalog_version=OUTPUT_PREDICTION_CATALOG_VERSION))
         end
         if get(task,:residual_seeded,0)!=RESIDUAL_OUTPUT_SEED_VERSION &&
                 isempty(task.inherited) && !haskey(bank.evaluations,key)
-            queue_output_seeds!(task,residual_output_seeds(task.front,task.family))
+            queue_output_seeds!(task,residual_output_seeds(task.front,task.family;diagnostics))
             task=bank.tasks[key]=merge(task,(;residual_seeded=RESIDUAL_OUTPUT_SEED_VERSION))
         end
         image=if haskey(bank.evaluations,key)
@@ -1677,33 +1679,45 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
             f.seed_next=!seed
             !isempty(task.seeds) && seed ? popfirst!(task.seeds) : next_construction_image!(f)
         end
-        isnothing(image) && continue
+        if isnothing(image)
+            record_partition_conflicts!(knowledge,task,diagnostics)
+            continue
+        end
         cached=get(task.front.tested,image.program,(;))
         candidate=if !isnothing(output_probe(image)) && !haskey(bank.evaluations,key) && hasproperty(cached,:forecasts)
             (;image,observation=cached,forecasts=cached.forecasts)
         else
             advance_output_judgment!(bank,key,task,image,query_work)
         end
-        isnothing(candidate) && continue
-        if !isnothing(candidate.forecasts)
+        if isnothing(candidate)
+            record_partition_conflicts!(knowledge,task,diagnostics)
+            continue
+        elseif !isnothing(candidate.forecasts)
             if hasproperty(image,:attribute_probe)
-                length(candidate.forecasts)==length(task.front.sources) || continue
                 attribute=image.attribute_probe
-                seeds=collect(NamedTuple,residual_output_seeds(task.front,task.family;required_attribute=attribute))
-                append!(seeds,joint_prediction_seeds(task.front;required_attribute=attribute))
-                for parent in output_construction_seeds(task.front,task.family)
-                    hasproperty(parent,:prediction_probe) || continue
-                    prior=get(get(task.front.tested,parent.program,(;)),:forecasts,nothing)
-                    isnothing(prior) && continue
-                    append!(seeds,corrected_prediction_seeds(task.front,parent,prior;required_attribute=attribute))
+                missing=[s.event for s in task.front.sources if !haskey(candidate.forecasts,s.event)]
+                seeds=NamedTuple[]
+                if isempty(missing)
+                    append!(seeds,residual_output_seeds(task.front,task.family;required_attribute=attribute,diagnostics))
+                    append!(seeds,joint_prediction_seeds(task.front;required_attribute=attribute,diagnostics))
+                    for parent in output_construction_seeds(task.front,task.family)
+                        hasproperty(parent,:prediction_probe) || continue
+                        prior=get(get(task.front.tested,parent.program,(;)),:forecasts,nothing)
+                        isnothing(prior) && continue
+                        append!(seeds,corrected_prediction_seeds(task.front,parent,prior;required_attribute=attribute,diagnostics))
+                    end
+                else
+                    record_missing_construction_attribute!(knowledge,task,attribute,missing)
                 end
             else
-                seeds=joint_prediction_seeds(task.front;required=image.prediction_probe)
-                append!(seeds,corrected_prediction_seeds(task.front,image,candidate.forecasts))
+                seeds=joint_prediction_seeds(task.front;required=image.prediction_probe,diagnostics)
+                append!(seeds,corrected_prediction_seeds(task.front,image,candidate.forecasts;diagnostics))
             end
             queue_output_seeds!(task,seeds)
+            record_partition_conflicts!(knowledge,task,diagnostics)
             continue
         end
+        record_partition_conflicts!(knowledge,task,diagnostics)
         adopted=accept_constructed_output!(knowledge,task,candidate,directory,limits)
         isnothing(adopted) || push!(activated,adopted)
     end

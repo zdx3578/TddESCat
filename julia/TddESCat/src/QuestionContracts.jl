@@ -101,7 +101,8 @@ function check_served_contracts(served,contracts,action,before_ref)
 end
 
 function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task;circuit=nothing,history=nothing,
-                                   program_numeric=nothing,spatial_probe=nothing,prefix_queries=nothing,control_use=nothing)
+                                   program_numeric=nothing,spatial_probe=nothing,prefix_queries=nothing,control_use=nothing,
+                                   control_uses_by_question=nothing)
     arbitration.choice.question in arbitration.served && arbitration.choice.action==item.action ||
         error("The selected question has no service contract for this command")
     endpoints = isnothing(relation_task) ? () : get(relation_task,:transitions,())
@@ -204,9 +205,11 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         public_query=isnothing(prefix_queries) ? public_relation_question(p) :
             get(() -> public_relation_question(p),prefix_queries,id)
         record=(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references)),model)
-        if !isnothing(control_use) && id==control_use.question
-            record=merge(record,(;control_use,queries=sort!(unique([record.queries;
-                String[port.query for port in control_use.ports if !isnothing(port.query)]]))))
+        use=isnothing(control_uses_by_question) ? (!isnothing(control_use) && id==control_use.question ? control_use : nothing) :
+            get(control_uses_by_question,id,nothing)
+        if !isnothing(use)
+            record=merge(record,(control_use=use,queries=sort!(unique([record.queries;
+                String[port.query for port in use.ports if !isnothing(port.query)]]))))
         end
         if hasproperty(p,:scientific_question)
             query=arbitration.scientific_questions[p.scientific_question]
@@ -219,6 +222,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:evidence) && (record=merge(record,(;p.evidence)))
         hasproperty(p,:repair_probe) && (record=merge(record,(;p.repair_probe)))
         hasproperty(p,:output_observation) && (record=merge(record,(;p.output_observation)))
+        hasproperty(p,:construction_probe) && (record=merge(record,(;p.construction_probe)))
         hasproperty(p,:residual_omission_probe) && (record=merge(record,(;p.residual_omission_probe)))
         hasproperty(p,:prepared_residual_omission) && (record=merge(record,(;p.prepared_residual_omission)))
         hasproperty(p,:preparation_probe) && (record=merge(record,(;p.preparation_probe)))
@@ -689,17 +693,23 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         output_answer=hasproperty(c,:output_observation) ? observations.output_observations[c.question] : nothing
         preparation=hasproperty(c,:frontier_preparation) ? observations.frontier_preparations[c.question] : nothing
         role_binding=hasproperty(c,:role_binding_probe) ? observations.role_bindings[c.question] : nothing
+        construction=get(get(observations,:construction_answers,Dict()),c.question,nothing)
         projected=hasproperty(c,:projected_distinction) ? c.projected_distinction : nothing
         bound_answer=get(scientific,get(c,:scientific_question,nothing),nothing)
         control=get(c,:control_use,nothing)
         status,reason = if !isnothing(control)
-            answered=observations.control_answer
+            answered=haskey(observations,:control_answers_by_question) ? observations.control_answers_by_question[c.question] :
+                observations.control_answer
             answered.scope==control.scope && answered.question==c.question ||
                 error("Control response changed its original scoped question")
             answered.status==:supported ? (:resolved,:control_use_supported) :
                 answered.status==:refuted ? (:resolved,:control_use_refuted) : (:pending,:control_use_unread)
         elseif !isnothing(bound_answer)
             bound_answer.status,bound_answer.reason
+        elseif !isnothing(construction)
+            construction.status==:unread ? (:pending,:construction_read_unavailable) :
+                !construction.independent ? (:pending,:construction_needs_independent_receipt) :
+                construction.status==:changed ? (:resolved,:construction_hold_refuted) : (:pending,:construction_hold_observed)
         elseif !isnothing(answer)
             answer.truth==proven ? (:resolved,:observed_supporting_joint_response) :
                 (:pending,answer.truth==disproven ? :observed_contrary_joint_response : :awaiting_readable_joint_response)
@@ -751,6 +761,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         isnothing(measured) || (last_result=merge(last_result,(;observation,measured.observed_value)))
         isnothing(public_answer) || (last_result=merge(last_result,(;public_query,public_answer.observed)))
         isnothing(spatial_answer) || (last_result=merge(last_result,(;spatial_probe,spatial_answer.observed)))
+        isnothing(construction) || (last_result=merge(last_result,(;construction)))
         if hasproperty(c,:evidence) && status==:resolved && haskey(state.blocked,c.evidence.original)
             original=state.blocked[c.evidence.original]
             state.blocked[c.evidence.original]=merge(original,(observed_scope=c.evidence.signature,receipt=last_result))

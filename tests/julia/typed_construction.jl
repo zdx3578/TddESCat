@@ -1876,10 +1876,19 @@ end
     full=[(a,b,c) for a in (0,1) for b in (0,1) for c in (0,1)]
     inputs=vcat(full,full)
     parity=[(sum(row)%2,) for row in inputs]
-    @test only(T.residual_input_partitions(inputs,parity)).columns==BitSet([1,2,3])
+    separate=T.residual_input_partitions(inputs,parity)
+    @test only(separate.partitions).columns==BitSet([1,2,3])
+    @test isempty(separate.collisions)
     contradictory=copy(parity)
     contradictory[end]=(1-only(contradictory[end]),)
-    @test isempty(T.residual_input_partitions(inputs,contradictory))
+    collided=T.residual_input_partitions(inputs,contradictory)
+    @test isempty(collided.partitions)
+    conflict=only(collided.collisions)
+    @test conflict.input==last(full)
+    @test conflict.outcomes==Dict((1,)=>[length(full)],(0,)=>[length(inputs)])
+    @test T.residual_input_partitions(Tuple[],Tuple[])==(;partitions=NamedTuple[],collisions=NamedTuple[])
+    @test_throws ArgumentError T.residual_input_partitions(inputs,contradictory[1:end-1])
+    @test_throws ArgumentError T.residual_input_partitions([(1,),(1,1)],[(0,),(1,)])
 
     events=["a","other-click","b","same-click"]
     readings=[(0,0),(1,0),(0,1),(1,0)]

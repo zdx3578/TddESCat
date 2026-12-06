@@ -406,6 +406,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin,
             role_binding_contracts=[c for c in arbitration.contracts if hasproperty(c,:role_binding_probe)],learning_changes,
             click_trace)
+        construction_sources=register_construction_source!(knowledge,observation,entry,resulting,effects,contracts)
+        isempty(construction_sources) || (observation=merge(observation,(;construction_sources)))
+        construction_uses=settle_construction_consumers!(knowledge,item.forecasts,query_checks,event,
+            observation.confirmation_group,decision_record,contracts;groups=confirmations.seen)
+        isempty(construction_uses) || (observation=merge(observation,(;construction_uses)))
         paused=Set(key for work in values(state.intervention_closure.unfinished)
             for key in get(work,:required_endpoints,()))
         if !frozen && !isnothing(observation.feedback)
@@ -845,36 +850,48 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     if isnothing(frontier_preparations)
         frontier_preparations=settle_frontier_preparations(relations,contracts,event)
     end
-    use_contract=findfirst(c->hasproperty(c,:control_use),contracts)
+    multiple_controls=get(ticket,:control_use_collection_version,0)==1
+    control_contracts=filter(c->hasproperty(c,:control_use),contracts)
     role_bindings=get(something(relation_feedback,(;)),:role_bindings,Dict())
-    control_answer=if !isnothing(use_contract)
-        use=contracts[use_contract].control_use
-        result=settle_control_use!(knowledge.dependencies,use,obs,resulting.observation,event,entry.event["sequence"],confirmations.seen;
-            effects=query_checks,endpoints=get(something(transition_feedback,(;)),:transition_checks,()),
-            before_history=get(ticket,:effect_history,nothing),state_history=resulting_history,typed_observations,
-            role_bindings,learning_changes,learn=!frozen)
-        if !isnothing(result.admitted) || !isnothing(result.rejection) || !isnothing(result.withdrawal)
-            mark_cognitive_write!(:knowledge)
-            mark_cognitive_write!(:relations)
-        end
-        result
+    control_inputs=(;effects=query_checks,endpoints=get(something(transition_feedback,(;)),:transition_checks,()),
+        before_history=get(ticket,:effect_history,nothing),state_history=resulting_history,typed_observations,role_bindings)
+    control_answers_by_question=Dict{String,NamedTuple}()
+    if multiple_controls
+        control_answers_by_question=settle_control_uses!(knowledge.dependencies,[c.control_use for c in control_contracts],
+            obs,resulting.observation,event,entry.event["sequence"],confirmations.seen;control_inputs...,learning_changes,learn=!frozen)
+    elseif !isempty(control_contracts)
+        use=only(control_contracts).control_use
+        control_answers_by_question[use.question]=settle_control_use!(knowledge.dependencies,use,obs,resulting.observation,
+            event,entry.event["sequence"],confirmations.seen;control_inputs...,learning_changes,learn=!frozen)
+    end
+    if any(r->!isnothing(r.admitted) || !isnothing(r.rejection) || !isnothing(r.withdrawal),values(control_answers_by_question))
+        mark_cognitive_write!(:knowledge)
+        mark_cognitive_write!(:relations)
     end
     if !isnothing(learned_preparation)
-        isnothing(control_answer) && error("Learned goal step lost its scoped control outcome")
-        use=contracts[use_contract].control_use
-        goal_pending=settle_public_goal_plan!(goal_cursor,policy_note,learned_preparation,use,control_answer,
+        chosen=get(ticket,:goal_ticket_question,nothing)
+        control=multiple_controls ? only(c for c in control_contracts if c.question==chosen) : only(control_contracts)
+        use=control.control_use
+        !multiple_controls || use.participation==:dispatch || error("A following use cannot advance the selected goal")
+        goal_pending=settle_public_goal_plan!(goal_cursor,policy_note,learned_preparation,use,control_answers_by_question[control.question],
             resulting.observation;state_history=resulting_history)
     end
     role_control_withdrawals=frozen ? NamedTuple[] :
-        settle_shared_role_control!(knowledge.dependencies,contracts,role_bindings;changes=learning_changes)
-    isempty(role_control_withdrawals) || mark_cognitive_write!(:knowledge)
+        settle_shared_role_control!(knowledge.dependencies,contracts,role_bindings;changes=learning_changes,
+            settled=Set(c.control_use.scope for c in control_contracts))
+    if !isempty(role_control_withdrawals)
+        mark_cognitive_write!(:knowledge)
+        mark_cognitive_write!(:relations)
+    end
     program_refutation=isnothing(required_program) ? nothing :
         (;required_program.root.event,arbitration.choice.question,required_program.root.queries)
+    construction_answers=Dict(c.question=>construction_probe_answer(c.construction_probe,entry,resulting,effects.pattern,
+        item.forecasts,confirmations.seen) for c in contracts if hasproperty(c,:construction_probe))
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
-        observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answer,
+        observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
             history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
-            role_bindings,typed_control_validations,
+            role_bindings,typed_control_validations,construction_answers,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
@@ -912,7 +929,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
     isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
-    isnothing(control_answer) || (check_record["control_qualification"]=control_answer)
+    if multiple_controls
+        check_record["control_qualifications"]=[control_answers_by_question[k] for k in sort!(collect(keys(control_answers_by_question)))]
+    elseif !isempty(control_answers_by_question)
+        check_record["control_qualification"]=only(values(control_answers_by_question))
+    end
     isnothing(click_trace) || (check_record["click_binding"]=click_trace)
     isempty(role_control_withdrawals) || (check_record["role_control_withdrawals"]=role_control_withdrawals)
     isnothing(circuit_gain) || (check_record["circuit_weight_gain"]=circuit_gain)
@@ -1395,6 +1416,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     effect_choice_version=get(session_contract,"effect_choice_rechecks_version",0)
     complete_effect_choices=effect_choice_version>=2
     compatible_service_votes=get(session_contract,"service_vote_version",0)==1
+    action_comparison=relation_tasks && get(session_contract,"action_comparison_version",0)==1
+    control_collection=relation_tasks && get(session_contract,"control_use_collection_version",0)==1
     receipt_frontier_routes=get(session_contract,"frontier_preparation_version",0)==2
     projected_distinction_version=get(session_contract,"projected_distinction_version",0)
     observable_successors=projected_distinction_version>=2
@@ -1626,7 +1649,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             before_ref=rec.before_ref,observable_successors)
         goal_offers = public_goal_offers(shared_goals,relations,knowledge,obs,history,decision,
             coordinates,meters,remaining;before_ref=rec.before_ref,observable_successors,receipt_census,
-            plan_command=learned_goal_plans ? command_id(rec.next_sequence) : nothing)
+            plan_command=learned_goal_plans ? command_id(rec.next_sequence) : nothing,compare_actions=action_comparison)
         isnothing(resumed_goal.offer) || pushfirst!(goal_offers,resumed_goal.offer)
         if composing && !isnothing(get(selection,:distinction,nothing))
             push!(goal_offers,selection.distinction)
@@ -1868,6 +1891,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         science_scope=(before_ref=rec.before_ref,cutoff=entry.event["sequence"],context)
         spatial_use=!relation_tasks || isnothing(spatial) || isnothing(visual) ? nothing :
             spatial_control_use(knowledge.dependencies,spatial,spatial_offer,visual.field,obs)
+        construction_offers=action_comparison ? construction_observation_offers(knowledge,obs,rec.before_ref,decision.ranked) : ()
         if relation_tasks && !isempty(goal_offers)
             before_outputs=get(knowledge.access.output_events,rec.before_ref,())
             preparations=Dict{String,Truth}()
@@ -1899,7 +1923,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             control_index=scoped_control_ranking ? knowledge.dependencies : nothing,
             literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing,
             receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing,
-            compatible_service_votes,receipt_frontier_routes)
+            compatible_service_votes,receipt_frontier_routes,action_comparison,control_collection,construction_offers)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         prediction_started = time_ns()
         selected = arbitration.choice
@@ -2121,6 +2145,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             (hasproperty(projected,:receipt_successor) || hasproperty(projected,:successor_review)) &&
                 append!(plan_reads,projected.coverage.reads)
         end
+        control_collection && (item=control_observation_forecasts(item,arbitration.control_offers))
         residual_omissions && (item=freeze_residual_omissions(item,knowledge,obs,decision.groups))
         compare_parent_predictions && (item=freeze_parent_predictions(item,prediction_training))
         claims = [q for group in item.forecasts for q in group.claims]
@@ -2273,11 +2298,15 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         end
         spatial_probe=isnothing(spatial_offer) || item.action!=Dict("id"=>spatial_offer.id) ? nothing :
             spatial_probe_contract(spatial,spatial_offer,obs,rec.before_ref)
-        control_use=freeze_control_use(arbitration.control_use,selected,item,rec.before_ref,entry.event["sequence"],relation_task)
+        frozen_controls=control_collection ? freeze_control_uses(arbitration.control_offers,item,rec.before_ref,
+            entry.event["sequence"],relation_task) : nothing
+        control_use=control_collection ? nothing :
+            freeze_control_use(arbitration.control_use,selected,item,rec.before_ref,entry.event["sequence"],relation_task)
         prefix_queries=freeze_prefix_responses(rec.store,relations,experiment,item,obs,rec.before_ref;cell=live_history)
         contracts = freeze_question_contracts(arbitration,item,rec.before_ref,decision_record["adopted_proofs"],relation_task;
             circuit=get(decision_record,"circuit_prediction",nothing),history=get(decision_record,"history_prediction",nothing),
-            program_numeric=isnothing(program_note) ? nothing : get(program_note,"numeric_step",nothing),spatial_probe,prefix_queries,control_use)
+            program_numeric=isnothing(program_note) ? nothing : get(program_note,"numeric_step",nothing),spatial_probe,prefix_queries,control_use,
+            control_uses_by_question=control_collection ? frozen_controls.uses : nothing)
         if !isempty(contracts)
             if isnothing(prediction)
                 prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}("model_version"=>"public-question",
@@ -2320,6 +2349,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                     isnothing(use.grant) || union!(prediction.payload["event_reads"],[use.grant.event])
                 end
                 hasproperty(c,:output_observation) && union!(prediction.payload["event_reads"],c.output_observation.reads)
+                hasproperty(c,:construction_probe) && union!(prediction.payload["event_reads"],c.construction_probe.training)
                 if hasproperty(c,:frontier_preparation)
                     union!(prediction.payload["event_reads"],frontier_preparation_reads(c.frontier_preparation))
                 end
@@ -2393,6 +2423,14 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                     (;service_vote_version=1,arbitration.ranking_ready))
             elseif !isempty(arbitration.retired_controls)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;arbitration.ranking_ready))
+            end
+            if action_comparison
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (;action_comparison_version=1,comparison=arbitration.action_comparison_report,arbitration.planning_proofs))
+            end
+            if control_collection
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (;control_use_collection_version=1,control_gaps=frozen_controls.gaps,arbitration.goal_ticket_question))
             end
             if receipt_frontier_routes && !isempty(arbitration.frontier_routes)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
@@ -2474,6 +2512,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         relation_proposal,frontier_preparation_proposal,frontier_routes=arbitration.frontier_routes,
         policy_gap,projected,projection_choice,program_note,program_forecast,
         contact_domain,plan,policy_note,goal_cursor,learned_preparation,policy_task,comparison_context,
+        control_use_collection_version=Int(control_collection),goal_ticket_question=arbitration.goal_ticket_question,
         conditional_response,effect_history,receipt.read_events,task,learn_circuit_output,residual_omission_experiments,
             stationary_spatial_effects,joint_control_receipt,learn_projected_changes=projected_distinction_version>=5,
             decision=decision_input,

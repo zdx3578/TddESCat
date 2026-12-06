@@ -380,11 +380,13 @@ end
 
 """Offer producers of a witnessed public preparation and the legal command that consumes it."""
 function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordinates,meters,remaining;
-                            before_ref=nothing,observable_successors=false,plan_command=nothing,receipt_census=nothing)
+                            before_ref=nothing,observable_successors=false,plan_command=nothing,receipt_census=nothing,
+                            compare_actions=false)
     offers = NamedTuple[]
     width = goal_history_width(knowledge)
     can_plan=nothing
     for goal in goals
+        first_offer=length(offers)+1
         state_history=get(decision,:state_history,nothing)
         facts = projected_goal_relations(goal,(;frame=last(obs.frames),history,obs.available_actions,state_history))
         if goal.condition.kind==:joint_effect_values
@@ -418,7 +420,7 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
                 "event_reads"=>unique([goal.reads;witness.reads]))
             push!(offers,(item=merge(it,(reason=operation,)),note,cursor=nothing))
         end
-        direct && continue
+        direct && !compare_actions && continue
         if isnothing(can_plan)
             prefix=last(history,min(length(history),width))
             can_plan=any(it->projection_allowed(live_distinction_projection(knowledge,it,obs,prefix);
@@ -431,11 +433,40 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         witness = abstraction_experiment(result.projection,decision,goal;
             knowledge,obs,remaining,observable_successors,receipt_census)
         isnothing(witness) || push!(offers,witness)
-        isnothing(result.cursor) && continue
-        live = live_goal_step(result.cursor,knowledge,decision,obs;require_successor=!isnothing(plan_command))
-        isnothing(live.item) && continue
-        offer=planned_public_goal_offer(goal,result.cursor,live.item,remaining;record_steps=!isnothing(plan_command))
-        isnothing(offer) || push!(offers,offer)
+        if !isnothing(result.cursor)
+            live=live_goal_step(result.cursor,knowledge,decision,obs;require_successor=!isnothing(plan_command))
+            if !isnothing(live.item)
+                offer=planned_public_goal_offer(goal,result.cursor,live.item,remaining;record_steps=!isnothing(plan_command))
+                isnothing(offer) || push!(offers,offer)
+            end
+        end
+        compare_actions || continue
+        projection=result.projection
+        actions=[action_key(it.action) for it in decision.ranked]
+        compared=root_action_consequences(projection.model,Set([1]),projection.goals,actions;
+            before_ref,goal_ref=goal.definition,max_work=projection.work+length(actions)+1)
+        isnothing(compared) && continue
+        present=Set(action_key(offers[i].item.action) for i in first_offer:length(offers)
+            if control_goal_operation(offers[i].note["operation"]))
+        for action in sort!(collect(keys(compared.policies)))
+            action in present && continue
+            node=compared.policies[action]
+            command=something(plan_command,goal.definition)
+            index=index_observed_policy(projection,node,command)
+            refs=sort!(unique([ref for model in knowledge.active if haskey(node.dependencies,model.rule.id)
+                for ref in model.rule.references]))
+            cursor=GoalCursor(projection,node,command,1,index,refs)
+            live=live_goal_step(cursor,knowledge,decision,obs;require_successor=!isnothing(plan_command))
+            isnothing(live.item) && continue
+            offer=planned_public_goal_offer(goal,cursor,live.item,remaining;record_steps=!isnothing(plan_command))
+            isnothing(offer) || push!(offers,offer)
+        end
+        for i in first_offer:length(offers)
+            offer=offers[i]
+            control_goal_operation(offer.note["operation"]) || continue
+            root=get(compared.results,action_key(offer.item.action),nothing)
+            isnothing(root) || (offers[i]=merge(offer,(;root_consequence=root,root_proof=compared.proof)))
+        end
     end
     return offers
 end

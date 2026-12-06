@@ -1761,6 +1761,362 @@ function construction_windows(example;points=nothing)
     end
 end
 
+function write_construction_owner!(knowledge,id,origin;reads,watches=())
+    entry=register_consumer!(knowledge.dependencies,id,origin;reads,watches)
+    mark_cognitive_write!(:knowledge)
+    mark_cognitive_write!(:relations)
+    return entry
+end
+
+function construction_source_row(event,before,domain,group,query,scope,answer,reason;binding=nothing)
+    action=event["action"]
+    family=response_digest([domain,action_key(action),scope,binding])
+    origin=(;kind=:construction_source,event=event["event_id"],before=before.event["event_id"],
+        response=event["response_blob"],cutoff=event["sequence"],action,domain,group,
+        source_query=query,question_family=family,read_scope=scope,answer,reason,before_binding=binding)
+    id="construction-source/"*semantic_hash([origin.event,query])
+    return (;id,origin)
+end
+
+function register_construction_source!(knowledge,observation,before,after,effects,contracts)
+    event=after.event
+    event["action"]["id"]==0 && return NamedTuple[]
+    base=before.event["event_id"]
+    effects.event_id==event["event_id"] && effects.before_id==event["before_ref"]==base &&
+        event["action"]==effects.action || error("Construction source changed its confirmed intervention")
+    domain=trial_domain(before.observation)
+    group=observation.confirmation_group
+    rows=NamedTuple[]
+    for p in observation.residual_questions
+        p.event==effects.event_id && p.before_ref==base && p.action==effects.action && p.blob==event["response_blob"] ||
+            error("Construction residual changed its original source")
+        scope=(;window=p.window,phase=p.phase,comparison=:pre_action,extent=p.shape,points=p.points)
+        push!(rows,construction_source_row(event,before,domain,group,p.id,scope,:changed,:unexplained))
+    end
+    pattern=effects.pattern
+    needed=NamedTuple[]
+    for c in contracts
+        variable=get(get(c,:observation,(;)),:variable,())
+        if !isempty(variable) && first(variable) in ("pixel","support") && length(variable)>=5
+            push!(needed,(;query=c.question,points=Pixel[(variable[2],variable[3])],phase=last(variable),
+                binding=(;kind=:fixed_coordinate,variable)))
+        end
+        probe=get(c,:output_observation,nothing)
+        if !isnothing(probe) && !isempty(get(probe,:operand,()))
+            points=sort!(unique(Pixel[(x,y) for (x,y,_) in probe.operand]))
+            push!(needed,(;query=c.question,points,phase=-1,binding=(;kind=:operand,family=probe.family)))
+        end
+    end
+    if isnothing(pattern) || isempty(pattern.windows)
+        scope=(;window="final",phase=-1,comparison=:pre_action,extent=domain[3],points=nothing)
+        query=response_digest([:construction_read,scope,nothing])
+        push!(rows,construction_source_row(event,before,domain,group,query,scope,:unread,:missing_phase))
+    else
+        aligned=true
+        fully_held=true
+        for (i,w) in enumerate(pattern.windows)
+            aligned &= w.alignment==:aligned
+            fully_held &= aligned && isempty(w.edits)
+            scope=(;window="indexed",phase=i-1,comparison=:adjacent,extent=w.after_size,points=nothing)
+            if w.alignment!=:aligned
+                height,width=w.after_size
+                points=Pixel[(x,y) for y in 0:height-1 for x in 0:width-1]
+                isempty(points) && continue
+                read=receipt_relation_material(pattern,i-1,before,after,points)
+                query=response_digest([:construction_read,scope,nothing])
+                push!(rows,construction_source_row(event,before,domain,group,query,scope,:after_only,read.reason))
+            end
+            for port in needed
+                phase=port.phase==-1 ? length(pattern.windows)-1 : port.phase
+                phase==i-1 && !isempty(port.points) || continue
+                # The fixed range must be readable in full. A missing address does not establish a hold.
+                height,width=w.after_size
+                complete=all(p->0<=p[1]<width && 0<=p[2]<height,port.points)
+                scope=port.phase==-1 ? (;window="final",phase=-1,comparison=:pre_action,extent=w.after_size,points=port.points) :
+                    (;window="indexed",phase=i-1,comparison=:pre_action,extent=w.after_size,points=port.points)
+                reason=:missing_address
+                answer=:unread
+                if complete
+                    material=receipt_relation_material(pattern,i-1,before,after,port.points;from_before=true)
+                    reason=material.reason
+                    answer=reason!=:aligned ? :after_only : all(r->r[3]==r[4],keys(material.observed.rows)) ? :held : :changed
+                end
+                query=response_digest([:construction_read,scope,port.query])
+                left=last(before.observation.frames)
+                colors=[checkbounds(Bool,left,y+1,x+1) ? Int(left[y+1,x+1]) : nothing for (x,y) in port.points]
+                binding=merge(port.binding,(;colors,source_contract=port.query))
+                push!(rows,construction_source_row(event,before,domain,group,query,scope,answer,reason;binding))
+            end
+        end
+        if fully_held
+            scope=(;window="all",phase=-1,comparison=:adjacent,extent=domain[3],points=nothing,
+                phases=collect(0:length(pattern.windows)-1))
+            query=response_digest([:construction_read,scope,nothing])
+            push!(rows,construction_source_row(event,before,domain,group,query,scope,:held,:observed_equality))
+        elseif aligned && isempty(last(receipt_endpoint_edits(pattern)))
+            scope=(;window="final",phase=-1,comparison=:pre_action,extent=domain[3],points=nothing)
+            query=response_digest([:construction_read,scope,nothing])
+            push!(rows,construction_source_row(event,before,domain,group,query,scope,:held,:returned_after_change))
+        end
+    end
+    if isempty(rows) && !isnothing(pattern) && !isempty(pattern.windows)
+        scope=(;window="final",phase=-1,comparison=:pre_action,extent=domain[3],points=nothing)
+        query=response_digest([:construction_read,scope,nothing])
+        push!(rows,construction_source_row(event,before,domain,group,query,scope,:changed,:visible_effect))
+    end
+    index=knowledge.dependencies
+    for row in rows
+        old=get(index.owners,row.id,nothing)
+        isnothing(old) || isequal(old.origin,row.origin) || error("Confirmed construction source changed on re-read")
+    end
+    for row in rows
+        haskey(index.owners,row.id) && continue
+        r=row.origin
+        watches=r.answer==:held ? [(;kind=:interest,space="construction-hold",pattern=(domain,action_key(r.action)))] : ()
+        write_construction_owner!(knowledge,row.id,r;reads=[r.before,r.event,r.response,r.source_query],watches)
+    end
+    return rows
+end
+
+function construction_operand_points(operand)
+    (operand isa Tuple || operand isa AbstractVector) || return Set{Pixel}()
+    return Set{Pixel}((p[1],p[2]) for p in operand if (p isa Tuple || p isa AbstractVector) &&
+        length(p)==3 && all(strict_integer,p))
+end
+
+function construction_observation_offers(knowledge,obs,before_ref,ranked_actions)
+    index=knowledge.dependencies
+    isempty(get(index.watches,(:interest,"construction-hold",:all),())) && return NamedTuple[]
+    domain=trial_domain(obs)
+    frame=last(obs.frames)
+    offers=Dict{String,NamedTuple}()
+    for item in ranked_actions
+        item.action["id"] in obs.available_actions || continue
+        values=(domain,action_key(item.action))
+        updates=((;kind=:interest,space="construction-hold",values),)
+        for hit in affected_by(index;updates)
+            r=hit.origin
+            binding=r.before_binding
+            scope=r.read_scope
+            (r.kind==:construction_source && r.answer==:held && !isnothing(binding) && r.before!=before_ref) || continue
+            points=scope.points
+            all(checkbounds(Bool,frame,y+1,x+1) && Int(frame[y+1,x+1])==color
+                for ((x,y),color) in zip(points,binding.colors)) || continue
+            expected=[(;q.definition,q.query_ref,q.value) for f in get(item,:forecasts,()) for q in f.claims
+                if q.before_ref==before_ref && q.action==item.action && q.guard=="proven" &&
+                    string(q.window)==scope.window && q.phase==scope.phase && q.holds===true && !isnothing(q.value) &&
+                    Set(points)==construction_operand_points(get(q,:operand,nothing))]
+            length(unique(q.value for q in expected))>=2 || continue
+            family=response_digest([domain,action_key(item.action),scope, binding.kind,binding.colors])
+            id=response_digest([family,sort!(unique(response_digest([q.definition,q.value]) for q in expected))])
+            candidate=(;id,question_family=family,before_ref,item.action,origin=hit.id,scope,binding,
+                expected,training=[r.event,r.before],source_group=r.group)
+            old=get(offers,family,nothing)
+            if isnothing(old) || candidate.origin<old.origin
+                offers[family]=candidate
+            end
+        end
+    end
+    return [offers[k] for k in sort!(collect(keys(offers)))]
+end
+
+function construction_probe_answer(probe,before,after,pattern,forecasts,groups)
+    event=after.event
+    probe.before_ref==event["before_ref"] && probe.action==event["action"] ||
+        error("Construction observation changed its frozen source")
+    needed=Set(q.query_ref for q in probe.expected)
+    declared=Set(q.query_ref for f in forecasts for q in f.claims)
+    scope=probe.scope
+    before_frame=last(before.observation.frames)
+    phases=isnothing(pattern) ? Int[] : collect(0:length(pattern.windows)-1)
+    readable=issubset(needed,declared) && !isempty(phases) && all(begin
+        frame=after.observation.frames[i+1]
+        all(p->checkbounds(Bool,frame,p[2]+1,p[1]+1),scope.points)
+    end for i in phases)
+    readings=readable ? [receipt_relation_material(pattern,i,before,after,scope.points;from_before=true) for i in phases] : ()
+    readable &= all(r->r.reason==:aligned,readings) &&
+        all(Int(before_frame[y+1,x+1])==color for ((x,y),color) in zip(scope.points,probe.binding.colors))
+    status=if !readable
+        :unread
+    elseif all(r->all(p->p[3]==p[4],keys(r.observed.rows)),readings)
+        :held
+    else
+        :changed
+    end
+    independent=(!isnothing(probe.source_group) && probe.source_group!=confirmation_group(groups,event["event_id"]))
+    return (;event=event["event_id"],probe.origin,status,independent,phases,
+        reads=readable ? [r.read.digest for r in readings] : String[])
+end
+
+function link_construction_sources!(knowledge,task)
+    index=knowledge.dependencies
+    for s in task.front.sources
+        s.readable && !isnothing(s.command) || continue
+        proofs=[get(s,:residual_sources,());[p for w in get(s,:observed_windows,()) for p in get(w,:proofs,())]]
+        events=unique([s.event;s.before;[p["event"] for p in proofs]])
+        for hit in affected_by(index;changed=events)
+            r=hit.origin
+            r.kind==:construction_source && r.action==s.command || continue
+            scope=r.read_scope
+            points=Set(something(scope.points,()))
+            isempty(points) && continue
+            any(proofs) do p
+                p["event"]==r.event && p["source_before"]==r.before && p["problem"]==r.source_query &&
+                    p["consumer_event"]==s.event && p["before_ref"]==s.before &&
+                    get(p,"window","final")==scope.window && get(p,"phase",-1)==scope.phase &&
+                    points==Set(Tuple(q) for q in p["points"])
+            end || continue
+            origin=(;kind=:construction_source_use,task=task.base_question,source=hit.id,r.source_query,
+                s.event,s.before,binding=s.role,scope,use=:output_port)
+            id="construction-source-use/"*response_digest(origin)
+            haskey(index.owners,id) || write_construction_owner!(knowledge,id,origin;
+                reads=[hit.id,s.event,s.before,task.base_question])
+        end
+    end
+end
+
+const CONSTRUCTION_RESIDUAL_INTERFACE="construction-residual"
+
+function construction_receipt_ref(knowledge,source)
+    for id in get(knowledge.dependencies.readers,source.event,())
+        owner=get(knowledge.dependencies.owners,id,nothing)
+        isnothing(owner) && continue
+        r=owner.origin
+        r.kind==:construction_source && r.event==source.event || continue
+        r.before==source.before && r.action==source.command &&
+            (isnothing(source.cutoff) || r.cutoff==source.cutoff) || error("Residual source changed its receipt")
+        return merge(source,(;r.response,r.group))
+    end
+    return merge(source,(;response=nothing,group=nothing))
+end
+
+function record_partition_conflicts!(knowledge,task,diagnostics)
+    isempty(diagnostics) && return
+    front=task.front
+    index=knowledge.dependencies
+    if !any(d->d.status==:conflict,diagnostics) && !any(id->get(index.owners,id,(origin=(kind=:other,),)).origin.kind==:construction_residual,
+            get(index.readers,task.base_question,()))
+        return
+    end
+    sources=sort!(residual_source_reference.(front.sources);by=s->s.event)
+    receipts=[construction_receipt_ref(knowledge,s) for s in sources]
+    source_set=response_digest(receipts)
+    scopes=unique((isnothing(s.command) ? nothing : action_key(s.command),s.domain,s.phase) for s in receipts)
+    watches=[(;kind=:interest,space=CONSTRUCTION_RESIDUAL_INTERFACE,pattern=(string(task.family),domain))
+        for domain in unique(s.domain for s in receipts) if !isnothing(domain)]
+    for diagnostic in diagnostics
+        d=diagnostic
+        id="construction-residual/"*response_digest([task.base_question,d.baseline,front.output,
+            task.selector,task.role_layout,sources])
+        old=get(index.owners,id,nothing)
+        isnothing(old) && d.status!=:conflict && continue
+        prior=isnothing(old) ? nothing : old.origin
+        isnothing(prior) || prior.receipts==receipts || error("Residual problem changed its frozen sources")
+        before_reads=sort!(unique(a.relation for a in d.attributes if hasproperty(a,:relation)))
+        status=if d.status==:separated
+            :awaiting_independent_receipt
+        elseif d.status==:conflict
+            comparable_binding=!isnothing(task.selector) || quantity_output(task.family)
+            comparable_binding && any(c->!isempty(c.comparable),d.collisions) ? :needs_before_attribute : :uncomparable
+        else
+            :blocked_read
+        end
+        versions=isnothing(prior) ? Dict{String,NamedTuple}() : copy(prior.versions)
+        language=response_digest([front.catalog,d.attributes])
+        reading=(;d.status,d.attributes,d.collisions,d.separators,before_reads)
+        if isequal(get(versions,language,nothing),reading)
+            continue
+        end
+        versions[language]=reading
+        reopen=isnothing(prior) ? Dict{String,NamedTuple}() : copy(prior.reopen)
+        for definition in intersect(keys(reopen),before_reads)
+            reopen[definition]=merge(reopen[definition],(;language,status=d.status))
+        end
+        # Re-evaluation can add a conflict without invalidating a distinct, already separated expression.
+        if !isnothing(prior) && (prior.status==:adopted ||
+                prior.status==:awaiting_independent_receipt && status!=:awaiting_independent_receipt)
+            status=prior.status
+        end
+        origin=(;kind=:construction_residual,key=task.base_question,task.family,d.baseline,front.output,task.selector,
+            receipts,source_set,scopes,status,language,versions,reopen,uses=get(something(prior,(;)),:uses,NamedTuple[]),
+            publications=get(something(prior,(;)),:publications,NamedTuple[]))
+        reads=unique([task.base_question;[r.event for r in receipts];[r.before for r in receipts];before_reads;
+            isnothing(old) ? String[] : old.reads])
+        write_construction_owner!(knowledge,id,origin;reads,watches)
+    end
+    return nothing
+end
+
+function record_missing_construction_attribute!(knowledge,task,definition,missing)
+    index=knowledge.dependencies
+    for hit in affected_by(index;changed=(task.base_question,definition))
+        r=hit.origin
+        r.kind==:construction_residual && r.key==task.base_question && haskey(r.reopen,definition) || continue
+        reopen=copy(r.reopen)
+        reopen[definition]=merge(reopen[definition],(;status=:missing_read,events=sort!(missing)))
+        old=index.owners[hit.id]
+        write_construction_owner!(knowledge,hit.id,merge(r,(;reopen));reads=old.reads,watches=old.watches)
+    end
+end
+
+function bind_partition_publication!(knowledge,task,partition,definition,proof,image)
+    isnothing(partition) && return
+    attributes=get(partition,:attributes,())
+    learned=sort!(unique(a.relation for a in attributes if hasproperty(a,:relation)))
+    isempty(learned) && return
+    index=knowledge.dependencies
+    for hit in affected_by(index;changed=(task.base_question,))
+        r=hit.origin
+        r.kind==:construction_residual && r.key==task.base_question &&
+            r.status in (:awaiting_independent_receipt,:adopted) || continue
+        matches(v)=v.status==:separated && any(columns->!isempty(columns) && all(in(columns),attributes),v.separators)
+        any(matches,values(r.versions)) || continue
+        all(id->get(get(r.reopen,id,(;)),:status,nothing)==:separated,learned) || continue
+        published=(;definition,proof,attributes=learned,program=image.program)
+        publications=get(r,:publications,())
+        published in publications && continue
+        old=index.owners[hit.id]
+        write_construction_owner!(knowledge,hit.id,merge(r,(publications=[publications;published],));
+            reads=[old.reads;definition],watches=old.watches)
+    end
+end
+
+function settle_construction_consumers!(knowledge,forecasts,checks,event,group,decision,contracts;groups)
+    by_query=Dict(c.query_ref=>c for c in checks if !isnothing(c.query_ref))
+    index=knowledge.dependencies
+    results=NamedTuple[]
+    for f in forecasts, q in f.claims, read in get(q,:output_reads,())
+        c=get(by_query,q.query_ref,nothing)
+        isnothing(c) && continue
+        q.before_ref==event["before_ref"] && q.action==event["action"] ||
+            error("Construction consumer changed its frozen action")
+        for hit in affected_by(index;changed=(read.definition,))
+            r=hit.origin
+            r.kind==:construction_residual || continue
+            published=get(r,:publications,())
+            any(p->p.definition==read.definition,published) || continue
+            independent=!isnothing(group) && all(r.receipts) do s
+                !isnothing(s.cutoff) && s.cutoff<event["sequence"] && !isnothing(s.group) &&
+                    s.group!=group && s.event!=event["event_id"] && s.before!=event["before_ref"]
+            end
+            ancestors=[v for v in q.reads if v!=event["before_ref"]]
+            independent &= outside_confirmation_sources(groups,event["event_id"],ancestors)
+            adopted=any(p->get(p,:query_ref,nothing)==q.query_ref,decision["adopted_proofs"])
+            purpose=adopted ? :control : any(k->q.query_ref in k.queries,contracts) ? :accompanying : :prediction
+            use=(;problem=hit.id,definition=read.definition,q.definition_version,query=q.query_ref,purpose,
+                event=event["event_id"],before=event["before_ref"],response=event["response_blob"],
+                action=event["action"],cutoff=event["sequence"],c.status,independent,group)
+            use in r.uses && continue
+            status=independent && c.status==:supported && q.holds===true && q.guard=="proven" ? :adopted : r.status
+            old=index.owners[hit.id]
+            write_construction_owner!(knowledge,hit.id,merge(r,(;status,uses=[r.uses;use]));
+                reads=[old.reads;use.event;use.query],watches=old.watches)
+            push!(results,use)
+        end
+    end
+    return results
+end
+
 function register_output_task!(knowledge,source_schema,model,family,root,selector,layout,sources,language;library_ready)
     count(s->s.readable && !isempty(s.rows),sources)>=2 || return
     question=semantic_hash([root,selector])
@@ -1773,6 +2129,7 @@ function register_output_task!(knowledge,source_schema,model,family,root,selecto
         prediction_catalog_version=library_ready ? language.version : 0)
     push!(bank.queue,question)
     register_output_construction_interest!(knowledge,bank.tasks[question])
+    link_construction_sources!(knowledge,bank.tasks[question])
 end
 
 function register_output_construction_interest!(knowledge,task)
@@ -1950,8 +2307,12 @@ function constant_residual_seeds(base,operand,output,baseline,residual)
     return [(;signature,program=render_term(typed.term),library)]
 end
 
-function corrected_prediction_seeds(front,image,forecasts;required_attribute=nothing)
-    length(forecasts)==length(front.sources) && residual_sources_readable(front.sources) || return NamedTuple[]
+function corrected_prediction_seeds(front,image,forecasts;required_attribute=nothing,diagnostics=nothing)
+    baseline=(image.prediction_probe,)
+    if !residual_sources_readable(front.sources) || !all(s->haskey(forecasts,s.event),front.sources)
+        residual_diagnostic!(diagnostics,baseline,:missing_read)
+        return NamedTuple[]
+    end
     registry,_=registry_from(image.signature,image.library)
     parent=decode_program(image.program,registry)
     parent_sort=registry[image.prediction_probe]["output"]
@@ -1960,10 +2321,11 @@ function corrected_prediction_seeds(front,image,forecasts;required_attribute=not
         [output_row_residual(front.output,forecasts[s.event],s.expected) for s in front.sources]
     catch ex
         ex isa OverflowError || rethrow()
+        residual_diagnostic!(diagnostics,baseline,:overflow)
         return NamedTuple[]
     end
     if !allequal(residuals)
-        return conditioned_residual_outputs(front,image,residuals;forecasts,required_attribute)
+        return conditioned_residual_outputs(front,image,residuals;forecasts,required_attribute,diagnostics)
     end
     isnothing(required_attribute) || return NamedTuple[]
     operand=(term=registered_pattern(parent),sort=parent_sort)
@@ -2052,7 +2414,7 @@ function joint_residual_image(signature,library,operands,output,headers,parents,
     return (;signature=sig,library,program=render_term(image.term),input_partition)
 end
 
-function joint_residual_images(signature,library,operands,output,headers,parents,inputs,sources;before=())
+function joint_residual_images(signature,library,operands,output,headers,parents,inputs,sources;before=(),diagnostics=nothing)
     images=NamedTuple[]
     answers=getproperty.(sources,:expected)
     for i in eachindex(headers)
@@ -2061,9 +2423,12 @@ function joint_residual_images(signature,library,operands,output,headers,parents
             joint_residual_inputs(headers,parents,inputs,answers,i;before)
         catch ex
             ex isa OverflowError || rethrow()
+            residual_diagnostic!(diagnostics,(parents[i],Tuple(parents)),:overflow)
             continue
         end
-        for partition in measured_residual_partitions(sources,residual.attributes,residual.residuals)
+        result=measured_residual_partitions(sources,residual.attributes,residual.residuals)
+        residual_partition_diagnostic!(diagnostics,(parents[i],Tuple(parents)),residual.attributes,result)
+        for partition in result.partitions
             all(a->a.attribute in partition.attributes,before) || continue
             push!(images,joint_residual_image(signature,library,operands,output,headers,parents,i,partition))
         end
@@ -2071,9 +2436,12 @@ function joint_residual_images(signature,library,operands,output,headers,parents
     return images
 end
 
-function joint_prediction_seeds(front;required=nothing,required_attribute=nothing)
+function joint_prediction_seeds(front;required=nothing,required_attribute=nothing,diagnostics=nothing)
     sources=front.sources
-    residual_sources_readable(sources) || return NamedTuple[]
+    if !residual_sources_readable(sources)
+        residual_diagnostic!(diagnostics,(:joint,),isempty(sources) ? :empty : :missing_read)
+        return NamedTuple[]
+    end
     events=getproperty.(sources,:event)
     answers=getproperty.(sources,:expected)
     call(id)=wire_call(id,[wire_slot(0)])
@@ -2088,7 +2456,10 @@ function joint_prediction_seeds(front;required=nothing,required_attribute=nothin
         all(in(keys(readings)),events) || continue
         available[id]=Tuple[readings[e] for e in events]
     end
-    length(available)>=2 && (isnothing(required) || haskey(available,required)) || return NamedTuple[]
+    if length(available)<2 || (!isnothing(required) && !haskey(available,required))
+        residual_diagnostic!(diagnostics,(:joint,),:missing_parent_read)
+        return NamedTuple[]
+    end
     names=sort!(collect(keys(available)))
     before=residual_before_attributes(sources,measured_before_relations(front))
     actions=[action_key(s.command) for s in sources]
@@ -2096,7 +2467,11 @@ function joint_prediction_seeds(front;required=nothing,required_attribute=nothin
     context=residual_input_rows(before,length(events))
     fine=[(r...,c...) for (r,c) in zip(predicted_rows,context)]
     seeds=NamedTuple[]
-    for (;columns) in residual_input_partitions(fine,answers)
+    result=residual_input_partitions(fine,answers)
+    vocabulary=[[(;definition,column=0,sort="Prediction") for definition in names];getproperty.(before,:attribute)]
+    residual_partition_diagnostic!(diagnostics,(:joint,Tuple(names)),[(;attribute) for attribute in vocabulary],
+        (;partitions=result.partitions,collisions=measured_residual_collisions(result.collisions,sources,answers)))
+    for (;columns) in result.partitions
         indices=[i for i in columns if i<=length(names)]
         length(indices)>=2 || continue
         parents=names[indices]
@@ -2117,7 +2492,7 @@ function joint_prediction_seeds(front;required=nothing,required_attribute=nothin
         head=isempty(selected) ? measured_joint_prediction_head!(signature,front.output,headers,inputs,answers) : nothing
         if isnothing(head)
             append!(seeds,joint_residual_images(signature,library,operands,front.output,headers,parents,inputs,sources;
-                before=selected))
+                before=selected,diagnostics))
         else
             yes=pure_scalar_operator!(signature,"true",String[])
             compiled=expected_rows_operator!(signature,operands,front.output,head,wire_call(yes,[]);library,joint=true)
@@ -2228,10 +2603,22 @@ function scan_residual_cells(fine,residuals,columns)
     return (;cells,conflict=nothing)
 end
 
-"""Search the minimal input projections that separate all differing residuals."""
+"""Find minimal separating projections or retain all readings of each conflicting full input."""
 function residual_input_partitions(fine,residuals)
-    original=Dict{Tuple,Tuple}()
-    all(get!(original,row,residual)==residual for (row,residual) in zip(fine,residuals)) || return NamedTuple[]
+    length(fine)==length(residuals) || throw(ArgumentError("Unpaired residual sources"))
+    collisions=NamedTuple[]
+    isempty(fine) && return (;partitions=NamedTuple[],collisions)
+    width=length(first(fine))
+    all(row->length(row)==width,fine) || throw(ArgumentError("Inconsistent residual input width"))
+    groups=Dict{Tuple,Dict{Tuple,Vector{Int}}}()
+    for (position,(input,outcome)) in enumerate(zip(fine,residuals))
+        outcomes=get!(Dict{Tuple,Vector{Int}},groups,input)
+        push!(get!(Vector{Int},outcomes,outcome),position)
+    end
+    for (input,outcomes) in groups
+        length(outcomes)>1 && push!(collisions,(;input,outcomes))
+    end
+    isempty(collisions) || return (;partitions=NamedTuple[],collisions)
     queue=[BitSet()]
     seen=Set(queue)
     sufficient=NamedTuple[]
@@ -2256,7 +2643,7 @@ function residual_input_partitions(fine,residuals)
             push!(queue,child)
         end
     end
-    return sufficient
+    return (;partitions=sufficient,collisions)
 end
 
 function residual_source_attributes(sources,output;parent=nothing,forecasts=nothing,before=())
@@ -2313,13 +2700,48 @@ end
 function measured_residual_partitions(sources,attributes,residuals)
     fine=residual_input_rows(attributes,length(sources))
     candidates=NamedTuple[]
-    for (;columns,cells) in residual_input_partitions(fine,residuals)
+    (;partitions,collisions)=residual_input_partitions(fine,residuals)
+    for (;columns,cells) in partitions
         candidate=measured_residual_partition(sources,attributes,fine,residuals,columns,cells)
         isnothing(candidate) || push!(candidates,candidate)
     end
     sort!(candidates;by=c->(-c.information.recovered,length(c.attributes),length(c.cases),
         Tuple((residual_attribute_source(a),a.column) for a in c.attributes)))
-    return candidates
+    return (;partitions=candidates,collisions=measured_residual_collisions(collisions,sources,residuals))
+end
+
+function residual_source_reference(source)
+    return (;source.event,source.before,command=source.command,actual=source.expected,
+        cutoff=get(source,:cutoff,nothing),domain=get(source,:domain,nothing),phase=get(source,:phase,:final),
+        binding=get(source,:role,nothing))
+end
+
+function measured_residual_collisions(collisions,sources,residuals)
+    measured=map(collisions) do collision
+        positions=sort!([i for group in values(collision.outcomes) for i in group];by=i->sources[i].event)
+        rows=[merge(residual_source_reference(sources[i]),(;outcome=residuals[i])) for i in positions]
+        scopes=Dict{Tuple,Vector{NamedTuple}}()
+        for row in rows
+            key=(action_key(row.command),row.domain,row.phase)
+            push!(get!(Vector{NamedTuple},scopes,key),row)
+        end
+        groups=sort!(collect(values(scopes));by=g->first(g).event)
+        comparable=[g for g in groups if !isnothing(first(g).domain) && !allequal(r.outcome for r in g)]
+        (;collision.input,rows,comparable,uncomparable=length(groups)>1 || any(r->isnothing(r.domain),rows))
+    end
+    return sort!(measured;by=r->first(r.rows).event)
+end
+
+function residual_diagnostic!(diagnostics,baseline,status;attributes=(),collisions=(),separators=())
+    isnothing(diagnostics) || push!(diagnostics,(;baseline,status,attributes,collisions,separators))
+    return nothing
+end
+
+function residual_partition_diagnostic!(diagnostics,baseline,attributes,result)
+    status=!isempty(result.collisions) ? :conflict : isempty(result.partitions) ? :no_candidate : :separated
+    separators=[get(p,:attributes,()) for p in result.partitions]
+    return residual_diagnostic!(diagnostics,baseline,status;attributes=Tuple(a.attribute for a in attributes),
+        collisions=result.collisions,separators)
 end
 
 function measured_before_relations(front)
@@ -2337,12 +2759,14 @@ function measured_before_relations(front)
     return readings
 end
 
-function conditioned_residual_outputs(front,base,residuals;forecasts=nothing,required_attribute=nothing)
+function conditioned_residual_outputs(front,base,residuals;forecasts=nothing,required_attribute=nothing,diagnostics=nothing)
     sources=front.sources
     before=measured_before_relations(front)
     attributes=residual_source_attributes(sources,front.output;parent=get(base,:prediction_probe,nothing),forecasts,before)
+    result=measured_residual_partitions(sources,attributes,residuals)
+    residual_partition_diagnostic!(diagnostics,(get(base,:prediction_probe,base.program),),attributes,result)
     return [residual_output_image(base,front.output,c;catalog=front)
-        for c in measured_residual_partitions(sources,attributes,residuals) if isnothing(required_attribute) ||
+        for c in result.partitions if isnothing(required_attribute) ||
             any(a->get(a,:relation,nothing)==required_attribute,c.attributes)]
 end
 
@@ -2362,16 +2786,25 @@ function base_output_residuals(family,columns,sources)
 end
 
 """Propose a typed output whose existing expression has a shared residual within each observed input class."""
-function residual_output_seeds(front,family;required_attribute=nothing)
+function residual_output_seeds(front,family;required_attribute=nothing,diagnostics=nothing)
     # A comparison uses the full original source population. The existing
     # grammar can still evaluate candidates when some sources have open reads.
-    residual_sources_readable(front.sources) || return NamedTuple[]
-    (;base,operand,head,residuals)=base_output_residuals(family,front.output,front.sources)
+    if !residual_sources_readable(front.sources)
+        residual_diagnostic!(diagnostics,(:base,family),isempty(front.sources) ? :empty : :missing_read)
+        return NamedTuple[]
+    end
+    (;base,operand,head,residuals)=try
+        base_output_residuals(family,front.output,front.sources)
+    catch ex
+        ex isa OverflowError || rethrow()
+        residual_diagnostic!(diagnostics,(:base,family),:overflow)
+        return NamedTuple[]
+    end
     if allequal(residuals)
         isnothing(required_attribute) && quantity_output(family) || return NamedTuple[]
         return constant_residual_seeds(base,operand,front.output,head,first(residuals))
     end
-    return conditioned_residual_outputs(front,base,residuals;required_attribute)
+    return conditioned_residual_outputs(front,base,residuals;required_attribute,diagnostics)
 end
 
 function stage_output_catalog!(knowledge,original,language,introduced)
@@ -2421,13 +2854,40 @@ function stage_output_catalogs!(knowledge,library,added)
             for family in (:translation,:pigment,:count,:measurement)
                 isnothing(before_residual_vocabulary(library.signature,library.snapshot.entries,id,family)) && continue
                 push!(updates,(;kind=:interest,space,values=("before-relation",string(family)),id))
+                push!(updates,(;kind=:interest,space=CONSTRUCTION_RESIDUAL_INTERFACE,values=(string(family),nothing),id))
             end
         end
     end
-    for hit in affected_by(knowledge.dependencies;updates)
-        original=knowledge.constructions.tasks[hit.origin.key]
+    index=knowledge.dependencies
+    # Residual subscriptions are keyed by their actual source domain. A typed publication
+    # can wake them only when its pre-action expression is available to that domain.
+    linear=filter(u->u.space!=CONSTRUCTION_RESIDUAL_INTERFACE,updates)
+    for hit in affected_by(index;updates=linear)
+        hit.origin.kind==:typed_construction || continue
+        original=get(knowledge.constructions.tasks,hit.origin.key,nothing)
+        isnothing(original) && continue
         language=output_construction_language(original.family,library;access=knowledge.access)
         stage_output_catalog!(knowledge,original,language,Set(change.id for change in hit.causes))
+    end
+    domain=knowledge.trial_scope
+    isnothing(domain) && return
+    scoped=[merge(u,(;values=(first(u.values),domain))) for u in updates if u.space==CONSTRUCTION_RESIDUAL_INTERFACE]
+    for hit in affected_by(index;updates=scoped)
+        r=hit.origin
+        r.kind==:construction_residual || continue
+        original=get(knowledge.constructions.tasks,r.key,nothing)
+        isnothing(original) && continue
+        language=output_construction_language(original.family,library;access=knowledge.access)
+        available=Set(e["stable_id"] for e in language.entries)
+        introduced=sort!(unique(c.id for c in hit.causes if c.id in available && !haskey(r.reopen,c.id)))
+        isempty(introduced) && continue
+        reopen=copy(r.reopen)
+        for definition in introduced
+            reopen[definition]=(;source_set=r.source_set,library=library.snapshot.version,status=:awaiting_read)
+        end
+        old=index.owners[hit.id]
+        write_construction_owner!(knowledge,hit.id,merge(r,(;reopen));reads=[old.reads;introduced],watches=old.watches)
+        stage_output_catalog!(knowledge,original,language,Set(introduced))
     end
 end
 

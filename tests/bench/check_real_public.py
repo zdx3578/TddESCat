@@ -8,6 +8,8 @@ import tomllib
 from contextlib import ExitStack
 from hashlib import sha256
 from importlib.metadata import version
+from itertools import product
+from math import prod
 from pathlib import Path
 
 from tddesc_tools.isolation import (
@@ -247,7 +249,198 @@ def planning_service(group, choice, ready):
     return admitted
 
 
-def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False):
+def public_action_key(action):
+    return action["id"], action.get("x", -1), action.get("y", -1)
+
+
+def scientific_comparison_domain(record, cases):
+    return dict(before_ref=record["before_ref"], context=record["context"], census=sorted(cases),
+                history=record["request"]["premise"].get("history"))
+
+
+def checked_joint_distinction(records, original):
+    from tests.bench.v14_computation_process import digest, literal_prediction_cases, literal_reader
+
+    census = sorted(literal_prediction_cases(original))
+    domain = dict(scientific_comparison_domain(original, census), cutoff=original["cutoff"])
+    by_reader = {}
+    for record in records:
+        if record["action"] != original["action"] or record["cutoff"] != domain["cutoff"]:
+            raise ValueError("Joint distinction mixed actions or evidence cutoffs")
+        request = record["request"]
+        for model in request["hypotheses"]:
+            for port in model["ports"]:
+                if "reader" in port:
+                    reader = literal_reader(port)
+                    by_reader[reader] = dict(reader=reader, family=port["family"], channel=port["channel"],
+                                             phase=request["phase"], window=request["window"], required=False)
+    cases = [literal_prediction_cases(r) for r in records]
+    readers = sorted({ref for case in cases for ports in case.values() for ref in ports} & set(by_reader))
+    if not readers:
+        return None
+    outputs = []
+    for model in census:
+        values = []
+        for ref in readers:
+            seen = {digest(case[model][ref]["value"]) for case in cases if ref in case[model]}
+            values.append("inconsistent" if len(seen) > 1 else next(iter(seen), None))
+        outputs.append(dict(model=model, values=values))
+    certificate = dict(domain=domain, action=original["action"], readers=[by_reader[r] for r in readers],
+                       questions=sorted({digest(r) for r in records}), outputs=outputs, unit="excluded_models")
+    choices = [sorted({o["values"][i] for o in outputs} - {None}) or [None] for i in range(len(readers))]
+    if any("inconsistent" in o["values"] for o in outputs) or prod(map(len, choices)) > 4096:
+        failure = "inconsistent_prediction" if any("inconsistent" in o["values"] for o in outputs) else "branch_limit"
+        return dict(certificate, status=failure, branches=[], guaranteed=None, conditional=None)
+    branches = []
+    # Julia advances the first reading index first. Each row still uses the declared reader order.
+    for reversed_values in product(*reversed(choices)):
+        values = list(reversed(reversed_values))
+        members = [o["model"] for o in outputs if all(v is None or v == x for v, x in zip(o["values"], values))]
+        if members:
+            branches.append(dict(values=values, members=members))
+    conditional = len(census) - max(len(b["members"]) for b in branches)
+    return dict(certificate, status="compared", branches=branches, unread_models=census, conditional=conditional, guaranteed=0)
+
+
+def projection_guarantees(proof):
+    enabled = {row["state"]: set(map(tuple, row["actions"])) for row in proof["enabled"]}
+    menus = {row["state"]: row["labels"] for row in proof["observations"]}
+    transitions = {(row["state"], tuple(row["action"])): row for row in proof["transitions"]}
+    states, goal, root = set(proof["states"]), set(proof["goal"]), frozenset(proof["belief"])
+    if (set(enabled) != states or set(menus) != states or not root <= states or not goal <= states
+            or len(enabled) != len(proof["enabled"]) or len(menus) != len(proof["observations"])
+            or len(transitions) != len(proof["transitions"])):
+        raise ValueError("Projected action consequences changed their finite domain")
+    for (state, action), row in transitions.items():
+        if (state not in states or action not in enabled[state] or not set(row["successors"]) <= states
+                or not set(row["reads"]) <= proof["versions"].keys()):
+            raise ValueError("Projected successor or read escaped the frozen domain")
+
+    def successors(belief, action):
+        branches, reads = {}, set()
+        if not all(action in enabled[s] for s in belief):
+            return None, reads
+        for state in belief:
+            row = transitions.get((state, action))
+            if (row is None or row["domain"] != "proven" or not row["complete"] or row["failed"]
+                    or not row["successors"] or any(not menus[s] for s in row["successors"])):
+                return None, reads
+            reads.update(row["reads"])
+            for destination in row["successors"]:
+                for label in menus[destination]:
+                    branches.setdefault(label, set()).add(destination)
+        return {k: frozenset(v) for k, v in branches.items()}, reads
+
+    pending, seen, graph, ranks = [root], {root}, {}, {}
+    missing, interrupted, work = False, False, 0
+    # The projection is built over finite concrete states. Ranks are least
+    # fixed-point layers over observation beliefs, with no early root exit.
+    for belief in pending:
+        reached = belief <= goal
+        if reached:
+            ranks[belief] = 0
+        if reached and belief != root:
+            continue
+        common = set.intersection(*(enabled[s] for s in belief))
+        complete = []
+        for action in sorted(common, key=lambda a: repr(a)):
+            if work == proof["max_work"]:
+                interrupted = True
+                break
+            work += 1
+            branches, _reads = successors(belief, action)
+            if not branches:
+                missing = True
+                continue
+            complete.append(branches)
+            for key in sorted(branches):
+                child = branches[key]
+                if child not in seen:
+                    seen.add(child)
+                    pending.append(child)
+        graph[belief] = complete
+    while True:
+        new = {belief: min(1 + max(ranks[child] for child in branches.values()) for branches in alternatives
+                           if branches and all(child in ranks for child in branches.values()))
+               for belief, alternatives in graph.items() if belief not in ranks
+               and any(branches and all(child in ranks for child in branches.values()) for branches in alternatives)}
+        if not new:
+            break
+        ranks.update(new)
+    return successors, ranks, missing, interrupted
+
+
+def checked_root_consequence(root, arbitration, cache):
+    scope = root["domain"]
+    ref = scope["projection"]
+    proof = arbitration["planning_proofs"][ref]
+    if sha256(json.dumps(proof, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest() != ref:
+        raise ValueError("Frozen root comparison changed its projection")
+    if scope["belief"] != proof["belief"] or scope["goal"] != proof["goal"]:
+        raise ValueError("Root consequence changed its premise or target")
+    if ref not in cache:
+        cache[ref] = projection_guarantees(proof)
+    successors, ranks, missing, interrupted = cache[ref]
+    branches, reads = successors(frozenset(scope["belief"]), tuple(root["action"]))
+    rows = [dict(label=k, belief=sorted(v, key=str), guaranteed=ranks.get(v)) for k, v in sorted((branches or {}).items())]
+    cost = 1 + max(row["guaranteed"] for row in rows) if rows and all(r["guaranteed"] is not None for r in rows) else None
+    if cost is not None:
+        status = "guaranteed_bound" if missing or interrupted else "minimal_guarantee"
+    elif rows:
+        status = "work_limit" if interrupted else "incomplete" if missing else "no_policy_in_scope"
+    else:
+        status = root["status"]
+        if status not in ("action_unavailable", "unknown_successor_scope", "unknown_observation"):
+            raise ValueError("Unread successors acquired a root control guarantee")
+    if (root["guaranteed"] != cost or root["branches"] != rows or root["status"] != status
+            or any(proof["versions"].get(k) != v for k, v in root["reads"].items())
+            or cost is not None and not reads <= root["reads"].keys()):
+        raise ValueError("Root action has a different guaranteed consequence")
+    return root
+
+
+def checked_comparison_rows(groups, leaders, ready, arbitration):
+    from tests.bench.v14_computation_process import literal_prediction_cases
+
+    registry = arbitration.get("scientific_questions", {})
+    domains = {k: scientific_comparison_domain(r, cases) for k, r in registry.items()
+               if (cases := literal_prediction_cases(r)) and len(cases) >= 2}
+    rows, cache = [], {}
+    for key in sorted(leaders):
+        lead = leaders[key]
+        original = lead.get("scientific_question")
+        science = None
+        if original in domains:
+            ids = sorted({p["scientific_question"] for p in groups[key] if p["question"] in ready
+                          and p.get("scientific_question") in domains and domains[p["scientific_question"]] == domains[original]})
+            science = checked_joint_distinction([registry[k] for k in ids], registry[original])
+        goal = lead.get("root_consequence")
+        if goal is not None:
+            if tuple(goal["action"]) != key or goal["domain"]["goal_ref"] != lead["subject"][0]:
+                raise ValueError("Projected action was compared against another goal")
+            goal = checked_root_consequence(goal, arbitration, cache)
+        rows.append(dict(action=list(key), question=lead["question"], science=science, goal=goal))
+    return rows
+
+
+def comparison_scores(rows, scores):
+    goals = [r["goal"] for r in rows]
+    if all(g is not None and g["guaranteed"] is not None and g["domain"] == goals[0]["domain"] for g in goals):
+        return "guaranteed_actions", [-g["guaranteed"] for g in goals]
+    science = [r["science"] for r in rows]
+    if all(s is not None and s["status"] == "compared" and s["domain"] == science[0]["domain"] for s in science):
+        if any(s["guaranteed"] > 0 for s in science):
+            return "guaranteed_exclusions", [s["guaranteed"] for s in science]
+
+        def readable(s):
+            return {(r["family"], r["window"], r["phase"]) for r in s["readers"]}
+
+        if all(readable(s) == readable(science[0]) for s in science):
+            return "conditional_exclusions", [s["conditional"] for s in science]
+    return "fair_service", [0] * len(rows) if any(r["goal"] or r["science"] for r in rows) else scores
+
+
+def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False, arbitration=None, check_report=False):
     groups = {}
     for p in offers:
         action = p["action"]
@@ -268,7 +461,23 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False)
         leaders[key] = lead
         counts[key] = len({scientific_vote(p) for p in group if p["question"] in selection and
                            (candidates is None or "planning_service" not in p or p["question"] in candidates)})
-    winner = max(sorted(leaders), key=lambda k: (offer_merit(leaders[k]), counts[k]))
+    keys = sorted(leaders)
+    scores = [offer_merit(leaders[k]) for k in keys]
+    comparison = arbitration and arbitration.get("action_comparison_version") == 1
+    if comparison:
+        rows = checked_comparison_rows(groups, leaders, ready, arbitration)
+        unit, scores = comparison_scores(rows, scores)
+    order = sorted(range(len(keys)), key=lambda i: (-scores[i], -counts[keys[i]], keys[i]))
+    winner = keys[order[0]]
+    if comparison and check_report:
+        reason = ("only_in_service_domain" if len(order) == 1 else
+                  "comparison_value" if scores[order[0]] != scores[order[1]] else
+                  "distinct_service" if counts[winner] != counts[keys[order[1]]] else "action_key")
+        expected = dict(scope=scope, scopes=scopes, unit=unit, rows=rows,
+                        unknown=[r["action"] for r in rows if r["goal"] is None and r["science"] is None],
+                        winner=list(winner), reason=reason)
+        if arbitration.get("comparison") != expected:
+            raise ValueError("Joint action report differs from the original offers")
     return leaders[winner], scope, counts
 
 
@@ -315,7 +524,8 @@ def frozen_public_experiment(decision, descriptor, before, check, *, exploration
             if not ranked or not ranked <= ready:
                 return None
             offers = [p for p in candidates if p.get("ready", True)] if compatible else eligible
-            winner, scope, _ = frozen_offer_ranking(offers, ranked, index, priority=priority, compatible=compatible)
+            winner, scope, _ = frozen_offer_ranking(offers, ranked, index, priority=priority, compatible=compatible,
+                                                    arbitration=arbitration, check_report=True)
         except (ValueError, KeyError):
             return None
         for p in eligible:

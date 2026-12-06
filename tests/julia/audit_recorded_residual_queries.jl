@@ -15,6 +15,18 @@ function replay_residual_queries(public,source_command,heldout,work)
     problems=T.sequence_residual_queries(pre,post,real)
     @assert !isempty(problems)
     @assert problems==T.sequence_evidence(pre,post,real)["residual_queries"]
+    knowledge=T.OnlineKnowledge()
+    questions=[problems;T.transient_residual_queries(pre,post,real)]
+    observation=(;residual_questions=questions,confirmation_group=real.event_id)
+    registered=T.register_construction_source!(knowledge,observation,pre,post,real,())
+    @assert Set(r.origin.source_query for r in registered if r.origin.reason==:unexplained)==Set(p.id for p in questions)
+    @assert all(r->r.origin.response==post.event["response_blob"] && r.origin.before==real.before_id &&
+        r.origin.action==post.event["action"],registered)
+    restored_sources=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge.dependencies))))
+    generation=restored_sources.generation
+    knowledge.dependencies=restored_sources
+    @assert T.register_construction_source!(knowledge,observation,pre,post,real,())==registered
+    @assert knowledge.dependencies.generation==generation
     memory=T.TransitionMemory()
     view(e)=T.EndpointView(last(e.observation.frames),T.public_components(last(e.observation.frames)))
     left,right=view(pre),view(post)
@@ -111,7 +123,7 @@ function replay_residual_queries(public,source_command,heldout,work)
         end
     end
     return (;public,game,source_command,source=real.event_id,source_blob=post.event["response_blob"],
-        scope="offline_replay_of_recorded_original_commands",work,problems,
+        scope="offline_replay_of_recorded_original_commands",work,problems,registered,
         restored=(;problems=length(restored.residual_problems),scoped_ledgers=length(restored.residual_results),frontier=length(restored.support_queue)),
         candidates=length(memory.residual_claims),
         ledger_interventions=length(Set(e for row in values(memory.residual_results) for e in keys(row))),

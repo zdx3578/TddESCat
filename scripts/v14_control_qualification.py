@@ -171,7 +171,12 @@ def checked_goal_recheck(decision, prediction, event, previous, previous_decisio
             raise ValueError("Public goal continuation has no original confirmed preparation")
         return None
     parent = previous_decision["policy"]
-    prior_control = previous_check["control_qualification"]
+    previous_choice=previous_decision["task_arbitration"]["choice"]["question"]
+    if "control_qualifications" in previous_check:
+        prior_control, = [r for r in previous_check["control_qualifications"] if r["question"]==previous_choice
+                          and r["participation"]=="dispatch"]
+    else:
+        prior_control=previous_check["control_qualification"]
     feedback = previous_check["policy"]["feedback"]
     next_action = parent["steps"][0]["successor"]["next_action"]
     link = dict(event=previous["event_id"],root_command=plan["root_command"],state=parent["projected_state"],
@@ -247,7 +252,7 @@ def checked_control_ports(use, choice, decision, check, facts, windows):
     endpoint_votes={q["query"]:q["outcome"] for q in windows}
     positive, results = True, []
     declared=use["definition"]["ports"]
-    tickets=(decision.get("policy") or {}).get("endpoint_queries",())
+    tickets=(use.get("origin") or decision.get("policy") or {}).get("endpoint_queries",())
     if tickets and use["definition"]["target"].get("operation")=="regress_public_endpoint":
         expected=[dict(kind="endpoint",key=t["key"],version=t["version"],signature=t["signature"],
                        forecast=digest(t["expected"]),operand=p)
@@ -415,12 +420,26 @@ def checked_control_ranking(decision, check, prediction, event, prior, *, receip
 
 
 def checked_control_use(decision, check, prediction, event, prior, response, facts, windows, *, receipt,
-                        registry, groups, before_typed, typed, role_bindings=None, frozen=False, required=False):
+                        registry, groups, before_typed, typed, role_bindings=None, frozen=False, required=False,
+                        evaluation=None):
     from scripts.v14_public_validation import checked_spatial_templates, outside_confirmation_sources
 
-    choice=(decision.get("task_arbitration") or {}).get("choice",{})
-    contracts=[c for c in decision.get("question_contracts",()) if "control_use" in c]
-    reported=check.get("control_qualification")
+    arb=decision.get("task_arbitration") or {}
+    winner=arb.get("choice",{})
+    choice=winner
+    if evaluation is None:
+        contracts=[c for c in decision.get("question_contracts",()) if "control_use" in c]
+        reported=check.get("control_qualification")
+    else:
+        contract, reported=evaluation
+        contracts=[contract]
+        question=contract["question"]
+        if winner["question"]!=question:
+            choice=next((p for p in arb["candidates"] if p["question"]==question and p.get("ready",True)
+                         and p["action"]==event["action"]),None)
+        if (choice is None or question not in arb["served"] or contract["control_use"]["participation"]!=
+                ("dispatch" if question==winner["question"] else "accompanying_validation")):
+            raise ValueError("A formal control use did not belong to the selected command")
     if not contracts:
         if reported is not None or choice.get("control_use") or (required and choice.get("control") and
                 choice["source"] in ("spatial","public_goal")):
@@ -452,7 +471,9 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
     t=d["target"]
     prior_verified=True
     if d["owner"]=="spatial":
-        verb=decision["spatial_experiment"]
+        verb=use["origin"] if evaluation is not None else decision["spatial_experiment"]
+        if evaluation is not None and (verb["reason"]!=choice["reason"] or verb["id"]!=choice["action"]["id"]):
+            raise ValueError("Spatial control changed its individual proposal")
         sources=sorted((receipt(r) for r in training),key=lambda pair: pair[0]["sequence"])
         checked_spatial_templates([t["role"],*t["orientations"]],
                                   {origin["event_id"]:(origin,raw) for origin,raw in sources})
@@ -464,8 +485,10 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
             raise ValueError("Spatial control changed its required outputs")
         result=spatial_result(t,event,prior,response)
     elif d["owner"]=="public_goal":
-        note=decision["policy"]
+        note=use["origin"] if evaluation is not None else decision["policy"]
         g=note["goal"]
+        if evaluation is not None and choice["subject"][:2]!=[g["definition"],note["operation"]]:
+            raise ValueError("Goal control changed its individual proposal")
         expected=dict(goal=g["definition"],operation=note["operation"],preparation=g["preparation"],goal_action=g["goal_action"])
         successor_history=None
         if "goal_plan" in note:
@@ -513,6 +536,10 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
     outcome=dict(event=ref,scope=scope,question=c["question"],result=result,ports=ports,
                  status=status,group=group,source_outside=outside)
     verified=prior_verified and independently_read and ports_verified
+    if evaluation is not None:
+        if "successor" in t and use["participation"]=="dispatch":
+            check_selected_goal_feedback(decision, check, t, status, ref)
+        return dict(outcome=outcome, verified=verified and (grant is None or old["verified"]))
     admitted=rejection=withdrawal=None
     if not frozen and old is None and status=="supported" and outside:
         material=dict(scope=scope,event=ref,before=use["before_ref"],sequence=event["sequence"],
@@ -530,24 +557,94 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
     if reported!=expected:
         raise ValueError("Control qualification did not follow the original receipt and scoped observations")
     if "successor" in t:
-        settled = check["policy"]
-        feedback = ("withdrawn_public_goal_step" if status=="refuted" else
-                    "suspended_public_goal_step" if status=="unread" else
-                    "achieved" if t["successor"]["prepares"] else "supported")
-        original = decision["policy"]
-        if (settled.get("feedback")!=feedback or settled.get("goal_plan")!=original["goal_plan"]
-                or settled.get("steps")!=original["steps"]):
-            raise ValueError("Public goal settlement changed its frozen path or disposition")
-        invalidation = settled.get("invalidation")
-        if status=="refuted":
-            root,state = original["goal_plan"]["root_command"], original["projected_state"]
-            origin = f"condition:{root}:{state}"
-            invalidated = {origin,f"pending_action:{root}:{state}"}
-            invalidated.update(f"{kind}:{root}:{step['before']}" for step in original["steps"][1:]
-                               for kind in ("binding","relation","condition","pending_action"))
-            if (not invalidation or invalidation.get("event_ref")!=ref or invalidation.get("origin")!=origin
-                    or invalidation.get("invalidated")!=sorted(invalidated)):
-                raise ValueError("A public goal counterexample did not withdraw just the affected suffix")
-        elif invalidation is not None:
-            raise ValueError("Public goal invalidated a step without a confirmed counterexample")
+        check_selected_goal_feedback(decision, check, t, status, ref)
     return dict(receipt=expected,verified=verified and (grant is None or old["verified"]))
+
+
+def check_selected_goal_feedback(decision, check, target, status, ref):
+    settled = check["policy"]
+    feedback = ("withdrawn_public_goal_step" if status=="refuted" else
+                "suspended_public_goal_step" if status=="unread" else
+                "achieved" if target["successor"]["prepares"] else "supported")
+    original = decision["policy"]
+    if (settled.get("feedback")!=feedback or settled.get("goal_plan")!=original["goal_plan"]
+            or settled.get("steps")!=original["steps"]):
+        raise ValueError("Public goal settlement changed its frozen path or disposition")
+    invalidation = settled.get("invalidation")
+    if status=="refuted":
+        root,state = original["goal_plan"]["root_command"], original["projected_state"]
+        origin = f"condition:{root}:{state}"
+        invalidated = {origin,f"pending_action:{root}:{state}"}
+        invalidated.update(f"{kind}:{root}:{step['before']}" for step in original["steps"][1:]
+                           for kind in ("binding","relation","condition","pending_action"))
+        if (not invalidation or invalidation.get("event_ref")!=ref or invalidation.get("origin")!=origin
+                or invalidation.get("invalidated")!=sorted(invalidated)):
+            raise ValueError("A public goal counterexample did not withdraw just the affected suffix")
+    elif invalidation is not None:
+        raise ValueError("Public goal invalidated a step without a confirmed counterexample")
+
+
+def checked_control_uses(decision, check, prediction, event, prior, response, facts, windows, *, receipt,
+                         registry, groups, before_typed, typed, role_bindings=None, frozen=False):
+    from scripts.v14_public_validation import outside_confirmation_sources
+
+    arbitration=decision["task_arbitration"]
+    contracts={c["question"]:c for c in decision["question_contracts"] if "control_use" in c}
+    reported=check.get("control_qualifications")
+    if (not isinstance(reported,list) or "control_qualification" in check or
+            [r["question"] for r in reported]!=sorted(contracts)):
+        raise ValueError("Formal control results do not correspond one-to-one to the frozen uses")
+    chosen=arbitration["choice"]
+    goal=arbitration.get("goal_ticket_question")
+    if (decision.get("policy") or {}).get("goal_plan") and (goal!=chosen["question"] or goal not in contracts):
+        raise ValueError("A following question took ownership of the public goal cursor")
+    if chosen.get("control_use") and chosen["question"] not in contracts:
+        raise ValueError("The selected control lost its original scoped use")
+    scopes={}
+    for row in reported:
+        c=contracts[row["question"]]
+        use=c["control_use"]
+        evaluated=checked_control_use(decision,check,prediction,event,prior,response,facts,windows,receipt=receipt,
+            registry=registry,groups=groups,before_typed=before_typed,typed=typed,role_bindings=role_bindings,
+            frozen=frozen,evaluation=(c,row))
+        scopes.setdefault(use["scope"],[]).append((use,evaluated,row))
+    pending, results={},{}
+    ref=event["event_id"]
+    for scope, rows in scopes.items():
+        use, evaluated, _ = next((r for r in rows if r[0]["participation"]=="dispatch"),rows[0])
+        aliases=[r[0]["question"] for r in rows]
+        training=sorted({source for r in rows for source in r[0]["training"]})
+        outside=outside_confirmation_sources(groups,ref,training)
+        evidence=dict(evaluated["outcome"],source_outside=outside)
+        compatible=all(u["definition"]==use["definition"] and u["ports"]==use["ports"] and
+                       e["outcome"]["result"]==evidence["result"] and e["outcome"]["ports"]==evidence["ports"]
+                       for u,e,_row in rows)
+        old, grant=registry.get(scope),use["grant"]
+        admitted=rejection=withdrawal=None
+        verified=compatible and all(e["verified"] for _u,e,_row in rows)
+        if not frozen and compatible:
+            if old is None and evidence["status"]=="supported" and outside:
+                material=dict(scope=scope,event=ref,before=use["before_ref"],sequence=event["sequence"],
+                              group=evidence["group"],response=event["response_blob"],proof=digest(evidence))
+                admitted=dict(material,id=digest(material))
+                pending[scope]=dict(grant=admitted,withdrawn=False,verified=verified,definition=use["definition"])
+            elif old is None and evidence["status"]=="refuted":
+                rejection=dict(event=ref,evidence=digest(evidence))
+                pending[scope]=dict(grant=None,withdrawn=True,verified=verified,definition=use["definition"],refutation=rejection)
+            elif grant is not None and evidence["status"]=="refuted":
+                withdrawal=dict(event=ref,grant=grant["id"],evidence=digest(evidence))
+                pending[scope]=dict(old,withdrawn=True,refutation=withdrawal)
+        change=admitted or rejection or withdrawal
+        for frozen_use, answer, actual in rows:
+            representative=frozen_use["question"]==use["question"]
+            outcome=dict(answer["outcome"],source_outside=outside)
+            expected=dict(outcome, grant=grant, aliases=aliases, representative=use["question"],
+                          participation=frozen_use["participation"], evidence_ref=digest(outcome),
+                          qualification_change_ref=digest(change) if change else None, scope_conflict=not compatible,
+                          admitted=admitted if representative else None, rejection=rejection if representative else None,
+                          withdrawal=withdrawal if representative else None)
+            if expected!=actual:
+                raise ValueError("Scoped control did not follow the original receipt and all its required ports")
+            results[frozen_use["question"]]=dict(receipt=expected,verified=verified)
+    registry.update(pending)
+    return results

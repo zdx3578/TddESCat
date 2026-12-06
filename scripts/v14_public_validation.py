@@ -2346,6 +2346,85 @@ def receipt_boundary(event, prior, response):
     return "continuous"
 
 
+def checked_construction_sources(check, event, prior, response):
+    from tests.bench.v14_computation_process import digest
+
+    feedback=check.get("public_relation_feedback") or {}
+    rows=feedback.get("construction_sources",())
+    if not rows:
+        return
+    problems={q["id"]:q for q in feedback["residual_questions"]}
+    original, frames=prior["frame"][-1],response["frame"]
+    domain=[prior["game_id"],prior["levels_completed"],[len(original),len(original[0])]]
+    boundary=receipt_boundary(event,prior,response)
+    shape=lambda frame: [len(frame),len(frame[0])]
+    ids=set()
+    seen=set()
+    for row in rows:
+        r=row["origin"]
+        q=r["source_query"]
+        scope=r["read_scope"]
+        binding=r["before_binding"]
+        action=[event["action"]["id"],event["action"].get("x",-1),event["action"].get("y",-1)]
+        if (r["kind"]!="construction_source" or r["event"]!=event["event_id"] or r["before"]!=event["before_ref"]
+                or r["cutoff"]!=event["sequence"] or r["response"]!=event["response_blob"] or r["action"]!=event["action"]
+                or r["domain"]!=domain or r["group"]!=feedback["confirmation_group"]
+                or r["question_family"]!=digest([domain,action,scope,binding])
+                or row["id"]!="construction-source/"+semantic_digest([r["event"],q]) or row["id"] in ids):
+            raise ValueError("Construction source changed its original confirmation, query or command")
+        ids.add(row["id"])
+        reason=r["reason"]
+        phase=scope["phase"]
+        points=scope["points"]
+        if reason=="unexplained":
+            problem=problems[q]
+            if any(scope[k]!=problem[k] for k in ("window","phase","points")) or r["answer"]!="changed":
+                raise ValueError("Construction redefined an original residual question")
+            end=frames[phase]
+            if boundary!="continuous" or not all(original[y][x]==problem["old"] and end[y][x]==problem["new"] for x,y in points):
+                raise ValueError("Construction residual is absent from its original phase")
+            seen.add(q)
+            continue
+        query_source=None if binding is None else binding["source_contract"]
+        if q!=digest(["construction_read",scope,query_source]):
+            raise ValueError("Construction range changed its query identity")
+        if scope["window"]=="all":
+            if (r["answer"]!="held" or boundary!="continuous" or scope["phases"]!=list(range(len(frames)))
+                    or any(f!=original for f in frames)):
+                raise ValueError("A varying public phase was declared unchanged")
+        elif reason=="returned_after_change":
+            if (r["answer"]!="held" or boundary!="continuous" or frames[-1]!=original or
+                    not any(f!=original for f in frames[:-1]) or any(shape(f)!=shape(original) for f in frames)):
+                raise ValueError("A final hold lost its transient change or comparable phases")
+        elif reason=="visible_effect":
+            if r["answer"]!="changed" or boundary!="continuous" or all(f==original for f in frames):
+                raise ValueError("A supposed visible effect did not change an ordered public read")
+        elif reason=="missing_phase":
+            if r["answer"]!="unread" or frames:
+                raise ValueError("Construction omitted an available public phase")
+        else:
+            i=len(frames)-1 if phase==-1 else phase
+            if not 0<=i<len(frames) or scope["extent"]!=shape(frames[i]):
+                raise ValueError("Construction range changed its selected public frame")
+            aligned=boundary=="continuous" and all(shape(f)==shape(original) for f in frames[:i+1])
+            if scope["comparison"]=="adjacent" and i:
+                aligned=shape(frames[i-1])==shape(frames[i])
+            if points is None:
+                if aligned or r["answer"]!="after_only":
+                    raise ValueError("An adjacent construction read lost its boundary")
+                continue
+            def present(frame,x,y):
+                return 0<=y<len(frame) and 0<=x<len(frame[y])
+            in_frame=all(present(frames[i],x,y) for x,y in points)
+            colors=[original[y][x] if present(original,x,y) else None for x,y in points]
+            held=in_frame and aligned and all(frames[i][y][x]==v for (x,y),v in zip(points,colors))
+            expected="unread" if not in_frame else "after_only" if not aligned else "held" if held else "changed"
+            if r["answer"]!=expected or colors!=binding["colors"]:
+                raise ValueError("Construction range used colors outside its original ordered read")
+    if seen!=set(problems):
+        raise ValueError("Construction discarded a confirmed residual source")
+
+
 def partition_member_points(term, cells):
     x0=min(x for x,_ in cells)
     y0=min(y for _,y in cells)
@@ -4915,7 +4994,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
                               decision_at=None, open_waiting=None, interface_confirmation=None, program_refutation=None,
                               output_proofs=None, output_observations=None, joint_certificate=None, output_learning=None,
-                              control_use=None, frontier_preparations=None, projected_distinctions=None,
+                              control_use=None, control_uses=None, frontier_preparations=None, projected_distinctions=None,
                               role_bindings=None, residual_omission_readings=None, typed_control_validations=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
@@ -4972,16 +5051,17 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             expected = (("pending", "frontier_step_unread") if answer.get("status") == "unread" else
                         ("resolved", "frontier_step_observed" if answer["matched"] else "frontier_step_refuted"))
         elif c.get("control_use"):
-            if not control_use or control_use["receipt"]["question"]!=c["question"]:
+            scoped=control_use if control_uses is None else control_uses.get(c["question"])
+            if not scoped or scoped["receipt"]["question"]!=c["question"]:
                 raise ValueError("Selected control question has no original scoped receipt")
             if c.get("spatial_probe"):
                 checked_spatial_probe(c,row,decision,prediction,event,prior,response,receipt)
-            independently_verified=control_use["verified"]
+            independently_verified=scoped["verified"]
             if c.get("preparation_probe"):
                 from tests.bench.v14_preimage_evidence import checked_preparation
                 independently_verified &= checked_preparation(c,check,event,prior,response,declarations,facts,
                                                                question_effects or {},receipt) is not None
-            status=control_use["receipt"]["status"]
+            status=scoped["receipt"]["status"]
             original=("pending","control_use_unread") if status=="unread" else ("resolved","control_use_"+status)
             if (row["status"],row["reason"])!=original:
                 raise ValueError("Control question changed its measured qualification outcome")
@@ -5282,7 +5362,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
 
 
 def checked_scientific_questions(arbitration, event, prior, cutoff=None, relation_task=None, *, require_literals=False):
-    from tests.bench.v14_computation_process import checked_literal_model_evaluation, digest
+    from tests.bench.check_real_public import scientific_comparison_domain
+    from tests.bench.v14_computation_process import checked_literal_model_evaluation, digest, literal_prediction_cases
 
     registry = arbitration.get("scientific_questions", {})
     comparisons = arbitration.get("literal_comparisons")
@@ -5323,10 +5404,10 @@ def checked_scientific_questions(arbitration, event, prior, cutoff=None, relatio
         else:
             raise ValueError("An unrelated proposal claimed the same scientific question")
         domain = dict(unit=p["unit"], target=dict(kind=request["kind"], target=digest(request)))
+        action = p["action"]
+        legal = action["id"] in prior["available_actions"] and (action["id"] != 6 or
+                all(type(action.get(c)) is int and 0<=action[c]<64 for c in ("x","y")))
         if comparisons is not None:
-            action = p["action"]
-            legal = action["id"] in prior["available_actions"] and (action["id"] != 6 or
-                    all(type(action.get(c)) is int and 0<=action[c]<64 for c in ("x","y")))
             if key not in evaluated:
                 evaluated[key] = checked_literal_model_evaluation(record) if legal else None
             expected = evaluated[key]
@@ -5372,6 +5453,9 @@ def checked_scientific_questions(arbitration, event, prior, cutoff=None, relatio
                 raise ValueError("Unqualified literal question entered arbitration")
         elif p.get("literal_count") is not None:
             raise ValueError("Literal score has no frozen evaluation registry")
+        cases=literal_prediction_cases(record) if arbitration.get("action_comparison_version")==1 and legal else None
+        if cases and len(cases)>=2:
+            domain=dict(unit="excluded_models",target=scientific_comparison_domain(record,cases))
         if p["comparison_domain"] != domain or p["comparison_scope"] != digest(domain):
             raise ValueError("Scientific vote used a different comparison domain")
     if comparisons is not None and set(comparisons) != {k for k,v in evaluated.items() if v is not None}:
@@ -5433,7 +5517,7 @@ def checked_service_votes(arbitration, event, prior, *, required=False):
                 or domain["unit"] != p["unit"] or digest(domain) != p["comparison_scope"]):
             raise ValueError("Serviceable question offered an illegal command or comparison domain")
     choice, _, counts = frozen_offer_ranking(offers, set(ranked), arbitration["service_index"],
-        priority=frozen_history_priority(arbitration), compatible=True)
+        priority=frozen_history_priority(arbitration), compatible=True, arbitration=arbitration, check_report=True)
     if choice != arbitration["choice"] or choice["action"] != event["action"]:
         raise ValueError("Serviceable questions select a different public command")
     group = [p for p in offers if p["action"] == event["action"]]
@@ -8162,7 +8246,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
                           circuit_effect_gain=None,circuit_output_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
                           recovered_refutations=None,joint_output_gains=(),output_observation_gains=(),effect_reads=None,
-                          control_use=None,typed_control_gains=(),role_bindings=(),role_control_withdrawals=(),
+                          control_use=None,control_uses=None,typed_control_gains=(),role_bindings=(),role_control_withdrawals=(),
                           open_readers=None, known_recomputations=None, projected_learning=()):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
@@ -8374,6 +8458,9 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     if control_use is not None:
         r=control_use["receipt"]
         control=sorted({r["scope"],*(p["query"] for p in r["ports"])}) if r["grant"] and r["status"]=="supported" else []
+    checked_uses=(() if control_use is None else (control_use,)) if control_uses is None else control_uses.values()
+    for checked_use in checked_uses:
+        r=checked_use["receipt"]
         if r["admitted"]:
             record_learning_change(learning_changes,ref,"control_qualification",r["question"],r["scope"],
                                    "unqualified","qualified",r["admitted"])
@@ -8418,6 +8505,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         r=control_use["receipt"]
         result["scope_qualification"]=dict(scope=r["scope"],grant=r["grant"],admitted=r["admitted"],
                                            rejection=r["rejection"],withdrawal=r["withdrawal"])
+    if control_uses is not None:
+        result["control_uses"]=[dict(verified=r["verified"],**r["receipt"]) for r in control_uses.values()]
     if session["cognitive_closure_version"] >= 6:
         result["endpoint_learning"]=len(endpoint_gains)
     if session["cognitive_closure_version"] >= 7:
@@ -8739,6 +8828,10 @@ def audit_game(public, game):
     service_vote_version=closure_session.get("service_vote_version",0)
     if type(service_vote_version) is not int or service_vote_version not in (0,1):
         raise ValueError("Unsupported serviceable question vote version")
+    new_control_version=closure_session.get("control_use_collection_version",0)
+    new_comparison_version=closure_session.get("action_comparison_version",0)
+    if any(type(v) is not int or v not in (0,1) for v in (new_control_version,new_comparison_version)):
+        raise ValueError("Unsupported ordinary comparison or control collection version")
     prepared_experiments={}
     projected_continuations=[]
     projected_refutations={} if review_projected_successors else None
@@ -8980,10 +9073,12 @@ def audit_game(public, game):
             checked_partition_sources(decision,prediction,event,earlier,receipt,verified_partition_members)
             program_role_source=checked_reused_program_role(public,decision,check,prediction,event,prior,receipt)
             question_effects = {}
+            checked_construction_sources(check,event,prior,response)
             joint_output_gains=[] if closure_session.get("cognitive_closure_version",0)>=26 or "joint_output_gains" in check else None
             output_observation_gains=[]
             typed_control_gains=[]
-            verify_controls=closure_session.get("cognitive_closure_version",0)>=29 or "control_qualification" in check
+            verify_controls=closure_session.get("cognitive_closure_version",0)>=29 or any(k in check for k in
+                ("control_qualification","control_qualifications"))
             if verify_controls:
                 repeated=check.get("repeat_confirmation")
                 repeat_plan=decision.get("repeat_confirmation")
@@ -9067,6 +9162,7 @@ def audit_game(public, game):
                 program_refutation=required_program_condition(public,event,decision,check,allow_readable_waiting=False)
             context_gain = None
             scoped_control = None
+            scoped_controls = None
             ranked_control = None
             goal_recheck = None
             if public_goal_plan_version:
@@ -9107,13 +9203,18 @@ def audit_game(public, game):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
                 windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier,support_questions=True)
                 if verify_controls:
-                    from scripts.v14_control_qualification import checked_control_use
+                    from scripts.v14_control_qualification import checked_control_use, checked_control_uses
                     control_outputs=[row["typed_observation"] for row in future if row.get("typed_observation") and
                                      verified_effects.get(row["query_ref"])==row["status"]]
-                    scoped_control=checked_control_use(decision,check,prediction,event,prior,response,facts,windows,
-                        receipt=receipt,registry=control_grants,groups=control_groups,before_typed=before_control_outputs,
-                        typed=control_outputs,role_bindings=role_bindings,frozen=closure_session.get("frozen",False),
-                        required=closure_session.get("cognitive_closure_version",0)>=29)
+                    params=dict(receipt=receipt,registry=control_grants,groups=control_groups,
+                                before_typed=before_control_outputs,typed=control_outputs,role_bindings=role_bindings,
+                                frozen=closure_session.get("frozen",False))
+                    if arbitration.get("control_use_collection_version")==1:
+                        scoped_controls=checked_control_uses(decision,check,prediction,event,prior,response,facts,windows,**params)
+                        scoped_control=scoped_controls.get(arbitration["choice"]["question"])
+                    else:
+                        scoped_control=checked_control_use(decision,check,prediction,event,prior,response,facts,windows,
+                            required=closure_session.get("cognitive_closure_version",0)>=29,**params)
                     before_control_outputs=control_outputs
                 if support_queries:
                     remember_support_confirmations(decision,event,prior,windows,confirmed_support)
@@ -9136,7 +9237,7 @@ def audit_game(public, game):
                     interface_confirmation=interface_confirmation,program_refutation=program_refutation,
                     output_proofs=read_output_proof,output_observations=output_observations,joint_certificate=joint_certificate,
                     output_learning=(output_learning_history,output_observation_gains) if observation_learning else None,
-                    control_use=scoped_control,frontier_preparations=frontier_preparations,
+                    control_use=scoped_control,control_uses=scoped_controls,frontier_preparations=frontier_preparations,
                     projected_distinctions=projected_distinctions,role_bindings=role_bindings,
                     residual_omission_readings=residual_omission_readings,typed_control_validations=typed_control_validations)
                 for question in check["question_settlement"]["questions"]:
@@ -9150,8 +9251,10 @@ def audit_game(public, game):
                 residual_omission_history.update(residual_omission_probe(declared_by_ref[q])["scope"]
                     for q, reading in residual_omission_readings.items() if reading["actual"] is not None)
             role_control_withdrawals=checked_shared_role_control(decision,check,role_bindings,control_grants)
-            if ranked_control is not None and (ranked_control["retired"] or scoped_control or role_control_withdrawals or goal_recheck):
+            if ranked_control is not None and (ranked_control["retired"] or scoped_control or scoped_controls or role_control_withdrawals or goal_recheck):
                 evidence=dict(ranked_control,confirmation=scoped_control,shared_withdrawals=role_control_withdrawals)
+                if scoped_controls is not None:
+                    evidence["confirmations"]=list(scoped_controls.values())
                 if goal_recheck is not None:
                     evidence["public_goal_recheck"]=goal_recheck
                 scoped_control_decisions.append(evidence)
@@ -9177,7 +9280,7 @@ def audit_game(public, game):
                         qualifications=qualifications,
                         open_waiting=open_waiting,interface_confirmation=interface_confirmation,
                         recovered_refutations=recovered_refutations,joint_output_gains=joint_output_gains or (),
-                        output_observation_gains=output_observation_gains,effect_reads=effect_reads,control_use=scoped_control,
+                        output_observation_gains=output_observation_gains,effect_reads=effect_reads,control_use=scoped_control,control_uses=scoped_controls,
                         typed_control_gains=typed_control_gains,role_bindings=role_bindings.values(),
                         role_control_withdrawals=role_control_withdrawals,open_readers=open_readers,
                         known_recomputations=None if effect_impact_audit is None else effect_impact_audit.known_recomputations,

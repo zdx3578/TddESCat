@@ -311,11 +311,14 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
 
 def checked_shared_role_control(decision, check, role_bindings, registry):
     withdrawals = []
+    settled = {c["control_use"]["scope"] for c in decision.get("question_contracts", ()) if "control_use" in c}
     for contract in decision.get("question_contracts", ()):
         control = contract.get("role_control")
         if control is None or control["mode"] != "adopt" or "control_use" in contract:
             continue
         question, scope = contract["question"], control["scope"]
+        if scope in settled:
+            continue
         answer = role_bindings[question]
         if not answer["window"]["readable"] or contract["role_binding_probe"]["validation"]["origin"] in answer["compatible"]:
             continue
@@ -328,6 +331,7 @@ def checked_shared_role_control(decision, check, role_bindings, registry):
         withdrawal = dict(event=event, grant=grant["id"], evidence=digest(evidence))
         old["withdrawn"] = True
         old["refutation"] = withdrawal
+        settled.add(scope)
         withdrawals.append(dict(scope=scope, question=question, withdrawal=withdrawal))
     if withdrawals != check.get("role_control_withdrawals", []):
         raise ValueError("Shared role observation lost its own control withdrawal")

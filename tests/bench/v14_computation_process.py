@@ -58,8 +58,7 @@ def literal_reader(port):
     return digest({k: port[k] for k in ("family", "channel", "operand", "layout", "reader")})
 
 
-def checked_literal_model_evaluation(record):
-    """Count each frozen hypothesis once, independently of the compiled indicator."""
+def literal_prediction_cases(record):
     request = record["request"]
     if (request["premise"]["comparison"] != "distinguish_concrete_effects"
             or request.get("window") != "final" or request.get("phase") != -1):
@@ -89,7 +88,14 @@ def checked_literal_model_evaluation(record):
             ports[reader] = dict(family=family, channel=channel, value=value)
         if cases.setdefault(model, ports) != ports:
             return None
-    if len(cases) < 2:
+    return cases
+
+
+def checked_literal_model_evaluation(record):
+    """Count each frozen hypothesis once, independently of the compiled indicator."""
+    request = record["request"]
+    cases = literal_prediction_cases(record)
+    if not cases or len(cases) < 2:
         return None
     census = sorted(cases)
     width = (len(census) - 1).bit_length()
@@ -3724,7 +3730,7 @@ def verified_information_order(decision,event,prediction,blob,cache):
             selection=frozen_history_priority(task) or ranked
             ready=[p for p in offers if p["question"] in selection]
             winner,domain,counts=frozen_offer_ranking(offers,ranked,task["service_index"],
-                priority=selection,compatible=True)
+                priority=selection,compatible=True,arbitration=task,check_report=True)
             insist(winner==task["choice"],"The circuit comparison selected a different serviceable action")
             tie_break="more_servable_questions_then_lexicographic_public_action"
         else:

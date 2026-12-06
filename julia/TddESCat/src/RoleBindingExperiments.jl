@@ -288,17 +288,19 @@ function role_control_result(target,answer)
     return (;status,answer.window,answer.anchors)
 end
 
-function settle_shared_role_control!(index,contracts,answers;changes)
+function settle_shared_role_control!(index,contracts,answers;changes,settled=Set{String}())
     withdrawals=NamedTuple[]
     for contract in contracts
         control=get(contract,:role_control,nothing)
         (isnothing(control) || control.mode!=:adopt || hasproperty(contract,:control_use)) && continue
+        control.scope in settled && continue
         answer=answers[contract.question]
         answer.window.readable && contract.role_binding_probe.validation.origin ∉ answer.compatible || continue
         grant=active_control_grant(index,control.scope)
         !isnothing(grant) && grant.id==control.grant || error("Shared role observation changed its original qualification")
         evidence=(;answer.event,control.scope,contract.question,answer)
         withdrawal=withdraw_control_use!(index,control.scope,contract.question,grant,evidence;changes)
+        push!(settled,control.scope)
         push!(withdrawals,(;control.scope,contract.question,withdrawal))
     end
     return withdrawals

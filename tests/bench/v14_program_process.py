@@ -897,8 +897,9 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
     return {p.get("source") for p in arb.get("candidates",arb.get("ranking",())) if isinstance(p,dict)}
 
 
-def select_frozen_offer(offers, frozen, index, *, priority=(), compatible=False):
-    return frozen_offer_ranking(offers, frozen, index, priority=priority, compatible=compatible)[0]
+def select_frozen_offer(offers, frozen, index, *, priority=(), compatible=False, arbitration=None, check_report=False):
+    return frozen_offer_ranking(offers, frozen, index, priority=priority, compatible=compatible,
+                                arbitration=arbitration, check_report=check_report)[0]
 
 
 def circuit_dispatch_changed(decision):
@@ -911,7 +912,8 @@ def circuit_dispatch_changed(decision):
     compatible = arb.get("service_vote_version") == 1
     frozen = set(arb["ranking_ready"] if compatible else arb["ready"])
     priority=frozen_history_priority(arb)
-    choice = select_frozen_offer(offers, frozen, arb["service_index"],priority=priority,compatible=compatible)
+    choice = select_frozen_offer(offers, frozen, arb["service_index"],priority=priority,compatible=compatible,
+                                 arbitration=arb,check_report=True)
     verify(choice == arb["choice"] and choice["action"] == decision["action"] == trial["action"],
            "Circuit experiment does not match the actual arbitration winner")
     if not any(p["source"] == "circuit" and p["action"] == choice["action"] and
@@ -920,7 +922,7 @@ def circuit_dispatch_changed(decision):
     remaining = [p for p in offers if p["source"] != "circuit"]
     questions = {p["question"] for p in remaining}
     alternate = select_frozen_offer(remaining, (frozen & questions) or questions, arb["service_index"],
-                                    priority=priority,compatible=compatible)
+                                    priority=priority,compatible=compatible,arbitration=arb)
     if "without_circuit" in trial:
         verify(alternate["action"] == trial["without_circuit"], "Removing the circuit reproduces a different recorded alternative")
     return alternate["action"] != choice["action"]
@@ -1034,7 +1036,8 @@ class Fairness:
         if retired or compatible:
             verify(expected_ranked==set(arb.get("ranking_ready",())), "The refutation round changed its competing questions")
         ranked = expected_ranked if retired or compatible else frozen
-        choice = select_frozen_offer(offers,ranked,arb["service_index"],priority=priority,compatible=compatible)
+        choice = select_frozen_offer(offers,ranked,arb["service_index"],priority=priority,compatible=compatible,
+                                     arbitration=arb,check_report=True)
         verify(choice==arb["choice"] and choice["action"]==event["action"],
                "The stored eligible alternatives select another public command")
         point={"event":event["event_id"],"winner":choice["question"],"round":arb["round"]}

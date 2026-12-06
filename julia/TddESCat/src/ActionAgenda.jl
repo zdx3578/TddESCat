@@ -71,6 +71,90 @@ function service_vote_count(group,choice,selection,ready;compatible)
         (isnothing(served) || !hasproperty(p,:planning_service) || p.question in served)))
 end
 
+function action_joint_comparison(group,leader,ready,inputs)
+    leader_id=get(leader,:scientific_question,nothing)
+    domain=get(inputs.scientific_domains,leader_id,nothing)
+    isnothing(domain) && return nothing
+    ids=sort!(unique(p.scientific_question for p in group if p.question in ready &&
+        hasproperty(p,:scientific_question) && get(inputs.scientific_domains,p.scientific_question,nothing)==domain))
+    records=[inputs.records[id] for id in ids]
+    contracts=Dict{String,NamedTuple}()
+    for r in records, h in r.request.hypotheses, p in h.ports
+        hasproperty(p,:reader) || continue
+        contracts[literal_reader(p)]=(;family=p.family,channel=p.channel,phase=r.request.phase,
+            window=r.request.window,required=false)
+    end
+    return joint_distinction_certificate(records,contracts;before_ref=inputs.before_ref,action=leader.action)
+end
+
+function comparable_action_scores(rows)
+    goals=[r.goal for r in rows]
+    if all(g->!isnothing(g) && !isnothing(g.guaranteed),goals) && all(g->g.domain==first(goals).domain,goals)
+        return (;unit=:guaranteed_actions,values=[-g.guaranteed for g in goals])
+    end
+    science=[r.science for r in rows]
+    if all(s->!isnothing(s) && s.status==:compared,science) && all(s->s.domain==first(science).domain,science)
+        guarantees=[s.guaranteed for s in science]
+        if any(>(0),guarantees)
+            return (;unit=:guaranteed_exclusions,values=guarantees)
+        end
+        # Each bound question conditions on all its declared output families being readable.
+        # Keep different completeness conditions in their own fair-service domain.
+        readability(s)=sort!(unique([(r.family,r.window,r.phase) for r in s.readers]))
+        if all(s->readability(s)==readability(first(science)),science)
+            return (;unit=:conditional_exclusions,values=[s.conditional for s in science])
+        end
+    end
+    return nothing
+end
+
+function select_action_group(offers,ready_questions,service_ready,service_index,comparison_inputs)
+    grouped=Dict{PublicActionKey,Vector{NamedTuple}}()
+    for p in offers
+        push!(get!(Vector{NamedTuple},grouped,action_key(p.action)),p)
+    end
+    scopes=sort!(unique(p.comparison_scope for p in offers if p.question in ready_questions))
+    scope=scopes[mod1(service_index+1,length(scopes))]
+    eligible(p)=p.question in ready_questions && p.comparison_scope==scope
+    leaders=Dict{PublicActionKey,NamedTuple}()
+    counts=Dict{PublicActionKey,Int}()
+    for (key,group) in grouped
+        choices=filter(eligible,group)
+        isempty(choices) && continue
+        leader=argmax(offer_choice_rank,choices)
+        leaders[key]=leader
+        counts[key]=service_vote_count(group,leader,ready_questions,service_ready;compatible=comparison_inputs.compatible)
+    end
+    keys_in_order=sort!(collect(keys(leaders)))
+    scores=[offer_merit(leaders[k]) for k in keys_in_order]
+    comparison=nothing
+    if comparison_inputs.enabled
+        rows=map(keys_in_order) do key
+            leader=leaders[key]
+            science=action_joint_comparison(grouped[key],leader,service_ready,comparison_inputs)
+            goal=get(leader,:root_consequence,nothing)
+            (;action=key,question=leader.question,science,goal)
+        end
+        measured=comparable_action_scores(rows)
+        if !isnothing(measured)
+            scores=measured.values
+        elseif any(r->!isnothing(r.goal) || !isnothing(r.science),rows)
+            scores=zeros(Int,length(rows))
+        end
+        unit=isnothing(measured) ? :fair_service : measured.unit
+        # The final order uses the complete command, including coordinates.
+        comparison=(;scope,scopes,unit,rows,unknown=[r.action for r in rows if isnothing(r.goal) && isnothing(r.science)])
+    end
+    order=sortperm(eachindex(keys_in_order);by=i->(-scores[i],-counts[keys_in_order[i]],keys_in_order[i]))
+    winner=keys_in_order[first(order)]
+    if !isnothing(comparison)
+        reason=length(order)==1 ? :only_in_service_domain : scores[order[1]]!=scores[order[2]] ?
+            :comparison_value : counts[winner]!=counts[keys_in_order[order[2]]] ? :distinct_service : :action_key
+        comparison=merge(comparison,(;winner,reason))
+    end
+    return (;group=grouped[winner],choice=leaders[winner],counts,comparison)
+end
+
 function bound_effect_hypothesis(test)
     rule=get(test,:rule,nothing)
     ports=map(eachindex(test.fragments)) do i
@@ -132,13 +216,16 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing,
                           science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,control_index=nothing,
                           literal_worker=nothing,literal_available=nothing,receipt_goal=nothing,
-                          projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false)
+                          projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
+                          action_comparison=false,control_collection=false,construction_offers=())
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
     scientific_tests = Dict{String,Vector{NamedTuple}}()
     scientific_sources = Dict{String,Set{String}}()
     literal_evaluations = Dict{String,Union{Nothing,NamedTuple}}()
     literal_markers = Dict{String,NamedTuple}()
+    scientific_domains=Dict{String,NamedTuple}()
+    planning_proofs=Dict{String,NamedTuple}()
     function add(source,action,reason,question;separation=0,control=false,contrast=false,unvisited=false,information=0.0,
                  measure=nothing,identity=question,available=true,scientific=nothing)
         vote=nothing
@@ -165,10 +252,21 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                     marker=(proof=response_digest(evaluated),literal.bit,literal.reader,literal.value)
                     literal_markers[vote]=marker
                 end
+                if action_comparison
+                    cases=literal_prediction_cases(request)
+                    if !isnothing(cases) && length(cases)>=2
+                        census=sort!(collect(keys(cases)))
+                        scientific_domains[vote]=(;record.before_ref,record.context,census,
+                            history=get(request.premise,:history,nothing))
+                        # The old literal score remains in the evidence. The comparison scope
+                        # now describes the model census, even if every output prediction agrees.
+                        measure=scientific_domains[vote]
+                    end
+                end
             end
         end
         q = service_question_key(source,identity)
-        unit = source==:circuit || information>0 ? :nats : separation>0 ? :excluded_models : control ? :control :
+        unit = source==:circuit || information>0 ? :nats : separation>0 || haskey(scientific_domains,vote) ? :excluded_models : control ? :control :
             contrast ? :controlled_contrast : unvisited ? :public_coverage : :observation
         comparison_domain=(;unit=string(unit),target=measure)
         comparison_scope=compute_digest(parse_json(JSON.json(comparison_domain)))
@@ -201,6 +299,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         hasproperty(q,:output_observation) && (proposals[end]=merge(last(proposals),(;q.output_observation)))
         isnothing(probe) || (proposals[end]=merge(last(proposals),(;q.residual_omission_probe)))
         hasproperty(q,:prepared_residual_omission) && (proposals[end]=merge(last(proposals),(;q.prepared_residual_omission)))
+    end
+    for offer in construction_offers
+        add(:effect_discrimination,offer.action,"observe_construction_source",offer.question_family;
+            identity=offer.id)
+        proposals[end]=merge(last(proposals),(construction_probe=offer,))
     end
     repair_blocked=Dict{String,NamedTuple}()
     repair_tickets=Dict{Tuple{String,PublicActionKey},NamedTuple}()
@@ -241,7 +344,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     ticket_key(p) = (p.question,action_key(p.action))
     control_tickets=Dict{Tuple{String,PublicActionKey},NamedTuple}()
     control_rank_reads=Set{String}()
-    function bind_control_use(use,refutation=control_refutation(control_index,use))
+    function bind_control_use(use,refutation=control_refutation(control_index,use);item=nothing,origin=nothing)
         isnothing(use) && return
         p=last(proposals)
         if !isnothing(refutation)
@@ -253,7 +356,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         if !isnothing(control_index) && !isnothing(use.grant)
             push!(control_rank_reads,use.grant.event)
         end
-        control_tickets[ticket_key(p)]=use
+        control_tickets[ticket_key(p)]=(;use,item,origin)
         proposals[end]=merge(p,(control_use=control_use_summary(use),))
     end
     control_blocked=Dict{String,NamedTuple}()
@@ -337,9 +440,14 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         control=qualify_control_uses ? !isnothing(scoped) && !isnothing(scoped.grant) : g.note["status"]=="ready"
         validation=!isnothing(scoped) && isnothing(scoped.grant)
         isnothing(scoped) || (identity=(identity,scoped.scope))
+        root=get(g,:root_consequence,nothing)
         add(:public_goal,g.item.action,g.item.reason,use;identity,
-            control,contrast=validation || g.note["status"] == "experimental")
-        bind_control_use(scoped,refutation)
+            control,contrast=validation || g.note["status"] == "experimental",measure=isnothing(root) ? nothing : root.domain)
+        bind_control_use(scoped,refutation;item=g.item,origin=g.note)
+        if !isnothing(root)
+            proposals[end]=merge(last(proposals),(;root_consequence=root))
+            planning_proofs[root.domain.projection]=g.root_proof
+        end
         continuation=get(g.note,"prepared_goal",get(g.note,"goal_plan",nothing))
         if !isnothing(continuation) && !isnothing(continuation.previous)
             proposals[end]=merge(last(proposals),(goal_continuation=continuation,))
@@ -378,7 +486,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             continuing_contact || get(spatial,:effect_gain,0)>0 || !isnothing(get(spatial,:pose,nothing))
         add(:spatial,action,spatial.reason,subject;identity,
             control,contrast=!isnothing(spatial_use) && !control)
-        bind_control_use(spatial_use)
+        bind_control_use(spatial_use;origin=spatial)
         if hasproperty(spatial,:survey_scope)
             proposals[end]=merge(last(proposals),(;spatial.survey_scope))
         end
@@ -453,7 +561,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             separation=max(get(task,:separation,0),get(task,:intent,nothing) == :distinguish_response_model ? 1 : 0),
             contrast=(!isnothing(scoped) && !control) || get(task,:information,0.0)>0 ||
                 any(t->get(t,:contrast,false),get(task,:transitions,())))
-        bind_control_use(scoped)
+        bind_control_use(scoped;origin=role_binding)
         isnothing(preparation) || (proposals[end]=merge(last(proposals),(frontier_preparation=preparation,)))
         isnothing(role_binding) || (proposals[end]=merge(last(proposals),(role_binding_probe=role_binding,)))
         hasproperty(task,:endpoint_ready) && (proposals[end]=merge(last(proposals),(;task.endpoint_ready)))
@@ -579,27 +687,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     priority=isempty(history_continuations) ? history_starts : history_continuations
     selection=isempty(priority) ? round_ready : priority
     service_index = length(service.receipts)
-    function select_group(offers,ready_questions;service_ready=round_ready)
-        grouped = Dict{PublicActionKey,Vector{NamedTuple}}()
-        for p in offers
-            push!(get!(Vector{NamedTuple},grouped,action_key(p.action)),p)
-        end
-        scopes = sort!(unique(p.comparison_scope for p in offers if p.question in ready_questions))
-        scope = scopes[mod1(service_index+1,length(scopes))]
-        eligible(p) = p.question in ready_questions && p.comparison_scope==scope
-        leaders=Dict{PublicActionKey,NamedTuple}()
-        counts=Dict{PublicActionKey,Int}()
-        for (key,group) in grouped
-            choices=filter(eligible,group)
-            isempty(choices) && continue
-            leader=argmax(offer_choice_rank,choices)
-            leaders[key]=leader
-            counts[key]=service_vote_count(group,leader,ready_questions,service_ready;compatible=compatible_service_votes)
-        end
-        winner=argmax(key->(offer_merit(leaders[key]),counts[key]),sort!(collect(keys(leaders))))
-        return (;group=grouped[winner],choice=leaders[winner],counts)
-    end
-    (;group,choice,counts)=select_group(available,selection)
+    comparison_inputs=(;enabled=action_comparison,compatible=compatible_service_votes,
+        before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains)
+    ranked_group=select_action_group(available,selection,round_ready,service_index,comparison_inputs)
+    (;group,choice,counts)=ranked_group
+    action_comparison_report=ranked_group.comparison
     # The selected binding will cease to be unmeasured after this receipt.
     # A matching comparison can read it without competing for a command.
     shared_context_questions = sort!([p.question for p in group if p.source==:relation &&
@@ -627,7 +719,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         preferred = intersect(priority,questions)
         # If the removed source owned every ready question, open the next round.
         isempty(eligible) && (eligible=questions)
-        return select_group(remaining,isempty(preferred) ? eligible : preferred;service_ready=eligible).choice
+        return select_action_group(remaining,isempty(preferred) ? eligible : preferred,eligible,service_index,comparison_inputs).choice
     end
     plan=planning_service(group,choice,round_ready)
     program_ticket,goal_ticket=plan.program,plan.goal
@@ -638,6 +730,18 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     selected_tickets=plan.questions
     filter!(q->!haskey(tickets,(q,action_key(choice.action))) || q in selected_tickets,served)
+    control_offers=NamedTuple[]
+    if control_collection
+        for q in served
+            source=get(control_tickets,(q,action_key(choice.action)),nothing)
+            isnothing(source) && continue
+            i=findfirst(p->p.question==q && p.ready,group)
+            isnothing(i) && continue
+            proposal=q==choice.question ? choice : group[i]
+            participation=q==choice.question ? :dispatch : :accompanying_validation
+            push!(control_offers,(;source...,proposal,participation))
+        end
+    end
     sources = unique(p.source for p in group if p.question in served)
     function lookup(p)
         return isnothing(p) ? nothing : tickets[ticket_key(p)]
@@ -692,8 +796,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         blocked,endpoint_blocked,control_blocked,retired_controls=sort!(collect(retired_controls)),
         control_rank_reads=sort!(collect(control_rank_reads)),program_binding_offers,
         served,scientific_questions,scientific_readers,
-        literal_comparisons=Dict(k=>v for (k,v) in literal_evaluations if !isnothing(v)),
-        control_use=get(control_tickets,ticket_key(choice),nothing),
+        literal_comparisons=Dict(k=>v for (k,v) in literal_evaluations if !isnothing(v)),action_comparison_report,planning_proofs,
+        control_use=get(get(control_tickets,ticket_key(choice),(;)),:use,nothing),control_offers,
+        goal_ticket_question=isnothing(goal_ticket) ? nothing : goal_ticket.question,
         without_comparison=without_source(:effect_comparison),
         without_circuit=without_source(:circuit))
 end

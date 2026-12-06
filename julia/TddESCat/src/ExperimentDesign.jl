@@ -24,6 +24,59 @@ end
 
 literal_reader(p) = response_digest((;p.family,p.channel,p.operand,p.layout,p.reader))
 
+"""Partition the frozen model census by the outcomes a single receipt can distinguish."""
+function joint_distinction_certificate(records,reader_contracts;before_ref,action,max_branches=4096)
+    isempty(records) && return nothing
+    original=first(records)
+    model_cases=map(r->literal_prediction_cases(r.request),records)
+    any(isnothing,model_cases) && return nothing
+    census=sort!(collect(keys(first(model_cases))))
+    length(census)>=2 || return nothing
+    evidence(r)=(r.before_ref,get(r,:cutoff,nothing),r.context,get(r.request.premise,:history,nothing))
+    all(r->r.action==action && r.before_ref==before_ref && evidence(r)==evidence(original),records) &&
+        all(cases->Set(keys(cases))==Set(census),model_cases) || return nothing
+    readers=sort!(unique(r for cases in model_cases for ports in values(cases) for r in keys(ports) if haskey(reader_contracts,r)))
+    isempty(readers) && return nothing
+    contracts=[merge((;reader=r),reader_contracts[r]) for r in readers]
+    domains=[Dict{String,Any}() for _ in readers]
+    outputs=map(census) do model
+        values=map(enumerate(readers)) do (i,reader)
+            predictions=Dict{String,Any}()
+            for cases in model_cases
+                value=get(cases[model],reader,nothing)
+                isnothing(value) || (predictions[response_digest(value.value)]=value.value)
+            end
+            # A deterministic model with conflicting declarations has no qualified joint outcome.
+            length(predictions)>1 && return :inconsistent
+            isempty(predictions) && return nothing
+            merge!(domains[i],predictions)
+            return only(keys(predictions))
+        end
+        (;model,values)
+    end
+    questions=sort!(unique(response_digest.(records)))
+    domain=(;original.before_ref,cutoff=get(original,:cutoff,nothing),original.context,
+        history=get(original.request.premise,:history,nothing),census)
+    inputs=(;domain,action,readers=contracts,questions,outputs,unit=:excluded_models)
+    any(row->:inconsistent in row.values,outputs) && return merge(inputs,(;status=:inconsistent_prediction,
+        branches=NamedTuple[],guaranteed=nothing,conditional=nothing))
+    # Group the complete predicted signatures first. Wildcards are never discarded.
+    # If an outcome uses a value unknown to all models in a column, only wildcard
+    # models survive it, a subset of those surviving a known value in that column.
+    choices=[isempty(d) ? Nothing[nothing] : sort!(collect(keys(d))) for d in domains]
+    prod(big(length(v)) for v in choices)>max_branches && return merge(inputs,(;status=:branch_limit,
+        branches=NamedTuple[],guaranteed=nothing,conditional=nothing))
+    branches=NamedTuple[]
+    for values in Iterators.product(choices...)
+        members=[r.model for r in outputs if all(isnothing(v) || v==x for (v,x) in zip(r.values,values))]
+        isempty(members) || push!(branches,(;values,members))
+    end
+    conditional=length(census)-maximum(length(b.members) for b in branches)
+    whole_unread=any(c->!get(c,:required,false),contracts)
+    guaranteed=whole_unread ? 0 : conditional
+    return merge(inputs,(;status=:compared,branches,unread_models=whole_unread ? census : String[],conditional,guaranteed))
+end
+
 function literal_prediction_cases(request)
     request.premise.comparison==:distinguish_concrete_effects && get(request,:window,nothing)==:final &&
         get(request,:phase,nothing)==-1 || return nothing
