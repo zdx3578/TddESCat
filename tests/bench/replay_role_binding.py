@@ -8,7 +8,7 @@ import sys
 
 from scripts.v14_public_validation import checked_question_outcomes, record_learning_change
 from scripts.v14_click_binding import checked_click_binding
-from scripts.v14_control_qualification import checked_control_use
+from scripts.v14_control_qualification import checked_control_results
 from scripts.v14_role_binding import checked_role_bindings, checked_shared_role_control
 from tests.bench.v14_program_process import CoverageHistory, select_frozen_offer
 
@@ -32,20 +32,23 @@ def replay(rows, *, controls=False, clicks=False, joint_roles=False):
             answers = checked_role_bindings(decision, check, event, prior, response, receipt,
                 lambda ref: by_id[ref]["check"], coverage, {}, history, enabled=True, control_grants=registry,
                 clicked_roles=clicks, joint_roles=joint_roles)
-            scoped, withdrawals = None, []
+            scopes, selected, withdrawals = {}, None, []
             if controls:
                 ref = event["event_id"]
                 groups[ref] = (decision.get("repeat_confirmation") or {}).get("group", ref)
                 if arbitration := decision.get("task_arbitration"):
+                    compatible=arbitration.get("service_vote_version")==1
                     choice = select_frozen_offer([p for p in arbitration["candidates"] if p["ready"]],
-                        set(arbitration["ready"]), arbitration["service_index"])
+                        set(arbitration["ranking_ready"] if compatible else arbitration["ready"]),arbitration["service_index"],
+                        compatible=compatible,arbitration=arbitration,check_report=True)
                     if choice != arbitration["choice"] or choice["action"] != event["action"]:
                         raise ValueError("The stored ready questions select a different command")
-                scoped = checked_control_use(decision, check, prediction, event, prior, response, (), (),
+                    selected=choice["question"]
+                scopes = checked_control_results(decision, check, prediction, event, prior, response, (), (),
                     receipt=receipt, registry=registry, groups=groups, before_typed=(), typed=(), role_bindings=answers)
                 withdrawals = checked_shared_role_control(decision, check, answers, registry)
             outcomes = checked_question_outcomes(decision, check, event, prior, response, (), (),
-                prediction=prediction, role_bindings=answers, control_use=scoped)
+                prediction=prediction, role_bindings=answers, control_uses=scopes)
             counts.update(outcomes[q][1] for q in answers)
             changes = []
             for answer in answers.values():
@@ -55,11 +58,11 @@ def replay(rows, *, controls=False, clicks=False, joint_roles=False):
                         answer["previous"], answer["current"], answer)
             if controls:
                 output = []
-                if scoped is not None:
+                for question,scoped in scopes.items():
                     verified = scoped["receipt"]
                     if not scoped["verified"]:
                         raise ValueError("Control lacks a publicly readable receipt")
-                    if verified["grant"] and verified["status"] == "supported":
+                    if question==selected and verified["grant"] and verified["status"] == "supported":
                         output.append(verified["scope"])
                         counts["verified_role_control_uses"] += 1
                     if verified["admitted"]:

@@ -1002,6 +1002,7 @@ function resume_intervention_writes!(store,before,resulting,state,work;commit,li
     pattern = state.knowledge.observations[work.event].pattern
     !isnothing(pattern) && pattern === state.knowledge.receipt.pattern ||
         error("The ingested observation and relation source differ")
+    verify_construction_receipt!(state.knowledge,event)
     if work.stage==:source_semantics
         source=complete_intervention_stage!(store,before,resulting,state,work,commit)
         work = merge(work,(;stage=:event_fit,failure=nothing,source))
@@ -1865,8 +1866,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         policy_yield = !isnothing(policy_experiment_after) && !isnothing(relation_policy) &&
             isnothing(relation_policy_cursor)
         comparison_context = isnothing(effect_comparisons) ? nothing : (isnothing(context) ? relation_context(obs) : context)
+        contrast_reader=action_comparison && !isnothing(effect_comparisons) ?
+            confirmation_distinction_reader(relation_offers,rec.before_ref,entry.event["sequence"],comparison_context) : nothing
         comparison = isnothing(effect_comparisons) ? nothing :
-            next_effect_comparison(effect_comparisons,obs,decision.groups;context=comparison_context,confirmation)
+            next_effect_comparison(effect_comparisons,obs,decision.groups;context=comparison_context,confirmation,distinction=contrast_reader)
         endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;service,before_ref=rec.before_ref) : NamedTuple[]
         declared_proofs=dispatch_proofs(backends,obs,rec.before_ref,factor_role_memo)
         contrast_rows = filter(row->row.separation>0,decision.ranked)

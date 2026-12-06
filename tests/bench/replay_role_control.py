@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 
+from scripts.v14_control_qualification import primary_control_receipt
 from tests.bench.replay_role_binding import replay
 
 
@@ -23,12 +24,14 @@ def main():
     refuted, next_use = original["refute-selected"], original["choose-alternative"]
     passive = original["refute-shared"]
     if (refuted["event"]["action"] == next_use["event"]["action"] or
-            refuted["check"]["control_qualification"]["grant"] == next_use["check"]["control_qualification"]["grant"] or
+            primary_control_receipt(refuted["decision"],refuted["check"])["grant"] ==
+            primary_control_receipt(next_use["decision"],next_use["check"])["grant"] or
             next_use["event"]["action"] != passive["event"]["action"]):
         raise AssertionError("The alternative confirmed action lost its original scope")
 
     def control(row):
-        return next(c["control_use"] for c in row["decision"]["question_contracts"] if "control_use" in c)
+        question=row["decision"]["task_arbitration"]["choice"]["question"]
+        return next(c["control_use"] for c in row["decision"]["question_contracts"] if "control_use" in c and c["question"]==question)
 
     def drop_witness(row):
         control(row)["training"].remove("first-2")

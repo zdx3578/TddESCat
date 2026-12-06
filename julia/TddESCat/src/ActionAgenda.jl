@@ -71,20 +71,42 @@ function service_vote_count(group,choice,selection,ready;compatible)
         (isnothing(served) || !hasproperty(p,:planning_service) || p.question in served)))
 end
 
+function bound_joint_certificate(records,before_ref,action)
+    contracts=Dict{String,NamedTuple}()
+    for r in records
+        hasproperty(r.request,:phase) && hasproperty(r.request,:window) || return nothing
+        for h in r.request.hypotheses, p in h.ports
+            hasproperty(p,:reader) || continue
+            contracts[literal_reader(p)]=(;family=p.family,channel=p.channel,phase=r.request.phase,
+                window=r.request.window,required=false)
+        end
+    end
+    return joint_distinction_certificate(records,contracts;before_ref,action)
+end
+
 function action_joint_comparison(group,leader,ready,inputs)
     leader_id=get(leader,:scientific_question,nothing)
     domain=get(inputs.scientific_domains,leader_id,nothing)
     isnothing(domain) && return nothing
     ids=sort!(unique(p.scientific_question for p in group if p.question in ready &&
         hasproperty(p,:scientific_question) && get(inputs.scientific_domains,p.scientific_question,nothing)==domain))
-    records=[inputs.records[id] for id in ids]
-    contracts=Dict{String,NamedTuple}()
-    for r in records, h in r.request.hypotheses, p in h.ports
-        hasproperty(p,:reader) || continue
-        contracts[literal_reader(p)]=(;family=p.family,channel=p.channel,phase=r.request.phase,
-            window=r.request.window,required=false)
+    return bound_joint_certificate([inputs.records[id] for id in ids],inputs.before_ref,leader.action)
+end
+
+function confirmation_distinction_reader(offers,before_ref,cutoff,context)
+    bound=Dict{PublicActionKey,Vector{NamedTuple}}()
+    for task in offers
+        get(task,:intent,nothing)==:test_concrete_effect || continue
+        science=bound_effect_question(get(task,:obligation,nothing),get(task,:tests,()))
+        isnothing(science) && continue
+        records=get!(Vector{NamedTuple},bound,action_key(task.action))
+        push!(records,(;before_ref,cutoff,context,task.action,science.request))
     end
-    return joint_distinction_certificate(records,contracts;before_ref=inputs.before_ref,action=leader.action)
+    return action->begin
+        records=get(bound,action,NamedTuple[])
+        isempty(records) && return nothing
+        return bound_joint_certificate(records,before_ref,concrete_action(action))
+    end
 end
 
 function comparable_action_scores(rows)

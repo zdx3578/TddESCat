@@ -2425,6 +2425,103 @@ def checked_construction_sources(check, event, prior, response):
         raise ValueError("Construction discarded a confirmed residual source")
 
 
+def checked_construction_consumers(decision,check,prediction,event,verified,receipt,proofs,groups):
+    results=(check.get("public_relation_feedback") or {}).get("construction_uses",())
+    if not results:
+        return
+    declarations={q["query_ref"]:q for q in decision.get("effect_declarations",())}
+    adopted={p["query_ref"] for p in decision["adopted_proofs"] if "query_ref" in p}
+    observed={q["query_ref"]:q for q in check["effect_query_checks"]}
+    accompanying={q for c in decision.get("question_contracts",()) for q in c["queries"]}
+    checked=set()
+    for use in results:
+        q=declarations[use["query"]]
+        origin=q["qualification_origin"]
+        if (use["event"]!=event["event_id"] or use["before"]!=event["before_ref"] or
+                use["response"]!=event["response_blob"] or use["cutoff"]!=event["sequence"] or
+                q["action"]!=use["action"] or use["action"]!=event["action"] or
+                q["definition_version"]!=use["definition_version"] or
+                use["status"]!=observed[use["query"]]["status"] or
+                not any(r["definition"]==use["definition"] for r in q.get("output_reads",()))):
+            raise ValueError("Future construction consumer changed its frozen definition, action or output")
+        if not (origin["question"]==use["question"] and origin["evidence"]==use["proof"] or
+                any(a["definition"]==use["definition"] and a["question"]==use["question"] and a["evidence"]==use["proof"]
+                    for a in origin.get("ancestor_evidence",()))):
+            raise ValueError("A prospective use replaced the original construction proof")
+        if ("claim-"+q["query_ref"] not in prediction["query_scope"] or q["before_ref"]!=event["before_ref"] or
+                not set(q["reads"])<=set(prediction["event_reads"])):
+            raise ValueError("Construction was credited before it was read on the ordinary command")
+        published=proofs(use["definition"],use["proof"],use["question"])
+        training=use["training"]
+        if {s["event"] for s in training}!={s["event"] for s in published["samples"]} or len(training)!=len(published["samples"]):
+            raise ValueError("Construction use silently changed the contested source population")
+        independent=True
+        ref=event["event_id"]
+        group=groups.get(ref,ref)
+        for source in training:
+            original=receipt(source["event"])[0]
+            if (source["before"]!=original["before_ref"] or source["response"] not in (None,original["response_blob"])
+                    or source["cutoff"] not in (None,original["sequence"]) or original["sequence"]>=event["sequence"]):
+                raise ValueError("Published construction changed an original intervention")
+            independent &= (source["cutoff"] is not None and source["group"] is not None and source["group"]!=group
+                            and source["event"]!=ref and source["before"]!=event["before_ref"])
+        independent &= outside_confirmation_sources(groups,ref,[r for r in q["reads"] if r!=event["before_ref"]])
+        purpose="control" if q["query_ref"] in adopted else "accompanying" if q["query_ref"] in accompanying else "prediction"
+        identity=(use["problem"],use["query"],use["definition"])
+        if (use["purpose"]!=purpose or use["independent"] is not independent or use["group"]!=group or identity in checked
+                or q["query_ref"] in verified and verified[q["query_ref"]]!=use["status"]):
+            raise ValueError("Construction use confused training, control adoption or its original outcome")
+        checked.add(identity)
+
+
+def checked_condition_comparison(decision,event,prior,receipt):
+    from tests.bench.check_real_public import checked_joint_distinction
+
+    trial=decision.get("effect_comparison") or {}
+    comparison=trial.get("condition_comparison")
+    if comparison is None:
+        return
+    if trial["stage"]!="one_condition" or not comparison["candidates"]:
+        raise ValueError("Condition arbitration lost its original ready contrast")
+    registry=decision["task_arbitration"]["scientific_questions"]
+    frame=prior["frame"][-1]
+    observed=[]
+    for candidate in comparison["candidates"]:
+        seed,raw=receipt(candidate["seed"])
+        previous=receipt(seed["before_ref"])[1]
+        start=previous["frame"][-1]
+        action=candidate["action"]
+        if (seed["sequence"]>=event["sequence"] or action!=seed["action"] or action["id"] not in prior["available_actions"]
+                or set(previous["available_actions"])!=set(prior["available_actions"]) or len(start)!=len(frame)
+                or any(len(a)!=len(b) for a,b in zip(start,frame)) or candidate["origin"]!="naturally_observed"
+                or candidate["changed_conditions"] is not None):
+            raise ValueError("Uncontrolled color change was credited to a deliberate preparation")
+        differences=[(x,y,start[y][x],frame[y][x]) for x in range(len(start[0])) for y in range(len(start))
+                     if start[y][x]!=frame[y][x]]
+        condition=candidate["condition"]
+        if not differences or condition["point"]!=list(differences[0][:2]) or condition["pixels"]!=len(differences) or any(
+                list(d[2:])!=condition["pigments"] or any(f[d[1]][d[0]]!=d[2] for f in raw["frame"]) for d in differences):
+            raise ValueError("Recorded condition was not an independently visible contrast")
+        confidence=candidate["source_confidence"]
+        grades={r["grade"] for r in [confidence["response"],*confidence["contracts"]]}
+        strength=3 if "supported_twice" in grades else 2 if "supported_once" in grades else 1 if "unresolved" in grades else 0
+        if confidence["origin"]!=candidate["seed"] or candidate["strength"]!=strength:
+            raise ValueError("Condition comparison changed its source confidence")
+        cert=candidate["certificate"]
+        if cert is not None:
+            records=[registry[r] for r in cert["questions"]]
+            if not records or records[0]["action"]!=action or checked_joint_distinction(records,records[0])!=cert:
+                raise ValueError("Condition comparison changed its joint observations")
+        observed.append(cert)
+    shared=all(c is not None and c["status"]=="compared" for c in observed) and all(c["domain"]==observed[0]["domain"] for c in observed)
+    winner=min(comparison["candidates"],key=lambda c: (
+        -c["certificate"]["guaranteed"] if shared else 0,-c["certificate"]["conditional"] if shared else 0,
+        -c["strength"],c["condition"]["pixels"]))
+    if (comparison["shared"] is not shared or winner["seed"]!=comparison["selected"] or
+            any(winner[k]!=trial[k] for k in ("seed","action","condition","source_confidence"))):
+        raise ValueError("Condition comparison selected a different candidate than the original dispatch")
+
+
 def partition_member_points(term, cells):
     x0=min(x for x,_ in cells)
     y0=min(y for _,y in cells)
@@ -9053,6 +9150,11 @@ def audit_game(public, game):
             prediction = json.loads((public/"predictions"/(command+".json")).read_bytes())
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
+            raw_dispatch="verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions",())
+            if not closure_session.get("frozen",False) and not raw_dispatch and (
+                    arbitration.get("action_comparison_version",0)!=new_comparison_version or
+                    arbitration.get("control_use_collection_version",0)!=new_control_version):
+                raise ValueError("Ordinary dispatch changed its comparison or control collection contract")
             if projected_qualification_version and typed_control_sources:
                 receipt_checker = None
                 if receipt_successor_version:
@@ -9138,6 +9240,8 @@ def audit_game(public, game):
             facts = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
             verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
+            checked_construction_consumers(decision,check,prediction,event,verified_effects,receipt,read_output_proof,control_groups)
+            checked_condition_comparison(decision,event,prior,receipt)
             independent_effect_dispatch = False
             if effect_choices>=3 and effect_impact_audit is not None and (
                     effect_impact_audit.awaiting_choices or

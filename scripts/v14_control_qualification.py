@@ -648,3 +648,17 @@ def checked_control_uses(decision, check, prediction, event, prior, response, fa
             results[frozen_use["question"]]=dict(receipt=expected,verified=verified)
     registry.update(pending)
     return results
+
+
+def checked_control_results(decision,check,prediction,*args,required=False,**kwargs):
+    if (decision.get("task_arbitration") or {}).get("control_use_collection_version")==1:
+        return checked_control_uses(decision,check,prediction,*args,**kwargs)
+    answer=checked_control_use(decision,check,prediction,*args,required=required,**kwargs)
+    return {} if answer is None else {answer["receipt"]["question"]:answer}
+
+
+def primary_control_receipt(decision,check):
+    if "control_qualifications" not in check:
+        return check.get("control_qualification")
+    question=decision["task_arbitration"]["choice"]["question"]
+    return next((r for r in check["control_qualifications"] if r["question"]==question and r["participation"]=="dispatch"),None)

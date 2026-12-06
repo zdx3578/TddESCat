@@ -301,10 +301,11 @@ end
     worker=isnothing(path) ? nothing : T.ComputeWorker(Cmd([path]))
     try
         isnothing(worker) || T.declare_compute_backend!(worker,"factor fixture","atddc",["count_literals"])
-        function choose(service,other;literal_worker=worker)
-            T.task_arbitration(base,nothing,duplicate,[relation(weak,weak_cases),relation(strong,other)],nothing;
+        function choose(service,other;literal_worker=worker,first_cases=weak_cases,action_comparison=false)
+            side=merge(duplicate,(tests=reverse(first_cases),))
+            T.task_arbitration(base,nothing,side,[relation(weak,first_cases),relation(strong,other)],nothing;
                 program=false,continuing_contact=false,conditional=false,object_probes=true,service,science_scope=scope,
-                literal_worker,literal_available=before.observation.available_actions)
+                literal_worker,literal_available=before.observation.available_actions,action_comparison)
         end
         first_offer=choose(T.ServiceRound(),strong_cases)
         comparison_scope=only(unique(p.comparison_scope for p in first_offer.candidates if hasproperty(p,:literal_count)))
@@ -325,6 +326,18 @@ end
         native_rows=choose(ready_service(),strong_cases;literal_worker=nothing)
         @test all(p[2].values==native_rows.literal_comparisons[p[1]].values for p in evaluations)
         @test native_rows.choice.action==arb.choice.action
+        balanced=hypothesis.(order,[(1,0),(1,0),(0,1),(0,1)])
+        modern(s)=choose(s,strong_cases;literal_worker=nothing,first_cases=balanced,action_comparison=true)
+        offers=modern(T.ServiceRound()).candidates
+        domains=sort!(unique(p.comparison_scope for p in offers))
+        science=only(unique(p.comparison_scope for p in offers if hasproperty(p,:scientific_question)))
+        scheduled=T.ServiceRound()
+        union!(scheduled.receipts,["ready-$i" for i in 1:(findfirst(==(science),domains)-1)])
+        joint=modern(scheduled)
+        @test joint.choice.action==weak
+        @test joint.action_comparison_report.unit==:conditional_exclusions
+        @test [r.science.conditional for r in joint.action_comparison_report.rows]==[2,1]
+        @test all(r->r.science.guaranteed==0,joint.action_comparison_report.rows)
         contracts=T.freeze_question_contracts(arb,(action=strong,),"before",(),nothing)
         @test only(contracts).literal_count==arb.choice.literal_count
         ticket=merge(arb,(;contracts))
@@ -656,6 +669,41 @@ end
     claim(v,h) = (;channel="effect",value=v,holds=h)
     @test T.query_disagreement([claim(1,true),claim(1,false),claim(1,nothing)]) == 1
     @test T.query_disagreement([claim(1,true),claim(1,nothing)]) == 0
+end
+
+@testset "Control uses settle by frozen scope and replay the same change once" begin
+    before=zeros(UInt8,5,5)
+    before[2,2]=0x01
+    after=copy(before)
+    after[2,2]=0x00
+    after[2,3]=0x01
+    action=Dict("id"=>2)
+    obs(pixels,a)=T.PublicObservation("test","session",[pixels],"NOT_FINISHED",0,1,a,[1,2],false)
+    prior,result=obs(before,Dict("id"=>1)),obs(after,action)
+    event=Dict("event_id"=>"event","before_ref"=>"before","response_blob"=>"response",
+        "sequence"=>4,"completion"=>"confirmed","action"=>action)
+    role=T.ColorCell[(0,0,0x01)]
+    binding=T.spatial_binding(before,role,())
+    @test binding isa NamedTuple
+    target=(;binding,role,orientations=(),destination=(2,1),orientation=nothing,signal=nothing)
+    control=(owner=:spatial,context=T.control_use_context(prior),action,target,ports=())
+    contrary=merge(control,(target=merge(target,(destination=(3,1),)),))
+    index=T.DependencyIndex()
+    start(d,q,p)=merge(T.proposed_control_use(index,d,["training","witness"]),
+        (question=q,participation=p,before_ref="before",cutoff=3,ports=NamedTuple[]))
+    primary=start(control,"main",:dispatch)
+    alias_use=start(control,"also",:accompanying_validation)
+    other=start(contrary,"other",:accompanying_validation)
+    changes=NamedTuple[]
+    first=T.settle_control_uses!(index,[other,alias_use,primary],prior,result,event,3,Dict();learning_changes=changes)
+    @test first["main"].status==first["also"].status==:supported
+    @test first["other"].status==:refuted
+    @test first["main"].aliases==["also","main"]
+    @test first["main"].qualification_change_ref==first["also"].qualification_change_ref
+    @test !isnothing(first["main"].admitted) && isnothing(first["also"].admitted)
+    @test !isnothing(first["other"].rejection) && length(changes)==1
+    @test first==T.settle_control_uses!(index,[primary,alias_use,other],prior,result,event,3,Dict();learning_changes=changes)
+    @test length(changes)==1
 end
 
 @testset "Endpoint offers freeze a numeric observable and settle its final reading" begin

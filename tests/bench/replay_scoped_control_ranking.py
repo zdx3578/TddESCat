@@ -6,7 +6,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from scripts.v14_control_qualification import checked_control_ranking, checked_control_use
+from scripts.v14_control_qualification import checked_control_ranking, checked_control_results
 from scripts.v14_public_validation import check_ledger
 
 
@@ -81,8 +81,8 @@ def replay(packet):
             changed = deepcopy(decision)
             changed["task_arbitration"]["ranking_ready"] = []
             rejected += reject(lambda: rank(changed), "did not select its recorded public action")
-        confirmed = checked_control_use(decision,check,prediction,event,prior,response,(),(),
-            receipt=receipts.__getitem__,registry=registry,groups={},before_typed=(),typed=(),required=True)
+        confirmed = checked_control_results(decision,check,prediction,event,prior,response,(),(),
+            receipt=receipts.__getitem__,registry=registry,groups={},before_typed=(),typed=(),required=True)[decision["task_arbitration"]["choice"]["question"]]
         if not confirmed["verified"]:
             raise ValueError("Control example lacks its independent response read")
         decisions.append(dict(result, confirmation=confirmed["receipt"]))

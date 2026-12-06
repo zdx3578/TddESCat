@@ -1878,6 +1878,19 @@ function register_construction_source!(knowledge,observation,before,after,effect
     return rows
 end
 
+function verify_construction_receipt!(knowledge,event)
+    index=knowledge.dependencies
+    for id in get(index.readers,event["event_id"],())
+        owner=get(index.owners,id,nothing)
+        isnothing(owner) && continue
+        r=owner.origin
+        r.kind==:construction_source && r.event==event["event_id"] || continue
+        r.before==event["before_ref"] && r.response==event["response_blob"] &&
+            r.cutoff==event["sequence"] && r.action==event["action"] || error("Recovered construction source differs from its original receipt")
+    end
+    return nothing
+end
+
 function construction_operand_points(operand)
     (operand isa Tuple || operand isa AbstractVector) || return Set{Pixel}()
     return Set{Pixel}((p[1],p[2]) for p in operand if (p isa Tuple || p isa AbstractVector) &&
@@ -1952,15 +1965,18 @@ function link_construction_sources!(knowledge,task)
     index=knowledge.dependencies
     for s in task.front.sources
         s.readable && !isnothing(s.command) || continue
-        proofs=[get(s,:residual_sources,());[p for w in get(s,:observed_windows,()) for p in get(w,:proofs,())]]
-        events=unique([s.event;s.before;[p["event"] for p in proofs]])
+        proofs=collect(get(s,:residual_sources,()))
+        indexed=[p for w in get(s,:observed_windows,()) for p in get(w,:proofs,())]
+        isempty(proofs) && isempty(indexed) && continue
+        witnesses=Iterators.flatten((proofs,indexed))
+        events=unique([s.event;s.before;[p["event"] for p in witnesses]])
         for hit in affected_by(index;changed=events)
             r=hit.origin
             r.kind==:construction_source && r.action==s.command || continue
             scope=r.read_scope
             points=Set(something(scope.points,()))
             isempty(points) && continue
-            any(proofs) do p
+            any(witnesses) do p
                 p["event"]==r.event && p["source_before"]==r.before && p["problem"]==r.source_query &&
                     p["consumer_event"]==s.event && p["before_ref"]==s.before &&
                     get(p,"window","final")==scope.window && get(p,"phase",-1)==scope.phase &&
@@ -2069,7 +2085,8 @@ function bind_partition_publication!(knowledge,task,partition,definition,proof,i
         r=hit.origin
         r.kind==:construction_residual && r.key==task.base_question &&
             r.status in (:awaiting_independent_receipt,:adopted) || continue
-        matches(v)=v.status==:separated && any(columns->!isempty(columns) && all(in(columns),attributes),v.separators)
+        relevant=first(r.baseline)==:joint ? filter(a->hasproperty(a,:relation),attributes) : attributes
+        matches(v)=v.status==:separated && any(columns->!isempty(columns) && all(in(columns),relevant),v.separators)
         any(matches,values(r.versions)) || continue
         all(id->get(get(r.reopen,id,(;)),:status,nothing)==:separated,learned) || continue
         published=(;definition,proof,attributes=learned,program=image.program)
@@ -2093,8 +2110,15 @@ function settle_construction_consumers!(knowledge,forecasts,checks,event,group,d
         for hit in affected_by(index;changed=(read.definition,))
             r=hit.origin
             r.kind==:construction_residual || continue
-            published=get(r,:publications,())
-            any(p->p.definition==read.definition,published) || continue
+            origin=get(q,:qualification_origin,nothing)
+            isnothing(origin) && continue
+            published=filter(get(r,:publications,())) do p
+                p.definition==read.definition && (origin.question==r.key && origin.evidence==p.proof ||
+                    any(a->a.definition==p.definition && a.question==r.key && a.evidence==p.proof,
+                        get(origin,:ancestor_evidence,())))
+            end
+            isempty(published) && continue
+            proof=first(published)
             independent=!isnothing(group) && all(r.receipts) do s
                 !isnothing(s.cutoff) && s.cutoff<event["sequence"] && !isnothing(s.group) &&
                     s.group!=group && s.event!=event["event_id"] && s.before!=event["before_ref"]
@@ -2103,7 +2127,9 @@ function settle_construction_consumers!(knowledge,forecasts,checks,event,group,d
             independent &= outside_confirmation_sources(groups,event["event_id"],ancestors)
             adopted=any(p->get(p,:query_ref,nothing)==q.query_ref,decision["adopted_proofs"])
             purpose=adopted ? :control : any(k->q.query_ref in k.queries,contracts) ? :accompanying : :prediction
-            use=(;problem=hit.id,definition=read.definition,q.definition_version,query=q.query_ref,purpose,
+            training=[(;s.event,s.before,s.response,s.cutoff,s.group) for s in r.receipts]
+            use=(;problem=hit.id,question=r.key,r.source_set,proof=proof.proof,training,definition=read.definition,
+                q.definition_version,query=q.query_ref,purpose,
                 event=event["event_id"],before=event["before_ref"],response=event["response_blob"],
                 action=event["action"],cutoff=event["sequence"],c.status,independent,group)
             use in r.uses && continue
@@ -2469,8 +2495,10 @@ function joint_prediction_seeds(front;required=nothing,required_attribute=nothin
     seeds=NamedTuple[]
     result=residual_input_partitions(fine,answers)
     vocabulary=[[(;definition,column=0,sort="Prediction") for definition in names];getproperty.(before,:attribute)]
+    projections=[(;attributes=[vocabulary[i] for i in r.columns]) for r in result.partitions
+        if count(i->i<=length(names),r.columns)>=2]
     residual_partition_diagnostic!(diagnostics,(:joint,Tuple(names)),[(;attribute) for attribute in vocabulary],
-        (;partitions=result.partitions,collisions=measured_residual_collisions(result.collisions,sources,answers)))
+        (;partitions=projections,collisions=measured_residual_collisions(result.collisions,sources,answers)))
     for (;columns) in result.partitions
         indices=[i for i in columns if i<=length(names)]
         length(indices)>=2 || continue
@@ -2711,9 +2739,12 @@ function measured_residual_partitions(sources,attributes,residuals)
 end
 
 function residual_source_reference(source)
+    operand=get(source,:operand,nothing)
+    binding=get(source,:role,nothing)
+    geometry=isempty(construction_operand_points(operand)) ? binding : Tuple(shape_template(collect(ColorCell,operand)))
     return (;source.event,source.before,command=source.command,actual=source.expected,
         cutoff=get(source,:cutoff,nothing),domain=get(source,:domain,nothing),phase=get(source,:phase,:final),
-        binding=get(source,:role,nothing))
+        binding,geometry)
 end
 
 function measured_residual_collisions(collisions,sources,residuals)
@@ -2722,11 +2753,12 @@ function measured_residual_collisions(collisions,sources,residuals)
         rows=[merge(residual_source_reference(sources[i]),(;outcome=residuals[i])) for i in positions]
         scopes=Dict{Tuple,Vector{NamedTuple}}()
         for row in rows
-            key=(action_key(row.command),row.domain,row.phase)
+            key=(action_key(row.command),row.domain,row.phase,row.geometry)
             push!(get!(Vector{NamedTuple},scopes,key),row)
         end
         groups=sort!(collect(values(scopes));by=g->first(g).event)
-        comparable=[g for g in groups if !isnothing(first(g).domain) && !allequal(r.outcome for r in g)]
+        comparable=[g for g in groups if !isnothing(first(g).domain) && !isnothing(first(g).geometry) &&
+            !allequal(r.outcome for r in g)]
         (;collision.input,rows,comparable,uncomparable=length(groups)>1 || any(r->isnothing(r.domain),rows))
     end
     return sort!(measured;by=r->first(r.rows).event)

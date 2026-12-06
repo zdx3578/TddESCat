@@ -184,7 +184,7 @@ function comparison_proposal(series,stage,key;condition=nothing)
     return (;series,action=concrete_action(key),stage,ordinal,condition)
 end
 
-function next_effect_comparison(memory,obs,groups;context,confirmation)
+function next_effect_comparison(memory,obs,groups;context,confirmation,distinction=nothing)
     series = memory.pending
     if !isnothing(series)
         # The lifecycle owner alone authorizes another public repeat. This
@@ -199,6 +199,7 @@ function next_effect_comparison(memory,obs,groups;context,confirmation)
     isnothing(confirmation) || return nothing
     best = nothing
     best_strength = -1
+    contrasts=NamedTuple[]
     frame = last(obs.frames)
     for study in memory.completed
         study.reads[2] in memory.withdrawn && continue
@@ -228,13 +229,30 @@ function next_effect_comparison(memory,obs,groups;context,confirmation)
                 (isnothing(old) || isnothing(now) || old != now) && continue
             end
             strength = study.contrast_strength
+            if !isnothing(distinction)
+                certificate=distinction(study.action)
+                proposal=comparison_proposal(study,:one_condition,study.action;condition)
+                push!(contrasts,(;proposal,certificate,strength,changed_conditions=nothing,origin=:naturally_observed))
+                continue
+            end
             if isnothing(best) || best.stage != :one_condition ||
                     (condition.pixels,-strength) < (best.condition.pixels,-best_strength)
                 best = comparison_proposal(study,:one_condition,study.action;condition)
                 best_strength = strength
-                condition.pixels == 1 && strength == 3 && break
             end
         end
+    end
+    if !isempty(contrasts)
+        certs=[c.certificate for c in contrasts]
+        shared=all(c->!isnothing(c) && c.status==:compared,certs) && all(c->c.domain==first(certs).domain,certs)
+        # Visible differences alone do not prove the previous action was a controlled preparation.
+        key(c)=shared ? (-c.certificate.guaranteed,-c.certificate.conditional,-c.strength,c.proposal.condition.pixels) :
+            (0,0,-c.strength,c.proposal.condition.pixels)
+        chosen=argmin(key,contrasts)
+        comparison=(;shared,selected=chosen.proposal.series.reads[2],
+            candidates=[(;seed=c.proposal.series.reads[2],c.proposal.action,c.proposal.condition,c.strength,
+                c.changed_conditions,c.origin,c.certificate,source_confidence=repeat_confidence(c.proposal.series)) for c in contrasts])
+        return merge(chosen.proposal,(;comparison))
     end
     return best
 end
@@ -252,11 +270,12 @@ function comparison_record(proposal,obs)
     s = proposal.series
     frame = last(obs.frames)
     drift = size(frame) == size(s.frame) ? count(i->frame[i]!=s.frame[i],eachindex(frame)) : nothing
-    return (;stage=proposal.stage,ordinal=proposal.ordinal,seed=s.reads[2],action=proposal.action,
+    record=(;stage=proposal.stage,ordinal=proposal.ordinal,seed=s.reads[2],action=proposal.action,
         source_action=concrete_action(s.action),reads=unique([s.ancestors;s.reads]),expected=expected_comparison(proposal),
         visible_pixels_different=drift,available_actions_different=!issetequal(s.available,obs.available_actions),
         condition=proposal.condition,local_candidates=sort!(collect(supported_keys(s))),
         source_confidence=repeat_confidence(s))
+    return hasproperty(proposal,:comparison) ? merge(record,(condition_comparison=proposal.comparison,)) : record
 end
 
 # Reuse the prospective endpoint contracts and the ordinary mechanism learner's
