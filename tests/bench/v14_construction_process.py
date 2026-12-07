@@ -717,6 +717,10 @@ def checked_join_compression(row, context, direct, alternate):
             or context["direct"]!=("index" if max(len(left),len(right))<=32 else "galley")
             or {context["direct"],context["alternative"]}!={"index","galley"}):
         raise ValueError("Join comparison changed its frozen key layout or physical routes")
+    if "schedule" in context and (context["schedule"]!="default" or not context.get("galley") or
+            row["scope"]!=digest([context["consumer"],context["version"],context["galley"],
+                                   context["schedule"],context["types"],context["layout"]])):
+        raise ValueError("Join comparison changed its physical scheduler identity")
     left_digest,right_digest=digest(left),digest(right)
     identity=digest(dict(left=left_digest,right=right_digest,scope=row["scope"]))
     if (identity!=context["identity"] or sorted({identity,left_digest,right_digest})!=row["reads"] or
@@ -749,6 +753,8 @@ def checked_join_account(snapshot, decisions, operation_deliveries):
                 or counts["cache_hits"] and (backend!="result_cache" or counts["attempts"])
                 or counts["repeated"]>counts["requests"]):
             raise ValueError("Physical join charge mixed work, cache reuse or an unavailable route")
+        if "schedule" in workload and workload["schedule"]!=("default" if workload["consumer"]=="exact-relation-join" else "adaptive"):
+            raise ValueError("Physical join charge used another consumer's scheduler")
         if lane=="request" and (counts["attempts"] or counts["requests"]!=counts["deliveries"]+counts["failures"]):
             raise ValueError("A physical trial was charged as an ordinary delivery")
         if lane.startswith("paired_"):

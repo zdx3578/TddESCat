@@ -2,6 +2,7 @@ import Galley
 
 const GALLEY_QUERY_LOCK = ReentrantLock()
 const GALLEY_JOIN_SCHEDULER = Galley.galley_scheduler(;cache=true)
+const EXACT_RELATION_JOIN_SCHEDULER = Galley.default_scheduler()
 const EXACT_JOIN_VERSION = "exact-row-pairs/v1"
 const JOIN_DEFINITION_CONTEXT = Base.ScopedValues.ScopedValue{Tuple}(())
 const GALLEY_JOIN_WAIT = Base.ScopedValues.ScopedValue{Union{Nothing,Ref{Int}}}(nothing)
@@ -45,11 +46,12 @@ function exact_join_pair_certificate(left_keys,right_keys,direct,alternative)
     return verified(direct) && verified(alternative) && Set(direct.pairs)==Set(alternative.pairs)
 end
 
-function execute_join_backend(left_keys,right_keys,backend)
+function execute_join_backend(left_keys,right_keys,backend,schedule)
     if backend=="empty_input"
         return ExactJoinPairResult(Tuple{Int,Int}[],backend)
     end
-    pairs=backend=="index" ? indexed_join_pairs(left_keys,right_keys) : galley_join_pairs(left_keys,right_keys)
+    scheduler=schedule=="default" ? EXACT_RELATION_JOIN_SCHEDULER : GALLEY_JOIN_SCHEDULER
+    pairs=backend=="index" ? indexed_join_pairs(left_keys,right_keys) : galley_join_pairs(left_keys,right_keys;scheduler)
     return ExactJoinPairResult(pairs,backend)
 end
 
@@ -60,7 +62,7 @@ function measured_join_backend(ledger,workload,left_keys,right_keys,backend,lane
     waiting=Ref(0)
     measured=try
         measure_physical() do
-            Base.ScopedValues.with(() -> execute_join_backend(left_keys,right_keys,backend),GALLEY_JOIN_WAIT=>waiting)
+            Base.ScopedValues.with(() -> execute_join_backend(left_keys,right_keys,backend,workload.schedule),GALLEY_JOIN_WAIT=>waiting)
         end
     catch
         elapsed=Int(time_ns()-started)
@@ -113,14 +115,15 @@ function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
     ledger=COMPRESSION_RUN[]
     empty_input=isempty(left_keys) || isempty(right_keys)
     direct=empty_input ? "empty_input" : max(length(left_keys),length(right_keys))<=32 ? "index" : "galley"
+    schedule=consumer=="exact-relation-join" ? "default" : "adaptive"
     if isnothing(ledger)
-        result=execute_join_backend(left_keys,right_keys,direct)
+        result=execute_join_backend(left_keys,right_keys,direct,schedule)
         return (;result.pairs,result.backend,request=nothing)
     end
     started=time_ns()
     types=get(request_context,:types,(;left=(),right=()))
     columns=isempty(left_keys) ? (isempty(right_keys) ? length(types.left) : length(first(right_keys))) : length(first(left_keys))
-    dimensions=(;consumer,left=length(left_keys),right=length(right_keys),columns,types)
+    dimensions=(;consumer,left=length(left_keys),right=length(right_keys),columns,types,schedule)
     if !isnothing(COMPRESSION_TRIAL[])
         result=measured_join_backend(ledger,merge(dimensions,(first=false,)),left_keys,right_keys,direct,"outer_trial")
         return (;result.pairs,result.backend,request=nothing)
@@ -128,8 +131,9 @@ function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
 
     adaptive=consumer=="exact-relation-join" && !empty_input
     layout=get(request_context,:layout,())
+    galley=join_backend_version()
     key_material=adaptive ? @timed((;left=semantic_hash(compression_wire(left_keys)),right=semantic_hash(compression_wire(right_keys)),
-        scope=semantic_hash([consumer,EXACT_JOIN_VERSION,join_backend_version(),types,layout]))) : nothing
+        scope=semantic_hash([consumer,EXACT_JOIN_VERSION,galley,schedule,types,compression_wire(layout)]))) : nothing
     keys_digest=isnothing(key_material) ? nothing : key_material.value
     exact_identity=isnothing(keys_digest) ? nothing : semantic_hash(keys_digest)
     request=next_join_request!(ledger,exact_identity)
@@ -161,7 +165,7 @@ function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
                 certificate;consumer,default_alternative=false,lookup_ns=compression_ns(key_material),lookup_allocated=key_material.bytes,
                 shared_output_material=true,certified_operands=operands,join_request=request.id,
                 validation_context=()->(;left_keys,right_keys,types,layout,request_context,request=request.id,
-                    identity=exact_identity,consumer,direct,alternative,version=EXACT_JOIN_VERSION,
+                    identity=exact_identity,consumer,direct,alternative,version=EXACT_JOIN_VERSION,galley,schedule,
                     frequency=isnothing(distribution[]) ? nothing : distribution[].value,
                     frequency_ns=isnothing(distribution[]) ? 0 : compression_ns(distribution[])))
             if !isnothing(operands) && !isnothing(operands[])
@@ -195,7 +199,7 @@ function exact_join_pairs(left_keys,right_keys)
 end
 
 """Return exact row pairs for an equality join over externally encoded keys."""
-function galley_join_pairs(left_keys::AbstractVector{<:Tuple}, right_keys::AbstractVector{<:Tuple})
+function galley_join_pairs(left_keys::AbstractVector{<:Tuple}, right_keys::AbstractVector{<:Tuple};scheduler=GALLEY_JOIN_SCHEDULER)
     (isempty(left_keys) || isempty(right_keys)) && return Tuple{Int,Int}[]
     keys = Dict{Tuple,Int}()
     code(key) = get!(() -> length(keys)+1,keys,key)
@@ -214,7 +218,7 @@ function galley_join_pairs(left_keys::AbstractVector{<:Tuple}, right_keys::Abstr
         isnothing(counter) || (counter[]+=wait)
         stage=PHYSICAL_STAGE[]
         isnothing(stage) || (stage.bridge+=wait)
-        Galley.compute(contraction;ctx=GALLEY_JOIN_SCHEDULER)
+        Galley.compute(contraction;ctx=scheduler)
     end
     size(tensor) == (length(left_keys),length(right_keys)) || error("Galley returned an invalid join domain")
     left_rows,right_rows,data = Galley.ffindnz(tensor)
