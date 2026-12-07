@@ -382,6 +382,10 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
         alternative_write=@timed compression_operand(ledger.store,kind,opt.value;shared=reversible)
         source_write=@timed if reversible
             (;sha256=content_hash(base.value),bytes=length(base.value),storage="zlib-decoded",created_bytes=0)
+        elseif shared_output_material && check.value===true
+            # This caller's certificate establishes identical canonical material for the two arms.
+            # Reuse the reference without sorting, encoding and hashing the same rows again.
+            merge(alternative_write.value,(;created_bytes=0))
         else
             compression_operand(ledger.store,kind,base.value)
         end

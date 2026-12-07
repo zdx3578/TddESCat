@@ -1,6 +1,25 @@
 using Test, TddESCat
 const T=TddESCat
 
+@testset "A physical key traces projected before columns to their named definition" begin
+    signature=Dict("sorts"=>[Dict("id"=>"before-table","descriptor"=>Dict("kind"=>"relation",
+        "columns"=>[["Integer","before"],["Color","before"]]))])
+    definitions=Dict("learned-before"=>Dict("parameter_sorts"=>["SceneBefore"],"result_sort"=>"before-table"))
+    registry=Dict("projection"=>Dict("descriptor"=>Dict("kind"=>"Project","layout"=>Dict("columns"=>[1,0]))),
+        "filter"=>Dict("descriptor"=>Dict("kind"=>"SelectEqual","layout"=>Dict("left"=>1,"value"=>1))),
+        "merge"=>Dict("descriptor"=>Dict("kind"=>"Union","layout"=>Dict())))
+    named=T.wire_call("learned-before",[T.wire_slot(0)])
+    projected=T.wire_call("filter",[T.wire_call("projection",[named])])
+    proof=T.named_before_join_attribute(signature,registry,definitions,projected,0,2)
+    @test proof.definition=="learned-before" && proof.column==1 && proof.input_column==0
+    @test proof.sort=="Color" && proof.phase=="before" && proof.side==2
+    @test [row.source_column for row in proof.path]==[0,1]
+    @test isnothing(T.named_before_join_attribute(signature,registry,definitions,
+        T.wire_call("learned-before",[T.wire_slot(1)]),0,1))
+    @test isnothing(T.named_before_join_attribute(signature,registry,definitions,
+        T.wire_call("merge",[named,named]),0,1))
+end
+
 @testset "Queries preserve proofs across finite slices, range restriction and restored intermediates" begin
     sig=Dict{String,Any}("schema_version"=>3,"signature_id"=>"slice",
         "sorts"=>Dict{String,Any}[Dict("id"=>s) for s in ("Integer","Boolean")],"operators"=>Dict{String,Any}[])
@@ -135,7 +154,8 @@ end
     atom=T.relation_atom!(sig,T.BEFORE_ROLE_ORDER,columns)
     attribute=T.relation_definition(T.render_term(atom.term),sig)
     operand=(;term=T.Call(attribute["stable_id"],T.Slot(0)),sort=atom.sort)
-    body=T.relation_join!(sig,operand,operand;shared=[(0,0)],output=[1,3])
+    projected=T.relation_project!(sig,operand,[1,0])
+    body=T.relation_join!(sig,projected,projected;shared=[(1,1)],output=[0,2])
     definition=T.relation_definition(T.render_term(body.term),sig,[attribute])
     library=[attribute,definition]
     program=T.Call(definition["stable_id"],T.Slot(0))
@@ -176,6 +196,8 @@ end
         suggestions=joins["suggestions"]
         @test length(suggestions)==4 && Set(s["before"] for s in suggestions)==Set(["first","later"])
         @test all(s->s["column"]["definition"]==attribute["stable_id"] && s["definitions"]==[definition["stable_id"]],suggestions)
+        @test all(s->s["column"]["input_column"]==1 && s["column"]["column"]==0 &&
+            only(s["column"]["path"])["operation"]=="Project",suggestions)
         @test length(unique(s["proof"]["operands"]["context"]["sha256"] for s in suggestions))==2
     end
 end

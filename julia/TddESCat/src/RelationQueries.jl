@@ -464,7 +464,8 @@ function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_col
     types=(;left=Tuple(left.columns[a+1][1] for (a,_) in shared),right=Tuple(right.columns[b+1][1] for (_,b) in shared))
     inputs=sort!(unique([(name=r.name,pattern=r.pattern,digest=r.digest,completion=r.completion_ref) for r in reads]);
         by=canonical_bytes)
-    definitions=JOIN_DEFINITION_CONTEXT[]
+    chain=JOIN_DEFINITION_CONTEXT[]
+    definitions=isempty(chain) && !isempty(attribute_columns) ? Tuple(unique(c.definition for c in attribute_columns)) : chain
     context=(;types,layout,definitions,attribute_columns,before=evaluation.scope.frame_ref,cutoff=evaluation.cutoff,reads=inputs)
     joined=execute_exact_join([key(row,1) for (row,_) in left_rows],[key(row,2) for (row,_) in right_rows];
         consumer="exact-relation-join",request_context=context)
@@ -482,6 +483,34 @@ function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_col
     isnothing(OPERATION_RECEIPTS[]) && return table
     join=(;joined.request,joined.pairs,left=first.(left_rows),right=first.(right_rows),context)
     return record_relation_operation!(evaluation,"Join",[left,right],layout,table,joined.backend;join)
+end
+
+function named_before_join_attribute(signature,registry,definitions,node,column,side)
+    input_column=column
+    path=NamedTuple[]
+    while node["kind"]=="Call"
+        name=node["operator"]
+        if haskey(definitions,name)
+            node["args"]==[wire_slot(0)] || return nothing
+            header=before_residual_header(signature,definitions[name])
+            isnothing(header) && return nothing
+            checkbounds(Bool,header,column+1) || return nothing
+            sort,phase=header[column+1]
+            sort in ("Integer","Color") || return nothing
+            return (;definition=name,column,sort,phase,side,input_column,path)
+        end
+        operation_ref=get(registry,name,nothing)
+        isnothing(operation_ref) && return nothing
+        descriptor=operation_ref["descriptor"]
+        operation=descriptor["kind"]
+        operation in ("Project","Rename","SelectEqual") && length(node["args"])==1 || return nothing
+        layout=descriptor["layout"]
+        source_column=operation=="SelectEqual" ? column : layout["columns"][column+1]
+        push!(path,(;operator=name,operation,layout,output_column=column,source_column))
+        column=source_column
+        node=only(node["args"])
+    end
+    return nothing
 end
 
 function exact_count_distinct(evaluation,input,domain,layout)
@@ -871,17 +900,12 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
                 exact_expected_rows(evaluation,args,op,header,registry,definitions)
             elseif operation == "Join"
                 columns=NamedTuple[]
-                if !isempty(JOIN_DEFINITION_CONTEXT[]) && evaluation.scope.phase=="before"
+                if !isempty(definitions) && evaluation.scope.phase=="before" &&
+                        !isnothing(COMPRESSION_RUN[]) && isnothing(COMPRESSION_TRIAL[])
                     for (side,operand) in enumerate(node["args"])
-                        id=get(operand,"operator",nothing)
-                        haskey(definitions,id) || continue
-                        operand_header=before_residual_header(signature,definitions[id])
-                        isnothing(operand_header) && continue
                         for key in layout["shared"]
-                            col=key[side]
-                            sort,phase=operand_header[col+1]
-                            sort in ("Integer","Color") || continue
-                            push!(columns,(;definition=id,column=col,sort,phase,side))
+                            attribute=named_before_join_attribute(signature,registry,definitions,operand,key[side],side)
+                            isnothing(attribute) || push!(columns,attribute)
                         end
                     end
                 end

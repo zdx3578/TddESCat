@@ -788,6 +788,19 @@ def checked_join_factor_suggestions(public, snapshot, decisions):
             raise ValueError("A proposed before attribute lost the physical certificate it read")
         return json.loads(raw)
 
+    def layout_fields(rows):
+        if isinstance(rows,dict):
+            return rows
+        fields={row["key"]:row["value"] for row in rows}
+        if len(fields)!=len(rows):
+            raise ValueError("A physical key layout repeated a field")
+        return fields
+
+    def normalize_column(column):
+        if "path" not in column:
+            return column
+        return dict(column,path=[dict(step,layout=layout_fields(step["layout"])) for step in column["path"]])
+
     verified=[]
     exact={(r["scope"],tuple(r["reads"])):r for r in decisions if r["consumer"]=="exact-relation-join"}
     for suggestion in snapshot["suggestions"]:
@@ -800,11 +813,28 @@ def checked_join_factor_suggestions(public, snapshot, decisions):
         decision=exact.get((proof["scope"],tuple(sorted(ordered_reads))))
         source=context["request_context"]
         column=suggestion["column"]
+        if "path" in column:
+            side=column["side"]-1
+            slot=column["input_column"]
+            if side not in (0,1) or not any(k[side]==slot for k in layout_fields(context["layout"])["shared"]):
+                raise ValueError("A physical suggestion is outside its actual equality keys")
+            for mapping in column["path"]:
+                op=mapping["operation"]
+                values=layout_fields(mapping["layout"]).get("columns",())
+                if (slot!=mapping["output_column"] or op not in ("Project","Rename","SelectEqual")
+                        or op!="SelectEqual" and not 0<=slot<len(values)):
+                    raise ValueError("A physical suggestion changed its typed key lineage")
+                slot=slot if op=="SelectEqual" else values[slot]
+                if slot!=mapping["source_column"]:
+                    raise ValueError("A physical suggestion used a different projected column")
+            if slot!=column["column"]:
+                raise ValueError("A physical suggestion changed its original before definition")
         request=f'{snapshot["generation"]}/'
         if (decision is None or context["request"]!=suggestion["request"] or context["identity"]!=suggestion["identity"]
                 or not context["request"].startswith(request) or not 1<=int(context["request"][len(request):])<=snapshot["requests"]
                 or any(suggestion[k]!=source[k] for k in ("before","cutoff","definitions","reads"))
-                or column not in source["attribute_columns"] or column["sort"] not in ("Integer","Color")
+                or normalize_column(column) not in [normalize_column(c) for c in source["attribute_columns"]]
+                or column["sort"] not in ("Integer","Color")
                 or column["phase"] not in ("before","timeless") or not suggestion["definitions"]
                 or max(f["maximum"] for f in context["frequency"].values())<2
                 or suggestion["id"]!=digest([column,suggestion["definitions"],suggestion["identity"],
