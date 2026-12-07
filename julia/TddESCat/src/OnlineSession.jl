@@ -488,8 +488,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         circuit_output_projection_learning(responses,circuit_ticket,circuit_feedback,circuit_read;changes=learning_changes) : nothing
     history_feedback = relation_tasks && haskey(decision_record,"history_prediction") ?
         settle_history_prediction!(responses,store,decision_record["history_prediction"],relations;event) : nothing
-    if !frozen && get(ticket,:history_protocol_learning,false)
-        completed_history_protocol_learning!(learning_changes,get(decision_record,"history_prediction",nothing),history_feedback,event)
+    history_protocol_version=get(ticket,:history_protocol_learning,0)
+    if !frozen && history_protocol_version>0
+        history_protocol_learning!(learning_changes,get(decision_record,"history_prediction",nothing),history_feedback,event;
+            version=history_protocol_version)
     end
     model_comparison=compare_frozen_response_models(get(decision_record,"circuit_prediction",nothing),
         get(decision_record,"history_prediction",nothing),circuit_feedback,history_feedback,event)
@@ -2522,7 +2524,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         control_use_collection_version=Int(control_collection),goal_ticket_question=arbitration.goal_ticket_question,
         conditional_response,effect_history,receipt.read_events,task,learn_circuit_output,residual_omission_experiments,
             stationary_spatial_effects,joint_control_receipt,learn_projected_changes=projected_distinction_version>=5,
-            history_protocol_learning=get(session_contract,"history_protocol_learning_version",0)==1,
+            history_protocol_learning=get(session_contract,"history_protocol_learning_version",0),
             decision=decision_input,
             arbitration=service_ticket,cognitive_independence)
         checkpoint(entry,ticket)

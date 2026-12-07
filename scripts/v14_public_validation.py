@@ -8534,10 +8534,15 @@ def circuit_prediction_changed(previous, current):
                for a, b in zip(previous, current))
 
 
-def checked_history_protocol_learning(changes, decision, check, event, verified_questions):
+def checked_history_protocol_learning(changes, decision, check, event, verified_questions, *, version=1):
     prediction=decision.get("history_prediction") or {}
     selected=prediction.get("prospective_dispatch")
-    if selected is None or verified_questions.get(selected["question"])!=("resolved","future_test_observed"):
+    if selected is None:
+        return
+    outcome=verified_questions.get(selected["question"])
+    completed=outcome==("resolved","future_test_observed")
+    continued=version>=2 and outcome==("pending","awaiting_next_input")
+    if not completed and not continued:
         return
     ticket=selected["ticket"]
     (frozen,)= [t for t in prediction["future_tests"] if t["id"]==ticket]
@@ -8547,12 +8552,20 @@ def checked_history_protocol_learning(changes, decision, check, event, verified_
     (test,)= [t for t in feedback["future_tests"] if t["ticket"]==ticket]
     (protocol,)= [p for p in feedback["protocols"] if p["ticket"]==ticket]
     ref=event["event_id"]
-    if test["status"] not in ("matched","mismatched") or protocol["status"]!="completed" or test["events"][-1]!=ref:
-        raise ValueError("History learning lost the final receipt of its original measured protocol")
     evidence=dict(ticket=ticket,protocol=protocol["ref"],source=test["source"],start=test["start"],
                   events=test["events"],status=test["status"])
-    record_learning_change(changes,ref,"response_history_task",ticket,[test["model_ref"],test["column"],test["prefix"]],
-                           "unobserved",[test["status"],protocol["ref"]],evidence)
+    scope=[test["model_ref"],test["column"],test["prefix"]]
+    if test["events"][-1]!=ref:
+        raise ValueError("History learning replaced the original receipt of its measured protocol")
+    if completed:
+        if test["status"] not in ("matched","mismatched") or protocol["status"]!="completed":
+            raise ValueError("History learning lost the final receipt of its original measured protocol")
+        record_learning_change(changes,ref,"response_history_task",ticket,scope,"unobserved",[test["status"],protocol["ref"]],evidence)
+    else:
+        if (test["status"]!="continuation" or protocol["status"]!="continuation" or
+                len(test["events"])>=len(frozen["steps"])):
+            raise ValueError("History learning did not retain its confirmed prefix and next required action")
+        record_learning_change(changes,ref,"continuing_history_protocol",ticket,scope,test["events"][:-1],test["events"],evidence)
 
 
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
@@ -8572,8 +8585,11 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     session=json.loads((public/"learning/session.json").read_bytes())
     signed_learning=session["cognitive_closure_version"]>=28 or "learning" in proof
     learning_changes=[]
-    if signed_learning and session.get("history_protocol_learning_version",0)==1 and not session["frozen"]:
-        checked_history_protocol_learning(learning_changes,decision,check,event,verified_questions or {})
+    history_protocol_version=session.get("history_protocol_learning_version",0)
+    if history_protocol_version not in (0,1,2):
+        raise ValueError("Unsupported history protocol learning contract")
+    if signed_learning and history_protocol_version and not session["frozen"]:
+        checked_history_protocol_learning(learning_changes,decision,check,event,verified_questions or {},version=history_protocol_version)
     compact=session["cognitive_closure_version"]>=4
     if compact:
         verified_check=read_public_file(public,Path("checks")/command,digest=True)[0]==proof["check"]
