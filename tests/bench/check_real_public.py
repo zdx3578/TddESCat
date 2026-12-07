@@ -193,11 +193,14 @@ def frozen_history_priority(arbitration):
     ready=set(arbitration["ready"])
     continuing=arbitration.get("history_continuations",[])
     starting=arbitration.get("history_starts",[])
+    compatible=arbitration.get("service_vote_version")==1
+    ranked=set(arbitration.get("ranking_ready",ready)) if compatible else ready
     ready_continuations={p["question"] for p in offered if prospective_history_offer(p).get("continuation") is True}
     if len(set(continuing))!=len(continuing) or not set(continuing)<=ready_continuations & ready:
         raise ValueError("History continuation has no ready prospective offer")
+    control=False
     if "history_starts" in arbitration:
-        control=any(p["question"] in ready and (p["control"] or p["source"]=="repeat_confirmation") for p in offered)
+        control=any(p["question"] in ranked and (p["control"] or p["source"]=="repeat_confirmation") for p in offered)
         opportunities=set()
         if not continuing and not control:
             for p in offered:
@@ -207,24 +210,45 @@ def frozen_history_priority(arbitration):
         if starting!=sorted(opportunities) or not opportunities<=ready:
             raise ValueError("Prospective history opportunity disagrees with the ready public round")
     review=arbitration.get("window_history_review")
-    if review is not None:
-        request=review["request"]
-        if continuing or not starting or any(
-                p["action"]["id"]!=request["action_id"] or
-                not (h:=prospective_history_offer(p)).get("probe") or h.get("window")!=2 or h.get("controlled_requirement") or
-                h.get("answer")!="unknown" or h.get("state") is not None
-                for p in offered if p["question"] in starting):
-            raise ValueError("History diagnosis changed live continuation or controlled evidence priority")
-        compatible=arbitration.get("service_vote_version")==1
-        ranked=set(arbitration.get("ranking_ready",ready)) if compatible else ready
+    waiting=arbitration.get("window_history_wait")
+    if review is None and waiting is None:
+        return set(continuing or starting)
+    if "history_starts" not in arbitration:
+        raise ValueError("History diagnosis omitted its prospective opportunities")
+    if review is not None and waiting is not None:
+        raise ValueError("A history request both waited and changed the original action")
+    request=waiting if review is None else review["request"]
+    candidate=None
+    if continuing:
+        reason="continuing_history"
+    elif control:
+        reason="committed_control"
+    elif not starting:
+        reason="no_history_start"
+    elif any(p["action"]["id"]!=request["action_id"] or
+             not (h:=prospective_history_offer(p)).get("probe") or h.get("window")!=2 or h.get("controlled_requirement") or
+             h.get("answer")!="unknown" or h.get("state") is not None
+             for p in offered if p["question"] in starting):
+        reason="incompatible_history_start"
+    else:
         original,_,_=frozen_offer_ranking(offered,ranked,arbitration["service_index"],priority=set(starting),
                                          compatible=compatible,arbitration=arbitration)
         selected,_,_=frozen_offer_ranking(offered,ranked,arbitration["service_index"],
                                          compatible=compatible,arbitration=arbitration)
-        if (original!=review["original"] or selected!=review["selected"] or selected!=arbitration["choice"]
-                or selected["source"]!="intervention" or selected["action"]==original["action"]):
-            raise ValueError("History diagnosis misstated the ordinary alternative")
-        return set()
+        candidate=selected["action"]
+        if selected["source"]!="intervention":
+            reason="ordinary_not_intervention"
+        elif candidate==original["action"]:
+            reason="same_action"
+        elif waiting is not None:
+            # The independent window auditor checks this against the actual predecessor chain.
+            reason="previously_confirmed"
+        else:
+            if original!=review["original"] or selected!=review["selected"] or selected!=arbitration["choice"]:
+                raise ValueError("History diagnosis misstated the ordinary alternative")
+            return set()
+    if waiting is None or waiting["reason"]!=reason or waiting["candidate"]!=candidate:
+        raise ValueError("History diagnosis changed its frozen action opportunity")
     return set(continuing or starting)
 
 

@@ -713,7 +713,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains)
     ranked_group=select_action_group(available,selection,round_ready,service_index,comparison_inputs)
     history_review=nothing
-    if !isnothing(window_history) && !isempty(history_starts) && isempty(history_continuations)
+    history_wait=nothing
+    if !isnothing(window_history)
         (;request,visited)=window_history
         function observational_start(p)
             history=history_offer(p)
@@ -722,14 +723,33 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                 !isnothing(response_field(history,:probe,nothing)) &&
                 isnothing(response_field(history,:controlled_requirement,nothing))
         end
-        if all(observational_start(p) for p in available if p.question in history_starts)
+        waiting_candidate=nothing
+        reason=if !isempty(history_continuations)
+            :continuing_history
+        elseif committed_control
+            :committed_control
+        elseif isempty(history_starts)
+            :no_history_start
+        elseif !all(observational_start(p) for p in available if p.question in history_starts)
+            :incompatible_history_start
+        else
             ordinary=select_action_group(available,round_ready,round_ready,service_index,comparison_inputs)
             choice=ordinary.choice
-            if choice.source==:intervention && action_key(choice.action) ∉ visited && choice.action!=ranked_group.choice.action
+            waiting_candidate=choice.action
+            if choice.source!=:intervention
+                :ordinary_not_intervention
+            elseif choice.action==ranked_group.choice.action
+                :same_action
+            elseif action_key(choice.action) in visited
+                :previously_confirmed
+            else
                 history_review=(;request,original=ranked_group.choice,selected=choice)
                 ranked_group=ordinary
+                nothing
             end
         end
+        isnothing(reason) || (history_wait=(;id=request["id"],window=request["window"],
+            action_id=request["action_id"],reason,candidate=waiting_candidate))
     end
     (;group,choice,counts)=ranked_group
     action_comparison_report=ranked_group.comparison
@@ -833,7 +853,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             sort!(collect(round_ready)) : String[],compatible_service_votes,service_vote_counts=counts,
         history_continuations=sort!(collect(history_continuations)),
         branch_continuations=sort!(collect(branch_continuations)),
-        history_starts=sort!(collect(history_starts)),history_review,shared_context_questions,shared_role_controls,
+        history_starts=sort!(collect(history_starts)),history_review,history_wait,shared_context_questions,shared_role_controls,
         blocked,endpoint_blocked,control_blocked,retired_controls=sort!(collect(retired_controls)),
         control_rank_reads=sort!(collect(control_rank_reads)),program_binding_offers,
         served,scientific_questions,scientific_readers,

@@ -2359,12 +2359,17 @@ class QuestionEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"changed the missing action protocol"):
             check_required_history_protocols(dict(query,required_protocols=[[first]]),block,[],[],cell,[])
         offer = dict(source="relation",reason="test_history_response",question="measured-cell",control=False,ready=True,
+                     action={"id":2},
                      subject=[None,None,None,None,dict(history=dict(ticket="frozen",window=1,continuation=False,
                                                                   controlled_requirement=query))])
         room = dict(candidates=[offer],ready=["measured-cell"],history_continuations=[],history_starts=["measured-cell"])
         self.assertEqual(frozen_history_priority(room),{"measured-cell"})
         with self.assertRaisesRegex(ValueError,"ready public round"):
             frozen_history_priority(dict(room,history_starts=[]))
+        waiting=dict(id="review",window="committed-window",action_id=2,candidate=None,reason="incompatible_history_start")
+        self.assertEqual(frozen_history_priority(dict(room,window_history_wait=waiting)),{"measured-cell"})
+        with self.assertRaisesRegex(ValueError,"frozen action opportunity"):
+            frozen_history_priority(dict(room,window_history_wait=dict(waiting,reason="no_history_start")))
 
     def test_directed_output_fit_preserves_the_joint_rejected_relation(self):
         event = dict(self.event,command_ref="c000000002",sequence=2)

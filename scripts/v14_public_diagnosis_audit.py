@@ -119,6 +119,15 @@ def history_review_receipt(public, event):
     return context,canonical([context,[frame_identity(f) for f in raw["frame"][:-1]]]),raw
 
 
+def prior_history_action(public, before, context, action):
+    while before["before_ref"] is not None:
+        prior=history_review_event(public,before["before_ref"])
+        if before["action"]==action and history_review_receipt(public,prior)[0]==context:
+            return True
+        before=prior
+    return False
+
+
 def check_history_sources(public, offer, body):
     if offer["id"]!=digest(["history-priority-review",offer["context"],offer["receipt"],offer["action_id"]]):
         raise ValueError("History diagnosis changed its original context or phase receipt identity")
@@ -176,12 +185,31 @@ def checked_window_history_consumer(public, action, requests):
     before=history_review_event(public,event["before_ref"])
     if history_review_receipt(public,before)[:2]!=(request["context"],request["receipt"]):
         raise ValueError("History diagnosis used its review in a different public before scope")
-    while before["before_ref"] is not None:
-        prior=history_review_event(public,before["before_ref"])
-        if before["action"]==event["action"] and history_review_receipt(public,prior)[0]==request["context"]:
-            raise ValueError("History diagnosis treated a previously confirmed command as unvisited")
-        before=prior
+    if prior_history_action(public,before,request["context"],event["action"]):
+        raise ValueError("History diagnosis treated a previously confirmed command as unvisited")
     return dict(owner="history",event=action["event"],step=action["step"],**feedback)
+
+
+def checked_window_history_wait(public, action, requests):
+    checked=action.get("audit") or {}
+    waiting=checked.get("window_history_wait")
+    if waiting is None:
+        return None
+    request=requests.get(waiting["id"])
+    if (request is None or request["owner"]!="history" or request["window"]!=waiting["window"]
+            or request["action_id"]!=waiting["action_id"] or not checked["arbitration"]["ranking_verified"]):
+        raise ValueError("A waiting history decision lost its original diagnostic request")
+    event=history_review_event(public,action["event"])
+    before=history_review_event(public,event["before_ref"])
+    if history_review_receipt(public,before)[:2]!=(request["context"],request["receipt"]):
+        raise ValueError("History diagnosis waited in a different public before scope")
+    if waiting["reason"]=="previously_confirmed" and not prior_history_action(
+            public,before,request["context"],waiting["candidate"]):
+        raise ValueError("A waiting history decision claimed an unobserved previous command")
+    winner=checked["arbitration"]["choice"]
+    return dict(waiting,event=action["event"],step=action["step"],winner=winner["action"],
+                question=winner["question"],next_opportunity=dict(context=request["context"],
+                    receipt=request["receipt"],reason="matching_untried_intervention"))
 
 
 def compare_runtime_diagnosis(public, snapshot, report):
@@ -221,11 +249,14 @@ def compare_runtime_diagnosis(public, snapshot, report):
             state = "observed_transport"
         else:
             state = "missing" if window["complete"] else "not_due"
-        scope = dict(id=identity, state=state, supervisor=noticed, revisions=[], consumers=[])
+        scope = dict(id=identity, state=state, supervisor=noticed, revisions=[], consumers=[],waiting=[])
         if terminal:
             scope["terminal_notifications"] = terminal
         rollup[state] += 1
         for action in actions:
+            wait=checked_window_history_wait(public,action,requests)
+            if wait:
+                scope["waiting"].append(wait)
             for read in (checked_window_consumer(action,requests),checked_window_history_consumer(public,action,requests)):
                 if read:
                     scope["consumers"].append(read)
@@ -244,6 +275,8 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     checked = action.get("audit")
                     if checked is None or row["residuals"] is None:
                         continue
+                    if row.get("history_wait")!=checked.get("window_history_wait"):
+                        raise ValueError("Runtime diagnosis changed the recorded waiting decision")
                     opportunities.update((row["event"],q["id"]) for q in checked["residuals"])
                     observed.update((row["event"],q["id"]) for q in row["residuals"])
                 missed = sorted(opportunities-observed)

@@ -40,6 +40,7 @@ function diagnosis_intervention(store,event,state,progress)
         qualifications,goal=get(check,"policy",nothing),
         effect_queries=get(check,"effect_query_checks",()),history=get(check,"history_prediction_feedback",nothing),
         construction_uses=get(relation,"construction_uses",()),
+        history_wait=get(check,"window_history_wait",nothing),
         construction_feedback=get(check,"window_construction_feedback",nothing)))
 end
 

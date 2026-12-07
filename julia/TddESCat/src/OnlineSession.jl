@@ -172,12 +172,14 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
-    review=response_field(get(record,"task_arbitration",(;)),:window_history_review,nothing)
+    arbitration_record=get(record,"task_arbitration",(;))
+    review=response_field(arbitration_record,:window_history_review,nothing)
     window_history_request=isnothing(review) ? nothing : response_field(review,:request)
+    window_history_wait=response_field(arbitration_record,:window_history_wait,nothing)
     return (;decision_record=Dict(k=>record[k] for k in keys_read if haskey(record,k)),
             decision_sha256=compact ? String(content) : content_hash(content),fit_format=compact ? 2 : 1,
             read_events=isnothing(prediction) ? [before] : prediction.payload["event_reads"],
-            choice=chosen,window_history_request)
+            choice=chosen,window_history_request,window_history_wait)
 end
 
 """The original decision carries the full declaration. Retain the fields read by receipt settlement."""
@@ -963,6 +965,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(effect_read_impacts) || (check_record["effect_read_impacts"]=effect_read_impacts)
     isempty(projection_learning) || (check_record["projected_learning"]=projection_learning)
     isnothing(window_construction_feedback) || (check_record["window_construction_feedback"]=window_construction_feedback)
+    waiting=get(ticket,:window_history_wait,nothing)
+    isnothing(waiting) || (check_record["window_history_wait"]=waiting)
     request=get(ticket,:window_history_request,nothing)
     if !isnothing(request)
         context=relation_context(resulting.observation)
@@ -2468,6 +2472,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             if !isnothing(arbitration.history_review)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (window_history_review=arbitration.history_review,))
+            elseif !isnothing(arbitration.history_wait)
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (window_history_wait=arbitration.history_wait,))
             end
             if receipt_frontier_routes && !isempty(arbitration.frontier_routes)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
@@ -2546,7 +2553,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_bindings,
             arbitration.program_binding_offers,arbitration.scientific_readers,arbitration.retired_controls,contracts)
         ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item;contracts),program_selected,program_attempt,relation_policy,
-        receipt.decision_record,receipt.decision_sha256,receipt.fit_format,receipt.window_history_request,confirmation,
+        receipt.decision_record,receipt.decision_sha256,receipt.fit_format,receipt.window_history_request,
+        receipt.window_history_wait,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
         relation_proposal,frontier_preparation_proposal,frontier_routes=arbitration.frontier_routes,
         policy_gap,projected,projection_choice,program_note,program_forecast,

@@ -45,6 +45,9 @@ def audited_action(event, prior, decision, prediction, check, facts, questions, 
                    retired, controls, main_control, roles, goal_recheck, open_questions):
     arbitration = decision.get("task_arbitration") or {}
     checked_ranking = frozen_public_experiment(decision, event, prior, check, exploration_only=False)
+    history_wait=arbitration.get("window_history_wait")
+    if history_wait!=check.get("window_history_wait"):
+        raise ValueError("History diagnosis lost its waiting decision at receipt settlement")
     settlement = check.get("question_settlement") or {}
     offered = arbitration.get("candidates", ())
     controls = list(controls.values()) if controls is not None else [] if main_control is None else [main_control]
@@ -78,6 +81,7 @@ def audited_action(event, prior, decision, prediction, check, facts, questions, 
         window_construction_request=decision.get("window_construction_request"),
         window_construction_feedback=check.get("window_construction_feedback"),
         window_history_review=arbitration.get("window_history_review"),
+        window_history_wait=history_wait,
         window_history_feedback=check.get("window_history_feedback"),
         history=history_contract(decision, check, questions))
 
@@ -522,4 +526,6 @@ def public_window_summary(report):
             production = w["runtime_diagnosis"]
             color = COLORS[{"committed":"green","not_due":"gray"}.get(production["state"],"yellow")]
             lines.append(f'  {color} 运行诊断 {production["state"]}  {production["id"]}')
+            for waiting in production.get("waiting", ()):
+                lines.append(f'  历史诊断待消费，第 {waiting["step"]} 步 {waiting["reason"]}，实际选择 {waiting["winner"]}')
     return "\n".join(lines)

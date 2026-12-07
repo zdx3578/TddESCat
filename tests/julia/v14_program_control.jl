@@ -93,7 +93,8 @@ end
     history=(;scope="history",ticket="matched",window=2,continuation=false,answer="unknown",state=nothing,
         probe=(;source="observed"))
     offer(h)=(;action=click(6,20),intent=:test_history_response,tests=(),obligation=(history=h,))
-    window=(;request=Dict("id"=>"review","action_id"=>6),visited=Set([T.action_key(offer(history).action)]))
+    window=(;request=Dict("id"=>"review","window"=>"completed-window","action_id"=>6),
+        visited=Set([T.action_key(offer(history).action)]))
     choose(review=nothing,h=history)=T.task_arbitration(base,nothing,[novel],[offer(h)],nothing;
         program=false,continuing_contact=false,conditional=false,object_probes=false,window_history=review)
     original=choose()
@@ -103,10 +104,14 @@ end
     @test reviewed.history_review.original==original.choice
     @test reviewed.history_review.selected==reviewed.choice
     @test reviewed.ready==original.ready && reviewed.candidates==original.candidates
+    @test isnothing(reviewed.history_wait)
     push!(window.visited,T.action_key(novel.action))
-    @test isnothing(choose(window).history_review)
+    held=choose(window)
+    @test isnothing(held.history_review) && held.choice==original.choice
+    @test held.history_wait.reason==:previously_confirmed && held.history_wait.candidate==novel.action
     empty!(window.visited)
-    @test isnothing(choose(window,merge(history,(controlled_requirement=(;source="bound"),))).history_review)
+    controlled=choose(window,merge(history,(controlled_requirement=(;source="bound"),)))
+    @test isnothing(controlled.history_review) && controlled.history_wait.reason==:incompatible_history_start
 end
 
 @testset "Local program interfaces learn and settle only their required public outputs" begin

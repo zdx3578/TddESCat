@@ -41,8 +41,13 @@ end
         frozen=T.receipt_dispatch_inputs(record,content,"before",nothing,choice)
         @test frozen.decision_record["window_construction_request"]==construction
         @test frozen.window_history_request==history
+        @test isnothing(frozen.window_history_wait)
         @test frozen.decision_sha256==T.content_hash(bytes)
     end
+    waiting=(;id=history["id"],window=history["window"],reason="continuing_history",candidate=nothing)
+    record=merge(decision,Dict("task_arbitration"=>(window_history_wait=waiting,)))
+    frozen=T.receipt_dispatch_inputs(record,"digest","before",nothing,choice)
+    @test frozen.window_history_wait==waiting && isnothing(frozen.window_history_request)
 end
 
 @testset "Source watermark verifies original grounding without a second payload" begin
