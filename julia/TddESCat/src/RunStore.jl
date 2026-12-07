@@ -155,17 +155,17 @@ mutable struct OperationReceipts
 end
 const OPERATION_RECEIPTS = Base.ScopedValues.ScopedValue{Union{Nothing,OperationReceipts}}(nothing)
 
-function record_operation!(contents,family,operation,work;limit=6)
+function record_operation!(contents,family,operation,work;limit=6,identified=false)
     capture = OPERATION_RECEIPTS[]
     isnothing(capture) && return
     lock(capture.lock) do
         key = (family,operation)
         count = get(capture.counts,key,0)
-        count > limit && return
+        !identified && count>limit && return
         cutoff = capture.recorder.before_ref
         isnothing(cutoff) && return
         directory = store_path(capture.recorder.store,"learning","operations")
-        if count==limit
+        if !identified && count==limit
             capture.counts[key]=count+1
             skipped=joinpath(directory,content_hash(family * "/" * operation) * "-sampled.json")
             isfile(skipped) || atomic_json(skipped,(;family,operation,cutoff,status="sample_limit",limit))
@@ -190,7 +190,7 @@ function record_operation!(contents,family,operation,work;limit=6)
         path = joinpath(directory,content_hash(raw) * ".json")
         isfile(path) || atomic_write(path,raw)
         push!(capture.seen,identity)
-        capture.counts[key] = get(capture.counts,key,0)+1
+        identified || (capture.counts[key] = count+1)
     end
     return
 end

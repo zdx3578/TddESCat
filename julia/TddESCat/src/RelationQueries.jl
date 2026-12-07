@@ -408,10 +408,11 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
     operation=="Join" && !isnothing(COMPRESSION_TRIAL[]) && return result
     work = sum(t->length(t.rows),tables) + length(result.rows)
     isnothing(join) || (work+=length(join.pairs))
-    record_operation!("relations",operation,work) do
+    window_review=isnothing(join) ? nothing : get(join,:window_review,nothing)
+    record_operation!("relations",operation,work;identified=!isnothing(window_review)) do
         cutoff=OPERATION_RECEIPTS[].recorder.before_ref
         if !isnothing(join)
-            sample_join_delivery!(join.request,backend,cutoff,length(join.pairs),"exact-relation-join")
+            sample_join_delivery!(join.request,backend,cutoff,length(join.pairs),"exact-relation-join";window_review)
         elseif !isnothing(execution)
             sample_join_delivery!(execution,backend,cutoff,nothing,"relation-execution")
         end
@@ -482,6 +483,7 @@ function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_col
     table = finite_relation_result(evaluation,"join",header,result,[left,right];detail=layout)
     isnothing(OPERATION_RECEIPTS[]) && return table
     join=(;joined.request,joined.pairs,left=first.(left_rows),right=first.(right_rows),context)
+    hasproperty(joined,:window_review) && (join=merge(join,(;joined.window_review)))
     return record_relation_operation!(evaluation,"Join",[left,right],layout,table,joined.backend;join)
 end
 

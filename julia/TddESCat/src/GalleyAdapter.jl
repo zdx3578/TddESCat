@@ -136,6 +136,7 @@ function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
     workload=merge(dimensions,(;request.first))
     paired=Ref(false)
     carried=false
+    window_review=nothing
     result=try
         if !adaptive || request.first
             measured_join_backend(ledger,workload,left_keys,right_keys,direct,"ordinary")
@@ -167,6 +168,7 @@ function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
                 note_join_suggestions!(ledger,request_context,request.id,exact_identity,keys_digest.scope,distribution[],operands[])
             end
             carried=selected.alternate && !paired[]
+            window_review=get(selected,:window_review,nothing)
             selected.value
         end
     catch
@@ -179,7 +181,8 @@ function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
         repeated=Int(!request.first),verified_reuses=Int(carried),wall_ns=Int(time_ns()-started),
         identity_ns=isnothing(key_material) ? 0 : compression_ns(key_material),
         identity_allocated=isnothing(key_material) ? 0 : key_material.bytes)
-    return (;result.pairs,result.backend,request=request.id)
+    delivered=(;result.pairs,result.backend,request=request.id)
+    return isnothing(window_review) ? delivered : merge(delivered,(;window_review))
 end
 
 function exact_join_pairs(left_keys,right_keys)

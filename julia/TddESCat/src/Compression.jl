@@ -120,10 +120,11 @@ function take_exact_join_window_review!(ledger,key,prior,request)
     end
 end
 
-function sample_join_delivery!(request,backend,cutoff,pairs,consumer)
+function sample_join_delivery!(request,backend,cutoff,pairs,consumer;window_review=nothing)
     ledger=COMPRESSION_RUN[]
     (!isnothing(ledger) && !isnothing(request)) || return
     record=(;request,backend,cutoff,pairs,consumer)
+    isnothing(window_review) || (record=merge(record,(;window_review)))
     lock(ledger.lock) do
         get!(ledger.exact_joins.delivery_samples,request,record)==record || error("A join sample changed its physical delivery")
     end
@@ -386,7 +387,8 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
                     route=measured.value.backend,alternate=chosen,execution_ns=compression_ns(measured)))
             end
         end
-        return (;value=measured.value,alternate=chosen)
+        answer=(;value=measured.value,alternate=chosen)
+        return isnothing(review) ? answer : merge(answer,(window_review=review.id,))
     end
     base=live ? Base.ScopedValues.with(() -> measure_physical(direct),COMPRESSION_TRIAL=>:direct) : measure_physical(direct)
     account=plan_charge(account;direct_calls=1,direct_exclusive=base.exclusive,direct_bridge=base.bridge,direct_nested=base.nested)

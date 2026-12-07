@@ -88,3 +88,19 @@ end
         end
     end
 end
+
+@testset "A reviewed ordinary result survives the operation sampling budget" begin
+    mktempdir() do root
+        store=T.RunStore(root)
+        key=("relations","Join")
+        capture=T.OperationReceipts((;store,before_ref="before"),ReentrantLock(),Dict(key=>7),Set())
+        Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
+            T.record_operation!(() -> error("ordinary sampling is exhausted"),key...,1)
+            T.record_operation!(() -> (;join=(;request="process/8",window_review="diagnosis")),key...,1;identified=true)
+        end
+        file=only(readdir(T.store_path(store,"learning","operations");join=true))
+        body=T.read_json(file)
+        @test body["body"]["join"]==Dict("request"=>"process/8","window_review"=>"diagnosis")
+        @test capture.counts[key]==7
+    end
+end

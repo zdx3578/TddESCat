@@ -885,7 +885,8 @@ def checked_join_window_feedback(public,snapshot,decisions,deliveries):
                 delivery=deliveries.get(request)
                 if (result["route"]!=expected or result["execution_ns"]<0 or delivery is not None and (
                         delivery["backend"]!=expected or delivery["pairs"]!=len(direct)
-                        or delivery["consumer"]!="exact-relation-join")):
+                        or delivery["consumer"]!="exact-relation-join"
+                        or "issued_after" in result and delivery.get("window_review")!=result["id"])):
                     raise ValueError("A diagnostic choice changed its actual ordinary join route")
                 checked=delivery is not None
         results.append(dict(result,ordinary_delivery_verified=checked))
@@ -908,6 +909,8 @@ def compressions(public):
                 raise ValueError("An exact join delivery was published twice")
             deliveries[ref]=dict(request=ref,backend=body["backend"],cutoff=evidence["cutoff"],
                 pairs=len(join["pairs"]) if join else None,consumer="exact-relation-join" if join else "relation-execution")
+            if "window_review" in join:
+                deliveries[ref]["window_review"]=join["window_review"]
     for path in (base/"compression").glob("*.json"):
         data=load(path)
         if digest(data)!=path.stem:
