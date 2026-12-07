@@ -75,6 +75,35 @@ def checked_window_consumer(action, requests):
     return dict(event=action["event"], step=action["step"], **consumer)
 
 
+def checked_computation_consumptions(body, requests):
+    results = []
+    physical = body["pressure"]["computation"]
+    for result in body.get("previous_consumptions", ()):
+        if result["owner"]!="computation":
+            continue
+        offer = requests.pop(result["id"], None)
+        if offer is None or offer["owner"]!="computation" or result["window"]!=offer["window"]:
+            raise ValueError("An exact join used a diagnosis absent from its earlier committed window")
+        status = result["status"]
+        if status!="physical_process_restarted":
+            fields = ("scope","dependency","certificate","generation","next_paired_use","paired_trials","issued_after")
+            if any(result[k]!=offer[k] for k in fields):
+                raise ValueError("An exact join changed its committed diagnosis scope or certificate")
+            generation, ordinal = result["request"].rsplit("/",1)
+            ordinal = int(ordinal)
+            if (generation!=offer["generation"] or ordinal<=offer["issued_after"] or
+                    physical and generation==physical["generation"] and ordinal>physical["requests"]):
+                raise ValueError("The reviewed exact join is outside the committed physical interval")
+            next_use = result["observed_use"]
+            if (status not in {"superseded","execution_failed","one_certified_route"} or
+                    status!="superseded" and next_use!=offer["next_paired_use"] or next_use<2 or next_use & (next_use-1)):
+                raise ValueError("An exact join did not reach its ordinary paired-recheck opportunity")
+        elif physical is not None and physical["generation"]==offer["generation"]:
+            raise ValueError("An exact join wrongly retired a same-process diagnosis as restarted")
+        results.append(result)
+    return results
+
+
 def compare_runtime_diagnosis(public, snapshot, report):
     session = json.loads(read_public_file(public,"learning/session.json")[0])
     if session.get("self_diagnosis_version") != 1:
@@ -137,6 +166,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     observed.update((row["event"],q["id"]) for q in row["residuals"])
                 missed = sorted(opportunities-observed)
                 extras = sorted(observed-opportunities)
+                scope["consumers"].extend(checked_computation_consumptions(body, requests))
                 scope["revisions"].append(dict(record=ref,publication=published,phase=body["phase"],
                     eligible_residuals=len(opportunities),detected_residuals=len(opportunities&observed),
                     missed_residuals=missed,false_residual_reports=extras,collection_ns=body["collection_ns"],

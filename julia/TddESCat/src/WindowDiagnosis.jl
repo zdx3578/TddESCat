@@ -86,24 +86,84 @@ function diagnosis_construction_requests(state,interventions,window)
 end
 
 function settled_diagnosis_requests(store,progress,old)
-    (isnothing(old) || isempty(old["pending_requests"]) || isempty(progress.closed)) && return old
+    (isnothing(old) || isempty(old["pending_requests"])) && return old
     consumed=NamedTuple[]
     outstanding=Dict(r["id"]=>r for r in old["pending_requests"])
-    for finished in progress.closed
-        event=read_json(store_path(store,"events",finished.event*".json"))
-        check=read_json(store_path(store,"checks",event["command_ref"]*".json"))
-        feedback=get(check,"window_construction_feedback",nothing)
-        isnothing(feedback) && continue
-        id=feedback["id"]
-        request=pop!(outstanding,id,nothing)
-        isnothing(request) && error("Diagnosis consumed an unavailable construction request")
-        push!(consumed,(;id,window=request["window"],event=finished.event,verdict=finished.verdict,proof=finished.proof,
-            status=feedback["status"]))
+    if any(r->r["owner"]=="construction",values(outstanding))
+        for finished in progress.closed
+            event=read_json(store_path(store,"events",finished.event*".json"))
+            check=read_json(store_path(store,"checks",event["command_ref"]*".json"))
+            feedback=get(check,"window_construction_feedback",nothing)
+            isnothing(feedback) && continue
+            id=feedback["id"]
+            request=pop!(outstanding,id,nothing)
+            isnothing(request) && error("Diagnosis consumed an unavailable construction request")
+            push!(consumed,(;id,window=request["window"],owner="construction",event=finished.event,
+                verdict=finished.verdict,proof=finished.proof,status=feedback["status"]))
+        end
+    end
+    ledger=COMPRESSION_RUN[]
+    if !isnothing(ledger) && any(r->r["owner"]=="computation",values(outstanding))
+        joins=ledger.exact_joins
+        feedback=lock(() -> copy(joins.window_feedback),ledger.lock)
+        for r in sort!(collect(values(outstanding));by=r->r["id"])
+            r["owner"]=="computation" || continue
+            id=r["id"]
+            if haskey(feedback,id)
+                push!(consumed,merge(feedback[id],(;owner="computation")))
+                delete!(outstanding,id)
+            elseif r["generation"]!=joins.generation
+                push!(consumed,(;id,window=r["window"],owner="computation",status="physical_process_restarted"))
+                delete!(outstanding,id)
+            end
+        end
     end
     isempty(consumed) && return old
     retired=sort!(union(String.(old["retired_requests"]),getproperty.(consumed,:id)))
+    unpublished=[get(old,"last_consumptions",())...;consumed]
     return merge(old,Dict("pending_requests"=>[outstanding[k] for k in sort!(collect(keys(outstanding)))],
-        "retired_requests"=>retired,"last_consumptions"=>consumed))
+        "retired_requests"=>retired,"last_consumptions"=>unpublished))
+end
+
+function exact_join_window_proposals(window)
+    ledger=COMPRESSION_RUN[]
+    isnothing(ledger) && return NamedTuple[]
+    return lock(ledger.lock) do
+        joins=ledger.exact_joins
+        candidates=NamedTuple[]
+        for row in values(ledger.choices)
+            row.consumer=="exact-relation-join" && row.status=="materialized" && row.paired_trials>=2 || continue
+            get(row,:shared_output_material,false) && !isnothing(row.operands.context) || continue
+            ref=row.operands.context.sha256
+            id=semantic_hash(["exact-join-window-review",joins.generation,row.scope,row.dependency,ref])
+            haskey(joins.window_feedback,id) && continue
+            haskey(joins.window_reviews,(row.scope,row.dependency)) && continue
+            next_paired_use=nextpow(2,row.uses+1)
+            prior_cost_ns=row.baseline_ns+row.alternative_ns+row.verification_ns
+            push!(candidates,(;id,window,owner="computation",joins.generation,row.scope,row.dependency,
+                certificate=ref,row.operands,row.paired_trials,next_paired_use,prior_cost_ns,issued_after=joins.ordinal))
+        end
+        isempty(candidates) && return candidates
+        sort!(candidates;by=r->(-r.prior_cost_ns,r.scope,r.dependency))
+        return [first(candidates)]
+    end
+end
+
+function activate_exact_join_window_requests!(diagnosis)
+    ledger=COMPRESSION_RUN[]
+    (isnothing(ledger) || isnothing(diagnosis)) && return nothing
+    pending=response_field(diagnosis,:pending_requests)
+    isempty(pending) && return nothing
+    lock(ledger.lock) do
+        joins=ledger.exact_joins
+        for r in pending
+            response_field(r,:owner)=="computation" && response_field(r,:generation)==joins.generation || continue
+            request=(; (field=>response_field(r,field) for field in
+                (:id,:window,:scope,:dependency,:certificate,:operands,:paired_trials,:next_paired_use,:issued_after))...)
+            haskey(joins.window_feedback,request.id) && continue
+            get!(joins.window_reviews,(request.scope,request.dependency),request)
+        end
+    end
 end
 
 function diagnosis_pressure(interventions)
@@ -142,7 +202,11 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     game=event["version_refs"]["game"]
     identity=content_hash(codeunits(JSON.json([1,game,first_event,last_event])))
     enabled=get(run,:enforce_ordinary_closure,false)
-    proposed=phase=="settled" ? diagnosis_construction_requests(run.state,interventions,identity) : NamedTuple[]
+    proposed=NamedTuple[]
+    if phase=="settled"
+        append!(proposed,diagnosis_construction_requests(run.state,interventions,identity))
+        append!(proposed,exact_join_window_proposals(identity))
+    end
     previous=isnothing(old) ? () : old["pending_requests"]
     retired=Set{String}(isnothing(old) ? () : old["retired_requests"])
     pending=Dict{String,Any}(r["id"]=>r for r in previous if r["id"] ∉ retired)
@@ -156,6 +220,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
         cognition=(;progress.confirmed,progress.completed,progress.counts,progress.open),
         knowledge=isnothing(release) ? nothing : (;release.library,release.generation),
         interventions,pressure,proposals=proposed,pending_requests=ordered,
+        previous_consumptions=isnothing(old) ? () : get(old,"last_consumptions",()),
         previous_record=isnothing(old) ? nothing : old["record"], revision,
         frozen=!enabled,collection_ns=Int(time_ns()-start_ns))
     serialized=Vector{UInt8}(codeunits(JSON.json(record)))
@@ -173,6 +238,7 @@ function active_window_construction_request(store,digest,knowledge,observation,e
     (isnothing(diagnosis) || !isempty(manifest["cognitive_progress"]["open"])) && return nothing
     domain=trial_domain(observation)
     for request in diagnosis["pending_requests"]
+        request["owner"]=="construction" || continue
         task=get(knowledge.constructions.tasks,request["question"],nothing)
         (isnothing(task) || task.front.catalog!=request["catalog"] || task.domain!=domain) && continue
         request["question"] in knowledge.constructions.queue || continue

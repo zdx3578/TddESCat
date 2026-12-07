@@ -743,10 +743,8 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             if !isnothing(release)
                 manifest=merge(manifest,(knowledge_release=release,))
             end
-            if haskey(owners,:run)
-                diagnosis=next_window_diagnosis(store,event,phase,progress,previous,parent,owners.run,release)
-                isnothing(diagnosis) || (manifest=merge(manifest,(self_diagnosis=diagnosis,)))
-            end
+            diagnosis=haskey(owners,:run) ? next_window_diagnosis(store,event,phase,progress,previous,parent,owners.run,release) : nothing
+            isnothing(diagnosis) || (manifest=merge(manifest,(self_diagnosis=diagnosis,)))
             digest = write_blob(store,codeunits(JSON.json(manifest)))
             pointer()==parent || error("Cognitive epoch changed during commit")
             ref=(;manifest=digest)
@@ -760,6 +758,7 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
                 end
                 atomic_json(current,ref)
             end
+            activate_exact_join_window_requests!(diagnosis)
             isnothing(tx) || (tx.base=copy(tx.head))
             epoch.parent=digest
             epoch.pages=pages

@@ -51,3 +51,40 @@ end
     @test T.window_construction_slice(bank,diagnosis,feedback)=="normal"
     @test feedback[].status=="stale_construction_scope"
 end
+
+@testset "A physical diagnosis can defer a single still-certified exact recheck" begin
+    mktempdir() do root
+        T.with_compression_run(T.RunStore(root)) do _
+            ledger=T.COMPRESSION_RUN[]
+            generation=ledger.exact_joins.generation
+            key=(:relation,"scope","dependency")
+            operands=(context=(sha256="certificate",),)
+            ledger.choices[key]=(;kind="relation",consumer="exact-relation-join",status="materialized",paired_trials=2,
+                shared_output_material=true,operands,scope=key[2],dependency=key[3],uses=3,
+                baseline_ns=10000,alternative_ns=300,verification_ns=100)
+            request,=T.exact_join_window_proposals("window")
+            T.activate_exact_join_window_requests!((;pending_requests=[request]))
+            @test only(values(ledger.exact_joins.window_reviews)).next_paired_use==4
+            @test isempty(T.exact_join_window_proposals("later-window"))
+            actual=T.take_exact_join_window_review!(ledger,key,ledger.choices[key],generation*"/21")
+            @test actual.id==request.id && actual.request==generation*"/21" && actual.observed_use==4
+            @test isnothing(T.take_exact_join_window_review!(ledger,key,ledger.choices[key],generation*"/22"))
+            T.activate_exact_join_window_requests!((;pending_requests=[request]))
+            later=merge(ledger.choices[key],(;operands=(context=(sha256="replaced",),)))
+            @test isnothing(T.take_exact_join_window_review!(ledger,key,later,generation*"/22"))
+            @test ledger.exact_joins.window_feedback[request.id].status=="superseded"
+            T.activate_exact_join_window_requests!((;pending_requests=[request]))
+            @test isempty(ledger.exact_joins.window_reviews)
+
+            parse(value)=T.parse_json(T.JSON.json(value))
+            old=parse((;pending_requests=[request,merge(request,(id="second-request",))],retired_requests=String[]))
+            progress=(;closed=NamedTuple[])
+            state=T.settled_diagnosis_requests(ledger.store,progress,old)
+            @test only(state["last_consumptions"]).status=="superseded"
+            ledger.exact_joins.window_feedback["second-request"]=merge(actual,(id="second-request",status="one_certified_route"))
+            state=T.settled_diagnosis_requests(ledger.store,progress,parse(state))
+            @test T.response_field.(state["last_consumptions"],:id)==[request.id,"second-request"]
+            @test isempty(state["pending_requests"])
+        end
+    end
+end

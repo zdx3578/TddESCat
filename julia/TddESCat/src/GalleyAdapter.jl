@@ -158,7 +158,7 @@ function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
             reads=[keys_digest.left,keys_digest.right,exact_identity]
             selected=compression_choice(:relation,keys_digest.scope,reads,()->backend(direct),()->backend(alternative),
                 certificate;consumer,default_alternative=false,lookup_ns=compression_ns(key_material),lookup_allocated=key_material.bytes,
-                shared_output_material=true,certified_operands=operands,
+                shared_output_material=true,certified_operands=operands,join_request=request.id,
                 validation_context=()->(;left_keys,right_keys,types,layout,request_context,request=request.id,
                     identity=exact_identity,consumer,direct,alternative,version=EXACT_JOIN_VERSION,
                     frequency=isnothing(distribution[]) ? nothing : distribution[].value,

@@ -780,14 +780,15 @@ def checked_join_account(snapshot, decisions, operation_deliveries):
                 routed=snapshot["routed"],scope_deliveries=samples)
 
 
-def checked_join_factor_suggestions(public, snapshot, decisions):
-    def material(record):
-        base=public/"blobs" if record["storage"]=="blobs" else public/"learning"/"compression-operands"
-        raw=(base/record["sha256"]).read_bytes()
-        if len(raw)!=record["bytes"] or sha256(raw).hexdigest()!=record["sha256"]:
-            raise ValueError("A proposed before attribute lost the physical certificate it read")
-        return json.loads(raw)
+def join_proof_operand(public, record):
+    base=public/"blobs" if record["storage"]=="blobs" else public/"learning"/"compression-operands"
+    raw=(base/record["sha256"]).read_bytes()
+    if len(raw)!=record["bytes"] or sha256(raw).hexdigest()!=record["sha256"]:
+        raise ValueError("An exact join reader lost its original physical certificate")
+    return json.loads(raw)
 
+
+def checked_join_factor_suggestions(public, snapshot, decisions):
     def layout_fields(rows):
         if isinstance(rows,dict):
             return rows
@@ -808,7 +809,7 @@ def checked_join_factor_suggestions(public, snapshot, decisions):
         if proof is None:
             continue
         operands=proof["operands"]
-        context=material(operands["context"])
+        context=join_proof_operand(public,operands["context"])
         ordered_reads={digest(context["left_keys"]),digest(context["right_keys"]),context["identity"]}
         decision=exact.get((proof["scope"],tuple(sorted(ordered_reads))))
         source=context["request_context"]
@@ -839,10 +840,56 @@ def checked_join_factor_suggestions(public, snapshot, decisions):
                 or max(f["maximum"] for f in context["frequency"].values())<2
                 or suggestion["id"]!=digest([column,suggestion["definitions"],suggestion["identity"],
                                               suggestion["before"],suggestion["library"]])
-                or not checked_join_compression(decision,context,material(operands["direct"]),material(operands["alternative"]))):
+                or not checked_join_compression(decision,context,join_proof_operand(public,operands["direct"]),
+                                                join_proof_operand(public,operands["alternative"]))):
             raise ValueError("A physical suggestion replaced its typed before column or duplicate-key certificate")
         verified.append(suggestion["id"])
     return sorted(verified)
+
+
+def checked_join_window_feedback(public,snapshot,decisions,deliveries):
+    rows=snapshot.get("window_feedback",())
+    exact={(r["scope"],r["dependency"]):r for r in decisions if r["consumer"]=="exact-relation-join"}
+    observed=set()
+    used_requests=set()
+    results=[]
+    for result in rows:
+        decision=exact.get((result["scope"],result["dependency"]))
+        request=result["request"]
+        ordinal=int(request.rsplit("/",1)[-1])
+        identity=digest(["exact-join-window-review",result["generation"],result["scope"],
+                         result["dependency"],result["certificate"]])
+        issued_after=result.get("issued_after",0)
+        if (decision is None or result["id"]!=identity or result["id"] in observed or request in used_requests
+                or result["generation"]!=snapshot["generation"]
+                or request.rsplit("/",1)[0]!=snapshot["generation"] or not 0<=issued_after<ordinal<=snapshot["requests"]
+                or result["status"] not in ("superseded","execution_failed","one_certified_route")):
+            raise ValueError("Window feedback replaced its original exact join request")
+        observed.add(result["id"])
+        used_requests.add(request)
+        checked=False
+        if result["status"]!="superseded":
+            operands=result["operands"]
+            context=join_proof_operand(public,operands["context"])
+            prior=context["request"]
+            use=result["observed_use"]
+            direct=join_proof_operand(public,operands["direct"])
+            if (result["certificate"]!=operands["context"]["sha256"] or result["paired_trials"]<2
+                    or use!=result["next_paired_use"] or use<4 or use & (use-1)
+                    or prior.rsplit("/",1)[0]!=snapshot["generation"] or int(prior.rsplit("/",1)[-1])>=ordinal
+                    or "issued_after" in result and int(prior.rsplit("/",1)[-1])>issued_after
+                    or not checked_join_compression(decision,context,direct,join_proof_operand(public,operands["alternative"]))):
+                raise ValueError("A skipped recheck used a stale or inequivalent exact join certificate")
+            if result["status"]=="one_certified_route":
+                expected=context["alternative"] if result["alternate"] else context["direct"]
+                delivery=deliveries.get(request)
+                if (result["route"]!=expected or result["execution_ns"]<0 or delivery is not None and (
+                        delivery["backend"]!=expected or delivery["pairs"]!=len(direct)
+                        or delivery["consumer"]!="exact-relation-join")):
+                    raise ValueError("A diagnostic choice changed its actual ordinary join route")
+                checked=delivery is not None
+        results.append(dict(result,ordinary_delivery_verified=checked))
+    return results
 
 
 def compressions(public):
@@ -874,6 +921,7 @@ def compressions(public):
         if "exact_joins" in data:
             physical=checked_join_account(data["exact_joins"],data["decisions"],deliveries)
             physical["verified_suggestions"]=checked_join_factor_suggestions(public,data["exact_joins"],data["decisions"])
+            physical["window_feedback"]=checked_join_window_feedback(public,data["exact_joins"],data["decisions"],deliveries)
             generations={r["generation"] for r in outcomes["exact_join_workload"]}
             if physical["generation"] in generations:
                 raise ValueError("Physical join process was counted more than once")

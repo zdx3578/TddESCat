@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from scripts.v14_public_diagnosis_audit import checked_computation_consumptions
 from scripts.v14_public_prefix import live_cognitive_progress
 from scripts.v14_public_validation import (
     checked_open_query_read, checked_question_outcomes, checked_revised_consumer, required_open_refutations,
@@ -132,6 +133,22 @@ class VerifiedLedgerTests(unittest.TestCase):
         self.assertEqual(result["cognitive_confirmed"],self.after["event_id"])
         self.assertEqual(result["absorption"],"awaiting_ingestion")
         self.assertEqual(result["end_step"],5)
+
+    def test_computation_diagnosis_receipt_keeps_earlier_window_and_process_interval(self):
+        offer = dict(id="review", window="earlier", owner="computation", scope="keys", dependency="inputs",
+                     certificate="pairs", generation="process", next_paired_use=8, paired_trials=3, issued_after=12)
+        result = dict(offer, request="process/17", observed_use=8, status="one_certified_route")
+        body = dict(pressure=dict(computation=dict(generation="process", requests=17)),
+                    previous_consumptions=[result])
+        pending = {"review": offer}
+        self.assertEqual(checked_computation_consumptions(body, pending), [result])
+        self.assertFalse(pending)
+        for change in (dict(request="process/12"), dict(request="process/18"), dict(certificate="other")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                checked_computation_consumptions(dict(body, previous_consumptions=[dict(result, **change)]),
+                                                 {"review": offer})
+        with self.assertRaises(ValueError):
+            checked_computation_consumptions(dict(body, previous_consumptions=[result, result]), {"review": offer})
 
     def test_closed_prefix_rejects_modified_response_frozen_files_and_check(self):
         command = self.after["command_ref"]

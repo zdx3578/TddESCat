@@ -8,9 +8,12 @@ mutable struct ExactJoinMeasurements
     delivery_samples::Dict{String,NamedTuple}
     suggestions::Dict{String,NamedTuple}
     routed_suggestions::Set{Tuple{String,String}}
+    window_reviews::Dict{Tuple{String,String},NamedTuple}
+    window_feedback::Dict{String,NamedTuple}
 end
 
-ExactJoinMeasurements() = ExactJoinMeasurements(string(getpid(),"-",time_ns()),0,Dict(),Set(),Dict(),Dict(),Dict(),Dict(),Set())
+ExactJoinMeasurements() = ExactJoinMeasurements(string(getpid(),"-",time_ns()),0,Dict(),Set(),
+    Dict(),Dict(),Dict(),Dict(),Set(),Dict(),Dict())
 
 const EMPTY_JOIN_ACCOUNT=(requests=0,attempts=0,deliveries=0,failures=0,pairs=0,repeated=0,verified_reuses=0,
     fragments=0,cache_hits=0,invalidations=0,wall_ns=0,allocated=0,exclusive_ns=0,bridge_ns=0,nested_ns=0,
@@ -68,7 +71,8 @@ end
 function join_snapshot_inputs(joins)
     return (;joins.generation,joins.ordinal,distinct_exact_requests=length(joins.census),totals=copy(joins.totals),
         resumable=collect(values(joins.resumable)),suggestions=collect(values(joins.suggestions)),
-        routed=collect(joins.routed_suggestions),delivered=collect(values(joins.delivery_samples)))
+        routed=collect(joins.routed_suggestions),delivered=collect(values(joins.delivery_samples)),
+        window_feedback=collect(values(joins.window_feedback)))
 end
 
 function exact_join_window_counts()
@@ -95,7 +99,25 @@ function join_measurement_snapshot(joins)
     routed=sort!(joins.routed)
     delivered=sort!(joins.delivered;by=r->r.request)
     return (;joins.generation,host=Sys.MACHINE,cpu=Sys.CPU_NAME,julia=string(VERSION),galley=join_backend_version(),
-        requests=joins.ordinal,joins.distinct_exact_requests,rows,open,delivered,suggestions,routed)
+        requests=joins.ordinal,joins.distinct_exact_requests,rows,open,delivered,suggestions,routed,
+        window_feedback=sort!(joins.window_feedback;by=r->r.id))
+end
+
+function take_exact_join_window_review!(ledger,key,prior,request)
+    isnothing(request) && return nothing
+    return lock(ledger.lock) do
+        joins=ledger.exact_joins
+        review=pop!(joins.window_reviews,(key[2],key[3]),nothing)
+        isnothing(review) && return nothing
+        scope=(;review...,joins.generation,request,observed_use=prior.uses+1)
+        verified=prior.status=="materialized" && prior.paired_trials==review.paired_trials &&
+            prior.operands.context.sha256==review.certificate && scope.observed_use==review.next_paired_use
+        if !verified
+            joins.window_feedback[review.id]=merge(scope,(;status="superseded"))
+            return nothing
+        end
+        return scope
+    end
 end
 
 function sample_join_delivery!(request,backend,cutoff,pairs,consumer)
@@ -199,7 +221,8 @@ declared objective and preserves all other measured units separately."""
 function compression_choice(kind::Symbol,scope,dependencies,direct,alternative,certificate;
                             consumer,objective=:elapsed_ns,size_cost=nothing,current=()->true,
                             default_alternative=true,setup_ns=0,setup_allocated=0,setup_token=nothing,lookup_ns=0,
-                            lookup_allocated=0,validation_context=nothing,shared_output_material=false,certified_operands=nothing)
+                            lookup_allocated=0,validation_context=nothing,shared_output_material=false,
+                            certified_operands=nothing,join_request=nothing)
     ledger = COMPRESSION_RUN[]
     if isnothing(ledger)
         return (;value=default_alternative ? alternative() : direct(),alternate=default_alternative)
@@ -223,7 +246,7 @@ function compression_choice(kind::Symbol,scope,dependencies,direct,alternative,c
         end
         measured_compression!(ledger,key,reads,direct,alternative,certificate,consumer,objective,
             size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated,validation_context,wait_ns,maintenance,setup_token,
-            shared_output_material,certified_operands)
+            shared_output_material,certified_operands,join_request)
     end
     elapsed = Int(time_ns()-started)
     lock(ledger.lock) do
@@ -304,7 +327,7 @@ end
 
 function measured_compression!(ledger,key,reads,direct,alternative,certificate,consumer,objective,
                               size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated,validation_context,
-                              wait_ns,maintenance,setup_token,shared_output_material,certified_operands)
+                              wait_ns,maintenance,setup_token,shared_output_material,certified_operands,join_request)
     kind,scope_id,dependency = key
     prior = lock(ledger.lock) do
         get(ledger.choices,key,nothing)
@@ -329,13 +352,22 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
     # No precomputed value crosses a call, worker generation or source owner.
     # An unfinished certificate can become decidable even with unchanged reads.
     resample = !isnothing(prior) && objective==:elapsed_ns && prior.status!="refuted" && ispow2(prior.uses+1)
-    if !isnothing(prior) && live && !resample && prior.status in ("materialized","retained_source","refuted")
+    review=resample && live && consumer=="exact-relation-join" ?
+        take_exact_join_window_review!(ledger,key,prior,join_request) : nothing
+    if !isnothing(prior) && live && (!resample || !isnothing(review)) && prior.status in ("materialized","retained_source","refuted")
         basis=account
         estimate=plan_cost(basis)
         elapsed=objective==:elapsed_ns
         bc,ac=elapsed ? (estimate.direct,estimate.alternative) : (prior.baseline,prior.alternative)
         chosen=prior.status!="refuted" && ac<bc
-        measured=measure_physical(chosen ? alternative : direct)
+        measured=try
+            measure_physical(chosen ? alternative : direct)
+        catch
+            if !isnothing(review)
+                lock(() -> (ledger.exact_joins.window_feedback[review.id]=merge(review,(;status="execution_failed"))),ledger.lock)
+            end
+            rethrow()
+        end
         status=prior.status=="refuted" ? "refuted" : chosen ? "materialized" : "retained_source"
         account=chosen ? plan_charge(account;alternative_served=1,alternative_calls=1,
             alternative_exclusive=measured.exclusive,alternative_bridge=measured.bridge,alternative_nested=measured.nested) :
@@ -349,6 +381,10 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
                 estimation_error_ns=elapsed ? compression_ns(measured)-(chosen ? ac : bc) : nothing,
                 reuse_ns=row.reuse_ns+compression_ns(measured)+lookup_ns,
                 reuse_allocated=row.reuse_allocated+measured.bytes+lookup_allocated))
+            if !isnothing(review)
+                ledger.exact_joins.window_feedback[review.id]=merge(review,(;status="one_certified_route",
+                    route=measured.value.backend,alternate=chosen,execution_ns=compression_ns(measured)))
+            end
         end
         return (;value=measured.value,alternate=chosen)
     end
