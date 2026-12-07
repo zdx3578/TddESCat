@@ -1497,12 +1497,12 @@ class QuestionEvidenceTest(unittest.TestCase):
     def test_shared_prefix_comparison_reads_both_original_actions_and_histories(self):
         frame=[[0,2,0,0]]
         other_frame=[[0,0,2,0]]
-        available=[2,3,4,5]
+        available=[2,4,5,7]
         before=dict(self.prior,frame=[frame],available_actions=available,full_reset=False)
         baseline_reply=dict(before,frame=[other_frame,frame])
         response=dict(before,frame=[other_frame])
         event=dict(self.event,sequence=7)
-        baseline=dict(event_id="baseline",sequence=4,before_ref="source-four",action={"id":3})
+        baseline=dict(event_id="baseline",sequence=4,before_ref="source-four",action={"id":7})
         def step(ref,sequence,previous,action):
             return dict(event_id=ref,sequence=sequence,before_ref=previous,action={"id":action})
         for typed in (False,True):

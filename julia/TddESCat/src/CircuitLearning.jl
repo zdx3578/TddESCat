@@ -3853,9 +3853,9 @@ function history_walk(model,steps)
     return (;status=:supported,state,event=nothing)
 end
 
-function recorded_history_prefix(agenda,context;scopes=nothing)
+function recorded_history_prefix(agenda,context;scopes=nothing,previous=agenda.previous)
     prior = Int[]
-    index = agenda.previous
+    index = previous
     while index != 0
         row = agenda.samples[index]
         row.advanced && break
@@ -5078,13 +5078,10 @@ function restore_history_protocols!(fit,store,agenda,refs)
                 row.context==rebuilt["context"] && row.level==rebuilt["level"] &&
                     (isempty(prefix) ? row.context==rebuilt["origin"] : last(prefix)["event"]==record["start"]) ||
                     error("History protocol start changed its context or level")
-                for s in prefix
-                    pos=indices[s["event"]]
-                    pos<index && s["event"] ∉ inspected &&
-                        history_action(agenda.samples[pos].effects.action)==s["input"] &&
-                        history_test_output(agenda,pos,rebuilt["scopes"])==s["output"] ||
-                        error("History protocol did not retain its original start history")
-                end
+                # Past observations condition the test. Independence applies to its new receipts.
+                actual=recorded_history_prefix(agenda,row.context;previous=row.preceding,scopes=p["scopes"])
+                actual.origin==rebuilt["origin"] && parse_json(JSON.json(actual.steps))==prefix ||
+                    error("History protocol did not retain its original start history")
             end
             output=history_test_output(agenda,index,rebuilt["scopes"])
             rebuilt=advance_history_protocol(rebuilt,event,output,history_protocol_boundary(row),selected,checksum)

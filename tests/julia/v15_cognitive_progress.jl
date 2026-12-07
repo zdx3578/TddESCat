@@ -1345,7 +1345,8 @@ end
     spec=Dict("origin"=>episode.origin,"prefix_root"=>root,"tests"=>[Dict("steps"=>steps,"source"=>source)],
         "output_scopes"=>scopes,"output_scope_digest"=>T.response_digest(scopes),"training_events"=>["first","second"],
         "validation_events"=>String[],"construction_episode_count"=>1,"status"=>"incomplete","matrix"=>[])
-    memory.spectral,memory.spectral_ref=spec,"single-observed-episode"
+    model=(format="response-history/v3",scopes,spectral=spec,episodes=corpus.episodes)
+    memory.spectral,memory.spectral_ref=spec,T.content_hash(T.JSON.json(model))
     work=T.history_experiment(memory,agenda,context,0;before_ref="second")
     candidate=only(work.next_tests)
     @test candidate.probe.events==["first","second"] && candidate.probe.source_before=="start"
@@ -1362,12 +1363,32 @@ end
     forecast=T.freeze_history_prediction(memory,agenda,context,arb.choice.action,"second","c000000005";selected_ticket=selected)
     @test isnothing(forecast.point) && isnothing(forecast.distribution)
     p=T.parse_json(T.JSON.json(forecast))
-    original=T.parse_json(T.JSON.json((format="response-history/v3",scopes,spectral=spec)))
+    original=T.parse_json(T.JSON.json(model))
     t=only(p["future_tests"])
     inspected=Set(["first","second"])
     T.checked_future_test(t,original,inspected)
     protocol=T.open_history_protocol(t,p,p["digest"],original)
     @test protocol["probe"]==t["probe"] && isempty(protocol["receipts"])
+    following=entry("probe-first","second",changed,1)
+    event=merge(following.event,Dict("command_ref"=>"c000000005","action"=>arb.choice.action,"completion"=>"confirmed"))
+    following=merge(following,(;event))
+    T.observe_relations!(agenda,live,following,T.observed_effects(live,following),nothing,NamedTuple[],nothing)
+    output=T.history_test_output(agenda,agenda.previous,t["scopes"])
+    confirmed=T.advance_history_protocol(protocol,event,output,nothing,p["prospective_dispatch"],p["digest"])
+    @test confirmed["status"]=="continuation"
+    @test Set(r["event"] for r in confirmed["history"])==inspected
+    mktempdir() do dir
+        store=T.RunStore(dir)
+        @test T.save_circuit_blob(store,model)==memory.spectral_ref
+        T.atomic_json(T.store_path(store,"events","probe-first.json"),event)
+        T.atomic_json(T.store_path(store,"decisions","c000000005.json"),
+            (;history_prediction=p,task_arbitration=(;arb.choice,arb.served)))
+        ref=T.save_circuit_blob(store,confirmed)
+        refs=(history_protocols=Dict(t["id"]=>ref),)
+        restored=T.HistoryLearning()
+        T.restore_history_protocols!(restored,store,agenda,refs)
+        @test restored.protocols[t["id"]].record==confirmed
+    end
     t["probe"]["source_prefix"]="different-prior"
     @test_throws ErrorException T.checked_future_test(t,original,inspected)
 end

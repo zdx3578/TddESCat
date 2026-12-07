@@ -4384,7 +4384,8 @@ def checked_prefix_response(contract,row,decision,event,prior,response,receipt,p
             subject!=contract["subject"] or q["question"]!=contract["question"] or
             q["question"]!=semantic_digest(["experiment",subject]) or
             q["action"]!=event["action"] or q["baseline"]!=baseline["action"] or q["baseline"]==q["action"] or
-            any(not 1<=a["id"]<=5 for a in (q["baseline"],q["action"])) or
+            any(set(a)!={"id"} or type(a["id"]) is not int or a["id"]<=0 or a["id"]==6
+                for a in (q["baseline"],q["action"])) or
             baseline["before_ref"]!=q["baseline_before"] or q["before"]!=event["before_ref"] or latest!=prior or
             not predecessor["sequence"]<baseline["sequence"]<=before["sequence"]<event["sequence"] or
             source_input["game_id"]!=prior["game_id"] or
