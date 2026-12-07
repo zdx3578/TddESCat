@@ -282,6 +282,27 @@ end
         empty_read=only(r for r in read if r.origin.query==pending.query_ref)
         @test only(adopted.origin.equivalent).query==alternative.query_ref
         @test empty_read.origin.choice.status==:unknown
+        observed_use=(;source=:effect_discrimination,question="second-experiment",queries=[alternative.query_ref])
+        shared=T.receipt_effect_reads(claims,checks,proofs,[contracts;[observed_use]],original_use)
+        first_read=only(r for r in shared if r.origin.query==claim.query_ref)
+        second_read=only(r for r in shared if r.origin.query==alternative.query_ref)
+        @test first_read.origin.choice===only(second_read.origin.equivalent)
+        @test second_read.origin.choice===only(first_read.origin.equivalent)
+        mktempdir() do dir
+            store=T.RunStore(dir)
+            trace=T.effect_read_trace(store,shared)
+            payload=T.parse_json(String(T.read_blob(store,trace.reads)))
+            @test payload["format"]==trace.format && length(payload["rows"])==trace.count==length(shared)
+            @test length(payload["proofs"])==length(shared)
+            restore(x)=T.parse_json(T.JSON.json(x))
+            for (packed,record) in zip(payload["rows"],shared)
+                @test payload["proofs"][packed["origin"]["choice"]]==restore(record.origin.choice)
+                @test payload["proofs"][packed["origin"]["equivalent"]]==restore(record.origin.equivalent)
+                @test payload["references"][packed["reads"]]==record.reads
+                @test payload["watches"][packed["watches"]]==restore(record.watches)
+            end
+            @test isnothing(T.effect_read_trace(store,()))
+        end
         T.register_receipt_effect_reads!(indexed.dependencies,read)
         outside=experience(4,2,"first-refutation")
         function apply_receipt(source,proposals,sequence)

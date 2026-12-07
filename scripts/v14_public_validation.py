@@ -7861,6 +7861,20 @@ def receipt_effect_reads(event, decision, check):
     return reads
 
 
+def indexed_effect_adjudication_rows(record):
+    def load(table,index):
+        if type(index) is not int or not 1<=index<=len(table):
+            raise ValueError("Effect adjudication has an invalid evidence reference")
+        return table[index-1]
+
+    for row in record["rows"]:
+        origin=row["origin"]
+        yield dict(id=row["id"],origin=dict(origin,choice=load(record["proofs"],origin["choice"]),
+                    equivalent=[load(record["proofs"],i) for i in origin["equivalent"]]),
+                    reads=[load(record["references"],i) for i in row["reads"]],
+                    watches=[load(record["watches"],i) for i in row["watches"]])
+
+
 def checked_effect_adjudication_reads(public, event, decision, check, proof, expected=None):
     if expected is None:
         expected = [] if proof["frozen"] else receipt_effect_reads(event, decision, check)
@@ -7868,7 +7882,18 @@ def checked_effect_adjudication_reads(public, event, decision, check, proof, exp
     if expected:
         if not trace or type(trace.get("count")) is not int or trace["count"] != len(expected):
             raise ValueError("Receipt lost an actual effect adjudication read")
-        if json.loads(public_blob(public, trace["reads"])) != expected:
+        stored=json.loads(public_blob(public,trace["reads"]))
+        encoding=trace.get("format")
+        if encoding is None:
+            matches=stored==expected
+        elif (encoding=="indexed-effect-adjudication/v1" and isinstance(stored,dict)
+                and stored.get("format")==encoding and
+                all(isinstance(stored.get(key),list) for key in ("rows","references","proofs","watches"))):
+            matches=len(stored["rows"])==len(expected) and all(
+                left==right for left,right in zip(indexed_effect_adjudication_rows(stored),expected,strict=True))
+        else:
+            raise ValueError("Unknown effect adjudication evidence format")
+        if not matches:
             raise ValueError("Effect adjudication changed its source, operand or alternative proof")
     elif trace is not None:
         raise ValueError("Receipt claims unused effect adjudication reads")

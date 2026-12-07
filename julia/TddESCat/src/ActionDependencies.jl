@@ -8,10 +8,7 @@ function effect_reader_proof(query,status)
         qualification=response_field(query,:qualification),status,operands)
 end
 
-function same_effect_use(a,b)
-    return same_effect_answer(a,b) &&
-        all(k->isequal(response_field(a,k),response_field(b,k)),(:definition_version,:port))
-end
+effect_use_key(q) = (response_field(q,:definition_version),response_field(q,:port),effect_answer_key(q))
 
 function effect_operand_digest(query)
     digest=response_field(query,:operand_digest)
@@ -215,12 +212,8 @@ function receipt_effect_reads(claims,checks,proofs,contracts,event;alternatives=
     isempty(direct) && return NamedTuple[]
     key(q)=(response_field(q,:definition_version),response_field(q,:channel))
     routes=Set(key(q) for q in values(direct))
-    related=Dict{Tuple,Vector{NamedTuple}}()
-    for q in claims
-        k=key(q)
-        k in routes && push!(get!(Vector{NamedTuple},related,k),q)
-    end
-    related_refs=Set(response_field(q,:query_ref) for group in values(related) for q in group)
+    related=[q for q in claims if key(q) in routes]
+    related_refs=Set(response_field(q,:query_ref) for q in related)
     selected_refs=String[]
     declarations=direct
     if !isnothing(primary) || !isempty(alternatives)
@@ -231,12 +224,23 @@ function receipt_effect_reads(claims,checks,proofs,contracts,event;alternatives=
     end
     outcomes=Dict(response_field(c,:query_ref)=>Symbol(response_field(c,:status)) for c in checks
         if response_field(c,:query_ref) in related_refs)
-    proof(q)=effect_reader_proof(q,outcomes[response_field(q,:query_ref)])
+    supported=Dict{Tuple,Vector{NamedTuple}}()
+    for q in related
+        outcomes[response_field(q,:query_ref)]==:supported || continue
+        push!(get!(Vector{NamedTuple},supported,effect_use_key(q)),q)
+    end
+    for group in values(supported)
+        sort!(group;by=q->response_field(q,:query_ref))
+    end
+    frozen_proofs=IdDict{Any,NamedTuple}()
+    function proof(q)
+        return get!(frozen_proofs,q) do
+            effect_reader_proof(q,outcomes[response_field(q,:query_ref)])
+        end
+    end
     function companions(q)
         ref=response_field(q,:query_ref)
-        matches=filter(p->response_field(p,:query_ref)!=ref && outcomes[response_field(p,:query_ref)]==:supported &&
-            same_effect_use(q,p),related[key(q)])
-        return sort!(matches;by=p->response_field(p,:query_ref))
+        return [p for p in get(supported,effect_use_key(q),()) if response_field(p,:query_ref)!=ref]
     end
     control_bases=effect_basis_witnesses(alternatives,declarations,selected_refs,proof,companions;primary)
     full_basis=unique(w.query for b in control_bases for port in b.ports for w in port)
@@ -244,11 +248,10 @@ function receipt_effect_reads(claims,checks,proofs,contracts,event;alternatives=
         q=direct[ref]
         qualification=response_field(q,:qualification)
         qualification isa String || error("An executed effect query has no qualification scope")
-        status=outcomes[ref]
         others=companions(q)
-        equivalent=[effect_reader_proof(p,:supported) for p in others]
+        equivalent=map(proof,others)
         basis=[q;others]
-        choice=effect_reader_proof(q,status)
+        choice=proof(q)
         origin=(kind=:effect_adjudication,event=event["event_id"],before=event["before_ref"],
             cutoff=event["sequence"],action=event["action"],query=ref,version=response_field(q,:definition_version),
             scope=effect_read_scope(q),
@@ -279,6 +282,33 @@ function register_receipt_effect_reads!(index,reads)
     for r in reads
         register_consumer!(index,r.id,r.origin;reads=r.reads,watches=r.watches)
     end
+end
+
+function effect_read_trace(store,reads)
+    isempty(reads) && return nothing
+    references=String[]
+    proofs=NamedTuple[]
+    watches=NamedTuple[]
+    reference_indices=Dict{String,Int}()
+    proof_indices=IdDict{Any,Int}()
+    watch_indices=Dict{NamedTuple,Int}()
+    function index!(table,indices,value)
+        return get!(indices,value) do
+            push!(table,value)
+            length(table)
+        end
+    end
+    rows=map(reads) do row
+        origin=row.origin
+        choice=index!(proofs,proof_indices,origin.choice)
+        equivalent=[index!(proofs,proof_indices,p) for p in origin.equivalent]
+        return (;row.id,origin=merge(origin,(;choice,equivalent)),
+            reads=[index!(references,reference_indices,r) for r in row.reads],
+            watches=[index!(watches,watch_indices,m) for m in row.watches])
+    end
+    format="indexed-effect-adjudication/v1"
+    payload=(;format,references,proofs,watches,rows)
+    return (;reads=write_blob(store,codeunits(JSON.json(payload))),count=length(rows),format)
 end
 
 function effect_feedback_changed!(updates,index,key,previous,current)

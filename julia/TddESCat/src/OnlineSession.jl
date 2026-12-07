@@ -988,10 +988,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         results = intervention_fit(check_record,claims,decision_record["adopted_proofs"],
             arbitration.choice,arbitration.contracts,event;frozen,compact=compact_fit,transitions=relations.transitions,
             scientific_questions=keys(get(arbitration,:scientific_readers,Dict())),learning_changes)
-        effect_trace=if !isempty(effect_reads)
-            reads=write_blob(store,codeunits(JSON.json(effect_reads)))
-            (;reads,count=length(effect_reads))
-        end
+        effect_trace=effect_read_trace(store,effect_reads)
         stored_check=compact_fit ? check_digest : write_blob(store,read(check_path))
         (;results...,effect_trace,check=stored_check,required_open,continuations,
             required_program,required_recovered_programs,open_limits=limits)

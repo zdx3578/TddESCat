@@ -1,7 +1,9 @@
-same_effect_answer(a,b) =
-    all(k->isequal(response_field(a,k),response_field(b,k)),
-        (:channel,:context,:window,:phase,:value,:holds,:semantics,:before_ref,:action)) &&
-    effect_operand_digest(a)==effect_operand_digest(b)
+const EFFECT_ANSWER_FIELDS=(:channel,:context,:window,:phase,:value,:holds,:semantics,:before_ref,:action)
+
+effect_answer_key(query) =
+    (map(k->response_field(query,k),EFFECT_ANSWER_FIELDS),effect_operand_digest(query))
+
+same_effect_answer(a,b) = isequal(effect_answer_key(a),effect_answer_key(b))
 
 function joint_effect_proof(q)
     response_field(q,:joint_effect_proof,false) && return true

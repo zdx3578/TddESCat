@@ -1469,8 +1469,11 @@ def grade_recorded_operations(directory,originals):
     """Standalone diagnostics for a native replay, with every cutoff bound to an original receipt."""
     catalog=read(Path(__file__).resolve().parents[2]/"config/official-public25-sources.json")
     events={}
-    items=[read(p) for p in (directory/"learning/operations").glob("*.json")]
-    cutoffs={r["cutoff"] for r in items}
+    captures=0
+    cutoffs=set()
+    for path in (directory/"learning/operations").glob("*.json"):
+        cutoffs.add(read(path)["cutoff"])
+        captures+=1
     for public in originals:
         source=read(public/"arc-source.json"); game=source["game_id"]; pin=catalog["games"][game]
         verify(source["environment"]=="official_offline_http" and source["catalog_sha256"]==catalog["catalog_sha256"] and
@@ -1483,7 +1486,7 @@ def grade_recorded_operations(directory,originals):
                 verify(public_response(public,e)["game_id"]==game,"Operation cutoff belongs to another original game")
     verify(cutoffs and cutoffs<=events.keys(),"Operation receipts lack original public cutoffs")
     result=Evidence(); operation_evidence(directory,result,events)
-    return {"sources":list(map(str,originals)),"captures":len(items),"observed":dict(result.counts),"omitted":result.omitted}
+    return {"sources":list(map(str,originals)),"captures":captures,"observed":dict(result.counts),"omitted":result.omitted}
 
 
 if __name__=="__main__":

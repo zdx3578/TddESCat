@@ -421,6 +421,21 @@ class OriginalGateTests(unittest.TestCase):
         proof = dict(frozen=False, effect_reads=dict(count=1, reads="blob"))
         with patch.object(validation, "public_blob", return_value=json.dumps(reads).encode()):
             validation.checked_effect_adjudication_reads(None, event, decision, check, proof)
+        recorded=reads[0]
+        origin=recorded["origin"]
+        encoding="indexed-effect-adjudication/v1"
+        indexed=dict(format=encoding,references=recorded["reads"],watches=recorded["watches"],
+                     proofs=[origin["choice"],*origin["equivalent"]],rows=[
+                         dict(id=recorded["id"],origin=dict(origin,choice=1,equivalent=[2]),
+                              reads=list(range(1,len(recorded["reads"])+1)),
+                              watches=list(range(1,len(recorded["watches"])+1)))])
+        indexed_proof=dict(proof,effect_reads=dict(proof["effect_reads"],format=encoding))
+        with patch.object(validation,"public_blob",return_value=json.dumps(indexed).encode()):
+            validation.checked_effect_adjudication_reads(None,event,decision,check,indexed_proof)
+        indexed["rows"][0]["origin"]["equivalent"]=[True]
+        with patch.object(validation,"public_blob",return_value=json.dumps(indexed).encode()):
+            with self.assertRaisesRegex(ValueError,"invalid evidence reference"):
+                validation.checked_effect_adjudication_reads(None,event,decision,check,indexed_proof)
         with self.assertRaisesRegex(ValueError, "lost an actual"):
             validation.checked_effect_adjudication_reads(None, event, decision, check, dict(frozen=False))
         tampered = deepcopy(reads)
