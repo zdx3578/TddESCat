@@ -254,6 +254,9 @@ def compare_runtime_diagnosis(public, snapshot, report):
     session = json.loads(read_public_file(public,"learning/session.json")[0])
     if session.get("self_diagnosis_version") != 1:
         return dict(status="predates_runtime_diagnosis")
+    routing=session.get("window_history_routing_version",1)
+    if type(routing) is not int or routing not in (1,2):
+        raise ValueError("Unknown session history diagnosis routing version")
 
     records = diagnosis_records(public,snapshot)
     requests = {}
@@ -293,6 +296,18 @@ def compare_runtime_diagnosis(public, snapshot, report):
             scope["terminal_notifications"] = terminal
         rollup[state] += 1
         for action in actions:
+            checked=action.get("audit")
+            if routing==2 and checked is not None and not session.get("frozen"):
+                reported=checked.get("window_history_wait") or checked.get("window_history_review")
+                if reported is not None:
+                    if checked["window_history_routing_version"]!=routing:
+                        raise ValueError("History diagnosis lost its session routing contract")
+                elif any(r["owner"]=="history" for r in requests.values()):
+                    before=history_review_event(public,action["before"])
+                    context,receipt,_=history_review_receipt(public,before)
+                    if any(r["owner"]=="history" and (r["context"],r["receipt"])==(context,receipt)
+                           for r in requests.values()):
+                        raise ValueError("Ordinary arbitration omitted an active history diagnosis request")
             wait=checked_window_history_wait(public,action,requests)
             if wait:
                 scope["waiting"].append(wait)

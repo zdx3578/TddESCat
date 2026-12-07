@@ -339,12 +339,12 @@ function active_window_construction_request(requests,knowledge,observation)
     return nothing
 end
 
-function active_window_history_request(requests,relations,observation,context)
+function active_window_history_request(requests,relations,observation,context;routing_version=1)
     for request in requests
         request["owner"]=="history" && request["context"]==context || continue
         request["receipt"]==relation_receipt(observation,context) || continue
         visited=Set(key for (before,key) in keys(relations.visits) if before==context)
-        return (;request,visited)
+        return (;request,visited,routing_version)
     end
     return nothing
 end

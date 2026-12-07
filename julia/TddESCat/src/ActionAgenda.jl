@@ -734,6 +734,19 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             :incompatible_history_start
         else
             ordinary=select_action_group(available,round_ready,round_ready,service_index,comparison_inputs)
+            deferred=nothing
+            if get(window_history,:routing_version,1)==2 && ordinary.choice.question in history_starts
+                ordinary_ready=setdiff(round_ready,history_starts)
+                if !isempty(ordinary_ready)
+                    intervention_round=select_action_group(available,ordinary_ready,round_ready,service_index,comparison_inputs)
+                    if intervention_round.choice.source==:intervention && intervention_round.choice.action["id"]==request["action_id"]
+                        # A mandatory continuation can spend each turn of the ordinary
+                        # intervention domain. Defer only unstarted observations.
+                        deferred=(;ordinary=ordinary.choice,starts=sort!(collect(history_starts)))
+                        ordinary=intervention_round
+                    end
+                end
+            end
             choice=ordinary.choice
             waiting_candidate=choice.action
             if choice.source!=:intervention
@@ -744,6 +757,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                 :previously_confirmed
             else
                 history_review=(;request,original=ranked_group.choice,selected=choice)
+                isnothing(deferred) || (history_review=merge(history_review,(;deferred)))
+                priority=isnothing(deferred) ? Set{String}() : ordinary_ready
                 ranked_group=ordinary
                 nothing
             end

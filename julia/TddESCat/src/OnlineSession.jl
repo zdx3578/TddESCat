@@ -1944,7 +1944,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         receipt_goal=adopt_projected_receipts ? projected_receipt_goal(goal_cursor,item) : nothing
         window_requests=available_window_requests(rec.store,epoch.parent,
             !frozen && get(session_contract,"self_diagnosis_version",0)==1)
-        window_history=relation_tasks ? active_window_history_request(window_requests,relations,obs,context) : nothing
+        history_routing_version=get(session_contract,"window_history_routing_version",1)
+        window_history=relation_tasks ? active_window_history_request(window_requests,relations,obs,context;
+            routing_version=history_routing_version) : nothing
         arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;
             contrast=contrast_rows,circuit=circuit_offers,distinguish_outputs,
             qualify=p->declared_proofs(p).admitted,assess_use=declared_proofs,evidence_frame=last(obs.frames),
@@ -2468,10 +2470,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             end
             if !isnothing(arbitration.history_review)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
-                    (window_history_review=arbitration.history_review,))
+                    (window_history_routing_version=history_routing_version,window_history_review=arbitration.history_review))
             elseif !isnothing(arbitration.history_wait)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
-                    (window_history_wait=arbitration.history_wait,))
+                    (window_history_routing_version=history_routing_version,window_history_wait=arbitration.history_wait))
             end
             if receipt_frontier_routes && !isempty(arbitration.frontier_routes)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],

@@ -2371,6 +2371,29 @@ class QuestionEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"frozen action opportunity"):
             frozen_history_priority(dict(room,window_history_wait=dict(waiting,reason="no_history_start")))
 
+    def test_history_diagnosis_defers_only_unstarted_observations_in_the_frozen_round(self):
+        history=dict(ticket="frozen",window=2,continuation=False,answer="unknown",state=None,probe={"source":"prior"})
+        old=dict(source="relation",reason="test_history_response",question="history",control=False,
+                 action=dict(id=6,x=6,y=20),comparison_scope="history",unit="none",
+                 subject=[None,None,None,None,dict(history=history)])
+        probe=dict(source="intervention",reason="probe_visible_object",question="probe",control=False,
+                   action=dict(id=6,x=6,y=38),comparison_scope="probes",unit="none")
+        request=dict(id="review",window="committed-window",action_id=6)
+        room=dict(candidates=[old,probe],ready=["history","probe"],history_starts=["history"],
+                  history_continuations=[],service_index=0)
+        legacy=dict(room,choice=old,window_history_wait=dict(request,reason="ordinary_not_intervention",
+                                                            candidate=old["action"]))
+        self.assertEqual(frozen_history_priority(legacy),{"history"})
+        reviewed=dict(room,choice=probe,window_history_routing_version=2,
+                      window_history_review=dict(request=request,original=old,selected=probe,
+                                                 deferred=dict(ordinary=old,starts=["history"])))
+        self.assertEqual(frozen_history_priority(reviewed),{"probe"})
+        with self.assertRaisesRegex(ValueError,"misstated the ordinary alternative"):
+            frozen_history_priority(dict(reviewed,window_history_review=dict(reviewed["window_history_review"],
+                                                                             deferred=dict(ordinary=old,starts=[]))))
+        with self.assertRaisesRegex(ValueError,"changed its frozen action opportunity"):
+            frozen_history_priority(dict(legacy,window_history_routing_version=2))
+
     def test_directed_output_fit_preserves_the_joint_rejected_relation(self):
         event = dict(self.event,command_ref="c000000002",sequence=2)
         ledger = {"previous":({"sequence":1},self.prior),"observed":(event,self.prior)}

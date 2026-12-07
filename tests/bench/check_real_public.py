@@ -211,7 +211,12 @@ def frozen_history_priority(arbitration):
             raise ValueError("Prospective history opportunity disagrees with the ready public round")
     review=arbitration.get("window_history_review")
     waiting=arbitration.get("window_history_wait")
+    routing=arbitration.get("window_history_routing_version",1)
+    if type(routing) is not int or routing not in (1,2):
+        raise ValueError("Unknown history diagnosis routing version")
     if review is None and waiting is None:
+        if routing==2:
+            raise ValueError("History routing version has no diagnostic request")
         return set(continuing or starting)
     if "history_starts" not in arbitration:
         raise ValueError("History diagnosis omitted its prospective opportunities")
@@ -235,6 +240,17 @@ def frozen_history_priority(arbitration):
                                          compatible=compatible,arbitration=arbitration)
         selected,_,_=frozen_offer_ranking(offered,ranked,arbitration["service_index"],
                                          compatible=compatible,arbitration=arbitration)
+        priority=set()
+        deferred=None
+        if routing==2 and selected["question"] in starting:
+            eligible=ranked.difference(starting)
+            if eligible:
+                alternative,_,_=frozen_offer_ranking(offered,ranked,arbitration["service_index"],priority=eligible,
+                                                    compatible=compatible,arbitration=arbitration)
+                if alternative["source"]=="intervention" and alternative["action"]["id"]==request["action_id"]:
+                    deferred=dict(ordinary=selected,starts=starting)
+                    selected=alternative
+                    priority=eligible
         candidate=selected["action"]
         if selected["source"]!="intervention":
             reason="ordinary_not_intervention"
@@ -244,9 +260,10 @@ def frozen_history_priority(arbitration):
             # The independent window auditor checks this against the actual predecessor chain.
             reason="previously_confirmed"
         else:
-            if original!=review["original"] or selected!=review["selected"] or selected!=arbitration["choice"]:
+            if (original!=review["original"] or selected!=review["selected"] or selected!=arbitration["choice"]
+                    or deferred!=review.get("deferred")):
                 raise ValueError("History diagnosis misstated the ordinary alternative")
-            return set()
+            return priority
     if waiting is None or waiting["reason"]!=reason or waiting["candidate"]!=candidate:
         raise ValueError("History diagnosis changed its frozen action opportunity")
     return set(continuing or starting)

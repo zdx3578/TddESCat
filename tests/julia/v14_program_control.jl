@@ -94,9 +94,9 @@ end
         probe=(;source="observed"))
     offer(h)=(;action=click(6,20),intent=:test_history_response,tests=(),obligation=(history=h,))
     window=(;request=Dict("id"=>"review","window"=>"completed-window","action_id"=>6),
-        visited=Set([T.action_key(offer(history).action)]))
-    choose(review=nothing,h=history)=T.task_arbitration(base,nothing,[novel],[offer(h)],nothing;
-        program=false,continuing_contact=false,conditional=false,object_probes=false,window_history=review)
+        visited=Set([T.action_key(offer(history).action)]),routing_version=2)
+    choose(review=nothing,h=history;service=T.ServiceRound())=T.task_arbitration(base,nothing,[novel],[offer(h)],nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false,window_history=review,service)
     original=choose()
     reviewed=choose(window)
     @test original.choice.action==offer(history).action
@@ -105,10 +105,17 @@ end
     @test reviewed.history_review.selected==reviewed.choice
     @test reviewed.ready==original.ready && reviewed.candidates==original.candidates
     @test isnothing(reviewed.history_wait)
+    rotated=T.ServiceRound()
+    push!(rotated.receipts,"previous-receipt")
+    @test choose(merge(window,(;routing_version=1));service=rotated).history_wait.reason==:ordinary_not_intervention
+    deferred=choose(window;service=rotated)
+    @test deferred.choice==reviewed.choice && deferred.ready==original.ready
+    @test deferred.history_review.deferred==(;ordinary=original.choice,starts=[original.choice.question])
     push!(window.visited,T.action_key(novel.action))
     held=choose(window)
     @test isnothing(held.history_review) && held.choice==original.choice
     @test held.history_wait.reason==:previously_confirmed && held.history_wait.candidate==novel.action
+    @test choose(window;service=rotated).history_wait.reason==:previously_confirmed
     empty!(window.visited)
     controlled=choose(window,merge(history,(controlled_requirement=(;source="bound"),)))
     @test isnothing(controlled.history_review) && controlled.history_wait.reason==:incompatible_history_start
