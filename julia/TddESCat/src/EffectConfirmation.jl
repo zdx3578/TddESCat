@@ -184,7 +184,51 @@ function comparison_proposal(series,stage,key;condition=nothing)
     return (;series,action=concrete_action(key),stage,ordinal,condition)
 end
 
-function next_effect_comparison(memory,obs,groups;context,confirmation,distinction=nothing)
+function certified_condition_change(store,entry)
+    event=entry.event
+    event["action"]["id"]>0 || return nothing
+    name=event["command_ref"]*".json"
+    path=store_path(store,"checks",name)
+    isfile(path) || return nothing
+    check=read_json(path)
+    selected=findfirst(get(check,"control_qualifications",())) do use
+        use["participation"]=="dispatch" && use["status"]=="supported" && use["source_outside"]===true &&
+            !isnothing(use["grant"])
+    end
+    isnothing(selected) && return nothing
+    use=check["control_qualifications"][selected]
+    use["event"]==event["event_id"] || error("Condition preparation changed its original receipt")
+    decision=read_json(store_path(store,"decisions",name))
+    before=read_json(store_path(store,"events",event["before_ref"]*".json"))
+    command=read_json(store_path(store,"commands",before["command_ref"]*".json"))
+    observed=checked_receipt(store,command)
+    receipt_source_boundary(observed,entry.observation)==:continuous || return nothing
+    start=last(observed.frames)
+    frames=entry.observation.frames
+    all(f->size(f)==size(start),frames) || return nothing
+    changed=Set((i[2]-1,i[1]-1) for i in CartesianIndices(start) if start[i]!=last(frames)[i])
+    isempty(changed) && return nothing
+    all(CartesianIndices(start)) do i
+        here=(i[2]-1,i[1]-1)
+        all(f->f[i]==start[i] || (here in changed && f[i]==last(frames)[i]),frames)
+    end || return nothing
+    ports=Set(p["query"] for p in use["ports"] if p["status"]=="supported")
+    adopted=Set(p["query_ref"] for p in decision["adopted_proofs"] if p["kind"]=="effect")
+    for q in decision["effect_declarations"]
+        query=q["query_ref"]
+        query in ports && query in adopted && startswith(q["channel"],"pigment-") && strict_integer(q["value"]) &&
+            q["before_ref"]==event["before_ref"] && q["action"]==event["action"] && q["window"]=="final" || continue
+        operand=q["operand"]
+        construction_operand_points(operand)==changed && length(operand)==length(changed) &&
+            all(Int(start[y+1,x+1])==color && Int(last(frames)[y+1,x+1])==q["value"] for (x,y,color) in operand) || continue
+        proof=(;event=event["event_id"],before=event["before_ref"],scope=use["scope"],query,version=q["definition_version"],
+            reads=sort!(unique([event["before_ref"];event["event_id"];q["reads"]])))
+        return (;start,proof)
+    end
+    return nothing
+end
+
+function next_effect_comparison(memory,obs,groups;context,confirmation,distinction=nothing,condition_change=nothing)
     series = memory.pending
     if !isnothing(series)
         # The lifecycle owner alone authorizes another public repeat. This
@@ -200,9 +244,13 @@ function next_effect_comparison(memory,obs,groups;context,confirmation,distincti
     best = nothing
     best_strength = -1
     contrasts=NamedTuple[]
+    preparation=nothing
+    preparation_checked=false
     frame = last(obs.frames)
+    domain=(obs.game_id,obs.guid,obs.levels_completed)
     for study in memory.completed
         study.reads[2] in memory.withdrawn && continue
+        get(study.response,:source_domain,domain)==domain || continue
         id,x,y = study.action
         id in obs.available_actions && issetequal(obs.available_actions,study.available) || continue
         size(frame) == size(study.frame) || continue
@@ -221,6 +269,8 @@ function next_effect_comparison(memory,obs,groups;context,confirmation,distincti
             end
         elseif study.stage == :seed
             (study.reads[2],:one_condition,study.action,context) in memory.tested && continue
+            source_answer=get(study.response,:ordered,nothing)
+            !isnothing(distinction) && (isnothing(source_answer) || isnothing(source_answer.pattern)) && continue
             condition = single_visible_condition(study,frame,groups)
             isnothing(condition) && continue
             if id == 6
@@ -232,7 +282,15 @@ function next_effect_comparison(memory,obs,groups;context,confirmation,distincti
             if !isnothing(distinction)
                 certificate=distinction(study.action)
                 proposal=comparison_proposal(study,:one_condition,study.action;condition)
-                push!(contrasts,(;proposal,certificate,strength,changed_conditions=nothing,origin=:naturally_observed))
+                if !preparation_checked && !isnothing(condition_change)
+                    preparation=condition_change()
+                    preparation_checked=true
+                end
+                proof=isnothing(preparation) || preparation.start!=study.frame ||
+                    get(study.response,:source_domain,nothing)!=domain ? nothing : preparation.proof
+                origin=isnothing(proof) ? :naturally_observed : :controlled_preparation
+                changed_conditions=isnothing(proof) ? nothing : 1
+                push!(contrasts,(;proposal,certificate,strength,changed_conditions,origin,preparation=proof))
                 continue
             end
             if isnothing(best) || best.stage != :one_condition ||
@@ -245,13 +303,12 @@ function next_effect_comparison(memory,obs,groups;context,confirmation,distincti
     if !isempty(contrasts)
         certs=[c.certificate for c in contrasts]
         shared=all(c->!isnothing(c) && c.status==:compared,certs) && all(c->c.domain==first(certs).domain,certs)
-        # Visible differences alone do not prove the previous action was a controlled preparation.
-        key(c)=shared ? (-c.certificate.guaranteed,-c.certificate.conditional,-c.strength,c.proposal.condition.pixels) :
-            (0,0,-c.strength,c.proposal.condition.pixels)
+        key(c)=shared ? (-c.certificate.guaranteed,-c.certificate.conditional,isnothing(c.preparation),-c.strength,c.proposal.condition.pixels) :
+            (0,0,false,-c.strength,c.proposal.condition.pixels)
         chosen=argmin(key,contrasts)
         comparison=(;shared,selected=chosen.proposal.series.reads[2],
             candidates=[(;seed=c.proposal.series.reads[2],c.proposal.action,c.proposal.condition,c.strength,
-                c.changed_conditions,c.origin,c.certificate,source_confidence=repeat_confidence(c.proposal.series)) for c in contrasts])
+                c.changed_conditions,c.origin,c.certificate,c.preparation,source_confidence=repeat_confidence(c.proposal.series)) for c in contrasts])
         return merge(chosen.proposal,(;comparison))
     end
     return best
@@ -275,7 +332,9 @@ function comparison_record(proposal,obs)
         visible_pixels_different=drift,available_actions_different=!issetequal(s.available,obs.available_actions),
         condition=proposal.condition,local_candidates=sort!(collect(supported_keys(s))),
         source_confidence=repeat_confidence(s))
-    return hasproperty(proposal,:comparison) ? merge(record,(condition_comparison=proposal.comparison,)) : record
+    hasproperty(proposal,:comparison) || return record
+    reads=unique([record.reads;[ref for c in proposal.comparison.candidates if !isnothing(c.preparation) for ref in c.preparation.reads]])
+    return merge(record,(;reads,condition_comparison=proposal.comparison))
 end
 
 # Reuse the prospective endpoint contracts and the ordinary mechanism learner's
@@ -316,7 +375,7 @@ function comparison_local_checks(proposal,relation)
 end
 
 repeated_response(judgments) = length(judgments)>=2 && all(in((:same_at_origin,:same_displaced,:same_no_change)),judgments)
-comparison_response_value(series) = Base.structdiff(series.response,(state_history=nothing,))
+comparison_response_value(series) = Base.structdiff(series.response,(state_history=nothing,source_domain=nothing))
 
 function comparison_history_equivalent(left,right)
     lhs=get(left.response,:state_history,nothing)
@@ -449,7 +508,9 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
                 get(state_history,:qualification,:declared)!=:observed_public_prefix)
             state_history=merge(state_history,(qualification=:unknown_update,value=nothing))
         end
-        saved = isnothing(state_history) ? actual : merge(actual,(;state_history))
+        source_domain=(obs.game_id,obs.guid,obs.levels_completed)
+        saved=merge(actual,(;source_domain))
+        isnothing(state_history) || (saved=merge(saved,(;state_history)))
         series = EffectSeries(action,last(obs.frames),copy(obs.available_actions),saved,footprint,
             reads,isnothing(proposal) ? String[] : unique([proposal.series.ancestors;proposal.series.reads]),
             Symbol[],stage,ready,0,Set{String}(local_checks.witnessed),Dict{Tuple{String,String},Symbol}[],

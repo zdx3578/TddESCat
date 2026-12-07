@@ -1872,7 +1872,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         contrast_reader=action_comparison && !isnothing(effect_comparisons) ?
             confirmation_distinction_reader(relation_offers,rec.before_ref,entry.event["sequence"],comparison_context) : nothing
         comparison = isnothing(effect_comparisons) ? nothing :
-            next_effect_comparison(effect_comparisons,obs,decision.groups;context=comparison_context,confirmation,distinction=contrast_reader)
+            next_effect_comparison(effect_comparisons,obs,decision.groups;context=comparison_context,confirmation,
+                distinction=contrast_reader,condition_change=()->certified_condition_change(rec.store,entry))
         endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;service,before_ref=rec.before_ref) : NamedTuple[]
         declared_proofs=dispatch_proofs(backends,obs,rec.before_ref,factor_role_memo)
         contrast_rows = filter(row->row.separation>0,decision.ranked)

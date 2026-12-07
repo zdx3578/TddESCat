@@ -38,6 +38,45 @@ from tests.bench.v14_surprise_evidence import checked_numeric_effect_errors, lit
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_controlled_condition_needs_a_verified_preparation_and_all_ordered_frames(self):
+        from scripts.v14_public_validation import checked_condition_comparison
+
+        source = [[1,0],[0,0]]
+        final = [[2,0],[0,0]]
+        original = dict(frame=[source],state="NOT_FINISHED",game_id="game",guid="episode",
+                        levels_completed=0,available_actions=[1,2])
+        prior = dict(original,frame=[final])
+        prep_action, tested_action = {"id":1},{"id":2}
+        event = dict(event_id="later",before_ref="prep",sequence=5,action=tested_action)
+        seed = dict(event_id="seed",before_ref="seed-before",sequence=2,action=tested_action)
+        received = dict(event_id="prep",before_ref="before",sequence=4,action=prep_action)
+        history = {"seed":(seed,original), "seed-before":({},original), "before":({},original), "prep":(received,prior)}
+        preparation = dict(event="prep",before="before",scope="scope",query="color-query",version="color-version",
+                           reads=["before","prep","training"])
+        candidate = dict(preparation=preparation,origin="controlled_preparation",changed_conditions=1,seed="seed",
+                         condition=dict(point=[0,0],pixels=1,pigments=[1,2]),certificate=None,action=tested_action,
+                         strength=0,source_confidence=dict(origin="seed",response=dict(grade="seed_only"),contracts=[]))
+        choice = dict(stage="one_condition",seed="seed",action=tested_action,condition=candidate["condition"],
+                      source_confidence=candidate["source_confidence"],reads=preparation["reads"],
+                      condition_comparison=dict(candidates=[candidate],shared=False,selected="seed"))
+        decision = dict(task_arbitration=dict(scientific_questions={}),effect_comparison=choice)
+        previous = dict(adopted_proofs=[dict(kind="effect",query_ref="color-query")],
+                        effect_declarations=[dict(query_ref="color-query",channel="pigment-0-0",window="final",
+                            before_ref="before",action=prep_action,operand=[[0,0,1]],value=2,
+                            definition_version="color-version",reads=["training"])])
+        control = dict(event="prep",scope="scope",participation="dispatch",status="supported",grant="valid",
+                       source_outside=True,ports=[dict(query="color-query",status="supported")])
+
+        def verify(read, *, verified=True):
+            checked_condition_comparison(decision,event,read,history.__getitem__,decision_at={"prep":previous}.__getitem__,
+                prediction=dict(event_reads=preparation["reads"]),preceding_control=dict(receipt=control,verified=verified))
+
+        verify(prior)
+        with self.assertRaisesRegex(ValueError,"qualified preparation"):
+            verify(prior,verified=False)
+        with self.assertRaisesRegex(ValueError,"outside the proved condition"):
+            verify(dict(prior,frame=[[[2,4],[0,0]],final]))
+
     def test_control_stability_uses_the_scope_representative_and_raw_readability(self):
         from scripts.v14_public_validation import record_control_scope_outcomes
 

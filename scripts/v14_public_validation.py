@@ -2622,8 +2622,9 @@ def record_control_scope_outcomes(tallies, results, decision, prior):
             scope["backgrounds"].add(background)
 
 
-def checked_condition_comparison(decision,event,prior,receipt):
+def checked_condition_comparison(decision,event,prior,receipt,*,preceding_control=None,decision_at=None,prediction=None):
     from tests.bench.check_real_public import checked_joint_distinction
+    from tests.bench.v14_numeric_process import components
 
     trial=decision.get("effect_comparison") or {}
     comparison=trial.get("condition_comparison")
@@ -2641,15 +2642,57 @@ def checked_condition_comparison(decision,event,prior,receipt):
         action=candidate["action"]
         if (seed["sequence"]>=event["sequence"] or action!=seed["action"] or action["id"] not in prior["available_actions"]
                 or set(previous["available_actions"])!=set(prior["available_actions"]) or len(start)!=len(frame)
-                or any(len(a)!=len(b) for a,b in zip(start,frame)) or candidate["origin"]!="naturally_observed"
-                or candidate["changed_conditions"] is not None):
-            raise ValueError("Uncontrolled color change was credited to a deliberate preparation")
+                or any(len(a)!=len(b) for a,b in zip(start,frame)) or receipt_boundary(seed,previous,raw)!="continuous"
+                or any(len(f)!=len(start) or any(len(a)!=len(b) for a,b in zip(f,start)) for f in raw["frame"])):
+            raise ValueError("Condition comparison changed its original action or public context")
         differences=[(x,y,start[y][x],frame[y][x]) for x in range(len(start[0])) for y in range(len(start))
                      if start[y][x]!=frame[y][x]]
         condition=candidate["condition"]
         if not differences or condition["point"]!=list(differences[0][:2]) or condition["pixels"]!=len(differences) or any(
                 list(d[2:])!=condition["pigments"] or any(f[d[1]][d[0]]!=d[2] for f in raw["frame"]) for d in differences):
             raise ValueError("Recorded condition was not an independently visible contrast")
+        points={(x,y) for x,y,_,_ in differences}
+        if len(points)>1 and ((condition["pigments"][0],points) not in components(start) or
+                (condition["pigments"][1],points) not in components(frame)):
+            raise ValueError("Condition comparison changed more than one intact visible component")
+        if action["id"]==6:
+            clicked=(action["x"],action["y"])
+            old=next(c for c in components(start) if clicked in c[1])
+            current=next(c for c in components(frame) if clicked in c[1])
+            if old!=current:
+                raise ValueError("Condition comparison changed the tested object's binding")
+        preparation=candidate.get("preparation")
+        if preparation is None:
+            if candidate["origin"]!="naturally_observed" or candidate["changed_conditions"] is not None:
+                raise ValueError("Uncontrolled color change was credited to a deliberate preparation")
+        else:
+            prep_ref=event["before_ref"]
+            prep,_=receipt(prep_ref)
+            original_start=receipt(prep["before_ref"])[1]
+            old=decision_at(prep_ref)
+            control={} if preceding_control is None or not preceding_control["verified"] else preceding_control["receipt"]
+            query=preparation["query"]
+            declarations={q["query_ref"]:q for q in old.get("effect_declarations",())}
+            claim=declarations.get(query)
+            adopted={q["query_ref"] for q in old.get("adopted_proofs",()) if q["kind"]=="effect"}
+            if (candidate["origin"]!="controlled_preparation" or candidate["changed_conditions"]!=1
+                    or not control or control.get("participation")!="dispatch" or control["status"]!="supported"
+                    or control["event"]!=prep_ref or control["grant"] is None or not control["source_outside"]
+                    or query not in adopted or not any(p["query"]==query and p["status"]=="supported" for p in control["ports"])
+                    or claim is None or not claim["channel"].startswith("pigment-") or claim["window"]!="final"
+                    or claim["before_ref"]!=prep["before_ref"] or claim["action"]!=prep["action"]
+                    or any(previous[k]!=prior[k] for k in ("game_id","guid","levels_completed"))
+                    or receipt_boundary(prep,original_start,prior)!="continuous" or original_start["frame"][-1]!=start):
+                raise ValueError("Controlled condition lost its previous qualified preparation")
+            expected=dict(event=prep_ref,before=prep["before_ref"],scope=control["scope"],query=query,
+                          version=claim["definition_version"],reads=sorted({prep_ref,prep["before_ref"],*claim["reads"]}))
+            if (preparation!=expected or not set(expected["reads"])<=set(trial["reads"]) & set(prediction["event_reads"])
+                    or sorted(tuple(c) for c in claim["operand"])!=sorted((x,y,old) for x,y,old,_ in differences)
+                    or claim["value"]!=condition["pigments"][1]
+                    or any(len(f)!=len(frame) or any(len(a)!=len(b) for a,b in zip(f,frame)) for f in prior["frame"])
+                    or any(v!=start[y][x] and ((x,y) not in points or v!=frame[y][x])
+                           for f in prior["frame"] for y,line in enumerate(f) for x,v in enumerate(line))):
+                raise ValueError("Controlled preparation changed pixels outside the proved condition")
         confidence=candidate["source_confidence"]
         grades={r["grade"] for r in [confidence["response"],*confidence["contracts"]]}
         strength=3 if "supported_twice" in grades else 2 if "supported_once" in grades else 1 if "unresolved" in grades else 0
@@ -2664,7 +2707,7 @@ def checked_condition_comparison(decision,event,prior,receipt):
     shared=all(c is not None and c["status"]=="compared" for c in observed) and all(c["domain"]==observed[0]["domain"] for c in observed)
     winner=min(comparison["candidates"],key=lambda c: (
         -c["certificate"]["guaranteed"] if shared else 0,-c["certificate"]["conditional"] if shared else 0,
-        -c["strength"],c["condition"]["pixels"]))
+        shared and c.get("preparation") is None,-c["strength"],c["condition"]["pixels"]))
     if (comparison["shared"] is not shared or winner["seed"]!=comparison["selected"] or
             any(winner[k]!=trial[k] for k in ("seed","action","condition","source_confidence"))):
         raise ValueError("Condition comparison selected a different candidate than the original dispatch")
@@ -8993,6 +9036,7 @@ def audit_game(public, game):
     qualifications = {}
     control_grants, control_groups = {}, {}
     scoped_control_decisions = []
+    preceding_control = None
     construction_uses = []
     control_scope_tallies = {}
     before_control_outputs = []
@@ -9432,7 +9476,8 @@ def audit_game(public, game):
             verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
             construction_uses.extend(checked_construction_consumers(
                 decision,check,prediction,event,verified_effects,receipt,read_output_proof,control_groups,physical_factors))
-            checked_condition_comparison(decision,event,prior,receipt)
+            checked_condition_comparison(decision,event,prior,receipt,preceding_control=preceding_control,
+                                         decision_at=decision_at,prediction=prediction)
             independent_effect_dispatch = False
             if effect_choices>=3 and effect_impact_audit is not None and (
                     effect_impact_audit.awaiting_choices or
@@ -9550,6 +9595,7 @@ def audit_game(public, game):
                 residual_omission_history.update(residual_omission_probe(declared_by_ref[q])["scope"]
                     for q, reading in residual_omission_readings.items() if reading["actual"] is not None)
             role_control_withdrawals=checked_shared_role_control(decision,check,role_bindings,control_grants)
+            preceding_control=scoped_control
             if ranked_control is not None and (ranked_control["retired"] or scoped_control or scoped_controls or role_control_withdrawals or goal_recheck):
                 evidence=dict(ranked_control,confirmation=scoped_control,shared_withdrawals=role_control_withdrawals)
                 if scoped_controls is not None:

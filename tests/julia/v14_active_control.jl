@@ -724,6 +724,36 @@ end
     @test isempty(settle()) && registered.uses==[use]
 end
 
+@testset "A qualified preparation explains one complete pigment condition" begin
+    mktempdir() do directory
+        store=T.RunStore(directory)
+        action=Dict("id"=>1)
+        origin=Dict("event_id"=>"before","command_ref"=>"c000000003")
+        event=Dict("event_id"=>"prep","before_ref"=>"before","command_ref"=>"c000000004","action"=>action)
+        response=(;game_id="game",guid="episode",frame=[[[1,0],[0,0]]],state="NOT_FINISHED",
+            levels_completed=0,win_levels=1,available_actions=[1,2],action_input=(;id=1))
+        blob=T.write_blob(store,T.JSON.json(Vector{UInt8},response))
+        before_command=(;kind="action",path="/api/cmd/ACTION1",expected_game_id="game",expected_guid="episode",
+            http_status=200,response_blob=blob)
+        T.atomic_json(T.store_path(store,"commands","c000000003.json"),before_command)
+        T.atomic_json(T.store_path(store,"events","before.json"),origin)
+        port=(;query="color-query",status="supported")
+        used=(;event="prep",participation="dispatch",status="supported",grant="prior-grant",
+            source_outside=true,scope="scope",ports=[port])
+        claim=(;action,before_ref="before",window="final",definition_version="color-version",query_ref=port.query,
+            channel="pigment-0-0",operand=[[0,0,1]],value=2,reads=["training"])
+        T.atomic_json(T.store_path(store,"checks","c000000004.json"),(;control_qualifications=[used]))
+        T.atomic_json(T.store_path(store,"decisions","c000000004.json"),(;effect_declarations=[claim],
+            adopted_proofs=[(;kind="effect",query_ref=port.query)]))
+        obs(frames)=T.PublicObservation("game","episode",frames,"NOT_FINISHED",0,1,action,[1,2],false)
+        final=UInt8[2 0; 0 0]
+        accepted=T.certified_condition_change(store,(;event,observation=obs([final])))
+        @test accepted.proof.query==port.query && accepted.proof.reads==["before","prep","training"]
+        other=UInt8[2 4; 0 0]
+        @test isnothing(T.certified_condition_change(store,(;event,observation=obs([other,final]))))
+    end
+end
+
 @testset "Control uses settle by frozen scope and replay the same change once" begin
     before=zeros(UInt8,5,5)
     before[2,2]=0x01

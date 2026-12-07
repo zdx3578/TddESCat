@@ -132,7 +132,7 @@ end
     sig=Dict{String,Any}("schema_version"=>3,"signature_id"=>"join-attribute",
         "sorts"=>[Dict{String,Any}("id"=>s) for s in ("SceneBefore","Integer")],"operators"=>Dict{String,Any}[])
     columns=fill(("Integer","before"),2)
-    atom=T.relation_atom!(sig,"pairs",columns)
+    atom=T.relation_atom!(sig,T.BEFORE_ROLE_ORDER,columns)
     attribute=T.relation_definition(T.render_term(atom.term),sig)
     operand=(;term=T.Call(attribute["stable_id"],T.Slot(0)),sort=atom.sort)
     body=T.relation_join!(sig,operand,operand;shared=[(0,0)],output=[1,3])
@@ -141,7 +141,7 @@ end
     program=T.Call(definition["stable_id"],T.Slot(0))
     function evaluation(before)
         e=T.RelationEvaluation(T.RelationScope("game",before,"owner","graph","before"),Dict(before=>1),2)
-        T.observe_relation!(e,"pairs",columns,[(1,2),(1,3),(2,1)];event_reads=[before],domain_complete=true)
+        T.observe_relation!(e,T.BEFORE_ROLE_ORDER,columns,[(1,2),(1,3),(2,1)];event_reads=[before],domain_complete=true)
         return e
     end
     mktempdir() do temporary
@@ -151,11 +151,26 @@ end
         ref=T.content_hash(content)
         T.atomic_write(joinpath(published,"construction-"*ref*".json"),content)
         T.stage_library_block!(published,"construction",ref,Set([e["stable_id"] for e in library]))
+        knowledge=T.OnlineKnowledge()
+        base=T.output_construction_language(:translation,nothing)
+        original=T.typed_relation_catalog("original",base.sig,base.entries,T.OUTPUT_ATOMS,base.output,NamedTuple[])
+        knowledge.constructions.tasks["original"]=(;base_question="original",family=:translation,front=original)
+        for (id,before) in (("original-conflict","first"),("other-conflict","unrelated"))
+            origin=(;kind=:construction_residual,key="original",receipts=[(;before)],source_set="source-set",
+                reopen=Dict{String,NamedTuple}())
+            T.register_consumer!(knowledge.dependencies,id,origin;reads=[before])
+        end
         T.with_compression_run(T.RunStore(dir)) do store
             for before in ("first","first","later")
                 table=T.evaluate_relation(program,evaluation(before),sig;slots=["SceneBefore"],library)
                 @test Set(keys(table.rows))==Set([(2,2),(2,3),(3,2),(3,3),(1,1)])
             end
+            T.stage_join_attribute_suggestions!(knowledge,T.current_learning_library(published))
+            routed=knowledge.dependencies.owners["original-conflict"].origin
+            @test length(routed.physical_sources)==2 && all(s->s.before=="first",routed.physical_sources)
+            @test isempty(knowledge.dependencies.owners["other-conflict"].origin.reopen)
+            catalog=knowledge.constructions.tasks[only(knowledge.constructions.queue)]
+            @test count(image->get(image,:attribute_probe,nothing)==attribute["stable_id"],catalog.seeds)==1
         end
         joins=T.read_json(only(readdir(joinpath(dir,"learning","compression");join=true)))["exact_joins"]
         suggestions=joins["suggestions"]
