@@ -128,9 +128,25 @@ def prior_history_action(public, before, context, action):
     return False
 
 
+def history_diagnosis_scope(offer):
+    return digest(["history-priority-review",offer["context"],offer["receipt"],offer["action_id"]])
+
+
+def history_diagnosis_traces(offer):
+    return {digest(source["actions"]) for source in offer["source"]}
+
+
 def check_history_sources(public, offer, body):
-    if offer["id"]!=digest(["history-priority-review",offer["context"],offer["receipt"],offer["action_id"]]):
-        raise ValueError("History diagnosis changed its original context or phase receipt identity")
+    scope=history_diagnosis_scope(offer)
+    version=offer.get("version",1)
+    if version==1:
+        identity=scope
+    elif version==2:
+        identity=digest([scope,sorted(history_diagnosis_traces(offer))])
+    else:
+        raise ValueError("Unknown history diagnosis request version")
+    if offer["id"]!=identity:
+        raise ValueError("History diagnosis changed its original context, phase receipt or action traces")
     window={r["event"]:r for r in body["interventions"]}
     seen, traces = set(), set()
     for source in offer["source"]:
@@ -162,6 +178,28 @@ def check_history_sources(public, offer, body):
         traces.add(tuple(map(tuple,trace)))
     if len(traces)<2 or len(traces)!=len(offer["source"]):
         raise ValueError("History diagnosis repeated an already matched action trace")
+
+
+def checked_history_admissions(body, requests, consumed, covered):
+    reported={r["id"]:r for r in body["pending_requests"] if r["owner"]=="history"}
+    if body.get("history_admission_version")==2:
+        expected={key:r for key,r in requests.items() if r["owner"]=="history"}
+        active={history_diagnosis_scope(r) for r in expected.values()}
+        for offer in body["proposals"]:
+            if offer["owner"]!="history":
+                continue
+            if offer.get("version")!=2:
+                raise ValueError("A new history diagnosis omitted its evidence identity")
+            scope=history_diagnosis_scope(offer)
+            if (body["frozen"] or offer["id"] in consumed or scope in active or
+                    history_diagnosis_traces(offer) <= covered.get(scope,set())):
+                continue
+            expected[offer["id"]]=offer
+            active.add(scope)
+        if reported!=expected:
+            raise ValueError("History diagnosis missed a new trace or reissued an already covered scope")
+    for request in reported.values():
+        covered.setdefault(history_diagnosis_scope(request),set()).update(history_diagnosis_traces(request))
 
 
 def checked_window_history_consumer(public, action, requests):
@@ -220,6 +258,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
     records = diagnosis_records(public,snapshot)
     requests = {}
     consumed = set()
+    history_traces = {}
     previous = None
     rollup = Counter()
     names = report["windows"]
@@ -284,6 +323,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                 for offer in body["proposals"]:
                     if offer["owner"]=="history":
                         check_history_sources(public,offer,body)
+                checked_history_admissions(body,requests,consumed,history_traces)
                 physical = checked_computation_consumptions(body, requests)
                 scope["consumers"].extend(physical)
                 consumed.update(r["id"] for r in physical)

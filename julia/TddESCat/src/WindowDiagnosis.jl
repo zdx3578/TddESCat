@@ -86,6 +86,13 @@ function diagnosis_construction_requests(state,interventions,window)
     end
 end
 
+history_diagnosis_scope(request) = response_digest(["history-priority-review",
+    response_field(request,:context),response_field(request,:receipt),response_field(request,:action_id)])
+
+function history_diagnosis_traces(request)
+    return sort!(unique([response_digest(response_field(r,:actions)) for r in response_field(request,:source)]))
+end
+
 function diagnosis_history_requests(store,relations,interventions,window)
     isnothing(relations) && return NamedTuple[]
     recent=@view relations.samples[max(1,end-length(interventions)):end]
@@ -119,10 +126,55 @@ function diagnosis_history_requests(store,relations,interventions,window)
     proposals=NamedTuple[]
     for ((context,receipt,action_id),source) in sort!(collect(cohorts);by=first)
         length(source)>=2 || continue
-        id=response_digest(["history-priority-review",context,receipt,action_id])
-        push!(proposals,(;id,window,owner="history",context,receipt,action_id,source))
+        request=(;window,owner="history",context,receipt,action_id,source,version=2)
+        id=response_digest([history_diagnosis_scope(request),history_diagnosis_traces(request)])
+        push!(proposals,(;id,request...))
     end
     return proposals
+end
+
+function diagnosed_history_traces(store,old)
+    known=Dict{String,Set{String}}()
+    isnothing(old) && return known
+    if haskey(old,"history_traces")
+        return Dict{String,Set{String}}(scope=>Set{String}(traces) for (scope,traces) in old["history_traces"])
+    end
+    # An older checkpoint only retained request IDs. Its published windows
+    # contain the frozen traces of the requests that actually entered the queue.
+    ref=get(old,"record",nothing)
+    while !isnothing(ref)
+        record=parse_json(String(read_blob(store,ref)))
+        for request in record["pending_requests"]
+            request["owner"]=="history" || continue
+            union!(get!(Set{String},known,history_diagnosis_scope(request)),history_diagnosis_traces(request))
+        end
+        ref=record["previous_record"]
+    end
+    return known
+end
+
+function schedule_window_diagnoses(store,old,proposed,enabled)
+    previous=isnothing(old) ? () : old["pending_requests"]
+    retired=Set{String}(isnothing(old) ? () : old["retired_requests"])
+    pending=Dict{String,Any}(r["id"]=>r for r in previous if r["id"] ∉ retired)
+    history_traces=diagnosed_history_traces(store,old)
+    history_pending=Set(history_diagnosis_scope(r) for r in values(pending) if r["owner"]=="history")
+    for request in proposed
+        enabled && request.id ∉ retired && !haskey(pending,request.id) || continue
+        if request.owner=="history"
+            scope=history_diagnosis_scope(request)
+            scope in history_pending && continue
+            traces=history_diagnosis_traces(request)
+            known=get!(Set{String},history_traces,scope)
+            issubset(traces,known) && continue
+            union!(known,traces)
+            push!(history_pending,scope)
+        end
+        pending[request.id]=request
+    end
+    return (pending_requests=[pending[k] for k in sort!(collect(keys(pending)))],
+        retired_requests=sort!(collect(retired)),
+        history_traces=Dict(scope=>sort!(collect(traces)) for (scope,traces) in history_traces))
 end
 
 function settled_diagnosis_requests(store,progress,old)
@@ -250,19 +302,13 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
         append!(proposed,diagnosis_history_requests(store,get(run.state,:relations,nothing),interventions,identity))
         append!(proposed,exact_join_window_proposals(identity))
     end
-    previous=isnothing(old) ? () : old["pending_requests"]
-    retired=Set{String}(isnothing(old) ? () : old["retired_requests"])
-    pending=Dict{String,Any}(r["id"]=>r for r in previous if r["id"] ∉ retired)
-    for request in proposed
-        enabled && request.id ∉ retired && get!(pending,request.id,request)
-    end
-    ordered=[pending[k] for k in sort!(collect(keys(pending)))]
+    schedule=schedule_window_diagnoses(store,old,proposed,enabled)
     pressure=diagnosis_pressure(interventions)
     record=(;schema_version=1,id=identity,game,first_event,last_event,start_step=isempty(receipts) ? 0 : prior_step+1,
         end_step=n,final,phase,raw_cutoff=event["event_id"],parent,source_sequence=event["sequence"],
         cognition=(;progress.confirmed,progress.completed,progress.counts,progress.open),
         knowledge=isnothing(release) ? nothing : (;release.library,release.generation),
-        interventions,pressure,proposals=proposed,pending_requests=ordered,
+        interventions,pressure,proposals=proposed,pending_requests=schedule.pending_requests,history_admission_version=2,
         previous_consumptions=isnothing(old) ? () : get(old,"last_consumptions",()),
         previous_record=isnothing(old) ? nothing : old["record"], revision,
         frozen=!enabled,collection_ns=Int(time_ns()-start_ns))
@@ -270,8 +316,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     written=time_ns()
     ref=write_blob(store,serialized)
     return (;version=1,start_step=record.start_step,last_step=n,phase,record=ref,window=identity,
-        record_bytes=length(serialized),publication_ns=Int(time_ns()-written),pending_requests=ordered,
-        retired_requests=sort!(collect(retired)))
+        record_bytes=length(serialized),publication_ns=Int(time_ns()-written),schedule...)
 end
 
 function available_window_requests(store,digest,enabled)

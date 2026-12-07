@@ -52,6 +52,47 @@ end
     @test feedback[].status=="stale_construction_scope"
 end
 
+@testset "New measured histories reopen a settled scope without repeating its request" begin
+    mktempdir() do root
+        store=T.RunStore(root)
+        function request(window,pairs)
+            source=[(;actions) for actions in pairs]
+            item=(;window,owner="history",context="same public scene",receipt="same ordered response",
+                action_id=6,source,version=2)
+            return merge(item,(id=T.response_digest([T.history_diagnosis_scope(item),T.history_diagnosis_traces(item)]),))
+        end
+        parse(value)=T.parse_json(T.JSON.json(value))
+        a=[(6,1,1),(6,2,1)]
+        b=[(6,1,2),(6,2,2)]
+        c=[(6,1,3),(6,2,3)]
+        d=[(6,1,4),(6,2,4)]
+        original=request("original",[a,b])
+        legacy=merge(Base.structdiff(original,(;version=nothing)),(id=T.history_diagnosis_scope(original),))
+        record=T.write_blob(store,codeunits(T.JSON.json((;pending_requests=[legacy],previous_record=nothing))))
+        settled=parse((;record,pending_requests=[],retired_requests=[legacy.id]))
+        repeated=request("later",[b,a])
+        @test repeated.id==original.id
+        @test isempty(T.schedule_window_diagnoses(store,settled,[repeated],true).pending_requests)
+
+        replacement=request("next",[b,c])
+        following=request("following",[c,d])
+        first=T.schedule_window_diagnoses(store,settled,[replacement,following],true)
+        @test only(first.pending_requests)==replacement
+        @test length(first.history_traces[T.history_diagnosis_scope(original)])==3
+        reloaded=parse(first)
+        still_pending=T.schedule_window_diagnoses(store,reloaded,[following],true)
+        @test only(still_pending.pending_requests)==only(reloaded["pending_requests"])
+        reloaded["pending_requests"]=[]
+        push!(reloaded["retired_requests"],replacement.id)
+        recombined=request("old evidence",[a,c])
+        @test isempty(T.schedule_window_diagnoses(store,reloaded,[recombined],true).pending_requests)
+        @test isempty(T.schedule_window_diagnoses(store,reloaded,[following],false).pending_requests)
+        renewed=T.schedule_window_diagnoses(store,reloaded,[following],true)
+        @test only(renewed.pending_requests)==following
+        @test length(renewed.history_traces[T.history_diagnosis_scope(original)])==4
+    end
+end
+
 @testset "A physical diagnosis can defer a single still-certified exact recheck" begin
     mktempdir() do root
         T.with_compression_run(T.RunStore(root)) do _
