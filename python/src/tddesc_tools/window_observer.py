@@ -1,0 +1,192 @@
+"""Publish the native solver's committed diagnoses and verified transport status."""
+
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+from threading import Event, Thread
+import tomllib
+
+
+WINDOW_SIZE = 5
+
+
+def window_identity(game, first_event, last_event):
+    raw = json.dumps([1, game, first_event, last_event], ensure_ascii=False, separators=(",", ":"))
+    return sha256(raw.encode()).hexdigest()
+
+
+class PublicWindowObserver:
+    def __init__(self, public, write, *, recovered=False):
+        self.public = public
+        self.directory = public / "learning/self-diagnosis"
+        self.write = write
+        self.recovered = recovered
+        self.enabled = None
+        self.preceding = None
+        self.actions = []
+        self.event_watermark = None
+        self.manifest = None
+        self.epoch = None
+        self.final_state = None
+        self.last_error = None
+
+    def publish(self, identity, name, body):
+        path = self.directory / identity / (name+".json")
+        if path.is_file():
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.write(path, body)
+        if body.get("kind") in {"transport", "committed", "terminal"}:
+            start, end = body["start_step"], body["end_step"]
+            print(f'五步诊断 {body["game"]} 第 {start}–{end} 步 {body["status"]} {path}', flush=True)
+
+    def ingest_receipts(self):
+        from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
+        from scripts.v14_public_prefix import check_event_names, confirmed_public_response, read_public_file
+
+        directory = self.public / "events"
+        if not directory.is_dir():
+            return
+        stamp = directory.stat().st_mtime_ns
+        if stamp == self.event_watermark:
+            return
+        paths = sorted(directory.glob("*.json"),key=lambda p: p.stem.rsplit("-c",1)[-1])
+        lower = self.preceding[0]["sequence"] if self.preceding else 0
+        for path in paths:
+            if int(path.stem.rsplit("-c",1)[-1]) <= lower:
+                continue
+            event = json.loads(read_public_file(self.public,path.relative_to(self.public))[0])
+            check_event_names(event)
+            before = None if self.preceding is None else self.preceding[0]["event_id"]
+            if event["event_id"] != path.stem or event["before_ref"] != before:
+                raise ValueError("A window transport receipt changed its original predecessor")
+            command = json.loads(read_public_file(
+                self.public, Path("commands")/(event["command_ref"]+".json"))[0])
+            game = event["version_refs"]["game"]
+            check_receipt_command(command,event,game,allow_sent=True)
+            response = confirmed_public_response(self.public,event,command)
+            if event["action"]["id"]:
+                if (self.preceding is None or event["action"]["id"] not in self.preceding[1]["available_actions"]
+                        or event.get("dispatch") is None):
+                    raise ValueError("A window transport action lost its legal frozen dispatch")
+                check_dispatch_seal(self.public,event,command,self.preceding)
+                self.actions.append(event)
+            self.preceding = event,response
+            if event["action"]["id"] and len(self.actions)%WINDOW_SIZE==0:
+                self.publish_boundary("recovered_confirmation" if self.recovered else "confirmed",terminal=False)
+        self.event_watermark = stamp
+
+    def publish_boundary(self, state, *, terminal):
+        n = len(self.actions)
+        if n:
+            start = ((n-1)//WINDOW_SIZE)*WINDOW_SIZE+1
+            first, last = self.actions[start-1], self.actions[-1]
+        else:
+            start = 0
+            first = last = self.preceding[0] if self.preceding else None
+        game = self.game if first is None else first["version_refs"]["game"]
+        first_ref = first["event_id"] if first else None
+        last_ref = last["event_id"] if last else None
+        identity = window_identity(game,first_ref,last_ref)
+        epoch = self.epoch if self.epoch is not None and last is not None and self.epoch["sequence"] <= last["sequence"] else None
+        progress = (epoch or {}).get("cognitive_progress") or {}
+        body = dict(schema_version=1,id=identity,game=game,start_step=start,end_step=n,
+                    first_event=first_ref,last_event=last_ref,kind="terminal" if terminal else "transport",status=state,
+                    cognitive_manifest=self.manifest if epoch is not None else None,cognitive_confirmed=progress.get("confirmed"),
+                    cognitive_completed=progress.get("completed"),open=progress.get("open"),
+                    reported_by="native_supervisor",recovered=self.recovered)
+        if terminal:
+            body["public_state"] = self.preceding[1]["state"] if self.preceding else None
+        elif epoch is None:
+            body["absorption"] = "as_of_unavailable"
+        elif progress.get("confirmed") != last_ref:
+            body["absorption"] = "awaiting_ingestion"
+        elif last_ref in (progress.get("open") or {}):
+            body["absorption"] = "awaiting_adjudication"
+        else:
+            body["absorption"] = "adjudicated"
+        name = "terminal-"+state.lower() if terminal else "transport"
+        self.publish(identity,name,body)
+
+    def publish_committed(self):
+        from scripts.v14_public_prefix import public_blob, read_public_file
+
+        path = Path("learning/cognitive-current.json")
+        if not (self.public/path).is_file():
+            return
+        head = json.loads(read_public_file(self.public,path)[0])["manifest"]
+        if head == self.manifest:
+            return
+        epoch = json.loads(public_blob(self.public,head))
+        current = epoch.get("self_diagnosis")
+        records = []
+        if current:
+            ref = current["record"]
+            known = (self.epoch or {}).get("self_diagnosis") or {}
+            while ref is not None and ref != known.get("record"):
+                body = json.loads(public_blob(self.public,ref))
+                if body["id"] != window_identity(body["game"],body["first_event"],body["last_event"]):
+                    raise ValueError("Committed window identity differs from its original public range")
+                records.append((ref,body))
+                ref = body["previous_record"]
+        for ref, body in reversed(records):
+            current_record = ref==current["record"]
+            self.publish(body["id"],"committed-"+ref,dict(schema_version=1,id=body["id"],game=body["game"],
+                start_step=body["start_step"],end_step=body["end_step"],status=body["phase"],
+                kind="committed",record=ref,observation_manifest=head if current_record else None,recovered=self.recovered))
+        self.manifest,self.epoch = head,epoch
+
+    def observe(self, *, final=False):
+        from scripts.v14_public_prefix import read_public_file
+
+        try:
+            if self.enabled is None:
+                session = Path("learning/session.json")
+                has_contract = (self.public/session).is_file()
+                if not has_contract and not final:
+                    return
+                launch = json.loads(read_public_file(self.public,session)[0]) if has_contract else {}
+                self.enabled = launch.get("self_diagnosis_version")==1 or not has_contract and final
+                if self.enabled:
+                    config = tomllib.loads(read_public_file(self.public,"agent.toml")[0].decode())
+                    self.game = config["environment"]["game_id"]
+            if self.enabled:
+                self.publish_committed()
+                self.ingest_receipts()
+                if final:
+                    self.publish_boundary(self.final_state or "supervisor_interrupted",terminal=True)
+            self.last_error = None
+        except FileNotFoundError:
+            # The original writer may still be between two atomic publications.
+            if not final:
+                return
+            self._error("Missing original window publication input")
+        except (OSError, ValueError, KeyError) as error:
+            self._error(str(error))
+
+    def _error(self, message):
+        if message != self.last_error:
+            print(f"五步诊断监视失败 {self.public} {message}",file=sys.stderr,flush=True)
+            self.last_error = message
+
+
+@contextmanager
+def watch_public_windows(public, write, *, recovered=False):
+    observer = PublicWindowObserver(public,write,recovered=recovered)
+    stop = Event()
+
+    def watch():
+        while not stop.is_set():
+            observer.observe()
+            stop.wait(0.25)
+
+    thread = Thread(target=watch,name="public-window-observer")
+    thread.start()
+    try:
+        yield observer
+    finally:
+        stop.set()
+        thread.join()
+        observer.observe(final=True)

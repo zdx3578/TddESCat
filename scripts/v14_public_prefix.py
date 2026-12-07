@@ -111,6 +111,11 @@ def committed_action_verdicts(public, head, *, observations=None):
         if observations is not None:
             phase = epoch["changes"]["phase"]
             event = epoch["event"]
+            diagnosis = epoch.get("self_diagnosis")
+            if diagnosis is not None:
+                observations["diagnoses"][diagnosis["record"]] = dict(
+                    manifest=cursor, event=event, sequence=epoch["sequence"], parent=epoch["parent"],
+                    publication_ns=diagnosis["publication_ns"], bytes=diagnosis["record_bytes"], phase=phase)
             if event is not None and progress.get("confirmed") == event:
                 release = epoch.get("knowledge_release") or {}
                 if phase == "event_fit":
@@ -293,7 +298,7 @@ def live_cognitive_progress(public, *, verify_receipts=False, include_windows=Fa
                         or failure["decision"]!=read_public_file(public,decision,digest=True)[0] or failure["owner"]!="ingestion"
                         or not failure["error"]):
                     raise ValueError("Ingestion failure does not identify the original frozen intervention")
-    window_evidence = dict(watermarks={}, verdicts={}, fits={}, audit_head=None) if include_windows else None
+    window_evidence = dict(watermarks={}, verdicts={}, fits={}, diagnoses={}, audit_head=None) if include_windows else None
     verdicts=committed_action_verdicts(public,pointer["manifest"],observations=window_evidence)
     opened=progress["open"]
     ordinary={e["event_id"] for e in cutoff if e["action"]["id"]}

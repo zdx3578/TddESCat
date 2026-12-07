@@ -87,6 +87,7 @@ include("PlanningAdapter.jl")
 include("QueryAbstraction.jl")
 include("ProjectedPlanning.jl")
 include("GoalRegression.jl")
+include("WindowDiagnosis.jl")
 include("CognitiveStore.jl")
 
 const PRECOMPILE_ONLINE = Preferences.@load_preference("precompile_online",false)

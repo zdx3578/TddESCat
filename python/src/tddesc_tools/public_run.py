@@ -24,6 +24,7 @@ from .run import julia_command, runtime_paths
 from .toolchain import REPOSITORY, configured_host_python, run_output_root
 from .storage import record_disk_usage
 from .stitch import build_identity, frozen_search_job, run_worker, verified_search_exit
+from .window_observer import watch_public_windows
 
 BUILD_INPUTS = (
     "Cargo.lock",
@@ -536,6 +537,7 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
         public_stream(public, public / ("recovery.log" if recovery else "solver.log"), "ab" if existing else "xb") as log,
         native_process(runtime, "solver", command, cwd=public, memory=solver_memory,
                        stdout=log, stderr=subprocess.STDOUT) as solver,
+        watch_public_windows(public, atomic_json, recovered=existing) as windows,
     ):
         state["launcher_pid"] = solver.pid
         atomic_json(public / "supervision.json", state)
@@ -575,6 +577,7 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
             ),
         )
         atomic_json(public / "supervision.json", state)
+        windows.final_state = state["state"]
     return code
 
 

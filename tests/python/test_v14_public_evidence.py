@@ -12,6 +12,7 @@ from scripts.v14_public_validation import (
     semantic_digest,
 )
 from scripts.v14_public_windows import group_action_windows
+from tddesc_tools.window_observer import PublicWindowObserver, window_identity
 from tests.bench.v14_computation_process import refuted_library_reads
 
 
@@ -60,8 +61,8 @@ class VerifiedLedgerTests(unittest.TestCase):
         before = None if prior is None else prior["event_id"]
         opening = action["id"] == 0
         request = json.dumps({"game_id": "game"})
-        received = self.blob(dict(guid=self.guid, game_id="game", action_input=action,
-                                  frame=frames, available_actions=[1]))
+        received = self.blob(dict(guid=self.guid, game_id="game", action_input=action, state="NOT_FINISHED",
+                                  levels_completed=0, frame=frames, available_actions=[1]))
         event = dict(event_id=key, command_ref=ref, before_ref=before, sequence=sequence, action=action,
                      intervention_group=self.guid, response_blob=received, completion="confirmed",
                      frame_count=len(frames), frame_shapes=[[2, 2] for frame in frames],
@@ -107,6 +108,30 @@ class VerifiedLedgerTests(unittest.TestCase):
         self.assertEqual(action["command"], self.after["command_ref"])
         self.assertEqual(action["cognition"]["adjudication"]["proof"], self.closed["proof"])
         self.assertEqual(first["termination"]["state"], "running")
+
+    def test_native_observer_emits_transport_window_once_before_absorption(self):
+        launch = dict(cognitive_closure_version=32, raw_action_dispatch_version=1, self_diagnosis_version=1)
+        self.write("learning/session.json",launch)
+        (self.public/"agent.toml").write_text('[environment]\ngame_id="game"\n')
+        prev = self.after
+        for n in range(3,7):
+            prev = self.receipt(n,prev,{"id":1},[[[1,3],[0,2]]])
+        ident = window_identity("game",self.after["event_id"],prev["event_id"])
+        observed = []
+        def publish(path, body):
+            path.write_text(json.dumps(body))
+            observed.append(path)
+        first = PublicWindowObserver(self.public,publish)
+        first.observe()
+        first.observe()
+        resume = PublicWindowObserver(self.public,publish,recovered=True)
+        resume.observe()
+        path, = observed
+        self.assertEqual(path,self.public/"learning/self-diagnosis"/ident/"transport.json")
+        result = json.loads(path.read_bytes())
+        self.assertEqual(result["cognitive_confirmed"],self.after["event_id"])
+        self.assertEqual(result["absorption"],"awaiting_ingestion")
+        self.assertEqual(result["end_step"],5)
 
     def test_closed_prefix_rejects_modified_response_frozen_files_and_check(self):
         command = self.after["command_ref"]

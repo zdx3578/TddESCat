@@ -75,6 +75,8 @@ def audited_action(event, prior, decision, prediction, check, facts, questions, 
         questions=dict(before=settlement.get("before"), after=open_questions,
                        offered=settlement.get("questions", ()), independently_read=questions,
                        recovered=settlement.get("recovered", ())),
+        window_construction_request=decision.get("window_construction_request"),
+        window_construction_feedback=check.get("window_construction_feedback"),
         history=history_contract(decision, check, questions))
 
 
@@ -478,13 +480,17 @@ def public_action_window_report(public, audit_game):
     if proposal is not None:
         termination["draft_without_transport_record"] = proposal
     grouped = group_action_windows(snapshot, audit, status, physical=measured, termination=termination)
-    return dict(common, **grouped, audit_status="audited_prefix" if audit is not None else "raw_receipts",
+    report = dict(common, **grouped, audit_status="audited_prefix" if audit is not None else "raw_receipts",
                 origin=snapshot["receipt_verification"], audited_head=head, game=game,
                 confirmed_ordinary=len(snapshot["confirmed_actions"]), confirmed_resets=snapshot["confirmed_resets"],
                 independent_audit=None if audit is None else dict(
                     ordinary=audit["ordinary_actions"], startup=audit["startup"], state=audit["state"],
                     win=audit["WIN"], resumptions=audit["resumed_ledgers"]),
                 computation_processes=measured)
+    from scripts.v14_public_diagnosis_audit import compare_runtime_diagnosis
+
+    report["runtime_diagnosis"] = compare_runtime_diagnosis(root,snapshot,report)
+    return report
 
 
 def public_window_summary(report):
@@ -510,4 +516,8 @@ def public_window_summary(report):
         if w["earliest_failure"]:
             failure = w["earliest_failure"]
             lines.append(f'  首个断点 {failure["request"]}  {failure["descriptor"]}')
+        if "runtime_diagnosis" in w:
+            production = w["runtime_diagnosis"]
+            color = COLORS[{"committed":"green","not_due":"gray"}.get(production["state"],"yellow")]
+            lines.append(f'  {color} 运行诊断 {production["state"]}  {production["id"]}')
     return "\n".join(lines)

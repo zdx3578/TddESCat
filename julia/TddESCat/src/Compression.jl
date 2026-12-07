@@ -71,6 +71,20 @@ function join_snapshot_inputs(joins)
         routed=collect(joins.routed_suggestions),delivered=collect(values(joins.delivery_samples)))
 end
 
+function exact_join_window_counts()
+    ledger=COMPRESSION_RUN[]
+    isnothing(ledger) && return nothing
+    return lock(ledger.lock) do
+        joins=ledger.exact_joins
+        lanes=Dict{String,NamedTuple}()
+        for ((_,_,lane),counts) in joins.totals
+            lanes[lane]=plan_charge(get(lanes,lane,EMPTY_JOIN_ACCOUNT);counts...)
+        end
+        (;joins.generation,requests=joins.ordinal,distinct=length(joins.census),by_lane=lanes,
+            unfinished=count(r->r.status=="open",values(joins.resumable)),elapsed_ns=time_ns())
+    end
+end
+
 function join_measurement_snapshot(joins)
     isempty(joins.totals) && return nothing
     rows=[(;workload,backend,lane,counts) for ((workload,backend,lane),counts) in joins.totals]

@@ -1649,7 +1649,7 @@ function extend_joint_output_construction!(knowledge,rule,probe,observations,dir
     return key
 end
 
-function advance_output_constructions!(knowledge,work,directory,limits;query_work=64)
+function advance_output_constructions!(knowledge,work,directory,limits;query_work=64,diagnosis=nothing,feedback=nothing)
     positive_integer(query_work) || throw(ArgumentError("Invalid output evaluation slice"))
     bank=knowledge.constructions
     activated=NamedTuple[]
@@ -1657,9 +1657,9 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
     suggestions=!isnothing(ledger) && lock(() -> !isempty(ledger.exact_joins.suggestions),ledger.lock)
     library=suggestions ? current_learning_library(directory) : nothing
     suggestions && stage_join_attribute_suggestions!(knowledge,library)
-    for _ in 1:work
+    for slice in 1:work
         isempty(bank.queue) && break
-        key=popfirst!(bank.queue)
+        key=slice==1 ? window_construction_slice(bank,diagnosis,feedback) : popfirst!(bank.queue)
         push!(bank.queue,key)
         task=bank.tasks[key]
         diagnostics=NamedTuple[]
@@ -1682,6 +1682,9 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
             seed=f.seed_next
             f.seed_next=!seed
             !isempty(task.seeds) && seed ? popfirst!(task.seeds) : next_construction_image!(f)
+        end
+        if slice==1 && !isnothing(feedback) && !isnothing(feedback[])
+            feedback[]=merge(feedback[],(;program=isnothing(image) ? nothing : image.program))
         end
         if isnothing(image)
             record_partition_conflicts!(knowledge,task,diagnostics)

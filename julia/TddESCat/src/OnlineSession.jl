@@ -775,9 +775,19 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         learn=!frozen,gains=output_observation_gains)
     observed_condition_revisions = !frozen && !new_scene && !isnothing(relation_feedback) ?
         revise_observed_conditions!(knowledge,relations,relation_proposal,relation_feedback,limits) : NamedTuple[]
+    window_construction_feedback=nothing
     if !frozen
         continue_numeric_construction!(knowledge,synthesis_work;visual_meters=visual.meters)
-        advance_output_constructions!(knowledge,synthesis_work,store_path(store,"publication"),limits)
+        diagnosis=get(decision_record,"window_construction_request",nothing)
+        feedback=isnothing(diagnosis) ? nothing : Ref{Any}(nothing)
+        recognized=advance_output_constructions!(knowledge,synthesis_work,store_path(store,"publication"),limits;
+            diagnosis=new_scene ? nothing : diagnosis,feedback)
+        if !isnothing(diagnosis)
+            window_construction_feedback=isnothing(feedback[]) ? (id=diagnosis["id"],window=diagnosis["window"],
+                question=diagnosis["question"],catalog=diagnosis["catalog"],
+                status=new_scene ? "public_scope_changed" : "no_construction_work") :
+                merge(feedback[],(;constructed_in_intervention=length(recognized)))
+        end
     end
     !frozen && !isempty(knowledge.relation_publications) && activate_relation_publications!(knowledge)
     frozen || persist_relation_certificates!(store,
@@ -950,6 +960,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(output_observation_gains) || (check_record["output_observation_gains"]=sort!(output_observation_gains;by=g->g.scope))
     isempty(effect_read_impacts) || (check_record["effect_read_impacts"]=effect_read_impacts)
     isempty(projection_learning) || (check_record["projected_learning"]=projection_learning)
+    isnothing(window_construction_feedback) || (check_record["window_construction_feedback"]=window_construction_feedback)
     check_path = store_path(store,"checks",id * ".json")
     check_digest = atomic_json(check_path,check_record;digest=compact_fit)
     if !frozen && !isempty(revisions)
@@ -1472,9 +1483,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         inflight=isnothing(inflight) ? nothing : basename(inflight.job),
         synthesis_input=isnothing(pending_synthesis) ? nothing : pending_synthesis.snapshot*".json")
     epoch = isnothing(restored) ? CognitiveEpoch() : restored.epoch
-    function checkpoint(entry,ticket=nothing;state=current_state(),intervention=nothing)
+    function checkpoint(entry,ticket=nothing;state=current_state(),intervention=nothing,diagnosis_final=false)
         checkpoint_cognition!(rec.store,entry.event,(;run=(;state,jobs=current_jobs(),ticket,intervention,
-            track_source_prefix=true,enforce_ordinary_closure=!frozen)),
+            track_source_prefix=true,enforce_ordinary_closure=!frozen,
+            diagnosis_version=get(session_contract,"self_diagnosis_version",0),diagnosis_final)),
             build;response_refs=response_artifact_refs(responses),epoch)
     end
     commit_intervention(entry,state,work) = checkpoint(entry;state,intervention=work)
@@ -2504,6 +2516,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             decision_record["policy_counterexample"] = policy_counterexample
             policy_counterexample = nothing
         end
+        diagnosis_request=active_window_construction_request(rec.store,epoch.parent,knowledge,obs,
+            !frozen && get(session_contract,"self_diagnosis_version",0)==1)
+        isnothing(diagnosis_request) || (decision_record["window_construction_request"]=diagnosis_request)
         decision_digest = atomic_json(store_path(rec.store,"decisions",id * ".json"),decision_record;digest=true)
         state = current_state()
         receipt = receipt_dispatch_inputs(decision_record,decision_digest,rec.before_ref,prediction,arbitration.choice)
@@ -2675,7 +2690,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     end
     projection_scopes = frozen ? length(knowledge.projections.scopes) :
         persist_projection_scopes!(rec.store,knowledge.projections)
-    checkpoint(entry)
+    checkpoint(entry;diagnosis_final=true)
     outcome = (; actions=count, publications, state=rec.observation.state, models=length(knowledge.active),
         levels_completed=rec.observation.levels_completed, win_levels=rec.observation.win_levels,
         frozen_before=frozen_version, frozen_after=after_version, consumed_definition_depth=consumed_depth,

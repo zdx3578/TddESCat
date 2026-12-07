@@ -739,8 +739,13 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
                 source_watermarks=sources,cognitive_progress=progress,
                 changes=(;phase,writers=isnothing(INTERVENTION_WRITES[]) ? nothing : sort!(string.(collect(INTERVENTION_WRITES[]))),examined=packed.examined,sealed=packed.sealed,reachable=packed.reachable,
                     changed_pages=collect(changed),reused_pages=count-length(changed)))
-            if !isnothing(tx)
-                manifest=merge(manifest,(knowledge_release=knowledge_release(owners,tx,previous),))
+            release=isnothing(tx) ? nothing : knowledge_release(owners,tx,previous)
+            if !isnothing(release)
+                manifest=merge(manifest,(knowledge_release=release,))
+            end
+            if haskey(owners,:run)
+                diagnosis=next_window_diagnosis(store,event,phase,progress,previous,parent,owners.run,release)
+                isnothing(diagnosis) || (manifest=merge(manifest,(self_diagnosis=diagnosis,)))
             end
             digest = write_blob(store,codeunits(JSON.json(manifest)))
             pointer()==parent || error("Cognitive epoch changed during commit")
