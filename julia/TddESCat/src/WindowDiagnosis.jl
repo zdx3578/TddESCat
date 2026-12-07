@@ -85,21 +85,62 @@ function diagnosis_construction_requests(state,interventions,window)
     end
 end
 
+function diagnosis_history_requests(store,relations,interventions,window)
+    isnothing(relations) && return NamedTuple[]
+    recent=@view relations.samples[max(1,end-length(interventions)):end]
+    samples=Dict(relation_ref(row)=>row for row in recent)
+    cohorts=Dict{Tuple{String,String,Int},Vector{NamedTuple}}()
+    for row in interventions
+        value=get(row,:history,nothing)
+        (isnothing(value) || row.verdict!="L" || !isnothing(value["model_ref"])) && continue
+        any(q->q.window=="indexed",row.residuals) || continue
+        completed=Set(p["ticket"] for p in get(value,"protocols",()) if p["status"]=="completed")
+        isempty(completed) && continue
+        decision=read_json(store_path(store,"decisions",row.command*".json"))
+        offer=get(get(get(decision,"public_relation_task",Dict()),"obligation",Dict()),"history",Dict())
+        ticket=get(offer,"ticket",nothing)
+        (ticket in completed && get(offer,"window",0)==2 && !isnothing(get(offer,"probe",nothing)) &&
+            isnothing(get(offer,"controlled_requirement",nothing))) || continue
+        for t in get(value,"future_tests",())
+            t["ticket"]==ticket && t["status"]=="matched" && length(t["events"])==2 && last(t["events"])==row.event || continue
+            evidence=[get(samples,ref,nothing) for ref in t["events"]]
+            any(isnothing,evidence) && continue
+            a,b=evidence
+            scope=(a.context,a.receipt,a.effects.action["id"])
+            a.context==a.next_context==b.context==b.next_context && a.receipt==b.receipt &&
+                a.effects.action["id"]==b.effects.action["id"] && b.effects.before_id==relation_ref(a) || continue
+            cohort=get!(Vector{NamedTuple},cohorts,scope)
+            actions=[action_key(s.effects.action) for s in evidence]
+            any(r->!isdisjoint(r.events,t["events"]) || r.actions==actions,cohort) && continue
+            push!(cohort,(;ticket,events=t["events"],actions))
+        end
+    end
+    proposals=NamedTuple[]
+    for ((context,receipt,action_id),source) in sort!(collect(cohorts);by=first)
+        length(source)>=2 || continue
+        id=response_digest(["history-priority-review",context,receipt,action_id])
+        push!(proposals,(;id,window,owner="history",context,receipt,action_id,source))
+    end
+    return proposals
+end
+
 function settled_diagnosis_requests(store,progress,old)
     (isnothing(old) || isempty(old["pending_requests"])) && return old
     consumed=NamedTuple[]
     outstanding=Dict(r["id"]=>r for r in old["pending_requests"])
-    if any(r->r["owner"]=="construction",values(outstanding))
+    if any(r->r["owner"] in ("construction","history"),values(outstanding))
         for finished in progress.closed
             event=read_json(store_path(store,"events",finished.event*".json"))
             check=read_json(store_path(store,"checks",event["command_ref"]*".json"))
-            feedback=get(check,"window_construction_feedback",nothing)
-            isnothing(feedback) && continue
-            id=feedback["id"]
-            request=pop!(outstanding,id,nothing)
-            isnothing(request) && error("Diagnosis consumed an unavailable construction request")
-            push!(consumed,(;id,window=request["window"],owner="construction",event=finished.event,
-                verdict=finished.verdict,proof=finished.proof,status=feedback["status"]))
+            for (owner,key) in (("construction","window_construction_feedback"),("history","window_history_feedback"))
+                feedback=get(check,key,nothing)
+                isnothing(feedback) && continue
+                id=feedback["id"]
+                request=pop!(outstanding,id,nothing)
+                !isnothing(request) && request["owner"]==owner || error("Diagnosis consumed an unavailable request")
+                push!(consumed,(;id,window=request["window"],owner,event=finished.event,
+                    verdict=finished.verdict,proof=finished.proof,status=feedback["status"]))
+            end
         end
     end
     ledger=COMPRESSION_RUN[]
@@ -205,6 +246,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     proposed=NamedTuple[]
     if phase=="settled"
         append!(proposed,diagnosis_construction_requests(run.state,interventions,identity))
+        append!(proposed,diagnosis_history_requests(store,get(run.state,:relations,nothing),interventions,identity))
         append!(proposed,exact_join_window_proposals(identity))
     end
     previous=isnothing(old) ? () : old["pending_requests"]
@@ -231,18 +273,32 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
         retired_requests=sort!(collect(retired)))
 end
 
-function active_window_construction_request(store,digest,knowledge,observation,enabled)
-    (!enabled || isnothing(digest)) && return nothing
+function available_window_requests(store,digest,enabled)
+    (!enabled || isnothing(digest)) && return ()
     manifest=parse_json(String(read_blob(store,digest)))
     diagnosis=get(manifest,"self_diagnosis",nothing)
-    (isnothing(diagnosis) || !isempty(manifest["cognitive_progress"]["open"])) && return nothing
+    (isnothing(diagnosis) || !isempty(manifest["cognitive_progress"]["open"])) && return ()
+    return diagnosis["pending_requests"]
+end
+
+function active_window_construction_request(requests,knowledge,observation)
     domain=trial_domain(observation)
-    for request in diagnosis["pending_requests"]
+    for request in requests
         request["owner"]=="construction" || continue
         task=get(knowledge.constructions.tasks,request["question"],nothing)
         (isnothing(task) || task.front.catalog!=request["catalog"] || task.domain!=domain) && continue
         request["question"] in knowledge.constructions.queue || continue
         return request
+    end
+    return nothing
+end
+
+function active_window_history_request(requests,relations,observation,context)
+    for request in requests
+        request["owner"]=="history" && request["context"]==context || continue
+        request["receipt"]==relation_receipt(observation,context) || continue
+        visited=Set(key for (before,key) in keys(relations.visits) if before==context)
+        return (;request,visited)
     end
     return nothing
 end

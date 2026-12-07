@@ -206,6 +206,25 @@ def frozen_history_priority(arbitration):
                     opportunities.add(p["question"])
         if starting!=sorted(opportunities) or not opportunities<=ready:
             raise ValueError("Prospective history opportunity disagrees with the ready public round")
+    review=arbitration.get("window_history_review")
+    if review is not None:
+        request=review["request"]
+        if continuing or not starting or any(
+                p["action"]["id"]!=request["action_id"] or
+                not (h:=prospective_history_offer(p)).get("probe") or h.get("window")!=2 or h.get("controlled_requirement") or
+                h.get("answer")!="unknown" or h.get("state") is not None
+                for p in offered if p["question"] in starting):
+            raise ValueError("History diagnosis changed live continuation or controlled evidence priority")
+        compatible=arbitration.get("service_vote_version")==1
+        ranked=set(arbitration.get("ranking_ready",ready)) if compatible else ready
+        original,_,_=frozen_offer_ranking(offered,ranked,arbitration["service_index"],priority=set(starting),
+                                         compatible=compatible,arbitration=arbitration)
+        selected,_,_=frozen_offer_ranking(offered,ranked,arbitration["service_index"],
+                                         compatible=compatible,arbitration=arbitration)
+        if (original!=review["original"] or selected!=review["selected"] or selected!=arbitration["choice"]
+                or selected["source"]!="intervention" or selected["action"]==original["action"]):
+            raise ValueError("History diagnosis misstated the ordinary alternative")
+        return set()
     return set(continuing or starting)
 
 

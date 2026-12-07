@@ -239,7 +239,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,control_index=nothing,
                           literal_worker=nothing,literal_available=nothing,receipt_goal=nothing,
                           projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
-                          action_comparison=false,control_collection=false,construction_offers=())
+                          action_comparison=false,control_collection=false,construction_offers=(),window_history=nothing)
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
     scientific_tests = Dict{String,Vector{NamedTuple}}()
@@ -712,6 +712,25 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     comparison_inputs=(;enabled=action_comparison,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains)
     ranked_group=select_action_group(available,selection,round_ready,service_index,comparison_inputs)
+    history_review=nothing
+    if !isnothing(window_history) && !isempty(history_starts) && isempty(history_continuations)
+        (;request,visited)=window_history
+        function observational_start(p)
+            history=history_offer(p)
+            !isnothing(history) && p.action["id"]==request["action_id"] && response_field(history,:window,0)==2 &&
+                response_field(history,:answer,nothing)=="unknown" && isnothing(response_field(history,:state,nothing)) &&
+                !isnothing(response_field(history,:probe,nothing)) &&
+                isnothing(response_field(history,:controlled_requirement,nothing))
+        end
+        if all(observational_start(p) for p in available if p.question in history_starts)
+            ordinary=select_action_group(available,round_ready,round_ready,service_index,comparison_inputs)
+            choice=ordinary.choice
+            if choice.source==:intervention && action_key(choice.action) ∉ visited && choice.action!=ranked_group.choice.action
+                history_review=(;request,original=ranked_group.choice,selected=choice)
+                ranked_group=ordinary
+            end
+        end
+    end
     (;group,choice,counts)=ranked_group
     action_comparison_report=ranked_group.comparison
     # The selected binding will cease to be unmeasured after this receipt.
@@ -814,7 +833,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             sort!(collect(round_ready)) : String[],compatible_service_votes,service_vote_counts=counts,
         history_continuations=sort!(collect(history_continuations)),
         branch_continuations=sort!(collect(branch_continuations)),
-        history_starts=sort!(collect(history_starts)),shared_context_questions,shared_role_controls,
+        history_starts=sort!(collect(history_starts)),history_review,shared_context_questions,shared_role_controls,
         blocked,endpoint_blocked,control_blocked,retired_controls=sort!(collect(retired_controls)),
         control_rank_reads=sort!(collect(control_rank_reads)),program_binding_offers,
         served,scientific_questions,scientific_readers,

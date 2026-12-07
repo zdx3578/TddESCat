@@ -4,7 +4,8 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
-from scripts.v14_public_prefix import public_blob, read_public_file
+from scripts.v14_public_prefix import check_event_names, public_blob, read_public_file
+from tests.bench.v14_computation_process import action_key, canonical, digest, frame_identity, response_context
 from tddesc_tools.window_observer import window_identity
 
 
@@ -104,6 +105,85 @@ def checked_computation_consumptions(body, requests):
     return results
 
 
+def history_review_event(public, ref):
+    event=json.loads(read_public_file(public,Path("events") / (ref+".json"))[0])
+    check_event_names(event)
+    if event["event_id"]!=ref or event["completion"]!="confirmed":
+        raise ValueError("History diagnosis read something other than its confirmed event")
+    return event
+
+
+def history_review_receipt(public, event):
+    raw=json.loads(public_blob(public,event["response_blob"]))
+    context=response_context(raw)
+    return context,canonical([context,[frame_identity(f) for f in raw["frame"][:-1]]]),raw
+
+
+def check_history_sources(public, offer, body):
+    if offer["id"]!=digest(["history-priority-review",offer["context"],offer["receipt"],offer["action_id"]]):
+        raise ValueError("History diagnosis changed its original context or phase receipt identity")
+    window={r["event"]:r for r in body["interventions"]}
+    seen, traces = set(), set()
+    for source in offer["source"]:
+        first,last=source["events"]
+        if first==last or first in seen or last in seen or last not in window:
+            raise ValueError("History diagnosis reused or moved its completed original evidence")
+        a,b=(history_review_event(public,r) for r in (first,last))
+        before=history_review_event(public,a["before_ref"])
+        row=window[last]
+        completion=row.get("history") or {}
+        channel=source["ticket"]
+        if (row["verdict"]!="L" or completion.get("model_ref") is not None
+                or not any(p["ticket"]==channel and p["status"]=="completed" for p in completion.get("protocols",()))
+                or not any(t["ticket"]==channel and t["status"]=="matched" and t["events"]==[first,last]
+                           for t in completion.get("future_tests",()))):
+            raise ValueError("History diagnosis has no completed matching prospective test")
+        decision=json.loads(read_public_file(public,Path("decisions") / (b["command_ref"]+".json"))[0])
+        match=decision["public_relation_task"]["obligation"]["history"]
+        context, receipt, raw=history_review_receipt(public,b)
+        trace=[action_key(e["action"]) for e in (a,b)]
+        if (b["before_ref"]!=first or trace!=source["actions"] or any(t[0]!=offer["action_id"] for t in trace)
+                or match["ticket"]!=channel or match["window"]!=2 or not match["probe"] or match.get("controlled_requirement")
+                or history_review_receipt(public,before)[0]!=context
+                or history_review_receipt(public,a)[:2]!=(context,receipt)
+                or (context,receipt)!=(offer["context"],offer["receipt"])
+                or all(f==raw["frame"][-1] for f in raw["frame"][:-1])):
+            raise ValueError("History diagnosis changed a frozen protocol or its observed public behavior")
+        seen.update((first,last))
+        traces.add(tuple(map(tuple,trace)))
+    if len(traces)<2 or len(traces)!=len(offer["source"]):
+        raise ValueError("History diagnosis repeated an already matched action trace")
+
+
+def checked_window_history_consumer(public, action, requests):
+    checked=action.get("audit") or {}
+    feedback=checked.get("window_history_feedback")
+    review=checked.get("window_history_review")
+    if review is None and feedback is None:
+        return None
+    if review is None or feedback is None:
+        raise ValueError("History diagnosis lost its frozen decision or its confirmed feedback")
+    request=requests.get(feedback["id"])
+    if (request is None or request!=review["request"] or request["window"]!=feedback["window"]
+            or not checked["arbitration"]["ranking_verified"]):
+        raise ValueError("An ordinary history decision used no verified earlier diagnostic request")
+    event=history_review_event(public,action["event"])
+    context,receipt,_=history_review_receipt(public,event)
+    status="same_public_response" if receipt==request["receipt"] else "different_public_response"
+    if (event["action"]!=review["selected"]["action"] or
+            (context,receipt,status)!=(feedback["context"],feedback["receipt"],feedback["status"])):
+        raise ValueError("History diagnosis changed the alternative action's actual public result")
+    before=history_review_event(public,event["before_ref"])
+    if history_review_receipt(public,before)[:2]!=(request["context"],request["receipt"]):
+        raise ValueError("History diagnosis used its review in a different public before scope")
+    while before["before_ref"] is not None:
+        prior=history_review_event(public,before["before_ref"])
+        if before["action"]==event["action"] and history_review_receipt(public,prior)[0]==request["context"]:
+            raise ValueError("History diagnosis treated a previously confirmed command as unvisited")
+        before=prior
+    return dict(owner="history",event=action["event"],step=action["step"],**feedback)
+
+
 def compare_runtime_diagnosis(public, snapshot, report):
     session = json.loads(read_public_file(public,"learning/session.json")[0])
     if session.get("self_diagnosis_version") != 1:
@@ -111,6 +191,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
 
     records = diagnosis_records(public,snapshot)
     requests = {}
+    consumed = set()
     previous = None
     rollup = Counter()
     names = report["windows"]
@@ -145,10 +226,11 @@ def compare_runtime_diagnosis(public, snapshot, report):
             scope["terminal_notifications"] = terminal
         rollup[state] += 1
         for action in actions:
-            read = checked_window_consumer(action,requests)
-            if read:
-                scope["consumers"].append(read)
-                del requests[read["id"]]
+            for read in (checked_window_consumer(action,requests),checked_window_history_consumer(public,action,requests)):
+                if read:
+                    scope["consumers"].append(read)
+                    consumed.add(read["id"])
+                    del requests[read["id"]]
         if variants:
             for ref,body,published in variants:
                 if body["start_step"]!=window["start"] or body["end_step"]!=window["end"] or [
@@ -166,7 +248,12 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     observed.update((row["event"],q["id"]) for q in row["residuals"])
                 missed = sorted(opportunities-observed)
                 extras = sorted(observed-opportunities)
-                scope["consumers"].extend(checked_computation_consumptions(body, requests))
+                for offer in body["proposals"]:
+                    if offer["owner"]=="history":
+                        check_history_sources(public,offer,body)
+                physical = checked_computation_consumptions(body, requests)
+                scope["consumers"].extend(physical)
+                consumed.update(r["id"] for r in physical)
                 scope["revisions"].append(dict(record=ref,publication=published,phase=body["phase"],
                     eligible_residuals=len(opportunities),detected_residuals=len(opportunities&observed),
                     missed_residuals=missed,false_residual_reports=extras,collection_ns=body["collection_ns"],
@@ -174,7 +261,10 @@ def compare_runtime_diagnosis(public, snapshot, report):
             current = variants[-1][1]["pressure"]["computation"]
             window["computation"]["window_counts"] = physical_window_delta(current,previous)
             previous = current
-            requests.update({p["id"]:p for p in variants[-1][1]["pending_requests"]})
+            pending = {p["id"]:p for p in variants[-1][1]["pending_requests"]}
+            if consumed.intersection(pending):
+                raise ValueError("Window diagnosis reissued a previously consumed request")
+            requests.update(pending)
         window["runtime_diagnosis"] = scope
     unknown = [identity for identity, variants in records.items() if variants[-1][1]["end_step"]!=0]
     if unknown:

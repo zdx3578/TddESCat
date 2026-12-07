@@ -85,6 +85,30 @@ end
     @test T.prospective_history_ticket((;ticket="prospective",scope="scope",state="state"))=="prospective"
 end
 
+@testset "A matched history diagnosis gives an untried ordinary option its original rank" begin
+    T=V14Control
+    click(x,y)=Dict("id"=>6,"x"=>x,"y"=>y)
+    base=(;action=click(63,63),reason="uncovered",chosen=nothing)
+    novel=(;action=click(0,0),reason="probe_visible_object",goal=nothing)
+    history=(;scope="history",ticket="matched",window=2,continuation=false,answer="unknown",state=nothing,
+        probe=(;source="observed"))
+    offer(h)=(;action=click(6,20),intent=:test_history_response,tests=(),obligation=(history=h,))
+    window=(;request=Dict("id"=>"review","action_id"=>6),visited=Set([T.action_key(offer(history).action)]))
+    choose(review=nothing,h=history)=T.task_arbitration(base,nothing,[novel],[offer(h)],nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false,window_history=review)
+    original=choose()
+    reviewed=choose(window)
+    @test original.choice.action==offer(history).action
+    @test reviewed.choice.action==novel.action
+    @test reviewed.history_review.original==original.choice
+    @test reviewed.history_review.selected==reviewed.choice
+    @test reviewed.ready==original.ready && reviewed.candidates==original.candidates
+    push!(window.visited,T.action_key(novel.action))
+    @test isnothing(choose(window).history_review)
+    empty!(window.visited)
+    @test isnothing(choose(window,merge(history,(controlled_requirement=(;source="bound"),))).history_review)
+end
+
 @testset "Local program interfaces learn and settle only their required public outputs" begin
     T = V14Control
     action = Dict("id"=>1)

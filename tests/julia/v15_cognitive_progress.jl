@@ -29,6 +29,22 @@ const V15Progress = TddESCat
     end
 end
 
+@testset "Frozen diagnostic uses survive compact dispatch and receipt recovery" begin
+    T=V15Progress
+    choice=(;action=Dict("id"=>6,"x"=>6,"y"=>46),source=:intervention,question="probe",control=false)
+    history=Dict("id"=>"history-review","window"=>"completed-window","receipt"=>"source-receipt")
+    construction=Dict("id"=>"construction-review","window"=>"completed-window")
+    decision=Dict("command_id"=>"c000000019","window_construction_request"=>construction,
+        "task_arbitration"=>(;candidates=[choice],window_history_review=(;request=history,selected=choice)))
+    bytes=T.JSON.json(Vector{UInt8},decision)
+    for record in (decision,T.parse_json(String(copy(bytes)))), content in (bytes,T.content_hash(bytes))
+        frozen=T.receipt_dispatch_inputs(record,content,"before",nothing,choice)
+        @test frozen.decision_record["window_construction_request"]==construction
+        @test frozen.window_history_request==history
+        @test frozen.decision_sha256==T.content_hash(bytes)
+    end
+end
+
 @testset "Source watermark verifies original grounding without a second payload" begin
     T=V15Progress
     mktempdir() do dir

@@ -168,14 +168,16 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
-                 "effect_control_primary")
+                 "effect_control_primary", "window_construction_request")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
+    review=response_field(get(record,"task_arbitration",(;)),:window_history_review,nothing)
+    window_history_request=isnothing(review) ? nothing : response_field(review,:request)
     return (;decision_record=Dict(k=>record[k] for k in keys_read if haskey(record,k)),
             decision_sha256=compact ? String(content) : content_hash(content),fit_format=compact ? 2 : 1,
             read_events=isnothing(prediction) ? [before] : prediction.payload["event_reads"],
-            choice=chosen)
+            choice=chosen,window_history_request)
 end
 
 """The original decision carries the full declaration. Retain the fields read by receipt settlement."""
@@ -961,6 +963,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(effect_read_impacts) || (check_record["effect_read_impacts"]=effect_read_impacts)
     isempty(projection_learning) || (check_record["projected_learning"]=projection_learning)
     isnothing(window_construction_feedback) || (check_record["window_construction_feedback"]=window_construction_feedback)
+    request=get(ticket,:window_history_request,nothing)
+    if !isnothing(request)
+        context=relation_context(resulting.observation)
+        receipt=relation_receipt(resulting.observation,context)
+        status=receipt==request["receipt"] ? "same_public_response" : "different_public_response"
+        check_record["window_history_feedback"]=(;id=request["id"],window=request["window"],context,receipt,status)
+    end
     check_path = store_path(store,"checks",id * ".json")
     check_digest = atomic_json(check_path,check_record;digest=compact_fit)
     if !frozen && !isempty(revisions)
@@ -1932,6 +1941,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             end
         end
         receipt_goal=adopt_projected_receipts ? projected_receipt_goal(goal_cursor,item) : nothing
+        window_requests=available_window_requests(rec.store,epoch.parent,
+            !frozen && get(session_contract,"self_diagnosis_version",0)==1)
+        window_history=relation_tasks ? active_window_history_request(window_requests,relations,obs,context) : nothing
         arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;
             contrast=contrast_rows,circuit=circuit_offers,distinguish_outputs,
             qualify=p->declared_proofs(p).admitted,assess_use=declared_proofs,evidence_frame=last(obs.frames),
@@ -1944,7 +1956,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             control_index=scoped_control_ranking ? knowledge.dependencies : nothing,
             literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing,
             receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing,
-            compatible_service_votes,receipt_frontier_routes,action_comparison,control_collection,construction_offers)
+            compatible_service_votes,receipt_frontier_routes,action_comparison,control_collection,construction_offers,window_history)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         prediction_started = time_ns()
         selected = arbitration.choice
@@ -2453,6 +2465,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;control_use_collection_version=1,control_gaps=frozen_controls.gaps,arbitration.goal_ticket_question))
             end
+            if !isnothing(arbitration.history_review)
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (window_history_review=arbitration.history_review,))
+            end
             if receipt_frontier_routes && !isempty(arbitration.frontier_routes)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (frontier_route_questions=getproperty.(arbitration.frontier_routes,:question),))
@@ -2516,8 +2532,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             decision_record["policy_counterexample"] = policy_counterexample
             policy_counterexample = nothing
         end
-        diagnosis_request=active_window_construction_request(rec.store,epoch.parent,knowledge,obs,
-            !frozen && get(session_contract,"self_diagnosis_version",0)==1)
+        diagnosis_request=active_window_construction_request(window_requests,knowledge,obs)
         isnothing(diagnosis_request) || (decision_record["window_construction_request"]=diagnosis_request)
         decision_digest = atomic_json(store_path(rec.store,"decisions",id * ".json"),decision_record;digest=true)
         state = current_state()
@@ -2531,7 +2546,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_bindings,
             arbitration.program_binding_offers,arbitration.scientific_readers,arbitration.retired_controls,contracts)
         ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item;contracts),program_selected,program_attempt,relation_policy,
-        receipt.decision_record,receipt.decision_sha256,receipt.fit_format,confirmation,
+        receipt.decision_record,receipt.decision_sha256,receipt.fit_format,receipt.window_history_request,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
         relation_proposal,frontier_preparation_proposal,frontier_routes=arbitration.frontier_routes,
         policy_gap,projected,projection_choice,program_note,program_forecast,

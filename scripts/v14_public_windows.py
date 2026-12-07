@@ -77,6 +77,8 @@ def audited_action(event, prior, decision, prediction, check, facts, questions, 
                        recovered=settlement.get("recovered", ())),
         window_construction_request=decision.get("window_construction_request"),
         window_construction_feedback=check.get("window_construction_feedback"),
+        window_history_review=arbitration.get("window_history_review"),
+        window_history_feedback=check.get("window_history_feedback"),
         history=history_contract(decision, check, questions))
 
 
