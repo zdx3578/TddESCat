@@ -11,6 +11,7 @@ from scripts.v14_public_validation import (
     checked_open_query_read, checked_question_outcomes, checked_revised_consumer, required_open_refutations,
     semantic_digest,
 )
+from scripts.v14_public_windows import group_action_windows
 from tests.bench.v14_computation_process import refuted_library_reads
 
 
@@ -92,6 +93,20 @@ class VerifiedLedgerTests(unittest.TestCase):
         self.assertEqual(row["evidence"]["seal"], self.after["dispatch"])
         self.assertEqual(row["evidence"]["verdict_proof"], self.closed["proof"])
         self.assertEqual(row["evidence"]["dispatch"], self.closed["dispatch"])
+
+    def test_window_read_uses_the_original_verified_receipts(self):
+        before = {p.relative_to(self.public):p.read_bytes() for p in self.public.rglob("*.json")}
+        progress = live_cognitive_progress(self.public, verify_receipts=True, include_windows=True)
+        first = group_action_windows(progress, None, {"state": "RUNNING"})
+        self.assertEqual(first, group_action_windows(
+            live_cognitive_progress(self.public, verify_receipts=True, include_windows=True), None, {"state": "RUNNING"}))
+        self.assertEqual(before, {p.relative_to(self.public):p.read_bytes() for p in self.public.rglob("*.json")})
+        window, = first["windows"]
+        action, = window["actions"]
+        self.assertEqual((window["start"], window["end"], window["complete"]), (1, 1, False))
+        self.assertEqual(action["command"], self.after["command_ref"])
+        self.assertEqual(action["cognition"]["adjudication"]["proof"], self.closed["proof"])
+        self.assertEqual(first["termination"]["state"], "running")
 
     def test_closed_prefix_rejects_modified_response_frozen_files_and_check(self):
         command = self.after["command_ref"]

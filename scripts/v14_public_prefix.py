@@ -97,7 +97,7 @@ def tracks_cognitive_closure(public):
     return True
 
 
-def committed_action_verdicts(public, head):
+def committed_action_verdicts(public, head, *, observations=None):
     verdicts = {}
     cursor = head
     while cursor is not None:
@@ -108,6 +108,20 @@ def committed_action_verdicts(public, head):
         latest = progress.get("latest") if legacy else None
         if latest and epoch["changes"]["phase"] == "settled" and latest["event"] == epoch["event"]:
             rows = (latest,)
+        if observations is not None:
+            phase = epoch["changes"]["phase"]
+            event = epoch["event"]
+            if event is not None and progress.get("confirmed") == event:
+                release = epoch.get("knowledge_release") or {}
+                if phase == "event_fit":
+                    observations["fits"].setdefault(event, cursor)
+                observations["watermarks"].setdefault(event, dict(
+                    manifest=cursor, sequence=epoch["sequence"], phase=phase,
+                    cognition=dict(confirmed=event, completed=progress.get("completed"),
+                                   counts=progress["counts"], open=progress["open"]),
+                    knowledge={k: release[k] for k in ("library", "generation", "pending") if k in release}))
+                if observations["audit_head"] is None and phase in ("settled", "dispatch"):
+                    observations["audit_head"] = dict(event=event, manifest=cursor, sequence=epoch["sequence"])
         for row in rows:
             event = row["event"]
             if legacy and verdicts.get(event) == row:
@@ -118,6 +132,9 @@ def committed_action_verdicts(public, head):
             if (proof["event"],proof["verdict"]) != (event,row["verdict"]):
                 raise ValueError("Final verdict does not belong to its original intervention")
             verdicts[event] = row
+            if observations is not None:
+                observations["verdicts"][event] = dict(manifest=cursor, sequence=epoch["sequence"],
+                                                       event=epoch["event"], proof=row["proof"])
         cursor = epoch["parent"]
     return verdicts
 
@@ -160,10 +177,39 @@ def inspect_ledger_work(public, event, work, *, committed):
     return dict(dispatch=work["dispatch"], decision_sha256=decision)
 
 
-def live_cognitive_progress(public, *, verify_receipts=False):
+def window_public_observation(event, response, prior):
+    before = None if prior is None else prior["frame"][-1]
+    continuous = bool(event["action"]["id"] and prior is not None and prior.get("state") == "NOT_FINISHED"
+                      and prior.get("levels_completed") is not None
+                      and prior["levels_completed"] == response.get("levels_completed"))
+    phases = []
+    aligned = continuous
+    frames = response["frame"]
+    for ordinal, frame in enumerate(frames):
+        aligned = aligned and (len(frame), len(frame[0])) == (len(before), len(before[0]))
+        changed = None
+        transient = None
+        if aligned:
+            changed = sum(a != b for row, current in zip(before, frame, strict=True)
+                          for a, b in zip(row, current, strict=True))
+            final = frames[-1]
+            if (len(final), len(final[0])) == (len(before), len(before[0])):
+                transient = sum(a != b and a == c for old, current, last in zip(before, frame, final, strict=True)
+                                for a, b, c in zip(old, current, last, strict=True))
+        phases.append(dict(phase=ordinal, shape=event["frame_shapes"][ordinal], changed=changed,
+                           held=None if changed is None else len(frame)*len(frame[0])-changed,
+                           returned_by_final=transient))
+    fields = ("state", "levels_completed", "win_levels", "available_actions")
+    return dict(before=None if prior is None else {key: prior.get(key) for key in fields},
+                after={key: response.get(key) for key in fields}, phases=phases)
+
+
+def live_cognitive_progress(public, *, verify_receipts=False, include_windows=False):
     """Join raw confirmations to the effective current cognitive verdicts."""
     from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
 
+    if include_windows and not verify_receipts:
+        raise ValueError("Action windows require verified original receipts")
     marker=Path("learning/cognitive-current.json")
     if not (public/marker).is_file() or not tracks_cognitive_closure(public):
         return None
@@ -181,6 +227,7 @@ def live_cognitive_progress(public, *, verify_receipts=False):
         commands[path.stem]=command
     paths=sorted((public/"events").glob("*.json"),key=lambda p:int(p.stem.rsplit("-c",1)[-1]))
     confirmations=[]
+    public_observations = {}
     used=set()
     previous=None
     previous_response=None
@@ -207,6 +254,8 @@ def live_cognitive_progress(public, *, verify_receipts=False):
                 if require_seal and event.get("dispatch") is None:
                     raise ValueError(f"Missing original frozen dispatch at {ref}")
                 check_dispatch_seal(public, event, command, (previous, previous_response))
+            if include_windows:
+                public_observations[ref] = window_public_observation(event, response, previous_response)
             previous_response = response
         confirmations.append(event)
         used.add(cmd)
@@ -244,7 +293,8 @@ def live_cognitive_progress(public, *, verify_receipts=False):
                         or failure["decision"]!=read_public_file(public,decision,digest=True)[0] or failure["owner"]!="ingestion"
                         or not failure["error"]):
                     raise ValueError("Ingestion failure does not identify the original frozen intervention")
-    verdicts=committed_action_verdicts(public,pointer["manifest"])
+    window_evidence = dict(watermarks={}, verdicts={}, fits={}, audit_head=None) if include_windows else None
+    verdicts=committed_action_verdicts(public,pointer["manifest"],observations=window_evidence)
     opened=progress["open"]
     ordinary={e["event_id"] for e in cutoff if e["action"]["id"]}
     if set(verdicts) & set(opened) or not (set(verdicts) | set(opened)) <= ordinary:
@@ -259,6 +309,9 @@ def live_cognitive_progress(public, *, verify_receipts=False):
             kind="initial_reset" if previous is None else (
                 "session_reset" if previous["intervention_group"]!=event["intervention_group"] else "reset")
             resets.append(dict(event=ref,command=event["command_ref"],sequence=event["sequence"],kind=kind))
+            if include_windows:
+                resets[-1].update(before=event["before_ref"], response=event["response_blob"],
+                                  public=public_observations[ref])
             previous=event
             continue
         previous=event
@@ -291,6 +344,8 @@ def live_cognitive_progress(public, *, verify_receipts=False):
             work = verdicts.get(ref, root)
             if work is not None:
                 evidence.update(inspect_ledger_work(public, event, work, committed=ref in verdicts))
+            if include_windows:
+                evidence["public"] = public_observations[ref]
             row["evidence"] = evidence
         ledger.append(row)
     prefix_counts=counts.copy()
@@ -303,6 +358,8 @@ def live_cognitive_progress(public, *, verify_receipts=False):
     verified = {} if not verify_receipts else {"receipt_verification": dict(manifest=pointer["manifest"],
         receipts=len(confirmations), sealed_dispatches=sum(r["evidence"]["seal"] is not None for r in ledger),
         final_verdicts=len(verdicts))}
+    if include_windows:
+        verified["window_evidence"] = window_evidence
     return {**progress,**verified,"confirmed":confirmations[-1]["event_id"],"counts":counts,"confirmed_actions":ledger,
             "confirmed_resets":resets,"unconfirmed_commands":unconfirmed,"committed_counts_match":prefix_counts==progress["counts"],
             "unregistered_receipt":tail[0]["event_id"] if tail else None,"ingestion_failure":failure}

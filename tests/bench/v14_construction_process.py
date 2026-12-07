@@ -776,7 +776,8 @@ def checked_join_account(snapshot, decisions, operation_deliveries):
     count_fields=("requests","deliveries","attempts","failures","repeated","verified_reuses","fragments","cache_hits","invalidations")
     return dict(generation=snapshot["generation"],totals={k:totals[k] for k in count_fields},
                 by_stage={k:dict(v) for k,v in lanes.items()},completed_comparisons=trials,
-                stages=dict(paired),incomplete=len(snapshot["open"]),suggestions=snapshot["suggestions"],routed=snapshot["routed"])
+                stages=dict(paired),incomplete=len(snapshot["open"]),suggestions=snapshot["suggestions"],
+                routed=snapshot["routed"],scope_deliveries=samples)
 
 
 def checked_join_factor_suggestions(public, snapshot, decisions):

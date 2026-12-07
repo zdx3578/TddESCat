@@ -1,0 +1,513 @@
+"""Read-only reports for consecutive groups of five confirmed public actions."""
+
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+import re
+import tomllib
+
+from scripts.v14_public_prefix import (
+    check_event_names, confirmed_public_response, live_cognitive_progress, read_public_file,
+    window_public_observation,
+)
+from scripts.check_v13_process import check_receipt_command
+from tests.bench.check_real_public import frozen_public_experiment
+
+
+WINDOW_SIZE = 5
+COLORS = {"green": "🟢", "yellow": "🟡", "red": "🔴", "gray": "⚪"}
+TERMINAL_STATES = {"WIN", "GAME_OVER"}
+
+
+def history_contract(decision, check, questions):
+    forecast = decision.get("history_prediction") or {}
+    selected = forecast.get("prospective_dispatch")
+    if selected is None or selected["question"] not in questions:
+        return None
+    ticket = selected["ticket"]
+    tests = [row for row in forecast.get("future_tests", ()) if row["id"] == ticket]
+    results = [row for row in (check.get("history_prediction_feedback") or {}).get("future_tests", ())
+               if row["ticket"] == ticket]
+    if len(tests) != 1 or len(results) != 1:
+        return None
+    test, = tests
+    observed, = results
+    outcome, reason = questions[selected["question"]]
+    if reason not in ("awaiting_next_input", "future_test_observed"):
+        return None
+    remaining = test["steps"][len(observed["events"]):] if outcome == "pending" else []
+    return dict(ticket=ticket, question=selected["question"], outcome=outcome, reason=reason,
+                confirmed=observed["events"], expected_steps=test["steps"], status=observed["status"],
+                required_input=remaining[0][0] if remaining else None)
+
+
+def audited_action(event, prior, decision, prediction, check, facts, questions, sources, uses,
+                   retired, controls, main_control, roles, goal_recheck, open_questions):
+    arbitration = decision.get("task_arbitration") or {}
+    checked_ranking = frozen_public_experiment(decision, event, prior, check, exploration_only=False)
+    settlement = check.get("question_settlement") or {}
+    offered = arbitration.get("candidates", ())
+    controls = list(controls.values()) if controls is not None else [] if main_control is None else [main_control]
+    controls = [item for item in controls
+                if item["receipt"].get("representative", item["receipt"]["question"]) == item["receipt"]["question"]]
+    feedback = check.get("public_relation_feedback") or {}
+    coverage = check.get("coverage") or {}
+    recorded_facts = {row["ref"]: row for row in facts}
+    outputs = [{
+        "query": row["query_ref"], "definition": row.get("definition_version"),
+        "expected": row.get("value"), "guard": row.get("guard"), "reads": row.get("reads", ()),
+        "verification": recorded_facts.get(row["query_ref"]),
+    } for row in decision.get("effect_declarations", ())]
+    return dict(
+        arbitration=dict(ranking_verified=checked_ranking is not None, choice=arbitration.get("choice"),
+                         comparison=arbitration.get("comparison"), candidates=offered,
+                         ready=arbitration.get("ready"), blocked=arbitration.get("blocked"),
+                         served=arbitration.get("served"), retired=retired),
+        before=dict(event=decision["before_ref"], forecast=prediction.get("predicted_values"),
+                    uses=decision.get("question_contracts", ())),
+        queries=outputs, residuals=feedback.get("residual_questions", ()), sources=sources,
+        construction_uses=uses, controls=controls, roles=list(roles.values()),
+        goal=dict(plan=(decision.get("policy") or {}).get("goal_plan"), recheck=goal_recheck),
+        confirmation=check.get("repeat_confirmation"),
+        whole_effect=dict(complete=(check.get("evidence") or {}).get("complete"),
+                          unexplained_pixels=coverage.get("unexplained_pixels")),
+        revisions=check.get("revisions", ()),
+        questions=dict(before=settlement.get("before"), after=open_questions,
+                       offered=settlement.get("questions", ()), independently_read=questions,
+                       recovered=settlement.get("recovered", ())),
+        history=history_contract(decision, check, questions))
+
+
+def original_run_status(public):
+    path = Path("supervision.json")
+    if not (public / path).is_file():
+        return {}
+    raw, _ = read_public_file(public, path)
+    supervision = json.loads(raw)
+    fields = ("state", "execution_mode", "reason", "launch_mode", "code",
+              "solver_source_sha256", "learning_build")
+    status = {key: supervision[key] for key in fields if key in supervision}
+    if status.get("state") in {"FAILED", "BLOCKED"} and (public / "solver.log").is_file():
+        status["solver_log"] = dict(path="solver.log", sha256=read_public_file(public, "solver.log", digest=True)[0])
+    return status
+
+
+def original_startup(public):
+    initial = {}
+    if (public / "agent.toml").is_file():
+        data = tomllib.loads(read_public_file(public, "agent.toml")[0].decode())
+        initial = dict(game=data.get("environment", {}).get("game_id"),
+                       prior_task_evidence_configured="prior_evidence" in data.get("learning", {}),
+                       frozen_evaluation=data.get("execution", {}).get("frozen_evaluation", False),
+                       max_public_commands=data.get("execution", {}).get("max_public_commands"),
+                       max_ordinary_actions=data.get("execution", {}).get("max_ordinary_actions"))
+    return initial
+
+
+def startup_receipts(public):
+    """Recover a reset confirmed before the cognition writer publishes its first head."""
+    paths = sorted((public/"events").glob("*.json"))
+    if len(paths) != 1:
+        return []
+    event = json.loads(read_public_file(public, paths[0].relative_to(public))[0])
+    check_event_names(event)
+    if event["event_id"] != paths[0].stem or event["before_ref"] is not None or event["action"]["id"]:
+        return []
+    command = event["command_ref"]
+    request = json.loads(read_public_file(public, Path("commands")/(command+".json"))[0])
+    check_receipt_command(request, event, event["version_refs"]["game"], allow_sent=True)
+    response = confirmed_public_response(public, event, request)
+    return [dict(event=event["event_id"], command=command, sequence=event["sequence"], kind="initial_reset",
+                 before=None, response=event["response_blob"], public=window_public_observation(event, response, None))]
+
+
+def unpublished_decision(public, snapshot, reason):
+    if reason["state"] not in {"failed", "blocked"} or reason["event"] is None:
+        return None
+    known = list((public/"commands").glob("*.json"))
+    ref = snapshot["confirmed_actions"][-1]["sequence"] if snapshot["confirmed_actions"] else 0
+    if not known:
+        return None
+    last = max((int(p.stem[1:]) for p in known if re.fullmatch(r"c[0-9]{9,}", p.stem)), default=0)
+    if last != ref:
+        return None
+    command = f"c{last+1:09}"
+    path = Path("decisions")/(command+".json")
+    if not (public/path).is_file():
+        return None
+    data, _ = read_public_file(public, path)
+    proposal = json.loads(data)
+    if proposal["before_ref"] != reason["event"] or proposal["command_id"] != command:
+        return None
+    return dict(command=command, action=proposal["action"], predecessor=proposal["before_ref"], decision=str(path))
+
+
+def action_at_watermark(row, window_evidence):
+    ref = row["event"]
+    watermark = window_evidence["watermarks"].get(ref)
+    observed = window_evidence["verdicts"].get(ref)
+    if observed is not None and observed["sequence"] <= row["sequence"]:
+        result = dict(verdict=row["verdict"], source=row["source"], adjudication=observed)
+    elif watermark is not None and ref in watermark["cognition"]["open"]:
+        work = watermark["cognition"]["open"][ref]
+        result = dict(verdict=work["status"], source="committed_open_work", failure=work.get("failure"))
+    elif row["source"] == "unabsorbed_confirmation":
+        result = dict(verdict=row["verdict"], source=row["source"])
+    else:
+        result = dict(verdict=None, source="as_of_unavailable")
+    evidence = {k: v for k, v in row["evidence"].items() if k not in ("verdict_proof", "check_sha256")}
+    if "adjudication" in result and "check_sha256" in row["evidence"]:
+        evidence["check_sha256"] = row["evidence"]["check_sha256"]
+    return dict(event=ref, command=row["command"], sequence=row["sequence"], before=row["before"],
+                response=row["response"], receipt=evidence, cognition=result,
+                fit_manifest=window_evidence["fits"].get(ref))
+
+
+def step_key(action):
+    return ":".join(str(action.get(key, -1)) for key in ("id", "x", "y"))
+
+
+def history_followups(actions, resets, termination):
+    links = defaultdict(list)
+    by_ticket = {}
+    reset_sequences = {r["sequence"] for r in resets}
+    for i, action in enumerate(actions):
+        history = (action.get("audit") or {}).get("history")
+        if history is None:
+            continue
+        event = action["event"]
+        ticket = history["ticket"]
+        later = actions[i+1] if i+1 < len(actions) else None
+        first = later is not None and later["before"] == event
+        reset = any(action["sequence"] < n < (later["sequence"] if later else float("inf"))
+                    for n in reset_sequences)
+        link = dict(history, origin=event, origin_step=action["step"], account_event=event)
+        if history["outcome"] == "resolved":
+            previous = by_ticket.get(ticket)
+            if previous is not None and history["confirmed"][:-1] == previous["confirmed"]:
+                link.update(prefix_event=previous["origin"], prefix_step=previous["origin_step"])
+            link["status"] = "completed"
+            if first:
+                links[later["event"]].append(dict(link, status="after_completed_dispatch", account_event=later["event"],
+                                                  next_event=later["event"], next_step=later["step"],
+                                                  next_command=later["command"], actual_input=step_key(later["receipt"]["action"])))
+        elif reset:
+            link["status"] = "reset"
+        else:
+            link["status"] = "awaiting_dispatch"
+            if first:
+                read = (later.get("audit") or {}).get("history") or {}
+                matches = (step_key(later["receipt"]["action"]) == history["required_input"]
+                           and read.get("ticket") == ticket
+                           and read.get("confirmed") == [*history["confirmed"], later["event"]])
+                status = "continued" if matches else "next_dispatch_observed"
+                followup = dict(link, status=status, account_event=later["event"], next_event=later["event"],
+                                next_step=later["step"], next_command=later["command"],
+                                actual_input=step_key(later["receipt"]["action"]))
+                links[later["event"]].append(followup)
+            elif later is None and termination["state"] in {"failed", "absorption_failed", "blocked"}:
+                links[event].append(dict(link, status="required_dispatch_stopped"))
+        links[event].append(link)
+        by_ticket[ticket] = link
+    return links
+
+
+def question_flow(actions, seen):
+    snapshots = [(row.get("audit") or {}).get("questions") for row in actions]
+    if not snapshots or any(s is None or s["before"] is None or s["after"] is None for s in snapshots):
+        return None
+    start = set(snapshots[0]["before"])
+    seen.update(start)
+    transitions = []
+    for row, snapshot in zip(actions, snapshots, strict=True):
+        before, after = set(snapshot["before"]), set(snapshot["after"])
+        opened = after - before
+        removed = before - after
+        settled = {q["question"] for q in snapshot["offered"]
+                   if snapshot["independently_read"].get(q["question"], (None,))[0] == "resolved"}
+        settled.update(q["question"] for q in snapshot["recovered"])
+        terminated = set(row["audit"]["arbitration"]["retired"])
+        transitions.append(dict(event=row["event"], opened=sorted(opened-seen), reopened=sorted(opened & seen),
+                                settled=sorted(removed & settled), terminated=sorted(removed & terminated),
+                                without_independent_disposition=sorted(removed-settled-terminated)))
+        seen.update(after)
+    return dict(before=sorted(start), after=snapshots[-1]["after"], changes=transitions)
+
+
+def action_coverage(actions):
+    domains = {}
+    for row in actions:
+        receipt = row["receipt"]
+        available = receipt["public"]["before"]["available_actions"]
+        # The before receipt is the observed domain. Equal screen geometry across
+        # different histories does not prove equal causal or reachable domains.
+        prior = row["before"]
+        for action_id in available:
+            domain = domains.setdefault(action_id, dict(menus=set(), parameters=0, dispatched=0, offered=set(),
+                                                         readable=0, effects=0, scoped_controls=0))
+            if prior not in domain["menus"]:
+                domain["menus"].add(prior)
+                domain["parameters"] += 4096 if action_id == 6 else 1
+            if receipt["action"]["id"] == action_id:
+                domain["dispatched"] += 1
+                phases = receipt["public"]["phases"]
+                domain["readable"] += any(p["changed"] is not None for p in phases)
+                domain["effects"] += any(p["changed"] for p in phases)
+                domain["scoped_controls"] += sum(c["verified"] for c in (row.get("audit") or {}).get("controls", ()))
+        for offer in (row.get("audit") or {}).get("arbitration", {}).get("candidates", ()):
+            action = offer["action"]
+            if action["id"] in available and offer.get("ready", True):
+                domains[action["id"]]["offered"].add((prior, step_key(action)))
+    return {k: dict(predecessors=len(v["menus"]), legal_parameters=v["parameters"], dispatched=v["dispatched"],
+                    frozen_ready_bindings=len(v["offered"]), unvisited=v["parameters"]-v["dispatched"],
+                    public_reads=v["readable"], public_effects=v["effects"], verified_control_uses=v["scoped_controls"])
+            for k, v in sorted(domains.items())}
+
+
+def termination_state(snapshot, status):
+    actions = snapshot["confirmed_actions"]
+    resets = snapshot["confirmed_resets"]
+    last = max((*actions, *resets), key=lambda r:r["sequence"], default=None)
+    after = (last.get("public") or (last.get("evidence") or {})["public"])["after"] if last is not None else {}
+    if snapshot.get("ingestion_failure"):
+        state = "absorption_failed"
+    elif after.get("state") in TERMINAL_STATES:
+        state = "public_terminal"
+    elif status.get("state") in {"FAILED", "BLOCKED"}:
+        state = status["state"].lower()
+    else:
+        state = "running" if status.get("state") == "RUNNING" else "end_of_record"
+    return dict(state=state, event=last["event"] if last else None, public_state=after.get("state"),
+                next_legal_menu=after.get("available_actions"), unconfirmed=snapshot["unconfirmed_commands"],
+                ingestion_failure=snapshot.get("ingestion_failure"))
+
+
+def window_verdicts(actions, history, termination):
+    audits = [r["audit"] for r in actions if r.get("audit") is not None]
+    phases = [p for r in actions for p in r["receipt"]["public"]["phases"]]
+    queries = [q for a in audits for q in a["queries"]]
+    results = Counter((q["verification"] or {}).get("status", "unread") for q in queries)
+    residuals = [r for a in audits for r in a["residuals"]]
+    sources = {row["origin"]["source_query"] for a in audits for row in a["sources"]}
+    uses = [u for a in audits for u in a["construction_uses"]]
+    supported_uses = [u for u in uses if u["source_outside_support"] and u["purpose"] in {"control", "prediction"}]
+    controls = [c for a in audits for c in a["controls"]]
+    readable_controls = [c["receipt"] for c in controls
+                         if c["verified"] and c["receipt"]["source_outside"] and c["receipt"]["status"] != "unread"]
+    ranks = Counter(a["arbitration"]["ranking_verified"] for a in audits if a["arbitration"]["choice"] is not None)
+    contextual = [a for a in audits if a["goal"]["plan"] or a["goal"]["recheck"]]
+    scope = {json.dumps(c["receipt"].get("scope"), sort_keys=True) for c in controls if c["receipt"].get("scope")}
+    next_failures = [r["event"] for r in actions if r["cognition"]["verdict"] in ("F", "T")]
+    stopped = termination and termination["state"] in {"failed", "blocked", "absorption_failed"} and (
+        termination["next_legal_menu"] or termination["ingestion_failure"])
+    if stopped and termination["event"] not in next_failures:
+        next_failures.append(termination["event"])
+    continued = [link for link in history if link["status"] in {"continued", "after_completed_dispatch"}]
+    waiting = [link for link in history if link["status"] == "awaiting_dispatch"]
+    failed_history = [link for link in history if link["status"] == "required_dispatch_stopped"]
+    own_audits = len(audits) == len(actions)
+
+    return dict(
+        public_effect=dict(color="green" if any(p["changed"] is not None for p in phases) else "gray",
+                           readable_phases=sum(p["changed"] is not None for p in phases), total_phases=len(phases),
+                           changed_phases=sum(bool(p["changed"]) for p in phases),
+                           transient_phases=sum(bool(p["returned_by_final"]) for p in phases),
+                           scope="相对于派发前公开帧的像素差"),
+        prediction=dict(color="red" if results["refuted"] else "green" if results["supported"] and not results["unread"]
+                        else "yellow" if queries else "gray", counts=dict(results), declared=len(queries),
+                        scope="审计器能独立读取的冻结局部预测"),
+        whole_explanation=dict(color="yellow" if residuals or any(a["whole_effect"]["unexplained_pixels"] for a in audits)
+                               else "green" if own_audits and any(a["whole_effect"]["complete"] and a["queries"] for a in audits)
+                               and all(a["whole_effect"]["complete"] for a in audits) else "gray",
+                               residual_phase_reads=len(residuals)),
+        construction=dict(color="yellow" if residuals or uses else "gray",
+                          residual_sources=len({q["id"] for q in residuals}), registered_source_queries=len(sources),
+                          ordinary_reads=len(uses), source_outside_ordinary_support=len(supported_uses),
+                          accompanying_reads=sum(u["purpose"]=="accompanying" for u in uses),
+                          scope="须核对同前态反事实或撤权后的实际消费者"),
+        ordinary_definition_read=dict(color="green" if supported_uses else "yellow" if uses else "gray",
+                                      source_outside_ordinary_support=len(supported_uses)),
+        arbitration=dict(color="red" if ranks[False] else "green" if ranks[True] else "gray",
+                         independently_recomputed=ranks[True], unreproduced=ranks[False],
+                         scope="冻结候选和正式胜出票据"),
+        control=dict(color="red" if any(c["status"]=="refuted" for c in readable_controls)
+                     else "yellow" if controls else "gray", attempts=len(controls), scopes=len(scope),
+                     source_outside_readable=len(readable_controls),
+                     source_outside_groups=len({c["group"] for c in readable_controls}),
+                     supported=sum(c["status"]=="supported" for c in readable_controls),
+                     refuted=sum(c["status"]=="refuted" for c in readable_controls),
+                     unread=sum(item["receipt"]["status"]=="unread" or not item["verified"] for item in controls),
+                     scope="同域独立读数及反例，稳定性需独立分组和校准"),
+        goal=dict(color="yellow" if contextual else "gray", frozen_reads=len(contextual),
+                  scope="冻结目标及后继复核"),
+        history=dict(color="red" if failed_history else "green" if continued else "yellow" if waiting else "gray",
+                     actual_successors=len(continued), pending_observed=len(waiting), stopped=len(failed_history)),
+        next_dispatch=dict(color="red" if next_failures else "yellow" if termination and termination["state"] == "running"
+                           else "gray" if termination else "green", failures=next_failures),
+        physical_factor=dict(color="green" if any(u["verified_factors"] for u in supported_uses)
+                             else "yellow" if any(u["verified_factors"] for u in uses) else "gray"),
+        end_to_end_speed=dict(color="gray", reason="本窗口没有同公开前缀、同工作量的计时配对"),
+    )
+
+
+def raw_references(action):
+    command, event, response = (action[k] for k in ("command", "event", "response"))
+    return dict(event=event, step=action["step"], action=action["receipt"]["action"], predecessor=action["before"],
+                descriptor=f"events/{event}.json", request=f"commands/{command}.json", receipt=f"blobs/{response}",
+                forecast=f"predictions/{command}.json", decision=f"decisions/{command}.json",
+                check=f"checks/{command}.json" if action.get("audit") is not None else None)
+
+
+def window_example(actions, history):
+    audit = lambda row: row.get("audit") or {}
+    for row in actions:
+        for use in audit(row).get("construction_uses", ()):
+            if use["source_outside_support"] and use["purpose"] in {"control", "prediction"}:
+                return dict(raw_references(row), kind="ordinary_definition_read", use=use)
+    successors = {r["account_event"]:r for r in history if r["status"] in {"continued", "after_completed_dispatch"}}
+    for row in actions:
+        if row["event"] in successors:
+            return dict(raw_references(row), kind="history_successor", link=successors[row["event"]])
+    for row in actions:
+        residues = audit(row).get("residuals")
+        if residues:
+            return dict(raw_references(row), kind="verified_residual", residual=residues[0])
+    for row in actions:
+        for q in audit(row).get("queries", ()):
+            if (q["verification"] or {}).get("status") == "supported":
+                return dict(raw_references(row), kind="verified_prediction", query=q)
+    return dict(raw_references(actions[0]), kind="public_receipt")
+
+
+def group_action_windows(snapshot, audit, status, *, physical=(), termination=None):
+    evidence = snapshot["window_evidence"]
+    audited = {} if audit is None else audit["window_actions"]
+    timing = {} if audit is None else {row["event"]: row for row in audit["per_action"]}
+    if termination is None:
+        termination = termination_state(snapshot, status)
+    resets = snapshot["confirmed_resets"]
+    actions = []
+    for step, row in enumerate(snapshot["confirmed_actions"], 1):
+        action = action_at_watermark(row, evidence)
+        action.update(step=step, audit=audited.get(row["event"]), timing=timing.get(row["event"]))
+        actions.append(action)
+    history = history_followups(actions, resets, termination)
+    steps = {a["event"]: a["step"] for a in actions}
+    by_event = {a["event"]: a for a in actions}
+    current_verdicts = {r["event"]:r["verdict"] for r in snapshot["confirmed_actions"]}
+    late = defaultdict(list)
+    for original, observed in evidence["verdicts"].items():
+        src = by_event[original]
+        if observed["sequence"] > src["sequence"]:
+            late[observed["event"]].append(dict(observed, source_event=original, source_step=steps[original],
+                                               effective_verdict=current_verdicts[original]))
+    physical_reads = defaultdict(list)
+    for run in physical:
+        for receipt in run["scope_deliveries"]:
+            physical_reads[receipt["cutoff"]].append(receipt)
+
+    seen_questions, residual_ids, verified_definitions = set(), set(), set()
+    windows = []
+    before_sequence = 0
+    for start in range(0, len(actions), WINDOW_SIZE):
+        rows = actions[start:start+WINDOW_SIZE]
+        first, last = rows[0], rows[-1]
+        after_sequence = last["sequence"]
+        terminal = termination if last is actions[-1] else None
+        scoped_resets = [r for r in resets if before_sequence < r["sequence"] and
+                         (r["sequence"] <= after_sequence or terminal)]
+        history_events = [link for row in rows for link in history[row["event"]]]
+        followups = [l for row in rows for l in late[row["event"]]]
+        followups.extend(l for row in scoped_resets for l in late[row["event"]])
+        claims = window_verdicts(rows, history_events, terminal)
+        failures = set(claims["next_dispatch"]["failures"])
+        earliest = next((raw_references(row) for row in rows if row["event"] in failures), None)
+        if earliest is None:
+            for row in rows:
+                samples = [q for q in (row.get("audit") or {}).get("queries", ())
+                           if (q["verification"] or {}).get("status") == "refuted"]
+                if samples:
+                    earliest = dict(raw_references(row), refuted_query=samples[0])
+                    break
+        for row in rows:
+            checked = row.get("audit") or {}
+            residual_ids.update(r["id"] for r in checked.get("residuals", ()))
+            verified_definitions.update(u["definition"] for u in checked.get("construction_uses", ()) if u["verified"])
+        latest = evidence["watermarks"].get(last["event"])
+        windows.append(dict(
+            start=first["step"], end=last["step"], complete=len(rows) == WINDOW_SIZE, actions=rows, resets=scoped_resets,
+            as_of=latest, termination=terminal, later_adjudications=followups,
+            obligations=question_flow(rows, seen_questions), history=history_events, action_coverage=action_coverage(rows),
+            cumulative=dict(ordinary_steps=last["step"], residual_queries=len(residual_ids),
+                            definitions_read=len(verified_definitions), pending_identities_seen=len(seen_questions)),
+            claims=claims, deepest=window_example(rows, history_events), earliest_failure=earliest,
+            computation=dict(scoped_deliveries=[d for row in rows for d in physical_reads.get(row["sequence"], ())],
+                             scope="连接交付的证据截止，无法据此分摊物理执行时间",
+                             whole_window_cost=None)))
+        before_sequence = after_sequence
+    return dict(windows=windows, termination=termination)
+
+
+def public_action_window_report(public, audit_game):
+    root = public.resolve()
+    status = original_run_status(root)
+    snapshot = None
+    for _ in range(3):
+        snapshot = live_cognitive_progress(root, verify_receipts=True, include_windows=True)
+        if snapshot is not None:
+            break
+    common = dict(schema_version=1, public=str(root), window_size=WINDOW_SIZE, supervision=status,
+                  startup=original_startup(root))
+    if snapshot is None:
+        resets = startup_receipts(root)
+        observed_ordinary = len(list((root/"events").glob("*.json"))) > len(resets)
+        return dict(common, audit_status="no_stable_cognitive_snapshot",
+                    confirmed_ordinary=None if observed_ordinary else 0, confirmed_resets=resets, windows=[])
+
+    from tests.bench.v14_construction_process import compressions
+
+    head = snapshot["window_evidence"]["audit_head"]
+    descriptor = next((r for r in snapshot["confirmed_actions"] if head is not None and
+                       r["sequence"] <= head["sequence"]), None)
+    game = None if descriptor is None else json.loads(
+        read_public_file(root, Path("events") / (descriptor["event"]+".json"))[0])["version_refs"]["game"]
+    audit = None if game is None else audit_game(root, game, window_snapshot=snapshot)
+    measured = compressions(root).get("exact_join_workload", ()) if status.get("state") in {"FINISHED", "FAILED"} else ()
+    termination = termination_state(snapshot, status)
+    proposal = unpublished_decision(root, snapshot, termination)
+    if proposal is not None:
+        termination["draft_without_transport_record"] = proposal
+    grouped = group_action_windows(snapshot, audit, status, physical=measured, termination=termination)
+    return dict(common, **grouped, audit_status="audited_prefix" if audit is not None else "raw_receipts",
+                origin=snapshot["receipt_verification"], audited_head=head, game=game,
+                confirmed_ordinary=len(snapshot["confirmed_actions"]), confirmed_resets=snapshot["confirmed_resets"],
+                independent_audit=None if audit is None else dict(
+                    ordinary=audit["ordinary_actions"], startup=audit["startup"], state=audit["state"],
+                    win=audit["WIN"], resumptions=audit["resumed_ledgers"]),
+                computation_processes=measured)
+
+
+def public_window_summary(report):
+    lines = [f'原始记录 {report["public"]}']
+    if report["confirmed_ordinary"] is None:
+        return "\n".join([*lines, "⚪ 尚未取得稳定的认知快照。"])
+    lines.append(f'已确认普通动作 {report["confirmed_ordinary"]} 次，重置 {len(report["confirmed_resets"])} 次。')
+    if not report["windows"] and report["audit_status"] == "no_stable_cognitive_snapshot":
+        lines.append("⚪ 尚未取得稳定的认知快照。")
+    labels = {
+        "public_effect": "公开作用", "prediction": "局部预测", "whole_explanation": "全变化解释",
+        "construction": "新定义改变行为依据", "ordinary_definition_read": "定义来源外读取",
+        "arbitration": "仲裁复算", "control": "同域控制",
+        "goal": "目标推进", "history": "历史续步", "next_dispatch": "下一派发",
+        "physical_factor": "物理因子回流", "end_to_end_speed": "全程提速",
+    }
+    for w in report["windows"]:
+        tail = "" if w["complete"] else "（不足五步）"
+        lines.append(f'普通第 {w["start"]}–{w["end"]} 步{tail}')
+        lines.append("  " + "  ".join(f'{COLORS[f["color"]]} {labels[k]}' for k, f in w["claims"].items()))
+        example = w["deepest"]
+        lines.append(f'  进展证据 {example["request"]}  {example["descriptor"]}')
+        if w["earliest_failure"]:
+            failure = w["earliest_failure"]
+            lines.append(f'  首个断点 {failure["request"]}  {failure["descriptor"]}')
+    return "\n".join(lines)

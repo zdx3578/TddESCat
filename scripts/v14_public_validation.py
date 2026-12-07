@@ -2354,7 +2354,7 @@ def checked_construction_sources(check, event, prior, response, *, required=Fals
     if not rows:
         if required:
             raise ValueError("Confirmed intervention omitted its construction source")
-        return
+        return ()
     problems={q["id"]:q for q in feedback["residual_questions"]}
     original, frames=prior["frame"][-1],response["frame"]
     domain=[prior["game_id"],prior["levels_completed"],[len(original),len(original[0])]]
@@ -2429,6 +2429,7 @@ def checked_construction_sources(check, event, prior, response, *, required=Fals
                 raise ValueError("Construction range used colors outside its original ordered read")
     if seen!=set(problems):
         raise ValueError("Construction discarded a confirmed residual source")
+    return rows
 
 
 def checked_construction_probe(contract, row, decision, prediction, event, prior, response, receipt, check_at):
@@ -9005,7 +9006,7 @@ def checked_endpoint_history_reinterpretations(event, relation, receipt):
     return len(used)
 
 
-def audit_game(public, game):
+def audit_game(public, game, *, window_snapshot=None):
     from tests.bench.v14_computation_process import (
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
     )
@@ -9015,7 +9016,15 @@ def audit_game(public, game):
         checked_projected_successor_reviews, preparation_history_version, preparation_receipt_reader,
     )
 
-    paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
+    window_rows = None
+    if window_snapshot is None:
+        paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
+    else:
+        audit_head = window_snapshot["window_evidence"]["audit_head"]
+        known = (*window_snapshot["confirmed_actions"], *window_snapshot["confirmed_resets"])
+        selected = sorted((r for r in known if r["sequence"] <= audit_head["sequence"]), key=lambda r: r["sequence"])
+        paths = [public / "events" / (r["event"]+".json") for r in selected]
+        window_rows = {}
     if not paths:
         raise ValueError("Missing official public receipts")
     reset_count = 0
@@ -9174,7 +9183,8 @@ def audit_game(public, game):
     projected_learning_history=[]
     final_progress = None
     if closure_tracked:
-        head = json.loads(read_public_file(public,Path("learning/cognitive-current.json"))[0])
+        head = (json.loads(read_public_file(public,Path("learning/cognitive-current.json"))[0])
+                if window_snapshot is None else audit_head)
         final_progress = json.loads(public_blob(public,head["manifest"]))["cognitive_progress"]
     remaining = final_progress["open"] if final_progress else {}
     closure_counts = Counter(dict.fromkeys(("N","L","R","T","F","O"),0))
@@ -9424,7 +9434,7 @@ def audit_game(public, game):
             checked_partition_sources(decision,prediction,event,earlier,receipt,verified_partition_members)
             program_role_source=checked_reused_program_role(public,decision,check,prediction,event,prior,receipt)
             question_effects = {}
-            checked_construction_sources(check,event,prior,response,
+            construction_sources = checked_construction_sources(check,event,prior,response,
                 required=new_comparison_version==1 and not closure_session.get("frozen",False))
             joint_output_gains=[] if closure_session.get("cognitive_closure_version",0)>=26 or "joint_output_gains" in check else None
             output_observation_gains=[]
@@ -9490,8 +9500,9 @@ def audit_game(public, game):
             facts = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
             verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
-            construction_uses.extend(checked_construction_consumers(
-                decision,check,prediction,event,verified_effects,receipt,read_output_proof,control_groups,physical_factors))
+            construction_consumers = checked_construction_consumers(
+                decision,check,prediction,event,verified_effects,receipt,read_output_proof,control_groups,physical_factors)
+            construction_uses.extend(construction_consumers)
             checked_condition_comparison(decision,event,prior,receipt,preceding_control=preceding_control,
                                          decision_at=decision_at,prediction=prediction)
             independent_effect_dispatch = False
@@ -9671,6 +9682,14 @@ def audit_game(public, game):
             if effect_control_evidence is not None:
                 effect_control_evidence.observe(event,decision,closed,verified_questions,typed_output_feedback,
                     control_groups,effect_refutations,read_output_proof,validate_residual_proof)
+            if window_rows is not None:
+                from scripts.v14_public_windows import audited_action
+
+                window_rows[ref] = audited_action(
+                    event, prior, decision, prediction, check, facts, verified_questions,
+                    construction_sources, construction_consumers, retired_controls,
+                    scoped_controls, scoped_control, role_bindings, goal_recheck,
+                    None if preceding_pending is None else sorted(preceding_pending))
             effects = evidence.get("effects", ())
             obligations.append({"queries": queries, "action_consumer": uses,"verified_ports":facts,
                 "selected_experiment_queries":sorted({p["ref"] for p in facts}&requested),
@@ -9714,7 +9733,7 @@ def audit_game(public, game):
         if (final_progress["confirmed"]!=transitions[-1] or final_progress["completed"]!=watermark or
                 final_progress["counts"]!=dict(closure_counts) or set(remaining)!={r["event"] for r in closure_verdicts if "remaining" in r}):
             raise ValueError("Final required-work ledger omitted or repeated a confirmed intervention")
-        if closure_session.get("raw_action_dispatch_version")==1:
+        if closure_session.get("raw_action_dispatch_version")==1 and window_snapshot is None:
             raw=live_cognitive_progress(public)
             if (raw is None or not raw["committed_counts_match"] or raw["counts"]!=dict(closure_counts)
                     or [(r["event"],r["verdict"]) for r in raw["confirmed_actions"]] !=
@@ -9735,6 +9754,7 @@ def audit_game(public, game):
             source_outside_readable=counts["supported"]+counts["refuted"],source_outside_support=counts["supported"],
             unread_attempts=counts["unread"],distinct_groups=len(row["groups"]),distinct_backgrounds=len(row["backgrounds"]))
     return {"game_id": game, "pending_open_revisions":[v["request"] for _,v in sorted(open_waiting.items())], "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
+        **({} if window_rows is None else {"window_actions": window_rows}),
         **pending_readers, **control_evidence,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "source_semantics":dict(source_semantics),"endpoint_history_reinterpretations":history_reinterpretations,
@@ -9919,6 +9939,9 @@ def main():
     full.add_argument("--output", required=True, type=Path)
     ledger = sub.add_parser("ledger",help="Read confirmed ordinary actions and effective verdicts from the original records")
     ledger.add_argument("--public",required=True,type=Path)
+    windows = sub.add_parser("windows", help="Independently audit groups of five confirmed ordinary actions")
+    windows.add_argument("--public", required=True, type=Path)
+    windows.add_argument("--output", type=Path, help="Write the machine-readable report to this file")
     pair = sub.add_parser("compare")
     pair.add_argument("--baseline", type=Path, required=True)
     pair.add_argument("--candidate", type=Path, required=True)
@@ -9927,6 +9950,18 @@ def main():
     args = parser.parse_args()
     if args.operation == "compare":
         return compare(args)
+    if args.operation == "windows":
+        from scripts.v14_public_windows import public_action_window_report, public_window_summary
+
+        if args.output is not None and args.output.resolve().is_relative_to(args.public.resolve()):
+            parser.error("Window output must be outside the original public evidence directory")
+        result = public_action_window_report(args.public, audit_game)
+        if args.output is None:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            write_json(args.output, result)
+            print(public_window_summary(result))
+        return 0
     if args.operation == "ledger":
         result=live_cognitive_progress(args.public, verify_receipts=True)
         if result is None:
