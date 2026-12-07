@@ -4,7 +4,7 @@ const COGNITIVE_TYPES = let
     table = Dict{String,Any}()
     for type in (Any,Nothing,Bool,Int8,UInt8,Int16,UInt16,Int32,UInt32,Int64,UInt64,
             Int128,UInt128,BigInt,Float32,Float64,String,Symbol,Tuple,NamedTuple,Pair,Array,
-            Dict,IdDict,Set,BitSet,BitArray,UnitRange,CartesianIndex,Rational,Char)
+            AbstractDict,Dict,IdDict,Set,BitSet,BitArray,UnitRange,CartesianIndex,Rational,Char)
         table[string(nameof(type))] = type
     end
     for name in split("""

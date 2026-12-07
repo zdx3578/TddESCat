@@ -1287,6 +1287,18 @@ end
     @test T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(root))))==root
 end
 
+@testset "Dispatch evidence with mixed record containers survives checkpointing" begin
+    T=V15Progress
+    # A continuation can combine records restored from JSON with native records.
+    evidence=Union{AbstractDict,NamedTuple}[Dict("event"=>"confirmed"),(;event="continuation")]
+    root=(;decision=(;evidence))
+    wire=T.parse_json(T.JSON.json(T.pack_cognition(root)))
+    restored=T.unpack_cognition(wire)
+    @test restored==root
+    @test eltype(restored.decision.evidence)===eltype(evidence)
+    @test T.restore_type(T.state_type(AbstractDict{String,Any}))===AbstractDict{String,Any}
+end
+
 @testset "A measured two-step window starts a probe at a distinct confirmed prefix" begin
     T=V15Progress
     agenda,memory=T.RelationAgenda(),T.ResponseLearning()
