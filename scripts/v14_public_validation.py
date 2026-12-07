@@ -7786,7 +7786,7 @@ def effect_read_scope(query):
                 phase=query["phase"], binding=semantic_digest(query["operand"]))
 
 
-def receipt_effect_reads(event, decision, check):
+def receipt_effect_reads(event, decision, check, *, grouped=False):
     uses = defaultdict(list)
     for proof in decision.get("adopted_proofs", ()):
         if proof["kind"] == "effect":
@@ -7801,23 +7801,46 @@ def receipt_effect_reads(event, decision, check):
     if not direct:
         return []
     statuses = {r["query_ref"]: r["status"] for r in check["effect_query_checks"]}
-    groups = {(q["definition_version"], q["channel"]): [] for q in direct.values()}
+    keys = ("definition_version", "channel", "context", "port", "phase", "window", "operand",
+            "value", "holds", "semantics", "before_ref", "action")
+    group_keys = {}
+    groups = defaultdict(list)
+    usable = {(q["definition_version"], q["channel"]) for q in direct.values()}
     for q in declarations:
-        group = groups.get((q["definition_version"], q["channel"]))
-        if group is not None:
-            group.append(q)
+        if (q["definition_version"], q["channel"]) not in usable:
+            continue
+        ref = q["query_ref"]
+        group = semantic_digest([q[k] for k in keys])
+        group_keys[ref] = group
+        if statuses[ref] == "supported":
+            groups[group].append(q)
+    for members in groups.values():
+        members.sort(key=lambda p: p["query_ref"])
 
+    proofs = {}
     def proof(q):
-        operands = [{k: dep[k] for k in ("definition", "scope")} for dep in q.get("output_reads", ())]
-        return dict(query=q["query_ref"], definition=q["definition"], qualification=q["qualification"],
-                    status=statuses[q["query_ref"]], operands=operands)
-
-    keys = ("context", "port", "phase", "window", "operand", "value", "holds", "semantics", "before_ref", "action")
+        ref = q["query_ref"]
+        if ref not in proofs:
+            operands = [{k: dep[k] for k in ("definition", "scope")} for dep in q.get("output_reads", ())]
+            proofs[ref] = dict(query=ref, definition=q["definition"], qualification=q["qualification"],
+                               status=statuses[ref], operands=operands)
+        return proofs[ref]
 
     def companions(q):
-        return sorted((p for p in groups[q["definition_version"], q["channel"]] if p["query_ref"] != q["query_ref"]
-                               and statuses[p["query_ref"]] == "supported" and all(p[k] == q[k] for k in keys)),
-                      key=lambda p: p["query_ref"])
+        ref = q["query_ref"]
+        return [p for p in groups.get(group_keys.get(ref), ()) if p["query_ref"] != ref]
+
+    def references(q):
+        return [q["definition_version"], *q.get("definition_reads", ()), *q.get("reads", ()),
+                *(r["definition"] for r in q.get("relation_reads", ()))]
+
+    def watch_keys(witness):
+        return [(witness["definition"], witness["qualification"]),
+                *((r["definition"], r["scope"]) for r in witness["operands"])]
+
+    def watches(keys):
+        return [dict(kind="range", space=["effect-qualification", definition], pattern=[bound])
+                for definition, bound in dict.fromkeys(keys)]
 
     alternatives = decision.get("effect_control_alternatives", ())
     primary = decision.get("effect_control_primary")
@@ -7829,44 +7852,56 @@ def receipt_effect_reads(event, decision, check):
     bases = effect_basis_witnesses(alternatives, by_ref, selected_refs, proof, companions, primary=primary)
     full_basis = list(dict.fromkeys(w["query"] for b in bases for port in b["ports"] for w in port))
     reads = []
+    shared = {}
     for ref, q in sorted(direct.items()):
-        others = companions(q)
         chosen = proof(q)
-        equivalent = list(map(proof, others))
         refs = {event["event_id"], event["before_ref"], ref}
-        watches = []
-        alternatives_for_use = full_basis if ref in selected_refs else []
-        statements = [q, *others, *(by_ref[r] for r in alternatives_for_use)]
-        witnesses = [chosen, *equivalent, *(proof(by_ref[r]) for r in alternatives_for_use)]
-        for p, witness in zip(statements, witnesses, strict=True):
-            refs.update([p["definition_version"], *p.get("definition_reads", ()), *p.get("reads", ()),
-                         *(r["definition"] for r in p.get("relation_reads", ()))])
-            for definition, bound in [(witness["definition"], witness["qualification"]),
-                                      *((r["definition"], r["scope"]) for r in witness["operands"])]:
-                watch = dict(kind="range", space=["effect-qualification", definition], pattern=[bound])
-                if watch not in watches:
-                    watches.append(watch)
-        scope = effect_read_scope(q)
         authorized = []
         for use in uses[ref]:
             if use not in authorized:
                 authorized.append(use)
         origin = dict(kind="effect_adjudication", event=event["event_id"], before=event["before_ref"],
                       cutoff=event["sequence"], action=event["action"], query=ref, version=q["definition_version"],
-                      scope=scope, uses=authorized, choice=chosen, equivalent=equivalent)
+                      scope=effect_read_scope(q), uses=authorized, choice=chosen)
+        identifier = semantic_digest(["effect-adjudication", event["event_id"], ref])
+        group = group_keys[ref]
+        members = groups.get(group, ())
+        if grouped and ref not in selected_refs and len(members) > 1 and all(u["kind"] == "question" for u in authorized):
+            if group not in shared:
+                candidates = [proof(p) for p in members]
+                shared[group] = dict(id=semantic_digest(["effect-adjudication-support", event["event_id"], candidates[0]["query"]]),
+                                     proofs=candidates, refs={r for p in members for r in references(p)},
+                                     watch_keys=frozenset(key for p in candidates for key in watch_keys(p)))
+            support = shared[group]
+            refs.update(support["refs"])
+            refs.update(references(q))
+            origin.update(equivalent=support["proofs"], support_id=support["id"])
+            reads.append(dict(id=identifier, origin=origin, reads=sorted(refs),
+                              watches=watches(watch_keys(chosen)), support=support))
+            continue
+        others = companions(q)
+        equivalent = list(map(proof, others))
+        alternatives_for_use = full_basis if ref in selected_refs else []
+        statements = [q, *others, *(by_ref[r] for r in alternatives_for_use)]
+        witnesses = [chosen, *equivalent, *(proof(by_ref[r]) for r in alternatives_for_use)]
+        for p in statements:
+            refs.update(references(p))
+        origin["equivalent"] = equivalent
         if alternatives_for_use:
             origin.update(control_bases=bases, control_lane=selected_refs.index(ref) + 1)
-        reads.append(dict(id=semantic_digest(["effect-adjudication", event["event_id"], ref]),
-                          origin=origin, reads=sorted(refs), watches=watches))
+        reads.append(dict(id=identifier, origin=origin, reads=sorted(refs),
+                          watches=watches(key for witness in witnesses for key in watch_keys(witness))))
     return reads
 
 
-def indexed_effect_adjudication_rows(record):
-    def load(table,index):
-        if type(index) is not int or not 1<=index<=len(table):
-            raise ValueError("Effect adjudication has an invalid evidence reference")
-        return table[index-1]
+def indexed_effect_reference(table,index):
+    if type(index) is not int or not 1<=index<=len(table):
+        raise ValueError("Effect adjudication has an invalid evidence reference")
+    return table[index-1]
 
+
+def indexed_effect_adjudication_rows(record):
+    load=indexed_effect_reference
     for row in record["rows"]:
         origin=row["origin"]
         yield dict(id=row["id"],origin=dict(origin,choice=load(record["proofs"],origin["choice"]),
@@ -7875,15 +7910,48 @@ def indexed_effect_adjudication_rows(record):
                     watches=[load(record["watches"],i) for i in row["watches"]])
 
 
+def checked_grouped_effect_reads(record, expected):
+    if (not isinstance(record,dict) or record.get("format")!="grouped-effect-adjudication/v2"
+            or not all(isinstance(record.get(k),list) for k in ("rows","references","proofs","watches","groups"))
+            or not record["groups"] or len(record["rows"])!=len(expected)):
+        return False
+    load=indexed_effect_reference
+    checked={}
+    for stored, wanted in zip(record["rows"],expected,strict=True):
+        origin=dict(stored["origin"],choice=load(record["proofs"],stored["origin"]["choice"]))
+        wanted_origin=wanted["origin"]
+        support=wanted.get("support")
+        if support is None:
+            if "group" in stored:
+                return False
+            origin["equivalent"]=[load(record["proofs"],i) for i in origin["equivalent"]]
+        else:
+            identifier=stored.get("group")
+            group=load(record["groups"],identifier)
+            if identifier not in checked:
+                if [load(record["proofs"],i) for i in group]!=support["proofs"]:
+                    return False
+                checked[identifier]=support["id"]
+            if checked[identifier]!=support["id"]:
+                return False
+            wanted_origin={k:v for k,v in wanted_origin.items() if k not in ("support_id","equivalent")}
+        if (stored["id"]!=wanted["id"] or origin!=wanted_origin
+                or [load(record["references"],i) for i in stored["reads"]]!=wanted["reads"]
+                or [load(record["watches"],i) for i in stored["watches"]]!=wanted["watches"]):
+            return False
+    return len(checked)==len(record["groups"])==len(set(checked.values()))
+
+
 def checked_effect_adjudication_reads(public, event, decision, check, proof, expected=None):
-    if expected is None:
-        expected = [] if proof["frozen"] else receipt_effect_reads(event, decision, check)
     trace = proof.get("effect_reads")
+    encoding = trace.get("format") if trace else None
+    if expected is None:
+        expected = [] if proof["frozen"] else receipt_effect_reads(
+            event, decision, check, grouped=encoding=="grouped-effect-adjudication/v2")
     if expected:
         if not trace or type(trace.get("count")) is not int or trace["count"] != len(expected):
             raise ValueError("Receipt lost an actual effect adjudication read")
         stored=json.loads(public_blob(public,trace["reads"]))
-        encoding=trace.get("format")
         if encoding is None:
             matches=stored==expected
         elif (encoding=="indexed-effect-adjudication/v1" and isinstance(stored,dict)
@@ -7891,6 +7959,8 @@ def checked_effect_adjudication_reads(public, event, decision, check, proof, exp
                 all(isinstance(stored.get(key),list) for key in ("rows","references","proofs","watches"))):
             matches=len(stored["rows"])==len(expected) and all(
                 left==right for left,right in zip(indexed_effect_adjudication_rows(stored),expected,strict=True))
+        elif encoding=="grouped-effect-adjudication/v2":
+            matches=checked_grouped_effect_reads(stored,expected)
         else:
             raise ValueError("Unknown effect adjudication evidence format")
         if not matches:
@@ -7952,6 +8022,15 @@ def checked_effect_read_impacts(event, decision, check, earlier_reads, read_chec
             raise ValueError("A preserved effect impact has no supporting receipt for its proof")
 
 
+class EffectGroupObservations:
+    def __init__(self, shared, choice):
+        self.shared = shared
+        self.choice = choice
+
+    def __contains__(self, query):
+        return query == self.choice or query in self.shared
+
+
 class EffectDependencyAudit:
     """Reconstruct affected uses and associate later adoption on the same binding."""
 
@@ -7963,6 +8042,8 @@ class EffectDependencyAudit:
         self.feedback = {}
         self.measured = {}
         self.pending = set()
+        self.shared_readers = {}
+        self.pending_shared = set()
         self.awaiting_adoption = defaultdict(list)
         self.adoptions = []
         self.checked_impacts = 0
@@ -8004,7 +8085,7 @@ class EffectDependencyAudit:
         if readers and previous != evidence and (
                 previous is None or previous["status"] != evidence["status"] or evidence["status"] == "refuted"
                 or (previous.get("control_validation") is None) != (evidence.get("control_validation") is None)
-                or not readers.isdisjoint(self.pending)):
+                or not readers.isdisjoint(self.pending) or not readers.isdisjoint(self.pending_shared)):
             changes[key] = verified and (previous is None or self.measured[key]) and changes.get(key, True)
         self.feedback[key] = evidence
         self.measured[key] = verified
@@ -8442,18 +8523,38 @@ class EffectDependencyAudit:
         for key in sorted(changes):
             for reader_id in self.watches[key]:
                 affected[reader_id].append(key)
+        sources = set(affected).difference(self.shared_readers)
+        for shared_id in affected.keys() & self.shared_readers.keys():
+            sources.update(self.shared_readers[shared_id])
         new_failures = set()
+        shared_observed = {}
         for read in reads:
             origin = read["origin"]
-            witnesses = [origin["choice"], *origin["equivalent"],
-                         *(w for b in origin.get("control_bases", ()) for port in b["ports"] for w in port)]
-            observed = {row["query"] for row in witnesses if verified.get(row["query"]) == row["status"]}
             source = read["id"]
             control = any(use["kind"] == "control" for use in origin["uses"])
+            keys = self.watch_keys(read)
+            support = read.get("support")
+            if support is None:
+                witnesses = [origin["choice"], *origin["equivalent"],
+                             *(w for b in origin.get("control_bases", ()) for port in b["ports"] for w in port)]
+                observed = {row["query"] for row in witnesses if verified.get(row["query"]) == row["status"]}
+            else:
+                shared_id = support["id"]
+                if shared_id not in shared_observed:
+                    shared_observed[shared_id] = {row["query"] for row in support["proofs"]
+                                                  if verified.get(row["query"]) == row["status"]}
+                if shared_id not in self.shared_readers:
+                    self.shared_readers[shared_id] = set()
+                    for key in support["watch_keys"]:
+                        self.watches[key].add(shared_id)
+                self.shared_readers[shared_id].add(source)
+                choice = origin["choice"]
+                own = choice["query"] if verified.get(choice["query"]) == choice["status"] else None
+                observed = EffectGroupObservations(shared_observed[shared_id], own)
+                keys.difference_update(support["watch_keys"])
             self.readers[source] = origin, observed
             if self.track_choices and control:
                 self.reader_predictions[source] = tuple(queries[origin["query"]][k] for k in ("value","holds"))
-            keys = self.watch_keys(read)
             for key in keys:
                 self.watches[key].add(source)
             if self.same_receipt and control:
@@ -8461,10 +8562,17 @@ class EffectDependencyAudit:
                                 and self.feedback[key]["event"] == event["event_id"])
                 if causes:
                     affected[source] = causes
+                    sources.add(source)
                     new_failures.add(source)
         expected, verified_refutations = [], []
-        for source, causes in sorted(affected.items()):
+        settled_shared = set()
+        shared_survivors = {}
+        for source in sorted(sources):
             origin, observed = self.readers[source]
+            shared_id = origin.get("support_id")
+            own = affected.get(source, ())
+            common = affected.get(shared_id, ())
+            causes = sorted(set(own).union(common)) if own and common else own or common
             control = any(use["kind"] == "control" for use in origin["uses"])
             verified_causes = self.measured if source in new_failures else changes
             proved = all(verified_causes[key] for key in causes)
@@ -8473,16 +8581,30 @@ class EffectDependencyAudit:
                     origin, self.feedback, lambda w: self.surviving_proof(w, observed, control=True))
                 proved &= verified_witness
             else:
-                for witness in (origin["choice"], *origin["equivalent"]):
-                    survivor, verified_witness = self.surviving_proof(witness, observed, control=control)
-                    proved &= verified_witness
-                    if survivor is not None:
-                        break
+                survivor, verified_witness = self.surviving_proof(origin["choice"], observed, control=control)
+                proved &= verified_witness
+                if survivor is None:
+                    if shared_id is None or shared_id not in shared_survivors:
+                        found = None
+                        verified_group = True
+                        for witness in origin["equivalent"]:
+                            found, witness_read = self.surviving_proof(witness, observed, control=control)
+                            verified_group &= witness_read
+                            if found is not None:
+                                break
+                        if shared_id is not None:
+                            shared_survivors[shared_id] = found, verified_group
+                    else:
+                        found, verified_group = shared_survivors[shared_id]
+                    survivor = found
+                    proved &= verified_group
             status = "recheck" if survivor is None else "preserved"
             if survivor is None:
                 self.pending.add(source)
             else:
                 self.pending.discard(source)
+            if shared_id is not None:
+                settled_shared.add(shared_id)
             impact = dict(id=semantic_digest(["effect-impact", event["event_id"], source]), kind="effect_impact",
                 event=event["event_id"], cutoff=event["sequence"], source=source, source_event=origin["event"],
                 query=origin["query"], version=origin["version"], scope=origin["scope"], status=status,
@@ -8500,6 +8622,11 @@ class EffectDependencyAudit:
                     self.awaiting_choices[impact["id"]] = impact
                 if proved and control:
                     verified_refutations.append(impact)
+        for shared_id in settled_shared:
+            if not self.shared_readers[shared_id].isdisjoint(self.pending):
+                self.pending_shared.add(shared_id)
+            else:
+                self.pending_shared.discard(shared_id)
         if check.get("effect_read_impacts", []) != expected:
             raise ValueError("Effect impact ledger omitted a watched binding or changed its surviving proof")
         return verified_refutations
@@ -9154,6 +9281,7 @@ def audit_game(public, game, *, window_snapshot=None):
     residual_omission_experiments=residual_omissions and residual_omission_version in (2,3,4)
     residual_routes={} if residual_omission_experiments and residual_omission_version in (3,4) else None
     effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
+    effect_read_grouping=closure_session.get("effect_read_grouping_version",0)==1
     if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5,6,7):
         raise ValueError("Unsupported effect read dependency version")
     effect_read_origins={}
@@ -9504,7 +9632,7 @@ def audit_game(public, game, *, window_snapshot=None):
             if effect_dependencies == 1 and not closure_session["frozen"]:
                 checked_effect_read_impacts(event,decision,check,effect_read_origins,
                                            lambda ref: effect_check_at(ref) if ref in earlier else None)
-                effect_reads=receipt_effect_reads(event,decision,check)
+                effect_reads=receipt_effect_reads(event,decision,check,grouped=effect_read_grouping)
                 effect_read_origins.update((r["id"], dict(origin=r["origin"], watches=r["watches"])) for r in effect_reads)
             choice=arbitration.get("choice") or {}
             requested={r for c in decision.get("question_contracts",()) if c["question"]==choice.get("question") and
@@ -9516,7 +9644,7 @@ def audit_game(public, game, *, window_snapshot=None):
             if any(c.get("preparation_probe") for c in decision.get("question_contracts", ())):
                 selected_numeric.update(r["query_ref"] for r in future if r.get("typed_observation"))
             if effect_impact_audit is not None:
-                effect_reads=receipt_effect_reads(event,decision,check)
+                effect_reads=receipt_effect_reads(event,decision,check,grouped=effect_read_grouping)
                 current=set()
                 if effect_impact_audit.same_receipt:
                     current={key for read in effect_reads if any(use["kind"]=="control" for use in read["origin"]["uses"])

@@ -193,8 +193,20 @@ function effect_use_versions(query)
     return sort!(unique(definitions))
 end
 
+function add_effect_read_references!(refs,query)
+    append!(refs,effect_use_versions(query))
+    append!(refs,response_field(query,:reads,()))
+    return refs
+end
+
+function add_effect_read_watches!(watches,proof)
+    push!(watches,effect_dependency_watch(proof.definition,proof.qualification))
+    append!(watches,(effect_dependency_watch(r.definition,r.scope) for r in proof.operands))
+    return watches
+end
+
 """Index the declarations actually read by frozen control and question contracts."""
-function receipt_effect_reads(claims,checks,proofs,contracts,event;alternatives=(),primary=nothing)
+function receipt_effect_reads(claims,checks,proofs,contracts,event;alternatives=(),primary=nothing,grouped=false)
     isnothing(primary) || response_digest(primary)==response_digest(frozen_effect_primary(proofs,claims)) ||
         error("The frozen control use changed its required effect queries")
     uses=Dict{String,Vector{NamedTuple}}()
@@ -244,43 +256,74 @@ function receipt_effect_reads(claims,checks,proofs,contracts,event;alternatives=
     end
     control_bases=effect_basis_witnesses(alternatives,declarations,selected_refs,proof,companions;primary)
     full_basis=unique(w.query for b in control_bases for port in b.ports for w in port)
+    shared_reads=Dict{Tuple,NamedTuple}()
+    function shared_support(key,group)
+        return get!(shared_reads,key) do
+            group_proofs=map(proof,group)
+            references=String[]
+            watches=NamedTuple[]
+            foreach(q->add_effect_read_references!(references,q),group)
+            foreach(p->add_effect_read_watches!(watches,p),group_proofs)
+            id=semantic_hash(["effect-adjudication-support",event["event_id"],first(group_proofs).query])
+            (;id,proofs=group_proofs,reads=sort!(unique(references)),watches=unique(watches))
+        end
+    end
     return map(sort!(collect(keys(direct)))) do ref
         q=direct[ref]
         qualification=response_field(q,:qualification)
         qualification isa String || error("An executed effect query has no qualification scope")
-        others=companions(q)
-        equivalent=map(proof,others)
-        basis=[q;others]
         choice=proof(q)
         origin=(kind=:effect_adjudication,event=event["event_id"],before=event["before_ref"],
             cutoff=event["sequence"],action=event["action"],query=ref,version=response_field(q,:definition_version),
             scope=effect_read_scope(q),
-            uses=unique(uses[ref]),choice,equivalent)
+            uses=unique(uses[ref]),choice)
+        id=semantic_hash(["effect-adjudication",origin.event,ref])
         lane=findfirst(==(ref),selected_refs)
+        refs=String[event["before_ref"],event["event_id"],ref]
+        watches=NamedTuple[]
+        shared_key=effect_use_key(q)
+        group=get(supported,shared_key,())
+        if grouped && isnothing(lane) && length(group)>1 && all(u->u.kind==:question,origin.uses)
+            support=shared_support(shared_key,group)
+            append!(refs,support.reads)
+            add_effect_read_references!(refs,q)
+            add_effect_read_watches!(watches,choice)
+            # A supported choice is already in the common proofs. The local
+            # subscriber retains its original choice and only tries others after it.
+            origin=merge(origin,(;equivalent=support.proofs,support_id=support.id))
+            return (;id,origin,reads=sort!(unique(refs)),watches=unique(watches),support)
+        end
+        others=companions(q)
+        equivalent=map(proof,others)
+        origin=merge(origin,(;equivalent))
+        basis=[q;others]
         witnesses=[choice;equivalent]
         if !isnothing(lane)
             origin=merge(origin,(;control_bases,control_lane=lane))
             append!(basis,(declarations[r] for r in full_basis))
             append!(witnesses,(proof(declarations[r]) for r in full_basis))
         end
-        refs=String[event["before_ref"],event["event_id"],ref]
-        for p in basis
-            append!(refs,effect_use_versions(p))
-            append!(refs,response_field(p,:reads,()))
-        end
-        watches=NamedTuple[]
-        for p in witnesses
-            push!(watches,effect_dependency_watch(p.definition,p.qualification))
-            append!(watches,(effect_dependency_watch(r.definition,r.scope) for r in p.operands))
-        end
-        return (;id=semantic_hash(["effect-adjudication",origin.event,ref]),origin,
-            reads=sort!(unique(refs)),watches=unique(watches))
+        foreach(q->add_effect_read_references!(refs,q),basis)
+        foreach(p->add_effect_read_watches!(watches,p),witnesses)
+        return (;id,origin,reads=sort!(unique(refs)),watches=unique(watches))
     end
 end
 
 function register_receipt_effect_reads!(index,reads)
+    shared_watches=Dict{String,Set{NamedTuple}}()
     for r in reads
-        register_consumer!(index,r.id,r.origin;reads=r.reads,watches=r.watches)
+        support=get(r,:support,nothing)
+        if isnothing(support)
+            register_consumer!(index,r.id,r.origin;reads=r.reads,watches=r.watches)
+        else
+            common=get!(shared_watches,support.id) do
+                haskey(index.owners,support.id) || register_consumer!(index,support.id,
+                    (;kind=:effect_adjudication_support);watches=support.watches)
+                Set(support.watches)
+            end
+            register_consumer!(index,r.id,r.origin;reads=[r.reads;support.id],
+                watches=filter(!in(common),r.watches))
+        end
     end
 end
 
@@ -292,6 +335,8 @@ function effect_read_trace(store,reads)
     reference_indices=Dict{String,Int}()
     proof_indices=IdDict{Any,Int}()
     watch_indices=Dict{NamedTuple,Int}()
+    groups=Vector{Int}[]
+    group_indices=Dict{String,Int}()
     function index!(table,indices,value)
         return get!(indices,value) do
             push!(table,value)
@@ -301,13 +346,23 @@ function effect_read_trace(store,reads)
     rows=map(reads) do row
         origin=row.origin
         choice=index!(proofs,proof_indices,origin.choice)
-        equivalent=[index!(proofs,proof_indices,p) for p in origin.equivalent]
-        return (;row.id,origin=merge(origin,(;choice,equivalent)),
-            reads=[index!(references,reference_indices,r) for r in row.reads],
-            watches=[index!(watches,watch_indices,m) for m in row.watches])
+        refs=[index!(references,reference_indices,r) for r in row.reads]
+        watching=[index!(watches,watch_indices,m) for m in row.watches]
+        support=get(row,:support,nothing)
+        if isnothing(support)
+            equivalent=[index!(proofs,proof_indices,p) for p in origin.equivalent]
+            return (;row.id,origin=merge(origin,(;choice,equivalent)),reads=refs,watches=watching)
+        end
+        group=get!(group_indices,support.id) do
+            push!(groups,[index!(proofs,proof_indices,p) for p in support.proofs])
+            length(groups)
+        end
+        origin=merge(Base.structdiff(origin,(;support_id=nothing,equivalent=nothing)),(;choice))
+        return (;row.id,origin,group,reads=refs,watches=watching)
     end
-    format="indexed-effect-adjudication/v1"
+    format=isempty(groups) ? "indexed-effect-adjudication/v1" : "grouped-effect-adjudication/v2"
     payload=(;format,references,proofs,watches,rows)
+    isempty(groups) || (payload=merge(payload,(;groups)))
     return (;reads=write_blob(store,codeunits(JSON.json(payload))),count=length(rows),format)
 end
 
@@ -352,7 +407,13 @@ function apply_effect_read_impacts!(knowledge,changes,event;receipt_reads=())
     ref=event["event_id"]
     ordered=sort!(collect(changes);by=c->(first(c),last(c)))
     updates=[(;kind=:range,space,values) for (space,values) in ordered]
-    hits=Dict(hit.id=>hit.causes for hit in affected_by(index;updates) if hit.origin.kind==:effect_adjudication)
+    hits=Dict(hit.id=>hit.causes for hit in affected_by(index;updates)
+        if hit.origin.kind in (:effect_adjudication,:effect_adjudication_support))
+    subscribers=Set(id for id in keys(hits) if index.owners[id].origin.kind==:effect_adjudication)
+    for id in keys(hits)
+        index.owners[id].origin.kind==:effect_adjudication_support || continue
+        union!(subscribers,get(index.readers,id,()))
+    end
     register_receipt_effect_reads!(index,receipt_reads)
     for reader in receipt_reads
         any(use->use.kind==:control,reader.origin.uses) || continue
@@ -362,22 +423,36 @@ function apply_effect_read_impacts!(knowledge,changes,event;receipt_reads=())
             !isnothing(row) && row.event==ref && row.status==:refuted || continue
             push!(causes,(;w.kind,w.space,values=w.pattern))
         end
-        isempty(causes) || (hits[reader.id]=sort!(causes;by=c->(c.space,c.values)))
+        isempty(causes) && continue
+        hits[reader.id]=sort!(causes;by=c->(c.space,c.values))
+        push!(subscribers,reader.id)
     end
     reports=NamedTuple[]
-    for source in sort!(collect(keys(hits)))
+    group_survivors=Dict{String,Union{Nothing,NamedTuple}}()
+    settled_groups=Set{String}()
+    for source in sort!(collect(subscribers))
         origin=index.owners[source].origin
-        causes=hits[source]
+        group=get(origin,:support_id,nothing)
+        own=get(hits,source,())
+        shared=isnothing(group) ? () : get(hits,group,())
+        causes=isempty(shared) ? own : isempty(own) ? shared : sort!(unique([own;shared]);by=c->(c.space,c.values))
         survivor=nothing
         control=any(use->use.kind==:control,origin.uses)
         if hasproperty(origin,:control_bases)
             survivor=surviving_effect_basis(feedback,origin.control_bases,origin.control_lane)
         else
-            for reader in (origin.choice,origin.equivalent...)
-                survivor=surviving_effect_read(feedback,reader;control)
-                isnothing(survivor) || break
+            survivor=surviving_effect_read(feedback,origin.choice;control)
+            if isnothing(survivor)
+                if isnothing(group)
+                    survivor=first_surviving_effect_read(feedback,origin.equivalent;control)
+                else
+                    survivor=get!(group_survivors,group) do
+                        first_surviving_effect_read(feedback,origin.equivalent;control)
+                    end
+                end
             end
         end
+        isnothing(group) || push!(settled_groups,group)
         status=if isnothing(survivor)
             push!(index.invalid,source)
             :recheck
@@ -393,7 +468,22 @@ function apply_effect_read_impacts!(knowledge,changes,event;receipt_reads=())
         register_consumer!(index,id,read;reads=[source,origin.event,origin.version,ref],watches)
         push!(reports,(;id,read...))
     end
+    for group in settled_groups
+        if any(in(index.invalid),get(index.readers,group,()))
+            push!(index.invalid,group)
+        else
+            delete!(index.invalid,group)
+        end
+    end
     return reports
+end
+
+function first_surviving_effect_read(feedback,proofs;control)
+    for proof in proofs
+        survivor=surviving_effect_read(feedback,proof;control)
+        isnothing(survivor) || return survivor
+    end
+    return nothing
 end
 
 function register_learning_evaluation!(knowledge,answer,trial,revised,event)

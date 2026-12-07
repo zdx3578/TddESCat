@@ -303,6 +303,35 @@ end
             end
             @test isnothing(T.effect_read_trace(store,()))
         end
+        grouped_claims=[claim,alternative]
+        grouped_contracts=(merge(observed_use,(queries=getproperty.(grouped_claims,:query_ref),)),)
+        grouped=T.receipt_effect_reads(grouped_claims,checks,(),grouped_contracts,original_use;grouped=true)
+        @test length(grouped)==2 && grouped[1].support===grouped[2].support
+        @test grouped[1].origin.equivalent===grouped[2].origin.equivalent
+        joint_reads=T.OnlineKnowledge()
+        T.register_receipt_effect_reads!(joint_reads.dependencies,grouped)
+        support=first(grouped).support.id
+        @test joint_reads.dependencies.readers[support]==Set(r.id for r in grouped)
+        @test all(isempty(joint_reads.dependencies.owners[r.id].watches) for r in grouped)
+        mktempdir() do dir
+            store=T.RunStore(dir)
+            trace=T.effect_read_trace(store,grouped)
+            payload=T.parse_json(String(T.read_blob(store,trace.reads)))
+            @test trace.format==payload["format"]=="grouped-effect-adjudication/v2"
+            @test length(payload["groups"])==1 && all(r->r["group"]==1,payload["rows"])
+        end
+        release=Dict("event_id"=>"new-receipt","sequence"=>2)
+        change(q,status)=begin
+            joint_reads.query_feedback[(q.definition,q.qualification)]=(;status,event=release["event_id"])
+            update=T.effect_dependency_watch(q.definition,q.qualification)
+            T.apply_effect_read_impacts!(joint_reads,[update.space=>update.pattern],release)
+        end
+        reserved=change(claim,:refuted)
+        @test length(reserved)==2 && all(r->r.status==:preserved && r.survivor.query==alternative.query_ref,reserved)
+        @test all(r->r.status==:recheck,change(alternative,:refuted))
+        @test joint_reads.dependencies.invalid==Set([support;getproperty.(grouped,:id)])
+        @test all(r->r.status==:preserved,change(claim,:supported))
+        @test isempty(joint_reads.dependencies.invalid)
         T.register_receipt_effect_reads!(indexed.dependencies,read)
         outside=experience(4,2,"first-refutation")
         function apply_receipt(source,proposals,sequence)

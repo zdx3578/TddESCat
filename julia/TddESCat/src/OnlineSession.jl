@@ -382,7 +382,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     effect_reads=compact_fit && !frozen ?
         receipt_effect_reads(claims,query_checks,decision_record["adopted_proofs"],arbitration.contracts,event;
             alternatives=get(decision_record,"effect_control_alternatives",()),
-            primary=get(decision_record,"effect_control_primary",nothing)) : ()
+            primary=get(decision_record,"effect_control_primary",nothing),
+            grouped=get(ticket,:effect_read_grouping,false)) : ()
     effect_read_impacts=apply_effect_read_impacts!(knowledge,effect_updates,event;receipt_reads=effect_reads)
     if !isempty(effect_read_impacts) || !isempty(effect_reads)
         mark_cognitive_write!(:knowledge)
@@ -2562,6 +2563,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         conditional_response,effect_history,receipt.read_events,task,learn_circuit_output,residual_omission_experiments,
             stationary_spatial_effects,joint_control_receipt,learn_projected_changes=projected_distinction_version>=5,
             history_protocol_learning=get(session_contract,"history_protocol_learning_version",0),
+            effect_read_grouping=get(session_contract,"effect_read_grouping_version",0)==1,
             decision=decision_input,
             arbitration=service_ticket,cognitive_independence)
         checkpoint(entry,ticket)
