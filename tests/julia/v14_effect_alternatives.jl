@@ -143,6 +143,13 @@ const T = TddESCat
     @test [a.version for a in alternatives]==["clone","other"]
     @test all(a->a.joint && length(a.ports)==2,alternatives)
     @test length(original.reads)==2
+    receipt=last(rows)
+    primary=original.decision.effect_control_primary
+    sole_basis=T.receipt_effect_reads(original.decision.effect_declarations,receipt.check.effect_query_checks,
+        original.decision.adopted_proofs,(),receipt.event;primary)
+    @test length(sole_basis)==2
+    @test all(r->length(r.origin.control_bases)==1 && only(r.origin.control_bases).version=="base",sole_basis)
+    @test sort!([r.origin.control_lane for r in sole_basis])==[1,2]
     @test all(r->length(r.origin.control_bases)==3,original.reads)
     @test all(r->first(r.origin.control_bases).joint_ports==[1,2],original.reads)
     @test Set(r.origin.control_lane for r in original.reads)==Set([1,2])

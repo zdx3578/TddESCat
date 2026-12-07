@@ -98,11 +98,12 @@ function effect_basis_witnesses(alternatives,declarations,selected_refs,proof,co
     basis=(version=first(original).definition_version,joint=any(joint_effect_proof,original),
         ports=[[proof(q);proof.(companions(q))] for q in original])
     isnothing(primary) || (basis=merge(basis,(joint_ports=response_field(primary,:joint_ports),)))
-    bases=map(alternatives) do alternate
+    bases=NamedTuple[basis]
+    for alternate in alternatives
         witness=(;alternate.version,alternate.joint,ports=[[proof(declarations[ref]) for ref in refs] for refs in alternate.ports])
-        return hasproperty(alternate,:joint_ports) ? merge(witness,(;alternate.joint_ports)) : witness
+        push!(bases,hasproperty(alternate,:joint_ports) ? merge(witness,(;alternate.joint_ports)) : witness)
     end
-    return [basis;bases]
+    return bases
 end
 
 function surviving_effect_basis(feedback,bases,lane)
