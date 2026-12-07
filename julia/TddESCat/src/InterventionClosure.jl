@@ -444,6 +444,25 @@ function receipt_source_learning!(changes,source,event)
     record_learning_change!(changes,event,source.consumer,signature,signature,:unobserved,(:observed,signature),source)
 end
 
+function completed_history_protocol_learning!(changes,prediction,feedback,event)
+    (isnothing(changes) || isnothing(prediction) || isnothing(feedback)) && return
+    selected=response_field(prediction,:prospective_dispatch)
+    isnothing(selected) && return
+    ticket=response_field(selected,:ticket)
+    frozen=only(t for t in response_field(prediction,:future_tests,()) if response_field(t,:id)==ticket)
+    if isnothing(response_field(frozen,:probe)) && isnothing(response_field(frozen,:controlled_requirement))
+        return
+    end
+    test=only(t for t in feedback.future_tests if t.ticket==ticket)
+    test.status in ("matched","mismatched") || return
+    protocol=only(p for p in feedback.protocols if p.ticket==ticket)
+    protocol.status=="completed" && last(test.events)==event["event_id"] || return
+    evidence=(;test.ticket,protocol=protocol.ref,test.source,test.start,test.events,test.status)
+    scope=(test.model_ref,test.column,test.prefix)
+    record_learning_change!(changes,event["event_id"],"response_history_task",test.ticket,scope,:unobserved,
+        (test.status,protocol.ref),evidence)
+end
+
 function record_minimum_pattern!(store,state,event,work)
     ref=event["event_id"]
     source=read_json(store_path(store,"grounding",ref * ".json"))["source_semantics"]

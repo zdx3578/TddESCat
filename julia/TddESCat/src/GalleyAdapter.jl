@@ -86,7 +86,7 @@ function join_key_frequency(keys)
     return (distinct=length(counts),maximum=maximum(values(counts);init=0))
 end
 
-function note_join_suggestions!(ledger,context,request,identity,distribution)
+function note_join_suggestions!(ledger,context,request,identity,scope,distribution,operands)
     definitions=get(context,:definitions,())
     expressions=get(context,:attribute_columns,())
     (isempty(definitions) || isempty(expressions)) && return
@@ -95,11 +95,13 @@ function note_join_suggestions!(ledger,context,request,identity,distribution)
     library=current_learning_library(store_path(ledger.store,"publication"))
     entries=Set(e["stable_id"] for e in library.snapshot.entries)
     all(in(entries),definitions) || return
+    before=get(context,:before,nothing)
+    isnothing(before) && return
     for column in expressions
         column.definition in entries || continue
-        id=semantic_hash([column,definitions,identity])
+        id=semantic_hash([column,definitions,identity,before,library.snapshot.version])
         suggestion=(;id,request,identity,column,definitions,library=library.snapshot.version,cutoff=get(context,:cutoff,nothing),
-            before=get(context,:before,nothing),reads=get(context,:reads,String[]))
+            before,reads=get(context,:reads,String[]),proof=(;scope,operands))
         lock(ledger.lock) do
             get!(ledger.exact_joins.suggestions,id,suggestion)
         end
@@ -146,21 +148,24 @@ function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
                 return measured_join_backend(ledger,workload,left_keys,right_keys,name,lane)
             end
             distribution=Ref{Any}(nothing)
-            validated=Ref(false)
+            concepts=!isempty(get(request_context,:definitions,())) && !isempty(get(request_context,:attribute_columns,()))
+            operands=concepts ? Ref{Any}(nothing) : nothing
             function certificate(a,b)
-                validated[]=exact_join_pair_certificate(left_keys,right_keys,a,b)
+                valid=exact_join_pair_certificate(left_keys,right_keys,a,b)
                 distribution[]=@timed (;left=join_key_frequency(left_keys),right=join_key_frequency(right_keys))
-                return validated[]
+                return valid
             end
             reads=[keys_digest.left,keys_digest.right,exact_identity]
             selected=compression_choice(:relation,keys_digest.scope,reads,()->backend(direct),()->backend(alternative),
                 certificate;consumer,default_alternative=false,lookup_ns=compression_ns(key_material),lookup_allocated=key_material.bytes,
-                shared_output_material=true,
+                shared_output_material=true,certified_operands=operands,
                 validation_context=()->(;left_keys,right_keys,types,layout,request_context,request=request.id,
                     identity=exact_identity,consumer,direct,alternative,version=EXACT_JOIN_VERSION,
                     frequency=isnothing(distribution[]) ? nothing : distribution[].value,
                     frequency_ns=isnothing(distribution[]) ? 0 : compression_ns(distribution[])))
-            validated[] && note_join_suggestions!(ledger,request_context,request.id,exact_identity,distribution[])
+            if !isnothing(operands) && !isnothing(operands[])
+                note_join_suggestions!(ledger,request_context,request.id,exact_identity,keys_digest.scope,distribution[],operands[])
+            end
             carried=selected.alternate && !paired[]
             selected.value
         end

@@ -779,6 +779,41 @@ def checked_join_account(snapshot, decisions, operation_deliveries):
                 stages=dict(paired),incomplete=len(snapshot["open"]),suggestions=snapshot["suggestions"],routed=snapshot["routed"])
 
 
+def checked_join_factor_suggestions(public, snapshot, decisions):
+    def material(record):
+        base=public/"blobs" if record["storage"]=="blobs" else public/"learning"/"compression-operands"
+        raw=(base/record["sha256"]).read_bytes()
+        if len(raw)!=record["bytes"] or sha256(raw).hexdigest()!=record["sha256"]:
+            raise ValueError("A proposed before attribute lost the physical certificate it read")
+        return json.loads(raw)
+
+    verified=[]
+    exact={(r["scope"],tuple(r["reads"])):r for r in decisions if r["consumer"]=="exact-relation-join"}
+    for suggestion in snapshot["suggestions"]:
+        proof=suggestion.get("proof")
+        if proof is None:
+            continue
+        operands=proof["operands"]
+        context=material(operands["context"])
+        ordered_reads={digest(context["left_keys"]),digest(context["right_keys"]),context["identity"]}
+        decision=exact.get((proof["scope"],tuple(sorted(ordered_reads))))
+        source=context["request_context"]
+        column=suggestion["column"]
+        request=f'{snapshot["generation"]}/'
+        if (decision is None or context["request"]!=suggestion["request"] or context["identity"]!=suggestion["identity"]
+                or not context["request"].startswith(request) or not 1<=int(context["request"][len(request):])<=snapshot["requests"]
+                or any(suggestion[k]!=source[k] for k in ("before","cutoff","definitions","reads"))
+                or column not in source["attribute_columns"] or column["sort"] not in ("Integer","Color")
+                or column["phase"] not in ("before","timeless") or not suggestion["definitions"]
+                or max(f["maximum"] for f in context["frequency"].values())<2
+                or suggestion["id"]!=digest([column,suggestion["definitions"],suggestion["identity"],
+                                              suggestion["before"],suggestion["library"]])
+                or not checked_join_compression(decision,context,material(operands["direct"]),material(operands["alternative"]))):
+            raise ValueError("A physical suggestion replaced its typed before column or duplicate-key certificate")
+        verified.append(suggestion["id"])
+    return sorted(verified)
+
+
 def compressions(public):
     outcomes=defaultdict(list)
     base=public/"learning"
@@ -807,6 +842,7 @@ def compressions(public):
             raise ValueError("Compression publication differs from its physical artifact")
         if "exact_joins" in data:
             physical=checked_join_account(data["exact_joins"],data["decisions"],deliveries)
+            physical["verified_suggestions"]=checked_join_factor_suggestions(public,data["exact_joins"],data["decisions"])
             generations={r["generation"] for r in outcomes["exact_join_workload"]}
             if physical["generation"] in generations:
                 raise ValueError("Physical join process was counted more than once")

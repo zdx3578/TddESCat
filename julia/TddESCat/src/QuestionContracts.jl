@@ -154,6 +154,20 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
                 any(o->o.probe==probe,get(item,:output_observations,())) ||
                 error("Output observation lost its original input class")
             String[]
+        elseif hasproperty(p,:construction_probe)
+            probe=p.construction_probe
+            probe.before_ref==before_ref && probe.action==item.action ||
+                error("Construction question changed its original action or prefix")
+            queries=Dict(q.query_ref=>q for f in item.forecasts for q in f.claims)
+            for expected in probe.expected
+                q=get(queries,expected.query_ref,nothing)
+                !isnothing(q) && q.before_ref==before_ref && q.action==item.action &&
+                    q.definition==expected.definition && q.value==expected.value && q.guard=="proven" &&
+                    q.holds===true && string(q.window)==probe.scope.window && q.phase==probe.scope.phase &&
+                    construction_operand_points(get(q,:operand,nothing))==Set(probe.scope.points) ||
+                    error("Construction question lost a frozen competitor")
+            end
+            getproperty.(probe.expected,:query_ref)
         elseif p.source == :effect_discrimination && p.reason=="test_residual_omission"
             probe=p.residual_omission_probe
             q=only(q for f in item.forecasts for q in f.claims if q.query_ref==probe.query)

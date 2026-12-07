@@ -917,9 +917,13 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
         def receipt(ref):
             row=read(public/"events"/(ref+".json"))
             return row,public_response(public,row)
+        def check_at(ref):
+            return read(public/"checks"/(receipt(ref)[0]["command_ref"]+".json"))
         program_observations=any("program_binding" in c or "program_numeric" in c for c in contracts.values())
+        construction_observations=any("construction_probe" in c for c in contracts.values())
         verified=checked_question_outcomes(dec,check,event,prior,response,endpoint_windows,facts,
-            receipt=receipt if program_observations else None,prediction=pred,
+            receipt=receipt if program_observations or construction_observations else None,prediction=pred,
+            check_at=check_at if construction_observations else None,
             interface_confirmation=checked_program_interface_confirmation(public,event,dec,check))
         if len(contracts)>1 and set(contracts)==set(verified):
             state.record("P23","shared_settlement",point)

@@ -128,6 +128,43 @@ end
     end
 end
 
+@testset "Published join columns retain each earlier source and its physical proof" begin
+    sig=Dict{String,Any}("schema_version"=>3,"signature_id"=>"join-attribute",
+        "sorts"=>[Dict{String,Any}("id"=>s) for s in ("SceneBefore","Integer")],"operators"=>Dict{String,Any}[])
+    columns=fill(("Integer","before"),2)
+    atom=T.relation_atom!(sig,"pairs",columns)
+    attribute=T.relation_definition(T.render_term(atom.term),sig)
+    operand=(;term=T.Call(attribute["stable_id"],T.Slot(0)),sort=atom.sort)
+    body=T.relation_join!(sig,operand,operand;shared=[(0,0)],output=[1,3])
+    definition=T.relation_definition(T.render_term(body.term),sig,[attribute])
+    library=[attribute,definition]
+    program=T.Call(definition["stable_id"],T.Slot(0))
+    function evaluation(before)
+        e=T.RelationEvaluation(T.RelationScope("game",before,"owner","graph","before"),Dict(before=>1),2)
+        T.observe_relation!(e,"pairs",columns,[(1,2),(1,3),(2,1)];event_reads=[before],domain_complete=true)
+        return e
+    end
+    mktempdir() do temporary
+        dir=isempty(ARGS) ? temporary : mktempdir(only(ARGS);prefix="join-attribute-",cleanup=false)
+        published=joinpath(dir,"publication")
+        content=T.JSON.json((;schema_version=1,entries=library,signature=sig,evidence=[]))
+        ref=T.content_hash(content)
+        T.atomic_write(joinpath(published,"construction-"*ref*".json"),content)
+        T.stage_library_block!(published,"construction",ref,Set([e["stable_id"] for e in library]))
+        T.with_compression_run(T.RunStore(dir)) do store
+            for before in ("first","first","later")
+                table=T.evaluate_relation(program,evaluation(before),sig;slots=["SceneBefore"],library)
+                @test Set(keys(table.rows))==Set([(2,2),(2,3),(3,2),(3,3),(1,1)])
+            end
+        end
+        joins=T.read_json(only(readdir(joinpath(dir,"learning","compression");join=true)))["exact_joins"]
+        suggestions=joins["suggestions"]
+        @test length(suggestions)==4 && Set(s["before"] for s in suggestions)==Set(["first","later"])
+        @test all(s->s["column"]["definition"]==attribute["stable_id"] && s["definitions"]==[definition["stable_id"]],suggestions)
+        @test length(unique(s["proof"]["operands"]["context"]["sha256"] for s in suggestions))==2
+    end
+end
+
 @testset "One resumable join is completed once across slices and cache reuse" begin
     sig=Dict{String,Any}("schema_version"=>3,"signature_id"=>"join-account",
         "sorts"=>[Dict{String,Any}("id"=>"Integer")],"operators"=>Dict{String,Any}[])

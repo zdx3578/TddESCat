@@ -185,7 +185,7 @@ declared objective and preserves all other measured units separately."""
 function compression_choice(kind::Symbol,scope,dependencies,direct,alternative,certificate;
                             consumer,objective=:elapsed_ns,size_cost=nothing,current=()->true,
                             default_alternative=true,setup_ns=0,setup_allocated=0,setup_token=nothing,lookup_ns=0,
-                            lookup_allocated=0,validation_context=nothing,shared_output_material=false)
+                            lookup_allocated=0,validation_context=nothing,shared_output_material=false,certified_operands=nothing)
     ledger = COMPRESSION_RUN[]
     if isnothing(ledger)
         return (;value=default_alternative ? alternative() : direct(),alternate=default_alternative)
@@ -209,7 +209,7 @@ function compression_choice(kind::Symbol,scope,dependencies,direct,alternative,c
         end
         measured_compression!(ledger,key,reads,direct,alternative,certificate,consumer,objective,
             size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated,validation_context,wait_ns,maintenance,setup_token,
-            shared_output_material)
+            shared_output_material,certified_operands)
     end
     elapsed = Int(time_ns()-started)
     lock(ledger.lock) do
@@ -290,7 +290,7 @@ end
 
 function measured_compression!(ledger,key,reads,direct,alternative,certificate,consumer,objective,
                               size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated,validation_context,
-                              wait_ns,maintenance,setup_token,shared_output_material)
+                              wait_ns,maintenance,setup_token,shared_output_material,certified_operands)
     kind,scope_id,dependency = key
     prior = lock(ledger.lock) do
         get(ledger.choices,key,nothing)
@@ -414,6 +414,7 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
     lock(ledger.lock) do
         ledger.choices[key] = row
     end
+    check.value===true && !isnothing(certified_operands) && (certified_operands[]=record.value.operands)
     return (;value=chosen ? opt.value : base.value,alternate=chosen)
 end
 

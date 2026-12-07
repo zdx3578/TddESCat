@@ -671,6 +671,59 @@ end
     @test T.query_disagreement([claim(1,true),claim(1,nothing)]) == 0
 end
 
+@testset "Construction holds freeze competitors and read every response phase" begin
+    action=Dict("id"=>1)
+    points=[(0,0),(1,1)]
+    scope=(;window="final",phase=-1,points)
+    expected=[(;query_ref="q1",definition="d1",value=3),(;query_ref="q2",definition="d2",value=4)]
+    claims=[merge(q,(;before_ref="before",action,guard="proven",holds=true,scope.window,scope.phase,
+        operand=[(0,0,1),(1,1,3)])) for q in expected]
+    probe=(;version=1,origin="original-hold",before_ref="before",action,scope,expected,binding=(;colors=[1,3]),
+        source_group="source")
+    question=(;question="observe",source=:effect_discrimination,subject="same-hold",
+        reason="observe_construction_source",action,construction_probe=probe)
+    arb=(;choice=question,candidates=[question],served=[question.question])
+    item=(;action,forecasts=[(;claims)])
+    contract=only(T.freeze_question_contracts(arb,item,"before",(),nothing))
+    @test contract.queries==["q1","q2"] && contract.construction_probe==probe
+    incomplete=merge(item,(forecasts=[(;claims=claims[1:1])],))
+    @test_throws ErrorException T.freeze_question_contracts(arb,incomplete,"before",(),nothing)
+
+    before=UInt8[1 0; 0 3]
+    changed=UInt8[1 0; 0 4]
+    obs(frames)=T.PublicObservation("game","session",frames,"NOT_FINISHED",0,1,action,[1],false)
+    prior=(;event=Dict("event_id"=>"before","sequence"=>3),observation=obs([before]))
+    event=Dict("event_id"=>"new","before_ref"=>"before","action"=>action,"sequence"=>4)
+    result=(;event,observation=obs([changed,before]))
+    reading=T.construction_probe_answer(probe,prior,result,T.receipt_pattern(prior,result),item.forecasts,Dict())
+    @test reading.status==:changed && reading.independent && reading.phases==[0,1]
+    @test reading.reads==["101b6df5304ea1859544218e7cef4dfb421b0c9957dab738f840b1da934fa4cc",
+        "57d38e1db350d677891defd4c55c595531d583d18f4194834705832a3683b61d"]
+end
+
+@testset "An independent construction counterexample retains its original sources" begin
+    knowledge=T.OnlineKnowledge()
+    training=[(;event="train",before="old",response="old-blob",cutoff=2,group="training")]
+    published=(;definition="published",proof="certificate")
+    origin=(;kind=:construction_residual,key="original",source_set="source-set",receipts=training,
+        publications=[published],status=:awaiting_independent_receipt,uses=NamedTuple[])
+    T.register_consumer!(knowledge.dependencies,"original-conflict",origin;reads=["published"])
+    action=Dict("id"=>1)
+    event=Dict("event_id"=>"later","before_ref"=>"outside","response_blob"=>"new-blob","action"=>action,"sequence"=>4)
+    claim=(;query_ref="bound-query",before_ref="outside",action,definition_version="published-version",
+        output_reads=[(;definition="published")],qualification_origin=(;question="original",evidence="certificate"),
+        reads=["train"],holds=true,guard="proven")
+    checks=[(;query_ref=claim.query_ref,status=:refuted)]
+    decision=Dict("adopted_proofs"=>NamedTuple[])
+    settle()=T.settle_construction_consumers!(knowledge,[(;claims=[claim])],checks,event,"new",decision,();
+        groups=Dict("train"=>"training","later"=>"new"))
+    use=only(settle())
+    @test use.independent && use.purpose==:prediction && use.status==:refuted
+    registered=knowledge.dependencies.owners["original-conflict"].origin
+    @test registered.status==:externally_limited && registered.receipts==training
+    @test isempty(settle()) && registered.uses==[use]
+end
+
 @testset "Control uses settle by frozen scope and replay the same change once" begin
     before=zeros(UInt8,5,5)
     before[2,2]=0x01

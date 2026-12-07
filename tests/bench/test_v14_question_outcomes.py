@@ -38,6 +38,83 @@ from tests.bench.v14_surprise_evidence import checked_numeric_effect_errors, lit
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_control_stability_uses_the_scope_representative_and_raw_readability(self):
+        from scripts.v14_public_validation import record_control_scope_outcomes
+
+        use = dict(scope="scope",definition={"owner":"relation"})
+        decision = dict(question_contracts=[dict(question=q,control_use=use) for q in ("main","alias")])
+        prior = {"frame":[[[1]]]}
+        def answers(status, group, *, independent=True, verified=True):
+            row = dict(representative="main",status=status,source_outside=independent,group=group,grant=None)
+            return {q:dict(receipt=row,verified=verified) for q in ("main","alias")}
+
+        tallies = {}
+        record_control_scope_outcomes(tallies,answers("supported","new"),decision,prior)
+        record_control_scope_outcomes(tallies,answers("supported","old",independent=False),decision,prior)
+        record_control_scope_outcomes(tallies,answers("unread","unknown"),decision,prior)
+        record_control_scope_outcomes(tallies,answers("refuted","no-proof",verified=False),decision,prior)
+        row = tallies["scope"]
+        self.assertEqual(row["counts"],dict(attempts=4,supported=1,training_group_readable=1,unread=1,unverified=1))
+        self.assertEqual(row["groups"],{"new"})
+        self.assertEqual(len(row["backgrounds"]),1)
+
+    def test_construction_probe_reads_the_original_hold_and_every_frozen_phase(self):
+        action = {"id":1}
+        before = [[1,0],[0,3]]
+        prior = dict(frame=[before],state="NOT_FINISHED",game_id="game",guid="session",
+                     levels_completed=0,available_actions=[1])
+        original = dict(event_id="source",before_ref="source-before",sequence=2,action=action,response_blob="source-response")
+        event = dict(event_id="new",before_ref="before",sequence=4,action=action)
+        response = dict(prior,frame=[[[1,0],[0,4]],before])
+        scope = dict(window="final",phase=-1,comparison="pre_action",extent=[2,2],points=[[0,0],[1,1]])
+        binding = dict(colors=[1,3],source_contract="held-output")
+        domain = ["game",0,[2,2]]
+        family = digest([domain,[1,-1,-1],scope,{"colors":[1,3]}])
+        query = digest(["construction_read",scope,binding["source_contract"]])
+        origin = "construction-source/"+semantic_digest(["source",query])
+        training = dict(kind="construction_source",event="source",before="source-before",cutoff=2,action=action,
+                        response=original["response_blob"],group="source",domain=domain,source_query=query,
+                        question_family=family,family_version=1,read_scope=scope,before_binding=binding,
+                        answer="held",reason="aligned")
+        source_check = dict(public_relation_feedback=dict(confirmation_group="source",residual_questions=[],
+                            construction_sources=[dict(id=origin,origin=training)]))
+        expected = [dict(query_ref="q1",definition="d1",value=3),dict(query_ref="q2",definition="d2",value=4)]
+        probe_id = digest([family,sorted(digest([p["definition"],p["value"]]) for p in expected)])
+        subject = "effect_discrimination"
+        question = semantic_digest([subject,probe_id])
+        probe = dict(id=probe_id,version=1,question_family=family,before_ref="before",action=action,origin=origin,
+                     scope=scope,binding=binding,expected=expected,training=["source","source-before"],source_group="source")
+        contract = dict(source=subject,reason="observe_construction_source",question=question,before_ref="before",
+                        subject=family,action=action,queries=["q1","q2"],construction_probe=probe)
+        claims = [dict(p,before_ref="before",action=action,guard="proven",holds=True,window="final",
+                       phase=-1,operand=[[0,0,1],[1,1,3]]) for p in expected]
+        values = {"claim-"+q["query_ref"]:q for q in claims}
+        values["question-"+question] = contract
+        prediction = dict(predicted_values=values,query_scope=sorted(values),event_reads=["source-before","source","before"])
+        decision = dict(question_contracts=[contract],effect_declarations=claims,
+                        task_arbitration=dict(candidates=[dict(contract,ready=True)]))
+        answer = dict(event="new",origin=origin,status="changed",independent=True,phases=[0,1],
+                      reads=["101b6df5304ea1859544218e7cef4dfb421b0c9957dab738f840b1da934fa4cc",
+                             "57d38e1db350d677891defd4c55c595531d583d18f4194834705832a3683b61d"])
+        row = dict(contract,attempted=True,event="new",status="resolved",reason="construction_hold_refuted",
+                   construction=answer)
+        receipts = {"source":(original,prior),"source-before":(dict(event_id="source-before"),prior)}
+
+        def audit(material, *, packet=response, frozen=prediction):
+            check = dict(question_settlement=dict(questions=[material]))
+            return checked_question_outcomes(decision,check,event,prior,packet,(),(),prediction=frozen,
+                                             receipt=receipts.__getitem__,check_at={"source":source_check}.__getitem__)
+
+        self.assertEqual(audit(row),{question:("resolved","construction_hold_refuted")})
+        unaligned = dict(response,frame=[[[1]],before])
+        unread = dict(row,status="pending",reason="construction_read_unavailable",
+                      construction=dict(answer,reads=[],status="unread"))
+        self.assertEqual(audit(unread,packet=unaligned),{question:("pending","construction_read_unavailable")})
+        with self.assertRaisesRegex(ValueError,"ordered phase"):
+            audit(dict(row,construction=dict(answer,reads=answer["reads"][1:])))
+        with self.assertRaisesRegex(ValueError,"frozen competitor"):
+            audit(row,frozen=dict(prediction,query_scope=["claim-q1","question-"+question]))
+
     def test_typed_control_validation_requires_one_held_out_receipt_for_all_ports(self):
         from scripts.v14_public_validation import checked_typed_control_validations
 

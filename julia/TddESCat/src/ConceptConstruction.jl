@@ -1931,7 +1931,7 @@ function construction_observation_offers(knowledge,obs,before_ref,ranked_actions
             length(unique(q.value for q in expected))>=2 || continue
             family=r.question_family
             id=response_digest([family,sort!(unique(response_digest([q.definition,q.value]) for q in expected))])
-            candidate=(;id,question_family=family,before_ref,item.action,origin=hit.id,scope,binding,
+            candidate=(;id,version=1,question_family=family,before_ref,item.action,origin=hit.id,scope,binding,
                 expected,training=[r.event,r.before],source_group=r.group)
             old=get(offers,family,nothing)
             if isnothing(old) || candidate.origin<old.origin
@@ -1957,7 +1957,8 @@ function construction_probe_answer(probe,before,after,pattern,forecasts,groups)
     end for i in phases)
     readings=readable ? [receipt_relation_material(pattern,i,before,after,scope.points;from_before=true) for i in phases] : ()
     readable &= all(r->r.reason==:aligned,readings) &&
-        all(Int(before_frame[y+1,x+1])==color for ((x,y),color) in zip(scope.points,probe.binding.colors))
+        all(checkbounds(Bool,before_frame,y+1,x+1) && Int(before_frame[y+1,x+1])==color
+            for ((x,y),color) in zip(scope.points,probe.binding.colors))
     status=if !readable
         :unread
     elseif all(r->all(p->p[3]==p[4],keys(r.observed.rows)),readings)
@@ -2059,7 +2060,7 @@ function record_partition_conflicts!(knowledge,task,diagnostics)
         end
         # Re-evaluation can add a conflict without invalidating a distinct, already separated expression.
         if !isnothing(prior) && (prior.status==:adopted ||
-                prior.status==:awaiting_independent_receipt && status!=:awaiting_independent_receipt)
+                prior.status in (:awaiting_independent_receipt,:externally_limited) && status!=:awaiting_independent_receipt)
             status=prior.status
         end
         origin=(;kind=:construction_residual,key=task.base_question,task.family,d.baseline,front.output,task.selector,
@@ -2094,14 +2095,17 @@ function bind_partition_publication!(knowledge,task,partition,definition,proof,i
     for hit in affected_by(index;changed=(task.base_question,))
         r=hit.origin
         r.kind==:construction_residual && r.key==task.base_question &&
-            r.status in (:awaiting_independent_receipt,:adopted) || continue
+            r.status in (:awaiting_independent_receipt,:adopted,:externally_limited) || continue
         relevant=first(r.baseline)==:joint ? filter(a->hasproperty(a,:relation),attributes) : attributes
         matches(v)=v.status==:separated && any(columns->!isempty(columns) && all(in(columns),relevant),v.separators)
         any(matches,values(r.versions)) || continue
         all(id->get(get(r.reopen,id,(;)),:status,nothing)==:separated,learned) || continue
+        factors=[(;s.id,s.request,s.before,s.column) for s in get(r,:physical_sources,()) if hasproperty(s,:proof) &&
+            any(a->get(a,:relation,nothing)==s.column.definition && a.column==s.column.column && a.sort==s.column.sort,attributes)]
         published=(;definition,proof,attributes=learned,program=image.program)
+        isempty(factors) || (published=merge(published,(;factors)))
         publications=get(r,:publications,())
-        published in publications && continue
+        any(p->p.definition==definition && p.proof==proof,publications) && continue
         old=index.owners[hit.id]
         write_construction_owner!(knowledge,hit.id,merge(r,(publications=[publications;published],));
             reads=[old.reads;definition],watches=old.watches)
@@ -2142,8 +2146,13 @@ function settle_construction_consumers!(knowledge,forecasts,checks,event,group,d
                 q.definition_version,query=q.query_ref,purpose,
                 event=event["event_id"],before=event["before_ref"],response=event["response_blob"],
                 action=event["action"],cutoff=event["sequence"],c.status,independent,group)
+            hasproperty(proof,:factors) && (use=merge(use,(;proof.factors)))
             use in r.uses && continue
-            status=independent && c.status==:supported && q.holds===true && q.guard=="proven" ? :adopted : r.status
+            status=r.status
+            if independent && q.holds===true && q.guard=="proven"
+                c.status==:supported && (status=:adopted)
+                c.status==:refuted && (status=:externally_limited)
+            end
             old=index.owners[hit.id]
             write_construction_owner!(knowledge,hit.id,merge(r,(;status,uses=[r.uses;use]));
                 reads=[old.reads;use.event;use.query],watches=old.watches)
@@ -2990,8 +2999,10 @@ function stage_join_attribute_suggestions!(knowledge,library,ledger)
             get!(reopen,c.definition,(;source_set=r.source_set,library=library.snapshot.version,status=:awaiting_read))
             findings=get(r,:physical_sources,NamedTuple[])
             old=index.owners[candidate.id]
-            write_construction_owner!(knowledge,candidate.id,merge(r,(;reopen,physical_sources=[findings;suggestion]));
-                reads=[old.reads;c.definition;before],watches=old.watches)
+            if !any(finding->finding.id==suggestion.id,findings)
+                write_construction_owner!(knowledge,candidate.id,merge(r,(;reopen,physical_sources=[findings;suggestion]));
+                    reads=[old.reads;c.definition;before],watches=old.watches)
+            end
             lock(() -> push!(ledger.exact_joins.routed_suggestions,marker),ledger.lock)
         end
     end

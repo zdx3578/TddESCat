@@ -2431,15 +2431,111 @@ def checked_construction_sources(check, event, prior, response, *, required=Fals
         raise ValueError("Construction discarded a confirmed residual source")
 
 
-def checked_construction_consumers(decision,check,prediction,event,verified,receipt,proofs,groups):
+def checked_construction_probe(contract, row, decision, prediction, event, prior, response, receipt, check_at):
+    from tests.bench.v14_computation_process import digest
+
+    probe=contract["construction_probe"]
+    expected=probe["expected"]
+    refs={q["query_ref"] for q in expected}
+    version=probe.get("version",0)
+    arbitration=decision.get("task_arbitration") or {}
+    frozen=prediction["predicted_values"]
+    if (version not in (0,1) or contract["source"]!="effect_discrimination" or contract["reason"]!="observe_construction_source"
+            or contract["subject"]!=probe["question_family"] or probe["before_ref"]!=event["before_ref"]
+            or probe["action"]!=event["action"] or event["action"]["id"] not in prior["available_actions"]
+            or version==1 and sorted(refs)!=contract["queries"]
+            or contract["question"]!=semantic_digest([contract["source"],probe["id"]])
+            or probe["id"]!=digest([probe["question_family"],sorted({digest([q["definition"],q["value"]]) for q in expected})])
+            or len({digest(q["value"]) for q in expected})<2 or len(refs)!=len(expected)
+            or frozen.get("question-"+contract["question"])!=contract
+            or not any(p.get("construction_probe")==probe and p["question"]==contract["question"]
+                       and p["action"]==event["action"] and p["ready"] for p in arbitration["candidates"])):
+        raise ValueError("Construction probe changed its frozen regular-action question")
+
+    source_ref, source_before=probe["training"]
+    original, original_response=receipt(source_ref)
+    original_check=check_at(source_ref)
+    checked_construction_sources(original_check,original,receipt(source_before)[1],original_response,required=True)
+    sources={s["id"]:s["origin"] for s in original_check["public_relation_feedback"]["construction_sources"]}
+    source=sources.get(probe["origin"])
+    before=prior["frame"][-1]
+    domain=[prior["game_id"],prior["levels_completed"],[len(before),len(before[0])]]
+    scope=probe["scope"]
+    binding=probe["binding"]
+    points=set(map(tuple,scope["points"]))
+    if (source is None or source["event"]!=source_ref or source["before"]!=source_before
+            or original["sequence"]>=event["sequence"] or source_before==event["before_ref"]
+            or not {source_ref,source_before}<=set(prediction["event_reads"])
+            or source["group"]!=probe["source_group"] or source["question_family"]!=probe["question_family"]
+            or source["action"]!=event["action"] or source["domain"]!=domain or source["read_scope"]!=scope
+            or source["before_binding"]!=binding or source["answer"]!="held"
+            or not points or len(points)!=len(scope["points"])
+            or original_response["guid"]!=prior["guid"]):
+        raise ValueError("Construction probe substituted its previous original hold")
+
+    declarations={q["query_ref"]:q for q in decision.get("effect_declarations",())}
+    for value in expected:
+        ref=value["query_ref"]
+        claim=declarations.get(ref)
+        forecast=frozen.get("claim-"+ref)
+        if (claim is None or forecast is None or "claim-"+ref not in prediction["query_scope"]
+                or claim["action"]!=event["action"] or claim["before_ref"]!=event["before_ref"]
+                or any(claim[k]!=forecast[k] for k in ("guard","holds","value","window","phase","before_ref"))
+                or claim["guard"]!="proven" or claim["holds"] is not True or claim["definition"]!=value["definition"]
+                or claim["value"]!=value["value"] or claim["window"]!=scope["window"] or claim["phase"]!=scope["phase"]):
+            raise ValueError("Construction probe omitted or replaced its frozen competitor")
+        operand=claim.get("operand")
+        if not isinstance(operand,list) or points!={tuple(p[:2]) for p in operand if isinstance(p,list) and
+                len(p)==3 and all(type(v) is int for v in p)}:
+            raise ValueError("Construction probe changed its competitor's frozen pixels")
+
+    frames=response["frame"]
+    phases=list(range(len(frames)))
+    comparable=(bool(phases) and receipt_boundary(event,prior,response)=="continuous"
+                and all(len(f)==len(before) and all(len(r)==len(before[0]) for r in f) for f in frames))
+    bound=all(0<=y<len(before) and 0<=x<len(before[y]) and before[y][x]==color
+              for (x,y),color in zip(scope["points"],binding["colors"]))
+    reads=[]
+    status="unread"
+    if comparable and bound:
+        status="held"
+        addresses=sorted(points)
+        suffix="-".join(map(str,addresses[0])) if len(addresses)==1 else semantic_digest(addresses)
+        columns=[["Integer","timeless"],["Integer","timeless"],["Color","before"],["Color","after"]]
+        for i, frame in enumerate(frames):
+            ranges=[]
+            for x,y in addresses:
+                values=[x,y,before[y][x],frame[y][x]]
+                witness=dict(kind="atom",parents=[],detail=["screen_transition-"+suffix,values],
+                             event_reads=sorted([event["before_ref"],event["event_id"]]),
+                             scope=[response["guid"],event["event_id"],f"pre-action-to-{i}","receipt-source","transition"])
+                ranges.append([values,"witness-"+semantic_digest(witness)])
+                if values[2]!=values[3]:
+                    status="changed"
+            ranges.sort(key=lambda pair: json.dumps(pair,separators=(",",":")))
+            reads.append(semantic_digest([columns,True,True,True,ranges]))
+    group=(decision.get("repeat_confirmation") or {}).get("group",event["event_id"])
+    independent=probe["source_group"] is not None and probe["source_group"]!=group
+    answer=dict(event=event["event_id"],origin=probe["origin"],status=status,independent=independent,phases=phases,reads=reads)
+    if row.get("construction")!=answer:
+        raise ValueError("Construction probe changed the original ordered phase readings")
+    if status=="unread":
+        return "pending","construction_read_unavailable"
+    if not independent:
+        return "pending","construction_needs_independent_receipt"
+    return ("resolved","construction_hold_refuted") if status=="changed" else ("pending","construction_hold_observed")
+
+
+def checked_construction_consumers(decision,check,prediction,event,verified,receipt,proofs,groups,physical_factors):
     results=(check.get("public_relation_feedback") or {}).get("construction_uses",())
     if not results:
-        return
+        return []
     declarations={q["query_ref"]:q for q in decision.get("effect_declarations",())}
     adopted={p["query_ref"] for p in decision["adopted_proofs"] if "query_ref" in p}
     observed={q["query_ref"]:q for q in check["effect_query_checks"]}
     accompanying={q for c in decision.get("question_contracts",()) for q in c["queries"]}
     checked=set()
+    verified_uses=[]
     for use in results:
         q=declarations[use["query"]]
         origin=q["qualification_origin"]
@@ -2467,7 +2563,8 @@ def checked_construction_consumers(decision,check,prediction,event,verified,rece
         for source in training:
             original=receipt(source["event"])[0]
             if (source["before"]!=original["before_ref"] or source["response"] not in (None,original["response_blob"])
-                    or source["cutoff"] not in (None,original["sequence"]) or original["sequence"]>=event["sequence"]):
+                    or source["cutoff"] not in (None,original["sequence"]) or original["sequence"]>=event["sequence"]
+                    or source["group"] not in (None,groups.get(source["event"],source["event"]))):
                 raise ValueError("Published construction changed an original intervention")
             independent &= (source["cutoff"] is not None and source["group"] is not None and source["group"]!=group
                             and source["event"]!=ref and source["before"]!=event["before_ref"])
@@ -2478,6 +2575,51 @@ def checked_construction_consumers(decision,check,prediction,event,verified,rece
                 or q["query_ref"] in verified and verified[q["query_ref"]]!=use["status"]):
             raise ValueError("Construction use confused training, control adoption or its original outcome")
         checked.add(identity)
+        verified_factors=[]
+        attributes=published.get("input_partition",{}).get("attributes",())
+        for factor in use.get("factors",()):
+            col=factor["column"]
+            if (factor["before"] not in {s["before"] for s in training} or
+                    not any(a.get("relation")==col["definition"] and a["column"]==col["column"] and a["sort"]==col["sort"]
+                            for a in attributes)):
+                raise ValueError("A physical suggestion was credited to an unrelated construction")
+            measured=physical_factors().get((factor["id"],use["problem"],factor["request"]))
+            if measured is None:
+                continue
+            if any(factor[k]!=measured[k] for k in ("id","before","column","request")):
+                raise ValueError("Construction substituted the original certified physical suggestion")
+            verified_factors.append(factor["id"])
+        measured=verified.get(q["query_ref"])==use["status"]
+        verified_uses.append(dict(use,verified=measured,verified_factors=verified_factors,
+            source_outside_support=measured and independent and use["status"]=="supported" and q["holds"] is True and q["guard"]=="proven"))
+    return verified_uses
+
+
+def record_control_scope_outcomes(tallies, results, decision, prior):
+    if not results:
+        return
+    contracts={c["question"]:c["control_use"] for c in decision["question_contracts"] if "control_use" in c}
+    background=semantic_digest(prior["frame"][-1])
+    for question, measured in results.items():
+        result=measured["receipt"]
+        if result.get("representative",question)!=question:
+            continue
+        use=contracts[question]
+        scope=tallies.setdefault(use["scope"],dict(definition=use["definition"],counts=Counter(),groups=set(),backgrounds=set()))
+        counts=scope["counts"]
+        counts["attempts"]+=1
+        if result.get("participation","dispatch")=="dispatch" and result["grant"] is not None:
+            counts["dispatch_adoptions" if measured["verified"] else "unverified_dispatch_adoptions"]+=1
+        if not measured["verified"]:
+            counts["unverified"]+=1
+        elif result["status"]=="unread":
+            counts["unread"]+=1
+        elif not result["source_outside"]:
+            counts["training_group_readable"]+=1
+        else:
+            counts[result["status"]]+=1
+            scope["groups"].add(result["group"])
+            scope["backgrounds"].add(background)
 
 
 def checked_condition_comparison(decision,event,prior,receipt):
@@ -5098,7 +5240,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               decision_at=None, open_waiting=None, interface_confirmation=None, program_refutation=None,
                               output_proofs=None, output_observations=None, joint_certificate=None, output_learning=None,
                               control_use=None, control_uses=None, frontier_preparations=None, projected_distinctions=None,
-                              role_bindings=None, residual_omission_readings=None, typed_control_validations=None):
+                              role_bindings=None, residual_omission_readings=None, typed_control_validations=None,
+                              check_at=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -5132,6 +5275,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 raise ValueError("Motion-role question did not read its frozen sources and original response")
         if probe is not None and not c.get("control_use"):
             expected = role_outcome(probe, answer)
+        elif c.get("construction_probe"):
+            if receipt is not None and check_at is not None and prediction is not None:
+                expected = checked_construction_probe(c,row,decision,prediction,event,prior,response,receipt,check_at)
         elif c.get("projected_distinction"):
             expected = (projected_distinctions or {}).get(c["question"])
             if expected is None:
@@ -8345,12 +8491,33 @@ def circuit_prediction_changed(previous, current):
                for a, b in zip(previous, current))
 
 
+def checked_history_protocol_learning(changes, decision, check, event, verified_questions):
+    prediction=decision.get("history_prediction") or {}
+    selected=prediction.get("prospective_dispatch")
+    if selected is None or verified_questions.get(selected["question"])!=("resolved","future_test_observed"):
+        return
+    ticket=selected["ticket"]
+    (frozen,)= [t for t in prediction["future_tests"] if t["id"]==ticket]
+    if frozen.get("probe") is None and frozen.get("controlled_requirement") is None:
+        return
+    feedback=check["history_prediction_feedback"]
+    (test,)= [t for t in feedback["future_tests"] if t["ticket"]==ticket]
+    (protocol,)= [p for p in feedback["protocols"] if p["ticket"]==ticket]
+    ref=event["event_id"]
+    if test["status"] not in ("matched","mismatched") or protocol["status"]!="completed" or test["events"][-1]!=ref:
+        raise ValueError("History learning lost the final receipt of its original measured protocol")
+    evidence=dict(ticket=ticket,protocol=protocol["ref"],source=test["source"],start=test["start"],
+                  events=test["events"],status=test["status"])
+    record_learning_change(changes,ref,"response_history_task",ticket,[test["model_ref"],test["column"],test["prefix"]],
+                           "unobserved",[test["status"],protocol["ref"]],evidence)
+
+
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
                           circuit_effect_gain=None,circuit_output_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
                           recovered_refutations=None,joint_output_gains=(),output_observation_gains=(),effect_reads=None,
                           control_use=None,control_uses=None,typed_control_gains=(),role_bindings=(),role_control_withdrawals=(),
-                          open_readers=None, known_recomputations=None, projected_learning=()):
+                          open_readers=None, known_recomputations=None, projected_learning=(),verified_questions=None):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -8362,6 +8529,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     session=json.loads((public/"learning/session.json").read_bytes())
     signed_learning=session["cognitive_closure_version"]>=28 or "learning" in proof
     learning_changes=[]
+    if signed_learning and session.get("history_protocol_learning_version",0)==1 and not session["frozen"]:
+        checked_history_protocol_learning(learning_changes,decision,check,event,verified_questions or {})
     compact=session["cognitive_closure_version"]>=4
     if compact:
         verified_check=read_public_file(public,Path("checks")/command,digest=True)[0]==proof["check"]
@@ -8824,6 +8993,8 @@ def audit_game(public, game):
     qualifications = {}
     control_grants, control_groups = {}, {}
     scoped_control_decisions = []
+    construction_uses = []
+    control_scope_tallies = {}
     before_control_outputs = []
     typed_output_feedback = {}
     residual_omission_history = set()
@@ -8960,6 +9131,18 @@ def audit_game(public, game):
     def receipt(ref):
         source=json.loads((public/"events"/(ref+".json")).read_bytes())
         return source, public_response(public,source)
+    @lru_cache(maxsize=1)
+    def physical_factors():
+        from tests.bench.v14_construction_process import compressions
+
+        verified={}
+        for run in compressions(public).get("exact_join_workload",()):
+            suggestions={s["id"]:s for s in run["suggestions"] if s["id"] in run["verified_suggestions"]}
+            for suggestion,problem in run["routed"]:
+                if suggestion in suggestions:
+                    record=suggestions[suggestion]
+                    verified[suggestion,problem,record["request"]]=record
+        return verified
     read_output_proof=output_observation_proofs(public)
     joint_certificate=typed_joint_certificate_reader(public,receipt,output_proofs=read_output_proof)
     @lru_cache(maxsize=64)
@@ -9247,7 +9430,8 @@ def audit_game(public, game):
             facts = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
             verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
-            checked_construction_consumers(decision,check,prediction,event,verified_effects,receipt,read_output_proof,control_groups)
+            construction_uses.extend(checked_construction_consumers(
+                decision,check,prediction,event,verified_effects,receipt,read_output_proof,control_groups,physical_factors))
             checked_condition_comparison(decision,event,prior,receipt)
             independent_effect_dispatch = False
             if effect_choices>=3 and effect_impact_audit is not None and (
@@ -9327,6 +9511,9 @@ def audit_game(public, game):
                         scoped_control=checked_control_use(decision,check,prediction,event,prior,response,facts,windows,
                             required=closure_session.get("cognitive_closure_version",0)>=29,**params)
                     before_control_outputs=control_outputs
+                    record_control_scope_outcomes(control_scope_tallies,
+                        scoped_controls if scoped_controls is not None else
+                        {} if scoped_control is None else {scoped_control["receipt"]["question"]:scoped_control},decision,prior)
                 if support_queries:
                     remember_support_confirmations(decision,event,prior,windows,confirmed_support)
                     typed = [row for row in windows if row["query"] in support_queries]
@@ -9350,7 +9537,8 @@ def audit_game(public, game):
                     output_learning=(output_learning_history,output_observation_gains) if observation_learning else None,
                     control_use=scoped_control,control_uses=scoped_controls,frontier_preparations=frontier_preparations,
                     projected_distinctions=projected_distinctions,role_bindings=role_bindings,
-                    residual_omission_readings=residual_omission_readings,typed_control_validations=typed_control_validations)
+                    residual_omission_readings=residual_omission_readings,typed_control_validations=typed_control_validations,
+                    check_at=effect_check_at)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified_questions.get(question["question"])
                     if outcome is None:
@@ -9395,7 +9583,7 @@ def audit_game(public, game):
                         typed_control_gains=typed_control_gains,role_bindings=role_bindings.values(),
                         role_control_withdrawals=role_control_withdrawals,open_readers=open_readers,
                         known_recomputations=None if effect_impact_audit is None else effect_impact_audit.known_recomputations,
-                        projected_learning=projected_learning))
+                        projected_learning=projected_learning,verified_questions=verified_questions))
                     if closure_session["cognitive_closure_version"]>=23 and not closure_session["frozen"]:
                         for row in check["effect_query_checks"]:
                             if row["status"] in ("supported","refuted"):
@@ -9478,6 +9666,12 @@ def audit_game(public, game):
         for reader, (rule, scope, original, query, previous) in sorted(open_readers.items())]}
     control_evidence = {} if effect_control_evidence is None else {"effect_control_evidence":
         effect_control_evidence.result(() if effect_impact_audit is None else effect_impact_audit.choices)}
+    control_stability={}
+    for scope, row in control_scope_tallies.items():
+        counts=row["counts"]
+        control_stability[scope]=dict(definition=row["definition"],counts=dict(counts),
+            source_outside_readable=counts["supported"]+counts["refuted"],source_outside_support=counts["supported"],
+            unread_attempts=counts["unread"],distinct_groups=len(row["groups"]),distinct_backgrounds=len(row["backgrounds"]))
     return {"game_id": game, "pending_open_revisions":[v["request"] for _,v in sorted(open_waiting.items())], "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
         **pending_readers, **control_evidence,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
@@ -9486,6 +9680,8 @@ def audit_game(public, game):
         "support_prediction_uses":support_prediction_uses,
         "effect_dependency_audit":None if effect_impact_audit is None else effect_impact_audit.result(),
         "scoped_control_decisions":scoped_control_decisions,
+        "scoped_control_stability":control_stability,
+        "construction_uses":construction_uses,
         "projected_distinction_continuations":projected_continuations,
         "projected_successor_reviews":projected_successor_reviews,
         "projected_refutations":projected_refutations or {},
