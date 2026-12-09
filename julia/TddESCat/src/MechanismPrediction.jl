@@ -384,14 +384,15 @@ function surviving_control_proofs(expected,claims,retired,source,sequences)
     any(isempty,values(ports)) && return Dict{String,NamedTuple}()
     joined=[relation_witness!(evaluation,"or",nodes;detail=channel) for (channel,nodes) in ports]
     root=relation_witness!(evaluation,"and",joined;detail=sort!(collect(keys(ports))))
+    support_ref=length(removals)>1 ? Ref{Union{Nothing,RelationSupportCache}}(nothing) : nothing
     for (id,cause) in removals
-        withdraw_relation_premises!(evaluation,[id];cause)
+        withdraw_relation_premises!(evaluation,[id];cause,support_ref)
     end
-    memo=Dict{String,NamedTuple}()
-    relation_support(evaluation,root;memo).valid || return Dict{String,NamedTuple}()
+    inputs=relation_support_inputs(evaluation,isnothing(support_ref) ? nothing : support_ref[])
+    relation_support(evaluation,root;inputs...).valid || return Dict{String,NamedTuple}()
     empty!(proofs)
     for (channel,nodes) in ports
-        alternative=findfirst(id->haskey(choices,id) && relation_support(evaluation,id;memo).valid,nodes)
+        alternative=findfirst(id->haskey(choices,id) && relation_support(evaluation,id;inputs...).valid,nodes)
         isnothing(alternative) || (proofs[channel]=choices[nodes[alternative]])
     end
     return proofs

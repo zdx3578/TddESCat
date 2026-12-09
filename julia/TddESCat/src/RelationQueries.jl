@@ -137,13 +137,18 @@ function relation_witness!(evaluation, kind, refs; detail=nothing, events=String
 end
 
 """Check a proof against live premises and count each underlying event once."""
-function relation_support(evaluation,id;memo=Dict{String,NamedTuple}())
+function relation_support(evaluation,id;memo=Dict{String,NamedTuple}(),dependents=nothing)
     return get!(memo,id) do
         node = evaluation.witnesses[id]
+        if !isnothing(dependents)
+            for ref in Iterators.flatten((node["event_reads"],node["parents"]))
+                push!(get!(Set{String},dependents,ref),id)
+            end
+        end
         if id in evaluation.withdrawn || !isdisjoint(node["event_reads"],evaluation.withdrawn)
             return (;valid=false,events=Set{String}())
         end
-        parents = [relation_support(evaluation,k;memo) for k in node["parents"]]
+        parents = [relation_support(evaluation,k;memo,dependents) for k in node["parents"]]
         alternative = node["kind"] in ("or","distinct_member")
         valid = alternative ? any(p->p.valid,parents) : all(p->p.valid,parents)
         events = Set{String}()
@@ -155,6 +160,42 @@ function relation_support(evaluation,id;memo=Dict{String,NamedTuple}())
         end
         return (;valid,events)
     end
+end
+
+"""Support states for one append-only proof graph and evidence cutoff."""
+struct RelationSupportCache
+    evaluation::RelationEvaluation
+    memo::Dict{String,NamedTuple}
+    dependents::Dict{String,Set{String}}
+    withdrawn::Set{String}
+end
+
+RelationSupportCache(evaluation) = RelationSupportCache(evaluation,Dict(),Dict(),copy(evaluation.withdrawn))
+
+function relation_support_inputs(evaluation,cache)
+    isnothing(cache) && return (memo=Dict{String,NamedTuple}(),dependents=nothing)
+    cache.evaluation === evaluation || throw(ArgumentError("Relation support belongs to another evaluation"))
+    withdrawn=evaluation.withdrawn
+    cache.withdrawn==withdrawn && return (;cache.memo,cache.dependents)
+    if !issubset(cache.withdrawn,withdrawn)
+        empty!(cache.memo)
+        empty!(cache.dependents)
+    else
+        changed=setdiff(withdrawn,cache.withdrawn)
+        pending=collect(changed)
+        while !isempty(pending)
+            ref=pop!(pending)
+            delete!(cache.memo,ref)
+            for dependent in get(cache.dependents,ref,())
+                dependent in changed && continue
+                push!(changed,dependent)
+                push!(pending,dependent)
+            end
+        end
+    end
+    empty!(cache.withdrawn)
+    union!(cache.withdrawn,withdrawn)
+    return (;cache.memo,cache.dependents)
 end
 
 function register_relation_consumer!(evaluation,id,origin,table,reads)
@@ -176,9 +217,9 @@ function register_relation_consumer!(evaluation,id,origin,table,reads)
     return register_consumer!(evaluation.dependencies,id,origin;reads=collect(refs),watches,proofs)
 end
 
-function apply_relation_impacts!(evaluation;changed=(),updates=())
-    memo=Dict{String,NamedTuple}()
-    live=id->haskey(evaluation.witnesses,id) ? relation_support(evaluation,id;memo).valid : nothing
+function apply_relation_impacts!(evaluation;changed=(),updates=(),support=nothing)
+    inputs=relation_support_inputs(evaluation,support)
+    live=id->haskey(evaluation.witnesses,id) ? relation_support(evaluation,id;inputs...).valid : nothing
     hits=affected_by(evaluation.dependencies;changed,updates,proof_live=live)
     for h in hits
         h.origin.kind in (:relation_expression,:relation_query) && h.origin.scope==scope_identity(evaluation.scope) || continue
@@ -208,17 +249,23 @@ function install_relation_atom!(evaluation,name,table)
     return table
 end
 
-function withdraw_relation_premises!(evaluation,refs;cause=nothing)
+function withdraw_relation_premises!(evaluation,refs;cause=nothing,support_ref=nothing)
     all(ref->haskey(evaluation.sequence_by_event,ref) || haskey(evaluation.witnesses,ref),refs) ||
         throw(ArgumentError("Unknown relation premise"))
     previous = isnothing(OPERATION_RECEIPTS[]) ? nothing : copy(evaluation.withdrawn)
+    support=isnothing(support_ref) ? nothing : support_ref[]
+    !isnothing(support) && support.evaluation !== evaluation &&
+        throw(ArgumentError("Relation support belongs to another evaluation"))
     union!(evaluation.withdrawn,refs)
-    impacts=apply_relation_impacts!(evaluation;changed=refs)
+    impacts=apply_relation_impacts!(evaluation;changed=refs,support)
     empty!(evaluation.postings)
     if !isnothing(previous) && !isempty(setdiff(evaluation.withdrawn,previous))
         record_operation!("relation_contract","withdraw",length(evaluation.witnesses)) do
-            memo = Dict{String,NamedTuple}()
-            results = Dict(id=>relation_support(evaluation,id;memo) for id in keys(evaluation.witnesses))
+            if !isnothing(support_ref) && isnothing(support)
+                support_ref[]=RelationSupportCache(evaluation)
+            end
+            inputs=relation_support_inputs(evaluation,isnothing(support_ref) ? nothing : support_ref[])
+            results = Dict(id=>relation_support(evaluation,id;inputs...) for id in keys(evaluation.witnesses))
             (;cause,impacts,previous=sort!(collect(previous)),withdrawn=sort!(collect(evaluation.withdrawn)),
                 nodes=evaluation.witnesses,results=Dict(id=>(;r.valid,events=sort!(collect(r.events))) for (id,r) in results))
         end

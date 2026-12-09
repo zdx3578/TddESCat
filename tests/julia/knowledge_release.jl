@@ -107,10 +107,17 @@ else
         query=T.Call(op,left,right)
         tbl=T.evaluate_relation(query,ev,sig;slots,consumer="union")
         proof=tbl.rows[(1,)]
+        @test T.relation_member(tbl,(2,))==T.disproven
         T.withdraw_relation_premises!(ev,["a"])
-        @test T.relation_support(ev,proof).valid && "union" ∉ ev.dependencies.invalid
+        @test T.relation_support(ev,proof)==(valid=true,events=Set(["b"]))
+        @test "union" in ev.dependencies.invalid
+        current=T.evaluate_relation(query,ev,sig;slots,consumer="union")
+        @test isnothing(current.completion_ref)
+        @test T.relation_member(current,(1,))==T.proven
+        @test T.relation_member(current,(2,))==T.unknown_truth
         T.withdraw_relation_premises!(ev,["b"])
         @test !T.relation_support(ev,proof).valid && "union" in ev.dependencies.invalid
+        @test T.relation_member(T.evaluate_relation(query,ev,sig;slots),(1,))==T.unknown_truth
         index=ev.dependencies
         space=("input","before")
         T.register_consumer!(index,"cursor",(owner="Q",);watches=[(kind=:range,space,pattern=(7,nothing))])
