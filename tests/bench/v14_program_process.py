@@ -7,6 +7,7 @@ import json
 import struct
 from pathlib import Path
 
+from scripts.v14_public_prefix import read_public_decision
 from scripts.check_v13_process import check_command_binding, public_response
 from scripts.v14_public_validation import (
     checked_program_interface_confirmation, checked_query_contracts, checked_question_outcomes, semantic_digest,
@@ -1449,7 +1450,7 @@ def observe(public, *, audited=None):
         previous=geometry(state,public,event,prior,raw,previous,replay_row)
         command=event["command_ref"]
         if event["action"]["id"]:
-            dec=read(public/"decisions"/(command+".json")); check=read(public/"checks"/(command+".json"))
+            dec=read_public_decision(public, command+".json"); check=read(public/"checks"/(command+".json"))
             pred=read(public/"predictions"/(command+".json"))
             verify(check["event_ref"]==ref and dec["before_ref"]==prior_ref and dec["action"]==event["action"],
                    "Policy evidence belongs to another command")

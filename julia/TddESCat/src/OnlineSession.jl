@@ -1359,6 +1359,7 @@ function dispatch_recorded_action!(rec,before_ref,action;prediction=nothing,deci
     decision=parse_json(String(bytes))
     decision["command_id"]==id && decision["before_ref"]==before_ref && decision["action"]==action ||
         error("Recorded and selected public commands differ")
+    check_decision_blobs(rec.store,decision)
     args=action["id"]==6 ? (x=action["x"],y=action["y"]) : (;)
     start=time_ns()
     command=submit_action!(rec,action["id"];args...,prediction,decision_sha256=recorded_digest)
@@ -2617,7 +2618,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         end
         diagnosis_request=active_window_construction_request(window_requests,knowledge,obs)
         isnothing(diagnosis_request) || (decision_record["window_construction_request"]=diagnosis_request)
-        decision_digest = atomic_json(store_path(rec.store,"decisions",id * ".json"),decision_record;digest=true)
+        decision_digest = write_public_decision(rec.store,id * ".json",decision_record)
         state = current_state()
         receipt = receipt_dispatch_inputs(decision_record,decision_digest,rec.before_ref,prediction,arbitration.choice)
         cognitive_independence=independent_action_scope(entry,intervention_closure,decision_record,receipt,arbitration.choice,contracts)

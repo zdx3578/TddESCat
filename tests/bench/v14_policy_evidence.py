@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+from scripts.v14_public_prefix import expand_public_decision, read_public_decision
 from scripts.v14_public_validation import semantic_digest
 
 
@@ -1191,6 +1192,7 @@ def inspect_macros(public,sequence,state,program_conditions=None):
                and event["action"]==dec["action"],"Confirmed program refers to another application")
         proof={"publication":identity[0],"definition":identity[1],"event":ref,"input_sha256":input_sha}
         experimental_numeric = bool(call.get("numeric_step"))
+        dec=expand_public_decision(public, dec)
         control_channels=macro_control_channels(dec,call)
         for tag in ("corpus","published"):
             state.record("P36",tag,proof)
@@ -1412,7 +1414,7 @@ def inspect_construction_triggers(public,sequence,uses,state):
         refuted_ports=defaultdict(list)
         distinguished_ports=set()
         if relevant:
-            decision=read(public/"decisions"/cmd)
+            decision=read_public_decision(public, cmd)
             families={e["family"] for e in observed["effects"] if "family" in e}
             refs={ref for ref,_ in relevant}
             declarations={q["query_ref"]:q for q in decision.get("effect_declarations",()) if q.get("query_ref") in refs}

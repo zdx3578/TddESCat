@@ -57,7 +57,7 @@ end
 function declared_query_inputs(public,ordinal;ranker=false,state_owners=())
     store=T.RunStore(public)
     file=T.command_id(ordinal)*".json"
-    dec=T.read_json(joinpath(public,"decisions",file))
+    dec=T.read_public_decision(T.RunStore(public),file)
     before=dec["before_ref"]
     event=T.read_json(joinpath(public,"events",before*".json"))
     prior=T.read_json(joinpath(public,"commands",event["command_ref"]*".json"))

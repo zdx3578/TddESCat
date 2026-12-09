@@ -7,7 +7,7 @@ from collections import defaultdict
 from functools import lru_cache
 
 from scripts.check_v13_process import public_response
-from scripts.v14_public_prefix import public_blob
+from scripts.v14_public_prefix import public_blob, read_public_decision
 from scripts.v14_public_validation import semantic_digest
 from tests.bench.v14_program_process import public_context, verify
 
@@ -143,7 +143,7 @@ def original_claims(public, report, events):
         ref=e["event_id"]
         if last and e["action"]["id"]:
             command=e["command_ref"]+".json"
-            d=read(public/"decisions"/command); c=read(public/"checks"/command)
+            d=read_public_decision(public, command); c=read(public/"checks"/command)
             prior=last[1]
             frozen=d.get("effect_declarations",())
             results={q.get("query_ref"):q for q in c.get("effect_query_checks",())}

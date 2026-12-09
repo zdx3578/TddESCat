@@ -6,7 +6,7 @@ from pathlib import Path
 from shlex import join
 
 from scripts.v14_public_prefix import (
-    check_event_names, confirmed_public_response, public_blob, read_public_file, window_public_observation,
+    check_event_names, confirmed_public_response, expand_public_decision, public_blob, read_public_file, window_public_observation,
 )
 from tests.bench.v14_computation_process import action_key, canonical, digest, frame_identity, response_context
 from tddesc_tools.window_observer import window_identity
@@ -380,11 +380,12 @@ def native_window_feedback(public, notice, ledger, *, build, consumer):
             if lineage:
                 prediction = json.loads(read_public_file(public, Path("predictions") / filename)[0])
                 check = json.loads(read_public_file(public, Path("checks") / filename)[0])
-                coverage = construction_use_coverage(decision, check, prediction, event, {}, proof_at_dispatch(event))
+                coverage = construction_use_coverage(expand_public_decision(public, decision), check, prediction,
+                                                     event, {}, proof_at_dispatch(event))
                 checked = dict(construction_use_coverage=coverage)
             elif lineage == []:
                 checked = dict(construction_use_coverage=dict(status="compared", expected=[], pending=[]))
-            elif "effect_declarations" in decision and lineage is None:
+            elif lineage is None and any(key in decision for key in ("effect_declarations", "effect_declarations_storage")):
                 checked = dict(construction_use_coverage=dict(status="missing_frozen_lineage"))
         expected.append(dict(event=event["event_id"], command=event["command_ref"], before=cursor,
                              step=step, response=event["response_blob"], receipt=dict(public=public_observation),

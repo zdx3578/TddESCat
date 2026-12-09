@@ -222,7 +222,7 @@ function verify_intervention_work_origin(store,work,manifest)
     dispatch["changes"]["phase"]=="dispatch" && dispatch["event"]==work.before &&
         dispatch["response"]==prior["response_blob"] && dispatch["build"]==manifest["build"] ||
         error("Continuation does not match the original frozen epoch")
-    verify_cognitive_decision(store,work.ticket)
+    verify_cognitive_decision(store,work.ticket;verify_storage=true)
     if hasproperty(work,:fit)
         receipt = read_json(store_path(store,"events",work.event * ".json"))
         path = store_path(store,"checks",receipt["command_ref"] * ".json")
@@ -754,7 +754,7 @@ function archived_intervention_fit(store,event,work;transitions=nothing)
     command = event["command_ref"] * ".json"
     check_bytes = read(store_path(store,"checks",command))
     check = parse_json(String(copy(check_bytes)))
-    decision = read_json(store_path(store,"decisions",command))
+    decision = read_public_decision(store,command)
     arbitration=get(decision,"task_arbitration",Dict())
     choice=get(arbitration,"choice",Dict())
     registry=get(arbitration,"scientific_questions",Dict())

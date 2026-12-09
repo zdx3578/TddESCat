@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import tomllib
 
+from scripts.v14_public_prefix import read_public_decision
 from tddesc_tools.contracts import Contracts
 from tddesc_tools.public_run import retained_search_roots, search_obligation_handoff
 from tddesc_tools.run import julia_command, julia_environment, runtime_paths
@@ -235,7 +236,7 @@ def class_cells(public, ledger, eid):
     name = e["command_ref"] + ".json"
     dpath = public / "decisions" / name
     cpath = public / "checks" / name
-    decision = load(dpath) if dpath.is_file() else {}
+    decision = read_public_decision(public, name) if dpath.is_file() else {}
     check = load(cpath) if cpath.is_file() else {}
     claims = frozen_claims(decision)
     allowed = {(c["definition"], c["channel"]) for c in claims}

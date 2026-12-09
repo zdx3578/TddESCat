@@ -65,6 +65,80 @@ def public_blob(public, digest):
     return data
 
 
+EFFECT_DECLARATIONS_CODEC = "public-effect-declarations/zlib-json-v1"
+
+
+def effect_declarations_storage(record):
+    if "effect_declarations_storage" not in record:
+        return None
+    storage = record["effect_declarations_storage"]
+
+    def positive_integer(value):
+        return type(value) is int and value > 0
+
+    if ("effect_declarations" in record or not isinstance(storage, dict)
+            or storage.get("codec") != EFFECT_DECLARATIONS_CODEC or not positive_integer(storage.get("count"))):
+        raise ValueError("Invalid effect declaration storage")
+    chunks = storage.get("chunks")
+    if (not isinstance(chunks, list) or not chunks
+            or any(not isinstance(row, dict) or not positive_integer(row.get("count"))
+                   or not positive_integer(row.get("bytes")) or not isinstance(row.get("sha256"), str)
+                   or not re.fullmatch(r"[a-f0-9]{64}", row["sha256"]) for row in chunks)
+            or sum(row["count"] for row in chunks) != storage["count"]):
+        raise ValueError("Invalid effect declaration chunk inventory")
+    return storage
+
+
+def effect_declaration_rows(public, record):
+    storage = effect_declarations_storage(record)
+    if storage is None:
+        yield from record.get("effect_declarations", ())
+        return
+    for chunk in storage["chunks"]:
+        decoder = zlib.decompressobj()
+        try:
+            raw = decoder.decompress(public_blob(public, chunk["sha256"]), chunk["bytes"] + 1)
+        except zlib.error as error:
+            raise ValueError("Invalid effect declaration compression") from error
+        if len(raw) != chunk["bytes"] or not decoder.eof or decoder.unused_data:
+            raise ValueError("Effect declaration chunk size mismatch")
+        rows = json.loads(raw)
+        if not isinstance(rows, list) or len(rows) != chunk["count"] or any(not isinstance(r, dict) for r in rows):
+            raise ValueError("Effect declaration chunk contents mismatch")
+        yield from rows
+
+
+def expand_public_decision(public, record):
+    if "effect_declarations_storage" not in record:
+        return record
+    expanded = dict(record, effect_declarations=list(effect_declaration_rows(public, record)))
+    del expanded["effect_declarations_storage"]
+    return expanded
+
+
+def decode_public_decision(public, contents):
+    return expand_public_decision(public, json.loads(contents))
+
+
+def public_decision_matches(public, contents, decision):
+    record = json.loads(contents)
+    storage = effect_declarations_storage(record)
+    if storage is None or "effect_declarations_storage" in decision:
+        return record == decision
+    rows = decision.get("effect_declarations")
+    if not isinstance(rows, list) or len(rows) != storage["count"]:
+        return False
+    if len(record) != len(decision) or any(k not in decision or decision[k] != v for k, v in record.items()
+                                           if k != "effect_declarations_storage"):
+        return False
+    return all(a == b for a, b in zip(effect_declaration_rows(public, record), rows, strict=True))
+
+
+def read_public_decision(public, filename):
+    contents, _ = read_public_file(public, Path("decisions") / filename)
+    return decode_public_decision(public, contents)
+
+
 def joint_composition_path(ref):
     if not isinstance(ref, str) or not re.fullmatch(r"[a-f0-9]{64}", ref):
         raise ValueError("Invalid typed joint certificate reference")
@@ -637,7 +711,15 @@ def freeze_prefix(public, destination, selected):
         for sub in ("checks","decisions"):
             result = transfer(Path(sub)/cmd)
             if sub == "decisions":
-                for query in json.loads(result.read_bytes()).get("effect_declarations", ()):
+                record = json.loads(result.read_bytes())
+                storage = effect_declarations_storage(record)
+                if storage is not None:
+                    for chunk in storage["chunks"]:
+                        digest = chunk["sha256"]
+                        if digest not in known:
+                            transfer(Path("blobs") / digest)
+                            known.add(digest)
+                for query in effect_declaration_rows(destination, record):
                     expression = query.get("expression")
                     joint = expression.get("joint_output") if isinstance(expression,dict) else None
                     if joint:

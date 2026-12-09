@@ -239,7 +239,7 @@ def original_rows():
 
 def archived_transaction(public, report, read_event):
     from scripts.check_v13_process import public_response
-    from scripts.v14_public_prefix import live_cognitive_progress, read_public_file
+    from scripts.v14_public_prefix import live_cognitive_progress, read_public_decision, read_public_file
     from tests.bench.check_real_public import frozen_public_experiment
 
     if not report["cognitive_closure"]:
@@ -260,8 +260,8 @@ def archived_transaction(public, report, read_event):
         before = read_event(event["before_ref"])
         prior, response = public_response(public, before), public_response(public, event)
         name = event["command_ref"] + ".json"
-        decision, check = [json.loads(read_public_file(public, Path(folder) / name)[0])
-                           for folder in ("decisions", "checks")]
+        decision = read_public_decision(public, name)
+        check = json.loads(read_public_file(public, Path("checks") / name)[0])
         winner = frozen_public_experiment(decision, event, prior, check, exploration_only=False)
         if winner is None:
             continue

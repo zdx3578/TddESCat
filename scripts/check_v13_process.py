@@ -61,7 +61,7 @@ def check_dispatch_seal(public, event, command, previous=None):
     seal = command.get("dispatch")
     if seal is None:
         return
-    from scripts.v14_public_prefix import read_public_file
+    from scripts.v14_public_prefix import effect_declarations_storage, read_public_file
     if previous is None:
         before = json.loads(read_public_file(public,Path("events")/(event["before_ref"]+".json"))[0])
         previous = before, public_response(public,before)
@@ -80,6 +80,12 @@ def check_dispatch_seal(public, event, command, previous=None):
                          "prediction_sha256":sha256(pred).hexdigest(),"before_response":before["response_blob"],
                          "before_frame_sha256":sha256(pixels).hexdigest()},
             f"Frozen public dispatch changed its decision, prediction or preceding frame at {ref}")
+    storage = effect_declarations_storage(chosen)
+    if storage is not None:
+        for chunk in storage["chunks"]:
+            digest = chunk["sha256"]
+            require(read_public_file(public, Path("blobs") / digest, digest=True)[0] == digest,
+                    f"Frozen effect declaration blob changed at {ref}")
 
 
 def check_command_binding(public, event, game, *, previous=None):

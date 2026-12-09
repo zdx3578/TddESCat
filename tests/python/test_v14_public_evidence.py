@@ -5,9 +5,13 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+import zlib
 
+from scripts.check_v13_process import check_dispatch_seal
 from scripts.v14_public_diagnosis_audit import checked_computation_consumptions
-from scripts.v14_public_prefix import live_cognitive_progress
+from scripts.v14_public_prefix import (
+    EFFECT_DECLARATIONS_CODEC, freeze_prefix, live_cognitive_progress, public_decision_matches, read_public_decision,
+)
 from scripts.v14_public_validation import (
     checked_open_query_read, checked_question_outcomes, checked_revised_consumer, required_open_refutations,
     semantic_digest,
@@ -84,6 +88,66 @@ class VerifiedLedgerTests(unittest.TestCase):
         self.write(f"events/{key}.json", event)
         self.write(f"commands/{ref}.json", command)
         return event
+
+    def test_effect_declaration_storage_preserves_dispatch_and_prefix(self):
+        filename = self.after["command_ref"] + ".json"
+        decision = json.loads((self.public / "decisions" / filename).read_bytes())
+        composition = self.blob(dict(outputs=[]))
+        joint = f"publication/joint-compositions/{composition}.json"
+        (self.public / joint).parent.mkdir(parents=True)
+        self.write(joint, dict(outputs=[]))
+        rows = [
+            dict(query_ref="first", expression=None),
+            dict(query_ref="second"),
+            dict(query_ref="third", expression=dict(joint_output=dict(certificate=composition))),
+        ]
+        self.write(f"decisions/{filename}", dict(decision, effect_declarations=rows))
+        self.assertEqual(read_public_decision(self.public, filename), dict(decision, effect_declarations=rows))
+
+        chunks = []
+        for batch in (rows[:2], rows[2:]):
+            raw = json.dumps(batch).encode()
+            payload = zlib.compress(raw)
+            digest = sha256(payload).hexdigest()
+            (self.public / "blobs" / digest).write_bytes(payload)
+            chunks.append(dict(sha256=digest, bytes=len(raw), count=len(batch)))
+        archived = dict(decision, effect_declarations_storage=dict(
+            codec=EFFECT_DECLARATIONS_CODEC, count=len(rows), chunks=chunks))
+        digest = self.write(f"decisions/{filename}", archived)
+        wire = (self.public / "decisions" / filename).read_bytes()
+        self.after["dispatch"]["decision_sha256"] = digest
+        command = json.loads((self.public / "commands" / filename).read_bytes())
+        command["dispatch"] = self.after["dispatch"]
+        self.write(f"commands/{filename}", command)
+        self.write(f"events/{self.after['event_id']}.json", self.after)
+        check_dispatch_seal(self.public, self.after, command)
+        expanded = dict(decision, effect_declarations=rows)
+        self.assertEqual(read_public_decision(self.public, filename), expanded)
+        self.assertTrue(public_decision_matches(self.public, wire, archived))
+        self.assertTrue(public_decision_matches(self.public, wire, expanded))
+        self.assertFalse(public_decision_matches(self.public, wire, dict(decision, effect_declarations=rows[::-1])))
+
+        for path in ("supervision.json", "native-access.json", "agent.toml", "arc-source.json", "supervisor.lock"):
+            (self.public / path).touch()
+        self.write(f"predictions/{self.before['command_ref']}.json", {})
+        (self.public / "learning/cognitive-journal").mkdir()
+        self.write(f"learning/cognitive-journal/{self.before['event_id']}-dispatch.json", dict(manifest=self.closed["dispatch"]))
+        prefix = self.public / "retained-prefix"
+        freeze_prefix(self.public, prefix, [self.before, self.after])
+        self.assertEqual((prefix / "decisions" / filename).read_bytes(), wire)
+        check_dispatch_seal(prefix, self.after, command)
+        self.assertEqual(read_public_decision(prefix, filename), expanded)
+        self.assertEqual((prefix / joint).read_bytes(), (self.public / joint).read_bytes())
+
+        (self.public / "blobs" / chunks[0]["sha256"]).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Frozen effect declaration blob changed"):
+            check_dispatch_seal(self.public, self.after, command)
+        with self.assertRaisesRegex(ValueError, "Public blob changed"):
+            read_public_decision(self.public, filename)
+        archived["effect_declarations_storage"]["chunks"] = chunks[1:]
+        self.write(f"decisions/{filename}", archived)
+        with self.assertRaisesRegex(ValueError, "chunk inventory"):
+            read_public_decision(self.public, filename)
 
     def test_already_adjudicated_action_retains_its_original_frames_and_proof(self):
         progress = live_cognitive_progress(self.public, verify_receipts=True)

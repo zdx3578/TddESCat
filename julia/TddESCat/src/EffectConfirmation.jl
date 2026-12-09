@@ -198,7 +198,7 @@ function certified_condition_change(store,entry)
     isnothing(selected) && return nothing
     use=check["control_qualifications"][selected]
     use["event"]==event["event_id"] || error("Condition preparation changed its original receipt")
-    decision=read_json(store_path(store,"decisions",name))
+    decision=read_public_decision(store,name)
     before=read_json(store_path(store,"events",event["before_ref"]*".json"))
     command=read_json(store_path(store,"commands",before["command_ref"]*".json"))
     observed=checked_receipt(store,command)

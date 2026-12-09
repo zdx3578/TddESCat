@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from tddesc_tools.contracts import Contracts, schema_id
-from scripts.v14_public_prefix import read_public_file
+from scripts.v14_public_prefix import read_public_decision, read_public_file
 from scripts.v14_public_validation import audit_game
 
 
@@ -15,7 +15,7 @@ def verify_current(public, game):
     translations = set()
     for step in audit["obligation_ledger"]:
         event = json.loads(read_public_file(public, "events/" + step["event"] + ".json")[0])
-        decision = json.loads(read_public_file(public, "decisions/" + event["command_ref"] + ".json")[0])
+        decision = read_public_decision(public, event["command_ref"] + ".json")
         declarations = {q["query_ref"]: q for q in decision.get("effect_declarations", ())}
         for row in step["verified_ports"]:
             query = declarations.get(row["ref"])

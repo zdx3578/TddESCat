@@ -125,11 +125,81 @@ function write_blob(store, bytes)
     return digest
 end
 
-function read_blob(store, digest)
+function blob_path(store, digest)
     digest isa String && occursin(r"^[a-f0-9]{64}\z", digest) || error("Invalid blob digest")
-    bytes = read(store_path(store, "blobs", digest))
+    return store_path(store, "blobs", digest)
+end
+
+function read_blob(store, digest)
+    bytes = read(blob_path(store, digest))
     content_hash(bytes) == digest || error("Blob digest mismatch")
     return bytes
+end
+
+const EFFECT_DECLARATIONS_CODEC = "public-effect-declarations/zlib-json-v1"
+const EFFECT_DECLARATIONS_CHUNK_ROWS = 2048
+
+function write_public_decision(store, filename, record)
+    path = store_path(store, "decisions", filename)
+    declarations = get(record, "effect_declarations", nothing)
+    if isnothing(declarations) || length(declarations) <= EFFECT_DECLARATIONS_CHUNK_ROWS
+        return atomic_json(path, record; digest=true)
+    end
+    chunks = map(Iterators.partition(declarations, EFFECT_DECLARATIONS_CHUNK_ROWS)) do rows
+        bytes = JSON.json(Vector{UInt8}, rows)
+        payload = transcode(CodecZlib.ZlibCompressor, bytes)
+        (;sha256=write_blob(store, payload), bytes=length(bytes), count=length(rows))
+    end
+    stored = copy(record)
+    delete!(stored, "effect_declarations")
+    stored["effect_declarations_storage"] = (;codec=EFFECT_DECLARATIONS_CODEC, count=length(declarations), chunks)
+    return atomic_json(path, stored; digest=true)
+end
+
+function effect_declarations_storage(record)
+    haskey(record, "effect_declarations_storage") || return nothing
+    storage = record["effect_declarations_storage"]
+    positive_integer(x) = x isa Integer && !(x isa Bool) && x > 0
+    !haskey(record, "effect_declarations") && storage isa AbstractDict &&
+        get(storage, "codec", nothing) == EFFECT_DECLARATIONS_CODEC &&
+        positive_integer(get(storage, "count", nothing)) || error("Invalid effect declaration storage")
+    chunks = get(storage, "chunks", nothing)
+    chunks isa AbstractVector && !isempty(chunks) &&
+        all(c -> c isa AbstractDict && positive_integer(get(c, "count", nothing)) &&
+                 positive_integer(get(c, "bytes", nothing)) && haskey(c, "sha256"), chunks) &&
+        sum(c["count"] for c in chunks) == storage["count"] || error("Invalid effect declaration chunk inventory")
+    return storage
+end
+
+function check_decision_blobs(store, record)
+    storage = effect_declarations_storage(record)
+    isnothing(storage) && return
+    for chunk in storage["chunks"]
+        digest = chunk["sha256"]
+        content_hash_file(blob_path(store, digest)) == digest || error("Effect declaration blob digest mismatch")
+    end
+end
+
+function expand_public_decision!(store, record)
+    storage = effect_declarations_storage(record)
+    isnothing(storage) && return record
+    declarations = Any[]
+    sizehint!(declarations, storage["count"])
+    for chunk in storage["chunks"]
+        bytes = transcode(CodecZlib.ZlibDecompressor, read_blob(store, chunk["sha256"]))
+        length(bytes) == chunk["bytes"] || error("Effect declaration chunk size mismatch")
+        rows = parse_json(String(bytes))
+        rows isa AbstractVector && length(rows) == chunk["count"] && all(r -> r isa AbstractDict, rows) ||
+            error("Effect declaration chunk contents mismatch")
+        append!(declarations, rows)
+    end
+    delete!(record, "effect_declarations_storage")
+    record["effect_declarations"] = declarations
+    return record
+end
+
+function read_public_decision(store, filename)
+    return expand_public_decision!(store, read_json(store_path(store, "decisions", filename)))
 end
 
 function records(store, folder)

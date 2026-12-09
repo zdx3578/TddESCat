@@ -425,7 +425,9 @@ function write_cognitive_owner(store,bytes;metrics=nothing)
             source = Vector{UInt8}(@view bytes[first:i])
             # The raw receipt remains independently addressable. This choice
             # controls the physical representation read by cognitive recovery.
-            encoded = () -> cognitive_duration(()->transcode(CodecZlib.ZlibCompressor,source),metrics,"codec_ns")
+            encoded = () -> cognitive_duration(metrics,"codec_ns") do
+                transcode(CodecZlib.ZlibCompressor(;level=1),source)
+            end
             decision = if isnothing(COMPRESSION_RUN[])
                 (;value=encoded(),alternate=true)
             else
@@ -829,12 +831,14 @@ function recover_cognition(store,events;build=cognitive_build(store),reuse_epoch
 end
 
 
-function verify_cognitive_decision(store,ticket)
+function verify_cognitive_decision(store,ticket;verify_storage=false)
     if !isnothing(ticket) && hasproperty(ticket,:decision_sha256)
         id = ticket.decision_record["command_id"]
         occursin(r"^c[0-9]+\z",id) || error("Invalid cognitive dispatch command")
-        content_hash_file(store_path(store,"decisions",id * ".json")) == ticket.decision_sha256 ||
+        path = store_path(store,"decisions",id * ".json")
+        content_hash_file(path) == ticket.decision_sha256 ||
             error("Public decision differs from its frozen cognitive ticket")
+        verify_storage && check_decision_blobs(store,read_json(path))
     end
     return nothing
 end
@@ -849,7 +853,7 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
     state,jobs,ticket = run.state,run.jobs,run.ticket
     work = get(run,:intervention,nothing)
     track_source_prefix = get(run,:track_source_prefix,false)
-    verify_cognitive_decision(store,ticket)
+    verify_cognitive_decision(store,ticket;verify_storage=true)
     entry = only(s for s in sources if s.event["event_id"] == saved.manifest["event"])
     length(saved.remaining) <= 1 || error("Missing frozen decisions in cognitive journal")
     responses = ResponseLearning()

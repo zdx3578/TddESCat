@@ -25,7 +25,9 @@ if __name__ == "__main__":
 from scripts.evaluate_public25 import prepare_cases, evaluate_game, official_bundle, sha256_file
 from scripts.check_v13_process import audit_case, check_profile, check_command_binding, public_response
 from scripts.v14_public_prefix import (
-    checked_source_epoch, joint_composition_path, live_cognitive_progress, public_blob, read_public_file, tracks_cognitive_closure,
+    checked_source_epoch, decode_public_decision, expand_public_decision, joint_composition_path, live_cognitive_progress, public_blob,
+    public_decision_matches,
+    read_public_decision, read_public_file, tracks_cognitive_closure,
     tracks_source_semantics, indexed_transient_questions, receipt_boundary,
 )
 from scripts.v14_role_binding import checked_role_bindings, checked_shared_role_control, role_outcome
@@ -3862,7 +3864,7 @@ def read_revision_sources(public, events, numeric_versions):
         prior=public_response(public,prior_event)
         output=public_response(public,event)
         command=item["command"]+".json"
-        decision=json.loads((public/"decisions"/command).read_bytes())
+        decision=read_public_decision(public, command)
         check=json.loads((public/"checks"/command).read_bytes())
         prediction=json.loads((public/"predictions"/command).read_bytes())
         earlier={ref for ref in descriptors if int(ref.rsplit("-c",1)[1])<event["sequence"]}
@@ -7936,7 +7938,7 @@ def checked_program_interface_confirmation(public,event,decision,check,*,recover
                initial in ("effect_query_unknown","output_binding_unproved","post_queries_unresolved"))
     if (not view["ready"] or view["qualified"] or view["confirmation"] is not None or
             "unknown_truth" in view["cell"] or ref in call["training_events"] or ref in revision["reads"] or
-            ref in revision["failures"] or json.loads(raw)!=decision or event["completion"]!="confirmed" or
+            ref in revision["failures"] or not public_decision_matches(public, raw, decision) or event["completion"]!="confirmed" or
             not transition_condition_continuous(event,prior,after) or
             not result_ok or
             (bound["before"],bound["event"],bound["interface"],bound["step"])!=(dispatch["before"],ref,view["interface"],stage) or
@@ -8109,7 +8111,7 @@ def checked_recovered_program_refutations(public,event,check):
                     macro_port_witness(domain,dict(binding="observed",result="refuted",raw_value=p["value"]),
                                        source,target,pred,old["action"],numeric_scope=numeric.get(q)) is None):
                 raise ValueError("Recovered refutation did not contradict a frozen port on its original receipt")
-        adopted=macro_control_channels(decision,call)&{p["query"] for p in ports}
+        adopted=macro_control_channels(expand_public_decision(public, decision),call)&{p["query"] for p in ports}
         queries=sorted((dict(query_ref=q["query_ref"],channel=q["channel"])
                         for q in decision.get("adopted_proofs",()) if q["kind"]=="effect" and
                         q["consumer"]=="program" and q["channel"] in adopted),key=lambda q:q["query_ref"])
@@ -10212,7 +10214,10 @@ def audit_game(public, game, *, window_snapshot=None):
     @lru_cache(maxsize=32)
     def decision_at(ref):
         command=receipt(ref)[0]["command_ref"]
-        return json.loads((public/"decisions"/(command+".json")).read_bytes())
+        return json.loads(read_public_file(public, Path("decisions") / (command + ".json"))[0])
+    @lru_cache(maxsize=2)
+    def effect_decision_at(ref):
+        return expand_public_decision(public, decision_at(ref))
     @lru_cache(maxsize=4)
     def effect_check_at(ref):
         command=json.loads(read_public_file(public, Path("events")/(ref+".json"))[0])["command_ref"]
@@ -10296,7 +10301,7 @@ def audit_game(public, game, *, window_snapshot=None):
             first_binding = binding_key not in attempted
             attempted.add(binding_key)
             decision_bytes = (public / "decisions" / (command + ".json")).read_bytes()
-            decision = json.loads(decision_bytes)
+            decision = decode_public_decision(public, decision_bytes)
             check = json.loads((public / "checks" / (command + ".json")).read_bytes())
             query_obligations=decision.get("abstract_query_obligations")
             if query_obligations != check.get("abstract_query_obligations"):
@@ -10434,7 +10439,7 @@ def audit_game(public, game, *, window_snapshot=None):
                             witnessed_successors[key] = checked_receipt_successor(
                                 witness, action, event, receipt, frontier_visits, live=live)
                         return witnessed_successors[key]
-                checked_projected_effect_controls(public,decision,prediction,event,typed_output_feedback,decision_at,
+                checked_projected_effect_controls(public,decision,prediction,event,typed_output_feedback,effect_decision_at,
                     include_head=typed_outputs_version>=2,receipt_checker=receipt_checker,
                     receipt_goal_outcome=(prior,response,check) if receipt_successor_version>=2 else None)
             support_queries = (checked_support_relations(decision,prediction,event,prior,earlier,receipt,
@@ -10532,7 +10537,7 @@ def audit_game(public, game, *, window_snapshot=None):
                 frozen_construction_proof(event),guard_method_certificate) if guard_reads and read_output_proof.has_guard_methods() else []
             guard_method_uses.extend(guard_uses)
             checked_condition_comparison(decision,event,prior,receipt,preceding_control=preceding_control,
-                                         decision_at=decision_at,prediction=prediction)
+                                         decision_at=effect_decision_at,prediction=prediction)
             independent_effect_dispatch = False
             if effect_choices>=3 and effect_impact_audit is not None and (
                     effect_impact_audit.awaiting_choices or
