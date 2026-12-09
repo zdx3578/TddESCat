@@ -289,15 +289,17 @@ function unresolved_sequence_reads(origins,effects,command)
     refs = Set{String}()
     for effect in effects
         if effect.family == :count
-            union!(refs,values(origins))
+            for sources in values(origins)
+                union!(refs,sources)
+            end
         elseif effect.family == :measurement
             box = effect.context.binding.face.box
-            for ((x,y),ref) in origins
-                box.x-1 <= x <= box.x+box.width && box.y-1 <= y <= box.y+box.height && push!(refs,ref)
+            for ((x,y),sources) in origins
+                box.x-1 <= x <= box.x+box.width && box.y-1 <= y <= box.y+box.height && union!(refs,sources)
             end
         else
             for (x,y,_) in effect.before
-                haskey(origins,(x,y)) && push!(refs,origins[(x,y)])
+                haskey(origins,(x,y)) && union!(refs,origins[(x,y)])
             end
         end
     end
@@ -305,10 +307,72 @@ function unresolved_sequence_reads(origins,effects,command)
         # Four-neighbor component membership also reads its boundary.
         for (x,y,_) in command.support, delta in ((0,0),(1,0),(-1,0),(0,1),(0,-1))
             point = (x+delta[1],y+delta[2])
-            haskey(origins,point) && push!(refs,origins[point])
+            haskey(origins,point) && union!(refs,origins[point])
         end
     end
     return sort!(collect(refs))
+end
+
+function sequence_write_evidence!(sources,result,command,raw,discharges)
+    if isempty(sources)
+        for point in result.residual
+            sources[point] = Set([result.event_id])
+        end
+        return
+    end
+    writes = Dict{Pixel,Set{String}}()
+    command_reads = if result.action["id"] == 6 && isnothing(command)
+        # The target is unresolved, so no write can rule out an alias.
+        Set(ref for refs in values(sources) for ref in refs)
+    else
+        Set(unresolved_sequence_reads(sources,(),command))
+    end
+    for effect in result.effects
+        isempty(effect.changed) && continue
+        reads = union(command_reads,unresolved_sequence_reads(sources,(effect,),nothing))
+        for point in effect.changed
+            isempty(reads) && !haskey(sources,point) && continue
+            union!(get!(Set{String},writes,point),reads)
+        end
+    end
+    residual = Set(result.residual)
+    cleared = Dict{String,Vector{Pixel}}()
+    for (point,reads) in writes
+        # An independently read local output certifies only its own changed
+        # cells. A write that reads an unresolved source carries that source
+        # forward, including into a different output location.
+        for ref in get(sources,point,())
+            if point ∉ residual && ref ∉ reads
+                push!(get!(Vector{Pixel},cleared,ref),point)
+            elseif point in residual
+                push!(reads,ref)
+            end
+        end
+        isempty(reads) ? delete!(sources,point) : (sources[point] = reads)
+    end
+    for point in residual
+        push!(get!(Set{String},sources,point),result.event_id)
+    end
+    for (ref,points) in sort!(collect(cleared);by=first)
+        sort!(points)
+        affected = Set(points)
+        witnesses = [(;effect=local_effect_key(e),points=sort!([p for p in e.changed if p in affected]))
+            for e in result.effects if !isdisjoint(e.changed,affected)]
+        push!(discharges,Dict("event_ref"=>result.event_id,"before_ref"=>result.before_id,
+            "response_blob"=>raw["response_blob"],"phase"=>result.frame_after,"source_event"=>ref,
+            "points"=>points,"writes"=>witnesses,"source_remains"=>any(refs->ref in refs,values(sources))))
+    end
+end
+
+function sequence_dependency_boundary!(sources,entry,reason,boundaries)
+    isempty(sources) && return
+    by_source = Dict{String,Vector{Pixel}}()
+    for (point,refs) in sources, ref in refs
+        push!(get!(Vector{Pixel},by_source,ref),point)
+    end
+    push!(boundaries,Dict("event_ref"=>entry.event["event_id"],"reason"=>string(reason),
+        "sources"=>Dict(ref=>sort!(points) for (ref,points) in by_source)))
+    empty!(sources)
 end
 
 function program_source_operands(effect)
@@ -566,17 +630,30 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
     partitions = []
     obligations = Dict{String,Any}[]
     boundaries = Dict{String,Any}[]
+    dependency_discharges = Dict{String,Any}[]
+    dependency_boundaries = Dict{String,Any}[]
     values = Set(-64:64)
     replay_effects!(observations,episodes)
     for events in episodes
         chained = confirmed_segments(events;close_revisits)
         append!(boundaries,chained.boundaries)
+        residual_sources = Dict{Pixel,Set{String}}()
+        previous = nothing
         for segment in chained.segments
             ready = []
-            residual_sources = Dict{Pixel,String}()
-            has_click = false
             for (before,after) in segment
+                if !isnothing(previous) && before.event["event_id"] != previous.event["event_id"]
+                    reason = before.observation.action["id"] == 0 ? :reset : :missing_predecessor
+                    sequence_dependency_boundary!(residual_sources,before,reason,dependency_boundaries)
+                end
+                previous = after
                 result = observations[after.event["event_id"]]
+                pattern = result.pattern
+                if !isnothing(pattern) && (pattern.boundary != :continuous ||
+                        any(w->w.alignment != :aligned,pattern.windows))
+                    reason = pattern.boundary != :continuous ? pattern.boundary : :changed_frame_extent
+                    sequence_dependency_boundary!(residual_sources,after,reason,dependency_boundaries)
+                end
                 raw = sequence_evidence(before,after,result)
                 slice = local_effect_slice(result)
                 if !isempty(slice.residual) || length(slice.effects) < length(result.effects)
@@ -588,12 +665,19 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
                         "unexplained"=>result.residual))
                 end
                 command = recorded_program_click(raw)
+                dependencies = unresolved_sequence_reads(residual_sources,result.effects,command)
+                sequence_write_evidence!(residual_sources,result,command,raw,dependency_discharges)
                 if isempty(result.effects) || (result.action["id"] == 6 && isnothing(command))
                     isempty(ready) || push!(partitions,ready)
                     ready = []
-                    empty!(residual_sources)
-                    has_click = false
                     push!(obligations,merge(raw,Dict("reason"=>"step_effect_or_binding_unresolved")))
+                    continue
+                end
+                if !isempty(dependencies)
+                    isempty(ready) || push!(partitions,ready)
+                    ready = []
+                    push!(obligations,merge(raw,Dict("reason"=>"suffix_read_unresolved",
+                        "dependency_event"=>first(dependencies),"dependency_events"=>dependencies)))
                     continue
                 end
                 for effect in result.effects, value in effect.values
@@ -601,39 +685,26 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
                 end
                 if !isempty(ready)
                     prior = last(ready).result
-                    # Ordinary-only intervals keep their existing immediate
-                    # effect interface. A click can read an older unresolved
-                    # component or introduce one for a subsequent action.
-                    with_command = has_click || !isnothing(command)
-                    sources = with_command ? residual_sources : Dict(p=>prior.event_id for p in prior.residual)
-                    dependencies = unresolved_sequence_reads(sources,result.effects,command)
-                    reason = if !isempty(dependencies)
-                        "suffix_read_unresolved"
-                    elseif isnothing(shared_sequence_ports(prior,result,command))
-                        push!(dependencies,prior.event_id)
-                        "ambiguous_shared_role"
-                    end
-                    if !isnothing(reason)
+                    if isnothing(shared_sequence_ports(prior,result,command))
                         push!(partitions,ready)
                         ready = []
-                        empty!(residual_sources)
-                        has_click = false
-                        obligation = merge(raw,Dict("reason"=>reason,"dependency_event"=>first(dependencies)))
-                        with_command && (obligation["dependency_events"]=dependencies)
-                        push!(obligations,obligation)
+                        push!(obligations,merge(raw,Dict("reason"=>"ambiguous_shared_role",
+                            "dependency_event"=>prior.event_id,"dependency_events"=>[prior.event_id])))
                     end
                 end
-                for effect in result.effects, point in effect.changed
-                    delete!(residual_sources,point)
-                end
-                for point in result.residual
-                    residual_sources[point] = result.event_id
-                end
-                has_click |= !isnothing(command)
                 push!(ready,(; before,after,result,raw,command))
             end
             if (include_open || segment !== chained.pending) && !isempty(ready)
                 push!(partitions,ready)
+            end
+        end
+        if !isnothing(previous)
+            final = last(events)
+            if previous.event["event_id"] != final.event["event_id"]
+                reason = final.observation.action["id"] == 0 ? :reset : :missing_predecessor
+                sequence_dependency_boundary!(residual_sources,final,reason,dependency_boundaries)
+            elseif final.observation.state in ("WIN","GAME_OVER")
+                sequence_dependency_boundary!(residual_sources,final,:terminal,dependency_boundaries)
             end
         end
     end
@@ -689,5 +760,6 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
         push!(scopes,scope)
     end
     return (; signature,programs,origins,slots=slot_context,scopes,obligations,boundaries,
+        dependency_discharges,dependency_boundaries,
         confirmed_program_actions=length(independent))
 end
