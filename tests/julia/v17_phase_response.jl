@@ -5,7 +5,7 @@ const TC = TddESCat
 
 function response_entry(step,action,frames)
     raw = TC.PublicObservation("phase-response-property","constructed-phase-response",frames,"NOT_FINISHED",
-        0,1,action,[1,2,6],false)
+        0,1,action,[1,2,3,6],false)
     event = Dict("event_id"=>"phase-$step","before_ref"=>step==0 ? nothing : "phase-$(step-1)",
         "sequence"=>step+1,"response_blob"=>"response-$step","action"=>action,"completion"=>"confirmed")
     return (;event,observation=raw)
@@ -14,6 +14,45 @@ end
 function observe_response!(agenda,before,after)
     effect = TC.observed_effects(before,after)
     return TC.observe_relations!(agenda,before,after,effect,nothing,NamedTuple[],nothing)
+end
+
+@testset "Distinct commands with one common endpoint keep independent legal domains" begin
+    frame = fill(0x00,8,8)
+    changed = copy(frame)
+    changed[3:4,3:4] .= 0x06
+    transient = copy(frame)
+    transient[3:4,3:4] .= 0x07
+    reset = response_entry(0,Dict("id"=>0),[frame])
+    left = response_entry(1,Dict("id"=>1),[changed])
+    revisited = response_entry(2,Dict("id"=>6,"x"=>0,"y"=>0),[frame])
+    right = response_entry(3,Dict("id"=>2),[transient,changed])
+    current = response_entry(4,Dict("id"=>6,"x"=>0,"y"=>0),[frame])
+    outside = response_entry(5,Dict("id"=>3),[changed])
+    agenda = TC.RelationAgenda()
+    observe_response!(agenda,reset,left)
+    observe_response!(agenda,left,revisited)
+    context = TC.relation_context(revisited.observation)
+    decision = (ranked=[(action=outside.observation.action,)],)
+    @test isempty(TC.phase_response_experiments(agenda,revisited.observation,decision,context))
+    observe_response!(agenda,revisited,right)
+    observe_response!(agenda,right,current)
+    offer = only(TC.phase_response_experiments(agenda,current.observation,decision,context))
+    q = offer.obligation.query
+    @test length(q.response) == 1
+    @test q.scope == TC.endpoint_phase_query(TC.receipt_pattern(reset,left)).scope
+    @test q.scope == TC.endpoint_phase_query(TC.receipt_pattern(revisited,right)).scope
+    @test Set(s.action for s in offer.obligation.sources) == Set([(1,-1,-1),(2,-1,-1)])
+    @test all(s->first(s.action) in s.available,offer.obligation.sources)
+    obligation = offer.obligation
+    subject = (offer.intent,TC.action_key(offer.action),String[],String[],obligation)
+    proposal = (;source=:relation,reason="test_phase_response",subject)
+    query = TC.public_relation_question(proposal)
+    @test query.window == :final
+    c = (;public_query=query,before_ref=current.event["event_id"],action=offer.action)
+    result = TC.phase_response_readings([c],current.observation,outside.observation,outside.event,
+        TC.receipt_pattern(current,outside))[query.scope]
+    @test result.status == :resolved && :refuted in getproperty.(result.observed.verdicts,:result)
+    @test all(isnothing,TC.phase_pattern_values(nothing,q))
 end
 
 @testset "A reversible phase query reads exact support and supplies an ordinary contrast" begin

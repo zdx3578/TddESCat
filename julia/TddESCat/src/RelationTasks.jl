@@ -1186,17 +1186,34 @@ function phase_response_prediction(kind,action,previous,current_support,previous
     return active ? query.response : fill(query.initial,length(query.response))
 end
 
+function shared_endpoint_query(agenda,indices)
+    pairs = Dict{String,PublicActionKey}()
+    for i in indices
+        row = agenda.samples[i]
+        query = endpoint_phase_query(row.effects.pattern)
+        isnothing(query) && continue
+        action = action_key(row.effects.action)
+        old = get!(pairs,query.scope,action)
+        # One endpoint query can have distinct observed commands in this scene.
+        # The sources keep their complete command, legal domain and prefix.
+        old==action || return query
+    end
+    return nothing
+end
+
 """Offer a legal ordinary action only if its frozen ordered observations separate surviving explanations."""
 function phase_response_experiments(agenda,obs,decision,context)
     agenda.previous == 0 && return NamedTuple[]
     preceding = agenda.samples[agenda.previous]
     preceding.next_context == context && preceding.state == "NOT_FINISHED" || return NamedTuple[]
     indices = sort!([i for ((prefix,_),rows) in agenda.visits if prefix==context for i in rows];rev=true)
+    length(indices) >= 2 || return NamedTuple[]
     query = nothing
     for i in indices
         query = recovering_phase_query(agenda.samples[i].effects.pattern)
         isnothing(query) || break
     end
+    isnothing(query) && (query=shared_endpoint_query(agenda,indices))
     isnothing(query) && return NamedTuple[]
     readings = Dict{Tuple{String,Symbol},Vector{Union{Nothing,String}}}()
     sources = NamedTuple[]

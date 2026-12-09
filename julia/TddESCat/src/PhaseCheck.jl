@@ -31,6 +31,18 @@ function recovering_phase_query(pattern)
     return merge(body,(;scope=semantic_hash(body)))
 end
 
+function endpoint_phase_query(pattern)
+    (isnothing(pattern) || pattern.boundary != :continuous ||
+        any(w->w.alignment != :aligned,pattern.windows)) && return nothing
+    edits = receipt_edit_map(last(receipt_endpoint_edits(pattern)))
+    isempty(edits) && return nothing
+    points = sort!(collect(keys(edits)))
+    initial = bytes2hex(UInt8[first(edits[p]) for p in points])
+    response = [bytes2hex(UInt8[last(edits[p]) for p in points])]
+    body = (;shape=first(pattern.windows).before_size,points,initial,response)
+    return merge(body,(;scope=semantic_hash(body)))
+end
+
 function phase_pattern_values(pattern,query)
     frame_count = length(query.response)
     values = Union{Nothing,String}[nothing for _ in 1:frame_count]

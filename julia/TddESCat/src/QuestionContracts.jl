@@ -66,7 +66,8 @@ function public_relation_question(proposal)
             obligation.uncontrolled,obligation.reads)
     elseif reason=="test_phase_response"
         obligation=last(proposal.subject)
-        return merge(obligation,(kind=:phase_response_contrast,window=:ordered_receipt))
+        window=length(obligation.query.response)==1 ? :final : :ordered_receipt
+        return merge(obligation,(kind=:phase_response_contrast,window))
     elseif reason=="prepare_public_outcome"
         obligation=last(proposal.subject)
         action=get(something(obligation,(;)),:action,nothing)

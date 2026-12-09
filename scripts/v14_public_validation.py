@@ -4442,6 +4442,21 @@ def recovering_phase_material(event, prior, response):
     return dict(material, scope=semantic_digest(material))
 
 
+def endpoint_phase_material(event, prior, response):
+    if receipt_boundary(event, prior, response) != "continuous":
+        return None
+    before, final = prior["frame"][-1], response["frame"][-1]
+    height, width = len(before), len(before[0])
+    if any((len(f), len(f[0])) != (height, width) for f in response["frame"]):
+        return None
+    points = [[x, y] for x in range(width) for y in range(height) if before[y][x] != final[y][x]]
+    if not points:
+        return None
+    material = dict(shape=[height, width], points=points, initial=bytes(before[y][x] for x, y in points).hex(),
+                    response=[bytes(final[y][x] for x, y in points).hex()])
+    return dict(material, scope=semantic_digest(material))
+
+
 def checked_phase_response_observation(check, event, prior, response):
     material = recovering_phase_material(event, prior, response)
     expected = None
@@ -4469,6 +4484,7 @@ def checked_phase_response(contract, row, event, prior, response, receipt, predi
     points = [tuple(p) for p in query["points"]]
     height, width = query["shape"]
     phases = len(query["response"])
+    ordered = phases > 1
     previous = receipt(event["before_ref"])[0]
     reads = set(prediction["event_reads"])
 
@@ -4496,20 +4512,21 @@ def checked_phase_response(contract, row, event, prior, response, receipt, predi
         return "unread" if None in observed else "supported"
 
     if (contract["source"] != "relation" or contract["reason"] != "test_phase_response" or
-            proof != row.get("public_query") or proof["window"] != "ordered_receipt" or
+            proof != row.get("public_query") or proof["window"] != ("ordered_receipt" if ordered else "final") or
             contract["subject"][4] != {k: v for k, v in proof.items() if k not in ("kind", "window")} or
             proof["before_ref"] != event["before_ref"] or proof["action"] != event["action"] or
             proof["previous"] != action_key(previous["action"]) or event["action"]["id"] not in prior["available_actions"] or
             proof["context"] != context(prior) or proof["scope"] != query["scope"] or
             query["scope"] != semantic_digest({k: v for k, v in query.items() if k != "scope"}) or
             [len(prior["frame"][-1]), len(prior["frame"][-1][0])] != query["shape"] or
-            phases < 2 or not points or points != sorted(set(points)) or
+            phases < 1 or not points or points != sorted(set(points)) or
             any(not (0 <= x < width and 0 <= y < height) for x, y in points) or
-            query["initial"] != pixel_values(prior["frame"][-1]) or query["response"][-1] != query["initial"] or
+            query["initial"] != pixel_values(prior["frame"][-1]) or
+            ordered != (query["response"][-1] == query["initial"]) or
             prediction["predicted_values"].get("question-" + contract["question"]) != contract):
         raise ValueError("Ordered phase question changed its frozen support, action or prefix")
 
-    reconstructed = False
+    reconstructed = set()
     sources = proof["sources"]
     readings = {}
     seen = set()
@@ -4534,11 +4551,13 @@ def checked_phase_response(contract, row, event, prior, response, receipt, predi
         readings[source["event"]] = observed
         seen.add(source["event"])
         last_sequence = origin["sequence"]
-        if not reconstructed and observed == query["response"]:
-            reconstructed = recovering_phase_material(origin, input_packet, packet) == query
+        if len(reconstructed) < (1 if ordered else 2) and observed == query["response"]:
+            material = recovering_phase_material if ordered else endpoint_phase_material
+            if material(origin,input_packet,packet) == query:
+                reconstructed.add(tuple(source["action"]))
     positive = [s for s in sources if readings[s["event"]] == query["response"]]
-    if not reconstructed or len(positive) < 2:
-        raise ValueError("Ordered phase query lacks the original recovering support")
+    if len(reconstructed) < (1 if ordered else 2) or len(positive) < 2:
+        raise ValueError("Phase query lacks the original common output support")
     current_support = {tuple(s["action"]) for s in positive}
     previous_support = {tuple(s["previous"]) for s in positive if s["previous"] is not None}
 
