@@ -202,6 +202,97 @@ function probability_precondition(relation::FiniteRelation,goal,enabled,known,co
     return (;mass,unresolved=setdiff(intersect(relation.source,enabled),keys(mass)))
 end
 
+"""Tight row bounds for independent existential and universal queries on a finite relation.
+
+Each target is a whole output tuple. Positive clauses retain their alternatives;
+separately witnessed existential queries do not identify a joint output tuple.
+"""
+function constrain_relation(known::FiniteRelation{S,T},queries) where {S,T}
+    required=Dict(x=>Set{T}() for x in known.source)
+    for (x,y) in keys(known.evidence)
+        push!(required[x],y)
+    end
+    allowed=Dict(x=>copy(x in known.covered ? required[x] : known.target) for x in known.source)
+    clauses=Dict(x=>NamedTuple[] for x in known.source)
+    unresolved=NamedTuple[]
+    for q in queries
+        q.input in known.source && issubset(q.targets,known.target) ||
+            throw(ArgumentError("Relation query is outside its declared domain"))
+        q.quantifier in (:exists,:forall) || throw(ArgumentError("Unsupported relation query quantifier"))
+        q.answer isa Truth || throw(ArgumentError("Relation query requires an evidence truth value"))
+        if q.answer==unknown_truth || !get(q,:exact,true) || q.input in known.failed
+            push!(unresolved,q)
+            continue
+        end
+        if q.quantifier==:exists && q.answer==disproven
+            setdiff!(allowed[q.input],q.targets)
+        elseif q.quantifier==:forall && q.answer==proven
+            intersect!(allowed[q.input],q.targets)
+        else
+            members=q.quantifier==:exists ? Set{T}(q.targets) : setdiff(known.target,q.targets)
+            push!(clauses[q.input],(;members,reads=get(q,:reads,())))
+        end
+    end
+    conflicts=NamedTuple[]
+    requirements=NamedTuple[]
+    for x in sort!(collect(known.source);by=repr)
+        for output in setdiff(required[x],allowed[x])
+            push!(conflicts,(;input=x,output,reason=:excluded_witness))
+        end
+        for clause in clauses[x]
+            choices=intersect(clause.members,allowed[x])
+            if isempty(choices)
+                push!(conflicts,(;input=x,reason=:empty_required_clause,clause.reads))
+            elseif length(choices)==1
+                push!(required[x],only(choices))
+            elseif isdisjoint(choices,required[x])
+                push!(requirements,(;input=x,choices,clause.reads))
+            end
+        end
+    end
+    filter!(r->isdisjoint(r.choices,required[r.input]),requirements)
+    unique=isempty(conflicts) && all(required[x]==allowed[x] for x in known.source)
+    return (;required,allowed,requirements,conflicts,unresolved,unique)
+end
+
+"""Largest suffix allowed by a fixed prefix and an input-dependent result domain.
+
+When the prefix is open, the bound is conditional on its currently known rows.
+The bound is a mathematical relation, with reachability reported separately.
+"""
+function right_relation_residual(prefix::FiniteRelation{S,M},targets,allowed) where {S,M}
+    result=Dict(m=>Set(targets) for m in prefix.target)
+    sources=Dict(m=>Set{S}() for m in prefix.target)
+    for (x,m) in keys(prefix.evidence)
+        push!(sources[m],x)
+        intersect!(result[m],allowed[x])
+    end
+    return (;allowed=result,sources,exact=prefix.complete && isempty(prefix.failed))
+end
+
+"""Largest prefix allowed by a fixed suffix. Empty suffix rows remain visible."""
+function left_relation_residual(inputs,suffix::FiniteRelation{M,T},allowed) where {M,T}
+    outcomes=Dict(m=>Set{T}() for m in suffix.source)
+    for (m,z) in keys(suffix.evidence)
+        push!(outcomes[m],z)
+    end
+    result=Dict(x=>Set(m for (m,outputs) in outcomes if issubset(outputs,allowed[x])) for x in inputs)
+    return (;allowed=result,outcomes,exact=suffix.complete && isempty(suffix.failed))
+end
+
+function residual_coverage(prefix::FiniteRelation, bound, required)
+    absent=NamedTuple[]
+    for (x,result) in required
+        via=post_image(prefix,(x,))
+        for z in result
+            any(m->z in bound.allowed[m],via) && continue
+            push!(absent,(;input=x,output=z,via=sort!(collect(via);by=repr),
+                reason=bound.exact ? :uncovered_required_output : :open_prefix))
+        end
+    end
+    return absent
+end
+
 function compose_relations(left::FiniteRelation{S,T},right::FiniteRelation{T,U};max_work,guard=nothing) where {S,T,U}
     right.source == left.target || throw(ArgumentError("Composition domains differ"))
     positive_integer(max_work) || throw(ArgumentError("Invalid relation work limit"))

@@ -61,6 +61,41 @@ end
     @test isempty(TC.safe_precondition(cut,Set([3]),domain,domain,domain))
 end
 
+@testset "Output queries constrain a relation without guessing the unread tuple" begin
+    outputs=Set([(:left,1),(:right,1),(:left,2)])
+    unknown=TC.finite_relation([:before],outputs,();complete=false)
+    function observe(quantifier,targets,answer;exact=true)
+        return (;input=:before,quantifier,targets=Set(targets),answer,exact,reads=["source"])
+    end
+    compatible=[observe(:exists,[(:left,1),(:right,1)],TC.proven),
+        observe(:exists,[(:left,1),(:left,2)],TC.proven),
+        observe(:exists,[(:left,2)],TC.disproven;exact=false)]
+    uncertain=TC.constrain_relation(unknown,compatible)
+    @test isempty(uncertain.required[:before]) && uncertain.allowed[:before]==outputs
+    @test length(uncertain.requirements)==2 && length(uncertain.unresolved)==1 && !uncertain.unique
+    facts=[observe(:exists,[(x,y)],x==:left && y==2 ? TC.proven : TC.disproven) for (x,y) in outputs]
+    recovered=TC.constrain_relation(unknown,facts)
+    @test isempty(recovered.conflicts) && recovered.unique && recovered.required[:before]==Set([(:left,2)])
+    conflict=TC.constrain_relation(unknown,[facts;observe(:forall,[(:right,1)],TC.proven)])
+    @test only(conflict.conflicts).reason==:empty_required_clause
+end
+
+@testset "Both residuals preserve the same joint rows and retain unreachable interfaces" begin
+    prefix=TC.finite_relation([:a,:b],[:shared,:unused],[(x,:shared,[string(x)]) for x in (:a,:b)])
+    goals=Dict(:a=>Set([:left]),:b=>Set([:right]))
+    bound=TC.right_relation_residual(prefix,[:left,:right],goals)
+    @test bound.exact && isempty(bound.allowed[:shared]) && isempty(bound.sources[:unused])
+    @test bound.allowed[:unused]==Set([:left,:right])
+    absent=TC.residual_coverage(prefix,bound,goals)
+    @test length(absent)==2 && all(p.reason==:uncovered_required_output && p.via==[:shared] for p in absent)
+    suffix=TC.finite_relation([:shared,:unused],[:left,:right],[(:shared,:left,["read"])])
+    reverse_bound=TC.left_relation_residual([:a,:b],suffix,goals)
+    @test reverse_bound.allowed==Dict(:a=>Set([:shared,:unused]),:b=>Set([:unused]))
+    open=TC.finite_relation(prefix.source,prefix.target,[(x,m,refs) for ((x,m),refs) in prefix.evidence];complete=false)
+    @test only(TC.residual_coverage(open,TC.right_relation_residual(open,[:left,:right],goals),
+        Dict(:a=>Set([:left])))).reason==:open_prefix
+end
+
 @testset "Probabilistic preimages use normalized distributions on verified successor domains" begin
     domain = Set(0:3)
     relation = TC.finite_relation(domain,domain,[(0,1,["a"]),(0,2,["b"]),(1,3,["c"])])
@@ -215,8 +250,9 @@ end
         return (model=TC.ActiveMechanism(rule,premise,String[],String[]),fragments=[part],expected=scope)
     end
     first, second = record("one",0x00),record("two",0x01)
-    @test !isnothing(TC.project_frame(first,before))
-    @test !isnothing(TC.project_frame(second,before))
+    left,right=TC.project_frame(first,before),TC.project_frame(second,before)
+    @test !isnothing(left) && !isnothing(right) && left!=right
     result = TC.compatible_frame_projection([first,second],scope,before)
-    @test result.conflict && isnothing(result.frame) && isnothing(result.choice)
+    @test isnothing(result.frame) && !TC.projection_allowed(result.contract)
+    @test !isnothing(result.probe)
 end

@@ -140,8 +140,15 @@ function executable_abstraction_split(model,left,right)
         l.complete && r.complete || continue
         a,b = Set(keys(l.branches)),Set(keys(r.branches))
         a==b && continue
-        push!(witnesses,(;action,left=sort!(collect(a);by=repr),right=sort!(collect(b);by=repr),
-            guaranteed=isdisjoint(a,b),reads=sort!(collect(union(l.dependencies,r.dependencies)))))
+        domain=union(a,b)
+        facts=[(;input,targets=Set([label]),quantifier=:exists,answer=label in accepted ? proven : disproven,
+            reads=dependencies) for (input,accepted,dependencies) in ((left,a,l.dependencies),(right,b,r.dependencies))
+            for label in domain]
+        bounds=constrain_relation(finite_relation([left,right],domain,();complete=false),facts)
+        bounds.unique || error("Complete public singleton queries did not determine the response relation")
+        lread,rread=bounds.required[left],bounds.required[right]
+        push!(witnesses,(;action,left=sort!(collect(lread);by=repr),right=sort!(collect(rread);by=repr),
+            guaranteed=isdisjoint(lread,rread),reads=sort!(collect(union(l.dependencies,r.dependencies)))))
     end
     return witnesses
 end

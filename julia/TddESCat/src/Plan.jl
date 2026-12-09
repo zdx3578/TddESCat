@@ -300,6 +300,20 @@ function policy_step_composition(model::PlanningModel{S,A,O},node,belief,goal) w
     end
     work=sum((get(fanout,m,0) for (_,m,_) in prefix);init=1)
     composition=compose_relations(left,right;max_work=work)
+    # A certificate one transition from every terminal branch has a known
+    # result relation. Use that requirement to check the actual shared interface.
+    terminal_horizon=all(c->isnothing(c.action) || all(k->isnothing(k.action),values(c.branches)),values(node.branches))
+    interface=if terminal_horizon
+        bound=right_relation_residual(left,goal,Dict(x=>goal for x in belief))
+        observed=Dict(x=>Set{S}() for x in belief)
+        for (x,z) in keys(composition.relation.evidence)
+            push!(observed[x],z)
+        end
+        absent=residual_coverage(left,bound,observed)
+        (;goal=sort!(collect(goal);by=repr),absent,exact=bound.exact)
+    else
+        nothing
+    end
     record_operation!("composition","sequential",length(prefix)+length(suffix)+composition.work) do
         (;starts=collect(belief),intermediates=collect(middle),action=node.action,
             left=prefix,right=suffix,left_covered=collect(prefix_known),left_failed=collect(prefix_failed),
@@ -308,9 +322,9 @@ function policy_step_composition(model::PlanningModel{S,A,O},node,belief,goal) w
             blocked=[(x,collect(m)) for (x,m) in composition.blocked],
             unresolved=[(x,collect(m)) for (x,m) in composition.unresolved],
             dependencies=sort!(unique([r for (_,_,reads) in Iterators.flatten((prefix,suffix)) for r in reads])),
-            consumer="finite_policy_certificate")
+            consumer="finite_policy_certificate",interface)
     end
-    return composition
+    return merge(composition,(;interface))
 end
 
 function finite_policy_certificate(model,node,belief,goal)
@@ -319,6 +333,7 @@ function finite_policy_certificate(model,node,belief,goal)
     validity=="ready" || return false
     consent=policy_step_composition(model,node,belief,goal)
     issubset(belief,consent.execution_complete) || return false
+    isnothing(consent.interface) || isempty(consent.interface.absent) || return false
     edges = observable_successors(model,belief,node.action;goal)
     return edges.complete && all(finite_policy_certificate(model,node.branches[o],states,goal)
         for (o,states) in edges.branches)

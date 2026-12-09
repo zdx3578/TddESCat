@@ -40,6 +40,16 @@ def finite_composition(body):
     verify(pairs=={(key(a),key(z)) for a,z in body["successors"]} and ready==set(map(key,body["ready"]))
            and dictionary(body["blocked"])==blocked and dictionary(body["unresolved"])==unresolved,
            "Sequential control eliminated a successor, unsupported intermediate binding or failed branch")
+    interface = body.get("interface")
+    if interface is not None:
+        goal = set(map(key, interface["goal"]))
+        exact = starts == left_known and not left_failed
+        failure = "uncovered_required_output" if exact else "open_prefix"
+        missing = {(a, z, frozenset(left[a]), failure) for a, z in pairs if z not in goal}
+        actual = {(key(row["input"]), key(row["output"]), frozenset(map(key, row["via"])), row["reason"])
+                  for row in interface["absent"]}
+        verify(actual == missing and interface["exact"] is exact,
+               "The composed interface lost a required terminal response or promoted an open prefix")
     return {"joined":bool(pairs),"multiple":any(sum(x==a for x,_ in pairs)>1 for a in starts),
             "empty":any(not left[a] or any(m in right_known and not right[m] for m in left[a]) for a in starts),
             "blocked":bool(blocked or left_failed),"unknown":bool(unresolved)}
