@@ -186,13 +186,56 @@ class FeedbackLedger:
                 status = row["status"]
             else:
                 raise ValueError("Feedback already has a current claimant or is closed")
-            token = uuid4().hex
-            db.execute("""
-                UPDATE issues SET generation=generation+1, status=?, consumer=?, claim=? WHERE id=?
-            """, (status, consumer, token, issue))
-            row = db.execute("SELECT * FROM issues WHERE id=?", (issue,)).fetchone()
-            self._history(db, row, "claimed", dict(receipt=token))
-            return dict(row)
+            return dict(self._grant_claim(db, issue, consumer, status))
+
+    def _grant_claim(self, db, issue, consumer, status):
+        token = uuid4().hex
+        db.execute("""
+            UPDATE issues SET generation=generation+1, status=?, consumer=?, claim=? WHERE id=?
+        """, (status, consumer, token, issue))
+        row = db.execute("SELECT * FROM issues WHERE id=?", (issue,)).fetchone()
+        self._history(db, row, "claimed", dict(receipt=token))
+        return row
+
+    def claim_next(self, consumer):
+        """Resume unfinished repair work or atomically claim the oldest routed issue."""
+        if not isinstance(consumer, str) or not consumer.strip():
+            raise ValueError("A claim needs a persistent execution session identity")
+        with self.transaction() as db:
+            # The discovery or reopen record carries the same evidence as its
+            # originating occurrence. An old build can still report afterward.
+            row = db.execute("""
+                WITH version_notices AS (
+                    SELECT h.issue, h.version, MIN(o.notice) AS first_notice
+                    FROM history h JOIN occurrences o ON o.issue=h.issue AND o.body=h.evidence
+                    WHERE h.status IN ('discovered','reopened')
+                    GROUP BY h.issue, h.version
+                )
+                SELECT i.*, v.first_notice
+                FROM issues i JOIN version_notices v ON v.issue=i.id AND v.version=i.version
+                JOIN occurrences o ON o.issue=i.id AND o.notice>=v.first_notice
+                    AND json_extract(o.body,'$.build') IS i.build
+                JOIN notices n ON n.sequence=o.notice
+                WHERE (i.consumer=? AND i.status IN ('claimed','reproduced'))
+                   OR (i.status='discovered' AND (n.consumer IS NULL OR n.consumer=?))
+                ORDER BY i.status='discovered', n.sequence, i.rowid
+                LIMIT 1
+            """, (consumer, consumer)).fetchone()
+            if row is None:
+                return None
+            first_notice = row["first_notice"]
+            if row["status"] == "discovered":
+                row = self._grant_claim(db, row["id"], consumer, "claimed")
+            result = dict(row)
+            result.pop("first_notice", None)
+            sources = db.execute("""
+                SELECT o.notice,o.body FROM occurrences o JOIN notices n ON n.sequence=o.notice
+                WHERE o.issue=? AND o.notice>=? AND json_extract(o.body,'$.build') IS ?
+                  AND (n.consumer IS NULL OR n.consumer=?)
+                ORDER BY o.notice,o.body
+            """, (row["id"], first_notice, row["build"], consumer))
+            result["occurrences"] = [dict(sequence=r["notice"], **json.loads(r["body"])) for r in sources]
+            return result
 
     def record(self, claim, evidence):
         stage = evidence.get("stage")

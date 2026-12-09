@@ -11006,6 +11006,9 @@ def main():
     claim.add_argument("--consumer", required=True)
     claim.add_argument("--version", type=int)
     claim.add_argument("--replace-generation", type=int)
+    next_claim = operations.add_parser("claim-next", help="Resume or claim the next routed repair")
+    next_claim.add_argument("--audit-dir", required=True, type=Path)
+    next_claim.add_argument("--consumer", required=True)
     record = operations.add_parser("record")
     record.add_argument("--audit-dir", required=True, type=Path)
     record.add_argument("--claim", required=True)
@@ -11042,6 +11045,8 @@ def main():
         elif args.feedback_operation == "claim":
             result = ledger.claim(args.issue, args.consumer, version=args.version,
                                   replace_generation=args.replace_generation)
+        elif args.feedback_operation == "claim-next":
+            result = ledger.claim_next(args.consumer)
         else:
             result = ledger.record(args.claim, json.loads(args.evidence.read_bytes()))
         print(json.dumps(result, ensure_ascii=False, indent=2))
