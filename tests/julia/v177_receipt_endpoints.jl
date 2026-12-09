@@ -18,13 +18,19 @@ end
     pulse[5,4]=0x07
     prior=endpoint_entry(1,0,[base])
     receipt=endpoint_entry(2,1,[pulse,copy(pulse),base])
+    choice=(;action=receipt.observation.action,source=:base,question=nothing,control=nothing)
+    decision=Dict("receipt_endpoint_reuse_version"=>1)
+    sealed=T.receipt_dispatch_inputs(decision,"decision",prior.event["event_id"],nothing,choice)
+    @test sealed.decision_record["receipt_endpoint_reuse_version"]==1
+    legacy=T.receipt_dispatch_inputs(Dict(),"old-decision",prior.event["event_id"],nothing,choice)
+    @test !haskey(legacy.decision_record,"receipt_endpoint_reuse_version")
     regions=T.receipt_regions(receipt;previous=prior)
     effects=T.observed_effects(prior,receipt;after_regions=regions)
     pattern=regions.pattern
     @test effects.pattern === pattern
     adjacent=copy.([w.edits for w in pattern.windows])
     independent=[T.receipt_window(base,phase,:aligned).edits for phase in receipt.observation.frames]
-    endpoint_view=T.receipt_endpoint_view(pattern)
+    endpoint_view=T.receipt_endpoint_view(pattern;track_readers=true)
     @test isnothing(endpoint_view.edits)
 
     function observation(endpoint_view)
@@ -37,6 +43,7 @@ end
     @test built==independent && built[1]===built[2]
     @test shared.phase_response==original.phase_response
     @test shared.phase_response.final_recovery
+    @test endpoint_view.readers==Set([:phase_response_summary])
     @test shared.residual_questions==original.residual_questions
     @test !isempty(shared.residual_questions)
     knowledge=T.OnlineKnowledge()
@@ -54,9 +61,16 @@ end
     readings=T.phase_response_readings(contracts,before,after,receipt.event,pattern;endpoint_view)
     @test readings==T.phase_response_readings(contracts,before,after,receipt.event,pattern)
     @test only(values(readings)).observed.values==query.response
+    original_object=T.record_action_object!(T.DependencyIndex(),prior,receipt,pattern,"decision",(),(),Dict())
+    @test isnothing(T.receipt_endpoint_reuse(endpoint_view,shared.phase_response,original_object))
     object=T.record_action_object!(T.DependencyIndex(),prior,receipt,pattern,"decision",(),(),Dict();endpoint_view)
-    @test object==T.record_action_object!(T.DependencyIndex(),prior,receipt,pattern,"decision",(),(),Dict())
+    @test object==original_object
     @test [p.from_before.changed for p in object.phases]==[2,2,0]
+    reuse=T.receipt_endpoint_reuse(endpoint_view,shared.phase_response,object)
+    @test reuse.event==receipt.event["event_id"] && reuse.before==prior.event["event_id"] && reuse.before_phase==0
+    @test getproperty.(reuse.readers,:reader)==["phase_response_summary","action_object_observation"]
+    @test all(r->r.proof==reuse.proof,reuse.readers)
+    @test getproperty.(reuse.readers,:result)==[shared.phase_response.scope,T.semantic_hash(object.phases)]
     @test T.receipt_window_counts(pattern;include_edits=true,endpoint_view)==
         T.receipt_window_counts(pattern;include_edits=true)
     @test T.receipt_endpoint_edits(pattern,endpoint_view) === built
@@ -72,9 +86,10 @@ end
                     endpoint_entry(2,0,[pulse,base];reset=true),
                     endpoint_entry(2,1,[zeros(UInt8,1,1),base]))
         old=T.receipt_pattern(prior,crossed)
-        local_view=T.receipt_endpoint_view(old)
+        local_view=T.receipt_endpoint_view(old;track_readers=true)
         @test T.receipt_endpoint_edits(old,local_view)==T.receipt_endpoint_edits(old)
         @test all(isnothing,T.receipt_endpoint_edits(old,local_view))
         @test isnothing(T.phase_response_summary(old;endpoint_view=local_view))
+        @test isempty(local_view.readers)
     end
 end

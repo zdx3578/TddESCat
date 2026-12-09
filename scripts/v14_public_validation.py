@@ -9878,6 +9878,37 @@ def action_object_observation(event, previous, response, decision_sha):
                 public_facts=dict(before=facts(prior), after=facts(response)), boundary=boundary)
 
 
+def receipt_endpoint_reuse_at_dispatch(decision, session):
+    version = session.get("receipt_endpoint_reuse_version", 0)
+    recorded = decision.get("receipt_endpoint_reuse_version", 0)
+    if type(recorded) is not int or recorded != version:
+        raise ValueError("Receipt endpoint reuse version differs between the sealed decision and session")
+    return version == 1 and not session.get("frozen", False)
+
+
+def checked_receipt_endpoint_reuse(check, observation, phase_response, before_phase):
+    """Link the shared input to outputs already rebuilt from the original frames."""
+    expected = None
+    if observation is not None and phase_response is not None:
+        source = observation["source"]
+        phases = [{k: phase[k] for k in ("phase", "extent", "alignment", "from_before")}
+                  for phase in observation["phases"]]
+        material = dict(schema_version=1, before_phase=before_phase, boundary=observation["boundary"], phases=phases,
+                        **{k: source[k] for k in ("event", "before", "before_response", "response",
+                                                  "pre_action_cutoff", "observed_at")})
+        proof = semantic_digest(material)
+        expected = dict(schema_version=1, event=source["event"], before=source["before"], before_phase=before_phase,
+                        proof=proof, readers=[
+                            dict(reader="phase_response_summary", proof=proof, result=phase_response["scope"]),
+                            dict(reader="action_object_observation", proof=proof,
+                                 result=semantic_digest(observation["phases"])),
+                        ])
+    reported = check.get("receipt_endpoint_reuse")
+    if reported != expected or (expected is not None and semantic_digest(reported) != semantic_digest(expected)):
+        raise ValueError("Shared endpoint proof or its ordinary readers differ from the original phase outputs")
+    return expected
+
+
 def current_action_object_phase(state, context, scope):
     phases = state.get("phase_interpretations")
     if phases is not None:
@@ -10160,6 +10191,7 @@ def audit_game(public, game, *, window_snapshot=None):
     receipt_hashes = []
     history_reinterpretations=0
     action_object_units, action_object_counts = {}, Counter()
+    receipt_endpoint_reuses = []
     sequence_phase_path = public/"learning/sequence-corpus.json"
     sequence_phase_corpus = (json.loads(sequence_phase_path.read_bytes())
                              if window_snapshot is None and sequence_phase_path.is_file() else {})
@@ -10277,6 +10309,10 @@ def audit_game(public, game, *, window_snapshot=None):
     phase_response_version=closure_session.get("phase_response_contract_version",0)
     if type(phase_response_version) is not int or phase_response_version not in (0,1,2):
         raise ValueError("Unsupported ordered phase contract version")
+    receipt_endpoint_reuse_version=closure_session.get("receipt_endpoint_reuse_version",0)
+    if (type(receipt_endpoint_reuse_version) is not int or receipt_endpoint_reuse_version not in (0,1)
+            or receipt_endpoint_reuse_version and not (phase_response_version and action_object_version)):
+        raise ValueError("Unsupported receipt endpoint reuse version")
     if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5,6,7):
         raise ValueError("Unsupported effect read dependency version")
     effect_read_origins={}
@@ -10471,6 +10507,7 @@ def audit_game(public, game, *, window_snapshot=None):
             attempted.add(binding_key)
             decision_bytes = (public / "decisions" / (command + ".json")).read_bytes()
             decision, prediction = read_public_decision_and_prediction(public, command + ".json", decision_bytes=decision_bytes)
+            verify_endpoint_reuses = receipt_endpoint_reuse_at_dispatch(decision, closure_session)
             check = json.loads((public / "checks" / (command + ".json")).read_bytes())
             query_obligations=decision.get("abstract_query_obligations")
             if query_obligations != check.get("abstract_query_obligations"):
@@ -10620,8 +10657,9 @@ def audit_game(public, game, *, window_snapshot=None):
             question_effects = {}
             construction_sources = checked_construction_sources(check,event,prior,response,
                 required=new_comparison_version==1 and not closure_session.get("frozen",False))
-            if phase_response_version and not closure_session.get("frozen",False) and not raw_dispatch:
-                checked_phase_response_observation(check,event,prior,response)
+            phase_observation = None
+            if phase_response_version and not closure_session.get("frozen",False) and (not raw_dispatch or verify_endpoint_reuses):
+                phase_observation = checked_phase_response_observation(check,event,prior,response)
             joint_output_gains=[] if closure_session.get("cognitive_closure_version",0)>=26 or "joint_output_gains" in check else None
             output_observation_gains=[]
             typed_control_gains=[]
@@ -10828,6 +10866,11 @@ def audit_game(public, game, *, window_snapshot=None):
                     role_bindings=role_bindings if action_object_version>=2 else None,
                     interpretation_reads=action_object_version>=3,scoped_interpretations=action_object_version>=4,
                     prediction=prediction))
+            endpoint_reuse = checked_receipt_endpoint_reuse(check,
+                action_object_units[ref]["observation"] if verify_endpoint_reuses else None,
+                phase_observation, len(prior["frame"])-1)
+            if endpoint_reuse is not None:
+                receipt_endpoint_reuses.append(endpoint_reuse)
             if residual_omission_readings:
                 residual_omission_history.update(residual_omission_probe(declared_by_ref[q])["scope"]
                     for q, reading in residual_omission_readings.items() if reading["actual"] is not None)
@@ -10904,6 +10947,8 @@ def audit_game(public, game, *, window_snapshot=None):
                     None if preceding_pending is None else sorted(preceding_pending), construction_coverage)
                 if guard_uses:
                     window_rows[ref]["guard_method_uses"] = guard_uses
+                if endpoint_reuse is not None:
+                    window_rows[ref]["receipt_endpoint_reuse"] = endpoint_reuse
             effects = evidence.get("effects", ())
             obligations.append({"queries": queries, "action_consumer": uses,"verified_ports":facts,
                 "selected_experiment_queries":sorted({p["ref"] for p in facts}&requested),
@@ -10975,6 +11020,7 @@ def audit_game(public, game, *, window_snapshot=None):
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "source_semantics":dict(source_semantics),"endpoint_history_reinterpretations":history_reinterpretations,
         **({"action_object_units":dict(action_object_counts)} if action_object_version else {}),
+        **({"receipt_endpoint_reuses":receipt_endpoint_reuses} if receipt_endpoint_reuse_version else {}),
         **({"sequence_phase_dependencies":sequence_phase} if sequence_phase is not None else {}),
         "verified_support_relations":len(verified_support_relations),
         "support_prediction_uses":support_prediction_uses,

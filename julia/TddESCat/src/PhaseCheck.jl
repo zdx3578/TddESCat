@@ -13,11 +13,11 @@ function receipt_edit_map(edits)
 end
 
 """A public query for the exact support that changes mid-receipt and later recovers."""
-function recovering_phase_query(pattern;endpoint_view=nothing)
+function recovering_phase_query(pattern;endpoint_view=nothing,reader=nothing)
     (isnothing(pattern) || pattern.boundary != :continuous || length(pattern.windows) < 2 ||
         any(w->w.alignment != :aligned,pattern.windows) ||
         all(w->isempty(w.edits),@view(pattern.windows[1:end-1]))) && return nothing
-    edits = receipt_edit_map.(receipt_endpoint_edits(pattern,endpoint_view))
+    edits = receipt_edit_map.(receipt_endpoint_edits(pattern,endpoint_view;reader))
     baseline = Dict{Pixel,UInt8}()
     for phase in @view(edits[1:end-1]), (point,(old,_)) in phase
         haskey(last(edits),point) || (baseline[point] = old)
@@ -66,7 +66,7 @@ function phase_prediction_result(expected, actual)
 end
 
 function phase_response_summary(pattern;endpoint_view=nothing)
-    query = recovering_phase_query(pattern;endpoint_view)
+    query = recovering_phase_query(pattern;endpoint_view,reader=:phase_response_summary)
     isnothing(query) && return nothing
     prior = hex2bytes(query.initial)
     phases = [(;phase=i-1,digest=content_hash(hex2bytes(values)),

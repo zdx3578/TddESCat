@@ -1,8 +1,11 @@
 import copy
+import hashlib
 import unittest
 
 from scripts.v14_public_validation import (
-    action_object_observation, checked_action_object_unit, checked_sequence_phase_dependencies, semantic_digest,
+    action_object_observation, checked_action_object_unit, checked_phase_response_observation,
+    checked_receipt_endpoint_reuse, checked_sequence_phase_dependencies, receipt_endpoint_reuse_at_dispatch,
+    semantic_digest,
 )
 
 
@@ -13,6 +16,64 @@ class ActionObjectEvidenceTest(unittest.TestCase):
         response = dict(game_id="synthetic", guid="session", frame=frames, state="NOT_FINISHED",
                         levels_completed=0, win_levels=2, available_actions=[1, 2], full_reset=False)
         return event, response
+
+    def test_missing_endpoint_reuse_session_version_cannot_disable_a_sealed_requirement(self):
+        decision = {"receipt_endpoint_reuse_version": 1}
+        session = {"receipt_endpoint_reuse_version": 1, "frozen": False}
+        self.assertTrue(receipt_endpoint_reuse_at_dispatch(decision, session))
+        with self.assertRaisesRegex(ValueError, "version differs between the sealed decision and session"):
+            receipt_endpoint_reuse_at_dispatch(decision, {"frozen": False})
+        with self.assertRaisesRegex(ValueError, "version differs between the sealed decision and session"):
+            receipt_endpoint_reuse_at_dispatch({}, session)
+        with self.assertRaisesRegex(ValueError, "version differs between the sealed decision and session"):
+            receipt_endpoint_reuse_at_dispatch({"receipt_endpoint_reuse_version": True}, session)
+        self.assertFalse(receipt_endpoint_reuse_at_dispatch(decision, dict(session, frozen=True)))
+        self.assertFalse(receipt_endpoint_reuse_at_dispatch({}, {}))
+        self.assertFalse(receipt_endpoint_reuse_at_dispatch({"receipt_endpoint_reuse_version": 0}, {}))
+
+    def test_receipt_endpoint_reuse_checks_original_inputs_and_both_reader_results(self):
+        base = [[0, 0], [0, 0]]
+        pulse = [[0, 0], [3, 0]]
+        previous = self.packet(2, 1, [pulse, base])
+        event, response = self.packet(3, 2, [pulse, pulse, base])
+        scope = semantic_digest(dict(shape=[2, 2], points=[[0, 1]], initial="00", response=["03", "03", "00"]))
+        summary = dict(scope=scope, shape=[2, 2], point_count=1, scope_digest=semantic_digest([[0, 1]]),
+                       phases=[dict(phase=i, digest=hashlib.sha256(bytes([value])).hexdigest(), changed=int(value != 0))
+                               for i, value in enumerate([3, 3, 0])],
+                       final_recovery=True, causal_status="unresolved")
+        check = dict(public_relation_feedback=dict(phase_response=summary))
+        phase_read = checked_phase_response_observation(check, event, previous[1], response)
+        observation = action_object_observation(event, previous, response, "decision-3")
+        check["action_object_unit"] = dict(observation, contract_version=1, revisions=[])
+        units = {}
+        checked_action_object_unit(check, {}, previous, event, response, "decision-3", {}, units)
+        source = units[event["event_id"]]["observation"]
+
+        def edits(data, changed):
+            return dict(changed=changed, held=4-changed, edits=hashlib.sha256(data).hexdigest())
+
+        phases = [dict(phase=i, extent=[2, 2], alignment="aligned", from_before=reading)
+                  for i, reading in enumerate([edits(bytes([0, 1, 0, 3]), 1)]*2 + [edits(b"", 0)])]
+        proof = semantic_digest(dict(schema_version=1, event="event-3", before="event-2", before_phase=1,
+                                     before_response="blob-2", response="blob-3", pre_action_cutoff=2, observed_at=3,
+                                     boundary="continuous", phases=phases))
+        reads = [dict(reader="phase_response_summary", proof=proof, result=scope),
+                 dict(reader="action_object_observation", proof=proof, result=semantic_digest(source["phases"]))]
+        reuse = dict(schema_version=1, event="event-3", before="event-2", before_phase=1, proof=proof, readers=reads)
+        check["receipt_endpoint_reuse"] = reuse
+        self.assertEqual(checked_receipt_endpoint_reuse(check, source, phase_read, 1), reuse)
+        for changed in (None, dict(reuse, proof="old-contents"), dict(reuse, before_phase=0), dict(reuse, readers=reads[:1]),
+                        dict(reuse, readers=[dict(reads[0], result="foreign-scope"), reads[1]])):
+            tampered = dict(check)
+            if changed is None:
+                del tampered["receipt_endpoint_reuse"]
+            else:
+                tampered["receipt_endpoint_reuse"] = changed
+            with self.assertRaisesRegex(ValueError, "Shared endpoint proof"):
+                checked_receipt_endpoint_reuse(tampered, source, phase_read, 1)
+        self.assertIsNone(checked_receipt_endpoint_reuse({}, source, None, 1))
+        with self.assertRaisesRegex(ValueError, "Shared endpoint proof"):
+            checked_receipt_endpoint_reuse(check, source, None, 1)
 
     def test_immutable_observation_and_prospectively_separated_revisions(self):
         initial = [[0, 0], [0, 0]]

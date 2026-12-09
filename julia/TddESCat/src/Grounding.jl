@@ -325,16 +325,23 @@ end
 mutable struct ReceiptEndpointView
     pattern::ReceiptPattern
     edits::Union{Nothing,Vector{Union{Nothing,Vector{UInt8}}}}
+    readers::Union{Nothing,Set{Symbol}}
 end
 
-receipt_endpoint_view(pattern) = isnothing(pattern) || length(pattern.windows)<2 ? nothing : ReceiptEndpointView(pattern,nothing)
+function receipt_endpoint_view(pattern;track_readers=false)
+    (isnothing(pattern) || length(pattern.windows)<2) && return nothing
+    return ReceiptEndpointView(pattern,nothing,track_readers ? Set{Symbol}() : nothing)
+end
 
-receipt_endpoint_edits(pattern,::Nothing) = receipt_endpoint_edits(pattern)
+receipt_endpoint_edits(pattern,::Nothing;reader=nothing) = receipt_endpoint_edits(pattern)
 
-function receipt_endpoint_edits(pattern,view::ReceiptEndpointView)
+function receipt_endpoint_edits(pattern,view::ReceiptEndpointView;reader=nothing)
     pattern === view.pattern || throw(ArgumentError("Endpoint edits belong to another receipt pattern"))
     if isnothing(view.edits)
         view.edits = receipt_endpoint_edits(pattern)
+    end
+    if !isnothing(view.readers) && !isnothing(reader)
+        push!(view.readers,reader)
     end
     return view.edits
 end

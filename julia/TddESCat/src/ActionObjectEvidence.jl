@@ -21,7 +21,7 @@ function action_object_observation(pattern, before, after, decision;endpoint_vie
         changed=length(edits)÷4
         return (;changed,held=prod(shape)-changed,edits=content_hash(edits))
     end
-    endpoints=receipt_endpoint_edits(pattern,endpoint_view)
+    endpoints=receipt_endpoint_edits(pattern,endpoint_view;reader=:action_object_observation)
     phases=[(;phase=i-1,extent=w.after_size,alignment=string(w.alignment),
         adjacent=observed(w.alignment==:aligned ? w.edits : nothing,w.after_size),
         from_before=observed(endpoints[i],w.after_size)) for (i,w) in enumerate(pattern.windows)]
@@ -41,6 +41,22 @@ function action_object_observation(pattern, before, after, decision;endpoint_vie
         alternatives,open_world=true)
     initial=(;body...,version=semantic_hash(body))
     return (;source,initial,phases,public_facts,boundary=string(pattern.boundary))
+end
+
+function receipt_endpoint_reuse(view,phase_response,observation)
+    readers=(:phase_response_summary,:action_object_observation)
+    (isnothing(view) || isnothing(view.readers) || isnothing(phase_response) ||
+        !all(in(view.readers),readers)) && return nothing
+    pattern,source=view.pattern,observation.source
+    pattern.event==source.event && pattern.before==source.before ||
+        error("Shared endpoint edits lost their original action observation")
+    phases=[(;p.phase,p.extent,p.alignment,p.from_before) for p in observation.phases]
+    material=(;schema_version=1,source.event,source.before,source.before_response,source.response,
+        source.pre_action_cutoff,source.observed_at,pattern.before_phase,observation.boundary,phases)
+    proof=semantic_hash(material)
+    results=(phase_response.scope,semantic_hash(observation.phases))
+    return (;schema_version=1,source.event,source.before,pattern.before_phase,proof,
+        readers=[(;reader=string(reader),proof,result) for (reader,result) in zip(readers,results)])
 end
 
 function phase_object_interpretation(evidence,event)
