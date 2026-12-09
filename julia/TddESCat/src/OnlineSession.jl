@@ -991,7 +991,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     if action_object_version>=1
         check_record["action_object_unit"]=record_action_object!(knowledge.dependencies,entry,resulting,
             after_regions.pattern,ticket.decision_sha256,action_object_history,contracts,phase_responses;
-            role_answers=action_object_version>=2 ? role_bindings : (;),interpretation_reads=action_object_version>=3)
+            role_answers=action_object_version>=2 ? role_bindings : (;),interpretation_reads=action_object_version>=3,
+            scoped_interpretations=action_object_version>=4)
     end
     isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
     if multiple_controls

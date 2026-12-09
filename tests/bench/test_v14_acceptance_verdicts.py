@@ -1,6 +1,8 @@
+import json
 import unittest
 from copy import deepcopy
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from scripts import v14_public_validation as validation
@@ -39,6 +41,41 @@ class ActionObjectInterpretationTests(unittest.TestCase):
         units["source"]["latest"] = "superseded-version"
         with self.assertRaisesRegex(ValueError, "changed its current action"):
             validation.checked_action_object_reads(check, decision, prediction, event, verified, units)
+
+    def test_ordinary_reads_keep_the_version_of_their_scope(self):
+        model = dict(kind="scene_invariant", version="same-model")
+        phases = {("scene", scope): dict(context="scene", scope=scope, issued_at="previous",
+                                       issued_sequence=3, models=[model], version=scope)
+                  for scope in ("first", "second")}
+        units = {"source": dict(latest="history-only-revision", phase_interpretations=phases,
+                                observation=dict(source=dict(before="original-before"),
+                                                 initial=dict(unit="original-unit")))}
+        query = dict(context="scene", scope="first", before_ref="previous", action={"id": 2},
+                     sources=[dict(event="source", before="original-before")],
+                     alternatives=[dict(model, expected=["unchanged"])])
+        self.assertEqual(validation.action_object_phase_read(units, query)["version"], "first")
+        del phases["scene", "first"]
+        self.assertIsNone(validation.action_object_phase_read(units, query))
+        self.assertEqual(validation.action_object_phase_read(units, dict(query, scope="second"))["version"], "second")
+
+    def test_original_game_audit_accepts_the_published_interpretation_contracts(self):
+        with TemporaryDirectory() as directory:
+            public = Path(directory)
+            (public / "events").mkdir()
+            (public / "events/e-test-c000000001.json").touch()
+            (public / "learning").mkdir()
+            session = public / "learning/session.json"
+            with (patch.object(validation, "tracks_source_semantics", return_value=False),
+                  patch.object(validation, "tracks_cognitive_closure", return_value=True),
+                  patch.object(validation, "read_public_file", side_effect=FileNotFoundError("original cognitive head"))):
+                for version in (0, 1, 2, 3, 4):
+                    with self.subTest(version=version), self.assertRaisesRegex(FileNotFoundError, "original cognitive head"):
+                        session.write_text(json.dumps(dict(frozen=False, action_object_contract_version=version)))
+                        validation.audit_game(public, "test")
+                for version in (True, 5):
+                    with self.subTest(version=version), self.assertRaisesRegex(ValueError, "Unsupported action–object"):
+                        session.write_text(json.dumps(dict(frozen=False, action_object_contract_version=version)))
+                        validation.audit_game(public, "test")
 
 
 class ProjectedEffectQualificationTests(unittest.TestCase):

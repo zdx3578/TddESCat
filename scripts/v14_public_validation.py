@@ -9824,18 +9824,27 @@ def action_object_observation(event, previous, response, decision_sha):
                 public_facts=dict(before=facts(prior), after=facts(response)), boundary=boundary)
 
 
+def current_action_object_phase(state, context, scope):
+    phases = state.get("phase_interpretations")
+    if phases is not None:
+        return phases.get((context, scope))
+    phase = state.get("phase_interpretation")
+    if phase is not None and (phase["context"], phase["scope"]) == (context, scope):
+        return dict(phase, version=state["latest"])
+    return None
+
+
 def action_object_phase_read(units, query):
     for source in query["sources"]:
         state = units.get(source["event"], {})
-        phase = state.get("phase_interpretation")
-        if (phase is None or phase["context"] != query["context"] or phase["scope"] != query["scope"]
-                or state["observation"]["source"]["before"] != source["before"]):
+        phase = current_action_object_phase(state, query["context"], query["scope"])
+        if phase is None or state["observation"]["source"]["before"] != source["before"]:
             continue
         for alternative in query["alternatives"]:
             model = {k:alternative[k] for k in ("kind", "version")}
             if model in phase["models"] and None not in alternative["expected"]:
                 return dict(source=source["event"], unit=state["observation"]["initial"]["unit"],
-                            version=state["latest"], issued_at=phase["issued_at"], before_ref=query["before_ref"],
+                            version=phase["version"], issued_at=phase["issued_at"], before_ref=query["before_ref"],
                             action=query["action"], context=query["context"], scope=query["scope"],
                             model=model, expected=alternative["expected"],
                             reads=sorted({source["before"], source["event"], phase["issued_at"]}))
@@ -9858,8 +9867,9 @@ def checked_action_object_reads(check, decision, prediction, event, verified_que
             continue
         question = contract["question"]
         state = units[read["source"]]
+        phase = current_action_object_phase(state, read["context"], read["scope"])
         if (read["before_ref"] != event["before_ref"] or read["action"] != event["action"]
-                or state["phase_interpretation"]["issued_sequence"] >= event["sequence"]
+                or phase["issued_sequence"] >= event["sequence"]
                 or not prediction or not set(read["reads"]) <= set(prediction["event_reads"])
                 or not any(p["question"] == question and p["action"] == event["action"]
                            and p.get("ready", True) and p.get("action_object_read") == read for p in proposals)):
@@ -9881,7 +9891,7 @@ def checked_action_object_reads(check, decision, prediction, event, verified_que
 
 
 def checked_action_object_unit(check, decision, previous, event, response, decision_sha, verified_questions, units, *,
-                               role_bindings=None, interpretation_reads=False, prediction=None):
+                               role_bindings=None, interpretation_reads=False, scoped_interpretations=False, prediction=None):
     """Rebuild both the original observation and every independently qualified later version."""
     observation = action_object_observation(event, previous, response, decision_sha)
     ref = event["event_id"]
@@ -9905,18 +9915,30 @@ def checked_action_object_unit(check, decision, previous, event, response, decis
                     source_reads=sorted({origin["before"],source,*history}), evidence=evidence)
         version = semantic_digest(body)
         revision = dict(body, version=version)
-        if interpretation_reads:
-            withdrawals = [dict(consumer=u["consumer"], version=state["latest"], superseded_by=version, withdrawn_at=ref)
-                           for u in state.get("uses", ()) if u["version"] == state["latest"]]
-            if withdrawals:
-                revision["withdrawals"] = sorted(withdrawals, key=lambda w:w["consumer"])
+        is_phase = evidence["kind"] == "phase_response_distinction"
+        if interpretation_reads and (is_phase or not scoped_interpretations):
             phase = None
-            if evidence["kind"] == "phase_response_distinction" and None not in evidence["observed_values"]:
+            if is_phase and None not in evidence["observed_values"]:
                 models = [{k:v[k] for k in ("kind", "version")} for v in evidence["verdicts"] if v["result"] == "supported"]
                 if models:
                     phase = dict(context=evidence["context"], scope=evidence["scope"], issued_at=ref,
                                  issued_sequence=event["sequence"], models=models)
-            state["phase_interpretation"] = phase
+            if scoped_interpretations:
+                key = (evidence["context"], evidence["scope"])
+                previous_phase = current_action_object_phase(state, *key)
+                scopes = state.setdefault("phase_interpretations", {})
+                if phase is None:
+                    scopes.pop(key, None)
+                else:
+                    scopes[key] = dict(phase, version=version)
+                retired = previous_phase["version"] if previous_phase is not None else None
+            else:
+                retired = state["latest"]
+                state["phase_interpretation"] = phase
+            withdrawals = [dict(consumer=u["consumer"], version=retired, superseded_by=version, withdrawn_at=ref)
+                           for u in state.get("uses", ()) if u["version"] == retired]
+            if withdrawals:
+                revision["withdrawals"] = sorted(withdrawals, key=lambda w:w["consumer"])
         revisions.append(revision)
         state["latest"] = version
         state["work"].add(evidence["work"])
@@ -10192,7 +10214,7 @@ def audit_game(public, game, *, window_snapshot=None):
     sequence_phase_version=closure_session.get("sequence_phase_dependency_version",0)
     if type(sequence_phase_version) is not int or sequence_phase_version not in (0,1):
         raise ValueError("Unsupported sequence phase dependency version")
-    if type(action_object_version) is not int or action_object_version not in (0,1,2):
+    if type(action_object_version) is not int or action_object_version not in (0,1,2,3,4):
         raise ValueError("Unsupported action–object contract version")
     visual_preparation_version=closure_session.get("visual_preparation_version",0)
     if type(visual_preparation_version) is not int or visual_preparation_version not in (0,1):
@@ -10748,7 +10770,8 @@ def audit_game(public, game, *, window_snapshot=None):
                 action_object_counts.update(checked_action_object_unit(check,decision,previous,event,response,
                     decision_sha,verified_questions,action_object_units,
                     role_bindings=role_bindings if action_object_version>=2 else None,
-                    interpretation_reads=action_object_version>=3,prediction=prediction))
+                    interpretation_reads=action_object_version>=3,scoped_interpretations=action_object_version>=4,
+                    prediction=prediction))
             if residual_omission_readings:
                 residual_omission_history.update(residual_omission_probe(declared_by_ref[q])["scope"]
                     for q, reading in residual_omission_readings.items() if reading["actual"] is not None)

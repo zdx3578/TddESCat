@@ -12,6 +12,54 @@ function action_object_entry(sequence, action, frames; completed=0)
     return (;observation,event)
 end
 
+@testset "Phase readers retain the latest proof in their own interpretation scope" begin
+    frame=fill(0x00,4,4)
+    action=Dict("id"=>1)
+    reset=action_object_entry(1,Dict("id"=>0),[frame])
+    entries=[reset;[action_object_entry(seq,action,[frame]) for seq in 2:6]]
+    index=TC.DependencyIndex()
+    options=(;interpretation_reads=true,scoped_interpretations=true)
+    sources=[(event="receipt-2",before="receipt-1")]
+    alternatives=[(kind=:scene_invariant,version="scene-v1",expected=["unchanged"])]
+    function record(seq;scope=nothing,history=(),refuted=false)
+        before,after=entries[seq-1],entries[seq]
+        pattern=TC.receipt_pattern(before,after)
+        contracts,answers=if isnothing(scope)
+            (),Dict()
+        else
+            before_ref=before.event["event_id"]
+            query=(;kind=:phase_response_contrast,context="scene",scope,before_ref,action,sources,alternatives)
+            read=TC.action_object_phase_read(index,query.context,scope,before_ref,action,sources,alternatives)
+            observed=(;event=after.event["event_id"],before_ref,action,response_blob=after.event["response_blob"],
+                values=[refuted ? "changed" : "unchanged"],
+                verdicts=[(;kind=:scene_invariant,version="scene-v1",result=refuted ? :refuted : :supported)])
+            ((;question="phase-$seq",public_query=query,action_object_read=read),),Dict(scope=>(;status=:resolved,observed))
+        end
+        return TC.record_action_object!(index,before,after,pattern,"decision-$seq",history,contracts,answers;options...)
+    end
+    record(2)
+    early=first(record(3;scope="first").revisions)
+    history=[(event="receipt-2",before="receipt-1",scope=(;transition="endpoint",definition="history-model"),
+        reads=(before="receipt-1",prefix=["receipt-1"]),work="new-endpoint-history")]
+    history_revision=only(record(4;history).revisions)
+    @test history_revision.previous==early.version && !hasproperty(history_revision,:withdrawals)
+    next_phase=first(record(5;scope="second").revisions)
+    function view(scope)
+        return TC.action_object_phase_read(index,"scene",scope,"receipt-5",action,sources,alternatives)
+    end
+    @test view("first").version==early.version
+    @test view("second").version==next_phase.version
+    @test early.version ∉ index.invalid
+
+    result=record(6;scope="first",refuted=true)
+    used=only(result.interpretation_uses)
+    withdrawal=only(first(result.revisions).withdrawals)
+    @test used.version==early.version && used.result=="refuted"
+    @test withdrawal.consumer==used.consumer && withdrawal.version==early.version
+    @test isnothing(view("first")) && early.version in index.invalid
+    @test view("second").version==next_phase.version && next_phase.version ∉ index.invalid
+end
+
 @testset "Original phase observations and later interpretations have separate identities" begin
     static=fill(0x00,4,4)
     changed=copy(static)
