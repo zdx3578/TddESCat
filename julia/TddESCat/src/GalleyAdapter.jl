@@ -24,8 +24,51 @@ function indexed_join_pairs(left_keys,right_keys)
     for (index,key) in enumerate(right_keys)
         push!(get!(Vector{Int},postings,key),index)
     end
-    absent = Int[]
-    return [(i,j) for (i,key) in enumerate(left_keys) for j in get(postings,key,absent)]
+    return joined_postings(left_keys,postings)
+end
+
+joined_postings(left_keys,postings) =
+    Tuple{Int,Int}[(i,j) for (i,key) in enumerate(left_keys) for j in get(postings,key,())]
+
+function refresh_join_right_index(previous,right_keys)
+    prior=isnothing(previous) ? Tuple[] : previous.keys
+    isequal(prior,right_keys) && !isnothing(previous) && return previous
+    postings=isnothing(previous) ? Dict{Tuple,BitSet}() : copy(previous.postings)
+    changed=Set{Tuple}()
+    function writable(key)
+        if key ∉ changed
+            postings[key]=copy(get(BitSet,postings,key))
+            push!(changed,key)
+        end
+        return postings[key]
+    end
+    for position in 1:max(length(prior),length(right_keys))
+        old=position<=length(prior) ? prior[position] : nothing
+        new=position<=length(right_keys) ? right_keys[position] : nothing
+        isequal(old,new) && continue
+        isnothing(old) || delete!(writable(old),position)
+        isnothing(new) || push!(writable(new),position)
+    end
+    for key in changed
+        isempty(postings[key]) && delete!(postings,key)
+    end
+    return (;keys=copy(right_keys),postings)
+end
+
+function incrementally_indexed_pairs(ledger,layout,left_keys,right_keys,waiting)
+    start=time_ns()
+    index=lock(ledger.lock) do
+        delay=Int(time_ns()-start)
+        waiting[]+=delay
+        stage=PHYSICAL_STAGE[]
+        isnothing(stage) || (stage.bridge+=delay)
+        stored=ledger.exact_joins.right_index
+        previous=!isnothing(stored) && isequal(stored.layout,layout) ? stored.index : nothing
+        updated=refresh_join_right_index(previous,right_keys)
+        ledger.exact_joins.right_index=(;layout,index=updated)
+        updated
+    end
+    return ExactJoinPairResult(joined_postings(left_keys,index.postings),"index")
 end
 
 function expected_join_pair_count(left_keys,right_keys)
@@ -55,14 +98,18 @@ function execute_join_backend(left_keys,right_keys,backend,schedule)
     return ExactJoinPairResult(pairs,backend)
 end
 
-function measured_join_backend(ledger,workload,left_keys,right_keys,backend,lane)
+function measured_join_backend(ledger,workload,left_keys,right_keys,backend,lane;index_layout=nothing)
     started=time_ns()
     workload=merge(workload,(cold=exact_join_cold!(ledger,workload.consumer,backend),))
     parent=PHYSICAL_STAGE[]
     waiting=Ref(0)
     measured=try
         measure_physical() do
-            Base.ScopedValues.with(() -> execute_join_backend(left_keys,right_keys,backend,workload.schedule),GALLEY_JOIN_WAIT=>waiting)
+            if backend=="index" && lane=="ordinary" && !isnothing(index_layout)
+                incrementally_indexed_pairs(ledger,index_layout,left_keys,right_keys,waiting)
+            else
+                Base.ScopedValues.with(() -> execute_join_backend(left_keys,right_keys,backend,workload.schedule),GALLEY_JOIN_WAIT=>waiting)
+            end
         end
     catch
         elapsed=Int(time_ns()-started)
@@ -138,19 +185,20 @@ function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
     exact_identity=isnothing(keys_digest) ? nothing : semantic_hash(keys_digest)
     request=next_join_request!(ledger,exact_identity)
     workload=merge(dimensions,(;request.first))
+    index_layout=(;consumer,types,layout)
     paired=Ref(false)
     carried=false
     window_review=nothing
     result=try
         if !adaptive || request.first
-            measured_join_backend(ledger,workload,left_keys,right_keys,direct,"ordinary")
+            measured_join_backend(ledger,workload,left_keys,right_keys,direct,"ordinary";index_layout)
         else
             alternative=direct=="index" ? "galley" : "index"
             function backend(name)
                 stage=COMPRESSION_TRIAL[]
                 paired[] |= !isnothing(stage)
                 lane=isnothing(stage) ? "ordinary" : stage==:direct ? "paired_direct" : "paired_alternative"
-                return measured_join_backend(ledger,workload,left_keys,right_keys,name,lane)
+                return measured_join_backend(ledger,workload,left_keys,right_keys,name,lane;index_layout)
             end
             distribution=Ref{Any}(nothing)
             concepts=!isempty(get(request_context,:definitions,())) && !isempty(get(request_context,:attribute_columns,()))

@@ -1435,8 +1435,9 @@ def observe(public, *, audited=None):
     domains=ActionDomains()
     fairness=Fairness()
     projected_continuations=defaultdict(set)
-    for row in report.get("projected_distinction_continuations", ()):
-        projected_continuations[row["event"]].add(row["question"])
+    for field in ("projected_distinction_continuations","visual_continuations"):
+        for row in report.get(field, ()):
+            projected_continuations[row["event"]].add(row["question"])
     for ref in report["event_ids"]:
         event=read(public/"events"/(ref+".json")); check_command_binding(public,event,game)
         verify(event["event_id"]==ref and event["before_ref"]==prior_ref,"Public chain identity mismatch")

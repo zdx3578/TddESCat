@@ -209,6 +209,20 @@ def frozen_history_priority(arbitration):
                     opportunities.add(p["question"])
         if starting!=sorted(opportunities) or not opportunities<=ready:
             raise ValueError("Prospective history opportunity disagrees with the ready public round")
+    def service_priority(history):
+        visual=set(arbitration.get("visual_continuations",()))
+        if history or not visual:
+            return history
+        other=set(arbitration.get("branch_continuations",()))-visual
+        commands=[p["action"] for p in offered if p["question"] in visual]
+
+        def explicit_control(p):
+            return p["source"]=="repeat_confirmation" or (p.get("control",False) and
+                   (p["source"]!="base" or p.get("conditional_control") or "receipt_goal" in p))
+
+        conflict=any(p["question"] in ranked and p["action"] not in commands and explicit_control(p) for p in offered)
+        return visual if not other and not conflict else set()
+
     review=arbitration.get("window_history_review")
     waiting=arbitration.get("window_history_wait")
     routing=arbitration.get("window_history_routing_version",1)
@@ -217,7 +231,7 @@ def frozen_history_priority(arbitration):
     if review is None and waiting is None:
         if routing==2:
             raise ValueError("History routing version has no diagnostic request")
-        return set(continuing or starting)
+        return service_priority(set(continuing or starting))
     if "history_starts" not in arbitration:
         raise ValueError("History diagnosis omitted its prospective opportunities")
     if review is not None and waiting is not None:
@@ -266,7 +280,7 @@ def frozen_history_priority(arbitration):
             return priority
     if waiting is None or waiting["reason"]!=reason or waiting["candidate"]!=candidate:
         raise ValueError("History diagnosis changed its frozen action opportunity")
-    return set(continuing or starting)
+    return service_priority(set(continuing or starting))
 
 
 def scientific_vote(row):

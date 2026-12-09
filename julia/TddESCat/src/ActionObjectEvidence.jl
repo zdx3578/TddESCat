@@ -61,7 +61,16 @@ function apply_action_object_revision!(index, original, event, evidence;historic
     return (;body...,version)
 end
 
-function action_object_revisions!(index,event,history,contracts,phase_answers)
+function action_object_joint_cases(premise, answer)
+    return map(filter(c->c.forecast!="outside_entry_scope",premise.cases)) do case
+        assignments=[(;p.cohort,anchor=case.origin .+ p.offset,p.delta) for p in premise.joint.ports]
+        reading=case.origin in answer.compatible ? "compatible" :
+            case.origin in answer.refuted ? "refuted" : "unread"
+        (;case.origin,assignments,case.changes,reading)
+    end
+end
+
+function action_object_revisions!(index,event,history,contracts,phase_answers,role_answers)
     revisions=NamedTuple[]
     function previous_source(ref)
         found=get(index.owners,action_object_owner(ref),nothing)
@@ -98,22 +107,47 @@ function action_object_revisions!(index,event,history,contracts,phase_answers)
             isnothing(revision) || push!(revisions,revision)
         end
     end
+    isempty(role_answers) && return revisions
+    for contract in contracts
+        probe=get(contract,:role_binding_probe,nothing)
+        (isnothing(probe) || !hasproperty(probe.premise,:joint)) && continue
+        answer=get(role_answers,contract.question,nothing)
+        (isnothing(answer) || !answer.window.readable || isempty(answer.refuted)) && continue
+        premise=probe.premise
+        training=previous_source(premise.training)
+        !isnothing(training) && training.before==premise.training_before &&
+            training.observed_at<event["sequence"] && answer.event==event["event_id"] &&
+            answer.scope==probe.scope && premise.action==event["action"] ||
+            error("A joint role interpretation lost its actual command or original training event")
+        assignments=action_object_joint_cases(premise,answer)
+        validation=get(something(probe.validation,(;)),:reads,String[])
+        dependencies=sort!(unique([probe.reads;validation;premise.version;contract.question]))
+        for source in (training,previous_source(answer.event))
+            work=semantic_hash([answer.event,contract.question,probe.scope,source.event])
+            evidence=(;kind="joint_object_role_interpretation",source=source.event,work,scope=probe.scope,
+                contract.question,training=premise.training,definition=premise.version,command=premise.action,
+                history=premise.history,cohorts=premise.joint.cohorts,phase=answer.window.index,
+                assignments,observed_anchors=answer.anchors,status=string(answer.status),dependencies)
+            revision=apply_action_object_revision!(index,source,event,evidence)
+            isnothing(revision) || push!(revisions,revision)
+        end
+    end
     return revisions
 end
 
-function record_action_object!(index, before, after, pattern, decision, history, contracts, phase_answers)
+function record_action_object!(index, before, after, pattern, decision, history, contracts, phase_answers;role_answers=(;))
     observation=action_object_observation(pattern,before,after,decision)
     source, initial=observation.source,observation.initial
     id=action_object_owner(source.event)
     haskey(index.owners,id) && error("The original action–object observation was already recorded")
     origin=(;kind=:action_object,source,initial.unit,initial.version,work=String[])
     register_consumer!(index,id,origin;reads=[source.before,source.event,source.before_response,source.response,decision])
-    revisions=action_object_revisions!(index,after.event,history,contracts,phase_answers)
+    revisions=action_object_revisions!(index,after.event,history,contracts,phase_answers,role_answers)
     return (;contract_version=1,observation...,revisions)
 end
 
 function verify_action_object_source!(index,before,after,ticket)
-    get(ticket,:action_object_contract_version,0)==1 || return
+    get(ticket,:action_object_contract_version,0)>=1 || return
     expected=action_object_source(before,after,ticket.decision_sha256)
     owner=get(index.owners,action_object_owner(expected.event),nothing)
     !isnothing(owner) && isequal(owner.origin.source,expected) &&

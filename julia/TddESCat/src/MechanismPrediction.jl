@@ -343,8 +343,10 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
             guard_bytes=JSON.json(Vector{UInt8},branch.guard)
             predicate=content_hash(guard_bytes)
             relation_reads=get(branch,:relations,())
+            method_reads=String[ref for r in relation_reads for ref in get(r,:method_reads,())]
             for p in ports
-                append_effect_port_queries!(queries,retired,feedback,p,reads_by_port[p.slot],guard_bytes,predicate,
+                reads=isempty(method_reads) ? reads_by_port[p.slot] : union(reads_by_port[p.slot],method_reads)
+                append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,
                     branch.truth,relation_reads,scope)
             end
         end

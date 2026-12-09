@@ -173,7 +173,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
-                 "effect_control_primary", "window_construction_request", "construction_use_lineage",
+                 "effect_control_primary", "window_construction_request", "visual_preparation", "construction_use_lineage",
                  "action_domain_coverage_version", "abstract_query_obligations")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
@@ -307,6 +307,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     visual_feedback = nothing
     contact_feedback = nothing
     visual_observation = nothing
+    visual_preparation_confirmation = nothing
     site_transitions = NamedTuple[]
     motion_revision = nothing
     if !isnothing(spatial)
@@ -351,7 +352,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
                         verdict=agreement ? "supported" : "refuted")
                 end
             end
-            settle_visual_plan!(visual,visual_ticket,spatial_choice,resulting.observation,spatial_feedback,visual_feedback)
+            visual_preparation_version=get(ticket,:visual_preparation_version,0)
+            if visual_preparation_version==1 && !isnothing(visual_ticket) && spatial_choice===visual_ticket.proposal
+                get(decision_record,"visual_preparation",nothing)==visual_ticket.preparation ||
+                    error("Visual preparation lost its original decision")
+            end
+            visual_preparation_confirmation=settle_visual_plan!(visual,visual_ticket,spatial_choice,resulting.observation,
+                spatial_feedback,visual_feedback;event,boundary,preparation_version=visual_preparation_version)
         else
             begin_visual_level!(visual,spatial)
             spatial = rebind_spatial(spatial,last(resulting.observation.frames),effects.event_id)
@@ -919,11 +926,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         (;required_program.root.event,arbitration.choice.question,required_program.root.queries)
     construction_answers=Dict(c.question=>construction_probe_answer(c.construction_probe,entry,resulting,effects.pattern,
         item.forecasts,confirmations.seen) for c in contracts if hasproperty(c,:construction_probe))
+    visual_continuation_answers=read_visual_continuations(contracts,obs,resulting.observation,event,boundary)
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
         observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
             history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
-            role_bindings,typed_control_validations,construction_answers,
+            role_bindings,typed_control_validations,construction_answers,visual_continuations=visual_continuation_answers,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
@@ -964,9 +972,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     if haskey(decision_record,"abstract_query_obligations")
         check_record["abstract_query_obligations"]=decision_record["abstract_query_obligations"]
     end
-    if get(ticket,:action_object_contract_version,0)==1
+    isnothing(visual_preparation_confirmation) || (check_record["visual_preparation_confirmation"]=visual_preparation_confirmation)
+    action_object_version=get(ticket,:action_object_contract_version,0)
+    if action_object_version>=1
         check_record["action_object_unit"]=record_action_object!(knowledge.dependencies,entry,resulting,
-            after_regions.pattern,ticket.decision_sha256,action_object_history,contracts,phase_responses)
+            after_regions.pattern,ticket.decision_sha256,action_object_history,contracts,phase_responses;
+            role_answers=action_object_version>=2 ? role_bindings : (;))
     end
     isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
     if multiple_controls
@@ -1274,7 +1285,7 @@ function dispatch_proofs(backends,obs,before_ref,factor_role_memo)
 end
 
 function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false,compatible_service_votes=false,
-                                  action_domain_version=0,action_object_contract_version=0)
+                                  action_domain_version=0,action_object_contract_version=0,visual_preparation_version=0)
     isempty(state.intervention_closure.unfinished) && return nothing
     obs=entry.observation
     obs.state=="NOT_FINISHED" && !isempty(obs.available_actions) || return nothing
@@ -1332,7 +1343,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         confirmation=state.confirmations.pending,
         comparison_context=relation_context(obs),decision=(;view.groups,ranked=[(;action)]),
         arbitration=(;receipt.choice,ar.round,ar.ready,ar.served,ar.blocked,ar.endpoint_blocked,contracts),
-        cognitive_independence,action_object_contract_version)
+        cognitive_independence,action_object_contract_version,visual_preparation_version)
     return (;ticket,prediction)
 end
 
@@ -1481,6 +1492,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     scoped_role_controls=role_version>=2
     click_evidence=get(session_contract,"click_binding_version",0)==1
     action_object_contract_version=get(session_contract,"action_object_contract_version",0)
+    visual_preparation_version=relation_tasks ? get(session_contract,"visual_preparation_version",0) : 0
     goal = composing && isnothing(restored) ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
     limits = mechanism_limits(config)
     coordinates = isnothing(config.search) ? 4096 : config.search["max_action_coordinates"]
@@ -1538,7 +1550,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             state=current_state()
             may_interleave=frozen || all(timed_dispatch_exception,values(intervention_closure.unfinished))
             probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;
-                click_evidence,compatible_service_votes,action_domain_version,action_object_contract_version) : nothing
+                click_evidence,compatible_service_votes,action_domain_version,action_object_contract_version,
+                visual_preparation_version) : nothing
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
             else
@@ -1687,6 +1700,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         visual_ticket = if !isnothing(spatial)
             refresh_visual_facts!(visual,spatial,obs,rec.before_ref)
             peek_visual_plan(visual,spatial,obs,decision,rec.before_ref;goal=learned_goal,
+                preparation_version=visual_preparation_version,
                 relationship=isnothing(selected_policy) ? nothing : selected_policy.relation,refuted=policy_counterexample)
         end
         spatial_choice = if !isnothing(visual_ticket)
@@ -2248,8 +2262,12 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             controlled_response(effect_comparisons,obs,item.action;state_history=effect_history)
         isnothing(conditional_response) || (prediction = add_response_prediction(rec,item,prediction,"controlled-response",conditional_response))
         isnothing(comparison_task) || (prediction = add_response_prediction(rec,item,prediction,"repeat-response",comparison_task))
+        visual_preparation = if !isnothing(visual_ticket) && spatial_choice===visual_ticket.proposal
+            visual_ticket.preparation
+        end
         if !isnothing(spatial_choice)
             reads = unique([rec.before_ref;spatial_choice.reads])
+            isnothing(visual_preparation) || union!(reads,visual_preparation.role_reads)
             spatial_version = "spatial-" * content_hash(JSON.json(spatial_choice))
             if isnothing(prediction)
                 prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}(
@@ -2263,6 +2281,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             end
             prediction.payload["spatial_experiment"] = spatial_choice
             prediction.payload["spatial_model_version"] = spatial_version
+            isnothing(visual_preparation) || (prediction.payload["visual_preparation"]=visual_preparation)
             if !isnothing(get(spatial_choice,:expected,nothing))
                 prediction.payload["predicted_values"]["visual_signal"] = spatial_choice.expected
                 prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
@@ -2516,6 +2535,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;coverage_service_version,arbitration.coverage_start))
             end
+            if visual_preparation_version==1
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (;arbitration.visual_continuations))
+            end
             if control_collection
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;control_use_collection_version=control_collection_version,control_gaps=frozen_controls.gaps,
@@ -2549,6 +2572,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         isnothing(policy_task) || (decision_record["learned_policy"] = policy_task)
         isnothing(intervention) || (decision_record["intervention"] = intervention_record(intervention,rec.before_ref))
         isnothing(spatial_choice) || (decision_record["spatial_experiment"] = spatial_choice)
+        isnothing(visual_preparation) || (decision_record["visual_preparation"] = visual_preparation)
         if scoped_control_ranking && !isnothing(spatial_use) && spatial_offer != spatial_choice &&
                 (!isnothing(spatial_use.grant) || !isnothing(control_refutation(knowledge.dependencies,spatial_use)))
             decision_record["spatial_control_offer"] = spatial_offer
@@ -2616,7 +2640,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             stationary_spatial_effects,joint_control_receipt,learn_projected_changes=projected_distinction_version>=5,
             history_protocol_learning=get(session_contract,"history_protocol_learning_version",0),
             effect_read_grouping=get(session_contract,"effect_read_grouping_version",0)==1,
-            decision=decision_input,action_object_contract_version,
+            decision=decision_input,action_object_contract_version,visual_preparation_version,
             arbitration=service_ticket,cognitive_independence)
         checkpoint(entry,ticket)
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;

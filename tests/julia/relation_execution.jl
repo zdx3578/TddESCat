@@ -1,6 +1,29 @@
 using Test, TddESCat
 const T=TddESCat
 
+@testset "An ordinary indexed join advances its right input without changing pair semantics" begin
+    mktempdir() do dir
+        T.with_compression_run(T.RunStore(dir)) do _
+            ledger=T.COMPRESSION_RUN[]
+            left=[(1,),(2,),(3,),(4,),(2,)]
+            revisions=[[(1,),(2,),(3,),(2,)],[(1,),(3,),(3,),(4,),(2,)],[(1,),(3,)],[(1,),(2,),(4,)]]
+            retained=nothing
+            for right in revisions
+                obtained=T.execute_exact_join(left,right;consumer="exact-relation-join",
+                    request_context=(types=(left=("Integer",),right=("Integer",)),layout="one-key"))
+                expected=[(i,j) for (i,l) in enumerate(left) for (j,r) in enumerate(right) if l==r]
+                @test obtained.backend=="index" && obtained.pairs==expected
+                fresh=ledger.exact_joins.right_index.index
+                @test fresh.keys==right
+                if !isnothing(retained)
+                    @test fresh.postings[(1,)]===retained
+                end
+                retained=fresh.postings[(1,)]
+            end
+        end
+    end
+end
+
 @testset "A physical key traces projected before columns to their named definition" begin
     signature=Dict("sorts"=>[Dict("id"=>"before-table","descriptor"=>Dict("kind"=>"relation",
         "columns"=>[["Integer","before"],["Color","before"]]))])
@@ -247,22 +270,25 @@ end
 
 @testset "Accumulated maintenance changes a later selected realization on the same contract" begin
     mktempdir() do dir
-        path=isempty(ARGS) ? dir : mkpath(only(ARGS))
-        T.with_compression_run(T.RunStore(path)) do store
-            # The elapsed work is intentionally asymmetric while both functions return the same value.
-            direct()=(sleep(0.02); 7)
+        T.with_compression_run(T.RunStore(dir)) do _
+            direct()=7
             read_cache()=7
             choose()=T.compression_choice(:program,"durable",["source"],direct,read_cache,==;consumer="qualified-test")
-            for _ in 1:4
-                choose()
-            end
-            @test choose().alternate
-            measured=@timed sleep(0.3)
+            choose()
             ledger=T.COMPRESSION_RUN[]
-            ledger.maintenance[(:program,"durable")]=T.compression_ns(measured)
+            key,certified=only(ledger.choices)
+            @test certified.status in ("materialized","retained_source")
+            # Use fixed costs after certification to isolate maintenance from host timing.
+            account=T.plan_charge(T.EMPTY_PLAN_ACCOUNT;direct_calls=5,alternative_calls=2,
+                direct_served=4,alternative_served=1,direct_exclusive=250_000_000,
+                alternative_exclusive=2_000_000,requests=5)
+            ledger.choices[key]=merge(certified,(;account,uses=5))
+            @test choose().alternate
+            maintenance=250_000_000
+            ledger.maintenance[(:program,"durable")]=maintenance
             @test !choose().alternate
             state=only(values(ledger.choices))
-            @test state.basis.maintenance==T.compression_ns(measured)
+            @test state.basis.maintenance==maintenance
             @test state.estimate.alternative>state.estimate.direct
         end
     end

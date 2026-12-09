@@ -1299,6 +1299,126 @@ function relation_truth(program, signature, observed, connectivity; library=[],r
     return (; verdict,witness)
 end
 
+function before_guard_method_wire(wire,signature,registry,definitions;atoms=nothing)
+    kind=wire["kind"]
+    kind in ("Param","Slot") && return true
+    kind=="Call" || return false
+    name=wire["operator"]
+    op=get(registry,name,nothing)
+    isnothing(op) && return false
+    columns(sort)=sort=="SceneBefore" || startswith(sort,"rel_") &&
+        all(c->last(c) in ("before","timeless"),query_columns(signature,sort))
+    all(columns,[op["inputs"];op["output"]]) || return false
+    if haskey(definitions,name)
+        before_guard_method_wire(definitions[name]["body"],signature,registry,definitions;atoms) || return false
+    else
+        desc=get(op,"descriptor",Dict())
+        operation=get(desc,"kind",nothing)
+        operation in ("Atom","Join","Project","SelectEqual","CountDistinct","Union") || return false
+        if operation=="Atom"
+            layout=desc["layout"]
+            layout["phase"]=="before" && (isnothing(atoms) || layout["name"] in atoms) || return false
+        end
+    end
+    return all(arg->before_guard_method_wire(arg,signature,registry,definitions;atoms),wire["args"])
+end
+
+const GUARD_METHOD_LANGUAGE=("published-guard-methods",:guard)
+
+function guard_method_language(knowledge)
+    isnothing(knowledge) && return nothing
+    return get(knowledge.access.languages,GUARD_METHOD_LANGUAGE,nothing)
+end
+
+function refresh_guard_methods!(knowledge,library)
+    isnothing(knowledge) && return
+    prior=guard_method_language(knowledge)
+    !isnothing(prior) && prior.publication==library.ref && return
+    methods=filter(m->startswith(m["header"],"guard_"),library.methods)
+    if isempty(methods)
+        delete!(knowledge.access.languages,GUARD_METHOD_LANGUAGE)
+        return
+    end
+    sig=library.signature
+    entries=library.snapshot.entries
+    registry,defs=registry_from(sig,entries)
+    roots=[wire_call(id,[]) for (id,def) in defs if def["parameter_sorts"]==["SceneBefore"] &&
+        startswith(def["result_sort"],"rel_") && query_columns(sig,def["result_sort"])==[BEFORE_ROLE_COLUMN] &&
+        before_guard_method_wire(def["body"],sig,registry,defs)]
+    vocabulary=construction_vocabulary(sig,entries,roots)
+    knowledge.access.languages[GUARD_METHOD_LANGUAGE]=(;publication=library.ref,methods,vocabulary...)
+    return nothing
+end
+
+function guard_method_terms!(candidates,clauses,generated_by,signature,library,language,contexts,examples,port)
+    isnothing(language) && return library
+    domains=[r.binding isa CountRelationBinding ? r.binding.instance : nothing for r in examples]
+    allequal(domains) || return library
+    labelled=findall(e->e.verdict!=unknown_truth,examples)
+    length(unique(examples[i].verdict for i in labelled))==2 || return library
+    domain=first(domains)
+    result=query_sort!(signature,[BEFORE_ROLE_COLUMN])
+    sources=[(;event=e.sample.event_id,before=e.sample.before_id) for e in examples]
+    methods=Dict(m["id"]=>m for m in language.methods)
+    referenced=Set{String}()
+    used=copy(library)
+    merge_semantic_signature!(signature,language.signature)
+    vocabulary=unique(e->e["stable_id"],[library;language.library])
+    registry,definitions=registry_from(signature,vocabulary)
+    for connectivity in (4,8)
+        header=guard_method_header(["SceneBefore"],result,domain,connectivity)
+        active=filter(m->m["header"]==header && construction_method_independent(m,"",sources),language.methods)
+        isempty(active) && continue
+        needed_ports=Set((Tuple(p["inputs"]),p["output"]) for m in active for p in m["parameters"])
+        atoms=intersect((Set(name for name in keys(ctx.context.atoms) if endswith(name,"-"*string(connectivity)))
+            for ctx in contexts)...)
+        by_ports=Dict{Tuple,Vector{String}}()
+        for name in sort!(collect(keys(registry)))
+            op=registry[name]
+            ports=(Tuple(op["inputs"]),op["output"])
+            ports in needed_ports || continue
+            args=wire_parameter.(0:length(op["inputs"])-1)
+            before_guard_method_wire(wire_call(name,args),signature,registry,definitions;atoms) || continue
+            push!(get!(Vector{String},by_ports,ports),name)
+        end
+        for method in active
+            options=[get(by_ports,(Tuple(p["inputs"]),p["output"]),String[]) for p in method["parameters"]]
+            any(isempty,options) && continue
+            bindings=Set{Tuple}()
+            for source in method["bindings"], i in eachindex(source), name in options[i]
+                bound=copy(source)
+                bound[i]=name
+                all(v->v[1] in v[2],zip(bound,options)) && push!(bindings,Tuple(bound))
+            end
+            for bound in sort!(collect(bindings))
+                trace=construction_method_call(method["id"],collect(bound))
+                wire=expand_construction_calls(trace,methods,registry,header)
+                before_guard_method_wire(wire,signature,registry,definitions;atoms) || continue
+                program=wire_text(instantiate_wire(wire,[wire_slot(0)]))
+                haskey(generated_by,program) && continue
+                generated_by[program]=Set(["typed_construction_method"])
+                judged=[relation_truth(program,signature,ctx,connectivity;library=vocabulary) for ctx in contexts]
+                entry=relation_definition(program,signature,vocabulary)
+                use=Dict("port"=>port,"term"=>trace,"reads"=>method["reads"])
+                if !all(i->judged[i].verdict==examples[i].verdict,labelled)
+                    if all(i->judged[i].verdict==proven || examples[i].verdict!=proven,labelled)
+                        parents=entry["definition"]["dependencies"]
+                        query=(term=registered_pattern(instantiate_wire(wire,[wire_slot(0)])),sort=result)
+                        push!(clauses,(;query,answers=getproperty.(judged,:verdict),connectivity,
+                            library=dependency_entries(vocabulary,parents),method_use=use,operand=nothing))
+                    end
+                    continue
+                end
+                union!(referenced,entry["definition"]["dependencies"])
+                push!(candidates,(;term=program,entry,connectivity,judged,neighbor_count=nothing,
+                    depth=1,membership=false,method_use=use))
+            end
+        end
+    end
+    append!(used,dependency_entries(vocabulary,referenced))
+    return unique(e->e["stable_id"],used)
+end
+
 # Only a currently used relation with a published callable body supplies a
 # construction operand. Its earlier verdicts never label the new examples.
 function published_guard_operands(knowledge)
@@ -1336,7 +1456,7 @@ function published_guard_operands(knowledge)
     return result
 end
 
-function compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,examples,port)
+function compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,examples,port;method_clauses=())
     positive = findall(e->e.verdict==proven,examples)
     negative = findall(e->e.verdict==disproven,examples)
     domain = first(examples).binding isa CountRelationBinding ? first(examples).binding.instance : nothing
@@ -1354,6 +1474,7 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
             useful(answers) || continue
             push!(clauses,(;query,answers,operand))
         end
+        append!(clauses,(clause for clause in method_clauses if clause.connectivity==connectivity && useful(clause.answers)))
         published = length(clauses)
         iszero(published) && continue
         counts = [observed_neighbor_counts(ctx,connectivity) for ctx in contexts]
@@ -1370,7 +1491,10 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
             for parent in parents
                 merge_semantic_signature!(signature,parent.signature)
             end
-            entries = unique(e->e["stable_id"],reduce(vcat,[p.entries for p in parents]))
+            entries=Dict{String,Any}[e for p in parents for e in p.entries]
+            append!(entries,get(left,:library,()))
+            append!(entries,get(right,:library,()))
+            unique!(e->e["stable_id"],entries)
             query = relation_join!(signature,left.query,right.query;shared=[(0,0)],output=[0])
             term = render_term(query.term)
             haskey(generated_by,term) && continue
@@ -1382,16 +1506,27 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
                 "operands"=>[render_term(x.query.term) for x in (left,right)],
                 "comparisons"=>[(;event=e.sample.event_id,before=e.sample.before_id,left=string(left.answers[k]),
                     right=string(right.answers[k])) for (k,e) in enumerate(examples)])
-            generated_by[term] = Set(["published_relation_join"])
-            push!(candidates,(;term,entry,connectivity,pigment=nothing,judged,neighbor_count=nothing,
-                depth=1,membership=false,composition))
+            candidate=(;term,entry,connectivity,pigment=nothing,judged,neighbor_count=nothing,depth=1,membership=false)
+            if !isempty(parents)
+                candidate=merge(candidate,(;composition))
+            end
+            methods=[get(clause,:method_use,nothing) for clause in (left,right)]
+            if any(!isnothing,methods)
+                wire=entry["definition"]["body"]
+                args=[isnothing(use) ? wire["args"][i] : use["term"] for (i,use) in enumerate(methods)]
+                trace=wire_call(wire["operator"],args)
+                reads=sort!(unique!([ref for use in methods if !isnothing(use) for ref in use["reads"]]))
+                candidate=merge(candidate,(method_use=Dict("port"=>port,"term"=>trace,"reads"=>reads),))
+            end
+            generated_by[term]=Set([hasproperty(candidate,:method_use) ? "typed_construction_method" : "published_relation_join"])
+            push!(candidates,candidate)
             append!(library,entries)
         end
     end
     return unique(e->e["stable_id"],library)
 end
 
-function construct_relation(examples;index=AssociationIndex(),registered=false,operands=(),port=1)
+function construct_relation(examples;index=AssociationIndex(),registered=false,operands=(),port=1,methods=nothing)
     isempty(examples) && return nothing
     registered || foreach(example->index_association!(index,example),examples)
     for (axis,domain) in keys(index.orders.domains)
@@ -1488,8 +1623,12 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
             end
         end
     end
-    library = isempty(operands) ? Dict{String,Any}[] :
-        compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,recalled,port)
+    method_clauses=NamedTuple[]
+    library=guard_method_terms!(candidates,method_clauses,generated_by,signature,Dict{String,Any}[],methods,contexts,recalled,port)
+    if !isempty(operands) || !isempty(method_clauses)
+        combined=compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,recalled,port;method_clauses)
+        library=unique(e->e["stable_id"],[library;combined])
+    end
     isempty(candidates) && return nothing
     certificate = Dict("kind"=>"constructed-query",
         "closed_intensions"=>closures,"incidence_views"=>factorizations,
@@ -1502,12 +1641,17 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
             certificate = Dict("program"=>candidate.term,"entry"=>candidate.entry,
                 "connectivity"=>candidate.connectivity,"path_length"=>candidate.depth,
                 "generators"=>sort!(collect(generated_by[candidate.term])))
+            if hasproperty(candidate,:method_use)
+                certificate["construction_method"] = candidate.method_use
+            end
             if hasproperty(candidate,:composition)
                 certificate["composition"] = candidate.composition
-            elseif candidate.pigment isa Tuple
-                certificate["pigments"] = collect(candidate.pigment)
-            else
-                certificate["pigment"] = candidate.pigment
+            elseif !hasproperty(candidate,:method_use)
+                if candidate.pigment isa Tuple
+                    certificate["pigments"] = collect(candidate.pigment)
+                else
+                    certificate["pigment"] = candidate.pigment
+                end
             end
             isnothing(candidate.neighbor_count) || (certificate["neighbor_count"] = candidate.neighbor_count)
             candidate.membership && (certificate["relation"] = "domain_membership")
@@ -1525,10 +1669,16 @@ function persist_relation_certificates!(store, models;knowledge=nothing)
         predicate isa RelationPredicate || continue
         path = store_path(store,"publication","constructed",predicate.certificate_sha * ".json")
         records = predicate.certificate["candidates"]
-        composed = findall(row->haskey(row,"composition"),records)
         recorded = isfile(path)
         state = isnothing(knowledge) ? nothing : relation_learning_state(knowledge,predicate.certificate_sha)
-        if recorded && (isempty(composed) || (!isnothing(state) && get(state,:guard_sources_published,false)))
+        default=atom isa EffectPortPredicate ? atom.port : default_effect_port(model.rule.effects)
+        source_reads=unique([r[k] for r in predicate.certificate["comparison"] for k in ("event_ref","before_ref")])
+        minimum=MINIMUM_CONSTRUCTION_METHOD_LENGTH+ncodeunits(canonical_bytes(source_reads))
+        eligible=findall(records) do row
+            haskey(row,"composition") || haskey(row,"construction_method") ||
+                !isnothing(default) && ncodeunits(canonical_bytes(row["entry"]["definition"]["body"]))>minimum
+        end
+        if recorded && (isempty(eligible) || (!isnothing(state) && get(state,:guard_sources_published,false)))
             continue
         end
         entries = [row["entry"] for row in records]
@@ -1536,18 +1686,20 @@ function persist_relation_certificates!(store, models;knowledge=nothing)
         parents = dependency_entries(predicate.library,required)
         registry_from(predicate.signature,unique(e->e["stable_id"],[parents;entries]))
         schemas = NamedTuple[]
-        for i in composed
+        for i in eligible
             record = records[i]
             comparisons = filter(row->row["verdict"] in ("proven","disproven") &&
                 !isnothing(row["witnesses"][i]),predicate.certificate["comparison"])
             rows = unique(row->row["event_ref"],comparisons)
             length(unique(row["verdict"] for row in rows))==2 || continue
-            port = record["composition"]["port"]
+            application=get(record,"construction_method",nothing)
+            port=isnothing(application) ? get(get(record,"composition",Dict()),"port",default) : application["port"]
             sources = [row["event_ref"] for row in rows]
-            push!(schemas,(ref=record["entry"]["stable_id"],entry=record["entry"],sources,
+            schema=(ref=record["entry"]["stable_id"],entry=record["entry"],sources,
                 guard_certificate=predicate.certificate_sha,
                 inputs=fill(record["program"],length(rows)),substitutions=fill([render_term(Slot(0))],length(rows)),
-                slot_sorts=fill(["SceneBefore"],length(rows)),ports=fill(port,length(rows))))
+                slot_sorts=fill(["SceneBefore"],length(rows)),ports=fill(port,length(rows)))
+            push!(schemas,isnothing(application) ? schema : merge(schema,(guard_method_application=application,)))
         end
         if !recorded
             packet = Dict{String,Any}("certificate"=>predicate.certificate,"signature"=>predicate.signature,
@@ -1560,6 +1712,7 @@ function persist_relation_certificates!(store, models;knowledge=nothing)
             if !isnothing(knowledge)
                 merge!(knowledge.definition_depths,definition_depths(head.snapshot.entries))
                 knowledge.relation_publications[predicate.certificate_sha] = merge(state,(guard_sources_published=true,))
+                refresh_guard_methods!(knowledge,head)
             end
         end
     end
@@ -1654,7 +1807,7 @@ output_probe(image) = get(image,:prediction_probe,get(image,:attribute_probe,not
 
 """Freeze the pre-action algebra shared by the open scalar and relational generators."""
 function output_construction_language(family,library;access=nothing)
-    methods=isnothing(library) ? () : get(library,:methods,())
+    methods=isnothing(library) ? () : filter(m->startswith(m["header"],"rel_"),get(library,:methods,()))
     key=if isnothing(library)
         nothing
     else

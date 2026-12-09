@@ -73,3 +73,45 @@ end
     @test all(r->isnothing(r.from_before),boundary.phases)
     @test "preceding_command_or_delayed_effect" ∉ boundary.initial.alternatives
 end
+
+@testset "A joint ordinary role read retains entire role bindings, including unread alternatives" begin
+    frame=fill(0x00,8,8)
+    reset=action_object_entry(1,Dict("id"=>0),[frame])
+    training=action_object_entry(2,Dict("id"=>1),[frame])
+    transfer=action_object_entry(3,Dict("id"=>1),[frame])
+    index=TC.DependencyIndex()
+    old=TC.record_action_object!(index,reset,training,TC.receipt_pattern(reset,training),
+        "decision-origin",(),(),Dict())
+    ports=[(cohort=1,offset=(0,0),delta=(1,0)),(cohort=2,offset=(0,1),delta=(0,1))]
+    joint=(;ports,cohorts=[(;template=[(0,0,1)],anchors=[(1,1)]),
+                         (;template=[(0,0,2)],anchors=[(1,2)])])
+    yes=(origin=(1,1),forecast="predicted",changes=[(;removed=[(1,1)],added=[(2,1)]),
+                                                  (;removed=[(1,2)],added=[(1,3)])])
+    no=(origin=(3,3),forecast="predicted",changes=[(;removed=[(3,3)],added=[(4,3)]),
+                                                 (;removed=[(3,4)],added=[(3,5)])])
+    unread=(origin=(5,5),forecast="unread",changes=nothing)
+    outside=(origin=(6,6),forecast="outside_entry_scope",changes=nothing)
+    history=(definition="public-suffix",width=1,receipts=false,value=[1])
+    p=(;joint,cases=[yes,no,unread,outside],history,version="observed-receipt-2",
+        training="receipt-2",training_before="receipt-1",action=transfer.observation.action)
+    probe=(;premise=p,scope="shared-roles",reads=["receipt-1","receipt-2"],validation=nothing)
+    question=(;question="role-question",role_binding_probe=probe)
+    role=(;event="receipt-3",scope=probe.scope,window=(readable=true,index=0),
+        compatible=[yes.origin],refuted=[no.origin],anchors=[[(2,1)],[(1,3)]],status=:ambiguous)
+    current=TC.record_action_object!(index,training,transfer,TC.receipt_pattern(training,transfer),
+        "decision-reuse",(),[question],Dict();role_answers=Dict(question.question=>role))
+    original_update, current_update=current.revisions
+    @test original_update.unit==old.initial.unit
+    @test current_update.unit==current.initial.unit
+    @test original_update.evidence.kind=="joint_object_role_interpretation"
+    @test original_update.evidence.history==history
+    @test original_update.evidence.status=="ambiguous"
+    cases=current_update.evidence.assignments
+    @test [row.origin for row in cases]==[yes.origin,no.origin,unread.origin]
+    @test [row.reading for row in cases]==["compatible","refuted","unread"]
+    @test [a.anchor for a in cases[1].assignments]==[(1,1),(1,2)]
+    @test [a.anchor for a in cases[2].assignments]==[(3,3),(3,4)]
+    @test cases[1].changes==yes.changes && isnothing(cases[3].changes)
+    @test Set(hit.origin.source.event for hit in TC.affected_by(index;changed=("observed-receipt-2",)))==
+        Set(["receipt-2","receipt-3"])
+end

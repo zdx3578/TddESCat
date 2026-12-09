@@ -137,6 +137,7 @@ function stage_relation_reinterpretations!(knowledge,directory,added)
     output=!isempty(get(knowledge.dependencies.watches,(:interest,"typed-output-construction",:all),()))
     regular || output || return
     library=current_learning_library(directory)
+    refresh_guard_methods!(knowledge,library)
     output && stage_output_catalogs!(knowledge,library,added)
     regular || return
     entries=library.snapshot.entries
@@ -183,7 +184,10 @@ function prepare_relation_learning!(knowledge,config,store,repo_root)
             haskey(state.attempts,last.work) && continue
         corpus=selected_relation_corpus(predicate)
         isnothing(corpus) && continue
-        isnothing(current) && (current=current_learning_library(directory;head=pointer))
+        if isnothing(current)
+            current=current_learning_library(directory;head=pointer)
+            refresh_guard_methods!(knowledge,current)
+        end
         isnothing(current.signature) || merge_semantic_signature!(corpus.signature,current.signature)
         search=relation_work_library(predicate,corpus.signature,current.snapshot)
         corpus=merge(corpus,(;signature=scoped_prediction_signature(corpus.signature,search.library.entries,corpus.programs)))

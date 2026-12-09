@@ -195,6 +195,12 @@ function effect_guard_predictions(atoms,fragments,frame,history;transients=nothi
             function read(id)
                 row = (;port=slot,definition=id,certificate=expression.certificate_sha,
                     truth=string(answers[id].verdict),support=isnothing(binding) ? nothing : binding.support)
+                record=expression.certificate["candidates"][findfirst(==(id),expression.candidates)]
+                application=get(record,"construction_method",nothing)
+                if !isnothing(application)
+                    row=merge(row,(methods=sort!(construction_method_calls(application["term"])),
+                        method_reads=application["reads"]))
+                end
                 return binding isa CountRelationBinding ? merge(row,(count_domain=binding.instance,members=binding.members)) : row
             end
             return [(;tree=(;port=slot,definition=id),truth=answers[id].verdict,

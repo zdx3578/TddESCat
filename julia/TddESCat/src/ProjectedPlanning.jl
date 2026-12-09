@@ -591,7 +591,8 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
             if haskey(solved.policy.dependencies,model.rule.id))
         cursor = GoalCursor(projection,solved.policy,command,1,index,sort!(collect(refs)))
     end
-    status = !certified || isnothing(solved.policy) && !isempty(projection.gaps) ? "incomplete" : solved.status
+    unresolved=any(g->g.reason!="query_disagreement",projection.gaps)
+    status = !certified || isnothing(solved.policy) && unresolved ? "incomplete" : solved.status
     return (;cursor,projection,status,search_work=solved.work,role_maps,learned=learned.reads,
         abstraction=get(solved,:abstraction,nothing))
 end

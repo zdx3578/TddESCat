@@ -1,0 +1,137 @@
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import unittest
+
+from scripts.v14_public_validation import (
+    checked_terminal_visual_offers, checked_visual_continuation_answer, checked_visual_continuations,
+    checked_visual_preparation,
+)
+from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking
+
+
+class VisualPreparationTest(unittest.TestCase):
+    def packet(self, index, x):
+        frame = [[0 for _ in range(8)] for _ in range(8)]
+        frame[6][6] = 5
+        frame[1][x:x+2] = [7, 8]
+        return (dict(event_id=f"event-{index}", before_ref=f"event-{index-1}", sequence=index,
+                     action={"id": 1}, response_blob=f"response-{index}"),
+                dict(game_id="constructed", guid="constructed", frame=[frame], state="NOT_FINISHED",
+                     levels_completed=0, available_actions=[1,2,3,4], full_reset=False))
+
+    def test_ordinary_preparation_is_scoped_to_confirmed_role_and_field(self):
+        packets={f"event-{i}":self.packet(i,i-1) for i in range(1,5)}
+        first,second = packets["event-2"],packets["event-3"]
+        signal=dict(width=1,height=1,mask="1",pigment=5)
+        field=dict(box=dict(x=6,y=6,width=1,height=1),background=0,scale=1)
+        role=[[0,0,7],[1,0,8]]
+        next_step=dict(action={"id":1},before=[2,1],landing=[3,1],signal_before=signal,signal_after=signal,prepares=True)
+        view=dict(id=1,reason="explore",role=[1,1],destination=[2,1],frontier=[4,1],expected=signal,executes_contact=False)
+        plan=dict(before_ref="event-2", action={"id":1}, start=dict(point=[1,1],orientation=1),landing=[2,1],
+                  after=signal,field=field,role=role,orientations=[],role_reads=["event-1","event-2"],
+                  frontier=[4,1],next=next_step)
+        proof=dict(event="event-3",before_ref="event-2",action={"id":1},response="response-3",phase=0,
+                   landing=[2,1],signal=signal,frontier=[4,1],next=next_step,field=field,role=role,orientations=[])
+        decision=dict(spatial_experiment=view,visual_preparation=plan)
+        prediction=dict(visual_preparation=plan,event_reads=["event-1","event-2"])
+        check=dict(spatial_feedback={"after":[2,1]},visual_feedback={"actual":signal,"verdict":"supported"},
+                   visual_preparation_confirmation=proof)
+        self.assertEqual(checked_visual_preparation(decision,check,prediction,second[0],first[1],second[1],packets.__getitem__),proof)
+        changed=copy.deepcopy(second[1])
+        changed["frame"][0][6][6]=6
+        with self.assertRaisesRegex(ValueError,"actual landing and visual reading"):
+            checked_visual_preparation(decision,check,prediction,second[0],first[1],changed,packets.__getitem__)
+
+        continued=dict(previous=proof,next=next_step)
+        question="space-question"
+        model=dict(view,role=[2,1],destination=[3,1],visual_continuation=continued)
+        options=[dict(source="spatial",action={"id":1},reason="explore",subject=["explore",[4,1]],ready=True,
+                      question=question,visual_continuation=continued)]
+        next_decision=dict(spatial_experiment=model,task_arbitration=dict(candidates=options,
+                           visual_continuations=[question],branch_continuations=[question]))
+        new_event,new_response=packets["event-4"]
+        self.assertEqual(checked_visual_continuations(next_decision,new_event,second[0],second[1],proof,required=True),
+                         [question])
+        missing=copy.deepcopy(next_decision)
+        missing["task_arbitration"]["visual_continuations"]=[]
+        with self.assertRaisesRegex(ValueError,"ordinary arbitration opportunity"):
+            checked_visual_continuations(missing,new_event,second[0],second[1],proof,required=True)
+        with self.assertRaisesRegex(ValueError,"previous supported preparation"):
+            checked_visual_continuations(next_decision,new_event,second[0],second[1],None,required=True)
+        outcome=dict(event="event-4",previous="event-3",response="response-4",landing=[3,1],signal=signal,status="supported")
+        self.assertEqual(checked_visual_continuation_answer(dict(visual_continuation=continued),
+                         dict(visual_continuation=continued,visual_answer=outcome),new_event,second[1],new_response),
+                         ("resolved","visual_continuation_supported"))
+        with self.assertRaisesRegex(ValueError,"someone else's public command"):
+            checked_visual_continuation_answer(dict(visual_continuation=continued),
+                dict(visual_continuation=continued,visual_answer=outcome),dict(new_event,action={"id":4}),second[1],new_response)
+
+    def test_terminal_contact_remains_an_explicit_pending_experiment(self):
+        previous, prior = self.packet(3,2)
+        event,_ = self.packet(4,2)
+        field=dict(box=dict(x=6,y=6,width=1,height=1),background=0,scale=1)
+        signal=dict(width=1,height=1,mask="1",pigment=5)
+        step=dict(action={"id":1},before=[2,1],landing=[3,1],signal_before=signal,signal_after=None,prepares=False)
+        proof=dict(event=previous["event_id"],role=[[0,0,7],[1,0,8]],orientations=[],field=field,next=step,frontier=[3,1])
+        terminal=dict(previous=proof,next=step)
+        model=dict(id=1,role=[2,1],destination=[3,1],frontier=[3,1],executes_contact=True,
+                   contact=dict(point=[3,1],site=dict(field=field,value=signal),conditions=dict(judgment="unknown")),
+                   visual_terminal_continuation=terminal)
+        p=dict(question="contact",source="spatial",action={"id":1},ready=True,control=False,
+               visual_terminal_continuation=terminal)
+        arb=dict(candidates=[p],choice={"question":"other"},branch_continuations=[])
+        decision=dict(spatial_baseline=model,task_arbitration=arb)
+        other=checked_terminal_visual_offers(decision,dict(event,action={"id":4}),prior,proof)
+        self.assertFalse(other[0]["same_command"] or other[0]["dispatched"])
+        verified=checked_terminal_visual_offers(decision,event,prior,proof)
+        self.assertEqual([row["judgment"] for row in verified],["unknown"])
+        self.assertTrue(verified[0]["same_command"])
+        self.assertFalse(verified[0]["dispatched"])
+        arb["branch_continuations"]=["contact"]
+        with self.assertRaisesRegex(ValueError,"acquired service or control"):
+            checked_terminal_visual_offers(decision,event,prior,proof)
+
+    @unittest.skipUnless(os.environ.get("TDDE_SCAT_VISUAL_ROUTE_PUBLIC"),"Original public prefix was not configured")
+    def test_frozen_ls20_prefix_reuses_same_command_without_a_competing_commitment(self):
+        root=Path(os.environ["TDDE_SCAT_VISUAL_ROUTE_PUBLIC"])
+        public=root/"public" if (root/"public").is_dir() else root
+        before=json.loads((public/"checks/c000000014.json").read_bytes())
+        dec=json.loads((public/"decisions/c000000015.json").read_bytes())
+        event=json.loads(next((public/"events").glob("*-c000000015.json")).read_bytes())
+        digest=event["response_blob"]
+        self.assertEqual(hashlib.sha256((public/"blobs"/digest).read_bytes()).hexdigest(),
+                         "a73a6a768f363544d381601c578cfcd5b1ba8fc4bbc180b5c0ce2896f7a915df")
+        self.assertEqual(before["visual_feedback"]["verdict"],"supported")
+        self.assertEqual(before["spatial_feedback"]["after"],dec["spatial_baseline"]["role"])
+        arb=dec["task_arbitration"]
+        candidates=[p for p in arb["candidates"] if p["ready"]]
+        ranked=set(arb.get("ranking_ready",arb["ready"]))
+        spatial=next(p for p in candidates if p["source"]=="spatial" and p["action"]=={"id":1})
+        self.assertIn(spatial["question"],ranked)
+        self.assertEqual(frozen_offer_ranking(candidates,ranked,arb["service_index"],
+                         priority=frozen_history_priority(arb),compatible=True,arbitration=arb)[0]["action"],{"id":4})
+        existing={(p["source"],p["action"]["id"]) for p in candidates if p["question"] in ranked and
+                  (p.get("control",False) or p["source"]=="repeat_confirmation")}
+        self.assertEqual(existing,{("base",4),("repeat_confirmation",1)})
+        self.assertFalse(arb.get("history_continuations") or arb.get("history_starts"))
+        revised=dict(arb,visual_continuations=[spatial["question"]],
+                     branch_continuations=[spatial["question"]])
+        self.assertEqual(frozen_history_priority(revised),{spatial["question"]})
+        self.assertEqual(frozen_offer_ranking(candidates,ranked,arb["service_index"],
+                         priority=frozen_history_priority(revised),compatible=True,arbitration=revised)[0]["action"],{"id":1})
+        same_repeat=next(p for p in candidates if p["source"]=="repeat_confirmation")
+        self.assertIn(same_repeat["question"],ranked)
+        conflicting=copy.deepcopy(revised)
+        next(p for p in conflicting["candidates"] if p["source"]=="repeat_confirmation")["action"]={"id":4}
+        self.assertEqual(frozen_history_priority(conflicting),set())
+        held=copy.deepcopy(revised)
+        next(p for p in held["candidates"] if p["source"]=="base")["conditional_control"]=True
+        self.assertEqual(frozen_history_priority(held),set())
+        self.assertEqual(event["action"],{"id":4})
+
+
+if __name__=="__main__":
+    unittest.main()

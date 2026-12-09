@@ -803,12 +803,63 @@ def construction_method_references(wire):
     return {ref for child in wire.get("args", ()) for ref in construction_method_references(child)}
 
 
-def verify_construction_methods(record, defs):
+def guard_method_packet(public, ref):
+    if not re.fullmatch(r"[0-9a-f]{64}", ref):
+        raise ValueError("Invalid guard certificate identity")
+    packet = load(public / "publication/constructed" / (ref + ".json"))
+    if packet["certificate_sha256"] != ref or digest(packet["certificate"]) != ref:
+        raise ValueError("Construction method changed its guard certificate")
+    return packet
+
+
+def guard_method_source(row, defs, read_guard, receipt):
+    cert = row.get("guard_certificate")
+    if cert is None or read_guard is None:
+        return None
+    packet = read_guard(cert)
+    certificate = packet["certificate"]
+    match = next(((i, c) for i, c in enumerate(certificate["candidates"])
+                  if c["entry"]["stable_id"] == row["stable_id"]), None)
+    if match is None:
+        raise ValueError("Guard method lacks its original compiled program")
+    index, candidate = match
+    definition = candidate["entry"]["definition"]
+    if defs[row["stable_id"]] != definition or any(text != candidate["program"] for text in row["inputs"]):
+        raise ValueError("Guard method changed its original compiled program")
+    compared = {}
+    for comparison in certificate["comparison"]:
+        if comparison["verdict"] in ("proven", "disproven") and comparison["witnesses"][index] is not None:
+            compared.setdefault(comparison["event_ref"], comparison)
+    if list(compared) != row["events"] or {r["verdict"] for r in compared.values()} != {"proven", "disproven"}:
+        raise ValueError("Guard method lacks actual positive and negative comparisons")
+    if receipt is not None:
+        from tests.bench.v16_relation_evidence import verify_guard_method_examples
+
+        verify_guard_method_examples(packet, candidate, compared.values(), receipt)
+    use = candidate.get("construction_method")
+    ports = row["ports"]
+    if (use != row.get("guard_method_application") or use and any(p != use["port"] for p in ports)
+            or "composition" in candidate and any(p != candidate["composition"]["port"] for p in ports)):
+        raise ValueError("Guard method changed its effect port or application")
+    result = definition["result_sort"]
+    header = "guard_" + digest([definition["parameter_sorts"], result, certificate.get("count_domain"),
+                               candidate["connectivity"]])
+    refs = [cert, *candidate.get("composition", {}).get("certificates", ())]
+    reads = {row[k] for ref in refs for row in read_guard(ref)["certificate"]["comparison"]
+             for k in ("event_ref", "before_ref")}
+    row_ref = digest([row["stable_id"], cert, row["events"], ports])
+    source = dict(header=header, question=cert, reads=reads, wires=[definition["body"]], results=[result])
+    return row_ref, source, [dict(use, root=1)] if use else []
+
+
+def verify_construction_methods(record, defs, *, read_guard=None, receipt=None):
     from scripts.v14_public_validation import typed_publication_training_reads
 
     methods, rows = record.get("methods", ()), record["evidence"]
-    if not methods and not any("method_applications" in row.get("typed_evidence", {}) for row in rows):
+    if not methods and not any("method_applications" in row.get("typed_evidence", {}) or
+                               "guard_method_application" in row for row in rows):
         return
+    guarded_sources = {s["row"] for m in methods if m["header"].startswith("guard_") for s in m["sources"]}
     operators = {op["symbol"]: op for op in record["signature"]["operators"]}
     operators.update({ref: dict(inputs=d["parameter_sorts"], output=d["result_sort"]) for ref, d in defs.items()})
     columns = {s["id"]: s["descriptor"]["columns"] for s in record["signature"]["sorts"]
@@ -829,6 +880,25 @@ def verify_construction_methods(record, defs):
     def ports(name):
         op = operators[name]
         return {k: op[k] for k in ("inputs", "output")}
+
+    def before_wire(wire):
+        if wire["kind"] == "Param":
+            return True
+        if wire["kind"] != "Call":
+            return False
+        name = wire["operator"]
+        op = operators[name]
+        if any(sort != "SceneBefore" and (sort not in columns or any(c[1] not in ("before", "timeless")
+               for c in columns[sort])) for sort in [*op["inputs"], op["output"]]):
+            return False
+        if name in defs:
+            legal = before_wire(defs[name]["body"])
+        else:
+            desc = op.get("descriptor", {})
+            kind = desc.get("kind")
+            legal = (desc["layout"]["phase"] == "before" if kind == "Atom"
+                     else kind in ("Join", "Project", "Union", "SelectEqual", "CountDistinct"))
+        return legal and all(map(before_wire, wire["args"]))
 
     def expand(wire, header, args=()):
         def resolve(ref):
@@ -875,29 +945,42 @@ def verify_construction_methods(record, defs):
     for row in rows:
         proof = row.get("typed_evidence")
         if proof is None:
-            continue
-        op = operators[defs[row["stable_id"]]["body"]["operator"]]
-        layout = op["descriptor"]["layout"]
-        header = "rel_" + digest(dict(kind="relation", version="relation-columns-v1",
-                                     columns=[c for sort in op["inputs"] for c in columns[sort]]))
-        reads = typed_publication_training_reads(proof)
-        wires = [*layout["head"], layout["constraint"]]
+            needed = "guard_method_application" in row or ("guard_certificate" in row
+                and digest([row["stable_id"], row["guard_certificate"], row["events"], row["ports"]]) in guarded_sources)
+            guarded = guard_method_source(row, defs, read_guard if needed else None, receipt)
+            if guarded is None:
+                if "guard_method_application" in row:
+                    raise ValueError("Construction method lacks its original guard publication")
+                continue
+            row_ref, source, uses = guarded
+            if not before_wire(source["wires"][0]):
+                raise ValueError("Guard method source is outside the before-relation language")
+        else:
+            op = operators[defs[row["stable_id"]]["body"]["operator"]]
+            layout = op["descriptor"]["layout"]
+            header = "rel_" + digest(dict(kind="relation", version="relation-columns-v1",
+                                         columns=[c for sort in op["inputs"] for c in columns[sort]]))
+            source = dict(header=header, question=proof["question"], reads=typed_publication_training_reads(proof),
+                          wires=[*layout["head"], layout["constraint"]],
+                          results=[c[0] for c in columns[op["output"]]] + ["Boolean"])
+            uses = proof.get("method_applications", ())
+            row_ref = digest([row["stable_id"], proof["question"], proof["evidence_ref"], proof.get("catalog"),
+                              proof["structure"].get("role_layout"), uses])
+        header, question, reads, wires = (source[k] for k in ("header", "question", "reads", "wires"))
         traces, replaced = wires.copy(), set()
-        for use in proof.get("method_applications", ()):
+        for use in uses:
             root = use["root"] - 1
             deps = construction_method_references(use["term"])
             if (type(use["root"]) is not int or not 0 <= root < len(wires) or root in replaced or not deps
-                    or any(proof["question"] in revealed[ref]["questions"] or reads.intersection(revealed[ref]["reads"])
+                    or any(question in revealed[ref]["questions"] or reads.intersection(revealed[ref]["reads"])
                            for ref in deps)
                     or expand(use["term"], header) != wires[root]):
                 raise ValueError("Construction method used its own sources or changed the actual query")
+            if header.startswith("guard_") and use["reads"] != sorted({r for ref in deps for r in revealed[ref]["reads"]}):
+                raise ValueError("Guard method changed its source dependencies")
             traces[root] = use["term"]
             replaced.add(root)
-        row_ref = digest([row["stable_id"], proof["question"], proof["evidence_ref"], proof.get("catalog"),
-                          proof["structure"].get("role_layout"), proof.get("method_applications", ())])
-        results = [c[0] for c in columns[op["output"]]] + ["Boolean"]
-        sources[row_ref] = dict(header=header, question=proof["question"], reads=reads,
-                                traces=traces, wires=wires, results=results)
+        sources[row_ref] = dict(source, traces=traces)
         for method in pending.pop(row_ref, ()):
             body, params = method["body"], method["parameters"]
             identity = "method_" + digest([method["header"], method["result"], params, body])
@@ -929,6 +1012,7 @@ def verify_construction_methods(record, defs):
                                            for values in bound)
             if (any(a == b for a, b in substitutions) or len(set(substitutions)) != len(params)
                     or method["reads"] != sorted(required_reads) or method["questions"] != sorted(questions)
+                    or header.startswith("guard_") and method.get("bindings") != bound
                     or encoded >= sum(map(length, refits))):
                 raise ValueError("Construction method changed its shared bindings, evidence, or cost")
             revealed[identity] = method
@@ -949,7 +1033,6 @@ def construction_sources(public,*,original=None):
         if ref != "lib_" + identity or set(d["dependencies"]) - defs.keys():
             raise ValueError("Definition or its dependencies changed")
         defs[ref] = d
-    verify_construction_methods(record, defs)
     sources = defaultdict(list)
     paths = grounded_inputs(public,original=original)
     tables={(e["stable_id"],e["typed_evidence"]["evidence_ref"]):e for e in record["evidence"] if "typed_evidence" in e}
@@ -961,6 +1044,7 @@ def construction_sources(public,*,original=None):
         event = load(archive / "events" / (identity + ".json"))
         return event, public_response(archive, event)
 
+    verify_construction_methods(record, defs, read_guard=lambda ref: guard_method_packet(public, ref), receipt=receipt)
     joint_reader = typed_joint_certificate_reader(public, receipt, source_public=archive, output_proofs=output_proofs)
     checked=set()
     def verified(parent):

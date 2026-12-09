@@ -73,7 +73,8 @@ function typed_relation_catalog(question,signature,entries,atoms,output,sources;
     scalar_headers=Set{String}()
     callable_sorts=Set{String}()
     callable(ports)="callable/"*semantic_hash([ports["inputs"],ports["output"]])
-    independent=filter(method->construction_method_independent(method,question,sources),collect(methods))
+    independent=filter(method->startswith(method["header"],"rel_") &&
+        construction_method_independent(method,question,sources),collect(methods))
     function scalar_rules(header,params)
         header in scalar_headers && return
         push!(scalar_headers,header)

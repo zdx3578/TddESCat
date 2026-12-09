@@ -382,6 +382,9 @@ def checked_control_ranking(decision, check, prediction, event, prior, *, receip
                     or field is not None and visual_value(frame,field["field"]) is None):
                 raise ValueError("Spatial control candidate changed its original outputs")
             identity = [identity,scope]
+            visual=offer.get("visual_continuation")
+            if visual is not None:
+                identity=[identity,visual["previous"]["event"],visual["next"]["before"],visual["next"]["landing"]]
         elif source == "relation":
             if (offer.get("role_binding_probe") or {}).get("scope") != target["binding"]:
                 raise ValueError("Role control candidate changed its original binding")

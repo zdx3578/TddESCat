@@ -4233,6 +4233,163 @@ def checked_spatial_templates(templates, sources):
     raise ValueError("Spatial role or orientation lacks its contiguous observation source")
 
 
+def checked_visual_preparation(decision, check, prediction, event, prior, response, receipt):
+    from scripts.v14_control_qualification import visual_value
+
+    plan = decision.get("visual_preparation")
+    reported = check.get("visual_preparation_confirmation")
+    if plan != prediction.get("visual_preparation"):
+        raise ValueError("Visual preparation changed between the frozen decision and prediction")
+    if plan is None:
+        if reported is not None:
+            raise ValueError("Visual preparation has no frozen original plan")
+        return None
+
+    def value(record):
+        return None if record is None else dict(record, mask=str(record["mask"]))
+
+    model = decision.get("spatial_experiment") or {}
+    step = plan["next"]
+    templates = [plan["role"], *plan["orientations"]]
+    before = prior["frame"][-1]
+    refs = plan["role_reads"]
+    action = event["action"]
+    followable=(step["signal_after"] is not None if step["prepares"] else
+                step["signal_after"] is None and step["landing"]==plan["frontier"])
+    if (len(action)!=1 or plan["before_ref"]!=event["before_ref"] or action != plan["action"]
+            or action != {"id":model.get("id")} or action["id"] not in prior["available_actions"]
+            or model.get("executes_contact",False) or model.get("role")!=plan["start"]["point"]
+            or model.get("destination")!=plan["landing"] or model.get("frontier")!=plan["frontier"]
+            or value(model.get("expected"))!=plan["after"] or not followable
+            or step["before"]!=plan["landing"] or step["signal_before"]!=plan["after"] or
+            set(step["action"])!={"id"} or
+            step["action"]["id"] not in prior["available_actions"]
+            or len(set(refs))<2 or not set(refs)<=set(prediction["event_reads"])
+            or spatial_role_binding(before,templates)[1] != plan["start"]):
+        raise ValueError("Visual preparation lost its finite role, legal command or frozen next step")
+    sources={ref:receipt(ref) for ref in refs}
+    if any(r["sequence"]>=event["sequence"] for r,_ in sources.values()):
+        raise ValueError("Visual preparation used a future binding")
+    checked_spatial_templates(templates,sources)
+    readable = receipt_boundary(event,prior,response)=="continuous" and all(
+        len(f)==len(before) and len(f[0])==len(before[0]) for f in response["frame"])
+    landed = spatial_role_binding(response["frame"][-1], templates)[1] if readable else None
+    signal = visual_value(response["frame"][-1],plan["field"]) if readable else None
+    movement = check.get("spatial_feedback") or {}
+    visual = check.get("visual_feedback") or {}
+    matched = (landed is not None and landed["point"]==movement.get("after")==plan["landing"]
+               and signal==plan["after"]==value(visual.get("actual")) and visual.get("verdict")=="supported")
+    expected = dict(event=event["event_id"],before_ref=event["before_ref"],action=action,response=event["response_blob"],
+                    phase=len(response["frame"])-1,landing=plan["landing"],signal=signal,frontier=plan["frontier"],
+                    next=step,field=plan["field"],role=plan["role"],orientations=plan["orientations"]) if matched else None
+    if expected!=reported:
+        raise ValueError("Visual preparation confirmation disagrees with the actual landing and visual reading")
+    return expected
+
+
+def checked_visual_continuations(decision, event, previous_event, prior, confirmation, *, required):
+    from scripts.v14_control_qualification import visual_value
+
+    arbitration=decision.get("task_arbitration") or {}
+    offers=[p for p in arbitration.get("candidates",()) if p["source"]=="spatial"]
+    proposals=[p for p in (decision.get("spatial_experiment"), decision.get("spatial_baseline")) if p]
+    expected=[]
+    for offer in offers:
+        model=next((p for p in proposals
+                    if p["reason"]==offer["reason"] and {"id":p["id"]}==offer["action"]
+                    and len(offer["subject"])>=2 and offer["subject"][1]==p.get("frontier")), None)
+        proof=offer.get("visual_continuation")
+        if proof != (model or {}).get("visual_continuation"):
+            raise ValueError("Ordinary arbitration changed the revalidated visual continuation")
+        if proof is None:
+            continue
+        if not required or confirmation is None:
+            raise ValueError("A visual continuation has no previous supported preparation")
+        step=confirmation["next"]
+        frame=prior["frame"][-1]
+        templates=[confirmation["role"],*confirmation["orientations"]]
+        _,bound=spatial_role_binding(frame,templates)
+        expected_signal=dict(model["expected"],mask=str(model["expected"]["mask"]))
+        if (previous_event["event_id"]!=event["before_ref"] or confirmation["event"]!=event["before_ref"]
+                or confirmation["response"]!=previous_event["response_blob"] or proof!=dict(previous=confirmation,next=step)
+                or step["action"]!=offer["action"] or step["action"]["id"] not in prior["available_actions"]
+                or not step["prepares"] or model.get("executes_contact",False) or bound is None
+                or bound["point"]!=confirmation["landing"] or model["role"]!=step["before"] or
+                model["destination"]!=step["landing"] or model["frontier"]!=confirmation["frontier"] or
+                visual_value(frame,confirmation["field"])!=step["signal_before"]
+                or expected_signal!=step["signal_after"]):
+            raise ValueError("Visual continuation changed its actual prefix, legal command or prospective reader")
+        if offer.get("ready"):
+            expected.append(offer["question"])
+    expected=sorted(set(expected))
+    if (required and "visual_continuations" not in arbitration) or expected!=arbitration.get("visual_continuations",[]):
+        raise ValueError("A verified visual preparation lost its ordinary arbitration opportunity")
+    if not set(expected)<=set(arbitration.get("branch_continuations",())):
+        raise ValueError("A verified visual continuation lost its ready turn")
+    return expected
+
+
+def checked_terminal_visual_offers(decision,event,prior,confirmation):
+    from scripts.v14_control_qualification import visual_value
+
+    arb=decision.get("task_arbitration") or {}
+    sources=[p for p in (decision.get("spatial_experiment"),decision.get("spatial_baseline")) if p]
+    verified=[]
+    for offer in arb.get("candidates",()):
+        terminal=offer.get("visual_terminal_continuation")
+        if terminal is None:
+            continue
+        model=next((p for p in sources if p.get("visual_terminal_continuation")==terminal),None)
+        if (confirmation is None or not model or not model.get("executes_contact") or
+                not model.get("contact") or offer["source"]!="spatial" or offer["control"] or
+                offer["question"] in arb.get("branch_continuations",())):
+            raise ValueError("Terminal contact acquired service or control without its prepared experiment")
+        step=confirmation["next"]
+        contact=model["contact"]
+        field=confirmation["field"]
+        frame=prior["frame"][-1]
+        site=contact["site"]
+        actual=visual_value(frame,site["field"])
+        _,binding=spatial_role_binding(frame,[confirmation["role"],*confirmation["orientations"]])
+        if (actual!=dict(site["value"],mask=str(site["value"]["mask"]))
+                or contact["point"]!=step["landing"] or model["destination"]!=step["landing"]
+                or model["role"]!=step["before"] or model["frontier"]!=confirmation["frontier"]
+                or terminal!=dict(previous=confirmation,next=step) or confirmation["event"]!=event["before_ref"]
+                or step["prepares"] or step["signal_after"] is not None or step["action"]!=offer["action"]
+                or step["action"]["id"] not in prior["available_actions"]
+                or binding is None or binding["point"]!=step["before"]
+                or visual_value(frame,field)!=step["signal_before"]):
+            raise ValueError("Terminal contact changed its verified role, site or visible context")
+        if offer["ready"]:
+            verified.append(dict(event=event["event_id"],previous=confirmation["event"],question=offer["question"],
+                                 action=offer["action"],target=contact["point"],judgment=contact["conditions"]["judgment"],
+                                 dispatched=offer["question"]==arb["choice"]["question"],same_command=event["action"]==offer["action"]))
+    return verified
+
+
+def checked_visual_continuation_answer(contract, row, event, prior, response):
+    from scripts.v14_control_qualification import visual_value
+
+    proof=contract["visual_continuation"]
+    previous,step=proof["previous"],proof["next"]
+    if proof!=row.get("visual_continuation") or previous["event"]!=event["before_ref"] or step["action"]!=event["action"]:
+        raise ValueError("Visual continuation used someone else's public command")
+    initial=prior["frame"][-1]
+    readable=receipt_boundary(event,prior,response)=="continuous" and all(
+        len(f)==len(initial) and len(f[0])==len(initial[0]) for f in response["frame"])
+    frame=response["frame"][-1]
+    final=spatial_role_binding(frame,[previous["role"],*previous["orientations"]])[1] if readable else None
+    landing=final["point"] if final else None
+    signal=visual_value(frame,previous["field"]) if readable else None
+    status=("unread" if landing is None or signal is None else
+            "supported" if landing==step["landing"] and signal==step["signal_after"] else "refuted")
+    expected=dict(event=event["event_id"],previous=previous["event"],response=event["response_blob"],
+                  landing=landing,signal=signal,status=status)
+    if row.get("visual_answer")!=expected:
+        raise ValueError("Visual continuation answer disagrees with its own original response")
+    return ("pending" if status=="unread" else "resolved","visual_continuation_"+status)
+
+
 def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,receipt):
     from tests.bench.v14_computation_process import action_key, frame_identity
 
@@ -4884,24 +5041,26 @@ def output_observation_proofs(public, *, evidence=None, methods=()):
     @lru_cache(maxsize=1)
     def records():
         record = (construction_publication(public) or {}) if evidence is None else dict(evidence=evidence, methods=methods)
-        original, exact = {}, {}
+        original, exact, guards = {}, {}, {}
         for row in record.get("evidence", ()):
             proof = row.get("typed_evidence")
             if proof:
                 ref = row["stable_id"]
                 original.setdefault(ref, proof)
                 exact[ref, proof["evidence_ref"], proof["question"]] = proof
-        return original, exact, {m["id"]: m for m in record.get("methods", ())}
+            if "guard_method_application" in row:
+                guards[row["stable_id"], row["guard_certificate"]] = row["guard_method_application"]
+        return original, exact, {m["id"]: m for m in record.get("methods", ())}, guards
 
     def lookup(ref, digest=None, origin=None):
-        original, exact, _ = records()
+        original, exact, _, _ = records()
         proof = original.get(ref) if digest is None and origin is None else exact.get((ref,digest,origin))
         if proof is None:
             raise ValueError("Output observation lacks its original published proof")
         return proof
 
     def method_reads(proof):
-        _, _, available = records()
+        _, _, available, _ = records()
         invoked = {ref for use in proof.get("method_applications", ())
                    for ref in construction_method_references(use["term"])}
         if not invoked <= available.keys():
@@ -4910,10 +5069,12 @@ def output_observation_proofs(public, *, evidence=None, methods=()):
 
     lookup.method_reads = method_reads
     lookup.has_methods = lambda: bool(records()[2])
+    lookup.guard_method = lambda definition, certificate: records()[3].get((definition, certificate))
+    lookup.has_guard_methods = lambda: any(m["header"].startswith("guard_") for m in records()[2].values())
     return lookup
 
 
-def construction_proofs_by_dispatch(public):
+def construction_proofs_by_dispatch(public, *, receipt=None):
     @lru_cache(maxsize=8)
     def read(publication):
         if not re.fullmatch(r"[0-9a-f]{64}", publication):
@@ -4923,10 +5084,11 @@ def construction_proofs_by_dispatch(public):
             raise ValueError("Frozen construction publication was modified")
         record = json.loads(raw)
         if record.get("methods"):
-            from tests.bench.v14_numeric_process import verify_construction_methods
+            from tests.bench.v14_numeric_process import guard_method_packet, verify_construction_methods
 
             definitions = {entry["stable_id"]: entry["definition"] for entry in record["entries"]}
-            verify_construction_methods(record, definitions)
+            verify_construction_methods(record, definitions, read_guard=lambda ref: guard_method_packet(public, ref),
+                                        receipt=receipt)
         return output_observation_proofs(public, evidence=record["evidence"], methods=record.get("methods", ()))
 
     def before(event):
@@ -4958,6 +5120,44 @@ def construction_training_at_dispatch(read_original, read_dispatch):
 
     lookup.method_reads = lambda proof: frozen().method_reads(proof)
     return lookup
+
+
+def checked_guard_method_uses(decision, check, prediction, event, prior, earlier, frozen, read_guard):
+    from tests.bench.v14_construction_process import components
+    from tests.bench.v14_numeric_process import construction_method_references
+    from tests.bench.v16_relation_evidence import guard_method_replay
+
+    effects = {c["query_ref"]: c["status"] for c in check.get("effect_query_checks", ())}
+    adopted = {e.get("query_ref") for e in decision.get("adopted_proofs", ())}
+    accompanying = {ref for c in decision.get("question_contracts", ()) for ref in c["queries"]}
+    answers = []
+    for q in decision.get("effect_declarations", ()):
+        for read in q.get("relation_reads", ()):
+            definition, certificate = read["definition"], read["certificate"]
+            use = None if frozen is None else frozen.guard_method(definition, certificate)
+            if use is None and "methods" not in read:
+                continue
+            if (use is None or read["port"] != use["port"]
+                    or read.get("methods") != sorted(construction_method_references(use["term"]))
+                    or read.get("method_reads") != use["reads"]
+                    or not set(use["reads"]) <= set(q["reads"]) & set(prediction["event_reads"]) & earlier
+                    or q["before_ref"] != event["before_ref"] or q["action"] != event["action"]
+                    or prediction["predicted_values"]["claim-" + q["query_ref"]]["relation_reads"] != q["relation_reads"]):
+                raise ValueError("Ordinary guard changed its frozen applied method or source reads")
+            packet = read_guard(certificate)
+            candidate = next((c for c in packet["certificate"]["candidates"]
+                              if c["entry"]["stable_id"] == definition), None)
+            if candidate is None or candidate["construction_method"] != use:
+                raise ValueError("Ordinary guard substituted its published query")
+            truth = guard_method_replay(packet, candidate, prior["frame"][-1], read, components)
+            if truth != read["truth"]:
+                raise ValueError("Applied guard method differs from the original bound predecessor")
+            purpose = ("control" if q["query_ref"] in adopted else
+                       "accompanying" if q["query_ref"] in accompanying else "prediction")
+            answers.append(dict(event=event["event_id"], query=q["query_ref"], definition=definition,
+                                certificate=certificate, methods=read["methods"], truth=truth,
+                                purpose=purpose, outcome=effects.get(q["query_ref"])))
+    return answers
 
 
 def read_output_observation_port(probe, event, prior, response, proofs, receipt, cache, aligned):
@@ -5725,6 +5925,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             raise ValueError("Scientific answer was supplied by a different intervention")
         source, subject = c["source"], c["subject"]
         expected = None
+        visual_answer=checked_visual_continuation_answer(c,row,event,prior,response) if c.get("visual_continuation") else None
         probe = c.get("role_binding_probe")
         if probe is not None:
             answer = (role_bindings or {}).get(c["question"])
@@ -5875,6 +6076,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 expected = ("pending", "no_competing_outcome")
         elif c.get("spatial_probe") and receipt is not None and prediction is not None:
             expected = checked_spatial_probe(c,row,decision,prediction,event,prior,response,receipt)
+        elif visual_answer is not None:
+            expected = visual_answer
         elif c.get("program_binding") and receipt is not None:
             expected = checked_program_binding(c,program_bindings[c["question"]],event,prior,receipt)
         elif trial := c.get("program_validation"):
@@ -9607,7 +9810,8 @@ def action_object_observation(event, previous, response, decision_sha):
                 public_facts=dict(before=facts(prior), after=facts(response)), boundary=boundary)
 
 
-def checked_action_object_unit(check, decision, previous, event, response, decision_sha, verified_questions, units):
+def checked_action_object_unit(check, decision, previous, event, response, decision_sha, verified_questions, units, *,
+                               role_bindings=None):
     """Rebuild both the original observation and every independently qualified later version."""
     observation = action_object_observation(event, previous, response, decision_sha)
     ref = event["event_id"]
@@ -9659,10 +9863,105 @@ def checked_action_object_unit(check, decision, previous, event, response, decis
                              scope=q["scope"], question=question, reference_events=references,
                              observed_values=observed["values"], verdicts=verdicts, dependencies=dependencies))
 
+    for contract in decision.get("question_contracts", ()):
+        probe=contract.get("role_binding_probe") or {}
+        premise=probe.get("premise", {})
+        answer=(role_bindings or {}).get(contract["question"])
+        if "joint" not in premise or not answer or not answer["window"]["readable"] or not answer["refuted"]:
+            continue
+        original=units.get(premise["training"], {}).get("observation", {}).get("source")
+        if (not original or original["before"] != premise["training_before"]
+                or original["observed_at"] >= event["sequence"] or answer["event"] != ref
+                or answer["scope"] != probe["scope"] or premise["action"] != event["action"]):
+            raise ValueError("Joint action–object interpretation changed the actual command or original training event")
+        assignments = []
+        for case in premise["cases"]:
+            if case["forecast"] == "outside_entry_scope":
+                continue
+            ports = [dict(cohort=p["cohort"], anchor=[a+b for a,b in zip(case["origin"],p["offset"],strict=True)], delta=p["delta"])
+                     for p in premise["joint"]["ports"]]
+            status = ("compatible" if case["origin"] in answer["compatible"] else
+                      "refuted" if case["origin"] in answer["refuted"] else "unread")
+            assignments.append(dict(origin=case["origin"], assignments=ports, changes=case["changes"], reading=status))
+        question=contract["question"]
+        dependencies=sorted({*probe["reads"], *(probe.get("validation") or {}).get("reads", ()), premise["version"],question})
+        for source in [premise["training"], ref]:
+            work = semantic_digest([ref, question, probe["scope"], source])
+            add(source, dict(kind="joint_object_role_interpretation", source=source,work=work,scope=probe["scope"],
+                             question=question,training=premise["training"],definition=premise["version"],command=premise["action"],
+                             history=premise["history"],cohorts=premise["joint"]["cohorts"],phase=answer["window"]["index"],
+                             assignments=assignments,observed_anchors=answer["anchors"],status=answer["status"],dependencies=dependencies))
+
     expected=dict(observation, contract_version=1, revisions=revisions)
     if check.get("action_object_unit") != expected:
         raise ValueError("Action–object observation or its independently rechecked versions differ from the original receipts")
     return Counter(["observations", *(r["evidence"]["kind"] for r in revisions)])
+
+
+def checked_sequence_phase_dependencies(corpus, confirmations):
+    """Rebuild history candidates from their original phases and the compiled reader domains."""
+    steps = {}
+    for row in corpus["obligations"]:
+        if row.get("reason") != "unresolved_outside_verified_outputs" and "effects" in row:
+            steps[row["event_ref"]] = row
+    for scope in corpus["scopes"]:
+        steps.update((row["event_ref"], row) for row in scope["steps"])
+
+    def shape(frame):
+        return len(frame), len(frame[0])
+
+    def read_points(step, source_points):
+        points = set()
+        for e in step["effects"]:
+            if e["family"] == "count":
+                return source_points
+            if e["family"] == "measurement":
+                box = e["context"]["binding"]["face"]["box"]
+                x, y, w, h = (box[k] for k in ("x", "y", "width", "height"))
+                points.update((a,b) for a,b in source_points if x-1 <= a <= x+w and y-1 <= b <= y+h)
+            else:
+                points.update((x,y) for x,y,_ in e["before"])
+        command = step.get("command_role")
+        if command and step["action"]["id"] == 6:
+            points.update((x+dx,y+dy) for x,y,_ in command["support"]
+                          for dx,dy in ((0,0),(1,0),(-1,0),(0,1),(0,-1)))
+        return points & source_points
+
+    sources = defaultdict(set)
+    expected = []
+    previous = None
+    for event, response in confirmations:
+        ref, frames = event["event_id"], response["frame"]
+        if previous is None:
+            previous = event, response
+            continue
+        before, prior = previous
+        previous = event, response
+        root = prior["frame"][-1]
+        continuous = (event["before_ref"] == before["event_id"] and event["sequence"] == before["sequence"]+1
+                      and receipt_boundary(event, prior, response) == "continuous"
+                      and all(shape(frame) == shape(root) for frame in frames))
+        if not continuous:
+            sources.clear()
+            continue
+        step = steps.get(ref)
+        if step is not None:
+            matching = read_points(step, sources.keys())
+            retained = sorted({source for point in matching for source in sources[point]})
+            candidates = [dict(event=original, phase=phase, qualification="possible_history_input")
+                          for original,phase in retained]
+            if step.get("possible_phase_sources", []) != candidates:
+                raise ValueError("Sequence reader lost a possible earlier phase source")
+            if candidates:
+                expected.append(dict(event=ref, before=event["before_ref"], candidates=candidates))
+        for ordinal, frame in enumerate(frames[:-1]):
+            for y,row in enumerate(frame):
+                for x,color in enumerate(row):
+                    if color != root[y][x] and color != frames[-1][y][x]:
+                        sources[x,y].add((ref,ordinal))
+    if corpus.get("phase_dependencies") != expected:
+        raise ValueError("Sequence corpus dropped an independently observed phase dependency")
+    return len(expected)
 
 
 def audit_game(public, game, *, window_snapshot=None):
@@ -9690,6 +9989,10 @@ def audit_game(public, game, *, window_snapshot=None):
     receipt_hashes = []
     history_reinterpretations=0
     action_object_units, action_object_counts = {}, Counter()
+    sequence_phase_path = public/"learning/sequence-corpus.json"
+    sequence_phase_corpus = (json.loads(sequence_phase_path.read_bytes())
+                             if window_snapshot is None and sequence_phase_path.is_file() else {})
+    sequence_phase_confirmations = []
     history_partitions = []
     frontier_visits = defaultdict(list)
     frontier_scopes = {}
@@ -9723,6 +10026,7 @@ def audit_game(public, game, *, window_snapshot=None):
     scoped_control_decisions = []
     preceding_control = None
     construction_uses = []
+    guard_method_uses = []
     control_scope_tallies = {}
     before_control_outputs = []
     typed_output_feedback = {}
@@ -9790,8 +10094,15 @@ def audit_game(public, game, *, window_snapshot=None):
     effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
     effect_read_grouping=closure_session.get("effect_read_grouping_version",0)==1
     action_object_version=closure_session.get("action_object_contract_version",0)
-    if type(action_object_version) is not int or action_object_version not in (0,1):
+    sequence_phase_version=closure_session.get("sequence_phase_dependency_version",0)
+    if type(sequence_phase_version) is not int or sequence_phase_version not in (0,1):
+        raise ValueError("Unsupported sequence phase dependency version")
+    if type(action_object_version) is not int or action_object_version not in (0,1,2):
         raise ValueError("Unsupported action–object contract version")
+    visual_preparation_version=closure_session.get("visual_preparation_version",0)
+    if type(visual_preparation_version) is not int or visual_preparation_version not in (0,1):
+        raise ValueError("Unsupported visual preparation version")
+    previous_visual_preparation, visual_continuation_events, terminal_visual_offers = None, [], []
     phase_response_version=closure_session.get("phase_response_contract_version",0)
     if type(phase_response_version) is not int or phase_response_version not in (0,1,2):
         raise ValueError("Unsupported ordered phase contract version")
@@ -9884,7 +10195,12 @@ def audit_game(public, game, *, window_snapshot=None):
                     verified[suggestion,problem,record["request"]]=record
         return verified
     read_output_proof=output_observation_proofs(public)
-    frozen_construction_proof=construction_proofs_by_dispatch(public)
+    frozen_construction_proof=construction_proofs_by_dispatch(public, receipt=receipt)
+    @lru_cache(maxsize=32)
+    def guard_method_certificate(ref):
+        from tests.bench.v14_numeric_process import guard_method_packet
+
+        return guard_method_packet(public, ref)
     joint_certificate=typed_joint_certificate_reader(public,receipt,output_proofs=read_output_proof)
     @lru_cache(maxsize=64)
     def validate_residual_proof(ref, digest, origin):
@@ -9931,11 +10247,14 @@ def audit_game(public, game, *, window_snapshot=None):
             frontier_coverage.previous=None
         if not action["id"]:
             before_control_outputs=[]
+            previous_visual_preparation=None
         assert sent["completion"] == "confirmed" and sent["event_id"] == ref and sent["sequence"] == event["sequence"]
         assert sent["request_sha256"] == event["request_sha256"] and sent["response_blob"] == event["response_blob"]
         assert response["game_id"] == event["version_refs"]["game"] == game
         assert response["action_input"]["id"] == action["id"]
         reset_count += action["id"] == 0
+        if sequence_phase_version and sequence_phase_corpus:
+            sequence_phase_confirmations.append((event,response))
         receipt_hashes.append(dict(event=ref, descriptor_sha256=hashlib.sha256(raw).hexdigest(),command=command,
                                    request_sha256=event["request_sha256"], response_sha256=event["response_blob"],frames=event["frame_count"]))
         assert event["before_ref"] == (previous[0]["event_id"] if previous else None)
@@ -10093,6 +10412,12 @@ def audit_game(public, game, *, window_snapshot=None):
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
             raw_dispatch="verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions",())
+            if visual_preparation_version and not closure_session.get("frozen",False):
+                continued=checked_visual_continuations(decision,event,previous[0],prior,previous_visual_preparation,
+                                                       required=not raw_dispatch)
+                visual_continuation_events.extend(dict(event=event["event_id"],question=q) for q in continued)
+                terminal_visual_offers.extend(checked_terminal_visual_offers(decision,event,prior,previous_visual_preparation))
+                previous_visual_preparation=checked_visual_preparation(decision,check,prediction,event,prior,response,receipt)
             if not closure_session.get("frozen",False) and not raw_dispatch and (
                     arbitration.get("action_comparison_version",0)!=new_comparison_version or
                     arbitration.get("control_use_collection_version",0)!=new_control_version or
@@ -10202,6 +10527,10 @@ def audit_game(public, game, *, window_snapshot=None):
                 frozen_proofs=frozen_construction_proof(event) if lineage or method_consumers_possible else None,
                 coverage=construction_coverage)
             construction_uses.extend(construction_consumers)
+            guard_reads = any(q.get("relation_reads") for q in decision.get("effect_declarations", ()))
+            guard_uses = checked_guard_method_uses(decision,check,prediction,event,prior,earlier,
+                frozen_construction_proof(event),guard_method_certificate) if guard_reads and read_output_proof.has_guard_methods() else []
+            guard_method_uses.extend(guard_uses)
             checked_condition_comparison(decision,event,prior,receipt,preceding_control=preceding_control,
                                          decision_at=decision_at,prediction=prediction)
             independent_effect_dispatch = False
@@ -10320,7 +10649,8 @@ def audit_game(public, game, *, window_snapshot=None):
             if action_object_version:
                 decision_sha=hashlib.sha256(decision_bytes).hexdigest()
                 action_object_counts.update(checked_action_object_unit(check,decision,previous,event,response,
-                    decision_sha,verified_questions,action_object_units))
+                    decision_sha,verified_questions,action_object_units,
+                    role_bindings=role_bindings if action_object_version>=2 else None))
             if residual_omission_readings:
                 residual_omission_history.update(residual_omission_probe(declared_by_ref[q])["scope"]
                     for q, reading in residual_omission_readings.items() if reading["actual"] is not None)
@@ -10395,6 +10725,8 @@ def audit_game(public, game, *, window_snapshot=None):
                     construction_sources, construction_consumers, retired_controls,
                     scoped_controls, scoped_control, role_bindings, goal_recheck,
                     None if preceding_pending is None else sorted(preceding_pending), construction_coverage)
+                if guard_uses:
+                    window_rows[ref]["guard_method_uses"] = guard_uses
             effects = evidence.get("effects", ())
             obligations.append({"queries": queries, "action_consumer": uses,"verified_ports":facts,
                 "selected_experiment_queries":sorted({p["ref"] for p in facts}&requested),
@@ -10446,6 +10778,8 @@ def audit_game(public, game, *, window_snapshot=None):
                 raise ValueError("Current action verdicts differ from the original confirmation ledger")
         p46 = p46 and closure_counts["N"]==len(obligations) and all(r["independent"] for r in closure_verdicts)
     resumed = confirmed_resumptions(public,ledger_events,obligations,paths)
+    sequence_phase = (checked_sequence_phase_dependencies(sequence_phase_corpus,sequence_phase_confirmations)
+                      if sequence_phase_version and sequence_phase_corpus else None)
     pending_readers = {} if open_readers is None else {"pending_open_query_readers": [
         dict(reader=reader, rule=rule, domain=scope, source=original["event_id"], query=query["query_ref"],
              recomputation=previous["id"])
@@ -10464,13 +10798,17 @@ def audit_game(public, game, *, window_snapshot=None):
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "source_semantics":dict(source_semantics),"endpoint_history_reinterpretations":history_reinterpretations,
         **({"action_object_units":dict(action_object_counts)} if action_object_version else {}),
+        **({"sequence_phase_dependencies":sequence_phase} if sequence_phase is not None else {}),
         "verified_support_relations":len(verified_support_relations),
         "support_prediction_uses":support_prediction_uses,
         "effect_dependency_audit":None if effect_impact_audit is None else effect_impact_audit.result(),
         "scoped_control_decisions":scoped_control_decisions,
         "scoped_control_stability":control_stability,
         "construction_uses":construction_uses,
+        **({"guard_method_uses":guard_method_uses} if guard_method_uses else {}),
         "projected_distinction_continuations":projected_continuations,
+        **({"visual_continuations":visual_continuation_events,"terminal_visual_offers":terminal_visual_offers}
+           if visual_preparation_version else {}),
         "projected_successor_reviews":projected_successor_reviews,
         "projected_refutations":projected_refutations or {},
         "projected_receipt_learning":projected_learning_history,

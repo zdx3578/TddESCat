@@ -383,6 +383,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     add(base,item.action,item.reason,subject;identity,control=program || conditional || !isempty(model_outputs),
         unvisited=get(item,:unvisited,false),separation=isnothing(get(item,:experiment,nothing)) ? 0 : length(item.experiment["witnesses"]))
     isempty(model_outputs) || (proposals[end]=merge(last(proposals),(;model_outputs)))
+    base==:base && conditional && hasproperty(spatial,:visual_continuation) &&
+        (proposals[end]=merge(last(proposals),(conditional_control=true,)))
     isnothing(receipt_goal) || (proposals[end]=merge(last(proposals),(;receipt_goal)))
     baseline = last(proposals)
     tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
@@ -529,9 +531,28 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
         control=qualify_control_uses ? !isnothing(spatial_use) && !isnothing(spatial_use.grant) :
             continuing_contact || get(spatial,:effect_gain,0)>0 || !isnothing(get(spatial,:pose,nothing))
+        continuation=get(spatial,:visual_continuation,nothing)
+        if !isnothing(continuation)
+            identity=(identity,continuation.previous.event,continuation.next.before,continuation.next.landing)
+        end
         add(:spatial,action,spatial.reason,subject;identity,
             control,contrast=!isnothing(spatial_use) && !control)
         bind_control_use(spatial_use;origin=spatial)
+        if !isnothing(continuation)
+            continuation.previous.event==get(something(science_scope,(;)),:before_ref,nothing) &&
+                continuation.next.prepares && continuation.next.action==action &&
+                continuation.next.before==spatial.role && continuation.next.landing==spatial.destination &&
+                !get(spatial,:executes_contact,false) || error("A visual continuation lost the confirmed preparation")
+            proposals[end]=merge(last(proposals),(;visual_continuation=continuation))
+        end
+        if hasproperty(spatial,:visual_terminal_continuation)
+            terminal=spatial.visual_terminal_continuation
+            terminal.previous.event==get(something(science_scope,(;)),:before_ref,nothing) &&
+                !terminal.next.prepares && terminal.next.action==action &&
+                terminal.next.before==spatial.role && terminal.next.landing==spatial.destination &&
+                get(spatial,:executes_contact,false) || error("Terminal contact changed its revalidated experimental step")
+            proposals[end]=merge(last(proposals),(visual_terminal_continuation=terminal,))
+        end
         if hasproperty(spatial,:survey_scope)
             proposals[end]=merge(last(proposals),(;spatial.survey_scope))
         end
@@ -708,7 +729,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             !isnothing(response_field(history,:controlled_requirement)))
     end
     history_continuations=Set(p.question for p in available if continues_history(p))
+    visual_continuations=Set(p.question for p in available if hasproperty(p,:visual_continuation))
     function continues_branch(p)
+        p.question in visual_continuations && return true
         hasproperty(p,:goal_continuation) && return true
         projected=get(p,:projected_distinction,nothing)
         if !isnothing(projected_predecessor) && !isnothing(projected) &&
@@ -730,6 +753,15 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     active_science=Set(vote_domain(p) for p in available if hasproperty(p,:scientific_question) && p.question in round_ready)
     union!(round_ready,(p.question for p in available if hasproperty(p,:scientific_question) && vote_domain(p) in active_science))
     priority=isempty(history_continuations) ? history_starts : history_continuations
+    if isempty(priority) && !isempty(visual_continuations) && issubset(branch_continuations,visual_continuations)
+        commands=Set(action_key(p.action) for p in available if p.question in visual_continuations)
+        function explicit_control(p)
+            return p.source==:repeat_confirmation || p.control && (p.source!=:base ||
+                get(p,:conditional_control,false) || hasproperty(p,:receipt_goal))
+        end
+        conflicting=any(p->p.question in round_ready && action_key(p.action) ∉ commands && explicit_control(p),available)
+        conflicting || (priority=visual_continuations)
+    end
     selection=isempty(priority) ? round_ready : priority
     service_index = length(service.receipts)
     coverage_start=coverage_service && fresh && isempty(priority) && isempty(branch_continuations) &&
@@ -895,6 +927,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             sort!(collect(round_ready)) : String[],compatible_service_votes,service_vote_counts=counts,
         history_continuations=sort!(collect(history_continuations)),
         branch_continuations=sort!(collect(branch_continuations)),
+        visual_continuations=sort!(collect(visual_continuations)),
         history_starts=sort!(collect(history_starts)),history_review,history_wait,shared_context_questions,shared_role_controls,
         blocked,endpoint_blocked,control_blocked,retired_controls=sort!(collect(retired_controls)),
         control_rank_reads=sort!(collect(control_rank_reads)),program_binding_offers,

@@ -15,7 +15,7 @@ def scene_prediction_definition(definition, ops):
 
 def guard_registry(packet, entry):
     ops = {op["symbol"]: op for op in packet["signature"]["operators"]}
-    entries = [*packet["definition_library"], entry]
+    entries = [*packet.get("definition_library", ()), entry]
     pending = {item["stable_id"]: item["definition"] for item in entries}
     definitions = {}
     visiting = set()
@@ -201,6 +201,38 @@ def guard_operand_rows(node, params, ops, defs, tables):
             counts[tuple(row[i] for i in layout["groups"])].add(tuple(row[i] for i in layout["distinct"]))
         return {row + (len(counts[row]),) for row in args[1]}
     raise ValueError(f"Cannot independently evaluate relation operator {kind}")
+
+
+def guard_method_replay(packet, candidate, frame, binding, components):
+    connectivity = candidate["connectivity"]
+    domain = packet["certificate"].get("count_domain")
+    grouping = components(frame, domain is None and connectivity == 8)
+    subject, tables = component_relations(frame, grouping, connectivity, binding, domain)
+    if subject is None:
+        return "unknown_truth"
+    ops, defs = guard_registry(packet, candidate["entry"])
+    root = candidate["entry"]["definition"]["body"]
+    return "proven" if (subject,) in guard_operand_rows(root, [None], ops, defs, tables) else "disproven"
+
+
+def verify_guard_method_examples(packet, candidate, comparisons, receipt):
+    from tests.bench.v14_construction_process import components
+
+    certificate = packet["certificate"]
+    view = next((v for v in certificate["incidence_views"] if v["connectivity"] == candidate["connectivity"]), None)
+    if view is None:
+        raise ValueError("Guard method lacks its original bound source operands")
+    bindings = {(b["event"], b["before"]): b for b in view["operands"]}
+    for row in comparisons:
+        event, before = row["event_ref"], row["before_ref"]
+        original, _ = receipt(event)
+        prior, response = receipt(before)
+        binding = bindings.get((event, before))
+        if (binding is None or original["completion"] != "confirmed" or original["before_ref"] != before
+                or prior["sequence"] >= original["sequence"]):
+            raise ValueError("Guard method used another original source binding")
+        if guard_method_replay(packet, candidate, response["frame"][-1], binding, components) != row["verdict"]:
+            raise ValueError("Guard method training truth differs from the original bound predecessor")
 
 
 def compiled_guard(public, packet, candidate):

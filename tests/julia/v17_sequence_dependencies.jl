@@ -11,9 +11,9 @@ function scene(move, color, marker=30, cover=20)
     return frame
 end
 
-function record(frame,step;action=step == 0 ? 0 : 1)
+function record(frame,step;action=step == 0 ? 0 : 1,frames=[frame])
     id = "sequence-$step"
-    observation = T.PublicObservation("sequence-property","constructed-sequence",[frame],"NOT_FINISHED",
+    observation = T.PublicObservation("sequence-property","constructed-sequence",frames,"NOT_FINISHED",
         0,1,Dict("id"=>action),[1,2,3],false)
     event = Dict("event_id"=>id,"before_ref"=>step == 0 ? nothing : "sequence-$(step-1)",
         "sequence"=>step+1,"response_blob"=>"frame-$step")
@@ -94,4 +94,31 @@ end
     @test discharge["response_blob"] == "frame-5" && discharge["phase"] == 0
     @test Set(discharge["points"]) == Set(observations["sequence-4"].residual)
     @test !discharge["source_remains"]
+end
+
+@testset "A restored phase remains a possible source for a later matching endpoint reader" begin
+    frames = [scene(2+2*step,0x05,step<6 ? 30 : 32) for step in 0:7]
+    records = [record(frame,step) for (step,frame) in zip(0:7,frames)]
+    for step in (3,4)
+        final=frames[step+1]
+        transient=copy(final)
+        transient[8:9,30:31] .= 0x07
+        records[step+1]=record(final,step;frames=[transient,final])
+    end
+    corpus=T.compile_sequence_corpus([records];close_revisits=true)
+    @test isempty(dependency_at(corpus,6))
+    @test !any(p->p.event=="sequence-5",corpus.phase_dependencies)
+    reading=only(row for row in corpus.phase_dependencies if row.event=="sequence-6")
+    @test reading.before=="sequence-5"
+    @test reading.candidates==[(event="sequence-3",phase=0,qualification="possible_history_input"),
+        (event="sequence-4",phase=0,qualification="possible_history_input")]
+    @test any("sequence-6" in scope["events"] for scope in corpus.scopes)
+
+    reset=copy(records)
+    reset[6]=record(frames[6],5;action=0)
+    reset_corpus=T.compile_sequence_corpus([reset])
+    @test !any(p->p.event=="sequence-6",reset_corpus.phase_dependencies)
+    boundary=only(row for row in reset_corpus.dependency_boundaries if row["event_ref"]=="sequence-5")
+    @test boundary["reason"]=="reset"
+    @test [r.event for r in boundary["phase_sources"]]==["sequence-3","sequence-4"]
 end

@@ -289,6 +289,11 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         isnothing(observation) || (record=merge(record,(;observation)))
         isnothing(public_query) || (record=merge(record,(;public_query)))
         isnothing(numeric) || (record=merge(record,(;program_numeric=numeric)))
+        if hasproperty(p,:visual_continuation)
+            p.visual_continuation.previous.event==before_ref && p.visual_continuation.next.action==item.action ||
+                error("Visual continuation changed its predecessor or full command")
+            record=merge(record,(;p.visual_continuation))
+        end
         if p.source==:spatial && length(p.subject)==3
             forecast=get(something(spatial_probe,(;)),:forecast,nothing)
             !isnothing(spatial_probe) && p.subject[2]==(isnothing(forecast) ? spatial_probe.binding.point : forecast.frontier) &&
@@ -735,6 +740,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
             get(observations,:public,nothing),event["event_id"])
         spatial_probe=get(c,:spatial_probe,nothing)
         spatial_answer=isnothing(spatial_probe) ? nothing : observations.spatial_probes[c.question]
+        visual_answer=hasproperty(c,:visual_continuation) ? observations.visual_continuations[c.question] : nothing
         answer=hasproperty(c,:repair_probe) ? observations.repair_readings[c.question] : nothing
         output_answer=hasproperty(c,:output_observation) ? observations.output_observations[c.question] : nothing
         preparation=hasproperty(c,:frontier_preparation) ? observations.frontier_preparations[c.question] : nothing
@@ -789,6 +795,9 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
             public_answer.status,public_answer.reason
         elseif !isnothing(spatial_answer)
             spatial_answer.status,spatial_answer.reason
+        elseif !isnothing(visual_answer)
+            visual_answer.status==:unread ? (:pending,:visual_continuation_unread) :
+                visual_answer.status==:supported ? (:resolved,:visual_continuation_supported) : (:resolved,:visual_continuation_refuted)
         else
             question_result(c,by_ref,observations;event=event["event_id"])
         end
@@ -807,6 +816,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         isnothing(measured) || (last_result=merge(last_result,(;observation,measured.observed_value)))
         isnothing(public_answer) || (last_result=merge(last_result,(;public_query,public_answer.observed)))
         isnothing(spatial_answer) || (last_result=merge(last_result,(;spatial_probe,spatial_answer.observed)))
+        isnothing(visual_answer) || (last_result=merge(last_result,(;visual_continuation=c.visual_continuation,visual_answer)))
         isnothing(construction) || (last_result=merge(last_result,(;construction)))
         if hasproperty(c,:evidence) && status==:resolved && haskey(state.blocked,c.evidence.original)
             original=state.blocked[c.evidence.original]

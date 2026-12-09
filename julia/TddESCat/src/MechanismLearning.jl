@@ -229,7 +229,7 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
                 scoped_associations!(knowledge.association_indexes,association_scope,rule.id,slot,examples)
             !isempty(support) && issubset(indices,bound) || continue
             query = construct_relation(examples;index,registered=!isnothing(knowledge),
-                operands=published_guard_operands(knowledge),port=slot)
+                operands=published_guard_operands(knowledge),port=slot,methods=guard_method_language(knowledge))
             isnothing(query) && continue
             all(i->evaluate_relation_predicate(query,rows[i].before,chosen[i].roles[slot].relation_binding,
                 rows[i].before_id) == chosen[i].verdict,indices) || continue
@@ -1152,6 +1152,7 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
             observations=knowledge.observations,residual_proofs=recorded_residual_sources(store,pairs))
         head=publish_constructed_definitions!(publication_dir,corpus.schemas,corpus.signature)
         base=head.snapshot
+        refresh_guard_methods!(knowledge,head)
         activated=activate_constructed_schemas!(knowledge,corpus,pairs,mechanism_limits(config);library=head)
         knowledge.definition_depths=definition_depths(base.entries)
     end
@@ -1225,7 +1226,9 @@ function collect_effect_learning!(knowledge,config,store,prepared,status)
         return nothing
     end
     published=read_published_stitch(publication_dir;publication=digest)
-    knowledge.definition_depths=definition_depths(current_learning_library(publication_dir).snapshot.entries)
+    library=current_learning_library(publication_dir)
+    knowledge.definition_depths=definition_depths(library.snapshot.entries)
+    refresh_guard_methods!(knowledge,library)
     composing = !isnothing(config.planning) && haskey(config.planning,"goal")
     qualified_key(rule)=(mechanism_key(rule;composing),Tuple(sort(rule.references)))
     known = Dict{Tuple{String,Tuple{Vararg{String}}},JointMechanism}(

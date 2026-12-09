@@ -29,7 +29,11 @@ struct VisualContinuation
     reads::Vector{String}
     contact_plan::Union{Nothing,NamedTuple}
     effect_gain::Int
+    confirmed_preparation::Union{Nothing,NamedTuple}
 end
+
+VisualContinuation(steps,reason,frontier,reads,contact_plan,effect_gain) =
+    VisualContinuation(steps,reason,frontier,reads,contact_plan,effect_gain,nothing)
 
 mutable struct VisualControl
     field::Union{Nothing,VisualField}
@@ -283,7 +287,30 @@ function refresh_visual_facts!(control,spatial,obs,event)
     isnothing(control.field) && bind_visual_fields!(control,spatial,frame,here,event)
 end
 
-function peek_visual_plan(control,spatial,obs,decision,event;kwargs...)
+function visual_preparation_step(step)
+    return (;action=Dict("id"=>step.action),before=step.from,landing=step.to,
+        signal_before=visual_control_value(step.signal_before),signal_after=visual_control_value(step.signal_after),
+        prepares=isnothing(step.contact))
+end
+
+function freeze_visual_preparation(proposal,continuation,field,spatial,obs,event)
+    (isnothing(proposal) || isnothing(continuation) || isnothing(field) ||
+        isempty(continuation.steps) || get(proposal,:executes_contact,false) ||
+        isnothing(get(proposal,:expected,nothing)) || length(spatial.role_reads)<2) && return nothing
+    after=visual_control_value(proposal.expected)
+    step=visual_preparation_step(first(continuation.steps))
+    followable=step.prepares ? !isnothing(step.signal_after) :
+        step.landing==proposal.frontier && !isnothing(continuation.contact_plan)
+    followable && step.before==proposal.destination && step.signal_before==after &&
+        step.action["id"] in obs.available_actions || return nothing
+    before=spatial_binding(last(obs.frames),spatial)
+    before isa NamedTuple && before.point==proposal.role || return nothing
+    return (;before_ref=event,action=Dict("id"=>proposal.id),start=before,landing=proposal.destination,
+        after,field,role=copy(spatial.role),orientations=deepcopy(spatial.orientations),role_reads=copy(spatial.role_reads),
+        frontier=proposal.frontier,next=step)
+end
+
+function peek_visual_plan(control,spatial,obs,decision,event;preparation_version=0,kwargs...)
     # Evidence collections are read-only during route search. Only the cursor is mutable.
     draft = VisualControl((getfield(control,f) for f in fieldnames(VisualControl))...)
     draft.continuation = deepcopy(control.continuation)
@@ -292,19 +319,72 @@ function peek_visual_plan(control,spatial,obs,decision,event;kwargs...)
         stop = last(draft.continuation.steps)
         proposal = merge(proposal,(terminal_contact_step=(from=stop.from,action=stop.action),))
     end
-    return (;proposal,continuation=draft.continuation)
+    preparation=preparation_version==1 ?
+        freeze_visual_preparation(proposal,draft.continuation,control.field,spatial,obs,event) : nothing
+    return (;proposal,continuation=draft.continuation,preparation)
 end
 
-function settle_visual_plan!(control,ticket,choice,after,spatial_feedback,visual_feedback)
-    isnothing(ticket) && return
-    choice === ticket.proposal && !isnothing(choice) || return
-    choice.id == after.action["id"] || return
-    hasproperty(choice,:destination) || return
+function settle_visual_plan!(control,ticket,choice,after,spatial_feedback,visual_feedback;
+                             event=nothing,boundary=nothing,preparation_version=0)
+    # A different or unread receipt cannot leave a dispatch-qualified prefix.
+    preparation_version==1 && (control.continuation = nothing)
+    isnothing(ticket) && return nothing
+    choice === ticket.proposal && !isnothing(choice) || return nothing
+    choice.id == after.action["id"] || return nothing
+    hasproperty(choice,:destination) || return nothing
     matched = !isnothing(spatial_feedback) && spatial_feedback.after == choice.destination
     if !isnothing(get(choice,:expected,nothing)) || !isnothing(visual_feedback)
         matched &= !isnothing(visual_feedback) && visual_feedback.verdict == "supported"
     end
-    control.continuation = matched ? ticket.continuation : nothing
+    matched || (control.continuation = nothing; return nothing)
+    continuation=ticket.continuation
+    control.continuation = if preparation_version==1 && !isnothing(continuation)
+        VisualContinuation(continuation.steps,continuation.reason,continuation.frontier,
+            continuation.reads,continuation.contact_plan,continuation.effect_gain)
+    else
+        continuation
+    end
+    preparation_version==1 || return nothing
+    plan=get(ticket,:preparation,nothing)
+    (isnothing(plan) || isnothing(event) || isnothing(boundary) || boundary.reason!=:continuous ||
+        any(!=(boundary.before_size),boundary.sizes)) && return nothing
+    plan.before_ref==event["before_ref"] && plan.action==event["action"]==after.action &&
+        event["completion"]=="confirmed" && !isnothing(visual_feedback) || return nothing
+    final=last(after.frames)
+    binding=spatial_binding(final,plan.role,plan.orientations)
+    binding isa NamedTuple && binding.point==plan.landing &&
+        visual_control_value(visual_value(final,plan.field))==plan.after || return nothing
+    confirmed=(;event=event["event_id"],before_ref=plan.before_ref,action=plan.action,
+        response=event["response_blob"],phase=length(after.frames)-1,landing=binding.point,signal=plan.after,
+        frontier=plan.frontier,plan.next,plan.field,plan.role,plan.orientations)
+    control.continuation=VisualContinuation(continuation.steps,continuation.reason,continuation.frontier,
+        continuation.reads,continuation.contact_plan,continuation.effect_gain,confirmed)
+    return confirmed
+end
+
+function read_visual_continuations(contracts,before,after,event,boundary)
+    results=Dict{String,NamedTuple}()
+    for contract in contracts
+        proof=get(contract,:visual_continuation,nothing)
+        isnothing(proof) && continue
+        prior,step=proof.previous,proof.next
+        prior.event==event["before_ref"] && step.action==event["action"]==after.action &&
+            step.prepares && !isnothing(step.signal_after) || error("Visual continuation changed its original command")
+        frame=last(before.frames)
+        source=spatial_binding(frame,prior.role,prior.orientations)
+        source isa NamedTuple && source.point==step.before &&
+            visual_control_value(visual_value(frame,prior.field))==step.signal_before ||
+            error("Visual continuation lost its verified starting observation")
+        aligned=boundary.reason==:continuous && all(==(boundary.before_size),boundary.sizes)
+        final=aligned ? spatial_binding(last(after.frames),prior.role,prior.orientations) : nothing
+        landing=final isa NamedTuple ? final.point : nothing
+        signal=aligned ? visual_control_value(visual_value(last(after.frames),prior.field)) : nothing
+        status=isnothing(landing) || isnothing(signal) ? :unread :
+            landing==step.landing && signal==step.signal_after ? :supported : :refuted
+        results[contract.question]=(;event=event["event_id"],previous=prior.event,
+            response=event["response_blob"],landing,signal,status)
+    end
+    return results
 end
 
 function autonomous_visual_plan(control,spatial,obs,decision,event;goal=nothing,relationship=nothing,refuted=nothing,facts_ready=false)
@@ -582,6 +662,15 @@ function take_visual_step!(control, here; checked=String[])
         effect_gain=continuation.effect_gain)
 end
 
+function confirmed_visual_successor(continuation,step,event)
+    confirmed=continuation.confirmed_preparation
+    isnothing(confirmed) && return nothing
+    next=visual_preparation_step(step)
+    confirmed.event==event && confirmed.landing==next.before && confirmed.signal==next.signal_before &&
+        confirmed.next==next || return nothing
+    return (;previous=confirmed,next)
+end
+
 function revalidate_visual_step!(control, spatial, frame, here, signal, charge, motions,
         floor, targets, clock, transitions, fitted, progress, facts, level, event, meter_model)
     isnothing(control.continuation) && return nothing
@@ -616,10 +705,12 @@ function revalidate_visual_step!(control, spatial, frame, here, signal, charge, 
                     if plan.progress.judgment == completion.judgment
                         updated = merge(plan,(conditions=contact_conditions(fitted,signature,facts,step.action),
                             progress=completion,selected_at=event))
+                        terminal=confirmed_visual_successor(control.continuation,step,event)
                         control.continuation = VisualContinuation(control.continuation.steps,
                             control.continuation.reason,control.continuation.frontier,
                             control.continuation.reads,updated,control.continuation.effect_gain)
-                        return take_visual_step!(control,here;checked=[reads;fitted.reads;completion.reads])
+                        proposal=take_visual_step!(control,here;checked=[reads;fitted.reads;completion.reads])
+                        return isnothing(terminal) ? proposal : merge(proposal,(visual_terminal_continuation=terminal,))
                     end
                 end
             elseif step.to ∉ targets && isnothing(step.contact)
@@ -634,7 +725,10 @@ function revalidate_visual_step!(control, spatial, frame, here, signal, charge, 
                 if value == step.signal_after && !isnothing(transfer)
                     isnothing(inferred) || append!(reads,inferred.reads)
                     append!(reads,transfer.reads)
-                    return take_visual_step!(control,here;checked=reads)
+                    preparation=isnothing(step.signal_after) ? nothing :
+                        confirmed_visual_successor(control.continuation,step,event)
+                    proposal=take_visual_step!(control,here;checked=reads)
+                    return isnothing(preparation) ? proposal : merge(proposal,(;visual_continuation=preparation))
                 end
             end
         end

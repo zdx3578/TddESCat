@@ -569,7 +569,7 @@ function verify_joint_effect_sources(row,evidence,signature,entries,registry,def
     return true
 end
 
-function verify_constructed_sources(rows,signature,entries;methods=())
+function verify_constructed_sources(rows,signature,entries;methods=(),guard_reader=nothing)
     registry,defs=registry_from(signature,entries)
     heads=Dict((row["stable_id"],row["typed_evidence"]["evidence_ref"])=>row for row in rows if haskey(row,"typed_evidence"))
     published_outputs=Set(first(key) for key in keys(heads))
@@ -670,13 +670,66 @@ function verify_constructed_sources(rows,signature,entries;methods=())
                 error("Constructed definition does not reproduce its original typed source")
         end
     end
-    verify_construction_methods(rows,signature,registry,defs,methods)
+    verify_construction_methods(rows,signature,registry,defs,methods;guard_reader)
     return true
 end
 
-function method_source(row,signature,registry)
+guard_method_header(inputs,result,domain,connectivity) =
+    "guard_"*semantic_hash([inputs,result,domain,connectivity])
+guard_method_source_identity(row) =
+    semantic_hash([row["stable_id"],row["guard_certificate"],row["events"],row["ports"]])
+
+function guard_certificate_reader(directory)
+    packets=Dict{String,Any}()
+    return function (ref)
+        get!(packets,ref) do
+            occursin(r"^[a-f0-9]{64}\z",ref) || error("Invalid guard certificate identity")
+            packet=read_json(joinpath(directory,"constructed",ref*".json"))
+            packet["certificate_sha256"]==ref && semantic_hash(packet["certificate"])==ref ||
+                error("Construction method changed its guard certificate")
+            return packet
+        end
+    end
+end
+
+function guard_method_source(row,guard_reader)
+    cert=get(row,"guard_certificate",nothing)
+    (isnothing(guard_reader) || isnothing(cert)) && return nothing
+    packet=guard_reader(cert)
+    certificate=packet["certificate"]
+    candidates=certificate["candidates"]
+    position=findfirst(c->c["entry"]["stable_id"]==row["stable_id"],candidates)
+    isnothing(position) && error("Guard publication lacks its original query")
+    candidate=candidates[position]
+    def=candidate["entry"]["definition"]
+    haskey(candidate,"composition") && !all(==(candidate["composition"]["port"]),row["ports"]) &&
+        error("Guard method changed its original effect port")
+    all(==(candidate["program"]),row["inputs"]) ||
+        error("Guard method changed its original program")
+    compared=unique(r->r["event_ref"],filter(r->r["verdict"] in ("proven","disproven") &&
+        !isnothing(r["witnesses"][position]),certificate["comparison"]))
+    [r["event_ref"] for r in compared]==row["events"] &&
+        length(unique(r["verdict"] for r in compared))==2 ||
+        error("Guard method lacks its actual positive and negative comparisons")
+    params=def["parameter_sorts"]
+    header=guard_method_header(params,def["result_sort"],get(certificate,"count_domain",nothing),candidate["connectivity"])
+    use=get(candidate,"construction_method",nothing)
+    use==get(row,"guard_method_application",nothing) || error("Guard publication changed its method application")
+    isnothing(use) || all(==(use["port"]),row["ports"]) || error("Guard method changed its effect port")
+    wires=[def["body"]]
+    traces=isnothing(use) ? wires : [use["term"]]
+    roots=isnothing(use) ? Set{Int}() : Set([1])
+    refs=[cert;get(get(candidate,"composition",Dict()),"certificates",())...]
+    reads=sort!(unique!([r[k] for ref in refs for r in guard_reader(ref)["certificate"]["comparison"]
+        for k in ("event_ref","before_ref")]))
+    ref=guard_method_source_identity(row)
+    return (;ref,question=cert,header,reads,wires,traces,roots,params,
+        lengths=[ncodeunits(canonical_bytes(only(traces)))],guard_use=use)
+end
+
+function method_source(row,signature,registry;guard_reader=nothing)
     proof=get(row,"typed_evidence",nothing)
-    isnothing(proof) && return nothing
+    isnothing(proof) && return guard_method_source(row,guard_reader)
     entry=proof["structure"]["definition"]
     op=registry[entry["definition"]["body"]["operator"]]
     layout=op["descriptor"]["layout"]
@@ -696,7 +749,7 @@ function method_source(row,signature,registry)
     ref=semantic_hash([row["stable_id"],proof["question"],proof["evidence_ref"],get(proof,"catalog",nothing),
         get(proof["structure"],"role_layout",nothing),get(proof,"method_applications",())])
     return (;ref,question=proof["question"],header,reads=typed_publication_training_reads(proof),
-        wires,traces,roots,params=first.(columns),lengths=[ncodeunits(canonical_bytes(trace)) for trace in traces])
+        wires,traces,roots,params=first.(columns),lengths=[ncodeunits(canonical_bytes(trace)) for trace in traces],guard_use=nothing)
 end
 
 # Lower bound from three method identifiers, one ordered header and two
@@ -720,6 +773,7 @@ function learn_construction_method(left,lport,right,rport,registry,methods)
     sources=[Dict("row"=>left.ref,"root"=>lport),Dict("row"=>right.ref,"root"=>rport)]
     method=Dict{String,Any}("id"=>id,"header"=>left.header,"parameters"=>parameters,"body"=>body,"result"=>result,
         "sources"=>sources,"reads"=>reads,"questions"=>questions)
+    startswith(left.header,"guard_") && (method["bindings"]=[candidate.lvalues,candidate.rvalues])
     for (source,port,operators) in ((left,lport,candidate.lvalues),(right,rport,candidate.rvalues))
         expand_construction_calls(body,methods,registry,source.header,operators)==source.wires[port] || return nothing
     end
@@ -730,10 +784,12 @@ function learn_construction_method(left,lport,right,rport,registry,methods)
     return after<before ? (;method,saved=before-after) : nothing
 end
 
-function verify_construction_methods(rows,signature,registry,definitions,methods)
-    if isempty(methods) && all(row->!haskey(get(row,"typed_evidence",Dict()),"method_applications"),rows)
+function verify_construction_methods(rows,signature,registry,definitions,methods;guard_reader=nothing)
+    if isempty(methods) && all(row->!haskey(get(row,"typed_evidence",Dict()),"method_applications") &&
+            !haskey(row,"guard_method_application"),rows)
         return true
     end
+    guards=Set(s["row"] for m in methods if startswith(m["header"],"guard_") for s in m["sources"])
     revealed=Dict{String,Any}()
     source_rows=Dict{String,NamedTuple}()
     pending=Dict{String,Vector{Any}}()
@@ -748,18 +804,35 @@ function verify_construction_methods(rows,signature,registry,definitions,methods
         push!(get!(Vector{Any},pending,last(method["sources"])["row"]),method)
     end
     for row in rows
-        source=method_source(row,signature,registry)
+        needed=haskey(row,"guard_method_application") ||
+            haskey(row,"guard_certificate") && guard_method_source_identity(row) in guards
+        source=method_source(row,signature,registry;guard_reader=needed ? guard_reader : nothing)
+        haskey(row,"guard_method_application") && isnothing(source) &&
+            error("Construction method lacks its original guard publication")
         isnothing(source) && continue
+        if startswith(source.header,"guard_")
+            before_guard_method_wire(only(source.wires),signature,registry,definitions) ||
+                error("Construction method source escaped its original before-relation language")
+        end
         for root in source.roots
             trace=source.traces[root]
-            for id in construction_method_calls(trace)
+            ids=construction_method_calls(trace)
+            for id in ids
                 method=revealed[id]
                 source.question ∉ method["questions"] && isempty(intersect(source.reads,method["reads"])) ||
                     error("Construction method used its own source evidence")
             end
             expanded=expand_construction_calls(trace,revealed,registry,source.header)
             expanded==source.wires[root] || error("Construction method does not recreate its published query")
-            expected_scalar_dependencies([expanded],source.params,registry,definitions)
+            if isnothing(source.guard_use)
+                expected_scalar_dependencies([expanded],source.params,registry,definitions)
+            else
+                isempty(ids) && error("Guard proof lacks its method call")
+                reads=sort!(unique!([r for id in ids for r in revealed[id]["reads"]]))
+                source.guard_use["reads"]==reads || error("Guard method changed its source dependencies")
+                before_guard_method_wire(expanded,signature,registry,definitions) ||
+                    error("Guard method expanded outside its before-relation language")
+            end
         end
         source_rows[source.ref]=source
         for method in pop!(pending,source.ref,())
@@ -777,9 +850,10 @@ function verify_construction_methods(rows,signature,registry,definitions,methods
     return true
 end
 
-function extend_construction_methods(old,rows,first_new,signature,entries)
+function extend_construction_methods(old,rows,first_new,signature,entries;guard_reader=nothing)
     methods=collect(Dict{String,Any},old)
-    any(i->haskey(rows[i],"typed_evidence"),first_new:length(rows)) || return methods
+    any(i->haskey(rows[i],"typed_evidence") || haskey(rows[i],"guard_certificate"),first_new:length(rows)) || return methods
+    read_guards=any(i->haskey(rows[i],"guard_certificate"),first_new:length(rows))
     registry,_=registry_from(signature,entries)
     known=Dict(method["id"]=>method for method in methods)
     claimed=Set{Tuple{String,Int}}((s["row"],s["root"]) for m in methods for s in m["sources"])
@@ -793,7 +867,7 @@ function extend_construction_methods(old,rows,first_new,signature,entries)
         return kind=="ApplyMethod" ? [kind,trace["method"]] : trace
     end
     for (i,row) in enumerate(rows)
-        source=method_source(row,signature,registry)
+        source=method_source(row,signature,registry;guard_reader=read_guards ? guard_reader : nothing)
         isnothing(source) && continue
         ports=[get!(Vector{Tuple{NamedTuple,Int}},sources,(source.header,semantic_hash(shape(trace))))
             for trace in source.traces]
@@ -920,7 +994,8 @@ function current_learning_library(directory;head=learning_head(directory))
     isnothing(ref) && return (;snapshot=base,signature,evidence=Dict{String,Any}[],methods=Dict{String,Any}[],ref)
     record=read_construction_record(directory,ref)
     methods=get(record,"methods",Dict{String,Any}[])
-    verify_constructed_sources(record["evidence"],record["signature"],record["entries"];methods)
+    verify_constructed_sources(record["evidence"],record["signature"],record["entries"];methods,
+        guard_reader=guard_certificate_reader(directory))
     merged=isnothing(signature) ? record["signature"] : merge_semantic_signature!(signature,record["signature"])
     entries=copy(base.entries)
     by_id=Dict(e["stable_id"]=>e for e in entries)
@@ -1003,6 +1078,8 @@ function constructed_source_record(schema)
     hasproperty(schema,:typed_evidence) && (row["typed_evidence"]=parse_json(JSON.json(schema.typed_evidence)))
     hasproperty(schema,:joint_evidence) && (row["joint_evidence"]=parse_json(JSON.json(schema.joint_evidence)))
     hasproperty(schema,:guard_certificate) && (row["guard_certificate"]=schema.guard_certificate)
+    hasproperty(schema,:guard_method_application) &&
+        (row["guard_method_application"]=parse_json(JSON.json(schema.guard_method_application)))
     return row
 end
 
@@ -1028,8 +1105,9 @@ function publish_constructed_definitions!(directory,schemas,signature)
             push!(proofs,key);push!(evidence,row);added=true
         end
         added || return base
-        methods=extend_construction_methods(base.methods,evidence,length(base.evidence)+1,merged,entries)
-        verify_constructed_sources(evidence,merged,entries;methods)
+        guard_reader=guard_certificate_reader(store.public_dir)
+        methods=extend_construction_methods(base.methods,evidence,length(base.evidence)+1,merged,entries;guard_reader)
+        verify_constructed_sources(evidence,merged,entries;methods,guard_reader)
         record=(;schema_version=1,entries,signature=merged,evidence)
         isempty(methods) || (record=merge(record,(;methods)))
         content=JSON.json(record)

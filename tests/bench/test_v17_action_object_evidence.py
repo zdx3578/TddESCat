@@ -2,7 +2,7 @@ import copy
 import unittest
 
 from scripts.v14_public_validation import (
-    action_object_observation, checked_action_object_unit, semantic_digest,
+    action_object_observation, checked_action_object_unit, checked_sequence_phase_dependencies, semantic_digest,
 )
 
 
@@ -66,6 +66,84 @@ class ActionObjectEvidenceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "independently rechecked versions"):
                 checked_action_object_unit(modified, decision, (first,before), second, response, "decision-3",
                                            {question: outcome}, copy.deepcopy(units))
+
+
+    def test_joint_role_explanation_rejects_a_mixed_assignment(self):
+        frame=[[0,0],[0,0]]
+        reset=self.packet(1,0,[frame])
+        original=self.packet(2,1,[frame])
+        event,response=self.packet(3,1,[frame])
+        units={}
+        initial=action_object_observation(original[0],reset,original[1],"decision-2")
+        checked_action_object_unit({"action_object_unit":dict(initial,contract_version=1,revisions=[])},
+                                   {},reset,*original,"decision-2",{},units)
+        current=action_object_observation(event,original,response,"decision-3")
+        training,trigger,question,scope="event-2","event-3","role-question","role-scope"
+        cases=[dict(origin=[0,0],forecast="predicted",changes=[dict(removed=[[0,0]],added=[[1,0]])]),
+               dict(origin=[0,1],forecast="predicted",changes=[dict(removed=[[0,1]],added=[[1,1]])])]
+        history=dict(definition="history-v1",value=[1])
+        ports=[dict(cohort=1,offset=[0,0],delta=[1,0]),dict(cohort=2,offset=[1,0],delta=[0,1])]
+        joint=dict(ports=ports,cohorts=[{"template":[[0,0,1]]},{"template":[[0,0,2]]}])
+        probe=dict(scope=scope, premise=dict(history=history,cases=cases,joint=joint,version="role-definition",
+                   training=training,training_before="event-1",action=event["action"]),
+                   reads=["event-1",training],validation=None)
+        observed=dict(event=trigger,scope=scope,window=dict(readable=True,index=0),compatible=[[0,0]],
+                      refuted=[[0,1]],anchors=[[[1,0]],[[1,1]]],status="distinguished")
+        assignments=[
+            dict(origin=[0,0],assignments=[dict(cohort=1,anchor=[0,0],delta=[1,0]),
+                                           dict(cohort=2,anchor=[1,0],delta=[0,1])],
+                 changes=cases[0]["changes"],reading="compatible"),
+            dict(origin=[0,1],assignments=[dict(cohort=1,anchor=[0,1],delta=[1,0]),
+                                           dict(cohort=2,anchor=[1,1],delta=[0,1])],
+                 changes=cases[1]["changes"],reading="refuted"),
+        ]
+        revisions = []
+        for source,block in [(training,initial),(trigger,current)]:
+            body=dict(unit=block["initial"]["unit"],previous=block["initial"]["version"],source=source,issued_at=trigger,
+                      issued_sequence=3,pre_action_cutoff=block["source"]["pre_action_cutoff"],
+                      source_reads=sorted([source,block["source"]["before"]]),
+                      evidence=dict(kind="joint_object_role_interpretation",source=source,
+                                    work=semantic_digest([trigger,question,scope,source]),scope=scope,question=question,
+                                    training=training,definition="role-definition",command=event["action"],history=history,
+                                    cohorts=joint["cohorts"],phase=0,assignments=assignments,observed_anchors=observed["anchors"],
+                                    status="distinguished",dependencies=["event-1",training,"role-definition",question]))
+            revisions.append(dict(body,version=semantic_digest(body)))
+        decision={"question_contracts":[dict(question=question,role_binding_probe=probe)]}
+        check={"action_object_unit":dict(current,contract_version=1,revisions=revisions)}
+        self.assertEqual(checked_action_object_unit(check,decision,original,event,response,"decision-3",{},copy.deepcopy(units),
+                                                   role_bindings={question:observed}),
+                         {"observations":1,"joint_object_role_interpretation":2})
+        altered=copy.deepcopy(check)
+        evidence=altered["action_object_unit"]["revisions"][0]["evidence"]
+        evidence["assignments"][0]["assignments"][1]["anchor"]=[1,1]
+        with self.assertRaisesRegex(ValueError,"independently rechecked versions"):
+            checked_action_object_unit(altered,decision,original,event,response,"decision-3",{},copy.deepcopy(units),
+                                       role_bindings={question:observed})
+
+    def test_temporal_sources_precede_a_later_reader_and_stop_at_reset(self):
+        final = [[0, 0], [0, 0]]
+        transient = [[0, 0], [7, 0]]
+        confirmations = [
+            self.packet(1, 0, [final]),
+            self.packet(2, 1, [transient,final]),
+            self.packet(3, 2, [transient,final]),
+            self.packet(4, 1, [final]),
+            self.packet(5, 0, [final]),
+            self.packet(6, 2, [final]),
+        ]
+        candidates = [dict(event="event-2", phase=0, qualification="possible_history_input"),
+                      dict(event="event-3", phase=0, qualification="possible_history_input")]
+        effect = dict(family="pigment", before=[[0,1,0]])
+        origin = dict(event_ref="event-4",effects=[effect],action={"id": 1},possible_phase_sources=candidates)
+        after = dict(event_ref="event-6",effects=[effect],action={"id": 2})
+        corpus = dict(obligations=[],scopes=[dict(steps=[origin,after])],
+                      phase_dependencies=[dict(event="event-4",before="event-3",candidates=candidates)])
+        self.assertEqual(checked_sequence_phase_dependencies(corpus,confirmations),1)
+        tampered = copy.deepcopy(corpus)
+        tampered["scopes"][0]["steps"][0]["possible_phase_sources"] = candidates[1:]
+        tampered["phase_dependencies"][0]["candidates"] = candidates[1:]
+        with self.assertRaisesRegex(ValueError,"lost a possible earlier phase source"):
+            checked_sequence_phase_dependencies(tampered,confirmations)
 
 
 if __name__ == "__main__":
