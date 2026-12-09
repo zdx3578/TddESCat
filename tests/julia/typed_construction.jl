@@ -820,8 +820,15 @@ end
                 typed_control_sources=true)
             initial=(;choice=(model=active.rule,fragments=predicted.fragments),claims=declarations,
                 qualification="published_joint_effects")
-            item=T.freeze_residual_omissions((;action,chosen=nothing,reason="ordinary",forecasts=[initial]),
-                checkpoint,r.origin.observation,groups)
+            original=(;action,chosen=nothing,reason="ordinary",forecasts=[initial])
+            item=T.freeze_residual_omissions(original,checkpoint,r.origin.observation,groups)
+            if r === held
+                @test all(q->!hasproperty(q,:residual_omissions),initial.claims)
+                @test getproperty.(only(item.forecasts).claims,:query_ref)==getproperty.(initial.claims,:query_ref)
+                @test T.freeze_residual_omissions(item,checkpoint,r.origin.observation,groups)===item
+                other=merge(original,(action=Dict("id"=>2),))
+                @test T.freeze_residual_omissions(other,checkpoint,r.origin.observation,groups)===other
+            end
             group=only(item.forecasts)
             values=T.freeze_effect_values!(Dict{String,Any}(),item.forecasts)
             compact=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(T.receipt_action_item(item)))))

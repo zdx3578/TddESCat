@@ -120,46 +120,67 @@ function residual_omission_probe(q)
     return (;scope,query=q.query_ref,head.definition)
 end
 
+function residual_omission_for_action(effect,action)
+    relation=effect.output_relation
+    return hasproperty(relation,:residual_partition) &&
+        any(w->w.same_action && w.action==action,relation.residual_partition.minimality.omissions)
+end
+
+Base.@nospecializeinfer function residual_omission_comparison(@nospecialize(q),@nospecialize(choice),
+        tasks,domain,action,groups,historical)
+    hasproperty(q,:residual_omissions) && return nothing
+    q.semantics==:sufficient && q.holds===true && hasproperty(q,:qualification_origin) &&
+        (historical || q.before_ref ∉ control_training_reads(q)) || return nothing
+    part=choice.fragments[q.port]
+    hasproperty(part,:output_inputs) || return nothing
+    effect=choice.model.effects[q.port]
+    rel=effect.output_relation
+    hasproperty(rel,:residual_partition) || return nothing
+    task=get(tasks,q.qualification_origin.question,nothing)
+    isnothing(task) && return nothing
+    scope=quantity_output(effect.family) ? numeric_read_contract(effect,part;value_only=true) : nothing
+    function scoped(s)
+        get(s,:domain,nothing)==domain || return false
+        isnothing(scope) && return true
+        source=get(s,:numeric_scope,nothing)
+        return !isnothing(source) && (source.instance,source.unit,source.capacity,source.source)==
+            (scope.instance,scope.unit,scope.capacity,scope.source)
+    end
+    witnesses=filter(rel.residual_partition.minimality.omissions) do w
+        w.same_action && w.action==action && all(ref->any(s->s.event==ref && scoped(s),task.front.sources),w.events)
+    end
+    isempty(witnesses) && return nothing
+    effect.family==:translation && !unique_joint_motion_source(part.basis,groups) && return nothing
+    capacity=isnothing(scope) ? nothing : scope.capacity
+    try
+        return bound_residual_omissions(rel,part.output_inputs,q.value,witnesses,q.before_ref;capacity)
+    catch ex
+        ex isa OverflowError || rethrow()
+        return nothing
+    end
+end
+
 function freeze_residual_omissions(item,knowledge,observation,groups;historical=false)
     domain=trial_domain(observation)
     action=action_key(item.action)
-    forecasts=map(item.forecasts) do group
-        claims=map(group.claims) do q
-            hasproperty(q,:residual_omissions) && return q
-            q.semantics==:sufficient && q.holds===true && hasproperty(q,:qualification_origin) &&
-                (historical || q.before_ref ∉ control_training_reads(q)) || return q
-            part=group.choice.fragments[q.port]
-            hasproperty(part,:output_inputs) || return q
-            effect=group.choice.model.effects[q.port]
-            rel=effect.output_relation
-            hasproperty(rel,:residual_partition) || return q
-            task=get(knowledge.constructions.tasks,q.qualification_origin.question,nothing)
-            isnothing(task) && return q
-            scope=quantity_output(effect.family) ? numeric_read_contract(effect,part;value_only=true) : nothing
-            function scoped(s)
-                get(s,:domain,nothing)==domain || return false
-                isnothing(scope) && return true
-                source=get(s,:numeric_scope,nothing)
-                return !isnothing(source) && (source.instance,source.unit,source.capacity,source.source)==
-                    (scope.instance,scope.unit,scope.capacity,scope.source)
-            end
-            witnesses=filter(rel.residual_partition.minimality.omissions) do w
-                w.same_action && w.action==action && all(ref->any(s->s.event==ref && scoped(s),task.front.sources),w.events)
-            end
-            isempty(witnesses) && return q
-            effect.family==:translation && !unique_joint_motion_source(part.basis,groups) && return q
-            capacity=isnothing(scope) ? nothing : scope.capacity
-            comparison=try
-                bound_residual_omissions(rel,part.output_inputs,q.value,witnesses,q.before_ref;capacity)
-            catch ex
-                ex isa OverflowError || rethrow()
-                nothing
-            end
-            return isnothing(comparison) ? q : merge(q,(residual_omissions=comparison,))
+    forecasts=nothing
+    for (i,group) in enumerate(item.forecasts)
+        any(effect->residual_omission_for_action(effect,action),group.choice.model.effects) || continue
+        claims=nothing
+        for (j,q) in enumerate(group.claims)
+            comparison=residual_omission_comparison(q,group.choice,knowledge.constructions.tasks,
+                domain,action,groups,historical)
+            isnothing(comparison) && continue
+            # These heterogeneous records stay in declaration order. Use a fixed
+            # element type to avoid joining their types as variants are added.
+            isnothing(claims) && (claims=NamedTuple[row for row in group.claims])
+            claims[j]=merge(q,(residual_omissions=comparison,))
         end
-        return merge(group,(;claims))
+        isnothing(claims) && continue
+        isnothing(forecasts) && (forecasts=NamedTuple[row for row in item.forecasts])
+        forecasts[i]=merge(group,(;claims))
     end
-    return merge(item,(;forecasts))
+    return isnothing(forecasts) ? item : merge(item,(;forecasts))
 end
 
 function residual_omission_actions(knowledge)
