@@ -10061,6 +10061,25 @@ def main():
     windows = sub.add_parser("windows", help="Independently audit groups of five confirmed ordinary actions")
     windows.add_argument("--public", required=True, type=Path)
     windows.add_argument("--output", type=Path, help="Write the machine-readable report to this file")
+    windows.add_argument("--audit-dir", type=Path, help="Record independent findings for Codex")
+    windows.add_argument("--consumer", help="Notify this Codex execution session")
+    feedback = sub.add_parser("codex-feedback", help="Read and update the durable Codex handoff")
+    operations = feedback.add_subparsers(dest="feedback_operation", required=True)
+    pending = operations.add_parser("pending")
+    pending.add_argument("--audit-dir", required=True, type=Path)
+    pending.add_argument("--consumer")
+    pending.add_argument("--after", type=int)
+    pending.add_argument("--acknowledge", type=int)
+    claim = operations.add_parser("claim")
+    claim.add_argument("--audit-dir", required=True, type=Path)
+    claim.add_argument("--issue", required=True)
+    claim.add_argument("--consumer", required=True)
+    claim.add_argument("--version", type=int)
+    claim.add_argument("--replace-generation", type=int)
+    record = operations.add_parser("record")
+    record.add_argument("--audit-dir", required=True, type=Path)
+    record.add_argument("--claim", required=True)
+    record.add_argument("--evidence", required=True, type=Path)
     pair = sub.add_parser("compare")
     pair.add_argument("--baseline", type=Path, required=True)
     pair.add_argument("--candidate", type=Path, required=True)
@@ -10071,15 +10090,31 @@ def main():
         return compare(args)
     if args.operation == "windows":
         from scripts.v14_public_windows import public_action_window_report, public_window_summary
+        from tddesc_tools.codex_feedback import project_window_report
 
         if args.output is not None and args.output.resolve().is_relative_to(args.public.resolve()):
             parser.error("Window output must be outside the original public evidence directory")
         result = public_action_window_report(args.public, audit_game)
+        if args.audit_dir is not None:
+            project_window_report(args.audit_dir, result, consumer=args.consumer)
         if args.output is None:
             print(json.dumps(result, ensure_ascii=False, indent=2))
         else:
             write_json(args.output, result)
             print(public_window_summary(result))
+        return 0
+    if args.operation == "codex-feedback":
+        from tddesc_tools.codex_feedback import FeedbackLedger
+
+        ledger = FeedbackLedger(args.audit_dir)
+        if args.feedback_operation == "pending":
+            result = ledger.pending(args.consumer, after=args.after, acknowledge=args.acknowledge)
+        elif args.feedback_operation == "claim":
+            result = ledger.claim(args.issue, args.consumer, version=args.version,
+                                  replace_generation=args.replace_generation)
+        else:
+            result = ledger.record(args.claim, json.loads(args.evidence.read_bytes()))
+        print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     if args.operation == "ledger":
         result=live_cognitive_progress(args.public, verify_receipts=True)

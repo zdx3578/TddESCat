@@ -231,6 +231,9 @@ def window_public_observation(event, response, prior, *, include_residuals=False
     continuous = bool(event["action"]["id"] and prior is not None and prior.get("state") == "NOT_FINISHED"
                       and prior.get("levels_completed") is not None
                       and prior["levels_completed"] == response.get("levels_completed"))
+    boundary = receipt_boundary(event, prior, response) if include_residuals else None
+    if boundary is not None:
+        continuous = boundary == "continuous"
     phases = []
     aligned = continuous
     frames = response["frame"]
@@ -252,7 +255,6 @@ def window_public_observation(event, response, prior, *, include_residuals=False
     result = dict(before=None if prior is None else {key: prior.get(key) for key in fields},
                   after={key: response.get(key) for key in fields}, phases=phases)
     if include_residuals:
-        boundary = receipt_boundary(event, prior, response)
         comparable = boundary == "continuous" and all(phase["changed"] is not None for phase in phases)
         result["indexed_residuals"] = dict(
             status="readable" if comparable else boundary if boundary != "continuous" else "unaligned",

@@ -531,13 +531,31 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
         "policy_sha256": policy_sha,
         "runtime_deadline": None,
     }
+    feedback = None
+    if "codex_feedback" in data:
+        from scripts.v14_public_diagnosis_audit import native_window_feedback
+        from .codex_feedback import FeedbackLedger, feedback_dir
+
+        settings = data["codex_feedback"]
+        directory = feedback_dir(config.parent / settings["audit_dir"], public)
+        consumer = settings["consumer"]
+        if not isinstance(consumer, str) or not consumer.strip():
+            raise ValueError("Configure the Codex feedback execution session")
+        ledger = FeedbackLedger(directory)
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        state["implementation_commit"] = commit
+        state["codex_feedback"] = "configured"
+
+        def feedback(notice):
+            return native_window_feedback(public, notice, ledger, build=commit, consumer=consumer)
+
     command = _solver_arguments(root, runtime, config, public, data, recovery=recovery, resume=resume)
     with (
         supervisor_liveness(public, state, recovery=existing),
         public_stream(public, public / ("recovery.log" if recovery else "solver.log"), "ab" if existing else "xb") as log,
         native_process(runtime, "solver", command, cwd=public, memory=solver_memory,
                        stdout=log, stderr=subprocess.STDOUT) as solver,
-        watch_public_windows(public, atomic_json, recovered=existing) as windows,
+        watch_public_windows(public, atomic_json, recovered=existing, feedback=feedback) as windows,
     ):
         state["launcher_pid"] = solver.pid
         atomic_json(public / "supervision.json", state)

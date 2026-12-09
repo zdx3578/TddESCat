@@ -117,7 +117,11 @@ end
 function load_run_config(path::AbstractString)
     path = abspath(path)
     data = require_keys(TOML.parsefile(path), ("schema_version", "run_name", "run_root",
-        "environment", "execution"); optional=("learning", "search", "planning", "compute"))
+        "environment", "execution"); optional=("learning", "search", "planning", "compute", "codex_feedback"))
+    if haskey(data,"codex_feedback")
+        feedback=require_keys(data["codex_feedback"],("audit_dir","consumer");at="codex_feedback")
+        check_values(feedback,("audit_dir","consumer"),nonempty_string,"codex_feedback")
+    end
     strict_integer(data["schema_version"]) && data["schema_version"] == 2 ||
         throw(ArgumentError("Unsupported run config version"))
     valid_id(data["run_name"]) || throw(ArgumentError("Invalid run_name"))

@@ -3,8 +3,11 @@
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
+from shlex import join
 
-from scripts.v14_public_prefix import check_event_names, public_blob, read_public_file
+from scripts.v14_public_prefix import (
+    check_event_names, confirmed_public_response, public_blob, read_public_file, window_public_observation,
+)
 from tests.bench.v14_computation_process import action_key, canonical, digest, frame_identity, response_context
 from tddesc_tools.window_observer import window_identity
 
@@ -14,7 +17,7 @@ def diagnosis_records(public, snapshot):
     for ref, publication in snapshot["window_evidence"]["diagnoses"].items():
         raw = public_blob(public, ref)
         record = json.loads(raw)
-        if (record["schema_version"] != 1 or record["parent"] != publication["parent"]
+        if (record["schema_version"] not in (1, 2) or record["parent"] != publication["parent"]
                 or record["raw_cutoff"] != publication["event"] or record["source_sequence"] != publication["sequence"]
                 or record["phase"] != publication["phase"] or len(raw) != publication["bytes"]
                 or record["id"] != window_identity(record["game"],record["first_event"],record["last_event"])):
@@ -288,11 +291,82 @@ def window_residual_comparison(rows, actions, adjudicated, *, indexed_contract):
                 unresolved_residuals=pending)
 
 
+def phase_observation_mismatches(rows, actions):
+    mismatches = []
+    for action in actions:
+        raw = action["receipt"]["public"]
+        expected = {k: raw[k] for k in ("before", "after", "phases")}
+        actual = rows.get(action["event"], {}).get("public_observation")
+        if actual != expected:
+            mismatches.append(action["event"])
+    return mismatches
+
+
+def native_window_feedback(public, notice, ledger, *, build, consumer):
+    """Audit the latest committed window without walking through the run again."""
+    from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
+    from tddesc_tools.codex_feedback import window_findings
+
+    ref = notice.get("record")
+    window = dict(id=notice["id"], public=str(public), stage=notice["kind"], record=ref,
+                  end_step=notice["end_step"], status=notice["status"], recovered=notice["recovered"])
+    if ref is None or ledger.has_notice(window):
+        return ledger.publish(window, (), consumer=consumer)
+    body = json.loads(public_blob(public, ref))
+    manifest = notice.get("observation_manifest")
+    if manifest is None or body["schema_version"] < 2:
+        return ledger.publish(window, (), consumer=consumer)
+    head = json.loads(public_blob(public, manifest))
+    progress = head["cognitive_progress"]
+    if (head["self_diagnosis"]["record"] != ref or body["id"] != notice["id"]
+            or body["end_step"] != notice["end_step"]
+            or body["cognition"] != {k: progress[k] for k in ("confirmed", "completed", "counts", "open")}):
+        raise ValueError("Codex feedback read an unmatched cognitive window")
+    expected = []
+    read = {}
+
+    def receipt(event_id):
+        if event_id not in read:
+            event = history_review_event(public, event_id)
+            command = json.loads(read_public_file(public, Path("commands") / (event["command_ref"] + ".json"))[0])
+            check_receipt_command(command, event, body["game"], allow_sent=True)
+            read[event_id] = event, command, confirmed_public_response(public, event, command)
+        return read[event_id]
+
+    cursor = body["last_event"]
+    for step in range(body["end_step"], body["start_step"] - 1, -1) if body["start_step"] else ():
+        event, command, response = receipt(cursor)
+        while event["action"]["id"] == 0:
+            event, command, response = receipt(event["before_ref"])
+        cursor = event["before_ref"]
+        before, _, prior = receipt(cursor)
+        check_dispatch_seal(public, event, command, (before, prior))
+        public_observation = window_public_observation(event, response, prior, include_residuals=True)
+        expected.append(dict(event=event["event_id"], command=event["command_ref"], before=cursor,
+                             step=step, response=event["response_blob"], receipt=dict(public=public_observation)))
+    expected.reverse()
+    if expected and expected[0]["event"] != body["first_event"]:
+        raise ValueError("Codex feedback window escaped the original public prefix")
+    rows = {row["event"]: row for row in body["interventions"]}
+    adjudicated = {action["event"] for action in expected if action["event"] not in progress["open"]}
+    revision = window_residual_comparison(rows, expected, adjudicated, indexed_contract=not body["frozen"])
+    revision.update(record=ref, publication=dict(manifest=manifest, event=head["event"], sequence=head["sequence"]),
+                    missing_interventions=[a["event"] for a in expected if a["event"] not in rows],
+                    phase_observation_mismatches=phase_observation_mismatches(rows, expected))
+    command = join(["python", "-m", "scripts.v14_public_validation", "windows", "--public", str(public)])
+    findings = window_findings(dict(window, actions=expected), revision, public=public, build=build,
+                               semantic_version=2, reproduction=command)
+    return ledger.publish(window, findings, consumer=consumer)
+
+
 def compare_runtime_diagnosis(public, snapshot, report):
     session_path = Path("learning/session.json")
     session = json.loads(read_public_file(public, session_path)[0]) if (public / session_path).is_file() else {}
-    if session.get("self_diagnosis_version") != 1:
+    version = session.get("self_diagnosis_version", 0)
+    if version == 0:
         return dict(status="predates_runtime_diagnosis")
+    if version not in (1, 2):
+        raise ValueError("Unknown session diagnosis contract")
     routing=session.get("window_history_routing_version",1)
     if type(routing) is not int or routing not in (1,2):
         raise ValueError("Unknown session history diagnosis routing version")
@@ -376,6 +450,8 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     del requests[read["id"]]
         if variants:
             for ref,body,published in variants:
+                if body["schema_version"] != version:
+                    raise ValueError("Published window changed its session diagnosis contract")
                 rows = {r["event"]: r for r in body["interventions"]}
                 events = [r["event"] for r in actions]
                 if (body["start_step"] != window["start"] or body["end_step"] != window["end"]
@@ -404,7 +480,9 @@ def compare_runtime_diagnosis(public, snapshot, report):
                 scope["consumers"].extend(physical)
                 consumed.update(r["id"] for r in physical)
                 scope["revisions"].append(dict(record=ref,publication=published,phase=body["phase"],
+                    schema_version=version,
                     missing_interventions=[event for event in events if event not in rows],
+                    phase_observation_mismatches=phase_observation_mismatches(rows, actions) if version==2 else [],
                     collection_ns=body["collection_ns"],decisions=body["proposals"], **comparison))
             current = variants[-1][1]["pressure"]["computation"]
             window["computation"]["window_counts"] = physical_window_delta(current,previous)

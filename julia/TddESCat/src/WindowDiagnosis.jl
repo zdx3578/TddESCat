@@ -16,11 +16,41 @@ function diagnosis_receipts(store,event,steps)
     return reverse!(receipts)
 end
 
-function diagnosis_intervention(store,event,state,progress)
+function diagnosis_public_observation(store,event)
+    previous=read_json(store_path(store,"events",event["before_ref"]*".json"))
+    before=parse_json(String(read_blob(store,previous["response_blob"])))
+    after=parse_json(String(read_blob(store,event["response_blob"])))
+    original=last(before["frame"])
+    final=last(after["frame"])
+    aligned=before["guid"]==after["guid"] && before["game_id"]==after["game_id"] &&
+        before["state"]=="NOT_FINISHED" && before["levels_completed"]==after["levels_completed"] &&
+        get(after,"full_reset",false)!==true
+    shape(frame)=(length(frame),length(first(frame)))
+    phases=NamedTuple[]
+    for (index,frame) in enumerate(after["frame"])
+        aligned &= shape(original)==shape(frame)
+        changed=aligned ? sum(count(p->p[1]!=p[2],zip(a,b)) for (a,b) in zip(original,frame)) : nothing
+        restored=if aligned && shape(original)==shape(final)
+            sum(count(p->p[1]!=p[2] && p[1]==p[3],zip(a,b,c)) for (a,b,c) in zip(original,frame,final))
+        else
+            nothing
+        end
+        held=isnothing(changed) ? nothing : prod(shape(frame))-changed
+        push!(phases,(;phase=index-1,shape=collect(shape(frame)),changed,held,returned_by_final=restored))
+    end
+    fields=("state","levels_completed","win_levels","available_actions")
+    return (before=Dict(k=>get(before,k,nothing) for k in fields),
+            after=Dict(k=>get(after,k,nothing) for k in fields),phases)
+end
+
+function diagnosis_intervention(store,event,state,progress;version=1)
     ref=event["event_id"]
     path=store_path(store,"checks",event["command_ref"]*".json")
     result=(;event=ref,command=event["command_ref"],before=event["before_ref"],response=event["response_blob"],
         sequence=event["sequence"],action=event["action"],phases=event["frame_shapes"])
+    if version>=2
+        result=merge(result,(;public_observation=diagnosis_public_observation(store,event)))
+    end
     verdict=get(state.intervention_closure.verdicts,ref,nothing)
     pending=get(progress.open,ref,nothing)
     if !isfile(path) || isnothing(verdict)
@@ -274,7 +304,8 @@ end
 
 function next_window_diagnosis(store,event,phase,progress,prior,parent,run,release)
     isnothing(progress) && return nothing
-    get(run,:diagnosis_version,0)==1 || return nothing
+    version=get(run,:diagnosis_version,0)
+    version in (1,2) || return nothing
     old=prior===nothing ? nothing : settled_diagnosis_requests(store,progress,get(prior,"self_diagnosis",nothing))
     if !(phase in ("settled","cognitive_timeout","cognitive_failure")) ||
             event["action"]["id"]==0 && progress.counts["N"]>0 && !get(run,:diagnosis_final,false)
@@ -290,7 +321,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     revision && (prior_step=old["start_step"]-1)
     start_ns=time_ns()
     receipts=n==0 ? Dict{String,Any}[] : diagnosis_receipts(store,event,n-prior_step)
-    interventions=[diagnosis_intervention(store,e,run.state,progress) for e in receipts]
+    interventions=[diagnosis_intervention(store,e,run.state,progress;version) for e in receipts]
     first_event=isempty(receipts) ? event["event_id"] : first(receipts)["event_id"]
     last_event=isempty(receipts) ? event["event_id"] : last(receipts)["event_id"]
     game=event["version_refs"]["game"]
@@ -304,7 +335,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     end
     schedule=schedule_window_diagnoses(store,old,proposed,enabled)
     pressure=diagnosis_pressure(interventions)
-    record=(;schema_version=1,id=identity,game,first_event,last_event,start_step=isempty(receipts) ? 0 : prior_step+1,
+    record=(;schema_version=version,id=identity,game,first_event,last_event,start_step=isempty(receipts) ? 0 : prior_step+1,
         end_step=n,final,phase,raw_cutoff=event["event_id"],parent,source_sequence=event["sequence"],
         cognition=(;progress.confirmed,progress.completed,progress.counts,progress.open),
         knowledge=isnothing(release) ? nothing : (;release.library,release.generation),
@@ -315,7 +346,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     serialized=Vector{UInt8}(codeunits(JSON.json(record)))
     written=time_ns()
     ref=write_blob(store,serialized)
-    return (;version=1,start_step=record.start_step,last_step=n,phase,record=ref,window=identity,
+    return (;version,start_step=record.start_step,last_step=n,phase,record=ref,window=identity,
         record_bytes=length(serialized),publication_ns=Int(time_ns()-written),schedule...)
 end
 

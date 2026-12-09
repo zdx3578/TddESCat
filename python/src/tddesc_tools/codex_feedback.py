@@ -1,0 +1,286 @@
+"""Persist independent window findings and the Codex handoff outside the public run."""
+
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+from shlex import join
+import sqlite3
+from time import time_ns
+from uuid import uuid4
+
+
+TRANSITIONS = {
+    "reproduced": ({"claimed"}, "reproduced"),
+    "committed": ({"reproduced"}, "committed"),
+    "independent_review": ({"committed"}, "awaiting_original"),
+    "original_passed": ({"awaiting_original"}, "passed_original"),
+    "original_refuted": ({"awaiting_original", "passed_original"}, "discovered"),
+    "false_alarm": ({"claimed", "reproduced"}, "dismissed"),
+}
+ISSUE_FIELDS = {
+    "missed_residuals": ("residual_opportunity", "diagnosis_intervention", "窗口漏报已到期的作用"),
+    "false_residual_reports": ("unexpected_residual", "diagnosis_intervention", "窗口登记了与独立证据冲突的作用"),
+    "duplicate_residual_reports": ("repeated_residual", "diagnosis_intervention", "窗口重复登记同一作用"),
+    "missing_interventions": ("ordinary_intervention", "next_window_diagnosis", "窗口缺少原动作"),
+    "phase_observation_mismatches": ("phase_observation", "diagnosis_intervention", "逐相位公开观察与原回执不一致"),
+    "missing_construction_uses": ("construction_consumer", "settle_construction_consumers!", "窗口漏报已读取的构造用途"),
+    "false_construction_uses": ("unexpected_construction_consumer", "settle_construction_consumers!", "窗口用途与事前读取不一致"),
+}
+
+
+def encoded(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def identity(value):
+    return sha256(encoded(value).encode()).hexdigest()
+
+
+def notice_identity(window):
+    fields = [window["id"], window["stage"], window.get("record")]
+    if window["stage"] == "terminal":
+        fields.append(window.get("status"))
+    if window.get("end_step") == 0:
+        fields.append(window["public"])
+    return identity(fields)
+
+
+def feedback_dir(directory, public):
+    directory = directory.resolve()
+    public = public.resolve()
+    if (directory.is_relative_to(public)
+            or (directory / "codex-feedback.sqlite3").resolve().is_relative_to(public)):
+        raise ValueError("Codex feedback must be stored outside the original public run")
+    return directory
+
+
+class FeedbackLedger:
+    def __init__(self, directory):
+        self.directory = Path(directory)
+
+    @contextmanager
+    def transaction(self):
+        self.directory.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(self.directory / "codex-feedback.sqlite3", timeout=1)
+        db.row_factory = sqlite3.Row
+        try:
+            db.executescript("""
+                PRAGMA foreign_keys = ON;
+                CREATE TABLE IF NOT EXISTS notices (
+                    sequence INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL,
+                    consumer TEXT, body TEXT NOT NULL, at_ns INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS issues (
+                    id TEXT PRIMARY KEY, version INTEGER NOT NULL, generation INTEGER NOT NULL,
+                    status TEXT NOT NULL, build TEXT, repair TEXT, consumer TEXT, claim TEXT UNIQUE
+                );
+                CREATE TABLE IF NOT EXISTS occurrences (
+                    issue TEXT NOT NULL REFERENCES issues(id),
+                    notice INTEGER NOT NULL REFERENCES notices(sequence),
+                    body TEXT NOT NULL, PRIMARY KEY (issue, notice, body)
+                );
+                CREATE TABLE IF NOT EXISTS history (
+                    sequence INTEGER PRIMARY KEY, issue TEXT NOT NULL REFERENCES issues(id),
+                    version INTEGER NOT NULL, generation INTEGER NOT NULL, status TEXT NOT NULL,
+                    consumer TEXT, fingerprint TEXT, evidence TEXT NOT NULL, at_ns INTEGER NOT NULL
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS feedback_repeated_record
+                    ON history(issue, version, generation, fingerprint) WHERE fingerprint IS NOT NULL;
+                CREATE TABLE IF NOT EXISTS cursors (consumer TEXT PRIMARY KEY, sequence INTEGER NOT NULL);
+            """)
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                yield db
+        finally:
+            db.close()
+
+    @staticmethod
+    def _history(db, row, status, evidence, fingerprint=None):
+        db.execute("""
+            INSERT INTO history(issue,version,generation,status,consumer,fingerprint,evidence,at_ns)
+            VALUES(?,?,?,?,?,?,?,?)
+        """, (row["id"], row["version"], row["generation"], status,
+              row["consumer"], fingerprint, encoded(evidence), time_ns()))
+
+    def publish(self, window, sources, *, consumer=None):
+        key = notice_identity(window)
+        with self.transaction() as db:
+            previous = db.execute("SELECT sequence FROM notices WHERE key=?", (key,)).fetchone()
+            if previous:
+                return previous["sequence"]
+            sequence = db.execute("""
+                INSERT INTO notices(key,consumer,body,at_ns) VALUES(?,?,?,?)
+            """, (key, consumer, encoded(window), time_ns())).lastrowid
+            for issue in sources:
+                number = identity([issue[k] for k in ("contract", "function", "semantic_version")])
+                build = issue.get("build")
+                row = db.execute("SELECT * FROM issues WHERE id=?", (number,)).fetchone()
+                if row is None:
+                    db.execute("INSERT INTO issues VALUES(?,1,0,'discovered',?,NULL,NULL,NULL)", (number, build))
+                    row = db.execute("SELECT * FROM issues WHERE id=?", (number,)).fetchone()
+                    self._history(db, row, "discovered", issue)
+                elif (build and build != row["build"] and row["status"] in
+                      {"committed", "awaiting_original", "passed_original", "dismissed"}):
+                    if not any(json.loads(r["body"]).get("build") == build for r in db.execute(
+                            "SELECT body FROM occurrences WHERE issue=?", (number,))):
+                        db.execute("""
+                            UPDATE issues SET version=version+1, generation=0, status='discovered',
+                                build=?, repair=NULL, consumer=NULL, claim=NULL WHERE id=?
+                        """, (build, number))
+                        row = db.execute("SELECT * FROM issues WHERE id=?", (number,)).fetchone()
+                        self._history(db, row, "reopened", issue)
+                db.execute("INSERT OR IGNORE INTO occurrences VALUES(?,?,?)", (number, sequence, encoded(issue)))
+            return sequence
+
+    def has_notice(self, window):
+        if not (self.directory / "codex-feedback.sqlite3").is_file():
+            return False
+        key = notice_identity(window)
+        with self.transaction() as db:
+            return db.execute("SELECT 1 FROM notices WHERE key=?", (key,)).fetchone() is not None
+
+    def pending(self, consumer=None, *, after=None, acknowledge=None):
+        if (after is not None and after < 0) or (acknowledge is not None and (consumer is None or acknowledge < 0)):
+            raise ValueError("Invalid consumer cursor")
+        with self.transaction() as db:
+            previous = db.execute("SELECT sequence FROM cursors WHERE consumer=?", (consumer,)).fetchone()
+            cursor = previous["sequence"] if previous else 0
+            latest = db.execute("""
+                SELECT COALESCE(MAX(sequence),0) FROM notices WHERE consumer IS NULL OR consumer=?
+            """, (consumer,)).fetchone()[0]
+            if acknowledge is not None:
+                if acknowledge > latest:
+                    raise ValueError("Consumer cursor exceeds its last durable notice")
+                cursor = max(acknowledge, cursor)
+                db.execute("INSERT OR REPLACE INTO cursors VALUES(?,?)", (consumer, cursor))
+            notices = db.execute("""
+                SELECT sequence,body,at_ns FROM notices WHERE sequence>? AND (consumer IS NULL OR consumer=?)
+                ORDER BY sequence
+            """, (cursor if after is None else after, consumer))
+            queues = []
+            for row in db.execute("""
+                SELECT * FROM issues WHERE status='discovered' OR consumer=? ORDER BY rowid
+            """, (consumer,)):
+                sources = db.execute("SELECT notice,body FROM occurrences WHERE issue=? ORDER BY notice", (row["id"],))
+                occurrences = [dict(sequence=r["notice"], **json.loads(r["body"])) for r in sources]
+                queues.append(dict(row, occurrences=occurrences))
+            return dict(consumer=consumer, cursor=cursor, latest=latest, issues=queues,
+                        notices=[dict(sequence=r["sequence"], at_ns=r["at_ns"], **json.loads(r["body"])) for r in notices])
+
+    def claim(self, issue, consumer, *, version=None, replace_generation=None):
+        if not consumer.strip():
+            raise ValueError("A claim needs a persistent execution session identity")
+        with self.transaction() as db:
+            row = db.execute("SELECT * FROM issues WHERE id=?", (issue,)).fetchone()
+            if row is None or (version is not None and version != row["version"]):
+                raise ValueError("Unknown or superseded feedback issue")
+            if row["consumer"] == consumer and replace_generation is None and row["status"] != "discovered":
+                return dict(row)
+            if row["status"] == "discovered":
+                status = "claimed"
+            elif (version == row["version"] and replace_generation == row["generation"]
+                  and row["status"] in {"claimed", "reproduced", "committed", "awaiting_original"}):
+                status = row["status"]
+            else:
+                raise ValueError("Feedback already has a current claimant or is closed")
+            token = uuid4().hex
+            db.execute("""
+                UPDATE issues SET generation=generation+1, status=?, consumer=?, claim=? WHERE id=?
+            """, (status, consumer, token, issue))
+            row = db.execute("SELECT * FROM issues WHERE id=?", (issue,)).fetchone()
+            self._history(db, row, "claimed", dict(receipt=token))
+            return dict(row)
+
+    def record(self, claim, evidence):
+        stage = evidence.get("stage")
+        if stage not in TRANSITIONS or not isinstance(evidence.get("evidence"), dict) or not evidence["evidence"]:
+            raise ValueError("A feedback transition needs a supported stage and evidence")
+        with self.transaction() as db:
+            row = db.execute("SELECT * FROM issues WHERE claim=?", (claim,)).fetchone()
+            if row is None:
+                raise ValueError("Unknown or superseded feedback claim")
+            if evidence.get("version") != row["version"]:
+                raise ValueError("Feedback record needs the current task version")
+            fingerprint = identity(evidence)
+            duplicate = db.execute("""
+                SELECT sequence,status,at_ns FROM history
+                WHERE issue=? AND version=? AND generation=? AND fingerprint=?
+            """, (row["id"], row["version"], row["generation"], fingerprint)).fetchone()
+            if duplicate is not None:
+                return dict(duplicate)
+            before, status = TRANSITIONS[stage]
+            if row["status"] not in before:
+                raise ValueError("Feedback stage does not follow the current state")
+            repair = row["repair"]
+            if stage == "committed":
+                repair = evidence.get("commit")
+                if (not isinstance(repair, str) or not re.fullmatch(r"[a-f0-9]{40}", repair)
+                        or not evidence["evidence"].get("functions")):
+                    raise ValueError("A source repair needs its commit and changed functions")
+            if stage in {"independent_review", "original_passed", "original_refuted"}:
+                report_path = evidence["evidence"].get("report")
+                if not isinstance(report_path, str) or not Path(report_path).is_absolute() or evidence.get("commit") != repair:
+                    raise ValueError("A review needs a report tied to the recorded repair")
+                report_raw = Path(report_path).read_bytes()
+                if sha256(report_raw).hexdigest() != evidence["evidence"].get("sha256"):
+                    raise ValueError("Review report differs from its verified digest")
+            if stage in {"original_passed", "original_refuted"}:
+                original_result = evidence["evidence"]
+                window_id = original_result.get("window")
+                event = original_result.get("event")
+                if not window_id or not event or original_result.get("qualification") is not True:
+                    raise ValueError("Original review needs the confirmed event and qualified window")
+                report = json.loads(report_raw)
+                if (report.get("supervision", {}).get("implementation_commit") != repair
+                        or report.get("audit_status") != "audited_prefix"
+                        or not any(w.get("runtime_diagnosis", {}).get("id") == window_id
+                                   and event in {a["event"] for a in w["actions"]}
+                                   and w["runtime_diagnosis"]["revisions"] for w in report["windows"])):
+                    raise ValueError("Original review needs the independently audited repair build and window")
+                for source in db.execute("SELECT body FROM occurrences WHERE issue=?", (row["id"],)):
+                    occurrence = json.loads(source[0])
+                    if window_id == occurrence["window"] or event == occurrence.get("event"):
+                        raise ValueError("Original review reused the source occurrence")
+            db.execute("UPDATE issues SET status=?,repair=? WHERE id=?", (status, repair, row["id"]))
+            self._history(db, row, stage, evidence, fingerprint)
+            return dict(db.execute("SELECT sequence,status,at_ns FROM history WHERE sequence=last_insert_rowid()").fetchone())
+
+
+def window_findings(window, revision, *, public, build, semantic_version, reproduction):
+    actions = {a["event"]: a for a in window["actions"]}
+    failures = []
+    for field, (contract, function, expected) in ISSUE_FIELDS.items():
+        for item in revision.get(field, ()):
+            event = item if isinstance(item, str) else item[0]
+            action = actions[event]
+            source = dict(contract=contract, function=function, semantic_version=semantic_version,
+                          expected=expected, observed=item, build=build, public=str(public),
+                          window=window["id"], record=revision["record"], event=event,
+                          step=action["step"], command=action["command"], before=action["before"],
+                          response_sha256=action["response"], cutoff=revision.get("publication"),
+                          reproduction=reproduction, adjacent_check="同窗可读且已报告的作用须保持通过，未裁决项保持待判")
+            failures.append(source)
+    return failures
+
+
+def project_window_report(directory, report, *, consumer=None):
+    public = Path(report["public"])
+    ledger = FeedbackLedger(feedback_dir(Path(directory), public))
+    supervision = report.get("supervision", {})
+    build = supervision.get("implementation_commit") or supervision.get("solver_source_sha256")
+    reproduction = join(["python", "-m", "scripts.v14_public_validation", "windows", "--public", str(public)])
+    for window in report["windows"]:
+        runtime = window.get("runtime_diagnosis")
+        if runtime is None:
+            continue
+        boundary = dict(id=runtime["id"], public=str(public), stage=runtime["state"],
+                        end_step=window["end"], event=window["actions"][-1]["event"])
+        ledger.publish(boundary, (), consumer=consumer)
+        for revision in runtime["revisions"]:
+            findings = window_findings(dict(window, id=runtime["id"]), revision, public=public,
+                                       build=build, semantic_version=revision.get("schema_version", 1),
+                                       reproduction=reproduction)
+            ledger.publish(dict(boundary, stage="independent_audit", record=revision["record"]), findings, consumer=consumer)
+    return ledger

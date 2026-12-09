@@ -18,11 +18,14 @@ def window_identity(game, first_event, last_event):
 
 
 class PublicWindowObserver:
-    def __init__(self, public, write, *, recovered=False):
+    def __init__(self, public, write, *, recovered=False, feedback=None):
         self.public = public
         self.directory = public / "learning/self-diagnosis"
         self.write = write
         self.recovered = recovered
+        self.feedback = feedback
+        self.feedback_pending = {}
+        self.last_feedback_error = None
         self.enabled = None
         self.preceding = None
         self.actions = []
@@ -34,13 +37,35 @@ class PublicWindowObserver:
 
     def publish(self, identity, name, body):
         path = self.directory / identity / (name+".json")
-        if path.is_file():
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.write(path, body)
-        if body.get("kind") in {"transport", "committed", "terminal"}:
+        exists = path.is_file()
+        if not exists:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.write(path, body)
+        if self.feedback is not None:
+            self.feedback_pending[path] = None if exists and body["kind"] != "committed" else body
+        if not exists and body.get("kind") in {"transport", "committed", "terminal"}:
             start, end = body["start_step"], body["end_step"]
             print(f'五步诊断 {body["game"]} 第 {start}–{end} 步 {body["status"]} {path}', flush=True)
+
+    def deliver_feedback(self):
+        if not self.feedback_pending:
+            return
+        import sqlite3
+
+        from scripts.v14_public_prefix import read_public_file
+
+        for path, body in tuple(self.feedback_pending.items()):
+            try:
+                if body is None:
+                    body = json.loads(read_public_file(self.public, path.relative_to(self.public))[0])
+                self.feedback(body)
+                del self.feedback_pending[path]
+                self.last_feedback_error = None
+            except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+                if str(error) != self.last_feedback_error:
+                    print(f"Codex 待办投影尚未写入 {self.public} {error}", file=sys.stderr, flush=True)
+                    self.last_feedback_error = str(error)
+                break
 
     def ingest_receipts(self):
         from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
@@ -92,13 +117,24 @@ class PublicWindowObserver:
         identity = window_identity(game,first_ref,last_ref)
         epoch = self.epoch if self.epoch is not None and last is not None and self.epoch["sequence"] <= last["sequence"] else None
         progress = (epoch or {}).get("cognitive_progress") or {}
+        rows = self.actions[start-1:] if n else []
+        open_work = progress.get("open") or {}
+        absorbed = (progress.get("counts") or {}).get("N")
+        adjudicated = None if absorbed is None else [
+            row["event_id"] for step, row in enumerate(rows, start)
+            if step <= absorbed and row["event_id"] not in open_work]
         body = dict(schema_version=1,id=identity,game=game,start_step=start,end_step=n,
                     first_event=first_ref,last_event=last_ref,kind="terminal" if terminal else "transport",status=state,
                     cognitive_manifest=self.manifest if epoch is not None else None,cognitive_confirmed=progress.get("confirmed"),
                     cognitive_completed=progress.get("completed"),open=progress.get("open"),
                     reported_by="native_supervisor",recovered=self.recovered)
+        body.update(transport_confirmed=last_ref, cognition_absorbed_step=absorbed,
+                    adjudicated=adjudicated,
+                    awaiting_ingestion=None if absorbed is None else [row["event_id"]
+                        for step, row in enumerate(rows, start) if step > absorbed])
         if terminal:
             body["public_state"] = self.preceding[1]["state"] if self.preceding else None
+            body["terminal_event"] = self.preceding[0]["event_id"] if self.preceding else None
         elif epoch is None:
             body["absorption"] = "as_of_unavailable"
         elif progress.get("confirmed") != last_ref:
@@ -131,11 +167,25 @@ class PublicWindowObserver:
                     raise ValueError("Committed window identity differs from its original public range")
                 records.append((ref,body))
                 ref = body["previous_record"]
+        publications = {}
+        if records and self.feedback is not None:
+            cursor, commit = head, epoch
+            for ref, body in records:
+                while (commit["parent"] != body["parent"] or commit["event"] != body["raw_cutoff"]
+                       or commit["changes"]["phase"] != body["phase"]):
+                    cursor = commit["parent"]
+                    if cursor is None:
+                        raise ValueError("Committed window lost its original publication")
+                    commit = json.loads(public_blob(self.public, cursor))
+                if commit["self_diagnosis"]["record"] != ref:
+                    raise ValueError("Committed window publication changed its record")
+                publications[ref] = cursor
         for ref, body in reversed(records):
             current_record = ref==current["record"]
             self.publish(body["id"],"committed-"+ref,dict(schema_version=1,id=body["id"],game=body["game"],
                 start_step=body["start_step"],end_step=body["end_step"],status=body["phase"],
-                kind="committed",record=ref,observation_manifest=head if current_record else None,recovered=self.recovered))
+                kind="committed",record=ref,observation_manifest=publications.get(ref,head if current_record else None),
+                recovered=self.recovered))
         self.manifest,self.epoch = head,epoch
 
     def observe(self, *, final=False):
@@ -148,7 +198,7 @@ class PublicWindowObserver:
                 if not has_contract and not final:
                     return
                 launch = json.loads(read_public_file(self.public,session)[0]) if has_contract else {}
-                self.enabled = launch.get("self_diagnosis_version")==1 or not has_contract and final
+                self.enabled = launch.get("self_diagnosis_version") in (1, 2) or not has_contract and final
                 if self.enabled:
                     config = tomllib.loads(read_public_file(self.public,"agent.toml")[0].decode())
                     self.game = config["environment"]["game_id"]
@@ -157,6 +207,7 @@ class PublicWindowObserver:
                 self.ingest_receipts()
                 if final:
                     self.publish_boundary(self.final_state or "supervisor_interrupted",terminal=True)
+                self.deliver_feedback()
             self.last_error = None
         except FileNotFoundError:
             # The original writer may still be between two atomic publications.
@@ -173,8 +224,8 @@ class PublicWindowObserver:
 
 
 @contextmanager
-def watch_public_windows(public, write, *, recovered=False):
-    observer = PublicWindowObserver(public,write,recovered=recovered)
+def watch_public_windows(public, write, *, recovered=False, feedback=None):
+    observer = PublicWindowObserver(public,write,recovered=recovered,feedback=feedback)
     stop = Event()
 
     def watch():

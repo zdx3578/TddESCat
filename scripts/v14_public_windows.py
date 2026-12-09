@@ -94,7 +94,7 @@ def original_run_status(public):
     raw, _ = read_public_file(public, path)
     supervision = json.loads(raw)
     fields = ("state", "execution_mode", "reason", "launch_mode", "code",
-              "solver_source_sha256", "learning_build")
+              "solver_source_sha256", "learning_build", "implementation_commit", "codex_feedback")
     status = {key: supervision[key] for key in fields if key in supervision}
     if status.get("state") in {"FAILED", "BLOCKED"} and (public / "solver.log").is_file():
         status["solver_log"] = dict(path="solver.log", sha256=read_public_file(public, "solver.log", digest=True)[0])
@@ -477,8 +477,11 @@ def public_action_window_report(public, audit_game):
     if snapshot is None:
         resets = startup_receipts(root)
         observed_ordinary = len(list((root/"events").glob("*.json"))) > len(resets)
+        termination = None if observed_ordinary else termination_state(
+            dict(confirmed_actions=[], confirmed_resets=resets, unconfirmed_commands=[]), status)
         return dict(common, audit_status="no_stable_cognitive_snapshot",
-                    confirmed_ordinary=None if observed_ordinary else 0, confirmed_resets=resets, windows=[])
+                    confirmed_ordinary=None if observed_ordinary else 0, confirmed_resets=resets,
+                    termination=termination, windows=[])
 
     from tests.bench.v14_construction_process import compressions
 
