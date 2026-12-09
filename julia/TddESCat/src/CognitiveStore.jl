@@ -237,7 +237,8 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             nodes[slot] = nothing
             empty!(epoch.edges[slot])
             push!(epoch.free,slot)
-            push!(epoch.dirty,cld(slot,COGNITIVE_PAGE_NODES))
+            # A slot outside the new root no longer affects the saved graph.
+            # Reusing that slot marks its page dirty before the next publication.
         end
         return (;root,examined,sealed=sealed[],reachable=length(reachable))
     end
@@ -371,7 +372,13 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             epoch.objects = identities
             epoch.nodes = nodes
             epoch.edges = edges
-            epoch.free = findall(isnothing,nodes)
+            epoch.free = Int[]
+            for slot in eachindex(nodes)
+                haskey(objects,slot) && continue
+                # Shared pages can still carry older, unreachable rows.
+                nodes[slot] = nothing
+                push!(epoch.free,slot)
+            end
             epoch.types = wire["types"]
             epoch.type_ids = IdDict{Any,Int}(t=>i for (i,t) in enumerate(types))
         end
