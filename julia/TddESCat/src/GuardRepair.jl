@@ -109,7 +109,8 @@ function in_context(shape, binding, radius)
 end
 
 function predicate_pool(samples, template, delta; max_atoms=nothing, context_radii=(1, 2, 4),
-                        allow_full_frame=true, history_lengths=(1,),bindings=nothing,relative_support=(),observed_deltas=nothing)
+                        allow_full_frame=true, history_lengths=(1,),bindings=nothing,relative_support=(),observed_deltas=nothing,
+                        components=nothing)
     predicates = Dict{String,MotionPredicate}()
     relative_trials = BitSet(relative_support)
     relative_witnesses = Dict{Tuple{Pixel,UInt8,Vector{Pixel}},Pixel}()
@@ -138,7 +139,8 @@ function predicate_pool(samples, template, delta; max_atoms=nothing, context_rad
             add!(n == 1 ? RecentAction(only(suffix)) : HistorySuffix(suffix)) ||
                 return (pool=collect(values(predicates)), complete=false)
         end
-        for shape in color_components(sample.before).groups
+        parts=isnothing(components) ? color_components(sample.before) : components[index]
+        for shape in parts.groups
             allow_full_frame || any(r -> in_context(shape, bound, r), context_radii) || continue
             at,offsets,color = anchor(shape),position_offsets(shape),first(shape)[3]
             add!(ComponentColor(at,offsets,color)) ||

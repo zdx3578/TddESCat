@@ -1,0 +1,137 @@
+using Test
+using TddESCat
+const TC = TddESCat
+
+@testset "Shared four-connected components during public effect training" begin
+    action = Dict("id"=>2)
+    function transition(ref,live,rival,color;move=true)
+        function paint!(frame,position,pigment)
+            x,y = position
+            frame[y+1:y+2,x+1:x+2] .= pigment
+        end
+        frame = zeros(UInt8,32,32)
+        for (position,selected) in ((live,true),(rival,false))
+            isnothing(position) && continue
+            x,y = position
+            frame[y,x+1] = selected ? 8 : 9
+            frame[y+1,x] = selected ? 10 : 11
+            paint!(frame,position,color)
+        end
+        after = copy(frame)
+        if move
+            paint!(after,live,0)
+            paint!(after,live .+ (3,0),color)
+        end
+        function entry(id,pixels,command,predecessor)
+            observation = TC.PublicObservation("fixture","roles",[pixels],"NOT_FINISHED",0,2,
+                command,[2,4],false)
+            event = Dict{String,Any}("event_id"=>id,"before_ref"=>predecessor,
+                "completion"=>"confirmed","frame_count"=>1)
+            return (;observation,event)
+        end
+        previous = entry(ref * "-pre",frame,Dict("id"=>4),"")
+        next = entry(ref,after,action,previous.event["event_id"])
+        effects = TC.observed_effects(previous,next)
+        trial = TC.PublicTrial(TC.motion_example(previous,next;history=[4]),action,effects)
+        return (;previous,next,effects,trial,frame)
+    end
+
+    seed = transition("source",(3,3),nothing,4)
+    first_example = transition("a",(5,6),(17,18),4)
+    second_example = transition("b",(16,18),(5,6),7)
+    rule = TC.observed_joint_model(seed.effects,seed.frame,last(seed.next.observation.frames))
+    rows = [seed.trial,first_example.trial,second_example.trial]
+    limits = (context_radii=(1,2),allow_full_frame=false,history_lengths=(1,))
+
+    fresh(trial) = TC.PublicTrial(trial.sample,copy(trial.action),trial.effects)
+    function guard_snapshot(model)
+        condition = model.condition
+        role = TC.role_boundary_condition(condition)
+        return (;version=TC.active_id(model),atoms=TC.predicate_record.(condition.atoms),
+            condition.support,condition.excluded,condition.unresolved,condition.complete,condition.feasible,
+            branch_reads=TC.guard_branch_reads(condition),role_reads=isnothing(role) ? String[] : role.reads,
+            model.counterexamples,model.unknown)
+    end
+
+    @testset "Batch readers preserve effects, roles, guard reads, and component ownership" begin
+        binding_read(binding) = isnothing(binding) ? nothing : TC.relation_binding_identity(binding)
+        function snapshot(frame_components)
+            trials = fresh.(rows)
+            assessments = map(trials) do trial
+                assessed = TC.evaluate_joint_trial(rule,trial;frame_components)
+                isnothing(assessed) && return nothing
+                roles = [(;support=binding_read(r.binding),relation=binding_read(r.relation_binding),r.delta)
+                    for r in assessed.roles]
+                return (;assessed.verdict,roles,assessed.meter_scope)
+            end
+            contrasts = [TC.role_contrasts(rule,trial;frame_components) for trial in trials]
+            role = TC.fit_role_boundary(rule,trials;frame_components)
+            boundary = isnothing(role) ? nothing :
+                (;predicate=TC.predicate_record(role.predicate),reads=role.predicate.reads,role.support)
+            model = TC.fit_joint_condition(rule,trials,limits;
+                frame_components=something(frame_components,TC.color_components))
+            return (;assessments,contrasts,boundary,guard=guard_snapshot(model))
+        end
+
+        reader = TC.trial_component_reader()
+        direct,shared = snapshot(nothing),snapshot(reader)
+        @test direct == shared
+        @test first(shared.assessments).verdict == TC.proven
+        @test all(!isempty(item.roles) for item in shared.assessments if !isnothing(item))
+        @test any(!isempty,shared.contrasts)
+        @test Set(shared.boundary.reads) == Set(["a-pre","a","b-pre","b"])
+        @test Set(shared.boundary.support) == Set(["a","b"])
+
+        stationary = transition("stationary",(3,3),nothing,4;move=false)
+        direct_verdict = TC.evaluate_joint_trial(rule,fresh(stationary.trial)).verdict
+        shared_verdict = TC.evaluate_joint_trial(rule,fresh(stationary.trial);frame_components=reader).verdict
+        @test direct_verdict == shared_verdict == TC.disproven
+
+        frame = first_example.frame
+        raw = reader(frame)
+        @test reader(frame) === raw
+        same_pixels = reader(copy(frame))
+        @test same_pixels == raw && same_pixels.owner !== raw.owner
+        @test reader(second_example.frame) == TC.color_components(second_example.frame)
+        @test reader(second_example.frame).groups != raw.groups
+
+        first_role = TC.point_component(raw.groups,(5,6))
+        second_role = TC.point_component(raw.groups,(17,18))
+        composite = sort!([first_role;second_role])
+        @test TC.support_features(frame,composite).composite
+        owned = TC.trial_public_components(frame,reader)
+        @test owned == TC.public_components(frame)
+        reverse!(owned)
+        push!(owned,composite)
+        empty!(first(owned))
+        @test reader(frame) == TC.color_components(frame)
+    end
+
+    @testset "Training geometry is valid only for the exact receipt predecessor" begin
+        before,after = seed.previous.observation,seed.next.observation
+        function archive(receipt,observation)
+            knowledge = TC.OnlineKnowledge()
+            knowledge.trial_scope = TC.trial_domain(observation)
+            knowledge.receipt = receipt
+            push!(knowledge.rules,rule)
+            TC.update_trial_archive!(knowledge,fresh(seed.trial),observation,after,limits,();
+                frozen=false,new_scene=false)
+            return guard_snapshot(only(knowledge.active))
+        end
+
+        from_scratch = archive(nothing,before)
+        exact_receipt = TC.receipt_regions(seed.previous)
+        @test archive(exact_receipt,before) == from_scratch
+        @test from_scratch.support == [seed.trial.sample.event_id]
+
+        other_frame = zeros(UInt8,size(seed.frame))
+        function foreign_receipt(event)
+            return TC.ReceiptRegions(event,[TC.frame_regions(other_frame)],
+                Union{Nothing,Int}[nothing],Union{Nothing,NamedTuple}[nothing])
+        end
+        @test archive(foreign_receipt("unrelated-predecessor"),before) == from_scratch
+        other_observation = TC.PublicObservation("fixture","roles",[other_frame],"NOT_FINISHED",0,2,
+            Dict("id"=>4),[2,4],false)
+        @test archive(foreign_receipt(seed.trial.sample.before_id),other_observation) == from_scratch
+    end
+end

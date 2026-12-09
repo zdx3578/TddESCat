@@ -27,6 +27,18 @@ ActiveMechanism(rule,condition,refuted,unknown) = ActiveMechanism(rule,condition
 
 trial_domain(obs) = (obs.game_id,obs.levels_completed,size(last(obs.frames)))
 
+function trial_component_reader(seed_frame=nothing,seed_regions=nothing)
+    parts=IdDict{Matrix{UInt8},NamedTuple{(:groups,:owner),Tuple{Vector{MotionShape},Matrix{Int}}}}()
+    if !isnothing(seed_regions)
+        parts[seed_frame]=(;seed_regions.groups,seed_regions.owner)
+    end
+    return frame->get!(() -> color_components(frame),parts,frame)
+end
+
+# Effect bindings can outlive the component reader. Keep their shapes owned
+# and keep the original group order associated with the owner matrix.
+trial_public_components(frame,components) = sort!(copy.(components(frame).groups);by=public_component_order)
+
 function activate_trial_domain!(knowledge,obs,limits)
     domain = trial_domain(obs)
     domain == knowledge.trial_scope && return
@@ -35,7 +47,9 @@ function activate_trial_domain!(knowledge,obs,limits)
         knowledge.condition_archive[knowledge.trial_scope] = knowledge.observed_conditions
         knowledge.trials = pop!(knowledge.trial_archive,domain,PublicTrial[])
         knowledge.observed_conditions = pop!(knowledge.condition_archive,domain,Dict{String,ActiveMechanism}())
-        knowledge.active = [fit_joint_condition(rule,knowledge.trials,limits;knowledge,association_scope=domain) for rule in knowledge.rules]
+        frame_components=trial_component_reader()
+        knowledge.active = [fit_joint_condition(rule,knowledge.trials,limits;knowledge,association_scope=domain,
+            frame_components) for rule in knowledge.rules]
     end
     knowledge.trial_scope = domain
 end
@@ -82,13 +96,13 @@ function initialize_trial_evidence!(knowledge,prior)
     return knowledge
 end
 
-function evaluate_joint_trial(rule, trial)
+function evaluate_joint_trial(rule, trial;frame_components=nothing)
     trial.action["id"] == rule.action_id || return nothing
     # The confirmed frames and the rule's effect contract stay fixed while
     # additional trials can change the learned conditions.
     return get!(trial.assessments,rule) do
         row = trial.sample
-        groups = public_components(row.before)
+        groups = isnothing(frame_components) ? public_components(row.before) : trial_public_components(row.before,frame_components)
         meters = isnothing(trial.effects) ? MeterBinding[] : trial_meters(trial.effects)
         evaluation = evaluate_joint_rule(rule,row.before,groups,enclosure_pairs(groups),trial.action;
             meters,relative_transfer=true,measurement_transfer=true,history=row.previous_actions,before_ref=row.before_id)
@@ -118,7 +132,7 @@ function measured_scope(fragments)
     return (ids,Tuple(part.value for part in fragments if part.family == :translation))
 end
 
-function role_contrasts(rule,trial)
+function role_contrasts(rule,trial;frame_components=nothing)
     effects = trial.effects
     (isnothing(effects) || rule.action_id != trial.action["id"] || rule.action_id == 6 ||
         length(rule.effects) != 1 || only(rule.effects).family != :translation ||
@@ -128,7 +142,7 @@ function role_contrasts(rule,trial)
     return get!(trial.role_trials,rule) do
         model = only(rule.effects)
         sample = trial.sample
-        groups = public_components(sample.before)
+        groups = isnothing(frame_components) ? public_components(sample.before) : trial_public_components(sample.before,frame_components)
         shapes = model.enclosed ? [e.target for e in enclosure_pairs(groups)] : groups
         prototype = position_offsets(model.template)
         candidates = [s for s in shapes if length(s) == length(prototype) && position_offsets(s) == prototype]
@@ -165,8 +179,8 @@ function role_contrasts(rule,trial)
     end
 end
 
-function fit_role_boundary(rule,trials)
-    rows = [r for t in trials for r in role_contrasts(rule,t)]
+function fit_role_boundary(rule,trials;frame_components=nothing)
+    rows = [r for t in trials for r in role_contrasts(rule,t;frame_components)]
     positives = filter(r->r.verdict,rows)
     length(unique(r.origin for r in positives)) >= 2 && length(unique(r.event for r in positives)) >= 2 ||
         return nothing
@@ -187,14 +201,15 @@ function fit_role_boundary(rule,trials)
 end
 
 function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=nothing,certificate=nothing,
-                             association_scope=isnothing(knowledge) ? nothing : knowledge.trial_scope)
+                             association_scope=isnothing(knowledge) ? nothing : knowledge.trial_scope,
+                             frame_components=trial_component_reader())
     rule = refine_measurement_scope(rule,trials;work=something(get(limits,:guard_work,nothing),1),
         language=isnothing(knowledge) ? nothing : knowledge.role_language)
     chosen = JointTrialAssessment[]
     rows = MotionExample[]
     actions = PublicActionKey[]
     for trial in trials
-        evaluated = evaluate_joint_trial(rule,trial)
+        evaluated = evaluate_joint_trial(rule,trial;frame_components)
         isnothing(evaluated) && continue
         push!(chosen,evaluated)
         push!(rows,trial.sample)
@@ -211,7 +226,7 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
         isnothing(scope) || push!(scopes,scope)
     end
     alternatives = Vector{MotionPredicate}[]
-    role = fit_role_boundary(rule,trials)
+    role = fit_role_boundary(rule,trials;frame_components)
     if !isnothing(role)
         role_truth(i) = evaluate_predicate(role.predicate,rows[i].before,only(chosen[i].roles).binding,(0,0),())
         if all(i->role_truth(i) == proven,support) && all(i->role_truth(i) == disproven,broken)
@@ -236,8 +251,8 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
             push!(alternatives,MotionPredicate[slot == default ? query : EffectPortPredicate(slot,query)])
         end
     end
-    pool = effect_predicate_pool(rule,rows,chosen,support,limits)
-    components = [color_components(row.before) for row in rows]
+    components = [frame_components(row.before) for row in rows]
+    pool = effect_predicate_pool(rule,rows,chosen,support,limits;components)
     test = cached_predicate_values((atom,i)->effect_condition_value(atom,chosen[i].roles,default,rows[i].before,rows[i].previous_actions,
         components[i],rows[i].previous_transients,rows[i].before_id))
     function grounded_roles()
@@ -286,13 +301,13 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
     return ActiveMechanism(rule,updated,ids[broken],unknowns,scopes)
 end
 
-function update_joint_condition(current, rule, trial, trials, limits;knowledge=nothing)
+function update_joint_condition(current, rule, trial, trials, limits;knowledge=nothing,frame_components=trial_component_reader())
     if !isnothing(current) && any(e->!isnothing(e.numeric),rule.effects)
-        return fit_joint_condition(current.rule,trials,limits;knowledge,frontier=current.condition.frontier)
+        return fit_joint_condition(current.rule,trials,limits;knowledge,frontier=current.condition.frontier,frame_components)
     end
     if !isnothing(current) && isempty(current.counterexamples) && isempty(current.condition.atoms) &&
-            current.condition.complete && isempty(role_contrasts(rule,trial))
-        evaluated = evaluate_joint_trial(rule,trial)
+            current.condition.complete && isempty(role_contrasts(rule,trial;frame_components))
+        evaluated = evaluate_joint_trial(rule,trial;frame_components)
         isnothing(evaluated) && return current
         ref = trial.sample.event_id
         if evaluated.verdict == unknown_truth
@@ -305,7 +320,8 @@ function update_joint_condition(current, rule, trial, trials, limits;knowledge=n
             return ActiveMechanism(rule,condition,String[],current.unknown,scopes)
         end
     end
-    return fit_joint_condition(rule,trials,limits;knowledge,frontier=isnothing(current) ? nothing : current.condition.frontier)
+    return fit_joint_condition(rule,trials,limits;knowledge,frontier=isnothing(current) ? nothing : current.condition.frontier,
+        frame_components)
 end
 
 function active_id(model::ActiveMechanism)
@@ -382,7 +398,7 @@ function frozen_knowledge_digest(knowledge)
         programs,policies,depths,projections,observed,construction_release(knowledge.constructions)]))
 end
 
-function archive_trial!(knowledge, trial, limits;deferred_open_rules=())
+function archive_trial!(knowledge, trial, limits;deferred_open_rules=(),frame_components=trial_component_reader())
     any(t -> t.sample.event_id == trial.sample.event_id, knowledge.trials) && error("Repeated public feedback")
     push!(knowledge.trials,trial)
     updated = ActiveMechanism[]
@@ -390,7 +406,8 @@ function archive_trial!(knowledge, trial, limits;deferred_open_rules=())
     meters=isnothing(trial.effects) ? MeterBinding[] : trial_meters(trial.effects)
     counts=!isempty(meters) && any(r->r.action_id==trial.action["id"] && any(m->m.family==:count,r.effects),knowledge.rules)
     if counts
-        pre,post=public_components(trial.sample.before),public_components(trial.sample.after)
+        pre=trial_public_components(trial.sample.before,frame_components)
+        post=public_components(trial.sample.after)
         known=Set(r.id for r in knowledge.rules)
         work=JointMechanism[]
         witnesses=Dict{Tuple,Vector{MeterBinding}}()
@@ -406,9 +423,9 @@ function archive_trial!(knowledge, trial, limits;deferred_open_rules=())
             push!(updated,current)
             continue
         elseif !isnothing(current) && !isnothing(current.condition.frontier) && rule.action_id != trial.action["id"]
-            current = fit_joint_condition(rule,knowledge.trials,limits;knowledge,frontier=current.condition.frontier)
+            current = fit_joint_condition(rule,knowledge.trials,limits;knowledge,frontier=current.condition.frontier,frame_components)
         elseif isnothing(current) || rule.action_id == trial.action["id"]
-            current = update_joint_condition(current,rule,trial,knowledge.trials,limits;knowledge)
+            current = update_joint_condition(current,rule,trial,knowledge.trials,limits;knowledge,frame_components)
         end
         push!(updated,current)
     end
@@ -1041,6 +1058,7 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=not
     compiled=Dict(x.output.event_id=>x for x in corpus.compiled)
     owners=Set(r.id for r in knowledge.rules)
     activated=String[]
+    frame_components=trial_component_reader()
     language_size=length(knowledge.role_language)
     has_parameter(t)=t isa Parameter || t isa Call && any(has_parameter,t.children)
     for schema in corpus.schemas
@@ -1095,7 +1113,7 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=not
                 # The display definition is not an Integer/count coercion.
                 rule=JointMechanism(id,world.action_id,world.effects,typed ? [schema.ref] : String[],event,world.anchors,
                     world.spacing,world.entry_colors,world.parent,nothing,world.click)
-                active=fit_joint_condition(rule,knowledge.trials,limits;knowledge)
+                active=fit_joint_condition(rule,knowledge.trials,limits;knowledge,frame_components)
                 push!(knowledge.rules,rule);push!(knowledge.active,active)
                 push!(owners,id);push!(activated,id)
             end
@@ -1107,7 +1125,7 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=not
             any(e->!isnothing(e.numeric) && length(e.numeric.role_language)<length(knowledge.role_language),
                 active.rule.effects) || continue
             table[index]=fit_joint_condition(active.rule,knowledge.trials,limits;
-                frontier=active.condition.frontier,knowledge)
+                frontier=active.condition.frontier,knowledge,frame_components)
         end
     end
     return activated
@@ -1239,7 +1257,8 @@ function collect_effect_learning!(knowledge,config,store,prepared,status)
     knowledge.rules = sort!(collect(values(known));by=rule->rule.id)
     limits = mechanism_limits(config)
     current_models = Dict(model.rule.id=>model for model in knowledge.active)
-    knowledge.active = [get(() -> fit_joint_condition(rule,knowledge.trials,limits;knowledge),current_models,rule.id)
+    frame_components=trial_component_reader()
+    knowledge.active = [get(() -> fit_joint_condition(rule,knowledge.trials,limits;knowledge,frame_components),current_models,rule.id)
         for rule in knowledge.rules]
     persist_relation_certificates!(store,knowledge.active;knowledge)
     learning_assessment!(job,batch,"published"; complete, status, termination_reason, fixed_point,
@@ -1381,9 +1400,16 @@ function update_trial_archive!(knowledge,trial,obs,successor,limits,required_ope
         activate_trial_domain!(knowledge,successor,limits)
         previous
     else
+        frame=trial.sample.before
+        receipt=knowledge.receipt
+        regions = if !isnothing(receipt) && receipt.event==trial.sample.before_id &&
+                frame === last(obs.frames) && !isempty(receipt.frames) && size(last(receipt.frames).owner)==size(frame)
+            last(receipt.frames)
+        end
         archive_trial!(knowledge,trial,limits;
             deferred_open_rules=union(Set(r.rule.id for r in required_open),
-                Set(owner.request.rule for owner in values(knowledge.open_repairs) if owner.request.domain==knowledge.trial_scope)))
+                Set(owner.request.rule for owner in values(knowledge.open_repairs) if owner.request.domain==knowledge.trial_scope)),
+            frame_components=trial_component_reader(frame,regions))
     end
 end
 

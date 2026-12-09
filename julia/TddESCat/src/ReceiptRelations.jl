@@ -198,7 +198,8 @@ function publish_receipt_regions!(knowledge,store,entry,view=receipt_regions(ent
     return view
 end
 
-public_components(frame) = sort!(color_components(frame).groups; by=shape->(length(shape),anchor(shape)))
+public_component_order(shape) = (length(shape),anchor(shape))
+public_components(frame) = sort!(color_components(frame).groups;by=public_component_order)
 
 function screen_color(frame, (x,y))
     return checkbounds(Bool,frame,y+1,x+1) ? Int(frame[y+1,x+1]) : nothing
