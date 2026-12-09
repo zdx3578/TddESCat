@@ -166,7 +166,8 @@ function load_run_config(path::AbstractString)
     learning = get(data, "learning", nothing)
     if !isnothing(learning)
         require_keys(learning, ("engine", "policy_file", "batch_confirmed_events");
-            optional=("prior_evidence","association","sequences","background_search","competing_role_backend","circuit_policy"), at="learning")
+            optional=("prior_evidence","association","relation_guards","sequences","background_search",
+                "competing_role_backend","circuit_policy"), at="learning")
         if haskey(learning,"circuit_policy")
             policy = require_keys(learning["circuit_policy"],();
                 optional=("steps","structure_work","threads","seed","rate","checkpoint_steps","change_process"),at="learning.circuit_policy")
@@ -180,8 +181,8 @@ function load_run_config(path::AbstractString)
                     throw(ArgumentError("Invalid learning.circuit_policy.change_process"))
             end
         end
-        all(get(learning,key,false) isa Bool for key in ("association","sequences","background_search")) ||
-            throw(ArgumentError("Invalid association, sequence, or background learning option"))
+        all(get(learning,key,false) isa Bool for key in ("association","relation_guards","sequences","background_search")) ||
+            throw(ArgumentError("Invalid association, relation guard, sequence, or background learning option"))
         check_values(learning, ("batch_confirmed_events",), positive_integer, "learning")
         learning["engine"] = config_path(dir, learning["engine"])
         learning["policy_file"] = config_path(dir, learning["policy_file"])
@@ -279,7 +280,9 @@ function motion_guard_limits(config::RunConfig)
 end
 
 function mechanism_limits(config)
-    association = !isnothing(config.learning) && get(config.learning,"association",false)
-    return merge(motion_guard_limits(config),(;association,
+    learning = something(config.learning,Dict())
+    association = get(learning,"association",false)
+    relation_guards = get(learning,"relation_guards",false)
+    return merge(motion_guard_limits(config),(;association,relation_guards,
         guard_work=get(something(config.search,Dict()),"guard_work_per_receipt",nothing)))
 end

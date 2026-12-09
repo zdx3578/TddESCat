@@ -25,6 +25,7 @@ policy_file = "stitch.toml"
 batch_confirmed_events = 8
 background_search = true
 sequences = true
+relation_guards = true
 
 [search]
 context_radii = [1, 2, 4]

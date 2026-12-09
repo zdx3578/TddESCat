@@ -212,6 +212,34 @@ end
 
 construction_method_call(id,operators) = Dict("kind"=>"ApplyMethod","method"=>id,"operators"=>operators)
 
+"""Recover callable arguments from an existing ordinary expression."""
+function match_construction_method(method,wire,methods,options)
+    bound=fill!(Vector{Union{Nothing,String}}(undef,length(options)),nothing)
+    function match(pattern,instance,arguments)
+        resolve(ref)=ref isa String ? ref : arguments[ref]
+        kind=pattern["kind"]
+        if kind=="ApplyMethod"
+            source=methods[pattern["method"]]
+            return match(source["body"],instance,map(resolve,pattern["operators"]))
+        end
+        kind=="Call" || return pattern==instance
+        instance["kind"]=="Call" || return false
+        length(pattern["args"])==length(instance["args"]) || return false
+        head=resolve(pattern["operator"])
+        actual=instance["operator"]
+        if head isa Int
+            actual in options[head] || return false
+            isnothing(bound[head]) && (bound[head]=actual)
+            bound[head]==actual || return false
+        else
+            head==actual || return false
+        end
+        return all(match(a,b,arguments) for (a,b) in zip(pattern["args"],instance["args"]))
+    end
+    match(method["body"],wire,eachindex(options)) && all(!isnothing,bound) || return nothing
+    return String[ref for ref in bound]
+end
+
 """Return one consistent, typed substitution for a new grounded instance."""
 function match_term(pattern::ConceptTerm,instance::ConceptTerm,sorts,registry;slots=String[],on_type_mismatch=nothing)
     bindings = Dict{Int,ConceptTerm}()

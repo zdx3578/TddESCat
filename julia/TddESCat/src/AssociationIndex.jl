@@ -489,12 +489,16 @@ end
 
 const ASSOCIATION_OWNERS_LOCK = ReentrantLock()
 
+function scoped_association_index!(owners,scope,rule,slot)
+    key = (scope,rule,slot)
+    return lock(() -> get!(AssociationIndex,owners,key),ASSOCIATION_OWNERS_LOCK)
+end
+
 """Update the authoritative current bindings for one effect query/role. A game
 domain, another possible world or another output port cannot relabel an old
 sample. Full public trials remain available for later interpretation."""
 function scoped_associations!(owners,scope,rule,slot,examples)
-    key = (scope,rule,slot)
-    index = lock(() -> get!(AssociationIndex,owners,key),ASSOCIATION_OWNERS_LOCK)
+    index = scoped_association_index!(owners,scope,rule,slot)
     lock(index.orders.lock) do
         live = Set{String}()
         for example in examples
@@ -518,6 +522,13 @@ function scoped_associations!(owners,scope,rule,slot,examples)
         end
     end
     return index
+end
+
+"""Read the same complete action/role-domain population as the domain posting."""
+function effect_port_guard_sources(examples)
+    isempty(examples) && return examples
+    domain = association_domain_port(last(examples))
+    return filter(e->association_domain_port(e)==domain,examples)
 end
 
 function recall_associations(index,current)

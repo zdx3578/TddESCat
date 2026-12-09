@@ -234,17 +234,32 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
         end
     end
     default = findfirst(e->e.family == :translation,rule.effects)
-    if get(limits,:association,false)
+    association = get(limits,:association,false)
+    local_guards = get(limits,:relation_guards,false)
+    methods = guard_method_language(knowledge)
+    published_only = !association && !local_guards
+    if association || !isempty(support) && !isempty(broken) && (local_guards || !isnothing(methods))
         indices = sort!([support;broken])
         for slot in eachindex(rule.effects)
             bound = filter(i->checkbounds(Bool,chosen[i].roles,slot) &&
                 !isnothing(chosen[i].roles[slot].relation_binding),eachindex(chosen))
             examples = [AssociationExample(rows[i],chosen[i].roles[slot].relation_binding,chosen[i].verdict) for i in bound]
-            index = isnothing(knowledge) ? AssociationIndex() :
+            index = if association && !isnothing(knowledge)
                 scoped_associations!(knowledge.association_indexes,association_scope,rule.id,slot,examples)
+            end
             !isempty(support) && issubset(indices,bound) || continue
-            query = construct_relation(examples;index,registered=!isnothing(knowledge),
-                operands=published_guard_operands(knowledge),port=slot,methods=guard_method_language(knowledge))
+            local_sources = if !association
+                sources = effect_port_guard_sources(examples)
+                any(e->e.verdict==proven,sources) && any(e->e.verdict==disproven,sources) || continue
+                if local_guards && !isnothing(knowledge)
+                    index = scoped_association_index!(knowledge.association_indexes,association_scope,rule.id,slot)
+                end
+                sources
+            end
+            operands = published_only ? () : published_guard_operands(knowledge)
+            isnothing(index) && (index=AssociationIndex())
+            query = construct_relation(examples;index,registered=association && !isnothing(knowledge),
+                operands,port=slot,methods,local_sources,published_only)
             isnothing(query) && continue
             all(i->evaluate_relation_predicate(query,rows[i].before,chosen[i].roles[slot].relation_binding,
                 rows[i].before_id) == chosen[i].verdict,indices) || continue
