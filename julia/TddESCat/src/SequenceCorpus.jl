@@ -577,7 +577,7 @@ function recorded_residual_sources(store,pairs)
         results=[r for t in get(outcome,"transition_checks",()) for r in get(t,"residual_checks",())
             if r["status"]=="supported"]
         isempty(results) && continue
-        pred=read_json(store_path(store,"predictions",file))
+        pred=read_public_prediction(store,file;expand_claims=false)
         check["event_ref"]==event["event_id"] && pred["action"]==event["action"] &&
             pred["created_before_command"]==Dict("command_id"=>event["command_ref"],"sequence"=>event["sequence"]) ||
             error("Residual receipt differs")

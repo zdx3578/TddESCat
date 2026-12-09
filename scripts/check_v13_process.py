@@ -61,7 +61,7 @@ def check_dispatch_seal(public, event, command, previous=None):
     seal = command.get("dispatch")
     if seal is None:
         return
-    from scripts.v14_public_prefix import effect_declarations_storage, read_public_file
+    from scripts.v14_public_prefix import check_effect_claim_source, effect_declarations_storage, read_public_file
     if previous is None:
         before = json.loads(read_public_file(public,Path("events")/(event["before_ref"]+".json"))[0])
         previous = before, public_response(public,before)
@@ -72,14 +72,17 @@ def check_dispatch_seal(public, event, command, previous=None):
     pred = read_public_file(public,Path("predictions")/(ref+".json"))[0]
     decision = read_public_file(public,Path("decisions")/(ref+".json"))[0]
     prediction, chosen = json.loads(pred),json.loads(decision)
+    decision_digest=sha256(decision).hexdigest()
     require(event["action"]["id"] != 0 and before["event_id"] == event["before_ref"]
             and chosen["command_id"] == ref and chosen["before_ref"] == event["before_ref"]
             and chosen["action"] == prediction["action"] == event["action"]
             and prediction["created_before_command"] == {"command_id":ref,"sequence":event["sequence"]}
-            and seal == {"format":"public-action-dispatch/v1","decision_sha256":sha256(decision).hexdigest(),
+            and seal == {"format":"public-action-dispatch/v1","decision_sha256":decision_digest,
                          "prediction_sha256":sha256(pred).hexdigest(),"before_response":before["response_blob"],
                          "before_frame_sha256":sha256(pixels).hexdigest()},
             f"Frozen public dispatch changed its decision, prediction or preceding frame at {ref}")
+    if "effect_claim_view" in prediction:
+        check_effect_claim_source(prediction, chosen, command, decision_digest)
     storage = effect_declarations_storage(chosen)
     if storage is not None:
         for chunk in storage["chunks"]:

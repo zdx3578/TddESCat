@@ -214,22 +214,41 @@ function schedule_window_diagnoses(store,old,proposed,enabled)
         history_traces=Dict(scope=>sort!(collect(traces)) for (scope,traces) in history_traces))
 end
 
+function finalized_window_request_feedback(store,finished)
+    proof=parse_json(String(read_blob(store,finished.proof)))
+    proof["event"]==finished.event && proof["verdict"]==finished.verdict ||
+        error("Window request feedback belongs to a different adjudication")
+    check_seal=proof["check"]
+    blob_path(store,check_seal)
+    if haskey(proof,"window_request_feedback")
+        summary=proof["window_request_feedback"]
+        proof["stage"]=="event_fit" && proof["necessary_complete"]===true && summary["version"]===1 ||
+            error("Invalid window request feedback proof")
+        return (;construction=window_feedback_outcome(summary["construction"]),
+            history=window_feedback_outcome(summary["history"]))
+    end
+    event=read_json(store_path(store,"events",finished.event*".json"))
+    raw=read(store_path(store,"checks",event["command_ref"]*".json"),String)
+    content_hash(raw)==check_seal || error("Window request feedback differs from the original check seal")
+    check=parse_json(raw)
+    check["event_ref"]==finished.event || error("Window request feedback found another intervention's check")
+    return summarize_window_request_feedback(check)
+end
+
 function settled_diagnosis_requests(store,progress,old)
     (isnothing(old) || isempty(old["pending_requests"])) && return old
     consumed=NamedTuple[]
     outstanding=Dict(r["id"]=>r for r in old["pending_requests"])
     if any(r->r["owner"] in ("construction","history"),values(outstanding))
         for finished in progress.closed
-            event=read_json(store_path(store,"events",finished.event*".json"))
-            check=read_json(store_path(store,"checks",event["command_ref"]*".json"))
-            for (owner,key) in (("construction","window_construction_feedback"),("history","window_history_feedback"))
-                feedback=get(check,key,nothing)
+            summary=finalized_window_request_feedback(store,finished)
+            for (owner,feedback) in (("construction",summary.construction),("history",summary.history))
                 isnothing(feedback) && continue
-                id=feedback["id"]
+                id=feedback.id
                 request=pop!(outstanding,id,nothing)
                 !isnothing(request) && request["owner"]==owner || error("Diagnosis consumed an unavailable request")
                 push!(consumed,(;id,window=request["window"],owner,event=finished.event,
-                    verdict=finished.verdict,proof=finished.proof,status=feedback["status"]))
+                    verdict=finished.verdict,proof=finished.proof,status=feedback.status))
             end
         end
     end

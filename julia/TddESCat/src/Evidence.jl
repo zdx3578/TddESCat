@@ -146,6 +146,84 @@ function exploration_prediction(store, id, seq, action)
     return id
 end
 
+const EFFECT_CLAIM_VIEW = "public-effect-claim-view/v1"
+effect_claim_key(key) = startswith(key,"claim-")
+
+function effect_claim_scope(values, scope, claim_count)
+    return values isa AbstractDict && scope isa AbstractVector &&
+        length(scope) == length(values) + claim_count && allunique(scope) &&
+        all(k -> k isa AbstractString, scope) && issorted(scope) &&
+        count(effect_claim_key,scope) == claim_count &&
+        all(k -> !effect_claim_key(k),keys(values)) &&
+        all(k -> effect_claim_key(k) || haskey(values,k),scope)
+end
+
+"""Freeze the on-disk prediction alongside the decision that contains these declarations."""
+function compact_effect_prediction(prediction, declarations, decision_digest)
+    rows=length(declarations)
+    (isnothing(prediction) || rows <= EFFECT_DECLARATIONS_CHUNK_ROWS) && return prediction
+    values=prediction.payload["predicted_values"]
+    inline=Dict{String,Any}(k=>v for (k,v) in values if !effect_claim_key(k))
+    scope=prediction.payload["query_scope"]
+    effect_claim_scope(inline,scope,rows) && length(values) == length(scope) || return prediction
+    all(k -> haskey(values,k),scope) || return prediction
+    seen=Set{String}()
+    for q in declarations
+        key="claim-"*q.query_ref
+        (key in seen || !isequal(get(values,key,nothing),effect_claim_prediction(q))) && return prediction
+        push!(seen,key)
+    end
+    view=Dict("format"=>EFFECT_CLAIM_VIEW,"decision_sha256"=>decision_digest,"count"=>rows)
+    return (;prediction.before_ref,payload=merge(prediction.payload,
+        Dict("predicted_values"=>inline,"effect_claim_view"=>view)))
+end
+
+function effect_claim_view_matches(view, storage, decision_digest)
+    view isa AbstractDict && !isnothing(storage) || return false
+    rows=get(view,"count",nothing)
+    return rows isa Integer && !(rows isa Bool) &&
+        view == Dict("format"=>EFFECT_CLAIM_VIEW,"decision_sha256"=>decision_digest,"count"=>storage["count"])
+end
+
+function check_effect_claim_source(prediction, command, decision, decision_digest)
+    view=prediction["effect_claim_view"]
+    seal=get(command,"dispatch",nothing)
+    storage=effect_declarations_storage(decision)
+    effect_claim_view_matches(view,storage,decision_digest) && !isnothing(seal) &&
+        get(seal,"format",nothing) == "public-action-dispatch/v1" &&
+        seal["decision_sha256"] == decision_digest &&
+        command["kind"] == "action" && command["prediction_ref"] == command["command_id"] == decision["command_id"] &&
+        decision["before_ref"] == command["before_ref"] && decision["action"] == prediction["action"] &&
+        prediction["created_before_command"] == Dict("command_id"=>command["command_id"],"sequence"=>command["sequence"]) ||
+        error("Prediction effect claim view differs from its original sealed decision")
+    effect_claim_scope(prediction["predicted_values"],prediction["query_scope"],storage["count"]) ||
+        error("Prediction effect claim scope is incomplete")
+    return storage
+end
+
+function read_public_prediction(store, filename; expand_claims=true)
+    raw=read(store_path(store,"predictions",filename),String)
+    prediction=parse_json(raw)
+    (!expand_claims || !haskey(prediction,"effect_claim_view")) && return prediction
+    command=read_json(store_path(store,"commands",filename))
+    get(get(command,"dispatch",Dict()),"prediction_sha256",nothing) == content_hash(codeunits(raw)) ||
+        error("Frozen prediction changed")
+    command["command_id"] * ".json" == filename || error("Prediction belongs to another command")
+    decision_bytes=read(store_path(store,"decisions",filename))
+    digest=content_hash(decision_bytes)
+    decision=parse_json(String(decision_bytes))
+    check_effect_claim_source(prediction,command,decision,digest)
+    values=prediction["predicted_values"]
+    scope=Set(prediction["query_scope"])
+    for q in expand_public_decision!(store,decision)["effect_declarations"]
+        key="claim-"*q["query_ref"]
+        key in scope && !haskey(values,key) || error("Prediction effect claim scope differs from its declarations")
+        values[key]=Dict{String,Any}(string(k)=>v for (k,v) in pairs(effect_claim_prediction(q,Any[])))
+    end
+    delete!(prediction,"effect_claim_view")
+    return prediction
+end
+
 function prepare_command(rec, kind, path, body; game_id=nothing, guid=nothing, action=nothing, prediction=nothing,
         decision_sha256=nothing)
     seq = rec.next_sequence
@@ -164,6 +242,9 @@ function prepare_command(rec, kind, path, body; game_id=nothing, guid=nothing, a
         else
             prediction.before_ref == rec.before_ref && prediction.payload["action"] == action ||
                 throw(ArgumentError("Prediction is stale or belongs to a different action"))
+            view=get(prediction.payload,"effect_claim_view",nothing)
+            isnothing(view) || (!isnothing(decision_sha256) && view["decision_sha256"] == decision_sha256) ||
+                error("Prediction effect claim view lacks its sealed decision")
             available_prediction_reads(get(prediction.payload, "event_reads", nothing),
                 rec.before_ref, rec.sequence_by_event, seq)
             record = merge(prediction.payload,
@@ -388,17 +469,29 @@ function check_frozen_prediction(store, command, action, sequence_by_event; pred
         available_prediction_reads(prediction["event_reads"], command["before_ref"],
             sequence_by_event, command["sequence"])
     end
-    isnothing(seal) && return
+    effect_view=haskey(prediction,"effect_claim_view")
+    if isnothing(seal)
+        effect_view && error("Prediction effect claim view lacks its sealed decision")
+        return
+    end
     if isnothing(predecessor)
         before=read_json(store_path(store,"events",command["before_ref"] * ".json"))
         request=read_json(store_path(store,"commands",before["command_ref"] * ".json"))
         predecessor=(;event=before,observation=checked_receipt(store,request))
     end
+    path=store_path(store,"decisions",id * ".json")
+    decision_bytes=effect_view ? read(path) : nothing
+    decision_digest=effect_view ? content_hash(decision_bytes) : content_hash_file(path)
     predecessor.event["event_id"]==command["before_ref"] && seal==Dict("format"=>"public-action-dispatch/v1",
-        "decision_sha256"=>content_hash_file(store_path(store,"decisions",id * ".json")),
+        "decision_sha256"=>decision_digest,
         "prediction_sha256"=>digest,"before_response"=>predecessor.event["response_blob"],
         "before_frame_sha256"=>frame_key(last(predecessor.observation.frames))) ||
         error("Frozen public dispatch changed its decision, prediction or preceding frame")
+    if effect_view
+        decision=parse_json(String(decision_bytes))
+        check_effect_claim_source(prediction,command,decision,decision_digest)
+        check_decision_blobs(store,decision)
+    end
 end
 
 function checked_receipt(store, command)

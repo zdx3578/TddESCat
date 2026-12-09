@@ -96,6 +96,72 @@ end
     @test feedback[].status=="stale_construction_scope"
 end
 
+@testset "Window request outcomes follow the original adjudication proof" begin
+    mktempdir() do root
+        store=T.RunStore(root)
+        state=(intervention_closure=T.InterventionClosure(),relations=(transitions=T.TransitionMemory(),))
+        action=Dict("id"=>1)
+        choice=(;action,control=false)
+        construction=(id="construct",status="no_construction_work",candidates=["source"])
+        history=(id="history",status="same_public_response",context="held")
+        old=Dict("retired_requests"=>String[],"pending_requests"=>[
+            Dict("id"=>"construct","owner"=>"construction","window"=>"previous-window"),
+            Dict("id"=>"history","owner"=>"history","window"=>"previous-window")])
+
+        function close_receipt(sequence,feedback;legacy=false)
+            ref="event-$sequence"
+            command="command-$sequence"
+            event=Dict("event_id"=>ref,"command_ref"=>command,"before_ref"=>"before",
+                "sequence"=>sequence,"action"=>action)
+            T.atomic_json(T.store_path(store,"events",ref*".json"),event)
+            check=Dict("event_ref"=>ref,"action"=>action,"effect_query_checks"=>(),
+                "question_settlement"=>(;event=ref,questions=()),feedback...)
+            path=T.store_path(store,"checks",command*".json")
+            digest=T.atomic_json(path,check;digest=true)
+            fitted=T.intervention_fit(check,(),(),choice,(),event;frozen=false,compact=true)
+            legacy && (fitted=Base.structdiff(fitted,(;window_request_feedback=nothing)))
+            work=(;fit=merge(fitted,(;check=digest)),fitted.required_endpoints,source=(;learned=true),
+                ticket=(;decision_sha256="dispatch"),frozen=false)
+            proof=T.adjudicate_intervention!(store,state,event,work)
+            pending=Dict(ref=>Dict("status"=>"O","sequence"=>sequence,"dispatch"=>"dispatch"))
+            counts=Dict("N"=>1,"L"=>0,"R"=>0,"T"=>0,"F"=>0,"O"=>1)
+            prior=Dict("cognitive_progress"=>Dict("open"=>pending,"counts"=>counts,
+                "confirmed"=>ref,"latest"=>nothing))
+            progress=T.cognitive_progress(event,"settled",prior,"parent",(;state),nothing)
+            return (;proof,path,progress)
+        end
+
+        unrelated=close_receipt(1,())
+        @test unrelated.proof.window_request_feedback==(version=1,construction=nothing,history=nothing)
+        rm(unrelated.path)
+        @test T.settled_diagnosis_requests(store,unrelated.progress,old)===old
+
+        feedback=("window_construction_feedback"=>construction,"window_history_feedback"=>history)
+        confirmed=close_receipt(2,feedback)
+        @test confirmed.proof.check==T.content_hash_file(confirmed.path)
+        @test confirmed.proof.window_request_feedback==(version=1,
+            construction=(id=construction.id,status=construction.status),history=(id=history.id,status=history.status))
+        rm(confirmed.path)
+        settled=T.settled_diagnosis_requests(store,confirmed.progress,old)
+        @test isempty(settled["pending_requests"])
+        @test [(r.id,r.status) for r in settled["last_consumptions"]]==[
+            (construction.id,construction.status),(history.id,history.status)]
+        unrelated_proof=(;closed=[merge(only(confirmed.progress.closed),(event="different-event",))])
+        @test_throws ErrorException T.settled_diagnosis_requests(store,unrelated_proof,old)
+        bad_seal=T.write_blob(store,T.JSON.json(Vector{UInt8},merge(confirmed.proof,(check="invalid-digest",))))
+        malformed=(;closed=[merge(only(confirmed.progress.closed),(proof=bad_seal,))])
+        @test_throws ErrorException T.settled_diagnosis_requests(store,malformed,old)
+
+        legacy=close_receipt(3,(first(feedback),);legacy=true)
+        @test !hasproperty(legacy.proof,:window_request_feedback)
+        settled_legacy=T.settled_diagnosis_requests(store,legacy.progress,old)
+        @test only(settled_legacy["last_consumptions"]).id==construction.id
+        @test only(settled_legacy["pending_requests"])["id"]==history.id
+        open(io->write(io,' '),legacy.path,"a")
+        @test_throws ErrorException T.settled_diagnosis_requests(store,legacy.progress,old)
+    end
+end
+
 @testset "New measured histories reopen a settled scope without repeating its request" begin
     mktempdir() do root
         store=T.RunStore(root)

@@ -66,6 +66,15 @@ def public_blob(public, digest):
 
 
 EFFECT_DECLARATIONS_CODEC = "public-effect-declarations/zlib-json-v1"
+EFFECT_CLAIM_VIEW = "public-effect-claim-view/v1"
+EFFECT_CLAIM_FIELDS = (
+    "holds", "value", "channel", "guard", "semantics", "context", "definition_version",
+    "semantic_digest", "qualification", "port", "before_ref", "window", "phase", "numeric_scope",
+    "expression", "definition_reads",
+)
+OPTIONAL_EFFECT_CLAIM_FIELDS = (
+    "open_owner", "output_reads", "qualification_origin", "parent_predictions", "joint_prediction", "residual_omissions",
+)
 
 
 def effect_declarations_storage(record):
@@ -137,6 +146,84 @@ def public_decision_matches(public, contents, decision):
 def read_public_decision(public, filename):
     contents, _ = read_public_file(public, Path("decisions") / filename)
     return decode_public_decision(public, contents)
+
+
+def check_effect_claim_source(prediction, decision, command, decision_digest):
+    view = prediction["effect_claim_view"]
+    storage = effect_declarations_storage(decision)
+    seal = command.get("dispatch")
+    if (not isinstance(view, dict) or type(view.get("count")) is not int or storage is None
+            or not isinstance(seal, dict) or seal.get("format") != "public-action-dispatch/v1"
+            or view != dict(format=EFFECT_CLAIM_VIEW, decision_sha256=decision_digest, count=storage["count"])
+            or seal.get("decision_sha256") != decision_digest or command.get("kind") != "action"
+            or not command.get("prediction_ref") == command["command_id"] == decision["command_id"]
+            or command["before_ref"] != decision["before_ref"] or decision["action"] != prediction["action"]
+            or prediction["created_before_command"] != dict(command_id=command["command_id"], sequence=command["sequence"])):
+        raise ValueError("Prediction effect claim view differs from its original sealed decision")
+    values, scope = prediction["predicted_values"], prediction["query_scope"]
+    if (not isinstance(values, dict) or not isinstance(scope, list)
+            or any(not isinstance(key, str) for key in scope) or scope != sorted(set(scope))
+            or any(key.startswith("claim-") for key in values)
+            or values.keys() != {key for key in scope if not key.startswith("claim-")}
+            or len(scope) != len(values) + storage["count"]):
+        raise ValueError("Prediction effect claim scope is incomplete")
+
+
+def expand_effect_claims(prediction, declarations):
+    values = prediction["predicted_values"]
+    expected = {key for key in prediction["query_scope"] if key.startswith("claim-")}
+    for row in declarations:
+        key = "claim-" + row["query_ref"]
+        if key not in expected:
+            raise ValueError("Prediction effect claim scope differs from its declarations")
+        expected.remove(key)
+        claim = {field: row[field] for field in EFFECT_CLAIM_FIELDS}
+        claim["relation_reads"] = row.get("relation_reads", [])
+        for field in OPTIONAL_EFFECT_CLAIM_FIELDS:
+            if field in row:
+                claim[field] = row[field]
+                if field == "output_reads":
+                    claim["output_revalidation"] = row["output_revalidation"]
+        values[key] = claim
+    if expected:
+        raise ValueError("Prediction effect claim scope differs from its declarations")
+    del prediction["effect_claim_view"]
+    return prediction
+
+
+def checked_prediction_decision(public, filename, raw, prediction, decision_bytes, decision):
+    command = json.loads(read_public_file(public, Path("commands") / filename)[0])
+    seal = command.get("dispatch") or {}
+    if (command["command_id"] + ".json" != filename
+            or seal.get("prediction_sha256") != hashlib.sha256(raw).hexdigest()):
+        raise ValueError("Frozen prediction changed or belongs to another command")
+    check_effect_claim_source(prediction, decision, command, hashlib.sha256(decision_bytes).hexdigest())
+
+
+def read_public_prediction(public, filename):
+    raw, _ = read_public_file(public, Path("predictions") / filename)
+    prediction = json.loads(raw)
+    if "effect_claim_view" not in prediction:
+        return prediction
+    decision_bytes, _ = read_public_file(public, Path("decisions") / filename)
+    decision = json.loads(decision_bytes)
+    checked_prediction_decision(public, filename, raw, prediction, decision_bytes, decision)
+    return expand_effect_claims(prediction, effect_declaration_rows(public, decision))
+
+
+def read_public_decision_and_prediction(public, filename, *, decision_bytes=None):
+    """Read both logical records while decoding each declaration chunk once."""
+    if decision_bytes is None:
+        decision_bytes, _ = read_public_file(public, Path("decisions") / filename)
+    raw, _ = read_public_file(public, Path("predictions") / filename)
+    decision, prediction = json.loads(decision_bytes), json.loads(raw)
+    from_decision = "effect_claim_view" in prediction
+    if from_decision:
+        checked_prediction_decision(public, filename, raw, prediction, decision_bytes, decision)
+    decision = expand_public_decision(public, decision)
+    if from_decision:
+        prediction = expand_effect_claims(prediction, decision["effect_declarations"])
+    return decision, prediction
 
 
 def joint_composition_path(ref):

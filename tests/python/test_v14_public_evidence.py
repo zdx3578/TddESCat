@@ -10,11 +10,12 @@ import zlib
 from scripts.check_v13_process import check_dispatch_seal
 from scripts.v14_public_diagnosis_audit import checked_computation_consumptions
 from scripts.v14_public_prefix import (
-    EFFECT_DECLARATIONS_CODEC, freeze_prefix, live_cognitive_progress, public_decision_matches, read_public_decision,
+    EFFECT_CLAIM_VIEW, EFFECT_DECLARATIONS_CODEC, freeze_prefix, live_cognitive_progress, public_decision_matches,
+    read_public_decision, read_public_decision_and_prediction, read_public_prediction,
 )
 from scripts.v14_public_validation import (
-    checked_open_query_read, checked_question_outcomes, checked_revised_consumer, required_open_refutations,
-    semantic_digest,
+    checked_open_query_read, checked_question_outcomes, checked_revised_consumer, checked_window_request_feedback,
+    required_open_refutations, semantic_digest,
 )
 from scripts.v14_public_windows import group_action_windows
 from tddesc_tools.window_observer import PublicWindowObserver, window_identity
@@ -59,6 +60,22 @@ class VerifiedLedgerTests(unittest.TestCase):
         head = self.blob(dict(event=self.after["event_id"], sequence=2, parent=self.closed["dispatch"],
                               changes=dict(phase="settled"), cognitive_progress=progress))
         self.write("learning/cognitive-current.json", dict(manifest=head))
+
+    def test_window_request_proof_matches_both_fields_of_the_original_check(self):
+        original = dict(event_ref=self.after["event_id"],
+                        window_construction_feedback=dict(id="construct", status="no_construction_work",
+                                                          candidates=["alternative"]))
+        digest = self.write(self.check, original)
+        checked = json.loads((self.public / self.check).read_bytes())
+        summary = dict(version=1, construction=dict(id="construct", status="no_construction_work"), history=None)
+        proof = dict(event=self.after["event_id"], check=digest, window_request_feedback=summary)
+        checked_window_request_feedback(checked, proof)
+        checked_window_request_feedback(checked, dict(check=digest))
+        for forged in (dict(summary, construction=None), dict(summary, history=dict(id="history", status="same")),
+                       dict(summary, construction=dict(id="construct", status="applied")),
+                       dict(version=1, construction=summary["construction"]), dict(summary, version=True)):
+            with self.assertRaisesRegex(ValueError, "differs from the original check"):
+                checked_window_request_feedback(checked, dict(proof, window_request_feedback=forged))
 
     def receipt(self, sequence, prior, action, frames):
         ref = f"c{sequence:09}"
@@ -148,6 +165,95 @@ class VerifiedLedgerTests(unittest.TestCase):
         self.write(f"decisions/{filename}", archived)
         with self.assertRaisesRegex(ValueError, "chunk inventory"):
             read_public_decision(self.public, filename)
+
+    def test_effect_claim_view_preserves_the_frozen_forecast_and_rejects_changes(self):
+        ref = self.after["command_ref"]
+        filename = ref + ".json"
+        decision_path = f"decisions/{filename}"
+        prediction_path = f"predictions/{filename}"
+        command_path = f"commands/{filename}"
+        decision = json.loads((self.public / decision_path).read_bytes())
+        original = json.loads((self.public / prediction_path).read_bytes())
+        command = json.loads((self.public / command_path).read_bytes())
+        command["prediction_ref"] = ref
+        common = dict(holds=True, value=7, channel="color", guard="proven", semantics="sufficient",
+                      context=["a", "b"], definition_version="version", semantic_digest="meaning", qualification="scope",
+                      port=1, before_ref=self.before["event_id"], window="final", phase=-1, numeric_scope=None,
+                      expression=None, definition_reads=["definition"])
+        rows = [dict(common, query_ref="first", operand=[6, 2], open_owner=None),
+                dict(common, query_ref="second", operand=[6, 7], relation_reads=["read"],
+                     output_reads=[], output_revalidation=None, qualification_origin={"event": "e-origin"},
+                     parent_predictions=[{"id": "parent"}], joint_prediction=False, residual_omissions=[])]
+        inline = {"numeric-scope-example": {"value": 0}, "residual-example": [{"obligation": "q"}]}
+        original["predicted_values"] = dict(inline, **{
+            "claim-first": dict(common, relation_reads=[], open_owner=None),
+            "claim-second": dict(common, relation_reads=["read"], output_reads=[], output_revalidation=None,
+                                 qualification_origin={"event": "e-origin"}, parent_predictions=[{"id": "parent"}],
+                                 joint_prediction=False, residual_omissions=[]),
+        })
+        original["query_scope"] = sorted(original["predicted_values"])
+        self.write(prediction_path, original)
+        self.assertEqual(read_public_prediction(self.public, filename), original)
+
+        chunks = []
+        for row in rows:
+            raw = json.dumps([row]).encode()
+            payload = zlib.compress(raw)
+            digest = sha256(payload).hexdigest()
+            (self.public / "blobs" / digest).write_bytes(payload)
+            chunks.append(dict(sha256=digest, bytes=len(raw), count=1))
+        stored = dict(decision, effect_declarations_storage=dict(
+            codec=EFFECT_DECLARATIONS_CODEC, count=len(rows), chunks=chunks))
+        decision_digest = self.write(decision_path, stored)
+        thin = dict(original, predicted_values=inline, effect_claim_view=dict(
+            format=EFFECT_CLAIM_VIEW, decision_sha256=decision_digest, count=len(rows)))
+
+        def seal(prediction):
+            prediction_digest = self.write(prediction_path, prediction)
+            command["dispatch"] = self.after["dispatch"] = dict(
+                self.after["dispatch"], decision_sha256=decision_digest, prediction_sha256=prediction_digest)
+            self.write(command_path, command)
+            self.write(f"events/{self.after['event_id']}.json", self.after)
+
+        seal(thin)
+        check_dispatch_seal(self.public, self.after, command)
+        self.assertEqual(read_public_prediction(self.public, filename), original)
+        self.assertEqual(read_public_decision_and_prediction(self.public, filename),
+                         (dict(decision, effect_declarations=rows), original))
+        for path in ("supervision.json", "native-access.json", "agent.toml", "arc-source.json", "supervisor.lock"):
+            (self.public / path).touch()
+        self.write(f"predictions/{self.before['command_ref']}.json", {})
+        (self.public / "learning/cognitive-journal").mkdir()
+        self.write(f"learning/cognitive-journal/{self.before['event_id']}-dispatch.json", dict(manifest=self.closed["dispatch"]))
+        prefix = self.public / "retained-prefix"
+        freeze_prefix(self.public, prefix, [self.before, self.after])
+        self.assertEqual((prefix / prediction_path).read_bytes(), (self.public / prediction_path).read_bytes())
+        check_dispatch_seal(prefix, self.after, command)
+        self.assertEqual(read_public_prediction(prefix, filename), original)
+
+        blob = self.public / "blobs" / chunks[0]["sha256"]
+        payload = blob.read_bytes()
+        blob.unlink()
+        with self.assertRaises(FileNotFoundError):
+            read_public_prediction(self.public, filename)
+        blob.write_bytes((self.public / "blobs" / chunks[1]["sha256"]).read_bytes())
+        with self.assertRaisesRegex(ValueError, "Public blob changed"):
+            read_public_prediction(self.public, filename)
+        blob.write_bytes(payload)
+
+        self.write(decision_path, dict(stored, action={"id": 3}))
+        with self.assertRaisesRegex(ValueError, "original sealed decision"):
+            read_public_prediction(self.public, filename)
+        self.write(decision_path, stored)
+        self.write(prediction_path, dict(thin, predicted_values=dict(inline, **{"numeric-scope-example": {"value": 1}})))
+        with self.assertRaisesRegex(ValueError, "Frozen prediction changed"):
+            read_public_prediction(self.public, filename)
+        with self.assertRaisesRegex(ValueError, "Frozen public dispatch changed"):
+            check_dispatch_seal(self.public, self.after, command)
+
+        seal(dict(thin, query_scope=sorted(("claim-first", "claim-unrelated", *inline))))
+        with self.assertRaisesRegex(ValueError, "differs from its declarations"):
+            read_public_prediction(self.public, filename)
 
     def test_already_adjudicated_action_retains_its_original_frames_and_proof(self):
         progress = live_cognitive_progress(self.public, verify_receipts=True)

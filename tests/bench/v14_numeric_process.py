@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 
-from scripts.v14_public_prefix import read_public_decision
+from scripts.v14_public_prefix import read_public_decision_and_prediction
 from scripts.check_v13_process import check_command_binding, public_response
 from tests.bench import measurement_audit as meter
 
@@ -1409,7 +1409,8 @@ def observe(public: Path):
         cmd = event["command_ref"] + ".json"
         pred_file, decision_file, check_file = (public / name / cmd for name in ("predictions","decisions","checks"))
         if previous and action["id"] and all(p.is_file() for p in (pred_file,decision_file,check_file)):
-            decision, checks, pred = read_public_decision(public, cmd), load(check_file), load(pred_file)
+            decision, pred = read_public_decision_and_prediction(public, cmd)
+            checks = load(check_file)
             prior = previous[1]
             if decision["before_ref"] != event["before_ref"] or checks["event_ref"] != ref or decision["action"] != action:
                 raise ValueError("Pre-action choice and resulting event are unrelated")

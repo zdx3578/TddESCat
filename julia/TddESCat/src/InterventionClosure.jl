@@ -710,6 +710,19 @@ function changed_context_gain(settlement,comparison,event;changes=nothing)
     return nothing
 end
 
+window_feedback_outcome(::Nothing) = nothing
+function window_feedback_outcome(feedback)
+    id,status=response_field(feedback,:id),response_field(feedback,:status)
+    id isa AbstractString && status isa AbstractString || error("Invalid window request feedback")
+    return (;id,status)
+end
+
+function summarize_window_request_feedback(check)
+    return (;version=1,
+        construction=window_feedback_outcome(get(check,"window_construction_feedback",nothing)),
+        history=window_feedback_outcome(get(check,"window_history_feedback",nothing)))
+end
+
 function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,compact,transitions=nothing,
                           scientific_questions=(),learning_changes=nothing)
     check["event_ref"]==event["event_id"] && check["action"]==event["action"] ||
@@ -747,7 +760,8 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
     end
     return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),
         history_gain,endpoint_gains,context_gain,binding_gain,circuit_gain,circuit_effect_gain,circuit_output_gain,program_interface_gain,
-        joint_output_gains,output_observation_gains,learning_primary=compact,learning_changes)
+        joint_output_gains,output_observation_gains,learning_primary=compact,learning_changes,
+        window_request_feedback=summarize_window_request_feedback(check))
 end
 
 function archived_intervention_fit(store,event,work;transitions=nothing)
@@ -962,6 +976,7 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     proof = (;event=ref,stage="event_fit",verdict,necessary_complete=true,
         work.source,
         control,roots,repairs,history_gain,endpoint_gains,context_gain,frozen=work.frozen,decision=work.ticket.decision_sha256,check)
+    hasproperty(fit,:window_request_feedback) && (proof=merge(proof,(;fit.window_request_feedback)))
     isnothing(learning) || (proof=merge(proof,(;learning)))
     isnothing(binding_gain) || (proof=merge(proof,(;binding_gain)))
     isempty(open_repairs) || (proof=merge(proof,(;open_repairs)))

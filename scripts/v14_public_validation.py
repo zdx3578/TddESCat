@@ -25,9 +25,8 @@ if __name__ == "__main__":
 from scripts.evaluate_public25 import prepare_cases, evaluate_game, official_bundle, sha256_file
 from scripts.check_v13_process import audit_case, check_profile, check_command_binding, public_response
 from scripts.v14_public_prefix import (
-    checked_source_epoch, decode_public_decision, expand_public_decision, joint_composition_path, live_cognitive_progress, public_blob,
-    public_decision_matches,
-    read_public_decision, read_public_file, tracks_cognitive_closure,
+    checked_source_epoch, expand_public_decision, joint_composition_path, live_cognitive_progress, public_blob,
+    public_decision_matches, read_public_decision_and_prediction, read_public_file, read_public_prediction, tracks_cognitive_closure,
     tracks_source_semantics, indexed_transient_questions, receipt_boundary,
 )
 from scripts.v14_role_binding import checked_role_bindings, checked_shared_role_control, role_outcome
@@ -3864,9 +3863,8 @@ def read_revision_sources(public, events, numeric_versions):
         prior=public_response(public,prior_event)
         output=public_response(public,event)
         command=item["command"]+".json"
-        decision=read_public_decision(public, command)
+        decision,prediction=read_public_decision_and_prediction(public, command)
         check=json.loads((public/"checks"/command).read_bytes())
-        prediction=json.loads((public/"predictions"/command).read_bytes())
         earlier={ref for ref in descriptors if int(ref.rsplit("-c",1)[1])<event["sequence"]}
         item["verified_ports"]=revision_ports(item["verified_ports"],item["action_consumer"],decision,check,prediction,event,
             prior,output,earlier,prior_event["action"]["id"],set(),watched=wanted)
@@ -7184,7 +7182,7 @@ def required_open_refutations(public, event, decision, check):
                          reads=q["reads"], cell=None, expected=q["value"])
             if key := q.get("numeric_scope"):
                 if prediction is None:
-                    prediction = json.loads((public / "predictions" / (event["command_ref"] + ".json")).read_bytes())
+                    prediction = read_public_prediction(public, event["command_ref"] + ".json")
                 probe["numeric_scope"] = prediction["predicted_values"]["numeric-scope-" + key]
             aligned = all(len(frame) == len(before_frame) and all(len(a) == len(b) for a, b in zip(frame, before_frame))
                           for frame in actual["frame"])
@@ -7200,8 +7198,7 @@ def required_open_refutations(public, event, decision, check):
             from tests.bench.v14_numeric_process import components, scoped_read
 
             if prediction is None:
-                path = Path("predictions") / (event["command_ref"] + ".json")
-                prediction = json.loads(read_public_file(public, path)[0])
+                prediction = read_public_prediction(public, event["command_ref"] + ".json")
             numeric = original_open_quantity_scope(prediction, q)
             check_open_effect_value(q, before_frame, cache, numeric_scope=numeric)
             if row["status"] == "refuted":
@@ -7500,8 +7497,7 @@ def checked_frozen_open_operand(public, origin, binding, q, scope):
     if family in ("measurement", "count"):
         from tests.bench.v14_numeric_process import components
 
-        path = Path("predictions") / (origin["command_ref"] + ".json")
-        prediction = json.loads(read_public_file(public, path)[0])
+        prediction = read_public_prediction(public, origin["command_ref"] + ".json")
         numeric = original_open_quantity_scope(prediction, q)
         if numeric["family"] != family:
             raise ValueError("Recomputed quantity guard lost its original observation scope")
@@ -9347,6 +9343,21 @@ def checked_history_protocol_learning(changes, decision, check, event, verified_
         record_learning_change(changes,ref,"continuing_history_protocol",ticket,scope,test["events"][:-1],test["events"],evidence)
 
 
+def checked_window_request_feedback(check, proof):
+    if "window_request_feedback" not in proof:
+        return
+    expected = {"version": 1}
+    for owner in ("construction", "history"):
+        row = check.get(f"window_{owner}_feedback")
+        if row is not None and (not isinstance(row, dict) or
+                                not all(isinstance(row.get(key), str) for key in ("id", "status"))):
+            raise ValueError("Original check lacks the window request feedback identity or status")
+        expected[owner] = None if row is None else {key: row[key] for key in ("id", "status")}
+    summary = proof["window_request_feedback"]
+    if summary != expected or type(summary["version"]) is not int:
+        raise ValueError("Window request feedback proof differs from the original check")
+
+
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
                           circuit_effect_gain=None,circuit_output_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
@@ -9389,6 +9400,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
             or parent["cognitive_progress"]["open"][ref]["decision"]!=proof["decision"]
             or parent["cognitive_progress"]["open"][ref]["stage"]!="event_fit"):
         raise ValueError("Event completion does not follow its original receipt fit and dispatch")
+    checked_window_request_feedback(check, proof)
     checked_independent_dispatch(public,dispatch,decision,decision_digest)
     declared=sorted(q["query_ref"] for q in decision.get("effect_declarations",()))
     served=sorted(q["question"] for q in decision["question_contracts"])
@@ -10382,7 +10394,7 @@ def audit_game(public, game, *, window_snapshot=None):
             first_binding = binding_key not in attempted
             attempted.add(binding_key)
             decision_bytes = (public / "decisions" / (command + ".json")).read_bytes()
-            decision = decode_public_decision(public, decision_bytes)
+            decision, prediction = read_public_decision_and_prediction(public, command + ".json", decision_bytes=decision_bytes)
             check = json.loads((public / "checks" / (command + ".json")).read_bytes())
             query_obligations=decision.get("abstract_query_obligations")
             if query_obligations != check.get("abstract_query_obligations"):
@@ -10494,7 +10506,6 @@ def audit_game(public, game, *, window_snapshot=None):
                         "reads":declared_by_ref.get(q.get("query_ref"),{}).get("reads",[])} for q in future]
             arbitration = decision.get("task_arbitration") or {}
             control = (arbitration.get("choice") or {}).get("control") is True
-            prediction = json.loads((public/"predictions"/(command+".json")).read_bytes())
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
             raw_dispatch="verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions",())

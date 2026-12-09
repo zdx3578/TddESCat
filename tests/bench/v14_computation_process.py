@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import tomllib
 
-from scripts.v14_public_prefix import read_public_decision
+from scripts.v14_public_prefix import read_public_decision, read_public_prediction
 from tddesc_tools.contracts import Contracts
 from tddesc_tools.public_run import retained_search_roots, search_obligation_handoff
 from tddesc_tools.run import julia_command, julia_environment, runtime_paths
@@ -5376,7 +5376,7 @@ def observe(public):
                 continue
             earlier={id for id,(row,_) in ledger.items() if row["sequence"] < e["sequence"]}
             decl,checks,_,_=values(eid)
-            rejected=refuted_library_reads(decl,checks,load(prediction_path),e,previous[1],response,earlier,
+            rejected=refuted_library_reads(decl,checks,read_public_prediction(public,prediction_path.name),e,previous[1],response,earlier,
                                            previous[0]["action"]["id"],old_ids)
             causes=r["old_output_rejected"]["counterexamples"]
             if causes:

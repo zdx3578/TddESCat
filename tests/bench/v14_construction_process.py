@@ -9,7 +9,7 @@ import json
 import re
 import zlib
 
-from scripts.v14_public_prefix import read_public_decision
+from scripts.v14_public_prefix import read_public_decision, read_public_decision_and_prediction
 from tests.bench.v14_numeric_process import construction_sources, grounded_inputs, unpack_term, digest, load, observe as observe_numeric
 from tests.bench.v14_numeric_process import binding_read, components as public_components, scoped_read
 from scripts.check_v13_process import public_response
@@ -1181,11 +1181,13 @@ def observe(public: Path, *, mechanisms=None, functions=None):
         if not path.is_file():
             earlier.add(e["event_id"])
             continue
-        d=read_public_decision(public, path.name)
-        adopted.update((e["event_id"],p["query_ref"]) for p in d.get("adopted_proofs",()) if p.get("kind")=="effect")
         prediction=public/"predictions"/path.name
         if prediction.is_file():
-            pred=load(prediction)
+            d,pred=read_public_decision_and_prediction(public,path.name)
+        else:
+            d,pred=read_public_decision(public,path.name),None
+        adopted.update((e["event_id"],p["query_ref"]) for p in d.get("adopted_proofs",()) if p.get("kind")=="effect")
+        if pred is not None:
             scopes=pred.get("predicted_values",{})
             for q in d.get("effect_declarations",()):
                 if q.get("relation_reads"):

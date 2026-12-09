@@ -893,6 +893,29 @@ end
 # Internal fixed-port overload. The inserted value is always a SHA-256 hex digest.
 frozen_query_ref(scope,definition) = complete_query_hash(scope.head,definition,scope.tail)
 
+claim_field(q::NamedTuple, key) = getproperty(q,key)
+claim_field(q::AbstractDict, key) = q[string(key)]
+has_claim_field(q::NamedTuple, key) = hasproperty(q,key)
+has_claim_field(q::AbstractDict, key) = haskey(q,string(key))
+
+function effect_claim_prediction(q, empty_relation_reads=())
+    field(key) = claim_field(q,key)
+    record=(;holds=field(:holds),value=field(:value),channel=field(:channel),guard=field(:guard),
+        semantics=field(:semantics),context=field(:context),definition_version=field(:definition_version),
+        semantic_digest=field(:semantic_digest),qualification=field(:qualification),port=field(:port),
+        before_ref=field(:before_ref),window=field(:window),phase=field(:phase),numeric_scope=field(:numeric_scope),
+        expression=field(:expression),definition_reads=field(:definition_reads),
+        relation_reads=response_field(q,:relation_reads,empty_relation_reads))
+    has_claim_field(q,:open_owner) && (record=merge(record,(;open_owner=field(:open_owner))))
+    has_claim_field(q,:output_reads) && (record=merge(record,(;output_reads=field(:output_reads),
+        output_revalidation=field(:output_revalidation))))
+    has_claim_field(q,:qualification_origin) && (record=merge(record,(;qualification_origin=field(:qualification_origin))))
+    has_claim_field(q,:parent_predictions) && (record=merge(record,(;parent_predictions=field(:parent_predictions))))
+    has_claim_field(q,:joint_prediction) && (record=merge(record,(;joint_prediction=field(:joint_prediction))))
+    has_claim_field(q,:residual_omissions) && (record=merge(record,(;residual_omissions=field(:residual_omissions))))
+    return record
+end
+
 function freeze_effect_values!(values,forecasts)
     for group in forecasts
         for port in unique(q.port for q in group.claims if !isnothing(q.numeric_scope))
@@ -901,16 +924,7 @@ function freeze_effect_values!(values,forecasts)
             values["numeric-scope-"*q.numeric_scope]=numeric_read_contract(m,part;value_only=!isnothing(m.output_relation))
         end
         for q in group.claims
-            record=(;q.holds,q.value,q.channel,q.guard,q.semantics,q.context,
-                q.definition_version,q.semantic_digest,q.qualification,q.port,q.before_ref,q.window,q.phase,
-                q.numeric_scope,q.expression,q.definition_reads,relation_reads=get(q,:relation_reads,()))
-            hasproperty(q,:open_owner) && (record=merge(record,(;q.open_owner)))
-            hasproperty(q,:output_reads) && (record=merge(record,(;q.output_reads,q.output_revalidation)))
-            hasproperty(q,:qualification_origin) && (record=merge(record,(;q.qualification_origin)))
-            hasproperty(q,:parent_predictions) && (record=merge(record,(;q.parent_predictions)))
-            hasproperty(q,:joint_prediction) && (record=merge(record,(;q.joint_prediction)))
-            hasproperty(q,:residual_omissions) && (record=merge(record,(;q.residual_omissions)))
-            values["claim-"*q.query_ref]=record
+            values["claim-"*q.query_ref]=effect_claim_prediction(q)
         end
     end
     return values

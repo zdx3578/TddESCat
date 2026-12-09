@@ -1374,6 +1374,11 @@ function dispatch_recorded_action!(rec,before_ref,action;prediction=nothing,deci
     decision["command_id"]==id && decision["before_ref"]==before_ref && decision["action"]==action ||
         error("Recorded and selected public commands differ")
     check_decision_blobs(rec.store,decision)
+    if !isnothing(prediction) && haskey(prediction.payload,"effect_claim_view")
+        view=prediction.payload["effect_claim_view"]
+        effect_claim_view_matches(view,effect_declarations_storage(decision),recorded_digest) ||
+            error("Prediction effect claim view differs from its original sealed decision")
+    end
     args=action["id"]==6 ? (x=action["x"],y=action["y"]) : (;)
     start=time_ns()
     command=submit_action!(rec,action["id"];args...,prediction,decision_sha256=recorded_digest)
@@ -2635,6 +2640,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         diagnosis_request=active_window_construction_request(window_requests,knowledge,obs)
         isnothing(diagnosis_request) || (decision_record["window_construction_request"]=diagnosis_request)
         decision_digest = write_public_decision(rec.store,id * ".json",decision_record)
+        stored_prediction=compact_effect_prediction(prediction,get(decision_record,"effect_declarations",()),decision_digest)
         state = current_state()
         receipt = receipt_dispatch_inputs(decision_record,decision_digest,rec.before_ref,prediction,arbitration.choice)
         cognitive_independence=independent_action_scope(entry,intervention_closure,decision_record,receipt,arbitration.choice,contracts)
@@ -2660,7 +2666,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             decision=decision_input,action_object_contract_version,visual_preparation_version,
             arbitration=service_ticket,cognitive_independence)
         checkpoint(entry,ticket)
-        settled = dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;
+        settled = dispatch_cognitive_action!(rec,entry,state,ticket,stored_prediction,config,responses,backends;
             frozen,commit=commit_intervention)
         isnothing(settled) && break
         (;entry,count,continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,
