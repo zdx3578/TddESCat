@@ -13,7 +13,7 @@ const COGNITIVE_TYPES = let
         RecentAction HistorySuffix GuardSearch GuardFrontier CompetingGuards RoleBoundary EffectPortPredicate
         RelationPredicate PublicEffects LocalEffect CountDomain MeterContext MeterBinding MeterFace
         EffectModel FramePatch ClickBinding JointMechanism ActiveMechanism OnlineKnowledge PublicTrial
-        JointTrialAssessment ProjectionTrial ProjectionScope ProjectionMemory EffectConfirmationGroup
+        JointTrialAssessment ProjectionTrial ProjectionScope ProjectionMemory EffectConfirmationGroup FrozenReceiptClaims
         EffectConfirmationState EffectSeries EffectComparisons ExperimentSchedule PublicFrontier
         RelationHistoryScope FrontierRoute FrontierBranchRoute InterventionMemory RelationSample RelationAgenda RelationProducer
         OutcomeRelationWitness RelationUseIndex TransitionMemory TransitionCandidate EndpointTransform
@@ -150,9 +150,9 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             end
             isempty(enclosing) || push!(epoch.edges[last(enclosing)],slot)
             slot in seen && return ["ref",slot]
-            # Observations and historical samples are append-only. Scalar
-            # records cannot reach mutable owners, even if they carry strings.
-            if (isbits(x) || x isa Union{PublicObservation,PublicEffects,RelationSample,CognitiveScalarRecord} ||
+            # Observations, historical samples, and owned receipt claims are sealed.
+            # Scalar records cannot reach mutable owners, even if they carry strings.
+            if (isbits(x) || x isa Union{PublicObservation,PublicEffects,RelationSample,FrozenReceiptClaims,CognitiveScalarRecord} ||
                     !isnothing(stable_owners) && x in stable_owners) &&
                     !isnothing(nodes[slot])
                 push!(reused,slot)
@@ -171,6 +171,9 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             lock(x.orders.lock) do
                 ["associations",pack(x.entries),pack(x.ports),pack(x.inverse_features),order_checkpoint(x.orders),x.next_path_depth]
             end
+        elseif x isa DependencyIndex
+            # Owner declarations define the watch index. Readers can include independent plan edges.
+            ["dependency_index",pack(x.readers),pack(x.invalid),pack(x.owners),x.generation]
         elseif x isa NamedTuple
             # Forecast ports repeat the same field order across many records.
             labels = if !isnothing(epoch) && length(x)>=4
@@ -183,6 +186,8 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             ["named",labels,[pack(v) for v in values(x)]]
         elseif x isa Tuple
             ["tuple",[pack(v) for v in x]]
+        elseif x isa FrozenReceiptClaims
+            ["struct",typeid(typeof(x)),[pack(x.rows)]]
         elseif x isa AbstractArray
             element = eltype(x)
             data = if element === UInt8 && !isnothing(store) && length(x) >= 256
@@ -271,6 +276,9 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             depth=length(entry)>=6 ? Int(entry[6]) : 2
             depth>=2 || error("Invalid relation path depth in cognition")
             restore_association_domain_ports!(AssociationIndex(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),restore_orders(entry[5]),depth))
+        elseif kind == "dependency_index"
+            length(entry)==5 || error("Invalid cognitive dependency index")
+            restore_dependency_index(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),entry[5])
         elseif kind == "named"
             labels=entry[2]
             names = length(labels)==2 && labels[1]=="ref" && labels[2] isa Integer ?
@@ -428,6 +436,7 @@ function write_cognitive_owner(store,bytes;metrics=nothing)
             encoded = () -> cognitive_duration(metrics,"codec_ns") do
                 transcode(CodecZlib.ZlibCompressor(;level=1),source)
             end
+            certified = Ref{Any}(nothing)
             decision = if isnothing(COMPRESSION_RUN[])
                 (;value=encoded(),alternate=true)
             else
@@ -444,10 +453,16 @@ function write_cognitive_owner(store,bytes;metrics=nothing)
                         (plain,coded)->transcode(CodecZlib.ZlibDecompressor,coded)==plain;
                         consumer="cognitive-owner-reader",objective=:stored_bytes,
                         size_cost=(plain,coded)->((raw_live ? 0 : length(plain))+metadata,coded_live ? 0 : length(coded)),
-                        setup_ns=compression_ns(built),setup_allocated=built.bytes)
+                        setup_ns=compression_ns(built),setup_allocated=built.bytes,certified_operands=certified)
                 end
             end
-            push!(chunks,cognitive_duration(()->write_blob(store,decision.value),metrics,"content_write_and_verify_ns"))
+            stored = if decision.alternate && !isnothing(certified[])
+                # A fresh reversible certificate already sealed its compressed operand.
+                certified[].alternative.sha256
+            else
+                cognitive_duration(()->write_blob(store,decision.value),metrics,"content_write_and_verify_ns")
+            end
+            push!(chunks,stored)
             decision.alternate || push!(raw_chunks,length(chunks))
             first = i+1
             rolling = zero(UInt64)

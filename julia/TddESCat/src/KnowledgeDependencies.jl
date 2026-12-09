@@ -38,6 +38,14 @@ end
 
 watch_postings(watches)=unique([key for w in watches for key in ((w.kind,w.space,:all),watch_keys(w))])
 
+function restore_dependency_index(readers,invalid,owners,generation)
+    watches = Dict{Tuple,Set{String}}()
+    for (id,owner) in owners, key in watch_postings(owner.watches)
+        push!(get!(Set{String},watches,key),id)
+    end
+    return DependencyIndex(readers,invalid,owners,watches,generation)
+end
+
 function forget_consumer!(index,id)
     owner=pop!(index.owners,id,nothing)
     isnothing(owner) && return

@@ -10,9 +10,12 @@ end
 
 effect_use_key(q) = (response_field(q,:definition_version),response_field(q,:port),effect_answer_key(q))
 
-function effect_operand_digest(query)
+function effect_operand_digest(query, operands=nothing)
     digest=response_field(query,:operand_digest)
-    return isnothing(digest) ? semantic_hash(response_field(query,:operand)) : digest
+    isnothing(digest) || return digest
+    operand=response_field(query,:operand)
+    isnothing(operands) && return semantic_hash(operand)
+    return get!(() -> semantic_hash(operand),operands,operand)
 end
 
 effect_read_scope(q) = (context=response_field(q,:context),channel=response_field(q,:channel),

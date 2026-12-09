@@ -188,20 +188,30 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
             choice=chosen,window_history_request,window_history_wait)
 end
 
+struct FrozenReceiptClaims{T} <: AbstractVector{T}
+    rows::Vector{T}
+end
+
+FrozenReceiptClaims(rows::Tuple) = FrozenReceiptClaims(collect(rows))
+Base.size(claims::FrozenReceiptClaims) = size(claims.rows)
+Base.IndexStyle(::Type{<:FrozenReceiptClaims}) = IndexLinear()
+Base.getindex(claims::FrozenReceiptClaims,index::Int) = claims.rows[index]
+
 """The original decision carries the full declaration. Retain the fields read by receipt settlement."""
 function receipt_action_item(item;contracts=())
     fields = (:state_history,:program_choice,:program_ports,:program_probe,
               :program_application,:program_interface,:program_command,:program_numeric_probe)
     kept = (;(name=>getproperty(item,name) for name in fields if hasproperty(item,name))...)
-    forecasts = map(item.forecasts) do group
-        claims = map(group.claims) do q
+    operands = IdDict{Any,String}()
+    claim_groups = map(item.forecasts) do group
+        map(group.claims) do q
             compact=(;q.definition,q.definition_version,q.semantic_digest,q.context,q.qualification,q.query_ref,
                 before_ref=get(q,:before_ref,nothing),action=get(q,:action,nothing),
                 q.window,q.phase,q.predicate,q.semantics,q.channel,q.guard,q.holds,q.value,q.reads,q.port,
                 definition_reads=get(q,:definition_reads,()),relation_reads=get(q,:relation_reads,()),
                 independent_port=independent_effect_port(q))
             joint_effect_proof(q) && (compact=merge(compact,(joint_effect_proof=true,)))
-            isnothing(get(q,:open_owner,nothing)) && return merge(compact,(operand_digest=effect_operand_digest(q),))
+            isnothing(get(q,:open_owner,nothing)) && return merge(compact,(operand_digest=effect_operand_digest(q,operands),))
             open=merge(compact,(;q.open_owner,q.operand,output_interface=effect_query_interface(q)))
             hasproperty(q,:joint_prediction) && (open=merge(open,(;q.joint_prediction)))
             hasproperty(q,:qualification_origin) && (open=merge(open,(;q.qualification_origin,q.output_revalidation)))
@@ -209,7 +219,11 @@ function receipt_action_item(item;contracts=())
             hasproperty(q,:residual_omissions) && (open=merge(open,(;q.residual_omissions)))
             return hasproperty(q,:output_reads) ? merge(open,(;q.output_reads)) : open
         end
-        (;group.choice,group.qualification,claims)
+    end
+    # Snapshot the retained data once for the whole dispatch. One copy preserves
+    # sharing between claims and detaches their evidence from live bindings.
+    forecasts = map(item.forecasts,deepcopy(claim_groups)) do group,claims
+        (;group.choice,group.qualification,claims=FrozenReceiptClaims(claims))
     end
     observations=[o for o in get(item,:output_observations,())
         if any(c->get(c,:output_observation,nothing)==o.probe,contracts)]
