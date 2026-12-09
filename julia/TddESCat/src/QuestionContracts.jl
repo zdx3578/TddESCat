@@ -916,13 +916,14 @@ function effect_claim_prediction(q, empty_relation_reads=())
     return record
 end
 
-function freeze_effect_values!(values,forecasts)
+function freeze_effect_values!(values,forecasts;inline_claims=true)
     for group in forecasts
         for port in unique(q.port for q in group.claims if !isnothing(q.numeric_scope))
             q=first(q for q in group.claims if q.port==port)
             m,part=group.choice.model.effects[port],group.choice.fragments[port]
             values["numeric-scope-"*q.numeric_scope]=numeric_read_contract(m,part;value_only=!isnothing(m.output_relation))
         end
+        inline_claims || continue
         for q in group.claims
             values["claim-"*q.query_ref]=effect_claim_prediction(q)
         end

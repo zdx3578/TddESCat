@@ -81,34 +81,75 @@ end
             qualification="qualification",port=1,before_ref=before,window="final",phase=-1,numeric_scope=nothing,
             expression=nothing,definition_reads=["definition"],action,operand=[3,4])
             for i in 1:(T.EFFECT_DECLARATIONS_CHUNK_ROWS+1)]
-        rows[1]=merge(rows[1],(;open_owner=nothing,output_reads=[],output_revalidation=nothing,
+        rows[1]=merge(rows[1],(;numeric_scope="bound",open_owner=nothing,output_reads=[],output_revalidation=nothing,
             parent_predictions=[],qualification_origin=(;event=before)))
         rows[end]=merge(rows[end],(;joint_prediction=false,residual_omissions=[],relation_reads=[before]))
         decision=Dict{String,Any}("command_id"=>id,"before_ref"=>before,"action"=>action,"effect_declarations"=>rows)
         digest=T.write_public_decision(store,filename,decision)
         stored=T.read_json(T.store_path(store,"decisions",filename))
-        values=Dict{String,Any}("numeric-scope-sample"=>Dict("value"=>9),"residual-sample"=>[1,2,3])
-        T.freeze_effect_values!(values,[(;claims=rows)])
+        model=T.EffectModel(:count,T.ColorCell[(0,0,0x03)],nothing,[1,1],T.ColorCell[],false)
+        operand=(;instance="bound",unit="discrete-component",capacity=nothing,visibility=T.ColorCell[])
+        fragment=(;operand,basis=1,numeric_state=T.numeric_state(1),live_meters=T.MeterBinding[])
+        forecasts=[(;choice=(;model=(;effects=[model]),fragments=[fragment]),claims=rows)]
+        initial_values()=Dict{String,Any}("numeric-scope-sample"=>Dict("value"=>9),"residual-sample"=>[1,2,3])
+        forecast(values)=(;before_ref=before,payload=Dict{String,Any}(
+            "action"=>action,"event_reads"=>[before],"query_scope"=>sort!(collect(keys(values))),"predicted_values"=>values))
+        values=T.freeze_effect_values!(initial_values(),forecasts)
         scope=sort!(collect(keys(values)))
-        prediction=(;before_ref=before,payload=Dict{String,Any}(
-            "action"=>action,"event_reads"=>[before],"query_scope"=>scope,"predicted_values"=>values))
+        prediction=forecast(values)
         @test T.compact_effect_prediction(prediction,rows[1:end-1],digest) === prediction
         storage=T.effect_declarations_storage(stored)
         altered=(;prediction.before_ref,payload=merge(prediction.payload,
             Dict("predicted_values"=>merge(values,Dict("claim-1"=>nothing)))))
         @test T.compact_effect_prediction(altered,rows,digest) === altered
-        compact=T.compact_effect_prediction(prediction,rows,digest)
+        inline=initial_values()
+        claim_keys=T.prospective_effect_claim_keys(inline,rows)
+        @test length(claim_keys)==length(rows)
+        T.freeze_effect_values!(inline,forecasts;inline_claims=false)
+        @test Set(keys(inline))==Set(["numeric-scope-sample","numeric-scope-bound","residual-sample"])
+        @test inline["numeric-scope-bound"] == values["numeric-scope-bound"]
+        direct=forecast(inline)
+        compact=T.compact_effect_prediction(direct,rows,digest;claim_keys)
+        @test compact.payload == T.compact_effect_prediction(prediction,rows,digest).payload
         @test T.effect_claim_view_matches(compact.payload["effect_claim_view"],storage,digest)
         @test !T.effect_claim_view_matches(compact.payload["effect_claim_view"],storage,"another-decision")
         @test compact.payload["query_scope"] == scope
-        @test Set(keys(compact.payload["predicted_values"])) == Set(["numeric-scope-sample","residual-sample"])
+        @test T.prospective_effect_claim_keys(inline,rows[1:end-1]) === nothing
+        @test T.prospective_effect_claim_keys(inline,NamedTuple[]) === nothing
+        @test T.compact_effect_prediction(nothing,(),digest) === nothing
+        swapped=reverse(claim_keys)
+        @test_throws ErrorException T.compact_effect_prediction(direct,rows,digest;claim_keys=swapped)
+
+        duplicates=copy(rows)
+        duplicates[end]=merge(duplicates[end],(query_ref=rows[1].query_ref,))
+        @test T.prospective_effect_claim_keys(inline,duplicates) === nothing
+        repeated=forecast(T.freeze_effect_values!(initial_values(),[merge(only(forecasts),(claims=duplicates,))]))
+        @test repeated.payload["predicted_values"]["claim-1"].value==last(rows).value
+        @test T.compact_effect_prediction(repeated,duplicates,digest) === repeated
+        foreign=merge(initial_values(),Dict("claim-foreign"=>false))
+        @test T.prospective_effect_claim_keys(foreign,rows) === nothing
+        conflicting=forecast(T.freeze_effect_values!(foreign,forecasts))
+        @test T.compact_effect_prediction(conflicting,rows,digest) === conflicting
+        overwritten=forecast(merge(inline,Dict("claim-1"=>nothing)))
+        @test T.compact_effect_prediction(overwritten,rows,digest;claim_keys) === overwritten
+        @test overwritten.payload["predicted_values"] == merge(values,Dict("claim-1"=>nothing))
+
+        rebound=(;intent=:test_rebound_omission,reads=[before],
+            transitions=[(;key="rebinding",expected=(;known=1,value=3))])
+        legacy_rebound=T.relation_prediction(rec,(;action),prediction,rebound)
+        direct_rebound=T.relation_prediction(rec,(;action),direct,rebound)
+        compact=T.compact_effect_prediction(direct_rebound,rows,digest;claim_keys)
+        @test compact.payload == T.compact_effect_prediction(legacy_rebound,rows,digest).payload
+        @test Set(keys(compact.payload["predicted_values"])) ==
+            Set(["numeric-scope-sample","numeric-scope-bound","endpoint-rebinding"])
+
         command=T.prepare_command(rec,"action","/api/cmd/ACTION1",body;
             game_id="fixture",guid="fixture-run",action,prediction=compact,decision_sha256=digest)
         path=T.store_path(store,"predictions",filename)
         @test command["dispatch"]["prediction_sha256"] == T.content_hash_file(path)
         @test command["dispatch"]["decision_sha256"] == digest
         @test T.read_public_prediction(store,filename;expand_claims=false)["effect_claim_view"]["count"] == length(rows)
-        expected=T.parse_json(T.JSON.json(merge(prediction.payload,Dict("schema_version"=>1,
+        expected=T.parse_json(T.JSON.json(merge(legacy_rebound.payload,Dict("schema_version"=>1,
             "created_before_command"=>Dict("command_id"=>id,"sequence"=>2)))))
         actual=T.read_public_prediction(store,filename)
         @test actual == expected

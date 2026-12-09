@@ -2272,7 +2272,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 sort!(prediction.payload["query_scope"])
             end
         end
-        if !isempty(claims)
+        claim_keys=if !isempty(claims)
             if isnothing(prediction)
                 prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}(
                     "model_version"=>"competing-effects-" * content_hash(JSON.json(sort!(unique(q.definition for q in claims)))),
@@ -2280,8 +2280,11 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                     "predicted_values"=>Dict{String,Any}(),"event_reads"=>unique([rec.before_ref;plan_reads]),
                     "enumeration_complete"=>false,"assumptions"=>["unverified_competing_effects"]))
             end
-            freeze_effect_values!(prediction.payload["predicted_values"],item.forecasts)
-            prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
+            forecast_values=prediction.payload["predicted_values"]
+            keys_for_view=prospective_effect_claim_keys(forecast_values,claims)
+            freeze_effect_values!(forecast_values,item.forecasts;inline_claims=isnothing(keys_for_view))
+            prediction.payload["query_scope"] = sort!(collect(keys(forecast_values)))
+            keys_for_view
         end
         isnothing(relation_task) || (prediction = relation_prediction(rec,item,prediction,relation_task;role_proof,resource_proof))
         conditional_response = isnothing(effect_comparisons) ? nothing :
@@ -2645,7 +2648,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         diagnosis_request=active_window_construction_request(window_requests,knowledge,obs)
         isnothing(diagnosis_request) || (decision_record["window_construction_request"]=diagnosis_request)
         decision_digest = write_public_decision(rec.store,id * ".json",decision_record)
-        stored_prediction=compact_effect_prediction(prediction,get(decision_record,"effect_declarations",()),decision_digest)
+        stored_prediction=compact_effect_prediction(prediction,get(decision_record,"effect_declarations",()),decision_digest;claim_keys)
         state = current_state()
         receipt = receipt_dispatch_inputs(decision_record,decision_digest,rec.before_ref,prediction,arbitration.choice)
         cognitive_independence=independent_action_scope(entry,intervention_closure,decision_record,receipt,arbitration.choice,contracts)

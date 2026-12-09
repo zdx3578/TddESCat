@@ -158,8 +158,45 @@ function effect_claim_scope(values, scope, claim_count)
         all(k -> effect_claim_key(k) || haskey(values,k),scope)
 end
 
+function prospective_effect_claim_keys(values,declarations)
+    length(declarations)>EFFECT_DECLARATIONS_CHUNK_ROWS && !any(effect_claim_key,keys(values)) ||
+        return nothing
+    claims=String["claim-"*response_field(q,:query_ref) for q in declarations]
+    return allunique(claims) ? claims : nothing
+end
+
+function effect_claim_view_prediction(prediction,values,scope,rows,decision_digest)
+    view=Dict("format"=>EFFECT_CLAIM_VIEW,"decision_sha256"=>decision_digest,"count"=>rows)
+    return (;prediction.before_ref,payload=merge(prediction.payload,
+        Dict("predicted_values"=>values,"query_scope"=>scope,"effect_claim_view"=>view)))
+end
+
+function bind_prospective_effect_claims(prediction,declarations,claim_keys,decision_digest)
+    rows=length(declarations)
+    !isnothing(prediction) && rows>EFFECT_DECLARATIONS_CHUNK_ROWS && rows==length(claim_keys) ||
+        error("Prospective effect claim inventory no longer matches the sealed decision")
+    for (key,q) in zip(claim_keys,declarations)
+        ref=response_field(q,:query_ref)
+        effect_claim_key(key) && ncodeunits(key)==ncodeunits(ref)+ncodeunits("claim-") && endswith(key,ref) ||
+            error("Prospective effect claim inventory no longer matches the sealed decision")
+    end
+    values=prediction.payload["predicted_values"]
+    if any(effect_claim_key,keys(values))
+        # A later public forecast may supply its own value for a reserved key.
+        # Restore the inline view with those original overwrites.
+        for (key,q) in zip(claim_keys,declarations)
+            get!(() -> effect_claim_prediction(q),values,key)
+        end
+        prediction.payload["query_scope"]=sort!(collect(keys(values)))
+        return prediction
+    end
+    scope=sort!([claim_keys;collect(keys(values))])
+    return effect_claim_view_prediction(prediction,copy(values),scope,rows,decision_digest)
+end
+
 """Freeze the on-disk prediction alongside the decision that contains these declarations."""
-function compact_effect_prediction(prediction, declarations, decision_digest)
+function compact_effect_prediction(prediction, declarations, decision_digest;claim_keys=nothing)
+    isnothing(claim_keys) || return bind_prospective_effect_claims(prediction,declarations,claim_keys,decision_digest)
     rows=length(declarations)
     (isnothing(prediction) || rows <= EFFECT_DECLARATIONS_CHUNK_ROWS) && return prediction
     values=prediction.payload["predicted_values"]
@@ -173,9 +210,7 @@ function compact_effect_prediction(prediction, declarations, decision_digest)
         (key in seen || !isequal(get(values,key,nothing),effect_claim_prediction(q))) && return prediction
         push!(seen,key)
     end
-    view=Dict("format"=>EFFECT_CLAIM_VIEW,"decision_sha256"=>decision_digest,"count"=>rows)
-    return (;prediction.before_ref,payload=merge(prediction.payload,
-        Dict("predicted_values"=>inline,"effect_claim_view"=>view)))
+    return effect_claim_view_prediction(prediction,inline,scope,rows,decision_digest)
 end
 
 function effect_claim_view_matches(view, storage, decision_digest)
