@@ -36,6 +36,45 @@ end
     @test hasproperty(solved.abstraction,:selected_parent) && solved.abstraction.selected_parent!="common_refinement"
 end
 
+@testset "A planning split needs one commonly legal command with different public outputs" begin
+    T=GPre
+    shared,left_only,right_only = ((6,1,1),(6,2,2),(6,3,3))
+    enabled = Dict(1=>Set([shared,left_only]),2=>Set([shared,right_only]),
+        3=>Set{typeof(shared)}(),4=>Set{typeof(shared)}())
+    edges = Dict((s,a)=>T.SuccessorScope(Set([s+2]),T.proven,true,Set(["observation-$s"]))
+        for s in (1,2) for a in enabled[s])
+    versions = Dict("observation-1"=>"v1","observation-2"=>"v2")
+    function example(right)
+        return T.PlanningModel(Set(1:4),enabled,edges,
+            Dict(1=>Set([:before]),2=>Set([:before]),3=>Set([:left]),4=>Set([right])),versions)
+    end
+    revisions = NamedTuple[]
+    result = T.solve_policy(example(:right),Set([1,2]),Set([3,4]);on_revision=w->push!(revisions,w))
+    @test result.policy.action == shared
+    split = only(r for r in revisions if r.reason==:intervention)
+    @test split.actions == Set([shared])
+    distinction = only(split.query.distinctions)
+    @test distinction.left == [:left] && distinction.right == [:right] && distinction.guaranteed
+    @test distinction.reads == ["observation-1","observation-2"]
+    empty!(revisions)
+    T.solve_policy(example(:left),Set([1,2]),Set([3]);on_revision=w->push!(revisions,w))
+    unobservable = only(r for r in revisions if r.reason==:no_public_distinguishing_command)
+    @test isempty(unobservable.actions) && isempty(unobservable.query.distinctions)
+
+    # Proving each pair of parent requirements satisfiable cannot supply a
+    # single complete click for the three requirements together.
+    menus = Dict(1=>Set([shared,left_only]),2=>Set([left_only,right_only]),
+        3=>Set([right_only,shared]),4=>Set{typeof(shared)}())
+    paths = Dict((s,a)=>T.SuccessorScope(Set([4]),T.proven,true,Set{String}())
+        for s in (1,2,3) for a in menus[s])
+    joint = T.PlanningModel(Set(1:4),menus,paths,
+        Dict(1=>Set([:before]),2=>Set([:before]),3=>Set([:before]),4=>Set([:achieved])),Dict{String,String}())
+    @test all(T.solve_policy(joint,Set(pair),Set([4])).policy !== nothing
+        for pair in ((1,2),(2,3),(1,3)))
+    @test isempty(T.common_actions(joint,Set([1,2,3])))
+    @test T.solve_policy(joint,Set([1,2,3]),Set([4])).policy === nothing
+end
+
 @testset "Original frozen evaluation and concrete refit responsibility" begin
     T=GPre
     forecast(a)=Dict("probabilities"=>[a,1-a],"structural_support"=>[true,true],"log_probabilities"=>log.([a,1-a]))

@@ -132,6 +132,20 @@ check_causal_square(concrete, abstracted, partition, states) =
 public_operation(action) = action
 public_operation(action::Tuple{Int,Int,Int}) = first(action)
 
+function executable_abstraction_split(model,left,right)
+    witnesses = NamedTuple[]
+    for action in sort!(collect(common_actions(model,[left,right]));by=repr)
+        l = observable_successors(model,[left],action)
+        r = observable_successors(model,[right],action)
+        l.complete && r.complete || continue
+        a,b = Set(keys(l.branches)),Set(keys(r.branches))
+        a==b && continue
+        push!(witnesses,(;action,left=sort!(collect(a);by=repr),right=sort!(collect(b);by=repr),
+            guaranteed=isdisjoint(a,b),reads=sort!(collect(union(l.dependencies,r.dependencies)))))
+    end
+    return witnesses
+end
+
 function projected_transition(scope,alpha)
     scope.domain == proven && scope.complete || return nothing
     all(t -> !unresolved_mapping_value(get(alpha,t,nothing)),scope.states) || return nothing
@@ -379,11 +393,11 @@ function induce_control_abstraction(model::PlanningModel{S,A,O},queries;max_work
             representative = get!(representatives,alpha[s],s)
             if updated[representative] != updated[s] && s ∉ unresolved && representative ∉ unresolved
                 left,right = keys(descriptions[representative]),keys(local_actions)
-                for separating in sort!(collect(symdiff(Set(left),Set(right))))
-                    loc = separating in left ? representative : s
-                    push!(revisions,(left=representative,right=s,actions=copy(rho[(loc,separating)]),
-                        reason=:intervention,source=loc,query=descriptions[loc][separating]))
-                end
+                distinctions = executable_abstraction_split(model,representative,s)
+                actions = Set{A}(r.action for r in distinctions)
+                push!(revisions,(left=representative,right=s,actions,source=representative,
+                    reason=isempty(actions) ? :no_public_distinguishing_command : :intervention,
+                    query=(;left_operators=sort!(collect(left)),right_operators=sort!(collect(right)),distinctions)))
             end
         end
         isempty(unresolved) || return early(:incomplete_intervention)
@@ -431,6 +445,7 @@ function control_parent_paths(model,fine,parents,queries)
             alpha=Dict()
             labels=Dict()
             commands=Dict()
+            command_origins=Dict()
             reads=Set{String}()
             for s in sort!(collect(model.states);by=repr)
                 f=get(fine.alpha,s,nothing)
@@ -450,7 +465,9 @@ function control_parent_paths(model,fine,parents,queries)
                         image=Set(k for k in parent.quotient.enabled[c] if a in get(parent.rho,(s,k),()))
                         isempty(image) && return (;truth=unknown_truth,witness=(;reason=:missing_parent_action,state=s,action=a,op))
                         previous=get!(commands,(f,op),image)
-                        previous==image || return (;truth=disproven,witness=(;reason=:action_composition,state=s,action=a,op,previous,image))
+                        left=get!(command_origins,(f,op),s)
+                        previous==image || return (;truth=disproven,
+                            witness=(;reason=:action_composition,state=s,left,right=s,action=a,op,previous,image))
                         union!(reads,transition_view(model,s,a).dependencies)
                     end
                 end
@@ -494,17 +511,11 @@ function planning_abstractions(model,queries,belief,goal,observation,query_reads
         w=c.result.witness
         c.result.truth==disproven && w isa NamedTuple && hasproperty(w,:left) && hasproperty(w,:right) || continue
         left,right=w.left,w.right
-        # Re-open only a concrete command whose observable successor distinguishes
-        # the two members. Distinct names or two different marginals do not suffice.
+        distinctions=executable_abstraction_split(local_model,left,right)
         actions=empty(domain.local_model.enabled[left])
-        for a in intersect(domain.local_model.enabled[left],domain.local_model.enabled[right])
-            l=transition_view(local_model,left,a)
-            r=transition_view(local_model,right,a)
-            image(x)=Set((fine.alpha[t],o) for t in x.states for o in local_model.observations[t])
-            l.complete && r.complete && !l.failed && !r.failed && image(l)!=image(r) && push!(actions,a)
-        end
+        union!(actions,(r.action for r in distinctions))
         push!(revisions,(;left,right,actions,source=left,reason=:parent_mapping_disagreement,
-            query=(;parent=id,witness=w)))
+            query=(;parent=id,witness=w,distinctions)))
     end
     reads=union(fine.reads,chosen.reads)
     return merge(chosen,(;reads,task_scope=fine.task_scope,revisions,parent_paths=certificates,
