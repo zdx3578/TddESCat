@@ -1,5 +1,6 @@
 import unittest
 
+from scripts.v14_public_diagnosis_audit import window_residual_comparison
 from scripts.v14_public_prefix import window_public_observation
 from scripts.v14_public_windows import group_action_windows
 
@@ -44,6 +45,29 @@ class ActionWindowTests(unittest.TestCase):
         self.assertEqual(window["end"], 3)
         self.assertEqual(window["termination"]["state"], "public_terminal")
         self.assertEqual(window["claims"]["next_dispatch"]["color"], "gray")
+        self.assertEqual(window["termination"]["terminal_proof"],
+                         {"kind": "original_terminal_receipt", "event": "event-3"})
+
+    def test_missing_diagnosis_rows_do_not_change_the_opportunity_count(self):
+        raw = dict(indexed_residuals=dict(status="readable", ids=["phase-1"]))
+        action = dict(event="fifth", receipt=dict(public=raw), audit=None)
+        for rows in ({}, {"fifth": {"residuals": None}}, {"fifth": {"residuals": []}}):
+            with self.subTest(rows=rows):
+                result = window_residual_comparison(rows, [action], {"fifth"}, indexed_contract=True)
+                self.assertEqual(result["eligible_residuals"], 1)
+                self.assertEqual(result["missed_residuals"], [("fifth", "phase-1")])
+
+    def test_unavailable_or_unadjudicated_source_remains_pending(self):
+        action = dict(event="fifth", receipt=dict(public=dict(
+            indexed_residuals=dict(status="readable", ids=["phase-1"]))), audit=None)
+        early = window_residual_comparison({}, [action], set(), indexed_contract=True)
+        self.assertEqual(early["eligible_residuals"], 0)
+        self.assertEqual(early["unresolved_residuals"], [dict(
+            event="fifth", reason="awaiting_adjudication", indexed_ids=["phase-1"])])
+        action["receipt"]["public"].clear()
+        later = window_residual_comparison({}, [action], {"fifth"}, indexed_contract=True)
+        self.assertEqual(later["missed_residuals"], [])
+        self.assertEqual(later["unresolved_residuals"][0]["reason"], "raw_phase_unavailable")
 
     def test_later_adjudication_does_not_rewrite_the_earlier_window(self):
         first, second = group_action_windows(snapshot(6, late=True), None, {"state": "RUNNING"})["windows"]

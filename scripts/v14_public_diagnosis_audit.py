@@ -250,8 +250,47 @@ def checked_window_history_wait(public, action, requests):
                     receipt=request["receipt"],reason="matching_untried_intervention"))
 
 
+def window_residual_comparison(rows, actions, adjudicated, *, indexed_contract):
+    """Enumerate due opportunities before looking at any diagnosis row."""
+    expected, indexed, comparable = set(), set(), set()
+    pending = []
+    for action in actions:
+        event = action["event"]
+        checked = action.get("audit")
+        raw = action["receipt"]["public"].get("indexed_residuals", {})
+        if event not in adjudicated:
+            pending.append(dict(event=event, reason="awaiting_adjudication", indexed_ids=raw.get("ids", [])))
+            continue
+        if indexed_contract and raw.get("status") == "readable":
+            indexed.update((event, key) for key in raw["ids"])
+            comparable.add((event, "indexed"))
+        elif indexed_contract:
+            pending.append(dict(event=event, reason=raw.get("status", "raw_phase_unavailable")))
+        if checked is not None:
+            # The final residual also depends on the frozen model and coverage.
+            # A verified check can be compared to its later window projection.
+            expected.update((event, q["id"]) for q in checked["residuals"]
+                            if not indexed_contract or q["window"] == "final")
+            comparable.add((event, "final"))
+            if not indexed_contract:
+                comparable.add((event, "indexed"))
+        else:
+            pending.append(dict(event=event, reason="model_check_unavailable"))
+    expected.update(indexed)
+    counts = Counter((event, q["id"]) for event, row in rows.items() for q in row.get("residuals") or ())
+    reported = set(counts)
+    extras = {(event, q["id"]) for event, row in rows.items() for q in row.get("residuals") or ()
+              if (event, q["window"]) in comparable and (event, q["id"]) not in expected}
+    duplicates = {key for key, count in counts.items() if count > 1}
+    return dict(eligible_residuals=len(expected), detected_residuals=len(expected & reported),
+                independently_read_indexed_residuals=len(indexed), missed_residuals=sorted(expected - reported),
+                false_residual_reports=sorted(extras), duplicate_residual_reports=sorted(duplicates),
+                unresolved_residuals=pending)
+
+
 def compare_runtime_diagnosis(public, snapshot, report):
-    session = json.loads(read_public_file(public,"learning/session.json")[0])
+    session_path = Path("learning/session.json")
+    session = json.loads(read_public_file(public, session_path)[0]) if (public / session_path).is_file() else {}
     if session.get("self_diagnosis_version") != 1:
         return dict(status="predates_runtime_diagnosis")
     routing=session.get("window_history_routing_version",1)
@@ -264,6 +303,9 @@ def compare_runtime_diagnosis(public, snapshot, report):
     history_traces = {}
     previous = None
     rollup = Counter()
+    order = snapshot["window_evidence"]["manifest_order"]
+    verdicts = snapshot["window_evidence"]["verdicts"]
+    indexed_contract = session.get("indexed_residual_version", 0) >= 1 and not session.get("frozen")
     names = report["windows"]
     for window in names:
         actions = window["actions"]
@@ -283,15 +325,31 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     for p in sorted(path.glob("terminal-*.json"))]
         if any(r["id"]!=identity or r["end_step"]!=window["end"] or r["last_event"]!=last for r in terminal):
             raise ValueError("Supervisor termination changed the final confirmed window")
+        unabsorbed = [a["event"] for a in actions if a["cognition"]["source"] == "unabsorbed_confirmation"]
+        unadjudicated = [a["event"] for a in actions if a["event"] not in verdicts and a["event"] not in unabsorbed]
         if variants:
             state = "committed"
         elif terminal:
             state = "observed_terminal"
+        elif window.get("termination") and window["termination"].get("terminal_proof"):
+            state = "missing_terminal"
         elif noticed:
             state = "observed_transport"
+        elif not window["complete"]:
+            state = "not_due"
+        elif unabsorbed:
+            state = "awaiting_ingestion"
+        elif unadjudicated:
+            state = "awaiting_adjudication"
         else:
-            state = "missing" if window["complete"] else "not_due"
-        scope = dict(id=identity, state=state, supervisor=noticed, revisions=[], consumers=[],waiting=[])
+            state = "missing"
+        scope = dict(id=identity, state=state, supervisor=noticed, revisions=[], consumers=[], waiting=[],
+                     transport_confirmed=last,
+                     cognition_absorbed=next((a["event"] for a in reversed(actions)
+                                               if a["event"] not in unabsorbed), None),
+                     awaiting_ingestion=unabsorbed,
+                     adjudicated=[a["event"] for a in actions if a["event"] in verdicts],
+                     awaiting_adjudication=unadjudicated)
         if terminal:
             scope["terminal_notifications"] = terminal
         rollup[state] += 1
@@ -318,23 +376,26 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     del requests[read["id"]]
         if variants:
             for ref,body,published in variants:
-                if body["start_step"]!=window["start"] or body["end_step"]!=window["end"] or [
-                        r["event"] for r in body["interventions"]] != [r["event"] for r in actions]:
-                    raise ValueError("Runtime diagnosis omitted an original ordinary action")
-                opportunities = set()
-                observed = set()
-                for row, action in zip(body["interventions"],actions,strict=True):
+                rows = {r["event"]: r for r in body["interventions"]}
+                events = [r["event"] for r in actions]
+                if (body["start_step"] != window["start"] or body["end_step"] != window["end"]
+                        or len(rows) != len(body["interventions"])
+                        or list(rows) != [event for event in events if event in rows]):
+                    raise ValueError("Runtime diagnosis changed its original ordinary action order")
+                cutoff = order[published["manifest"]]
+                adjudicated = {event for event in events if event in verdicts
+                               and order[verdicts[event]["manifest"]] >= cutoff}
+                comparison = window_residual_comparison(rows, actions, adjudicated, indexed_contract=indexed_contract)
+                for action in actions:
+                    row = rows.get(action["event"])
+                    if row is None:
+                        continue
                     if row["response"]!=action["response"] or row["before"]!=action["before"]:
                         raise ValueError("Runtime diagnosis changed its original public receipt")
                     checked = action.get("audit")
-                    if checked is None or row["residuals"] is None:
-                        continue
-                    if row.get("history_wait")!=checked.get("window_history_wait"):
+                    if (action["event"] in adjudicated and checked is not None
+                            and row.get("history_wait") != checked.get("window_history_wait")):
                         raise ValueError("Runtime diagnosis changed the recorded waiting decision")
-                    opportunities.update((row["event"],q["id"]) for q in checked["residuals"])
-                    observed.update((row["event"],q["id"]) for q in row["residuals"])
-                missed = sorted(opportunities-observed)
-                extras = sorted(observed-opportunities)
                 for offer in body["proposals"]:
                     if offer["owner"]=="history":
                         check_history_sources(public,offer,body)
@@ -343,9 +404,8 @@ def compare_runtime_diagnosis(public, snapshot, report):
                 scope["consumers"].extend(physical)
                 consumed.update(r["id"] for r in physical)
                 scope["revisions"].append(dict(record=ref,publication=published,phase=body["phase"],
-                    eligible_residuals=len(opportunities),detected_residuals=len(opportunities&observed),
-                    missed_residuals=missed,false_residual_reports=extras,collection_ns=body["collection_ns"],
-                    decisions=body["proposals"]))
+                    missing_interventions=[event for event in events if event not in rows],
+                    collection_ns=body["collection_ns"],decisions=body["proposals"], **comparison))
             current = variants[-1][1]["pressure"]["computation"]
             window["computation"]["window_counts"] = physical_window_delta(current,previous)
             previous = current

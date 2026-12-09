@@ -1,5 +1,6 @@
 """Freeze the first confirmed public actions with exactly their causal dependencies."""
 
+from collections import defaultdict
 import hashlib
 import json
 from pathlib import Path
@@ -110,6 +111,7 @@ def committed_action_verdicts(public, head, *, observations=None):
             rows = (latest,)
         if observations is not None:
             phase = epoch["changes"]["phase"]
+            observations["manifest_order"][cursor] = len(observations["manifest_order"])
             event = epoch["event"]
             diagnosis = epoch.get("self_diagnosis")
             if diagnosis is not None:
@@ -182,7 +184,49 @@ def inspect_ledger_work(public, event, work, *, committed):
     return dict(dispatch=work["dispatch"], decision_sha256=decision)
 
 
-def window_public_observation(event, response, prior):
+def receipt_boundary(event, prior, response):
+    if prior and prior["game_id"] != response["game_id"]:
+        return "different_game"
+    if prior and prior["guid"] != response["guid"]:
+        return "different_session"
+    if not event["action"]["id"] or response.get("full_reset") is True:
+        return "reset"
+    if not prior:
+        return "missing_predecessor"
+    if prior["levels_completed"] != response["levels_completed"]:
+        return "level_boundary"
+    if prior["state"] != "NOT_FINISHED":
+        return "inactive_predecessor"
+    return "continuous"
+
+
+def indexed_transient_questions(event, prior, response):
+    """Enumerate indexed residual opportunities using the public receipt alone."""
+    if receipt_boundary(event, prior, response) != "continuous":
+        return []
+    before = prior["frame"][-1]
+    frames = response["frame"]
+    shape = [len(before), len(before[0])]
+    expected = []
+    if (len(frames) > 1 and all(len(f) == shape[0] and all(len(row) == shape[1] for row in f) for f in frames)):
+        for phase, frame in enumerate(frames[:-1]):
+            groups = defaultdict(list)
+            for x in range(shape[1]):
+                for y in range(shape[0]):
+                    old, value = before[y][x], frame[y][x]
+                    if old != value and value != frames[-1][y][x]:
+                        groups[old, value].append([x, y])
+            for (old, new), points in sorted(groups.items()):
+                body = dict(game=prior["game_id"], level=prior["levels_completed"], shape=shape,
+                            available=sorted(prior["available_actions"]), action=event["action"],
+                            before_ref=event["before_ref"], event=event["event_id"], window="indexed",
+                            phase=phase, blob=event["response_blob"], old=old, new=new, points=points)
+                encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+                expected.append(dict(body, id=hashlib.sha256(encoded.encode()).hexdigest()))
+    return expected
+
+
+def window_public_observation(event, response, prior, *, include_residuals=False):
     before = None if prior is None else prior["frame"][-1]
     continuous = bool(event["action"]["id"] and prior is not None and prior.get("state") == "NOT_FINISHED"
                       and prior.get("levels_completed") is not None
@@ -205,8 +249,15 @@ def window_public_observation(event, response, prior):
                            held=None if changed is None else len(frame)*len(frame[0])-changed,
                            returned_by_final=transient))
     fields = ("state", "levels_completed", "win_levels", "available_actions")
-    return dict(before=None if prior is None else {key: prior.get(key) for key in fields},
-                after={key: response.get(key) for key in fields}, phases=phases)
+    result = dict(before=None if prior is None else {key: prior.get(key) for key in fields},
+                  after={key: response.get(key) for key in fields}, phases=phases)
+    if include_residuals:
+        boundary = receipt_boundary(event, prior, response)
+        comparable = boundary == "continuous" and all(phase["changed"] is not None for phase in phases)
+        result["indexed_residuals"] = dict(
+            status="readable" if comparable else boundary if boundary != "continuous" else "unaligned",
+            ids=[row["id"] for row in indexed_transient_questions(event, prior, response)] if comparable else [])
+    return result
 
 
 def live_cognitive_progress(public, *, verify_receipts=False, include_windows=False):
@@ -260,7 +311,8 @@ def live_cognitive_progress(public, *, verify_receipts=False, include_windows=Fa
                     raise ValueError(f"Missing original frozen dispatch at {ref}")
                 check_dispatch_seal(public, event, command, (previous, previous_response))
             if include_windows:
-                public_observations[ref] = window_public_observation(event, response, previous_response)
+                public_observations[ref] = window_public_observation(
+                    event, response, previous_response, include_residuals=True)
             previous_response = response
         confirmations.append(event)
         used.add(cmd)
@@ -298,7 +350,7 @@ def live_cognitive_progress(public, *, verify_receipts=False, include_windows=Fa
                         or failure["decision"]!=read_public_file(public,decision,digest=True)[0] or failure["owner"]!="ingestion"
                         or not failure["error"]):
                     raise ValueError("Ingestion failure does not identify the original frozen intervention")
-    window_evidence = dict(watermarks={}, verdicts={}, fits={}, diagnoses={}, audit_head=None) if include_windows else None
+    window_evidence = dict(watermarks={}, verdicts={}, fits={}, diagnoses={}, manifest_order={}, audit_head=None) if include_windows else None
     verdicts=committed_action_verdicts(public,pointer["manifest"],observations=window_evidence)
     opened=progress["open"]
     ordinary={e["event_id"] for e in cutoff if e["action"]["id"]}

@@ -26,7 +26,7 @@ from scripts.evaluate_public25 import prepare_cases, evaluate_game, official_bun
 from scripts.check_v13_process import audit_case, check_profile, check_command_binding, public_response
 from scripts.v14_public_prefix import (
     checked_source_epoch, joint_composition_path, live_cognitive_progress, public_blob, read_public_file, tracks_cognitive_closure,
-    tracks_source_semantics,
+    tracks_source_semantics, indexed_transient_questions, receipt_boundary,
 )
 from scripts.v14_role_binding import checked_role_bindings, checked_shared_role_control, role_outcome
 from scripts.v14_click_binding import checked_click_binding
@@ -2328,22 +2328,6 @@ def transition_condition_continuous(event, prior, actual):
     return (event["action"]["id"] != 0 and actual.get("full_reset") is not True and
             prior["state"] == "NOT_FINISHED" and
             all(prior[k] == actual[k] for k in ("game_id", "guid", "levels_completed")))
-
-
-def receipt_boundary(event, prior, response):
-    if prior and prior["game_id"] != response["game_id"]:
-        return "different_game"
-    if prior and prior["guid"] != response["guid"]:
-        return "different_session"
-    if not event["action"]["id"] or response.get("full_reset") is True:
-        return "reset"
-    if not prior:
-        return "missing_predecessor"
-    if prior["levels_completed"] != response["levels_completed"]:
-        return "level_boundary"
-    if prior["state"] != "NOT_FINISHED":
-        return "inactive_predecessor"
-    return "continuous"
 
 
 def checked_construction_sources(check, event, prior, response, *, required=False):
@@ -9024,26 +9008,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
 
 
 def checked_transient_questions(event, prior, response, reported):
-    """Reconstruct every pre-action change whose indexed value differs from the final read."""
-    before = prior["frame"][-1]
-    frames = response["frame"]
-    shape = [len(before), len(before[0])]
-    expected = []
-    if (len(frames) > 1 and receipt_boundary(event, prior, response) == "continuous"
-            and all(len(f) == shape[0] and all(len(row) == shape[1] for row in f) for f in frames)):
-        for phase, frame in enumerate(frames[:-1]):
-            groups = defaultdict(list)
-            for x in range(shape[1]):
-                for y in range(shape[0]):
-                    old, value = before[y][x], frame[y][x]
-                    if old != value and value != frames[-1][y][x]:
-                        groups[old, value].append([x, y])
-            for (old, new), points in sorted(groups.items()):
-                body = dict(game=prior["game_id"], level=prior["levels_completed"], shape=shape,
-                            available=sorted(prior["available_actions"]), action=event["action"],
-                            before_ref=event["before_ref"], event=event["event_id"], window="indexed",
-                            phase=phase, blob=event["response_blob"], old=old, new=new, points=points)
-                expected.append(dict(body, id=semantic_digest(body)))
+    expected = indexed_transient_questions(event, prior, response)
     actual = [q for q in reported if q["window"] != "final"]
     if actual != expected:
         raise ValueError("Indexed construction questions differ from the original ordered response")

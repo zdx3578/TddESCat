@@ -284,11 +284,18 @@ def termination_state(snapshot, status):
         state = "public_terminal"
     elif status.get("state") in {"FAILED", "BLOCKED"}:
         state = status["state"].lower()
+    elif status.get("state") == "FINISHED":
+        state = "normal_stop"
     else:
         state = "running" if status.get("state") == "RUNNING" else "end_of_record"
+    proof = None
+    if after.get("state") in TERMINAL_STATES:
+        proof = dict(kind="original_terminal_receipt", event=last["event"])
+    elif status.get("state") in {"FINISHED", "FAILED", "BLOCKED"}:
+        proof = dict(kind="supervisor_state", state=status["state"], code=status.get("code"))
     return dict(state=state, event=last["event"] if last else None, public_state=after.get("state"),
                 next_legal_menu=after.get("available_actions"), unconfirmed=snapshot["unconfirmed_commands"],
-                ingestion_failure=snapshot.get("ingestion_failure"))
+                ingestion_failure=snapshot.get("ingestion_failure"), terminal_proof=proof)
 
 
 def window_verdicts(actions, history, termination):
@@ -527,6 +534,9 @@ def public_window_summary(report):
             production = w["runtime_diagnosis"]
             color = COLORS[{"committed":"green","not_due":"gray"}.get(production["state"],"yellow")]
             lines.append(f'  {color} 运行诊断 {production["state"]}  {production["id"]}')
+            lines.append(f'  回执 {production["transport_confirmed"]}  '
+                         f'已吸收 {production["cognition_absorbed"] or "待吸收"}  '
+                         f'已裁决 {len(production["adjudicated"])}/{len(w["actions"])}')
             for waiting in production.get("waiting", ()):
                 lines.append(f'  历史诊断待消费，第 {waiting["step"]} 步 {waiting["reason"]}，实际选择 {waiting["winner"]}')
     return "\n".join(lines)
