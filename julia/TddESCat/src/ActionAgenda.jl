@@ -631,6 +631,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         isnothing(preparation) || (proposals[end]=merge(last(proposals),(frontier_preparation=preparation,)))
         isnothing(role_binding) || (proposals[end]=merge(last(proposals),(role_binding_probe=role_binding,)))
         hasproperty(task,:endpoint_ready) && (proposals[end]=merge(last(proposals),(;task.endpoint_ready)))
+        hasproperty(task,:action_object_read) && (proposals[end]=merge(last(proposals),(;task.action_object_read)))
         # The frozen role question reads the receipt alongside the ordinary relation task.
         if isnothing(role_binding)
             relation_tickets[(last(proposals).question,action_key(task.action))] = task

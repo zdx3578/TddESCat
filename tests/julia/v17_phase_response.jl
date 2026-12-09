@@ -7,13 +7,85 @@ function response_entry(step,action,frames)
     raw = TC.PublicObservation("phase-response-property","constructed-phase-response",frames,"NOT_FINISHED",
         0,1,action,[1,2,3,6],false)
     event = Dict("event_id"=>"phase-$step","before_ref"=>step==0 ? nothing : "phase-$(step-1)",
-        "sequence"=>step+1,"response_blob"=>"response-$step","action"=>action,"completion"=>"confirmed")
+        "sequence"=>step+1,"response_blob"=>"response-$step","action"=>action,"completion"=>"confirmed",
+        "command_ref"=>"command-$step")
     return (;event,observation=raw)
 end
 
 function observe_response!(agenda,before,after)
     effect = TC.observed_effects(before,after)
     return TC.observe_relations!(agenda,before,after,effect,nothing,NamedTuple[],nothing)
+end
+
+@testset "A further ordinary phase read uses and withdraws a frozen action interpretation" begin
+    frame=fill(0x00,8,8)
+    raised=copy(frame)
+    raised[3:4,3:4].=0x06
+    response=[frame,raised,frame,raised,frame]
+    reset=response_entry(0,Dict("id"=>0),[frame])
+    first=response_entry(1,Dict("id"=>1),response)
+    repeated=response_entry(2,Dict("id"=>1),response)
+    distinguished=response_entry(3,Dict("id"=>2),response)
+    ordinary=response_entry(4,Dict("id"=>3),response)
+    unread=response_entry(4,Dict("id"=>3),[frame,frame])
+    agenda=TC.RelationAgenda()
+    index=TC.DependencyIndex()
+
+    function record(before,after,contracts=(),answers=Dict();dependency=index)
+        TC.record_action_object!(dependency,before,after,TC.receipt_pattern(before,after),
+            "decision-"*after.event["event_id"],(),contracts,answers;interpretation_reads=true)
+    end
+    for (before,after) in ((reset,first),(first,repeated))
+        observe_response!(agenda,before,after)
+        record(before,after)
+    end
+    function freeze_ordinary(before,after)
+        context=TC.relation_context(before.observation)
+        reader=TC.phase_response_reader(agenda,before.observation,context;interpretation_index=index)
+        item=(;action=after.observation.action,reason="uncovered")
+        phase_offer=only(TC.phase_response_experiments(agenda,before.observation,(;ranked=[item]),context;reader))
+        candidates=TC.task_arbitration(item,nothing,nothing,[phase_offer],nothing;program=false,
+            continuing_contact=false,conditional=false,object_probes=false,service=TC.ServiceRound(),
+            compatible_service_votes=true)
+        offer=only(p for p in candidates.candidates if p.reason=="test_phase_response")
+        arbitration=TC.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,
+            continuing_contact=false,conditional=false,object_probes=false,service=TC.ServiceRound(),
+            compatible_service_votes=true)
+        attached=TC.attach_phase_response(arbitration,reader)
+        @test attached.choice==arbitration.choice && attached.ranking_ready==arbitration.ranking_ready
+        @test attached.phase_companion.question ∉ attached.ranking_ready
+        @test get(attached.phase_companion,:action_object_read,nothing)==get(offer,:action_object_read,nothing)
+        contracts=TC.freeze_question_contracts(attached,item,before.event["event_id"],(),nothing)
+        result=TC.phase_response_readings(contracts,before.observation,after.observation,after.event,TC.receipt_pattern(before,after))
+        return contracts,result
+    end
+
+    contracts,answers=freeze_ordinary(repeated,distinguished)
+    established=record(repeated,distinguished,contracts,answers)
+    @test isempty(established.interpretation_uses)
+    observe_response!(agenda,repeated,distinguished)
+    contracts,answers=freeze_ordinary(distinguished,ordinary)
+    contract=only(c for c in contracts if hasproperty(c,:action_object_read))
+    read=contract.action_object_read
+    @test read.source==distinguished.event["event_id"]
+    @test read.version==only(r.version for r in established.revisions if r.source==read.source)
+    @test read.model.kind=="scene_invariant"
+    wrong=[c.question==contract.question ? merge(c,(action_object_read=merge(read,(scope="foreign",)),)) : c
+        for c in contracts]
+    @test_throws ErrorException record(distinguished,ordinary,wrong,answers;dependency=deepcopy(index))
+
+    missing=TC.phase_response_readings(contracts,distinguished.observation,unread.observation,unread.event,
+        TC.receipt_pattern(distinguished,unread))
+    partial=record(distinguished,unread,contracts,missing;dependency=deepcopy(index))
+    @test isempty(partial.interpretation_uses)
+
+    settled=record(distinguished,ordinary,contracts,answers)
+    use=only(settled.interpretation_uses)
+    @test use.result=="supported" && use.response_blob==ordinary.event["response_blob"]
+    @test use.version==read.version && use.source==read.source
+    withdrawal=only(w for r in settled.revisions for w in get(r,:withdrawals,()))
+    @test withdrawal.consumer==use.consumer && withdrawal.version==read.version
+    @test withdrawal.withdrawn_at==ordinary.event["event_id"] && use.consumer in index.invalid
 end
 
 @testset "Distinct commands with one common endpoint keep independent legal domains" begin

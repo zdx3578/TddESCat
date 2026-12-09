@@ -991,7 +991,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     if action_object_version>=1
         check_record["action_object_unit"]=record_action_object!(knowledge.dependencies,entry,resulting,
             after_regions.pattern,ticket.decision_sha256,action_object_history,contracts,phase_responses;
-            role_answers=action_object_version>=2 ? role_bindings : (;))
+            role_answers=action_object_version>=2 ? role_bindings : (;),interpretation_reads=action_object_version>=3)
     end
     isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
     if multiple_controls
@@ -1918,7 +1918,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         end
         context = relation_tasks ? relation_context(obs) : nothing
         phase_version = relation_tasks ? get(session_contract,"phase_response_contract_version",0) : 0
-        phase_reader = phase_version>=2 ? phase_response_reader(relations,obs,context) : nothing
+        interpretation_index=action_object_contract_version>=3 ? knowledge.dependencies : nothing
+        phase_reader = phase_version>=2 ? phase_response_reader(relations,obs,context;interpretation_index) : nothing
         circuit_designs = relation_tasks && haskey(backends,"circuit_query") ?
             evaluate_circuit_designs(responses,relations,context,decision,backends["circuit_query"];
                 before_ref=rec.before_ref,public_output_contract) : Dict()
@@ -2445,6 +2446,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 if get(something(q,(;)),:kind,nothing)==:phase_response_contrast
                     union!(prediction.payload["event_reads"],(ref for s in q.sources for ref in (s.before,s.event)))
                 end
+                hasproperty(c,:action_object_read) && union!(prediction.payload["event_reads"],c.action_object_read.reads)
                 if hasproperty(c,:repair_probe)
                     r=c.repair_probe.request
                     union!(prediction.payload["event_reads"],[r.event,r.before])

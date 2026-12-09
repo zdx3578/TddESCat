@@ -43,7 +43,49 @@ function action_object_observation(pattern, before, after, decision)
     return (;source,initial,phases,public_facts,boundary=string(pattern.boundary))
 end
 
-function apply_action_object_revision!(index, original, event, evidence;historical_reads=())
+function phase_object_interpretation(evidence,event)
+    evidence.kind=="phase_response_distinction" && all(!isnothing,evidence.observed_values) || return nothing
+    models=[(;v.kind,v.version) for v in evidence.verdicts if v.result=="supported"]
+    isempty(models) && return nothing
+    return (;evidence.context,evidence.scope,issued_at=event["event_id"],issued_sequence=event["sequence"],models)
+end
+
+function action_object_phase_read(index,context,scope,before_ref,action,sources,alternatives)
+    isnothing(index) && return nothing
+    for source in sources
+        owner=get(index.owners,action_object_owner(source.event),nothing)
+        isnothing(owner) && continue
+        state=owner.origin
+        phase=get(state,:phase_interpretation,nothing)
+        (isnothing(phase) || phase.context!=context || phase.scope!=scope ||
+            state.source.before!=source.before || state.version in index.invalid) && continue
+        for alternative in alternatives
+            model=(;kind=string(alternative.kind),alternative.version)
+            model in phase.models && all(!isnothing,alternative.expected) || continue
+            reads=sort!(unique([source.before,source.event,phase.issued_at]))
+            return (;source=source.event,state.unit,state.version,phase.issued_at,before_ref,action,context,scope,
+                model,alternative.expected,reads)
+        end
+    end
+    return nothing
+end
+
+function withdraw_action_object_reads!(index,previous,version,event)
+    withdrawals=NamedTuple[]
+    for hit in affected_by(index;changed=(previous,))
+        get(hit.origin,:kind,nothing)==:action_object_interpretation_read && hit.origin.version==previous &&
+            !hasproperty(hit.origin,:withdrawn_at) || continue
+        owner=index.owners[hit.id]
+        change=(;consumer=hit.id,version=previous,superseded_by=version,withdrawn_at=event["event_id"])
+        register_consumer!(index,hit.id,merge(hit.origin,(;change.superseded_by,change.withdrawn_at));
+            reads=unique([owner.reads;change.withdrawn_at]),watches=owner.watches,proofs=owner.proofs)
+        push!(withdrawals,change)
+    end
+    invalidate_dependents!(index,[previous])
+    return withdrawals
+end
+
+function apply_action_object_revision!(index, original, event, evidence;historical_reads=(),interpretation_reads=false)
     original.event==evidence.source || error("Interpretation is detached from the original action")
     id=action_object_owner(original.event)
     owner=index.owners[id]
@@ -57,8 +99,17 @@ function apply_action_object_revision!(index, original, event, evidence;historic
     version=semantic_hash(body)
     demands=get(evidence,:dependencies,String[])
     next=merge(state,(;version,work=[state.work;evidence.work]))
+    revision=(;body...,version)
+    if interpretation_reads
+        phase_interpretation=phase_object_interpretation(evidence,event)
+        next=merge(next,(;phase_interpretation))
+        if !isnothing(get(state,:phase_interpretation,nothing))
+            withdrawals=withdraw_action_object_reads!(index,state.version,version,event)
+            isempty(withdrawals) || (revision=merge(revision,(;withdrawals)))
+        end
+    end
     register_consumer!(index,id,next;reads=unique([owner.reads;old_reads;demands;event["event_id"]]))
-    return (;body...,version)
+    return revision
 end
 
 function action_object_joint_cases(premise, answer)
@@ -70,7 +121,7 @@ function action_object_joint_cases(premise, answer)
     end
 end
 
-function action_object_revisions!(index,event,history,contracts,phase_answers,role_answers)
+function action_object_revisions!(index,event,history,contracts,phase_answers,role_answers;interpretation_reads=false)
     revisions=NamedTuple[]
     function previous_source(ref)
         found=get(index.owners,action_object_owner(ref),nothing)
@@ -84,7 +135,7 @@ function action_object_revisions!(index,event,history,contracts,phase_answers,ro
         original_reads=[row.reads.before;row.reads.prefix]
         evidence=(;kind="endpoint_history_condition",source=row.event,row.work,
             scope=row.scope,dependencies=[row.scope.transition,row.scope.definition])
-        revision=apply_action_object_revision!(index,source,event,evidence;historical_reads=original_reads)
+        revision=apply_action_object_revision!(index,source,event,evidence;historical_reads=original_reads,interpretation_reads)
         isnothing(revision) || push!(revisions,revision)
     end
     for contract in contracts
@@ -103,7 +154,8 @@ function action_object_revisions!(index,event,history,contracts,phase_answers,ro
             evidence=(;kind="phase_response_distinction",source=ref,work,scope=q.scope,
                 question=contract.question,reference_events=references,observed_values=observed.values,verdicts,
                 dependencies=[contract.question;getproperty.(verdicts,:version);references])
-            revision=apply_action_object_revision!(index,source,event,evidence)
+            interpretation_reads && (evidence=merge(evidence,(;q.context)))
+            revision=apply_action_object_revision!(index,source,event,evidence;interpretation_reads)
             isnothing(revision) || push!(revisions,revision)
         end
     end
@@ -128,22 +180,56 @@ function action_object_revisions!(index,event,history,contracts,phase_answers,ro
                 contract.question,training=premise.training,definition=premise.version,command=premise.action,
                 history=premise.history,cohorts=premise.joint.cohorts,phase=answer.window.index,
                 assignments,observed_anchors=answer.anchors,status=string(answer.status),dependencies)
-            revision=apply_action_object_revision!(index,source,event,evidence)
+            revision=apply_action_object_revision!(index,source,event,evidence;interpretation_reads)
             isnothing(revision) || push!(revisions,revision)
         end
     end
     return revisions
 end
 
-function record_action_object!(index, before, after, pattern, decision, history, contracts, phase_answers;role_answers=(;))
+function settle_action_object_reads!(index,event,contracts,phase_answers)
+    uses=NamedTuple[]
+    for contract in contracts
+        q=get(contract,:public_query,nothing)
+        read=get(contract,:action_object_read,nothing)
+        if get(something(q,(;)),:kind,nothing)!=:phase_response_contrast
+            isnothing(read) || error("Action–object interpretation read has no ordinary phase question")
+            continue
+        end
+        expected=action_object_phase_read(index,q.context,q.scope,q.before_ref,q.action,q.sources,q.alternatives)
+        isequal(read,expected) || error("Ordinary phase question changed its current action–object interpretation")
+        isnothing(read) && continue
+        answer=get(phase_answers,q.scope,nothing)
+        (isnothing(answer) || !all(!isnothing,answer.observed.values)) && continue
+        observed=answer.observed
+        source=index.owners[action_object_owner(read.source)].origin
+        source.phase_interpretation.issued_sequence<event["sequence"] &&
+            observed.event==event["event_id"] && observed.before_ref==event["before_ref"]==read.before_ref &&
+            observed.action==event["action"]==read.action && observed.response_blob==event["response_blob"] ||
+            error("Action–object interpretation read has no independent original receipt")
+        result=string(phase_prediction_result(read.expected,observed.values))
+        id="action-object-read/"*semantic_hash([observed.event,contract.question,read.unit,read.version])
+        use=(;consumer=id,observed.event,observed.response_blob,contract.question,read.source,read.unit,read.version,
+            read.scope,read.model,result)
+        register_consumer!(index,id,(;kind=:action_object_interpretation_read,use...);
+            reads=[read.version;read.reads;observed.event])
+        push!(uses,use)
+    end
+    return uses
+end
+
+function record_action_object!(index, before, after, pattern, decision, history, contracts, phase_answers;
+                               role_answers=(;),interpretation_reads=false)
     observation=action_object_observation(pattern,before,after,decision)
     source, initial=observation.source,observation.initial
     id=action_object_owner(source.event)
     haskey(index.owners,id) && error("The original action–object observation was already recorded")
     origin=(;kind=:action_object,source,initial.unit,initial.version,work=String[])
     register_consumer!(index,id,origin;reads=[source.before,source.event,source.before_response,source.response,decision])
-    revisions=action_object_revisions!(index,after.event,history,contracts,phase_answers,role_answers)
-    return (;contract_version=1,observation...,revisions)
+    uses=interpretation_reads ? settle_action_object_reads!(index,after.event,contracts,phase_answers) : nothing
+    revisions=action_object_revisions!(index,after.event,history,contracts,phase_answers,role_answers;interpretation_reads)
+    result=(;contract_version=1,observation...,revisions)
+    return interpretation_reads ? merge(result,(;interpretation_uses=uses)) : result
 end
 
 function verify_action_object_source!(index,before,after,ticket)

@@ -10,6 +10,37 @@ from tests.bench.v14_acceptance_verdicts import campaign_core, campaign_gate, di
 from tests.bench.v14_program_process import Evidence, REQUIRED, public_context
 
 
+class ActionObjectInterpretationTests(unittest.TestCase):
+    def test_ordinary_interpretation_requires_current_version_and_readable_receipt(self):
+        model = dict(kind="scene_invariant", version="same-model")
+        phase = dict(context="scene", scope="ordered-support", issued_at="previous", issued_sequence=3, models=[model])
+        units = {"source": dict(latest="current-version", phase_interpretation=phase,
+                                observation=dict(source=dict(before="original-before"),
+                                                 initial=dict(unit="original-unit")))}
+        action = {"id": 2}
+        query = dict(kind="phase_response_contrast", context="scene", scope="ordered-support",
+                     before_ref="previous", action=action, sources=[dict(event="source", before="original-before")],
+                     alternatives=[dict(model, expected=["00","06","00"])])
+        read = validation.action_object_phase_read(units, query)
+        contract = dict(question="question", public_query=query, action_object_read=read)
+        decision = dict(question_contracts=[contract], task_arbitration=dict(
+            phase_companion=dict(question="question",action=action,action_object_read=read)))
+        event = dict(event_id="actual", before_ref="previous", action=action, response_blob="actual-response", sequence=4)
+        observed = dict(event="actual", before_ref="previous", action=action, response_blob="actual-response",
+                        values=["00","06","00"])
+        check = dict(question_settlement=dict(questions=[dict(question="question", observed=observed)]))
+        prediction = dict(event_reads=["previous","source","original-before"])
+        verified = {"question":("resolved", "phase_predictions_distinguished")}
+        use, = validation.checked_action_object_reads(check, decision, prediction, event, verified, units)
+        self.assertEqual((use["source"],use["version"],use["result"]), ("source","current-version","supported"))
+
+        observed["values"][1] = None
+        self.assertEqual(validation.checked_action_object_reads(check, decision, prediction, event, verified, units), [])
+        units["source"]["latest"] = "superseded-version"
+        with self.assertRaisesRegex(ValueError, "changed its current action"):
+            validation.checked_action_object_reads(check, decision, prediction, event, verified, units)
+
+
 class ProjectedEffectQualificationTests(unittest.TestCase):
     def setUp(self):
         self.action = {"id": 6, "x": 2, "y": 3}

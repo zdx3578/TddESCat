@@ -1202,7 +1202,7 @@ function shared_endpoint_query(agenda,indices)
 end
 
 """Bind one frozen public phase query to whichever complete command is available."""
-function phase_response_reader(agenda,obs,context)
+function phase_response_reader(agenda,obs,context;interpretation_index=nothing)
     agenda.previous == 0 && return nothing
     preceding = agenda.samples[agenda.previous]
     preceding.next_context == context && preceding.state == "NOT_FINISHED" || return nothing
@@ -1262,7 +1262,10 @@ function phase_response_reader(agenda,obs,context)
         separation = length(outcomes)-maximum(count(==(outcome),outcomes) for outcome in unique(outcomes))
         separation > 0 || return nothing
         obligation = (;query.scope,before_ref,context,action=command,previous,query,sources=declared_sources,alternatives)
-        return (;action=command,intent=:test_phase_response,tests=NamedTuple[],reads,obligation,separation)
+        offer=(;action=command,intent=:test_phase_response,tests=NamedTuple[],reads,obligation,separation)
+        action_object_read=action_object_phase_read(interpretation_index,context,query.scope,before_ref,
+            command,declared_sources,alternatives)
+        return isnothing(action_object_read) ? offer : merge(offer,(;action_object_read))
     end
 end
 

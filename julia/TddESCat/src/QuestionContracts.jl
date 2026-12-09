@@ -116,6 +116,7 @@ function attach_phase_response(arbitration,reader)
     question = semantic_hash(["accompanying-phase-response",obligation.scope,key,obligation.previous])
     subject = (task.intent,key,String[],String[],obligation)
     companion = (;question,source=:relation,reason=string(task.intent),action,subject)
+    hasproperty(task,:action_object_read) && (companion=merge(companion,(;task.action_object_read)))
     ready = sort!(unique([arbitration.ready;question]))
     served = sort!(unique([arbitration.served;question]))
     return merge(arbitration,(;ready,served,phase_companion=companion))
@@ -288,6 +289,14 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         end
         isnothing(observation) || (record=merge(record,(;observation)))
         isnothing(public_query) || (record=merge(record,(;public_query)))
+        if hasproperty(p,:action_object_read)
+            read=p.action_object_read
+            get(something(public_query,(;)),:kind,nothing)==:phase_response_contrast &&
+                read.scope==public_query.scope && read.context==public_query.context &&
+                read.before_ref==before_ref && read.action==item.action ||
+                error("Action–object interpretation changed its ordinary scope or command")
+            record=merge(record,(;action_object_read=read))
+        end
         isnothing(numeric) || (record=merge(record,(;program_numeric=numeric)))
         if hasproperty(p,:visual_continuation)
             p.visual_continuation.previous.event==before_ref && p.visual_continuation.next.action==item.action ||
