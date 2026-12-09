@@ -104,6 +104,23 @@ function check_served_contracts(served,contracts,action,before_ref)
         error("Frozen contracts do not match the questions served by this command")
 end
 
+function attach_phase_response(arbitration,reader)
+    isnothing(reader) && return arbitration
+    action = arbitration.choice.action
+    any(p->p.source==:relation && p.reason=="test_phase_response" && p.action==action &&
+        p.question in arbitration.served,arbitration.candidates) && return arbitration
+    task = reader(action)
+    isnothing(task) && return arbitration
+    obligation = task.obligation
+    key = action_key(action)
+    question = semantic_hash(["accompanying-phase-response",obligation.scope,key,obligation.previous])
+    subject = (task.intent,key,String[],String[],obligation)
+    companion = (;question,source=:relation,reason=string(task.intent),action,subject)
+    ready = sort!(unique([arbitration.ready;question]))
+    served = sort!(unique([arbitration.served;question]))
+    return merge(arbitration,(;ready,served,phase_companion=companion))
+end
+
 function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task;circuit=nothing,history=nothing,
                                    program_numeric=nothing,spatial_probe=nothing,prefix_queries=nothing,control_use=nothing,
                                    control_uses_by_question=nothing)
@@ -116,10 +133,17 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
             hasproperty(p.subject[5],:endpoint_variable) && first(p.subject[5].endpoint_variable)=="support")
     claims=endpoint_observation_index(endpoints,before_ref,supports)
     bindings=Dict(b.question=>b.note for b in get(arbitration,:program_binding_offers,()))
+    companion = get(arbitration,:phase_companion,nothing)
     result = NamedTuple[]
     for id in arbitration.served
-        p = arbitration.choice.question==id ? arbitration.choice : first(p for p in arbitration.candidates
-            if p.question==id && p.action==item.action && get(p,:ready,true))
+        p = if arbitration.choice.question==id
+            arbitration.choice
+        elseif !isnothing(companion) && companion.question==id
+            companion.action==item.action || error("Companion phase read changed its selected complete command")
+            companion
+        else
+            first(p for p in arbitration.candidates if p.question==id && p.action==item.action && get(p,:ready,true))
+        end
         distinction=get(p,:output_distinction,nothing)
         bound_distinction=!isnothing(distinction) && !isnothing(circuit) &&
             distinction.condition==response_digest(output_distinction_condition(circuit)) &&

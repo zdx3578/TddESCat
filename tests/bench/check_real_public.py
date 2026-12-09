@@ -483,12 +483,18 @@ def checked_comparison_rows(groups, leaders, ready, arbitration):
     return rows
 
 
-def comparison_scores(rows, scores):
+def comparison_scores(rows, scores, *, tradeoffs=False):
     goals = [r["goal"] for r in rows]
-    if all(g is not None and g["guaranteed"] is not None and g["domain"] == goals[0]["domain"] for g in goals):
-        return "guaranteed_actions", [-g["guaranteed"] for g in goals]
     science = [r["science"] for r in rows]
-    if all(s is not None and s["status"] == "compared" and s["domain"] == science[0]["domain"] for s in science):
+    comparable_goals = all(g is not None and g["guaranteed"] is not None and g["domain"] == goals[0]["domain"] for g in goals)
+    comparable_science = all(s is not None and s["status"] == "compared" and s["domain"] == science[0]["domain"] for s in science)
+    if tradeoffs and comparable_goals and comparable_science:
+        pairs = [(g["guaranteed"], s["guaranteed"]) for g, s in zip(goals, science, strict=True)]
+        frontier = [int(not any(b != a and b[0] <= a[0] and b[1] >= a[1] for b in pairs)) for a in pairs]
+        return "goal_and_guaranteed_exclusions", frontier
+    if comparable_goals:
+        return "guaranteed_actions", [-g["guaranteed"] for g in goals]
+    if comparable_science:
         if any(s["guaranteed"] > 0 for s in science):
             return "guaranteed_exclusions", [s["guaranteed"] for s in science]
 
@@ -507,13 +513,16 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
         key = (action["id"], action.get("x", -1), action.get("y", -1))
         groups.setdefault(key, []).append(p)
     selection = set(priority) & ready or ready
-    scopes = sorted({p["comparison_scope"] for p in offers if p["question"] in selection})
+    coverage = {p["comparison_scope"] for p in offers if p["question"] in selection
+                and p["unvisited"] and p["unit"] == "public_coverage"} if arbitration and arbitration.get("coverage_start") else set()
+    scopes = sorted(coverage or {p["comparison_scope"] for p in offers if p["question"] in selection})
     if not scopes:
         raise ValueError("No available comparison domain")
     scope = scopes[index % len(scopes)]
     leaders, counts = {}, {}
     for key, group in groups.items():
-        eligible = [p for p in group if p["question"] in selection and p["comparison_scope"] == scope]
+        eligible = [p for p in group if p["question"] in selection and p["comparison_scope"] == scope
+                    and (not coverage or p["unvisited"] and p["unit"] == "public_coverage")]
         if not eligible:
             continue
         lead = max(eligible, key=offer_choice_rank)
@@ -523,10 +532,10 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                            (candidates is None or "planning_service" not in p or p["question"] in candidates)})
     keys = sorted(leaders)
     scores = [offer_merit(leaders[k]) for k in keys]
-    comparison = arbitration and arbitration.get("action_comparison_version") == 1
+    comparison = arbitration and arbitration.get("action_comparison_version") in (1, 2)
     if comparison:
         rows = checked_comparison_rows(groups, leaders, ready, arbitration)
-        unit, scores = comparison_scores(rows, scores)
+        unit, scores = comparison_scores(rows, scores, tradeoffs=arbitration["action_comparison_version"] == 2)
     order = sorted(range(len(keys)), key=lambda i: (-scores[i], -counts[keys[i]], keys[i]))
     winner = keys[order[0]]
     if comparison and check_report:

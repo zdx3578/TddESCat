@@ -1201,20 +1201,20 @@ function shared_endpoint_query(agenda,indices)
     return nothing
 end
 
-"""Offer a legal ordinary action only if its frozen ordered observations separate surviving explanations."""
-function phase_response_experiments(agenda,obs,decision,context)
-    agenda.previous == 0 && return NamedTuple[]
+"""Bind one frozen public phase query to whichever complete command is available."""
+function phase_response_reader(agenda,obs,context)
+    agenda.previous == 0 && return nothing
     preceding = agenda.samples[agenda.previous]
-    preceding.next_context == context && preceding.state == "NOT_FINISHED" || return NamedTuple[]
+    preceding.next_context == context && preceding.state == "NOT_FINISHED" || return nothing
     indices = sort!([i for ((prefix,_),rows) in agenda.visits if prefix==context for i in rows];rev=true)
-    length(indices) >= 2 || return NamedTuple[]
+    length(indices) >= 2 || return nothing
     query = nothing
     for i in indices
         query = recovering_phase_query(agenda.samples[i].effects.pattern)
         isnothing(query) || break
     end
     isnothing(query) && (query=shared_endpoint_query(agenda,indices))
-    isnothing(query) && return NamedTuple[]
+    isnothing(query) && return nothing
     readings = Dict{Tuple{String,Symbol},Vector{Union{Nothing,String}}}()
     sources = NamedTuple[]
     for i in indices
@@ -1230,7 +1230,7 @@ function phase_response_experiments(agenda,obs,decision,context)
             available=sort(row.available),group=agenda.confirmation_groups[i],observed))
     end
     positive = filter(s->s.observed==query.response,sources)
-    length(positive) >= 2 || return NamedTuple[]
+    length(positive) >= 2 || return nothing
     current_support = Set(s.action for s in positive)
     previous_support = Set(s.previous for s in positive if !isnothing(s.previous))
     hypotheses = filter((:current_command,:scene_invariant,:preceding_command)) do kind
@@ -1240,7 +1240,7 @@ function phase_response_experiments(agenda,obs,decision,context)
             isnothing(expected) || phase_prediction_result(expected,source.observed) != :refuted
         end
     end
-    length(hypotheses) >= 2 || return NamedTuple[]
+    length(hypotheses) >= 2 || return nothing
     previous = action_key(preceding.effects.action)
     before_ref = relation_ref(preceding)
     reads = unique([before_ref;[ref for s in sources for ref in (s.before,s.event)]])
@@ -1250,32 +1250,41 @@ function phase_response_experiments(agenda,obs,decision,context)
         kind==:preceding_command ? sort!(collect(previous_support)) : ()]) for kind in hypotheses)
     declared_sources = [(;s.event,s.before,s.action,s.previous,s.available,s.group,
         response_digest=semantic_hash(s.observed)) for s in sources]
-    offers = NamedTuple[]
-    for row in decision.ranked
-        action = action_key(row.action)
+    return function bind(command)
+        action = action_key(command)
         first(action) in obs.available_actions && (previous,action) ∉ tried &&
-            !observed_failure(agenda,context,action,agenda.previous) || continue
+            !observed_failure(agenda,context,action,agenda.previous) || return nothing
+        first(action)==6 && !all(v->strict_integer(v) && 0<=v<64,action[2:3]) && return nothing
         alternatives = [(;kind,version=versions[kind],
             expected=phase_response_prediction(kind,action,previous,current_support,previous_support,query))
             for kind in hypotheses]
         outcomes = [Tuple(m.expected) for m in alternatives]
         separation = length(outcomes)-maximum(count(==(outcome),outcomes) for outcome in unique(outcomes))
-        separation > 0 || continue
-        obligation = (;query.scope,before_ref,context,action=row.action,previous,query,sources=declared_sources,alternatives)
-        push!(offers,(;action=row.action,intent=:test_phase_response,tests=NamedTuple[],reads,obligation,separation))
-        # Each prediction partition is one question. Its earliest ordinary
-        # candidate leaves other questions and already committed work serviceable.
-        break
+        separation > 0 || return nothing
+        obligation = (;query.scope,before_ref,context,action=command,previous,query,sources=declared_sources,alternatives)
+        return (;action=command,intent=:test_phase_response,tests=NamedTuple[],reads,obligation,separation)
     end
-    return offers
+end
+
+function phase_response_experiments(agenda,obs,decision,context;reader=phase_response_reader(agenda,obs,context))
+    isnothing(reader) && return NamedTuple[]
+    for row in decision.ranked
+        offer = reader(row.action)
+        isnothing(offer) || return NamedTuple[offer]
+    end
+    return NamedTuple[]
 end
 
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
                              circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing,
-                             role_control_index=nothing,click_sites=nothing,joint_roles=false,phase_responses=true)
+                             role_control_index=nothing,click_sites=nothing,joint_roles=false,phase_responses=true,
+                             phase_reader=nothing)
     offers = history_test_proposals(history_model,decision,obs.available_actions)
     append!(offers,role_binding_offers(agenda,obs,decision;control_index=role_control_index,click_sites,joint_roles))
-    phase_responses && append!(offers,phase_response_experiments(agenda,obs,decision,context))
+    if phase_responses
+        reader=isnothing(phase_reader) ? phase_response_reader(agenda,obs,context) : phase_reader
+        append!(offers,phase_response_experiments(agenda,obs,decision,context;reader))
+    end
     supplied = as_offers(interventions)
     intervention = first_offer(supplied)
     previous = agenda.previous

@@ -109,13 +109,29 @@ function confirmation_distinction_reader(offers,before_ref,cutoff,context)
     end
 end
 
-function comparable_action_scores(rows)
+function comparable_action_scores(rows; tradeoffs=false)
     goals=[r.goal for r in rows]
-    if all(g->!isnothing(g) && !isnothing(g.guaranteed),goals) && all(g->g.domain==first(goals).domain,goals)
+    science=[r.science for r in rows]
+    comparable_goals=all(g->!isnothing(g) && !isnothing(g.guaranteed) && g.domain==first(goals).domain,goals)
+    comparable_science=all(s->!isnothing(s) && s.status==:compared && s.domain==first(science).domain,science)
+    if tradeoffs && comparable_goals && comparable_science
+        steps=[g.guaranteed for g in goals]
+        exclusions=[s.guaranteed for s in science]
+        values=ones(Int,length(rows))
+        best=nothing
+        for i in sortperm(eachindex(steps);by=i->(steps[i],-exclusions[i]))
+            point=(steps[i],-exclusions[i])
+            if !isnothing(best) && point[2]>=best[2] && point!=best
+                values[i]=0
+            elseif isnothing(best) || point[2]<best[2]
+                best=point
+            end
+        end
+        return (;unit=:goal_and_guaranteed_exclusions,values)
+    elseif comparable_goals
         return (;unit=:guaranteed_actions,values=[-g.guaranteed for g in goals])
     end
-    science=[r.science for r in rows]
-    if all(s->!isnothing(s) && s.status==:compared,science) && all(s->s.domain==first(science).domain,science)
+    if comparable_science
         guarantees=[s.guaranteed for s in science]
         if any(>(0),guarantees)
             return (;unit=:guaranteed_exclusions,values=guarantees)
@@ -136,8 +152,12 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
         push!(get!(Vector{NamedTuple},grouped,action_key(p.action)),p)
     end
     scopes=sort!(unique(p.comparison_scope for p in offers if p.question in ready_questions))
+    coverage_scopes=get(comparison_inputs,:coverage_start,false) ?
+        sort!(unique(p.comparison_scope for p in offers if p.question in ready_questions && unexplored_command_offer(p))) : String[]
+    cover=!isempty(coverage_scopes)
+    cover && (scopes=coverage_scopes)
     scope=scopes[mod1(service_index+1,length(scopes))]
-    eligible(p)=p.question in ready_questions && p.comparison_scope==scope
+    eligible(p)=p.question in ready_questions && p.comparison_scope==scope && (!cover || unexplored_command_offer(p))
     leaders=Dict{PublicActionKey,NamedTuple}()
     counts=Dict{PublicActionKey,Int}()
     for (key,group) in grouped
@@ -157,7 +177,7 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             goal=get(leader,:root_consequence,nothing)
             (;action=key,question=leader.question,science,goal)
         end
-        measured=comparable_action_scores(rows)
+        measured=comparable_action_scores(rows;tradeoffs=get(comparison_inputs,:tradeoffs,false))
         if !isnothing(measured)
             scores=measured.values
         elseif any(r->!isnothing(r.goal) || !isnothing(r.science),rows)
@@ -176,6 +196,8 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
     end
     return (;group=grouped[winner],choice=leaders[winner],counts,comparison)
 end
+
+unexplored_command_offer(p) = p.unvisited && p.unit==:public_coverage
 
 function bound_effect_hypothesis(test)
     rule=get(test,:rule,nothing)
@@ -239,7 +261,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,control_index=nothing,
                           literal_worker=nothing,literal_available=nothing,receipt_goal=nothing,
                           projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
-                          action_comparison=false,control_collection=false,construction_offers=(),window_history=nothing)
+                          action_comparison=false,action_tradeoffs=false,control_collection=false,
+                          construction_offers=(),window_history=nothing,coverage_service=false)
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
     scientific_tests = Dict{String,Vector{NamedTuple}}()
@@ -709,8 +732,12 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     priority=isempty(history_continuations) ? history_starts : history_continuations
     selection=isempty(priority) ? round_ready : priority
     service_index = length(service.receipts)
-    comparison_inputs=(;enabled=action_comparison,compatible=compatible_service_votes,
-        before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains)
+    coverage_start=coverage_service && fresh && isempty(priority) && isempty(branch_continuations) &&
+        !any(p->p.question in round_ready && p.control,available) &&
+        any(p->p.question in round_ready && unexplored_command_offer(p),available)
+    comparison_inputs=(;enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
+        before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
+        coverage_start)
     ranked_group=select_action_group(available,selection,round_ready,service_index,comparison_inputs)
     history_review=nothing
     history_wait=nothing
@@ -875,7 +902,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         literal_comparisons=Dict(k=>v for (k,v) in literal_evaluations if !isnothing(v)),action_comparison_report,planning_proofs,
         control_use=get(get(control_tickets,ticket_key(choice),(;)),:use,nothing),control_offers,
         goal_ticket_question=isnothing(goal_ticket) ? nothing : goal_ticket.question,
-        without_comparison=without_source(:effect_comparison),
+        coverage_start,without_comparison=without_source(:effect_comparison),
         without_circuit=without_source(:circuit))
 end
 

@@ -164,26 +164,43 @@ function order_candidates(index,request,indexed)
     return sort!(collect(domain))
 end
 
-function summarize_order_matches(index,matches,groups)
+function summarize_order_matches(index,matches,groups;finished)
     function factors(which)
         return [(ref=string(i),complete=true,rows=[index.records[id].bindings for (id,t) in sort!(collect(m);by=first)
             if which==:possible || t==string(proven)]) for (i,m) in pairs(matches)]
     end
     function join_scope(factors)
-        any(f->isempty(f.rows),factors) && return Dict{String,Any}[]
-        schema = keys(first(first(factors).rows))
+        first_row=findfirst(f->!isempty(f.rows),factors)
+        isnothing(first_row) && return (;rows=Dict{String,Any}[],failed=1)
+        schema = keys(first(factors[first_row].rows))
         if all(keys(row)==schema for f in factors for row in f.rows)
-            return collect(reduce(intersect,(Set(f.rows) for f in factors)))
+            common = Set(first(factors).rows)
+            isempty(common) && return (;rows=collect(common),failed=1)
+            for i in 2:length(factors)
+                intersect!(common,factors[i].rows)
+                isempty(common) && return (;rows=collect(common),failed=i)
+            end
+            return (;rows=collect(common),failed=nothing)
         end
-        return joint_bindings(factors).rows
+        joined=joint_bindings(factors)
+        failed=isnothing(joined.conflict) ? nothing : parse(Int,joined.conflict.factor)
+        return (;joined.rows,failed)
     end
-    rows = join_scope(factors(:known))
-    possible = join_scope(factors(:possible))
-    unknown = setdiff(possible,rows)
+    rows = join_scope(factors(:known)).rows
+    possible_factors = factors(:possible)
+    possible = join_scope(possible_factors)
+    unknown = setdiff(possible.rows,rows)
     missing = [g for g in groups if g ∉ index.closed]
+    conflict = if finished && isempty(missing) && !isnothing(possible.failed)
+        i=possible.failed
+        prefix=possible_factors[1:i]
+        axes=[(;axis,domain,candidates=length(f.rows)) for ((axis,domain),f) in zip(groups[1:i],prefix)]
+        variables=sort!(unique!([String(k) for f in prefix for r in f.rows for k in keys(r)]))
+        (;failed=i,axes,variables,reason=isempty(last(prefix).rows) ? :empty_dimension : :no_shared_assignment)
+    end
     reads = unique([r for m in matches for id in keys(m) for r in index.records[id].reads])
     dependencies = Dict(g=>get(index.generations,g,0) for g in groups)
-    return (;rows=deepcopy(rows),unknown=deepcopy(unknown),missing,reads,dependencies)
+    return (;rows=deepcopy(rows),unknown=deepcopy(unknown),missing,conflict,reads,dependencies)
 end
 
 """Join six-dimensional order queries on shared role, state and event variables.
@@ -213,7 +230,7 @@ function query_orders(index,requests;indexed=true,compressed=true,max_work=typem
         if !isnothing(cursor)
             c = cursor["state"]
             if cursor["stamp"]!=semantic_hash(c) || c["reads"]!=readset
-                return (;status=:invalidated,rows=Dict[],unknown=Dict[],complete=false,cursor=nothing,work=0)
+                return (;status=:invalidated,rows=Dict[],unknown=Dict[],complete=false,conflict=nothing,cursor=nothing,work=0)
             end
             if haskey(c,"epochs") && !isnothing(OPERATION_RECEIPTS[])
                 epochs=order_epochs(index)
@@ -242,7 +259,7 @@ function query_orders(index,requests;indexed=true,compressed=true,max_work=typem
                     if work==max_work
                         c = Dict("request"=>i,"candidate"=>j,"matches"=>matches,"reads"=>readset)
                         isnothing(OPERATION_RECEIPTS[]) || (c["epochs"]=order_epochs(index))
-                        result = summarize_order_matches(index,matches,groups)
+                        result = summarize_order_matches(index,matches,groups;finished=false)
                         return (;result...,status=:partial,complete=false,work,
                             cursor=Dict("state"=>c,"stamp"=>semantic_hash(c)))
                     end
@@ -256,7 +273,7 @@ function query_orders(index,requests;indexed=true,compressed=true,max_work=typem
                 truth==disproven || (matches[i][id] = string(truth))
             end
         end
-        result = summarize_order_matches(index,matches,groups)
+        result = summarize_order_matches(index,matches,groups;finished=true)
         return (;result...,status=:completed,complete=isempty(result.unknown) && isempty(result.missing),work,cursor=nothing)
     end
 end
@@ -529,7 +546,8 @@ function recall_associations(index,current)
                     records=sort!(collect(posting_ids))))
             end
             (;input=checkpoint,postings,requests=[order_material(v) for v in r],known=all_axes.rows,
-                unknown=all_axes.unknown,missing=all_axes.missing,reads=sort!(all_axes.reads),
+                unknown=all_axes.unknown,missing=all_axes.missing,shared_conflict=all_axes.conflict,
+                reads=sort!(all_axes.reads),
                 ranked=ids,eligible=Dict(id=>index.entries[id].sample.event_id for id in ids),
                 query_event=current.sample.event_id,consumer="recall_associations")
         end

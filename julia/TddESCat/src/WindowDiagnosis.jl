@@ -65,6 +65,12 @@ function diagnosis_intervention(store,event,state,progress;version=1)
     residuals=[(;id=q["id"],window=q["window"],phase=q["phase"],pixels=length(q["points"]),
         old=q["old"],new=q["new"]) for q in get(relation,"residual_questions",())]
     qualifications=[r for r in get(check,"control_qualifications",()) if get(r,"representative",r["question"])==r["question"]]
+    if haskey(check,"abstract_query_obligations")
+        result=merge(result,(;abstract_query_obligations=check["abstract_query_obligations"]))
+    end
+    if haskey(check,"action_object_unit")
+        result=merge(result,(;action_object_unit=check["action_object_unit"]))
+    end
     return merge(result,(;verdict=verdict.verdict,check=content_hash(raw),residuals,
         public_domain=get(coverage,"domain",nothing),unexplained_pixels=get(coverage,"unexplained_pixels",nothing),
         qualifications,goal=get(check,"policy",nothing),

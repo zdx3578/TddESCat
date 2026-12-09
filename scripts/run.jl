@@ -101,9 +101,10 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "stationary_spatial_effect_version"=>1,
                 "raw_action_dispatch_version"=>1,"effect_read_dependencies_version"=>7,"effect_choice_rechecks_version"=>4,
                 "effect_read_grouping_version"=>1,
-                "phase_response_contract_version"=>1,
+                "phase_response_contract_version"=>2,"action_object_contract_version"=>1,
                 "open_query_rechecks_version"=>2,"frontier_preparation_version"=>2,"projected_distinction_version"=>7,
-                "action_comparison_version"=>1,"control_use_collection_version"=>1,"history_protocol_learning_version"=>2,
+                "action_comparison_version"=>2,"control_use_collection_version"=>2,"history_protocol_learning_version"=>2,
+                "action_domain_coverage_version"=>1,"coverage_service_version"=>1,
                 "self_diagnosis_version"=>2,"window_history_routing_version"=>2,"construction_use_audit_version"=>1,
                 "literal_distinction_version"=>1,"service_vote_version"=>1,"role_binding_version"=>3,"click_binding_version"=>1))
         end

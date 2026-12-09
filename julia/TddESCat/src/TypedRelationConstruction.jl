@@ -24,7 +24,7 @@ function scene_prediction_definition(def,registry)
     return !isnothing(op) && get(get(op,"descriptor",Dict()),"kind",nothing)=="ExpectedRows"
 end
 
-function typed_relation_catalog(question,signature,entries,atoms,output,sources)
+function typed_relation_catalog(question,signature,entries,atoms,output,sources;methods=())
     sig=deepcopy(signature)
     library=deepcopy(Dict{String,Any}[entries...])
     predicted=query_sort!(sig,output)
@@ -71,25 +71,40 @@ function typed_relation_catalog(question,signature,entries,atoms,output,sources)
     rule(:scene,"before",[],"scene";p=0)
     haskey(predictions,predicted) && push!(headers,predicted)
     scalar_headers=Set{String}()
+    callable_sorts=Set{String}()
+    callable(ports)="callable/"*semantic_hash([ports["inputs"],ports["output"]])
+    independent=filter(method->construction_method_independent(method,question,sources),collect(methods))
     function scalar_rules(header,params)
         header in scalar_headers && return
         push!(scalar_headers,header)
         for (i,t) in enumerate(params)
             rule(:parameter,string(i-1),[],scalar(header,t);p=i-1)
         end
+        callables=Dict{String,Vector{String}}()
         for (name,op) in registry
             desc=get(op,"descriptor",nothing)
-            if !isnothing(desc) && desc["kind"]=="PureScalar"
+            if construction_scalar_operator(name,registry,definitions)
                 rule(:scalar,name,[scalar(header,t) for t in op["inputs"]],scalar(header,op["output"]))
-            elseif haskey(definitions,name)
-                def=definitions[name]
-                # Validate the complete nested scalar body before exposing its name.
-                all(t->t in ("Integer","Color","Boolean"),[def["result_sort"];def["parameter_sorts"]]) || continue
-                is_scalar_definition(name,registry,definitions) || continue
-                rule(:scalar,name,[scalar(header,t) for t in def["parameter_sorts"]],scalar(header,def["result_sort"]))
+                isempty(independent) || push!(get!(Vector{String},callables,callable(op)),name)
             elseif !haskey(op,"descriptor") && isempty(op["inputs"]) && op["output"] in ("Integer","Color")
+                haskey(definitions,name) && continue
                 rule(:literal,name,[],scalar(header,op["output"]);p=decode_program(name,registry))
             end
+        end
+        available=Set{String}()
+        for method in independent
+            method["header"]==header || continue
+            all(in(available),construction_method_calls(method["body"])) || continue
+            construction_method_vocabulary(method["body"],registry,definitions) || continue
+            inputs=callable.(method["parameters"])
+            all(s->haskey(callables,s),inputs) || continue
+            for sort in inputs
+                sort in callable_sorts && continue
+                push!(callable_sorts,sort)
+                foreach(name->rule(:callable,name,[],sort),callables[sort])
+            end
+            rule(:method,method["id"],inputs,scalar(header,method["result"]);p=method)
+            push!(available,method["id"])
         end
     end
     for header in sort!(collect(headers))
@@ -109,6 +124,30 @@ function typed_relation_catalog(question,signature,entries,atoms,output,sources)
     identity=semantic_hash(parse_json(JSON.json([question,rules,output,sort!([e["stable_id"] for e in library])])))
     return RelationConstructionFrontier(question,identity,sig,library,rules,output,NamedTuple[],Dict(),
         1,1,Int[],Int[],Dict(),true,Set{String}(),copy(sources))
+end
+
+function construction_scalar_operator(name,registry,definitions)
+    op=get(registry,name,nothing)
+    isnothing(op) && return false
+    get(get(op,"descriptor",Dict()),"kind",nothing)=="PureScalar" && return true
+    return haskey(definitions,name) &&
+        all(t->t in ("Integer","Color","Boolean"),[op["output"];op["inputs"]]) &&
+        is_scalar_definition(name,registry,definitions)
+end
+
+function construction_method_vocabulary(term,registry,definitions)
+    known(ref)=ref isa Int || construction_scalar_operator(ref,registry,definitions)
+    kind=term["kind"]
+    kind=="Call" && return known(term["operator"]) &&
+        all(arg->construction_method_vocabulary(arg,registry,definitions),term["args"])
+    kind=="ApplyMethod" && return all(known,term["operators"])
+    return kind=="Param" || kind=="Const" && haskey(registry,wire_text(term))
+end
+
+function construction_method_independent(method,question,sources)
+    question in method["questions"] && return false
+    reads=Set(method["reads"])
+    return all(s->s.event ∉ reads && s.before ∉ reads,sources)
 end
 
 function is_scalar_definition(name,registry,definitions)
@@ -188,6 +227,8 @@ function constructed_wire(f,index)
     rule.kind==:literal && return rule.p
     rule.kind==:scene && return wire_slot(rule.p)
     rule.kind==:binding && return wire_call(rule.symbol,[wire_slot(rule.p)])
+    rule.kind==:method && return construction_method_call(rule.symbol,
+        [f.rules[f.terms[child].operator].symbol for child in node.children])
     return wire_call(rule.symbol,[constructed_wire(f,i) for i in node.children])
 end
 
@@ -198,10 +239,19 @@ function construction_image(f,rule,children)
     wires=[constructed_wire(f,i) for i in children[1:n]]
     joint && wires[1]==wires[2] && return nothing
     inputs=[(term=registered_pattern(w),sort=chopprefix(rule.inputs[i],"relation/")) for (i,w) in enumerate(wires)]
-    head=[constructed_wire(f,i) for i in children[n+1:end-1]]
-    constraint=constructed_wire(f,last(children))
+    expressions=[constructed_wire(f,i) for i in children[n+1:end]]
+    uses=[(;root=i,term) for (i,term) in enumerate(expressions) if !isempty(construction_method_calls(term))]
+    if !isempty(uses)
+        methods=Dict(r.symbol=>r.p for r in f.rules if r.kind==:method)
+        registry,_=registry_from(sig,f.library)
+        for use in uses
+            expressions[use.root]=expand_construction_calls(use.term,methods,registry,rule.symbol)
+        end
+    end
+    head,constraint=expressions[1:end-1],last(expressions)
     image=expected_rows_operator!(sig,inputs,f.output,head,constraint;library=f.library,joint)
-    return (;signature=sig,program=render_term(image.term),library=f.library)
+    result=(;signature=sig,program=render_term(image.term),library=f.library)
+    return isempty(uses) ? result : merge(result,(;method_applications=uses))
 end
 
 """Visit exactly one grammar position. Return a new executable image when its derivation is complete."""

@@ -1,0 +1,116 @@
+using Test,TddESCat
+const T=TddESCat
+
+@testset "Published scalar constructions generate and use typed methods" begin
+    sig=Dict{String,Any}("schema_version"=>3,"signature_id"=>"method-test",
+        "sorts"=>Dict{String,Any}[Dict("id"=>"Integer")],"operators"=>Dict{String,Any}[])
+    output=[("Integer","after")]
+    operand=T.relation_atom!(sig,"open-role-pair",[("Integer","before")])
+    add=T.pure_scalar_operator!(sig,"add",["Integer","Integer"])
+    subtract=T.pure_scalar_operator!(sig,"subtract",["Integer","Integer"])
+    multiply=T.pure_scalar_operator!(sig,"multiply",["Integer","Integer"])
+    truth=T.pure_scalar_operator!(sig,"true",String[])
+    parameter=T.wire_parameter(0)
+    nest(term)=foldl((inner,_)->T.wire_call(add,[inner,parameter]),1:22;init=term)
+    program(op)=nest(T.wire_call(op,[parameter,parameter]))
+    expected(op,x)=22x+(op==add ? 2x : op==multiply ? x*x : 0)
+    function examples(label,answer)
+        return NamedTuple[(;before=T.semantic_hash(["before",label,x]),event=T.semantic_hash(["event",label,x]),
+            rows=[(x,)],expected=(answer(x),),readable=true,previous_action=nothing,interface_rows=nothing)
+            for x in (3,4)]
+    end
+    function image_for(head;uses=())
+        signature=deepcopy(sig)
+        out=T.expected_rows_operator!(signature,[operand],output,[head],T.wire_call(truth,[]))
+        return (;signature,program=T.render_term(out.term),library=Dict{String,Any}[],method_applications=uses)
+    end
+    function publish(dir,label,image,sources)
+        @test T.judge_constructed_output(image,sources).supported==getproperty.(sources,:event)
+        compiled=T.relation_definition(image.program,image.signature,image.library)
+        structure=(;family="translation",signature=image.signature,library=image.library,row_program=image.program,
+            definition=compiled,role_layout=nothing)
+        samples=[(;r.before,r.event,r.rows,r.expected,r.previous_action,r.interface_rows) for r in sources]
+        events=getproperty.(sources,:event)
+        proof=(;version=1,question=label,catalog="method-test",structure,samples,evidence_ref=T.semantic_hash(samples))
+        if !isempty(image.method_applications)
+            proof=merge(proof,(method_applications=image.method_applications,))
+        end
+        schema=T.construction_source_schema(compiled,compiled["definition"]["body"],events,["SceneBefore"],1)
+        return T.publish_constructed_definitions!(dir,[merge(schema,(typed_evidence=proof,))],image.signature)
+    end
+    mktempdir() do dir
+        add_examples=examples("first",x->expected(add,x))
+        old=publish(dir,"first",image_for(program(add)),add_examples)
+        @test isempty(old.methods)
+        learned=publish(dir,"second",image_for(program(subtract)),examples("second",x->expected(subtract,x)))
+        method=only(learned.methods)
+        @test method["parameters"]==[Dict("inputs"=>["Integer","Integer"],"output"=>"Integer")]
+        @test only(T.current_learning_library(dir).methods)["id"]==method["id"]
+        same=T.typed_relation_catalog("first",sig,[],["open-role-pair"],output,add_examples;methods=learned.methods)
+        @test all(r->r.kind!=:method,same.rules)
+
+        outside=examples("outside",x->expected(multiply,x))
+        front=T.typed_relation_catalog("outside",sig,[],["open-role-pair"],output,outside;methods=learned.methods)
+        judge(f,work)=T.advance_relation_construction!(T.judge_constructed_output,f,work)
+        early=judge(front,25)
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(front))))
+        resumed=judge(restored,200)
+        @test [(i.image.program,i.observation) for i in judge(front,200)]==
+            [(i.image.program,i.observation) for i in resumed]
+        images=[early;resumed]
+        eligible=filter(i->hasproperty(i.image,:method_applications) && isempty(i.observation.refuted) &&
+            length(i.observation.supported)==2,images)
+        real=first(eligible).image
+        @test only(real.method_applications).term==T.construction_method_call(method["id"],[multiply])
+        retained=publish(dir,"outside",real,outside)
+        @test !isempty(last(retained.evidence)["typed_evidence"]["method_applications"])
+        refuted=T.construction_method_call(method["id"],[truth])
+        catalog=Dict(method["id"]=>method)
+        registry,_=T.registry_from(real.signature,real.library)
+        @test_throws ErrorException T.expand_construction_calls(refuted,catalog,registry,method["header"])
+
+        for (label,op) in (("third",multiply),("fourth",subtract))
+            trace=nest(T.construction_method_call(method["id"],[op]))
+            image=image_for(nest(program(op));uses=[(;root=1,term=trace)])
+            retained=publish(dir,label,image,examples(label,x->expected(op,x)+22x))
+        end
+        second=only(m for m in retained.methods if method["id"] in T.construction_method_calls(m["body"]))
+        registry,_=T.registry_from(retained.signature,retained.snapshot.entries)
+        catalog=Dict(m["id"]=>m for m in retained.methods)
+        next=T.construction_method_call(second["id"],[add])
+        @test T.expand_construction_calls(next,catalog,registry,method["header"])==nest(program(add))
+        forged=deepcopy(retained.evidence)
+        last(forged)["typed_evidence"]["method_applications"][1]["term"]=nest(T.construction_method_call(method["id"],[add]))
+        @test_throws ErrorException T.verify_constructed_sources(forged,retained.signature,retained.snapshot.entries;methods=retained.methods)
+
+        later=examples("later",x->expected(add,x)+22x)
+        repurposed=T.typed_relation_catalog("later",sig,[],["open-role-pair"],output,later;methods=retained.methods)
+        candidates=judge(repurposed,260)
+        actual=first(i.image for i in candidates if length(i.observation.supported)==2 &&
+            any(use->use.term==next,get(i.image,:method_applications,())))
+        retained=publish(dir,"later",actual,later)
+        @test length(retained.methods)>=2
+        proof=last(retained.evidence)["typed_evidence"]
+        definition=last(retained.evidence)["stable_id"]
+        knowledge=T.OnlineKnowledge()
+        task=(base_question="later",family=:translation)
+        action=Dict("id"=>1)
+        sources=[merge(s,(;command=action,cutoff=i)) for (i,s) in enumerate(later)]
+        T.bind_method_publication!(knowledge,task,sources,definition,proof["evidence_ref"],[second["id"]])
+        reads=unique([second["reads"];getproperty.(later,:event);getproperty.(later,:before)])
+        query=(query_ref="ordinary-query",before_ref="fresh-before",action=action,
+            definition_version="active-definition",reads=reads,guard="proven",holds=true,
+            output_reads=[(;definition)],qualification_origin=(question="later",evidence=proof["evidence_ref"]))
+        lineage=T.freeze_construction_use_lineage(knowledge,[query])
+        @test only(lineage).methods==[second["id"]]
+        forecasts=[(claims=[query],)]
+        checks=[(query_ref=query.query_ref,status=:supported)]
+        event=Dict("before_ref"=>query.before_ref,"event_id"=>"fresh-receipt","action"=>action,
+            "response_blob"=>"response","sequence"=>3)
+        decision=Dict("construction_use_lineage"=>lineage,"adopted_proofs"=>[])
+        uses=T.settle_construction_consumers!(knowledge,forecasts,checks,event,"fresh-receipt",decision,();groups=nothing)
+        @test only(uses).methods==[second["id"]]
+        @test only(uses).purpose==:prediction && only(uses).status==:supported
+        isempty(ARGS) || cp(joinpath(dir,"construction-"*retained.ref*".json"),only(ARGS))
+    end
+end

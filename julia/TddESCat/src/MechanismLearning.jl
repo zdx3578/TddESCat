@@ -1412,8 +1412,10 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     id=compiled["stable_id"]
     id in task.accepted && return nothing
     parents=[e["stable_id"] for e in compact.library]
+    uses=get(image,:method_applications,())
+    invoked=unique(String[id for use in uses for id in construction_method_calls(use.term)])
     # An incremental catalog evaluates new definitions only on the original task.
-    !isempty(task.inherited) && isempty(intersect(task.inherited,parents)) && return nothing
+    !isempty(task.inherited) && isempty(intersect(task.inherited,[parents;invoked])) && return nothing
     atoms=sort!([op["descriptor"]["layout"]["name"] for op in compact.signature["operators"]
         if get(get(op,"descriptor",Dict()),"kind",nothing)=="Atom"])
     selectors=isnothing(task.selector) ? String[] : [task.selector]
@@ -1482,6 +1484,12 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
             union!(reads,[proof["event"],proof["source_before"],proof["before_ref"]])
         end
     end
+    if !isempty(invoked)
+        methods=Dict(r.symbol=>r.p for r in task.front.rules if r.kind==:method)
+        method_reads=unique(String[ref for id in invoked for ref in methods[id]["reads"]])
+        isempty(intersect(reads,method_reads)) || return nothing
+        union!(reads,method_reads)
+    end
     rel=(;task.family,structure,sources,reads,certificate=(;question=task.base_question,catalog=task.front.catalog,evidence,evidence_ref),image=compact)
     isnothing(partition) || (rel=merge(rel,(residual_partition=partition,)))
     wm=replace_open_outputs(task.model,[bind_open_output(only(task.model.effects),rel)])
@@ -1512,6 +1520,7 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     end
     version=isnothing(partition) ? 1 : 2
     proof=(;version,question=task.base_question,catalog=task.front.catalog,structure,samples,evidence_ref)
+    isempty(uses) || (proof=merge(proof,(;method_applications=uses)))
     isnothing(partition) || (proof=merge(proof,(;input_partition=partition)))
     if !isnothing(composition)
         proof=length(predictors)==1 ? merge(proof,(;prediction_parent=composition)) :
@@ -1519,8 +1528,10 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     end
     primary=construction_source_schema(compiled,compiled["definition"]["body"],sources,["SceneBefore"],1)
     push!(schemas,merge(primary,(typed_evidence=proof,)))
-    publish_constructed_definitions!(directory,schemas,compact.signature)
+    publication=publish_constructed_definitions!(directory,schemas,compact.signature)
+    stage_output_methods!(knowledge,publication,get(publication,:new_methods,()))
     bind_partition_publication!(knowledge,task,partition,id,evidence_ref,compact)
+    bind_method_publication!(knowledge,task,rows,id,evidence_ref,invoked)
     if !any(r->r.id==rid,knowledge.rules)
         active=fit_joint_condition(rule,knowledge.trials,limits;knowledge)
         push!(knowledge.rules,rule)

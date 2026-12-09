@@ -219,8 +219,20 @@ function control_goal_result(target,before,after;state_history,typed_observation
     return (;status=truth==proven ? :supported : truth==disproven ? :refuted : :unread,preparation=truth)
 end
 
-function control_port_results(ports,effects,endpoints,event)
+function control_port_results(ports,effects,endpoints,event;strict_joint_receipt=true)
     isempty(ports) && return NamedTuple[]
+    if !strict_joint_receipt
+        return map(ports) do p
+            candidates=p.kind==:effect ? effects : Iterators.flatten(get(t,:queries,()) for t in endpoints)
+            for row in candidates
+                isnothing(p.query) && break
+                get(row,:query_ref,nothing)==p.query && get(row,:observable,false) &&
+                    get(row,:independent,false) && readable_control_port(row,p.kind) || continue
+                return (;p.query,status=row.status in (:supported,:established) ? :supported : :refuted)
+            end
+            return (;p.query,status=:unread)
+        end
+    end
     jointly_required = count(p->p.kind==:effect,ports)>1
     readings=Dict{Tuple{Symbol,String},Set{Symbol}}()
     for (kind,candidates) in ((:effect,effects),(:endpoint,Iterators.flatten(get(t,:queries,()) for t in endpoints)))
@@ -264,7 +276,7 @@ end
 
 function evaluate_control_use(use,before,after,event,prior_sequence,confirmation_groups;
                               effects=(),endpoints=(),before_history=nothing,state_history=nothing,
-                              typed_observations=(),role_bindings=nothing)
+                              typed_observations=(),role_bindings=nothing,strict_joint_receipt=true)
     d=use.definition
     ref=event["event_id"]
     use.before_ref==event["before_ref"] && use.cutoff==prior_sequence<event["sequence"] &&
@@ -280,7 +292,7 @@ function evaluate_control_use(use,before,after,event,prior_sequence,confirmation
     else
         control_goal_result(d.target,before,after;state_history,typed_observations)
     end
-    ports=control_port_results(use.ports,effects,endpoints,ref)
+    ports=control_port_results(use.ports,effects,endpoints,ref;strict_joint_receipt)
     statuses=[result.status;[p.status for p in ports]]
     status=:refuted in statuses ? :refuted : all(==(:supported),statuses) ? :supported : :unread
     origin=confirmation_group(confirmation_groups,ref)

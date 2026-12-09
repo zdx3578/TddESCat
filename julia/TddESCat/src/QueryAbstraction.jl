@@ -1,5 +1,7 @@
 unresolved_mapping_value(value) = isnothing(value) || ismissing(value) || value === unknown_truth
 
+observation_class_key(candidate,signature,complete) = complete ? (true,signature) : (false,candidate)
+
 function factor_query(partition, query; max_work)
     positive_integer(max_work) || throw(ArgumentError("Invalid query budget"))
     representatives = Dict()
@@ -59,7 +61,8 @@ function refine_partition(model::PlanningModel{S,A,O}, partition, queries; max_w
                 push!(successors,(action,sort!(collect(outputs);by=repr)))
             end
             signature = (classes[state],Tuple(own),Tuple(successors))
-            updated[state] = get!(signatures,signature,length(signatures)+1)
+            key=observation_class_key(state,signature,state ∉ unresolved)
+            updated[state] = get!(signatures,key,length(signatures)+1)
         end
         # Each signature preserves its prior class, so unchanged cardinality establishes stability.
         if length(signatures) == length(Set(values(classes)))
@@ -342,16 +345,16 @@ function induce_control_abstraction(model::PlanningModel{S,A,O},queries;max_work
     end
     states = sort!(collect(model.states);by=repr)
     labels = Dict(o=>observation(o) for os in values(model.observations) for o in os)
-    raw = Dict(s=>(Tuple(sort!(unique([labels[o] for o in get(model.observations,s,Set{O}())]);by=repr)),
-        Tuple(get(q,s,nothing) for q in queries)) for s in states)
-    unresolved = Set{S}(s for s in states if !haskey(model.enabled,s) || isempty(raw[s][1]) ||
-        any(unresolved_mapping_value,(raw[s][1]...,raw[s][2]...)))
+    visible = Dict(s=>Tuple(sort!(unique([labels[o] for o in get(model.observations,s,Set{O}())]);by=repr))
+        for s in states)
+    unresolved = Set{S}(s for s in states if !haskey(model.enabled,s) || isempty(visible[s]) ||
+        any(unresolved_mapping_value,visible[s]))
     reads = Set{String}(query_reads)
     revisions = NamedTuple[]
-    observation_classes = Dict(s=>raw[s][1] for s in states if !isempty(raw[s][1]) &&
-        !any(unresolved_mapping_value,raw[s][1]))
+    observation_classes = Dict(s=>visible[s] for s in states if !isempty(visible[s]) &&
+        !any(unresolved_mapping_value,visible[s]))
     groups = Dict()
-    alpha = Dict(s=>get!(groups,raw[s],length(groups)+1) for s in states)
+    alpha = Dict(s=>get!(groups,observation_class_key(s,visible[s],s ∉ unresolved),length(groups)+1) for s in states)
     early(reason) = (;status=:unknown,reason,alpha,reads,unresolved,revisions)
     work = 0
     for (index,query) in enumerate(queries)
@@ -366,6 +369,15 @@ function induce_control_abstraction(model::PlanningModel{S,A,O},queries;max_work
                 reason=:query_disagreement,query=merge((;index,class),pair)))
         end
         fact.complete || return early(:work_limit)
+        # An added complete test refines its prior class. Keep a candidate's
+        # identity when its own value is missing, including from other unknowns.
+        empty!(groups)
+        for s in states
+            value=get(query,s,nothing)
+            unresolved_mapping_value(value) && push!(unresolved,s)
+            key=observation_class_key(s,(alpha[s],value),s ∉ unresolved)
+            alpha[s]=get!(groups,key,length(groups)+1)
+        end
     end
     while true
         updated = Dict{S,Int}()
@@ -396,7 +408,8 @@ function induce_control_abstraction(model::PlanningModel{S,A,O},queries;max_work
                 local_actions[token] = image
             end
             signature = (alpha[s],Tuple(sort!(collect(keys(local_actions)))))
-            updated[s] = get!(groups,signature,length(groups)+1)
+            key=observation_class_key(s,signature,s ∉ unresolved)
+            updated[s] = get!(groups,key,length(groups)+1)
             representative = get!(representatives,alpha[s],s)
             if updated[representative] != updated[s] && s ∉ unresolved && representative ∉ unresolved
                 left,right = keys(descriptions[representative]),keys(local_actions)
@@ -407,7 +420,10 @@ function induce_control_abstraction(model::PlanningModel{S,A,O},queries;max_work
                     query=(;left_operators=sort!(collect(left)),right_operators=sort!(collect(right)),distinctions)))
             end
         end
-        isempty(unresolved) || return early(:incomplete_intervention)
+        if !isempty(unresolved)
+            alpha=updated
+            return early(:incomplete_intervention)
+        end
         if length(Set(values(updated))) != length(Set(values(alpha)))
             alpha = updated
             continue

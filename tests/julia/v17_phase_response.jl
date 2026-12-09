@@ -125,4 +125,29 @@ end
     result = only(r for r in settlement.questions if r.question==question)
     @test result.status == :resolved && result.reason == :phase_predictions_distinguished
     @test !(question in settlement.after)
+
+    reader = TC.phase_response_reader(agenda,b.observation,context)
+    unused = reader(Dict("id"=>3))
+    other_service = TC.ServiceRound()
+    ordinary() = TC.task_arbitration(choice,nothing,nothing,[unused],nothing;program=false,
+        continuing_contact=false,conditional=false,object_probes=false,service=other_service,
+        compatible_service_votes=true)
+    push!(other_service.remaining,ordinary().baseline.question)
+    selected = ordinary()
+    @test selected.choice.action == choice.action
+    @test all(p->p.action!=selected.choice.action || p.reason!="test_phase_response",selected.candidates)
+    attached = TC.attach_phase_response(selected,reader)
+    @test attached.choice == selected.choice && attached.ranking_ready == selected.ranking_ready
+    mate = attached.phase_companion
+    @test mate.action == selected.choice.action && mate.question ∉ attached.ranking_ready
+    @test !any(p->p.question==mate.question,attached.candidates)
+    take = TC.freeze_question_contracts(attached,choice,b.event["event_id"],(),nothing)
+    with_phase = only(c for c in take if c.question==mate.question)
+    @test with_phase.public_query.action == choice.action && with_phase.public_query.scope == offer.obligation.scope
+    phase_responses = TC.phase_response_readings(take,b.observation,alternate.observation,alternate.event,
+        TC.receipt_pattern(b,alternate))
+    shared = TC.settle_service!(other_service,merge(attached,(;contracts=take)),alternate.event;
+        observations=(;public=(;event=alternate.event["event_id"],window=:final,phase_responses)))
+    @test only(r for r in shared.questions if r.question==mate.question).reason==:phase_predictions_distinguished
+    @test TC.attach_phase_response(arbitration,reader) === arbitration
 end

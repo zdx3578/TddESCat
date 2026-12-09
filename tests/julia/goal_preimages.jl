@@ -1,6 +1,15 @@
 using Test,TddESCat
 const GPre=TddESCat
 
+@testset "A safe goal action keeps independent evidence tradeoffs in the ordinary comparison" begin
+    rows=[(;goal=(;guaranteed=steps,domain="goal"),science=(;status=:compared,domain="evidence",guaranteed=exclusions))
+        for (steps,exclusions) in ((2,1),(3,3),(4,2),(2,1),(3,0),(3,4))]
+    @test GPre.comparable_action_scores(rows;tradeoffs=true)==(;unit=:goal_and_guaranteed_exclusions,values=[1,0,0,1,0,1])
+    @test GPre.comparable_action_scores(rows)==(;unit=:guaranteed_actions,values=[-2,-3,-4,-2,-3,-3])
+    rows[4]=merge(rows[4],(;science=merge(rows[4].science,(;domain="another scope"))))
+    @test GPre.comparable_action_scores(rows;tradeoffs=true).unit==:guaranteed_actions
+end
+
 @testset "Whole successors and qualified goal thresholds" begin
     T=GPre
     scope(open;weights=nothing,failed=false)=T.SuccessorScope(Set([1,2]),T.proven,!open,Set(["source"]);weights,failed)
@@ -34,6 +43,29 @@ end
     solved=T.solve_policy(model,Set([1,2]),Set([3,4]);queries=[another],query_reads=["observed"])
     @test !isnothing(solved.policy) && T.finite_policy_certificate(model,solved.policy,Set([1,2]),Set([3,4]))
     @test hasproperty(solved.abstraction,:selected_parent) && solved.abstraction.selected_parent!="common_refinement"
+end
+
+@testset "Additional complete public tests split an observation class" begin
+    T=GPre
+    states=Set(1:4)
+    enabled=Dict(i=>Set{T.ConcreteAction}() for i in states)
+    edges=Dict{Tuple{Int,T.ConcreteAction},T.SuccessorScope{Int}}()
+    model=T.PlanningModel(states,enabled,edges,Dict(i=>Set(["visible"]) for i in states),Dict("old"=>"v1","test"=>"v2"))
+    shared=Dict(i=>1 for i in states)
+    old=T.induce_control_abstraction(model,[shared];query_reads=["old"])
+    @test old.status==:qualified && length(Set(values(old.alpha)))==1
+    partial=T.induce_control_abstraction(model,[shared,Dict(1=>2,2=>2)];query_reads=["old","test"])
+    @test partial.status==:unknown && partial.unresolved==Set([3,4])
+    @test partial.alpha[1]==partial.alpha[2] && partial.alpha[3]!=partial.alpha[4]
+    fresh=T.induce_control_abstraction(model,[shared,Dict(1=>2,2=>3,3=>2,4=>2)];query_reads=["old","test"])
+    @test fresh.status==:qualified && fresh.alpha[1]==fresh.alpha[3] && fresh.alpha[1]!=fresh.alpha[2]
+    @test fresh.reads==Set(["old","test"]) && only(fresh.revisions).reason==:query_disagreement
+    projected=[T.ProjectedState(fill(UInt8(i),2,2),Int[],Int[]) for i in 1:4]
+    projection=T.GoalProjection(model,projected,Dict(),Set{Int}(),NamedTuple[],0,0)
+    roles=Dict("visible"=>(roles=Dict(),))
+    T.record_projection_abstraction_gap!(projection,roles,only(fresh.revisions))
+    gap=only(projection.gaps)
+    @test isnothing(gap.action) && gap.reason=="query_disagreement" && gap.query.left_value != gap.query.right_value
 end
 
 @testset "A planning split needs one commonly legal command with different public outputs" begin

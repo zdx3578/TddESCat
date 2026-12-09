@@ -543,6 +543,21 @@ function projected_roles(frame)
     return (;roles,observation=semantic_hash([size(frame),sort!(measurements)]))
 end
 
+function record_projection_abstraction_gap!(projection,role_maps,witness)
+    source=witness.source
+    peer=source==witness.left ? witness.right : witness.left
+    reason=isempty(witness.actions) ? string(witness.reason) : "abstract_intervention_disagreement"
+    commands=isempty(witness.actions) ? (nothing,) : sort!(collect(witness.actions);by=repr)
+    for command in commands
+        gap=(state=source,action=command,reason,other=peer,
+            history=projection.states[source].history,other_history=projection.states[peer].history,
+            query=witness.query,roles=role_maps[only(projection.model.observations[source])].roles,
+            other_roles=role_maps[only(projection.model.observations[peer])].roles)
+        gap in projection.gaps || push!(projection.gaps,gap)
+    end
+    return nothing
+end
+
 function search_observed_goal(knowledge,obs,history,goal,history_width,max_action_coordinates,command;
                               meters=(),state_history=nothing,history_agenda=nothing,effect_evidence=(;),
                               require_goal_action=false)
@@ -557,20 +572,12 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
             isnothing(version) ? roles : merge(roles,(observation=semantic_hash([roles.observation,version]),))
         end
     end
-    function failed_mapping(w)
-        peer = w.source == w.left ? w.right : w.left
-        for command in sort!(collect(w.actions);by=repr)
-            push!(projection.gaps,(state=w.source,action=command,reason="abstract_intervention_disagreement",
-                other=peer,history=projection.states[w.source].history,other_history=projection.states[peer].history,
-                query=w.query,roles=role_maps[only(projection.model.observations[w.source])].roles,
-                other_roles=role_maps[only(projection.model.observations[peer])].roles))
-        end
-    end
     learned = abstraction_queries(knowledge.projections,obs,projection.states)
     for event in learned.reads
         projection.model.versions[event] = semantic_hash(knowledge.projections.abstraction_trials[event])
     end
-    solved = solve_policy(projection.model,Set([1]),projection.goals;on_revision=failed_mapping,
+    solved = solve_policy(projection.model,Set([1]),projection.goals;
+        on_revision=w->record_projection_abstraction_gap!(projection,role_maps,w),
         observation=o->role_maps[o].observation,queries=learned.queries,query_reads=learned.reads)
     cursor = nothing
     certified = isnothing(solved.policy) || isnothing(solved.policy.action) ||

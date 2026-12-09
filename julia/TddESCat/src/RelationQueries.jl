@@ -90,7 +90,7 @@ end
 function table_postings(evaluation,table)
     scope_identity(table.scope) == scope_identity(evaluation.scope) || error("Relation postings belong to another scope")
     return get!(evaluation.postings,table) do
-        RelationPostings(collect(table.rows),Dict(),Dict())
+        RelationPostings(Pair{Tuple,String}[],Dict(),Dict())
     end
 end
 
@@ -104,13 +104,15 @@ function column_postings(index,column)
     end
 end
 
-function relation_matching_rows(evaluation,table,pattern)
+function relation_matching_rows(evaluation,table,pattern;indexed=true)
     length(pattern) == length(table.columns) || throw(ArgumentError("Relation range arity mismatch"))
     bound = findall(!isnothing,pattern)
     isempty(bound) && return table.rows
     all(i->relation_value(table.columns[i][1],pattern[i]),bound) ||
         throw(ArgumentError("Relation range comparison sort mismatch"))
+    indexed || return ((row,ref) for (row,ref) in table.rows if all(i->row[i]==pattern[i],bound))
     index = table_postings(evaluation,table)
+    isempty(index.rows) && append!(index.rows,table.rows)
     empty = BitSet()
     postings = [get(column_postings(index,i),pattern[i],empty) for i in bound]
     sort!(postings;by=length)
@@ -157,8 +159,8 @@ end
 
 function register_relation_consumer!(evaluation,id,origin,table,reads)
     proofs=sort!(unique(collect(values(table.rows))))
+    isnothing(table.completion_ref) || push!(proofs,table.completion_ref)
     work=copy(proofs)
-    isnothing(table.completion_ref) || push!(work,table.completion_ref)
     seen=Set{String}()
     refs=Set{String}()
     while !isempty(work)
@@ -180,7 +182,7 @@ function apply_relation_impacts!(evaluation;changed=(),updates=())
     hits=affected_by(evaluation.dependencies;changed,updates,proof_live=live)
     for h in hits
         h.origin.kind in (:relation_expression,:relation_query) && h.origin.scope==scope_identity(evaluation.scope) || continue
-        h.status==:preserved && isempty(updates) && continue
+        h.status==:preserved && all(cause->cause.kind==:read,h.causes) && continue
         push!(evaluation.dependencies.invalid,h.id)
         if h.origin.kind==:relation_expression
             ledger=COMPRESSION_RUN[]
@@ -246,12 +248,15 @@ function live_relation_table(evaluation,table)
     isempty(evaluation.withdrawn) && return table
     memo = Dict{String,Union{Nothing,String}}()
     rows = Dict{Tuple,String}()
+    unchanged=true
     for (row,id) in table.rows
         live = live_relation_witness!(evaluation,id,memo)
         isnothing(live) || (rows[row]=live)
+        unchanged &= live==id
     end
     completion = isnothing(table.completion_ref) ? nothing :
         live_relation_witness!(evaluation,table.completion_ref,memo)
+    unchanged && completion==table.completion_ref && return table
     complete = !isnothing(completion) && length(rows)==length(table.rows)
     return RelationTable(table.columns,table.scope,rows,table.enumerated && complete,
         table.domain_complete && complete,table.witnesses_complete,complete ? completion : nothing,table.role)
@@ -777,10 +782,26 @@ end
 relation_sorted_range_digest(table,selected) = semantic_hash([table.columns,table.enumerated,
     table.domain_complete,table.witnesses_complete,selected])
 
+function indexed_relation_range(evaluation,table,pattern;materialize=false)
+    # A witness view produced after withdrawal is transient.
+    index = isempty(evaluation.withdrawn) ? table_postings(evaluation,table) : nothing
+    previous=isnothing(index) ? nothing : get(index.ranges,pattern,nothing)
+    if !isnothing(previous) && (!materialize || !isnothing(previous.rows))
+        return previous
+    end
+    matches=relation_matching_rows(evaluation,table,pattern;indexed=!isnothing(index))
+    rows = Tuple{Tuple,String}[(row,ref) for (row,ref) in matches]
+    sort!(rows;by=canonical_bytes)
+    digest=relation_sorted_range_digest(table,rows)
+    result=(;digest,rows=materialize ? rows : nothing)
+    isnothing(index) || (index.ranges[pattern]=result)
+    return result
+end
+
 function read_relation_range!(evaluation::RelationEvaluation,name,pattern::Tuple)
     table = live_relation_table(evaluation,evaluation.atoms[name])
-    matching = relation_matching_rows(evaluation,table,pattern)
-    read = RelationRead(name,table.scope,pattern,relation_range_digest(table,pattern;matching),table.completion_ref)
+    range=indexed_relation_range(evaluation,table,pattern)
+    read = RelationRead(name,table.scope,pattern,range.digest,table.completion_ref)
     evaluation.reads[(name,pattern)] = read
     return table
 end
@@ -792,21 +813,15 @@ function relation_read_current(read::RelationRead,evaluation::RelationEvaluation
     isnothing(read.digest) && return false
     live = live_relation_table(evaluation,table)
     return (!preserve_proof || live.completion_ref == read.completion_ref) &&
-        read.digest == relation_range_digest(live,read.pattern)
+        read.digest == indexed_relation_range(evaluation,live,read.pattern).digest
 end
 
 function relation_page!(evaluation,name,pattern::Tuple,limit;cursor=nothing)
     positive_integer(limit) || throw(ArgumentError("Invalid relation page size"))
     table = live_relation_table(evaluation,evaluation.atoms[name])
-    index = table_postings(evaluation,table)
-    range = get!(index.ranges,pattern) do
-        rows = Tuple{Tuple,String}[(row,ref) for (row,ref) in relation_matching_rows(evaluation,table,pattern)]
-        sort!(rows;by=canonical_bytes)
-        digest = relation_sorted_range_digest(table,rows)
-        binding = semantic_hash([name,scope_identity(table.scope),pattern,digest])
-        (;rows,digest,binding)
-    end
-    rows,digest,binding = range.rows,range.digest,range.binding
+    range=indexed_relation_range(evaluation,table,pattern;materialize=true)
+    rows,digest = range.rows,range.digest
+    binding=semantic_hash([name,scope_identity(table.scope),pattern,digest])
     read = RelationRead(name,table.scope,pattern,digest,table.completion_ref)
     evaluation.reads[(name,pattern)] = read
     offset = isnothing(cursor) ? 0 : cursor isa AbstractDict ? get(cursor,"next",nothing) : nothing
@@ -834,10 +849,14 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
         merge!(evaluation.reads,reads)
         isnothing(parent) || merge!(parent,reads)
     end
+    function is_atom(node)
+        get(node,"kind",nothing)=="Call" || return false
+        head=node["operator"]
+        return !haskey(definitions,head) && registry[head]["descriptor"]["kind"]=="Atom"
+    end
     function evaluate(node,parent=nothing)
         get(node,"kind",nothing) == "Call" || error("Expected relation operator")
-        name = node["operator"]
-        if !haskey(definitions,name) && registry[name]["descriptor"]["kind"] == "Atom"
+        if is_atom(node)
             return apply(node,parent)
         end
         key = (identity,wire_text(node))
@@ -869,7 +888,7 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
         isnothing(parent) || merge!(parent,reads)
         return table
     end
-    function apply(node,reads)
+    function apply(node,reads;range=nothing)
         node["kind"] == "Call" || error("Expected relation operator")
         name = node["operator"]
         if haskey(definitions,name)
@@ -883,7 +902,7 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
         header = query_columns(signature,op["output"])
         result = if operation == "Atom"
             name = bound_relation_atom(evaluation,layout,only(node["args"]))
-            pattern = ntuple(_ -> nothing,length(header))
+            pattern = isnothing(range) ? ntuple(_ -> nothing,length(header)) : range
             table = if haskey(evaluation.atoms,name)
                 read_relation_range!(evaluation,name,pattern)
             else
@@ -897,7 +916,14 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
             table
         else
             operation=="ExpectedRows" && purpose!=:prediction && error("ExpectedRows requires a prediction consumer")
-            args = [evaluate(child,reads) for child in node["args"]]
+            args = if operation=="SelectEqual" && isnothing(get(layout,"right",nothing)) && is_atom(only(node["args"]))
+                child=only(node["args"])
+                input_header=query_columns(signature,registry[child["operator"]]["output"])
+                pattern=only(relation_input_ranges(operation,layout,ntuple(_->nothing,length(header)),[input_header]))
+                [apply(child,reads;range=pattern)]
+            else
+                [evaluate(child,reads) for child in node["args"]]
+            end
             table = if operation == "ExpectedRows"
                 exact_expected_rows(evaluation,args,op,header,registry,definitions)
             elseif operation == "Join"

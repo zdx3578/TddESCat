@@ -135,7 +135,7 @@ function execute_output_relation(image,evaluation)
         end
     end
     isnothing(COMPRESSION_RUN[]) && return direct()
-    atoms=sort!([(k,relation_range_digest(t,ntuple(_->nothing,length(t.columns))),t.completion_ref)
+    atoms=sort!([(k,indexed_relation_range(evaluation,t,ntuple(_->nothing,length(t.columns))).digest,t.completion_ref)
         for (k,t) in evaluation.atoms];by=first)
     reads=[semantic_hash(scope_identity(evaluation.scope)),semantic_hash(atoms),semantic_hash(image.program)]
     return compression_choice(:relation,"effect-image/"*content_hash(image.program),reads,direct,streamed,same_relation;
@@ -1619,7 +1619,7 @@ function evaluate_relation_predicate(predicate::RelationPredicate,frame,binding,
 end
 
 
-const OUTPUT_PREDICTION_CATALOG_VERSION=5
+const OUTPUT_PREDICTION_CATALOG_VERSION=6
 
 function before_residual_header(signature,definition)
     definition["parameter_sorts"]==["SceneBefore"] || return nothing
@@ -1654,7 +1654,14 @@ output_probe(image) = get(image,:prediction_probe,get(image,:attribute_probe,not
 
 """Freeze the pre-action algebra shared by the open scalar and relational generators."""
 function output_construction_language(family,library;access=nothing)
-    key=isnothing(library) ? nothing : (library.snapshot.version,family)
+    methods=isnothing(library) ? () : get(library,:methods,())
+    key=if isnothing(library)
+        nothing
+    else
+        revision=isempty(methods) ? library.snapshot.version :
+            semantic_hash([library.snapshot.version,[m["id"] for m in methods]])
+        (revision,family)
+    end
     if !isnothing(access) && !isnothing(key) && haskey(access.languages,key)
         cached=access.languages[key]
         get(cached,:version,0)==OUTPUT_PREDICTION_CATALOG_VERSION && return cached
@@ -1731,7 +1738,7 @@ function output_construction_language(family,library;access=nothing)
             merge_semantic_signature!(sig,scoped.signature)
         end
     end
-    result=(;sig,entries,output,version=OUTPUT_PREDICTION_CATALOG_VERSION)
+    result=(;sig,entries,methods,output,version=OUTPUT_PREDICTION_CATALOG_VERSION)
     isnothing(access) || isnothing(key) || (access.languages[key]=result)
     return result
 end
@@ -2112,15 +2119,36 @@ function bind_partition_publication!(knowledge,task,partition,definition,proof,i
     end
 end
 
-function matching_construction_publication(owner,definition,origin)
-    owner.kind==:construction_residual && !isnothing(origin) || return nothing
+function bind_method_publication!(knowledge,task,rows,definition,proof,invoked)
+    isempty(invoked) && return
+    methods=sort!(unique(invoked))
+    question=task.base_question
+    id="construction-method-application/"*semantic_hash([question,definition,proof,methods])
+    haskey(knowledge.dependencies.owners,id) && return
+    sources=sort!(residual_source_reference.(rows);by=s->s.event)
+    receipts=[construction_receipt_ref(knowledge,s) for s in sources]
+    origin=(;kind=:construction_method_application,key=question,task.family,receipts,
+        source_set=response_digest(receipts),status=:awaiting_independent_receipt,uses=NamedTuple[],
+        publications=[(;definition,proof,methods)])
+    reads=[question;definition;methods;[s.event for s in receipts];[s.before for s in receipts]]
+    write_construction_owner!(knowledge,id,origin;reads=unique!(reads),watches=())
+end
+
+function matching_construction_publication(owner,definition,origin;head=true)
+    owner.kind in (:construction_residual,:construction_method_application) && !isnothing(origin) || return nothing
     publications=get(owner,:publications,())
     at=findfirst(publications) do p
-        p.definition==definition && (origin.question==owner.key && origin.evidence==p.proof ||
+        direct=owner.kind==:construction_residual || head
+        p.definition==definition && (direct && origin.question==owner.key && origin.evidence==p.proof ||
             any(a->a.definition==p.definition && a.question==owner.key && a.evidence==p.proof,
                 get(origin,:ancestor_evidence,())))
     end
     return isnothing(at) ? nothing : publications[at]
+end
+
+function construction_lineage_row(problem,query,definition,question,publication)
+    row=(;problem,query,definition,question,proof=publication.proof)
+    return hasproperty(publication,:methods) ? merge(row,(;publication.methods)) : row
 end
 
 function freeze_construction_use_lineage(knowledge,claims)
@@ -2133,31 +2161,60 @@ function freeze_construction_use_lineage(knowledge,claims)
         isnothing(origin) && continue
         hits=get!(()->affected_by(index;changed=(read.definition,)),by_definition,read.definition)
         for hit in hits
-            published=matching_construction_publication(hit.origin,read.definition,origin)
+            published=matching_construction_publication(hit.origin,read.definition,origin;
+                head=read.definition==first(q.output_reads).definition)
             isnothing(published) && continue
             key=(hit.id,q.query_ref,read.definition)
             key in seen && continue
             push!(seen,key)
-            push!(lineage,(;problem=hit.id,query=q.query_ref,read.definition,question=hit.origin.key,proof=published.proof))
+            push!(lineage,construction_lineage_row(hit.id,q.query_ref,read.definition,hit.origin.key,published))
         end
     end
     return sort!(lineage;by=r->(r.problem,r.query,r.definition))
+end
+
+function construction_settlement_lineage(index,q,frozen)
+    if !isnothing(frozen)
+        return get(frozen,q.query_ref,())
+    end
+    rows=NamedTuple[]
+    origin=get(q,:qualification_origin,nothing)
+    for read in get(q,:output_reads,()), hit in affected_by(index;changed=(read.definition,))
+        proof=matching_construction_publication(hit.origin,read.definition,origin;
+            head=read.definition==first(q.output_reads).definition)
+        isnothing(proof) || push!(rows,construction_lineage_row(hit.id,q.query_ref,read.definition,hit.origin.key,proof))
+    end
+    return rows
 end
 
 function settle_construction_consumers!(knowledge,forecasts,checks,event,group,decision,contracts;groups)
     by_query=Dict(c.query_ref=>c for c in checks if !isnothing(c.query_ref))
     index=knowledge.dependencies
     results=NamedTuple[]
-    for f in forecasts, q in f.claims, read in get(q,:output_reads,())
+    frozen = if haskey(decision,"construction_use_lineage")
+        rows=Dict{String,Vector{NamedTuple}}()
+        for row in decision["construction_use_lineage"]
+            push!(get!(Vector{NamedTuple},rows,row.query),row)
+        end
+        rows
+    end
+    for f in forecasts, q in f.claims
         c=get(by_query,q.query_ref,nothing)
         isnothing(c) && continue
+        lineage=construction_settlement_lineage(index,q,frozen)
+        isempty(lineage) && continue
         q.before_ref==event["before_ref"] && q.action==event["action"] ||
             error("Construction consumer changed its frozen action")
-        for hit in affected_by(index;changed=(read.definition,))
-            r=hit.origin
-            origin=get(q,:qualification_origin,nothing)
-            proof=matching_construction_publication(r,read.definition,origin)
-            isnothing(proof) && continue
+        for reading in lineage
+            owner=get(index.owners,reading.problem,nothing)
+            isnothing(owner) && continue
+            r=owner.origin
+            r.kind in (:construction_residual,:construction_method_application) && r.key==reading.question || continue
+            publications=get(r,:publications,())
+            at=findfirst(p->p.definition==reading.definition && p.proof==reading.proof,publications)
+            isnothing(at) && continue
+            proof=publications[at]
+            get(reading,:methods,())==get(proof,:methods,()) || error("Construction method changed its frozen definition")
             independent=!isnothing(group) && all(r.receipts) do s
                 !isnothing(s.cutoff) && s.cutoff<event["sequence"] && !isnothing(s.group) &&
                     s.group!=group && s.event!=event["event_id"] && s.before!=event["before_ref"]
@@ -2167,20 +2224,20 @@ function settle_construction_consumers!(knowledge,forecasts,checks,event,group,d
             adopted=any(p->get(p,:query_ref,nothing)==q.query_ref,decision["adopted_proofs"])
             purpose=adopted ? :control : any(k->q.query_ref in k.queries,contracts) ? :accompanying : :prediction
             training=[(;s.event,s.before,s.response,s.cutoff,s.group) for s in r.receipts]
-            use=(;problem=hit.id,question=r.key,r.source_set,proof=proof.proof,training,definition=read.definition,
+            use=(;reading.problem,question=r.key,r.source_set,proof=proof.proof,training,reading.definition,
                 q.definition_version,query=q.query_ref,purpose,
                 event=event["event_id"],before=event["before_ref"],response=event["response_blob"],
                 action=event["action"],cutoff=event["sequence"],c.status,independent,group)
             hasproperty(proof,:factors) && (use=merge(use,(;proof.factors)))
+            hasproperty(proof,:methods) && (use=merge(use,(;proof.methods)))
             use in r.uses && continue
             status=r.status
             if independent && q.holds===true && q.guard=="proven"
                 c.status==:supported && (status=:adopted)
                 c.status==:refuted && (status=:externally_limited)
             end
-            old=index.owners[hit.id]
-            write_construction_owner!(knowledge,hit.id,merge(r,(;status,uses=[r.uses;use]));
-                reads=[old.reads;use.event;use.query],watches=old.watches)
+            write_construction_owner!(knowledge,reading.problem,merge(r,(;status,uses=[r.uses;use]));
+                reads=[owner.reads;use.event;use.query],watches=owner.watches)
             push!(results,use)
         end
     end
@@ -2192,7 +2249,8 @@ function register_output_task!(knowledge,source_schema,model,family,root,selecto
     question=semantic_hash([root,selector])
     bank=knowledge.constructions
     haskey(bank.tasks,question) && return
-    front=typed_relation_catalog(question,language.sig,language.entries,output_atoms(family),language.output,sources)
+    front=typed_relation_catalog(question,language.sig,language.entries,output_atoms(family),language.output,sources;
+        methods=get(language,:methods,()))
     seeds=output_construction_seeds(front,family)
     bank.tasks[question]=(;front,selector,role_layout=layout,root,family,model,parent=source_schema,accepted=Set{String}(),seeds,
         inherited=Set{String}(),base_question=question,domain=knowledge.trial_scope,
@@ -2204,11 +2262,14 @@ end
 
 function register_output_construction_interest!(knowledge,task)
     kinds=Set{String}()
+    headers=Set{String}()
     for r in task.front.rules, s in [r.result;r.inputs]
         (startswith(s,"scalar/") || startswith(s,"relation/")) && push!(kinds,last(split(s,'/')))
+        r.kind in (:image,:joint_image) && push!(headers,r.symbol)
     end
     space="typed-output-construction"
     watches=NamedTuple[(;kind=:interest,space,pattern=(s,)) for s in sort!(collect(kinds))]
+    append!(watches,[(;kind=:interest,space,pattern=("method",header)) for header in sort!(collect(headers))])
     push!(watches,(;kind=:interest,space,pattern=("before-relation",string(task.family))))
     question=task.base_question
     sources=task.front.sources
@@ -2901,13 +2962,16 @@ end
 
 function stage_output_catalog!(knowledge,original,language,introduced)
     registered=Set(e["stable_id"] for e in language.entries)
+    methods=get(language,:methods,())
+    any(in(introduced),registered) || any(m->m["id"] in introduced,methods) || return
+    front=typed_relation_catalog(original.base_question,language.sig,language.entries,
+        output_atoms(original.family),language.output,original.front.sources;methods)
+    union!(registered,(r.symbol for r in front.rules if r.kind==:method))
     fresh=intersect(registered,introduced)
     isempty(fresh) && return
     key=semantic_hash([original.base_question,sort!(collect(registered))])
     bank=knowledge.constructions
     haskey(bank.tasks,key) && return
-    front=typed_relation_catalog(original.base_question,language.sig,language.entries,
-        output_atoms(original.family),language.output,original.front.sources)
     front.introduced=fresh
     front.tested=original.front.tested
     candidates=output_construction_seeds(front,original.family)
@@ -2926,6 +2990,19 @@ function stage_output_catalog!(knowledge,original,language,introduced)
     new_probe && sort!(seeds;by=image->output_probe(image) ∉ fresh)
     bank.tasks[key]=merge(original,(;front,seeds,inherited=fresh,prediction_catalog_version=language.version))
     push!(bank.queue,key)
+end
+
+function stage_output_methods!(knowledge,library,methods)
+    isempty(methods) && return
+    space="typed-output-construction"
+    updates=[(;kind=:interest,space,values=("method",m["header"]),id=m["id"]) for m in methods]
+    for hit in affected_by(knowledge.dependencies;updates)
+        hit.origin.kind==:typed_construction || continue
+        original=get(knowledge.constructions.tasks,hit.origin.key,nothing)
+        isnothing(original) && continue
+        language=output_construction_language(original.family,library;access=knowledge.access)
+        stage_output_catalog!(knowledge,original,language,Set(change.id for change in hit.causes))
+    end
 end
 
 function stage_output_catalogs!(knowledge,library,added)
@@ -3041,6 +3118,8 @@ function reopen_prediction_catalog!(knowledge,task,library)
     introduced=Set(e["stable_id"] for e in language.entries if
         e["stable_id"] ∉ old && (scene_prediction_definition(e["definition"],registry) ||
             !isnothing(before_residual_vocabulary(language.sig,language.entries,e["stable_id"],task.family))))
+    used=Set(r.symbol for r in task.front.rules if r.kind==:method)
+    union!(introduced,(m["id"] for m in language.methods if m["id"] ∉ used))
     return stage_output_catalog!(knowledge,task,language,introduced)
 end
 

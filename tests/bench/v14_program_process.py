@@ -400,6 +400,16 @@ def order_read(info,state,ref,sequence,cutoff):
     closed = {tuple(r) for r in checkpoint["closed"]}
     missing = {(r["axis"],r["domain"]) for r in require}-closed
     verify(set(map(tuple,info["missing"]))==missing,"Indexed range falsely claims completeness")
+    if "shared_conflict" in info:
+        conflict = None
+        if not maybe and not missing:
+            failed = next(i for i in range(1,len(require)+1) if not natural_join(possible[:i]))
+            axes = [dict(axis=r["axis"],domain=r["domain"],candidates=len(rows))
+                    for r,rows in zip(require[:failed],possible[:failed])]
+            variables = sorted({k for factor in possible[:failed] for row in factor for k in row})
+            conflict = dict(failed=failed,axes=axes,variables=variables,
+                            reason="empty_dimension" if not possible[failed-1] else "no_shared_assignment")
+        verify(info["shared_conflict"]==conflict,"Association closure did not identify its first shared binding conflict")
     exact = {json.loads(row)["instance"] for row in yes}
     eligible = info["eligible"]
     ranked=info["ranked"]
@@ -1082,6 +1092,13 @@ class Fairness:
         expected_ranked=expected | {p["question"] for p in aliases if vote_domain(p) in active_votes}
         expected.update(arb.get("shared_context_questions",()))
         expected.update(arb.get("program_binding_questions",()))
+        phase = arb.get("phase_companion")
+        if phase is not None:
+            question = phase["question"]
+            verify(phase["source"]=="relation" and phase["reason"]=="test_phase_response" and
+                   phase["action"]==event["action"] and question in arb["served"] and question not in expected_ranked,
+                   "A companion phase read claimed a dispatch vote")
+            expected.add(question)
         shared={p["question"] for p in candidates if p.get("repair_probe") and p["action"]==arb["choice"]["action"]}
         verify(shared==set(arb.get("repair_questions",())), "Selected action omitted an available open revision reading")
         expected.update(shared)
@@ -1113,6 +1130,14 @@ class Fairness:
         if retired or compatible:
             verify(expected_ranked==set(arb.get("ranking_ready",())), "The refutation round changed its competing questions")
         ranked = expected_ranked if retired or compatible else frozen
+        if arb.get("coverage_service_version") == 1:
+            ready_offers = [p for p in offers if p["question"] in ranked]
+            coverage_start = (not active and not continued and
+                              not arb.get("history_continuations") and not arb.get("history_starts") and
+                              not any(p["control"] for p in ready_offers) and
+                              any(p["unvisited"] and p["unit"] == "public_coverage" for p in ready_offers))
+            verify(arb.get("coverage_start") is coverage_start,
+                   "New-round public coverage changed a committed observation or lost the unvisited command")
         choice = select_frozen_offer(offers,ranked,arb["service_index"],priority=priority,compatible=compatible,
                                      arbitration=arb,check_report=True)
         verify(choice==arb["choice"] and choice["action"]==event["action"],
@@ -1167,6 +1192,24 @@ def public_receipt(response):
     return semantic_digest([public_context(response),middle])
 
 
+def checked_confirmed_action_domain(available, action, visited, coverage):
+    known = {tuple(action)} | set(visited or ())
+    valid = all(a in available and (0 <= x < 64 and 0 <= y < 64 if a == 6 else (x, y) == (-1, -1))
+                for a, x, y in known)
+    rows = []
+    for action_id in available:
+        legal = 4096 if action_id == 6 else 1
+        confirmed = sum(a == action_id for a, _, _ in known)
+        rows.append(dict(id=action_id, legal=legal, confirmed=confirmed,
+                         unvisited=None if visited is None else legal-confirmed))
+    expected = dict(version=1, scope="current_confirmation" if visited is None else "frozen_context_and_history",
+                    confirmed_key=action, actions=rows)
+    receives_clicks = any(r["id"] == 6 and r["unvisited"] for r in rows)
+    verify(valid and coverage["domain"]["confirmed_actions"] == expected
+           and ("unprobed_click_coordinates" in coverage["obligations"]) == receives_clicks,
+           "Ordinary action coverage differs from the original complete commands")
+
+
 class CoverageHistory:
     def __init__(self):
         self.rows={}
@@ -1193,6 +1236,7 @@ class CoverageHistory:
         frozen=dec.get("context_coverage")
         final=((check.get("coverage") or {}).get("domain") or {}).get("context_coverage")
         gain=None
+        visited=None
         if frozen is not None:
             history=frozen["history"]; scope=history["scope"]
             verify(isinstance(scope["width"],int) and scope["width"]>=0 and isinstance(scope["receipts"],bool),
@@ -1244,6 +1288,9 @@ class CoverageHistory:
                     state.record("P22","initial_frontier",ref)
                 if 6 in available:
                     state.record("P22","legal_points",ref)
+
+        if dec.get("action_domain_coverage_version") == 1:
+            checked_confirmed_action_domain(available, action_key, visited, check["coverage"])
 
         self.rows[ref]=(self.previous,action_key,public_receipt(after))
         self.contexts[context].append(ref)

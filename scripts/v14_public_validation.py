@@ -844,6 +844,15 @@ def typed_publication_training_reads(proof):
     return reads
 
 
+def typed_method_training_reads(read_training, proof):
+    if not proof.get("method_applications"):
+        return set()
+    read_methods = getattr(read_training, "method_reads", None)
+    if read_methods is None:
+        raise ValueError("Ordinary query lacks its construction method publication")
+    return read_methods(proof)
+
+
 def checked_prediction_training_ancestry(query, head, training, origin, prediction, read_training, cache):
     from tests.bench.v16_relation_evidence import scene_prediction_definition
 
@@ -860,6 +869,7 @@ def checked_prediction_training_ancestry(query, head, training, origin, predicti
                 raise ValueError("Prediction ancestor substituted its original definition")
             expected.append(dict(definition=ref, question=proof["question"], evidence=proof["evidence_ref"]))
             reads.update(typed_publication_training_reads(proof))
+            reads.update(typed_method_training_reads(read_training, proof))
         cache[key] = expected, reads
     expected, reads = cache[key]
     if origin.get("ancestor_evidence", []) != expected:
@@ -948,6 +958,9 @@ def checked_typed_control_source(query, frozen, head, evidence, adopted, predict
         proof = read_training(head["definition"], origin["evidence"], origin["question"])
         if not {s[k] for s in proof["samples"] for k in ("before", "event")} <= set(training):
             raise ValueError("Typed qualification omitted its original construction receipts")
+        method_reads = typed_method_training_reads(read_training, proof)
+        if not method_reads <= set(training) or not method_reads <= set(prediction["event_reads"]):
+            raise ValueError("Ordinary query omitted its construction method receipts")
     if require_training_ancestry or "ancestor_evidence" in origin:
         checked_prediction_training_ancestry(query,head,training,origin,prediction,read_training,{} if cache is None else cache)
     joint = query["expression"].get("joint_output")
@@ -2511,25 +2524,75 @@ def checked_construction_probe(contract, row, decision, prediction, event, prior
     return ("resolved","construction_hold_refuted") if status=="changed" else ("pending","construction_hold_observed")
 
 
+def construction_method_ids(proof):
+    from tests.bench.v14_numeric_process import construction_method_references
+
+    return sorted({ref for use in proof.get("method_applications", ())
+                   for ref in construction_method_references(use["term"])})
+
+
+CONSTRUCTION_METHOD_APPLICATION = "construction-method-application/"
+
+
+def expected_construction_method_lineage(declarations, frozen_proofs):
+    if frozen_proofs is None:
+        return {}
+    lineage = {}
+    for query in declarations.values():
+        reads = query.get("output_reads", ())
+        origin = query.get("qualification_origin")
+        if not reads or origin is None:
+            continue
+        origins = [dict(definition=reads[0]["definition"], question=origin["question"], evidence=origin["evidence"]),
+                   *origin.get("ancestor_evidence", ())]
+        actual = {read["definition"] for read in reads}
+        for source in origins:
+            definition, question, evidence = (source[k] for k in ("definition", "question", "evidence"))
+            if definition not in actual:
+                continue
+            try:
+                proof = frozen_proofs(definition, evidence, question)
+            except ValueError:
+                continue
+            methods = construction_method_ids(proof)
+            if not methods:
+                continue
+            typed_method_training_reads(frozen_proofs, proof)
+            problem = CONSTRUCTION_METHOD_APPLICATION + semantic_digest([question, definition, evidence, methods])
+            ref = query["query_ref"]
+            lineage[problem, ref, definition] = dict(problem=problem, query=ref, definition=definition,
+                                                     question=question, proof=evidence, methods=methods)
+    return lineage
+
+
 def construction_use_coverage(decision, check, prediction, event, verified, frozen_proofs):
     """Determine expected use from the frozen publication and the actual picked read."""
     frozen = decision.get("construction_use_lineage")
-    if frozen is None:
-        return dict(status="historical_lineage_unavailable", expected=[], missing=[], unexpected=[], pending=[])
     declarations = {q["query_ref"]: q for q in decision.get("effect_declarations", ())}
+    method_lineage = expected_construction_method_lineage(declarations, frozen_proofs)
+    if frozen is None and not method_lineage:
+        return dict(status="historical_lineage_unavailable", expected=[], missing=[], unexpected=[], pending=[])
+    frozen_rows = {}
+    for row in frozen or ():
+        identity = tuple(row[k] for k in ("problem", "query", "definition"))
+        if identity in frozen_rows:
+            raise ValueError("Frozen construction lineage repeated its declared output")
+        if (frozen_proofs is not None and identity[0].startswith(CONSTRUCTION_METHOD_APPLICATION)
+                and method_lineage.get(identity) != row):
+            raise ValueError("Frozen construction method lineage differs from its dispatch publication")
+        frozen_rows[identity] = row
+    missing_lineage = method_lineage.keys() - frozen_rows.keys()
     question_reads = {q for c in decision.get("question_contracts", ()) for q in c["queries"]}
     adopted = {p.get("query_ref") for p in decision["adopted_proofs"]}
     outcomes = {row.get("query_ref"): row for row in check.get("effect_query_checks", ())}
     query_scope = set(prediction["query_scope"])
     reader_sources = set(prediction["event_reads"])
-    expected, pending, seen = {}, [], set()
-    for row in frozen:
-        identity = tuple(row[k] for k in ("problem", "query", "definition"))
+    expected, pending = {}, []
+    for identity, row in (frozen_rows | method_lineage).items():
         _, query, definition = identity
         declaration = declarations.get(query)
-        if identity in seen or declaration is None:
-            raise ValueError("Frozen construction lineage repeated or changed its declared output")
-        seen.add(identity)
+        if declaration is None:
+            raise ValueError("Frozen construction lineage changed its declared output")
         origin = declaration.get("qualification_origin") or {}
         direct = (origin.get("question"), origin.get("evidence")) == (row["question"], row["proof"])
         ancestry = any((a["definition"], a["question"], a["evidence"]) == (definition, row["question"], row["proof"])
@@ -2564,7 +2627,8 @@ def construction_use_coverage(decision, check, prediction, event, verified, froz
                 for row in (check.get("public_relation_feedback") or {}).get("construction_uses") or ()}
     waiting = {tuple(row[k] for k in ("problem", "query", "definition")) for row in pending
                if row["state"] in ("publication_unavailable_at_dispatch", "frozen_read_without_settlement")}
-    return dict(status="compared", expected=list(expected.values()), missing=sorted(expected.keys() - reported),
+    missing = (expected.keys() - reported) | (expected.keys() & missing_lineage)
+    return dict(status="compared", expected=list(expected.values()), missing=sorted(missing),
                 unexpected=sorted(reported - expected.keys() - waiting), pending=pending)
 
 
@@ -2572,7 +2636,7 @@ def checked_construction_consumers(decision,check,prediction,event,verified,rece
                                    *, frozen_proofs=None, coverage=None):
     results=(check.get("public_relation_feedback") or {}).get("construction_uses",())
     unexpected = set()
-    if decision.get("construction_use_lineage") is not None:
+    if decision.get("construction_use_lineage") is not None or frozen_proofs is not None:
         compared = construction_use_coverage(decision, check, prediction, event, verified, frozen_proofs)
         if coverage is not None:
             coverage.update(compared)
@@ -2608,6 +2672,12 @@ def checked_construction_consumers(decision,check,prediction,event,verified,rece
                 not set(q["reads"])<=set(prediction["event_reads"])):
             raise ValueError("Construction was credited before it was read on the ordinary command")
         published=proofs(use["definition"],use["proof"],use["question"])
+        methods=(construction_method_ids(published)
+                 if use["problem"].startswith(CONSTRUCTION_METHOD_APPLICATION) else [])
+        if use.get("methods", []) != methods:
+            raise ValueError("Ordinary consumer changed its published construction methods")
+        if methods and not typed_method_training_reads(frozen_proofs, published) <= set(q["reads"]):
+            raise ValueError("Ordinary consumer omitted its construction method dependencies")
         training=use["training"]
         if {s["event"] for s in training}!={s["event"] for s in published["samples"]} or len(training)!=len(published["samples"]):
             raise ValueError("Construction use silently changed the contested source population")
@@ -4476,6 +4546,19 @@ def checked_phase_response_observation(check, event, prior, response):
     return expected
 
 
+def phase_contract_values(query, event, prior, after):
+    frames = after["frame"]
+    phases = len(query["response"])
+    if receipt_boundary(event, prior, after) != "continuous":
+        return [None] * phases
+    aligned = []
+    same = True
+    for frame in frames:
+        same = same and [len(frame), len(frame[0])] == query["shape"]
+        aligned.append(bytes(frame[y][x] for x, y in query["points"]).hex() if same else None)
+    return [aligned[i] if i < len(aligned) - 1 else None for i in range(phases - 1)] + aligned[-1:]
+
+
 def checked_phase_response(contract, row, event, prior, response, receipt, prediction):
     from tests.bench.v14_computation_process import action_key, frame_identity
 
@@ -4494,17 +4577,6 @@ def checked_phase_response(contract, row, event, prior, response, receipt, predi
 
     def pixel_values(frame):
         return bytes(frame[y][x] for x, y in points).hex()
-
-    def phase_values(source, before, after):
-        frames = after["frame"]
-        if receipt_boundary(source, before, after) != "continuous":
-            return [None] * phases
-        aligned = []
-        same = True
-        for frame in frames:
-            same = same and [len(frame), len(frame[0])] == query["shape"]
-            aligned.append(pixel_values(frame) if same else None)
-        return [aligned[i] if i < len(aligned) - 1 else None for i in range(phases - 1)] + aligned[-1:]
 
     def verdict(expected, observed):
         if any(o is not None and o != e for e, o in zip(expected, observed)):
@@ -4539,7 +4611,7 @@ def checked_phase_response(contract, row, event, prior, response, receipt, predi
             _, preceding = receipt(before["before_ref"])
             if receipt_boundary(before, preceding, input_packet) == "continuous":
                 prior_action = action_key(before["action"])
-        observed = phase_values(origin, input_packet, packet)
+        observed = phase_contract_values(query, origin, input_packet, packet)
         if (source["event"] in seen or not before["sequence"] < origin["sequence"] < last_sequence or
                 origin["before_ref"] != source["before"] or source["action"] != action_key(origin["action"]) or
                 source["previous"] != prior_action or source["available"] != sorted(input_packet["available_actions"]) or
@@ -4582,7 +4654,7 @@ def checked_phase_response(contract, row, event, prior, response, receipt, predi
                                      expected=predicted(kind, action_key(event["action"]), proof["previous"])))
     if proof["alternatives"] != alternatives or len({tuple(a["expected"]) for a in alternatives}) < 2:
         raise ValueError("Ordered phase command does not distinguish its surviving hypotheses")
-    values = phase_values(event, prior, response)
+    values = phase_contract_values(query, event, prior, response)
     verdicts = [dict(kind=a["kind"], version=a["version"], result=verdict(a["expected"], values))
                 for a in alternatives]
     observed = dict(scope=proof["scope"], event=event["event_id"], before_ref=event["before_ref"],
@@ -4595,6 +4667,64 @@ def checked_phase_response(contract, row, event, prior, response, receipt, predi
     if {"refuted", "supported"} <= statuses:
         return "resolved", "phase_predictions_distinguished"
     return "pending", "phase_response_unread_or_indistinguishable"
+
+
+def checked_phase_companion(arbitration, contracts, event, receipt, *, required):
+    from tests.bench.v14_computation_process import action_key
+
+    if required and "phase_companion" not in arbitration:
+        raise ValueError("The ordinary phase observation decision was omitted")
+    companion = arbitration.get("phase_companion")
+    if companion is None and not required:
+        return
+    action = event["action"]
+    offers = [p for p in arbitration["candidates"]
+              if p["ready"] and p["source"] == "relation" and p["reason"] == "test_phase_response"]
+    served = {p["question"] for p in offers if p["action"] == action} & contracts.keys()
+    if served:
+        if companion is not None:
+            raise ValueError("One command duplicated its phase reader")
+        return
+    if companion is not None:
+        question = companion["question"]
+        contract = contracts.get(question)
+        obligation = companion["subject"][4]
+        if (companion["source"] != "relation" or companion["reason"] != "test_phase_response" or
+                companion["action"] != action or contract is None or
+                any(contract[k] != companion[k] for k in ("source","reason","subject","action")) or
+                contract["public_query"]["kind"] != "phase_response_contrast" or
+                question not in arbitration["ready"] or question in arbitration.get("ranking_ready", ()) or
+                question == arbitration["choice"]["question"] or
+                question != semantic_digest(["accompanying-phase-response",obligation["scope"],
+                                             action_key(action),obligation["previous"]])):
+            raise ValueError("A companion read changed the frozen ordinary decision")
+        if offers:
+            original = offers[0]["subject"][4]
+            fields = ("scope","before_ref","context","previous","query","sources")
+            if any(original[k] != obligation[k] for k in fields):
+                raise ValueError("A companion read changed the original comparison")
+        return
+    if not required or not offers or receipt is None:
+        return
+    observation = offers[0]["subject"][4]
+    query = observation["query"]
+    confirmed = []
+    for source in observation["sources"]:
+        old, raw = receipt(source["event"])
+        _, before = receipt(source["before"])
+        values = phase_contract_values(query,old,before,raw)
+        if (source["action"] == action_key(action) and source["previous"] == observation["previous"]
+                and (raw["state"] == "GAME_OVER" or None not in values)):
+            return
+        if values == query["response"]:
+            confirmed.append(source)
+    matches = {
+        "scene_invariant": True,
+        "current_command": any(s["action"] == action_key(action) for s in confirmed),
+        "preceding_command": any(s["previous"] == observation["previous"] for s in confirmed),
+    }
+    if len({matches[a["kind"]] for a in observation["alternatives"]}) > 1:
+        raise ValueError("The selected complete command omitted its available phase comparison")
 
 
 def checked_prefix_response(contract,row,decision,event,prior,response,receipt,prediction):
@@ -4748,28 +4878,38 @@ def checked_rebound_response(contract,row,event,prior,response,receipt,predictio
     return "pending","rebound_window_unresolved"
 
 
-def output_observation_proofs(public, *, evidence=None):
-    from tests.bench.v14_numeric_process import construction_publication
+def output_observation_proofs(public, *, evidence=None, methods=()):
+    from tests.bench.v14_numeric_process import construction_method_references, construction_publication
 
     @lru_cache(maxsize=1)
     def records():
-        rows = (construction_publication(public) or {}).get("evidence", ()) if evidence is None else evidence
+        record = (construction_publication(public) or {}) if evidence is None else dict(evidence=evidence, methods=methods)
         original, exact = {}, {}
-        for row in rows:
+        for row in record.get("evidence", ()):
             proof = row.get("typed_evidence")
             if proof:
                 ref = row["stable_id"]
                 original.setdefault(ref, proof)
                 exact[ref, proof["evidence_ref"], proof["question"]] = proof
-        return original, exact
+        return original, exact, {m["id"]: m for m in record.get("methods", ())}
 
     def lookup(ref, digest=None, origin=None):
-        original, exact = records()
+        original, exact, _ = records()
         proof = original.get(ref) if digest is None and origin is None else exact.get((ref,digest,origin))
         if proof is None:
             raise ValueError("Output observation lacks its original published proof")
         return proof
 
+    def method_reads(proof):
+        _, _, available = records()
+        invoked = {ref for use in proof.get("method_applications", ())
+                   for ref in construction_method_references(use["term"])}
+        if not invoked <= available.keys():
+            raise ValueError("Query used a construction method outside its frozen publication")
+        return {read for ref in invoked for read in available[ref]["reads"]}
+
+    lookup.method_reads = method_reads
+    lookup.has_methods = lambda: bool(records()[2])
     return lookup
 
 
@@ -4781,7 +4921,13 @@ def construction_proofs_by_dispatch(public):
         raw = read_public_file(public, Path("publication") / ("construction-" + publication + ".json"))[0]
         if hashlib.sha256(raw).hexdigest() != publication:
             raise ValueError("Frozen construction publication was modified")
-        return output_observation_proofs(public, evidence=json.loads(raw)["evidence"])
+        record = json.loads(raw)
+        if record.get("methods"):
+            from tests.bench.v14_numeric_process import verify_construction_methods
+
+            definitions = {entry["stable_id"]: entry["definition"] for entry in record["entries"]}
+            verify_construction_methods(record, definitions)
+        return output_observation_proofs(public, evidence=record["evidence"], methods=record.get("methods", ()))
 
     def before(event):
         path = Path("learning/cognitive-journal") / (event["before_ref"] + "-dispatch.json")
@@ -4794,6 +4940,24 @@ def construction_proofs_by_dispatch(public):
         return read(publication) if publication else None
 
     return before
+
+
+def construction_training_at_dispatch(read_original, read_dispatch):
+    @lru_cache(maxsize=1)
+    def frozen():
+        lookup = read_dispatch()
+        if lookup is None:
+            raise ValueError("Ordinary query lacks its frozen construction publication")
+        return lookup
+
+    def lookup(ref, digest=None, origin=None):
+        proof = read_original(ref, digest, origin)
+        if proof.get("method_applications") and frozen()(ref, digest, origin) != proof:
+            raise ValueError("Ordinary query changed the source construction after dispatch")
+        return proof
+
+    lookup.method_reads = lambda proof: frozen().method_reads(proof)
+    return lookup
 
 
 def read_output_observation_port(probe, event, prior, response, proofs, receipt, cache, aligned):
@@ -6002,7 +6166,7 @@ def checked_scientific_questions(arbitration, event, prior, cutoff=None, relatio
                 raise ValueError("Unqualified literal question entered arbitration")
         elif p.get("literal_count") is not None:
             raise ValueError("Literal score has no frozen evaluation registry")
-        cases=literal_prediction_cases(record) if arbitration.get("action_comparison_version")==1 and legal else None
+        cases=literal_prediction_cases(record) if arbitration.get("action_comparison_version") in (1,2) and legal else None
         if cases and len(cases)>=2:
             domain=dict(unit="excluded_models",target=scientific_comparison_domain(record,cases))
         if p["comparison_domain"] != domain or p["comparison_scope"] != digest(domain):
@@ -6078,7 +6242,7 @@ def checked_service_votes(arbitration, event, prior, *, required=False):
 
 def check_ledger(decision, check, event, prior, response, preceding_pending, *, interface_recoveries=None,
                  recovered_refutations=None, prior_sequence=None, require_literals=False, retired_controls=(),
-                 require_service_votes=False):
+                 require_service_votes=False, receipt=None, require_phase_companion=False):
     settled = check.get("question_settlement")
     if settled is None or "question_contracts" not in decision:
         return None
@@ -6097,6 +6261,7 @@ def check_ledger(decision, check, event, prior, response, preceding_pending, *, 
         if frozen_public_experiment(decision,event,prior,check) is None:
             raise ValueError("Literal distinction did not control the recorded comparison round")
     frozen = {c["question"]:c for c in decision["question_contracts"]}
+    checked_phase_companion(ready,frozen,event,receipt,required=require_phase_companion)
     outcomes = {r["question"]:r for r in settled["questions"]}
     pending = set(settled["before"])
     if (decision["pending_before"] != settled["before"] or preceding_pending is not None and pending != preceding_pending
@@ -9395,6 +9560,111 @@ def checked_endpoint_history_reinterpretations(event, relation, receipt):
     return len(used)
 
 
+def action_object_observation(event, previous, response, decision_sha):
+    """Rebuild the visible observation from the SDK frames and the frozen command."""
+    prior_event, prior = previous
+    boundary = receipt_boundary(event, prior, response)
+    source = dict(event=event["event_id"], before=event["before_ref"], pre_action_cutoff=prior_event["sequence"],
+                  observed_at=event["sequence"], command=event["command_ref"], action=event["action"],
+                  before_response=prior_event["response_blob"], response=event["response_blob"], decision=decision_sha)
+
+    def shape(frame):
+        return [len(frame), len(frame[0])]
+
+    def measured(before, after):
+        edits = screen_edits(before, after)
+        changed = len(edits)//4
+        return dict(changed=changed, held=len(after)*len(after[0])-changed, edits=hashlib.sha256(edits).hexdigest())
+
+    origin = last = prior["frame"][-1]
+    phases = []
+    continuous = boundary == "continuous"
+    for ordinal, frame in enumerate(response["frame"]):
+        extent=shape(frame)
+        alignment = boundary if ordinal == 0 and not continuous else (
+            "aligned" if shape(last) == extent else "changed_global_extent")
+        continuous &= alignment == "aligned"
+        phases.append(dict(phase=ordinal, extent=extent, alignment=alignment,
+                           adjacent=measured(last, frame) if alignment == "aligned" else None,
+                           from_before=measured(origin, frame) if continuous else None))
+        last = frame
+
+    def facts(packet):
+        return {key: packet.get(key) for key in ("state", "levels_completed", "win_levels", "available_actions", "full_reset")}
+
+    pixel_change = any(p["adjacent"] and p["adjacent"]["changed"] for p in phases)
+    public_change = any(prior[key] != response[key] for key in ("state", "levels_completed", "win_levels", "available_actions"))
+    alternatives = []
+    if pixel_change or public_change:
+        alternatives.extend(("current_command", "scene_dynamics"))
+        if boundary == "continuous" and prior_event["action"]["id"] > 0:
+            alternatives.append("preceding_command_or_delayed_effect")
+        if pixel_change:
+            alternatives.append("unbound_object_or_region")
+    body = dict(unit=semantic_digest(source), issued_at=event["event_id"], status="observed",
+                object=None, cause=None, alternatives=alternatives, open_world=True)
+    return dict(source=source, initial=dict(body, version=semantic_digest(body)), phases=phases,
+                public_facts=dict(before=facts(prior), after=facts(response)), boundary=boundary)
+
+
+def checked_action_object_unit(check, decision, previous, event, response, decision_sha, verified_questions, units):
+    """Rebuild both the original observation and every independently qualified later version."""
+    observation = action_object_observation(event, previous, response, decision_sha)
+    ref = event["event_id"]
+    if ref in units:
+        raise ValueError("An original action–object observation was counted more than once")
+    units[ref] = dict(observation=observation, latest=observation["initial"]["version"], work=set())
+    revisions = []
+
+    def add(source, evidence, history=()):
+        if source not in units:
+            raise ValueError("Action–object revision has no original confirmation")
+        state = units[source]
+        origin = state["observation"]["source"]
+        if evidence["work"] in state["work"]:
+            return
+        if origin["observed_at"] > event["sequence"]:
+            raise ValueError("Action–object revision reads an unconfirmed future source")
+        body = dict(unit=state["observation"]["initial"]["unit"], previous=state["latest"], source=source,
+                    issued_at=ref, issued_sequence=event["sequence"], pre_action_cutoff=origin["pre_action_cutoff"],
+                    source_reads=sorted({origin["before"],source,*history}), evidence=evidence)
+        version = semantic_digest(body)
+        revisions.append(dict(body, version=version))
+        state["latest"] = version
+        state["work"].add(evidence["work"])
+
+    # The caller independently verifies the new history against each old prefix.
+    relation = check.get("public_relation_feedback") or {}
+    for row in relation.get("history_reinterpretations", ()):
+        scope = row["scope"]
+        dependencies = [scope["transition"], scope["definition"]]
+        add(row["event"], dict(kind="endpoint_history_condition", source=row["event"], work=row["work"],
+                              scope=scope, dependencies=dependencies),
+            [row["reads"]["before"], *row["reads"]["prefix"]])
+
+    answers = {r["question"]:r for r in (check.get("question_settlement") or {}).get("questions", ())}
+    for contract in decision.get("question_contracts", ()):
+        q=contract.get("public_query") or {}
+        question=contract["question"]
+        if q.get("kind") != "phase_response_contrast" or verified_questions.get(question) not in (
+                ("resolved", "phase_predictions_distinguished"), ("resolved", "phase_predictions_refuted")):
+            continue
+        observed=answers[question]["observed"]
+        references=sorted({row["event"] for row in q["sources"]})
+        verdicts=observed["verdicts"]
+        dependencies=[question, *(v["version"] for v in verdicts), *references]
+        for source in [*references, ref]:
+            work=semantic_digest([ref, question, q["scope"], source])
+            add(source, dict(kind="phase_response_distinction", source=source, work=work,
+                             scope=q["scope"], question=question, reference_events=references,
+                             observed_values=observed["values"], verdicts=verdicts, dependencies=dependencies))
+
+    expected=dict(observation, contract_version=1, revisions=revisions)
+    if check.get("action_object_unit") != expected:
+        raise ValueError("Action–object observation or its independently rechecked versions differ from the original receipts")
+    return Counter(["observations", *(r["evidence"]["kind"] for r in revisions)])
+
+
 def audit_game(public, game, *, window_snapshot=None):
     from tests.bench.v14_computation_process import (
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
@@ -9419,6 +9689,7 @@ def audit_game(public, game, *, window_snapshot=None):
     reset_count = 0
     receipt_hashes = []
     history_reinterpretations=0
+    action_object_units, action_object_counts = {}, Counter()
     history_partitions = []
     frontier_visits = defaultdict(list)
     frontier_scopes = {}
@@ -9518,7 +9789,12 @@ def audit_game(public, game, *, window_snapshot=None):
     residual_routes={} if residual_omission_experiments and residual_omission_version in (3,4) else None
     effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
     effect_read_grouping=closure_session.get("effect_read_grouping_version",0)==1
-    phase_response_contract=closure_session.get("phase_response_contract_version",0)==1
+    action_object_version=closure_session.get("action_object_contract_version",0)
+    if type(action_object_version) is not int or action_object_version not in (0,1):
+        raise ValueError("Unsupported action–object contract version")
+    phase_response_version=closure_session.get("phase_response_contract_version",0)
+    if type(phase_response_version) is not int or phase_response_version not in (0,1,2):
+        raise ValueError("Unsupported ordered phase contract version")
     if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5,6,7):
         raise ValueError("Unsupported effect read dependency version")
     effect_read_origins={}
@@ -9564,7 +9840,10 @@ def audit_game(public, game, *, window_snapshot=None):
         raise ValueError("Unsupported serviceable question vote version")
     new_control_version=closure_session.get("control_use_collection_version",0)
     new_comparison_version=closure_session.get("action_comparison_version",0)
-    if any(type(v) is not int or v not in (0,1) for v in (new_control_version,new_comparison_version)):
+    coverage_service_version=closure_session.get("coverage_service_version",0)
+    if (type(new_control_version) is not int or new_control_version not in (0,1,2) or
+            type(new_comparison_version) is not int or new_comparison_version not in (0,1,2) or
+            type(coverage_service_version) is not int or coverage_service_version not in (0,1)):
         raise ValueError("Unsupported ordinary comparison or control collection version")
     prepared_experiments={}
     projected_continuations=[]
@@ -9697,8 +9976,20 @@ def audit_game(public, game, *, window_snapshot=None):
             binding_key = (context, action["id"], action.get("x"), action.get("y"))
             first_binding = binding_key not in attempted
             attempted.add(binding_key)
-            decision = json.loads((public / "decisions" / (command + ".json")).read_bytes())
+            decision_bytes = (public / "decisions" / (command + ".json")).read_bytes()
+            decision = json.loads(decision_bytes)
             check = json.loads((public / "checks" / (command + ".json")).read_bytes())
+            query_obligations=decision.get("abstract_query_obligations")
+            if query_obligations != check.get("abstract_query_obligations"):
+                raise ValueError("Receipt settlement changed the frozen abstraction queries")
+            if query_obligations is not None and any(
+                    row["before_ref"]!=event["before_ref"] or row["gap"]["action"] is not None or
+                    row["gap"]["reason"] not in ("query_disagreement", "no_public_distinguishing_command")
+                    for row in query_obligations):
+                raise ValueError("An unresolved abstraction query claimed a dispatch or another prefix")
+            if (closure_session.get("action_domain_coverage_version") == 1 and not closure_session["frozen"]
+                    and decision.get("action_domain_coverage_version") != 1):
+                raise ValueError("Ordinary action omitted its frozen coverage contract")
             if closure_session.get("indexed_residual_version", 0) >= 1 and not closure_session["frozen"]:
                 source_semantics["indexed_construction_questions"] += checked_transient_questions(
                     event, prior, response, check["public_relation_feedback"]["residual_questions"])
@@ -9804,7 +10095,8 @@ def audit_game(public, game, *, window_snapshot=None):
             raw_dispatch="verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions",())
             if not closure_session.get("frozen",False) and not raw_dispatch and (
                     arbitration.get("action_comparison_version",0)!=new_comparison_version or
-                    arbitration.get("control_use_collection_version",0)!=new_control_version):
+                    arbitration.get("control_use_collection_version",0)!=new_control_version or
+                    arbitration.get("coverage_service_version",0)!=coverage_service_version):
                 raise ValueError("Ordinary dispatch changed its comparison or control collection contract")
             if projected_qualification_version and typed_control_sources:
                 receipt_checker = None
@@ -9828,7 +10120,7 @@ def audit_game(public, game, *, window_snapshot=None):
             question_effects = {}
             construction_sources = checked_construction_sources(check,event,prior,response,
                 required=new_comparison_version==1 and not closure_session.get("frozen",False))
-            if phase_response_contract and not closure_session.get("frozen",False) and not raw_dispatch:
+            if phase_response_version and not closure_session.get("frozen",False) and not raw_dispatch:
                 checked_phase_response_observation(check,event,prior,response)
             joint_output_gains=[] if closure_session.get("cognitive_closure_version",0)>=26 or "joint_output_gains" in check else None
             output_observation_gains=[]
@@ -9859,7 +10151,9 @@ def audit_game(public, game, *, window_snapshot=None):
                 typed_output_feedback=typed_output_feedback,require_typed_output_reads=typed_outputs_version>=1,
                 learn_typed_outputs=not closure_session.get("frozen",False),read_joint_certificate=joint_certificate,
                 joint_output_gains=joint_output_gains,control_groups=control_groups if typed_control_sources else None,
-                read_training=read_output_proof if typed_control_sources else None,typed_control_gains=typed_control_gains,
+                read_training=construction_training_at_dispatch(read_output_proof,
+                    lambda: frozen_construction_proof(event)) if typed_control_sources else None,
+                typed_control_gains=typed_control_gains,
                 require_training_ancestry=require_training_ancestry,require_parent_comparisons=require_parent_comparisons,
                 residual_receipt=receipt if residual_omissions else None,validate_residual_proof=validate_residual_proof,
                 residual_omission_readings=residual_omission_readings,typed_control_validations=typed_control_validations,
@@ -9901,9 +10195,12 @@ def audit_game(public, game, *, window_snapshot=None):
                 if construction_coverage is None:
                     raise ValueError("Ordinary dispatch omitted its frozen construction lineage")
                 construction_coverage["status"] = "missing_frozen_lineage"
+            method_consumers_possible = any(q.get("qualification_origin") and q.get("output_reads")
+                for q in decision.get("effect_declarations", ())) and read_output_proof.has_methods()
             construction_consumers = checked_construction_consumers(
                 decision,check,prediction,event,verified_effects,receipt,read_output_proof,control_groups,physical_factors,
-                frozen_proofs=frozen_construction_proof(event) if lineage else None, coverage=construction_coverage)
+                frozen_proofs=frozen_construction_proof(event) if lineage or method_consumers_possible else None,
+                coverage=construction_coverage)
             construction_uses.extend(construction_consumers)
             checked_condition_comparison(decision,event,prior,receipt,preceding_control=preceding_control,
                                          decision_at=decision_at,prediction=prediction)
@@ -9978,7 +10275,7 @@ def audit_game(public, game, *, window_snapshot=None):
                     params=dict(receipt=receipt,registry=control_grants,groups=control_groups,
                                 before_typed=before_control_outputs,typed=control_outputs,role_bindings=role_bindings,
                                 frozen=closure_session.get("frozen",False))
-                    if arbitration.get("control_use_collection_version")==1:
+                    if arbitration.get("control_use_collection_version",0)>=1:
                         scoped_controls=checked_control_uses(decision,check,prediction,event,prior,response,facts,windows,**params)
                         scoped_control=scoped_controls.get(arbitration["choice"]["question"])
                     else:
@@ -10020,6 +10317,10 @@ def audit_game(public, game, *, window_snapshot=None):
                     elif context_gain is None and outcome == ("resolved","context_response_observed"):
                         context_gain = dict(event=ref,question=question["question"],consumer="changed_context_probes",
                                             comparison=check["public_outcome_facts"]["context_comparison"])
+            if action_object_version:
+                decision_sha=hashlib.sha256(decision_bytes).hexdigest()
+                action_object_counts.update(checked_action_object_unit(check,decision,previous,event,response,
+                    decision_sha,verified_questions,action_object_units))
             if residual_omission_readings:
                 residual_omission_history.update(residual_omission_probe(declared_by_ref[q])["scope"]
                     for q, reading in residual_omission_readings.items() if reading["actual"] is not None)
@@ -10075,7 +10376,9 @@ def audit_game(public, game, *, window_snapshot=None):
                                              interface_recoveries=interface_recoveries,recovered_refutations=recovered_refutations,
                                              prior_sequence=previous[0]["sequence"],retired_controls=retired_controls,
                                              require_literals=literal_distinction_version==1 and not closure_session["frozen"],
-                                             require_service_votes=service_vote_version==1)
+                                             require_service_votes=service_vote_version==1, receipt=receipt,
+                                             require_phase_companion=phase_response_version>=2 and not raw_dispatch
+                                                 and not closure_session.get("frozen",False))
             if preceding_pending is not None:
                 ledger_events[ref] = sorted(preceding_pending)
             if (control or scoped_control is not None) and not retired_controls and not frozen_public_experiment(
@@ -10160,6 +10463,7 @@ def audit_game(public, game, *, window_snapshot=None):
         **pending_readers, **control_evidence,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "source_semantics":dict(source_semantics),"endpoint_history_reinterpretations":history_reinterpretations,
+        **({"action_object_units":dict(action_object_counts)} if action_object_version else {}),
         "verified_support_relations":len(verified_support_relations),
         "support_prediction_uses":support_prediction_uses,
         "effect_dependency_audit":None if effect_impact_audit is None else effect_impact_audit.result(),

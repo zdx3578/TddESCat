@@ -151,6 +151,26 @@ function frozen_context_coverage(frontier,agenda,obs)
         unvisited=domain-length(previous),next_unvisited=frontier_new_configuration(frontier,(context,cell.value),available))
 end
 
+"""Count confirmed complete commands in the frozen public menu and history cell."""
+function confirmed_action_coverage(available,context,confirmed)
+    seen=Set{PublicActionKey}([confirmed])
+    isnothing(context) || union!(seen,(r.key for r in context.previous))
+    counts=Dict(id=>0 for id in available)
+    for (id,x,y) in seen
+        haskey(counts,id) && (id==6 ? 0<=x<64 && 0<=y<64 : x==y==-1) ||
+            error("Confirmed coverage contains a command outside its frozen public menu")
+        counts[id]+=1
+    end
+    scoped=!isnothing(context)
+    rows=map(sort(available)) do id
+        legal=id==6 ? 4096 : 1
+        count=counts[id]
+        (;id,legal,confirmed=count,unvisited=scoped ? legal-count : nothing)
+    end
+    return (;version=1,scope=scoped ? "frozen_context_and_history" : "current_confirmation",
+        confirmed_key=confirmed,actions=rows)
+end
+
 function index_frontier_observation!(search,agenda,index)
     row = agenda.samples[index]
     node = frontier_state(agenda,row.context,row.preceding)

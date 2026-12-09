@@ -33,6 +33,27 @@ const T = TddESCat
     @test length(state.pending)==3
 end
 
+@testset "Fresh exploratory rounds admit an unseen command before repeated effects" begin
+    act(id)=Dict("id"=>id)
+    base=(;action=act(2),reason="uncovered",unvisited=true)
+    repeat=(;action=act(1),origin="previous",ordinal=1)
+    endpoint=(;action=act(1),intent=:test_endpoint_transform,reads=["previous"],
+        separation=1,tests=[],transitions=[])
+    choose(service;policy=nothing)=T.task_arbitration(base,nothing,nothing,endpoint,nothing;
+        confirmation=repeat,service,policy,coverage_service=true,program=false,continuing_contact=false,
+        conditional=false,object_probes=false)
+    state=T.ServiceRound()
+    push!(state.receipts,"first")
+    fresh=choose(state)
+    @test fresh.coverage_start && fresh.choice.action==act(2)
+    prior=only(p for p in fresh.candidates if p.source==:relation)
+    push!(state.remaining,prior.question)
+    continued=choose(state)
+    @test !continued.coverage_start && continued.choice.action==act(1)
+    empty!(state.remaining)
+    @test !choose(state;policy=(action=act(1),obligation=:qualified)).coverage_start
+end
+
 @testset "Object and relation producers share one vote for the same bound question" begin
     act(id)=Dict("id"=>id)
     frame=zeros(UInt8,8,8)
@@ -484,7 +505,8 @@ end
     witnesses=[(;query_ref="pixel-$i",operand,window=:final,before_ref="pre-validation") for (i,operand) in enumerate(ports)]
     task=(;transitions=[merge(endpoint,(query_refs=witnesses,))],)
     precondition=dispatch(before,endpoint_use;offer=endpoint_offer,relation_task=task)
-    rows=[(;q.query_ref,status=:established,agreement=:established,observable=true,independent=true) for q in witnesses]
+    rows=[(;q.query_ref,event=first.event["event_id"],status=:established,agreement=:established,
+        observable=true,independent=true) for q in witnesses]
     incomplete=settle(before,first,precondition;endpoints=[(;queries=rows[1:1])])
     @test incomplete.response.result.preparation==T.proven && incomplete.response.status==:unread
     @test isnothing(incomplete.response.admitted)
@@ -497,7 +519,10 @@ end
     @test later_preparation.arbitration.choice.control
     @test isempty(T.adopted_control_proofs(later_preparation.arbitration.choice,endpoint_offer.item,
         later.event["event_id"],endpoint_note,later_task))
-    actual=settle(later,adopted,later_preparation;endpoints=[(;queries=rows)])
+    stale=settle(later,adopted,later_preparation;endpoints=[(;queries=rows)])
+    @test stale.response.status==:unread && isempty(stale.control)
+    latest=[merge(r,(event=adopted.event["event_id"],)) for r in rows]
+    actual=settle(later,adopted,later_preparation;endpoints=[(;queries=latest)])
     @test Set(actual.control)==Set([later_use.scope,"pixel-1","pixel-2"])
 
     if haskey(ENV,"TD_TEST_CONTROL_QUALIFICATION")
@@ -810,12 +835,14 @@ end
     checked(query,event,joint_status;status=:supported) =
         (;query_ref=query,event,observable=true,independent=true,applicability=:applicable,status,joint_status)
     first = checked("one","response",:established)
-    read(effects) = T.evaluate_control_use(use,before,after,event,3,Dict();effects)
+    read(effects;strict_joint_receipt=true) =
+        T.evaluate_control_use(use,before,after,event,3,Dict();effects,strict_joint_receipt)
     @test read([first,checked("two","response",:established)]).status == :supported
     @test read([first,checked("two","earlier-response",:established)]).status == :unread
     @test read([first,checked("two","response",:unresolved)]).status == :unread
     @test read([first,checked("two","response",:unresolved;status=:refuted)]).status == :refuted
     @test read([first,checked("two","response",:refuted)]).status == :refuted
+    @test read([first,checked("two","response",:unresolved)];strict_joint_receipt=false).status == :supported
 end
 
 @testset "Endpoint offers freeze a numeric observable and settle its final reading" begin

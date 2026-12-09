@@ -519,6 +519,10 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     if (action["event"] in adjudicated and checked is not None
                             and row.get("history_wait") != checked.get("window_history_wait")):
                         raise ValueError("Runtime diagnosis changed the recorded waiting decision")
+                    if action["event"] in adjudicated and checked is not None:
+                        for field in ("action_object_unit", "abstract_query_obligations"):
+                            if row.get(field) != checked.get(field):
+                                raise ValueError(f"Runtime diagnosis changed the settled {field}")
                 for offer in body["proposals"]:
                     if offer["owner"]=="history":
                         check_history_sources(public,offer,body)

@@ -948,15 +948,48 @@ end
     clauses = [(value=v,) for v in values]
     result=M.query_orders(idx,clauses)
     @test isempty(result.rows) && result.complete
+    @test result.conflict.reason==:no_shared_assignment && result.conflict.failed==3
+    @test result.conflict.variables==["h","x","y"]
     @test all(!isempty(M.query_orders(idx,clauses[[i,j]]).rows) for i in 1:3 for j in i+1:3)
     vague = M.order_value(:mechanism,"world",[];possible=nothing)
     M.revise_order!(idx,"maybe",vague,Dict("x"=>1,"h"=>1);indexed=false)
     partial = M.query_orders(idx,clauses)
     @test !partial.complete && partial.unknown == [Dict("x"=>1,"y"=>1,"h"=>1)]
+    @test isnothing(partial.conflict)
     M.revise_order!(idx,"maybe",last(values),Dict("x"=>1,"h"=>1);indexed=false)
     answer = M.query_orders(idx,clauses)
     @test answer.complete && answer.rows == [Dict("x"=>1,"y"=>1,"h"=>1)]
     @test !M.query_orders(idx,[(value=M.order_value(:object,"unindexed-domain",[]),)]).complete
+end
+
+@testset "Six dimensions require one complete command on the same binding" begin
+    index = M.AssociationOrders()
+    left,right,up = ((6,5,7),(6,7,5),(6,7,7))
+    menus = ((left,right),(right,up),(up,left),(left,right,up),(left,right,up),(left,right,up))
+    requests = NamedTuple[]
+    for (axis,menu) in zip(M.ASSOCIATION_AXES,menus)
+        value=M.order_value(axis,"original-binding",[1])
+        push!(requests,(;value))
+        for (i,action) in enumerate(menu)
+            M.revise_order!(index,"$axis/$i",value,Dict("role"=>"same-role","command"=>action);
+                indexed=i!=2,reads=["source-$i"])
+        end
+        axis==:time || M.close_order_domain!(index,axis,value.domain)
+    end
+    @test isnothing(M.query_orders(index,requests).conflict)
+    M.close_order_domain!(index,:time,"original-binding")
+    @test all(!isempty(M.query_orders(index,requests[[i,j]]).rows)
+        for i in 1:6 for j in i+1:6)
+    result=M.query_orders(index,requests)
+    @test result.complete && isempty(result.rows)
+    @test result.conflict.failed==3 && result.conflict.reason==:no_shared_assignment
+    @test result.conflict.variables==["command","role"]
+    @test getproperty.(result.conflict.axes,:axis)==[:set,:attribute,:condition]
+    @test getproperty.(result.conflict.axes,:candidates)==[2,2,2]
+    partial=M.query_orders(index,requests;max_work=1)
+    @test !partial.complete && isnothing(partial.conflict)
+    resumed=M.query_orders(index,requests;cursor=partial.cursor)
+    @test resumed.conflict==result.conflict
 end
 
 @testset "P15 content collisions, versioned work, concurrent updates and four physical plans" begin

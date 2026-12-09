@@ -53,11 +53,24 @@ end
     lineage,=T.freeze_construction_use_lineage(knowledge,[q,q])
     @test lineage==(problem="problem",query="query",definition="definition",question="question",proof="proof")
     @test isempty(T.freeze_construction_use_lineage(knowledge,[merge(q,(qualification_origin=nothing,))]))
-    rows=T.settle_construction_consumers!(knowledge,[(claims=[q],)],[(query_ref="query",status=:supported)],
-        event,"new-group",Dict("adopted_proofs"=>()),();groups=Dict())
+    decision=Dict("adopted_proofs"=>(),"construction_use_lineage"=>[lineage])
+    choice=(;q.action,source=:base,question="question",control=false)
+    ticket=T.receipt_dispatch_inputs(decision,"digest","before",nothing,choice)
+    compact=Base.structdiff(q,(;output_reads=nothing,qualification_origin=nothing))
+    rows=T.settle_construction_consumers!(knowledge,[(claims=[compact],)],[(query_ref="query",status=:supported)],
+        event,"new-group",ticket.decision_record,();groups=Dict())
     @test only(rows).problem==lineage.problem && only(rows).proof==lineage.proof
     @test only(rows).purpose==:prediction && only(rows).status==:supported
     @test index.owners["problem"].origin.status==:adopted
+end
+
+@testset "Complete coverage advances only on a confirmed command" begin
+    before=(previous=[(key=(6,x,y),) for x in 0:63 for y in 0:63 if (x,y)!=(63,63)],)
+    last=T.confirmed_action_coverage([1,6],before,(6,63,63))
+    @test last.actions[2]==(id=6,legal=4096,confirmed=4096,unvisited=0)
+    unchanged=T.confirmed_action_coverage([1,6],before,(1,-1,-1))
+    @test unchanged.actions[2].unvisited==1
+    @test T.confirmed_action_coverage([1,6],nothing,(6,0,0)).actions[2].unvisited===nothing
 end
 
 @testset "Diagnosis advances one existing construction slice under its original catalog" begin

@@ -242,7 +242,7 @@ def history_evidence(h, raw, ref, receipt):
     return dict(definition=definition,value=values)
 
 
-def checked_control_ports(use, choice, decision, check, facts, windows, event):
+def checked_control_ports(use, choice, decision, check, facts, windows, event, *, strict_joint_receipt=True):
     effects={q["query_ref"]:q for q in decision.get("effect_declarations",())}
     actual={r["ref"]:r["status"] for r in facts}
     tasks=(decision.get("public_relation_task") or {}).get("transitions",())
@@ -252,7 +252,11 @@ def checked_control_ports(use, choice, decision, check, facts, windows, event):
         by_ref = {}
         for row in rows:
             ref = row.get("query_ref")
-            if ref in declared_refs and row.get("event") == event:
+            if ref not in declared_refs:
+                continue
+            if not strict_joint_receipt:
+                by_ref[ref] = [row]
+            elif row.get("event") == event:
                 by_ref.setdefault(ref, []).append(row)
         return by_ref
     effect_checks = index(check["effect_query_checks"])
@@ -260,7 +264,7 @@ def checked_control_ports(use, choice, decision, check, facts, windows, event):
     endpoint_votes={q["query"]:q["outcome"] for q in windows}
     positive, results = True, []
     declared=use["definition"]["ports"]
-    jointly_required = sum(p["kind"] == "effect" for p in declared) > 1
+    jointly_required = strict_joint_receipt and sum(p["kind"] == "effect" for p in declared) > 1
     tickets=(use.get("origin") or decision.get("policy") or {}).get("endpoint_queries",())
     if tickets and use["definition"]["target"].get("operation")=="regress_public_endpoint":
         expected=[dict(kind="endpoint",key=t["key"],version=t["version"],signature=t["signature"],
@@ -548,7 +552,8 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
         # Some production reads still need a public certificate for the composed input.
         independently_read=False
         result=reported["result"]
-    ports, ports_verified=checked_control_ports(use,choice,decision,check,facts,windows,ref)
+    ports, ports_verified=checked_control_ports(use,choice,decision,check,facts,windows,ref,
+        strict_joint_receipt=arb.get("control_use_collection_version",0)>=2)
     statuses=[result["status"],*[p["status"] for p in ports]]
     status="refuted" if "refuted" in statuses else "supported" if set(statuses)=={"supported"} else "unread"
     group=groups.get(ref,ref)
@@ -671,7 +676,7 @@ def checked_control_uses(decision, check, prediction, event, prior, response, fa
 
 
 def checked_control_results(decision,check,prediction,*args,required=False,**kwargs):
-    if (decision.get("task_arbitration") or {}).get("control_use_collection_version")==1:
+    if (decision.get("task_arbitration") or {}).get("control_use_collection_version",0)>=1:
         return checked_control_uses(decision,check,prediction,*args,**kwargs)
     answer=checked_control_use(decision,check,prediction,*args,required=required,**kwargs)
     return {} if answer is None else {answer["receipt"]["question"]:answer}

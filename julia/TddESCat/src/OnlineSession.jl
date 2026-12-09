@@ -30,7 +30,8 @@ OnlineKnowledge() = OnlineKnowledge(JointMechanism[],ActiveMechanism[],Dict(),Pu
     Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing,Dict(),Dict(),Dict(),Tuple{Symbol,String,Int}[],Dict(),Dict(),DependencyIndex(),RelationConstructionBank(),KnowledgeAccess())
 
 function coverage_record(decision, item, effects, assessment;checks=(),service=nothing,confirmation=nothing,
-                         public_input=nothing,context_coverage=nothing,history=(),frames=nothing,program=nothing,relation_task=nothing,relation_result=nothing)
+                         public_input=nothing,context_coverage=nothing,history=(),frames=nothing,program=nothing,
+                         relation_task=nothing,relation_result=nothing,action_domain_version=0)
     scope = if isnothing(item.chosen)
         "unresolved"
     elseif !item.chosen.model.condition.complete
@@ -45,7 +46,10 @@ function coverage_record(decision, item, effects, assessment;checks=(),service=n
     if !isnothing(item.chosen) && !isnothing(item.chosen.model.rule.parent)
         push!(obligations,"unbound_joint_channels")
     end
-    if 6 in (candidate.action["id"] for candidate in decision.ranked)
+    action_domain = action_domain_version==1 && !isnothing(public_input) ?
+        confirmed_action_coverage(public_input.available_actions,context_coverage,action_key(item.action)) : nothing
+    if isnothing(action_domain) && 6 in (candidate.action["id"] for candidate in decision.ranked) ||
+            !isnothing(action_domain) && any(r->r.id==6 && !isnothing(r.unvisited) && r.unvisited>0,action_domain.actions)
         push!(obligations,"unprobed_click_coordinates")
     end
     verdicts = Dict(get(c,:query_ref,nothing)=>c.status for c in checks)
@@ -78,6 +82,7 @@ function coverage_record(decision, item, effects, assessment;checks=(),service=n
     domain = isnothing(public_input) ? nothing : (;scene=relation_context(public_input),context_coverage=scoped,
         level=public_input.levels_completed,available=sort(public_input.available_actions),
         parameter_count=sum(id->id==6 ? 4096 : 1,public_input.available_actions;init=0))
+    isnothing(action_domain) || (domain=merge(domain,(;confirmed_actions=action_domain)))
     return Dict("qualification"=>scope,"candidate_status"=>item.reason,
         "checked_queries"=>sort!(collect(keys(assessment.assessments))),"queries"=>units,
         "transition_queries"=>transitions,"relation_contracts"=>isnothing(relation_task) ? () : relation_task.contracts,
@@ -168,7 +173,8 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
-                 "effect_control_primary", "window_construction_request")
+                 "effect_control_primary", "window_construction_request", "construction_use_lineage",
+                 "action_domain_coverage_version", "abstract_query_obligations")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -402,6 +408,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     scientific=read_scientific_questions(arbitration,entry,event,effects,sample.after;groups=after_groups,boundary)
     frontier_preparations=nothing
+    action_object_history=NamedTuple[]
     relation_feedback = if relation_tasks
         context_contract = findfirst(c->hasproperty(c,:public_query) && c.public_query.kind==:changed_context_response,
             arbitration.contracts)
@@ -457,6 +464,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             isnothing(route) || (observation = merge(observation,(frontier_continuation=route,)))
         end
         if !isempty(historical)
+            action_object_history=historical
             observation=merge(observation,(history_reinterpretations=historical,))
             expanded=isnothing(expanded) ?
                 (;scope="history",frontier=nothing,added=String[],condition=nothing,reinterpretations=historical) :
@@ -872,11 +880,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     if isnothing(frontier_preparations)
         frontier_preparations=settle_frontier_preparations(relations,contracts,event)
     end
-    multiple_controls=get(ticket,:control_use_collection_version,0)==1
+    control_version=get(ticket,:control_use_collection_version,0)
+    multiple_controls=control_version>=1
     control_contracts=filter(c->hasproperty(c,:control_use),contracts)
     role_bindings=get(something(relation_feedback,(;)),:role_bindings,Dict())
     control_inputs=(;effects=query_checks,endpoints=get(something(transition_feedback,(;)),:transition_checks,()),
-        before_history=get(ticket,:effect_history,nothing),state_history=resulting_history,typed_observations,role_bindings)
+        before_history=get(ticket,:effect_history,nothing),state_history=resulting_history,typed_observations,role_bindings,
+        strict_joint_receipt=control_version>=2)
     control_answers_by_question=Dict{String,NamedTuple}()
     if multiple_controls
         control_answers_by_question=settle_control_uses!(knowledge.dependencies,[c.control_use for c in control_contracts],
@@ -934,7 +944,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
                 context_coverage=get(decision_record,"context_coverage",nothing),
                 frames=[(;ordinal=i-1,blob=event["response_blob"],shape=size(frame))
                     for (i,frame) in enumerate(resulting.observation.frames)],program=program_note,
-                relation_task=get(decision_record,"public_relation_task",nothing),relation_result=relation_feedback),
+                relation_task=get(decision_record,"public_relation_task",nothing),relation_result=relation_feedback,
+                action_domain_version=get(decision_record,"action_domain_coverage_version",0)),
             "policy"=>policy_note,"program"=>program_note,"projection"=>projection_feedback,
             "task_feedback"=>advancement_feedback(task,entry,resulting,contact_feedback),
             "intervention_feedback"=>intervention_feedback,
@@ -950,6 +961,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_transitions"=>site_transitions,
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
+    if haskey(decision_record,"abstract_query_obligations")
+        check_record["abstract_query_obligations"]=decision_record["abstract_query_obligations"]
+    end
+    if get(ticket,:action_object_contract_version,0)==1
+        check_record["action_object_unit"]=record_action_object!(knowledge.dependencies,entry,resulting,
+            after_regions.pattern,ticket.decision_sha256,action_object_history,contracts,phase_responses)
+    end
     isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
     if multiple_controls
         check_record["control_qualifications"]=[control_answers_by_question[k] for k in sort!(collect(keys(control_answers_by_question)))]
@@ -1032,6 +1050,7 @@ function resume_intervention_writes!(store,before,resulting,state,work;commit,li
     !isnothing(pattern) && pattern === state.knowledge.receipt.pattern ||
         error("The ingested observation and relation source differ")
     verify_construction_receipt!(state.knowledge,event)
+    verify_action_object_source!(state.knowledge.dependencies,before,resulting,work.ticket)
     if work.stage==:source_semantics
         source=complete_intervention_stage!(store,before,resulting,state,work,commit)
         work = merge(work,(;stage=:event_fit,failure=nothing,source))
@@ -1254,7 +1273,8 @@ function dispatch_proofs(backends,obs,before_ref,factor_role_memo)
     return check
 end
 
-function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false,compatible_service_votes=false)
+function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false,compatible_service_votes=false,
+                                  action_domain_version=0,action_object_contract_version=0)
     isempty(state.intervention_closure.unfinished) && return nothing
     obs=entry.observation
     obs.state=="NOT_FINISHED" && !isempty(obs.available_actions) || return nothing
@@ -1287,6 +1307,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
             ar.endpoint_blocked,ar.retired_controls,ar.service_index),
         "question_contracts"=>contracts,"pending_before"=>sort!(collect(keys(state.service.pending))),
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
+    action_domain_version==1 && (record["action_domain_coverage_version"]=1)
     if compatible_service_votes
         record["task_arbitration"]=merge(record["task_arbitration"],(;service_vote_version=1,ar.ranking_ready))
     end
@@ -1311,7 +1332,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         confirmation=state.confirmations.pending,
         comparison_context=relation_context(obs),decision=(;view.groups,ranked=[(;action)]),
         arbitration=(;receipt.choice,ar.round,ar.ready,ar.served,ar.blocked,ar.endpoint_blocked,contracts),
-        cognitive_independence)
+        cognitive_independence,action_object_contract_version)
     return (;ticket,prediction)
 end
 
@@ -1446,8 +1467,12 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     effect_choice_version=get(session_contract,"effect_choice_rechecks_version",0)
     complete_effect_choices=effect_choice_version>=2
     compatible_service_votes=get(session_contract,"service_vote_version",0)==1
-    action_comparison=relation_tasks && get(session_contract,"action_comparison_version",0)==1
-    control_collection=relation_tasks && get(session_contract,"control_use_collection_version",0)==1
+    action_comparison_version=get(session_contract,"action_comparison_version",0)
+    action_comparison=relation_tasks && action_comparison_version in (1,2)
+    action_domain_version=relation_tasks ? get(session_contract,"action_domain_coverage_version",0) : 0
+    coverage_service_version=relation_tasks ? get(session_contract,"coverage_service_version",0) : 0
+    control_collection_version=relation_tasks ? get(session_contract,"control_use_collection_version",0) : 0
+    control_collection=control_collection_version>=1
     receipt_frontier_routes=get(session_contract,"frontier_preparation_version",0)==2
     projected_distinction_version=get(session_contract,"projected_distinction_version",0)
     observable_successors=projected_distinction_version>=2
@@ -1455,6 +1480,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     role_version=get(session_contract,"role_binding_version",0)
     scoped_role_controls=role_version>=2
     click_evidence=get(session_contract,"click_binding_version",0)==1
+    action_object_contract_version=get(session_contract,"action_object_contract_version",0)
     goal = composing && isnothing(restored) ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
     limits = mechanism_limits(config)
     coordinates = isnothing(config.search) ? 4096 : config.search["max_action_coordinates"]
@@ -1512,7 +1538,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             state=current_state()
             may_interleave=frozen || all(timed_dispatch_exception,values(intervention_closure.unfinished))
             probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;
-                click_evidence,compatible_service_votes) : nothing
+                click_evidence,compatible_service_votes,action_domain_version,action_object_contract_version) : nothing
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
             else
@@ -1678,9 +1704,11 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         remaining = remaining_public_actions(rec)
         resumed_goal=resume_public_goal(goal_pending,relations,knowledge,obs,history,decision,coordinates,meters,remaining;
             before_ref=rec.before_ref,observable_successors)
+        query_obligations=NamedTuple[]
         goal_offers = public_goal_offers(shared_goals,relations,knowledge,obs,history,decision,
             coordinates,meters,remaining;before_ref=rec.before_ref,observable_successors,receipt_census,
-            plan_command=learned_goal_plans ? command_id(rec.next_sequence) : nothing,compare_actions=action_comparison)
+            plan_command=learned_goal_plans ? command_id(rec.next_sequence) : nothing,compare_actions=action_comparison,
+            query_obligations=frozen ? nothing : query_obligations)
         isnothing(resumed_goal.offer) || pushfirst!(goal_offers,resumed_goal.offer)
         if composing && !isnothing(get(selection,:distinction,nothing))
             push!(goal_offers,selection.distinction)
@@ -1860,6 +1888,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 level=obs.levels_completed,history,cell=live_history))
         end
         context = relation_tasks ? relation_context(obs) : nothing
+        phase_version = relation_tasks ? get(session_contract,"phase_response_contract_version",0) : 0
+        phase_reader = phase_version>=2 ? phase_response_reader(relations,obs,context) : nothing
         circuit_designs = relation_tasks && haskey(backends,"circuit_query") ?
             evaluate_circuit_designs(responses,relations,context,decision,backends["circuit_query"];
                 before_ref=rec.before_ref,public_output_contract) : Dict()
@@ -1877,8 +1907,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 circuit_comparison=relation_comparison,
                 history_model=history_experiment(responses,relations,context,obs.levels_completed;before_ref=rec.before_ref),
                 frontier=exploration_frontier,role_control_index=scoped_role_controls ? knowledge.dependencies : nothing,
-                click_sites,joint_roles=role_version>=3,
-                phase_responses=!frozen && get(session_contract,"phase_response_contract_version",0)==1)
+                click_sites,joint_roles=role_version>=3,phase_responses=phase_version>=1,phase_reader)
             append!(proposed,partition_experiments(relations,click_scene,obs,context,knowledge.receipt))
         end
         relation_policy = if relation_tasks && isnothing(relations.restart)
@@ -1963,7 +1992,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             control_index=scoped_control_ranking ? knowledge.dependencies : nothing,
             literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing,
             receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing,
-            compatible_service_votes,receipt_frontier_routes,action_comparison,control_collection,construction_offers,window_history)
+            compatible_service_votes,receipt_frontier_routes,action_comparison,action_tradeoffs=action_comparison_version==2,
+            control_collection,construction_offers,window_history,coverage_service=coverage_service_version==1 && !frozen)
+        arbitration = attach_phase_response(arbitration,phase_reader)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         prediction_started = time_ns()
         selected = arbitration.choice
@@ -2265,8 +2296,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 "protocol_points"=>6 in obs.available_actions ? 4096 : 0,
                 "attempted"=>sum(key[1] == 6 for key in keys(attempts);init=0)))
         isempty(reviews) || (decision_record["projected_successor_reviews"]=reviews)
+        isempty(query_obligations) || (decision_record["abstract_query_obligations"]=unique(query_obligations))
         if relation_tasks
             decision_record["context_coverage"] = frozen_context_coverage(exploration_frontier,relations,obs)
+            action_domain_version==1 && (decision_record["action_domain_coverage_version"]=1)
             history_prediction = freeze_history_prediction(responses,relations,context,item.action,rec.before_ref,id;
                 selected_ticket=history_dispatch_ticket(arbitration))
             isnothing(history_prediction) || (decision_record["history_prediction"] = history_prediction)
@@ -2471,13 +2504,22 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             elseif !isempty(arbitration.retired_controls)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;arbitration.ranking_ready))
             end
+            if phase_version>=2
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (phase_companion=get(arbitration,:phase_companion,nothing),))
+            end
             if action_comparison
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
-                    (;action_comparison_version=1,comparison=arbitration.action_comparison_report,arbitration.planning_proofs))
+                    (;action_comparison_version,comparison=arbitration.action_comparison_report,arbitration.planning_proofs))
+            end
+            if coverage_service_version==1 && !frozen
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (;coverage_service_version,arbitration.coverage_start))
             end
             if control_collection
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
-                    (;control_use_collection_version=1,control_gaps=frozen_controls.gaps,arbitration.goal_ticket_question))
+                    (;control_use_collection_version=control_collection_version,control_gaps=frozen_controls.gaps,
+                        arbitration.goal_ticket_question))
             end
             if !isnothing(arbitration.history_review)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
@@ -2569,12 +2611,12 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         relation_proposal,frontier_preparation_proposal,frontier_routes=arbitration.frontier_routes,
         policy_gap,projected,projection_choice,program_note,program_forecast,
         contact_domain,plan,policy_note,goal_cursor,learned_preparation,policy_task,comparison_context,
-        control_use_collection_version=Int(control_collection),goal_ticket_question=arbitration.goal_ticket_question,
+        control_use_collection_version=control_collection_version,goal_ticket_question=arbitration.goal_ticket_question,
         conditional_response,effect_history,receipt.read_events,task,learn_circuit_output,residual_omission_experiments,
             stationary_spatial_effects,joint_control_receipt,learn_projected_changes=projected_distinction_version>=5,
             history_protocol_learning=get(session_contract,"history_protocol_learning_version",0),
             effect_read_grouping=get(session_contract,"effect_read_grouping_version",0)==1,
-            decision=decision_input,
+            decision=decision_input,action_object_contract_version,
             arbitration=service_ticket,cognitive_independence)
         checkpoint(entry,ticket)
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;

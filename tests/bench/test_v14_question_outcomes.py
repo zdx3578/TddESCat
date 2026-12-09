@@ -17,7 +17,7 @@ from scripts.v14_public_validation import (
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.v14_construction_process import checked_guard_input_information
-from tests.bench.check_real_public import frozen_history_priority
+from tests.bench.check_real_public import comparison_scores, frozen_history_priority, frozen_offer_ranking
 from tests.bench.v14_computation_process import (
     check_measured_history_probe, check_required_history_cells, check_required_history_protocols,
     checked_circuit_weight_read, checked_controlled_history_read,
@@ -38,6 +38,27 @@ from tests.bench.v14_surprise_evidence import checked_numeric_effect_errors, lit
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_fresh_round_protects_a_legal_unvisited_command_from_scope_multiplicity(self):
+        repeated = [dict(action={"id": 1}, source="endpoint", question=f"effect-{i}",
+                         unit="excluded_models", separation=1, comparison_scope=f"scope-{i}",
+                         unvisited=False)
+                    for i in range(4)]
+        unvisited = dict(action={"id": 2}, source="base", question="unvisited",
+                         unit="public_coverage", comparison_scope="coverage", unvisited=True)
+        offers = repeated + [unvisited]
+        ready = {offer["question"] for offer in offers}
+        self.assertEqual(frozen_offer_ranking(offers, ready, 1)[0], repeated[0])
+        self.assertEqual(frozen_offer_ranking(offers, ready, 1, arbitration={"coverage_start": True})[0], unvisited)
+
+    def test_goal_comparison_retains_incomparable_worst_case_results(self):
+        rows = [dict(goal=dict(guaranteed=steps, domain="goal"),
+                     science=dict(status="compared", domain="evidence", guaranteed=exclusions))
+                for steps, exclusions in ((2, 1), (3, 3), (4, 2), (2, 1), (3, 0), (3, 4))]
+        self.assertEqual(comparison_scores(rows, [], tradeoffs=True),
+                         ("goal_and_guaranteed_exclusions", [1, 0, 0, 1, 0, 1]))
+        rows[3]["science"]["domain"] = "another scope"
+        self.assertEqual(comparison_scores(rows, [], tradeoffs=True)[0], "guaranteed_actions")
+
     def test_controlled_condition_needs_a_verified_preparation_and_all_ordered_frames(self):
         from scripts.v14_public_validation import checked_condition_comparison
 

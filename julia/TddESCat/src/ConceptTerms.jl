@@ -141,6 +141,77 @@ function instantiate_term(pattern::ConceptTerm,args)
     return pattern
 end
 
+# Construction methods are typed syntax over the ordinary scalar wire. A bound
+# operator reference expands to a standard Call before any query is executed.
+function construction_method_calls(term)
+    term["kind"]=="ApplyMethod" && return String[term["method"]]
+    term["kind"]=="Call" || return String[]
+    return unique(String[id for arg in term["args"] for id in construction_method_calls(arg)])
+end
+
+function expand_construction_calls(term,methods,registry,header,bindings=String[])
+    resolve(ref) = ref isa String ? ref : bindings[ref]
+    kind=term["kind"]
+    if kind=="Call"
+        return wire_call(resolve(term["operator"]),
+            [expand_construction_calls(arg,methods,registry,header,bindings) for arg in term["args"]])
+    elseif kind=="ApplyMethod"
+        method=methods[term["method"]]
+        method["header"]==header || error("Construction method changed its ordered input domain")
+        operators=String[resolve(ref) for ref in term["operators"]]
+        length(operators)==length(method["parameters"]) || error("Invalid construction method arity")
+        for (name,ports) in zip(operators,method["parameters"])
+            op=registry[name]
+            (op["inputs"]==ports["inputs"] && op["output"]==ports["output"]) ||
+                error("Construction method received an operator with different ports")
+        end
+        return expand_construction_calls(method["body"],methods,registry,header,operators)
+    end
+    return term
+end
+
+"""Lift mismatched call heads while preserving argument positions and repeated bindings."""
+function anti_unify_construction_calls(left,right,registry,methods)
+    parameters=Dict{String,Any}[]
+    lvalues,rvalues=String[],String[]
+    pairs=Dict{Tuple{String,String},Int}()
+    function generalize_head(a,b)
+        a==b && return a
+        l,r=registry[a],registry[b]
+        (l["inputs"]==r["inputs"] && l["output"]==r["output"]) || return nothing
+        return get!(pairs,(a,b)) do
+            push!(parameters,Dict("inputs"=>l["inputs"],"output"=>l["output"]))
+            push!(lvalues,a)
+            push!(rvalues,b)
+            length(parameters)
+        end
+    end
+    function generalize(a,b)
+        kind=a["kind"]
+        kind==b["kind"] || return nothing
+        if kind=="ApplyMethod"
+            a["method"]==b["method"] && haskey(methods,a["method"]) || return nothing
+            length(a["operators"])==length(b["operators"]) || return nothing
+            operators=map(generalize_head,a["operators"],b["operators"])
+            any(isnothing,operators) && return nothing
+            return Dict("kind"=>kind,"method"=>a["method"],"operators"=>operators)
+        elseif kind=="Call"
+            length(a["args"])==length(b["args"]) || return nothing
+            head=generalize_head(a["operator"],b["operator"])
+            isnothing(head) && return nothing
+            args=map(generalize,a["args"],b["args"])
+            any(isnothing,args) && return nothing
+            return Dict("kind"=>kind,"operator"=>head,"args"=>args)
+        end
+        return a==b ? a : nothing
+    end
+    body=generalize(left,right)
+    (isnothing(body) || isempty(parameters)) && return nothing
+    return (;body,parameters,lvalues,rvalues)
+end
+
+construction_method_call(id,operators) = Dict("kind"=>"ApplyMethod","method"=>id,"operators"=>operators)
+
 """Return one consistent, typed substitution for a new grounded instance."""
 function match_term(pattern::ConceptTerm,instance::ConceptTerm,sorts,registry;slots=String[],on_type_mismatch=nothing)
     bindings = Dict{Int,ConceptTerm}()

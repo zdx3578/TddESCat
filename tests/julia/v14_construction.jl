@@ -172,6 +172,32 @@ end
     @test T.relation_member(T.read_relation_range!(e,"output",(3,)),(3,)) == T.unknown_truth
 end
 
+@testset "Shared range reads retain the ordinary consumer's completion proof" begin
+    context=T.RelationEvaluation(T.RelationScope("e","f","world","visible","before"),Dict("a"=>1),2)
+    signature=Dict{String,Any}("schema_version"=>3,"signature_id"=>"range-proof",
+        "sorts"=>Dict{String,Any}[],"operators"=>Dict{String,Any}[])
+    atom=T.relation_atom!(signature,"values",[("Integer","before")])
+    T.observe_relation!(context,"values",[("Integer","before")],[(1,),(2,)];event_reads=["a"],domain_complete=true)
+    input=T.read_relation_range!(context,"values",(nothing,))
+    read=context.reads[("values",(nothing,))]
+    old=T.relation_page!(context,"values",(nothing,),1)
+    @test old.coverage=="partial" && only(old.rows)[1]==(1,)
+    @test T.relation_read_current(read,context;preserve_proof=true)
+    @test read.digest==T.relation_range_digest(input,(nothing,))
+    T.evaluate_relation(atom.term,context,signature;slots=["SceneBefore"],consumer="ordinary")
+    head=T.relation_operator!(signature,"SelectEqual",[atom.sort],atom.sort;layout=Dict("left"=>0,"value"=>1))
+    query=T.Call(head,atom.term)
+    reads=Dict{Tuple{String,Tuple},T.RelationRead}()
+    selected=T.evaluate_relation(query,context,signature;slots=["SceneBefore"],read_set=reads,consumer="value-one")
+    @test only(keys(reads))==("values",(1,)) && only(keys(selected.rows))==(1,)
+    @test only(values(reads)).digest==T.relation_range_digest(input,(1,))
+    @test input.completion_ref in context.dependencies.owners["ordinary"].proofs
+    T.withdraw_relation_premises!(context,[input.completion_ref])
+    @test all(in(context.dependencies.invalid),["ordinary","value-one"])
+    @test T.relation_page!(context,"values",(nothing,),1;cursor=old.cursor).execution=="invalidated"
+    @test T.relation_member(T.read_relation_range!(context,"values",(nothing,)),(1,))==T.proven
+end
+
 
 @testset "Paused condition synthesis resumes without losing equivalent-looking alternatives" begin
     terms = T.RecentAction.(1:4)

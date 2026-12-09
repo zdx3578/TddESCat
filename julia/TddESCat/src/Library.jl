@@ -569,7 +569,7 @@ function verify_joint_effect_sources(row,evidence,signature,entries,registry,def
     return true
 end
 
-function verify_constructed_sources(rows,signature,entries)
+function verify_constructed_sources(rows,signature,entries;methods=())
     registry,defs=registry_from(signature,entries)
     heads=Dict((row["stable_id"],row["typed_evidence"]["evidence_ref"])=>row for row in rows if haskey(row,"typed_evidence"))
     published_outputs=Set(first(key) for key in keys(heads))
@@ -670,7 +670,163 @@ function verify_constructed_sources(rows,signature,entries)
                 error("Constructed definition does not reproduce its original typed source")
         end
     end
+    verify_construction_methods(rows,signature,registry,defs,methods)
     return true
+end
+
+function method_source(row,signature,registry)
+    proof=get(row,"typed_evidence",nothing)
+    isnothing(proof) && return nothing
+    entry=proof["structure"]["definition"]
+    op=registry[entry["definition"]["body"]["operator"]]
+    layout=op["descriptor"]["layout"]
+    columns=[column for sort in op["inputs"] for column in query_columns(signature,sort)]
+    header=query_sort!(Dict("sorts"=>Any[]),columns)
+    wires=[layout["head"];[layout["constraint"]]]
+    traces=copy(wires)
+    roots=Set{Int}()
+    for application in get(proof,"method_applications",())
+        root=application["root"]
+        strict_integer(root) && checkbounds(Bool,traces,root) && root ∉ roots ||
+            error("Construction method changed its published output port")
+        traces[root]=application["term"]
+        isempty(construction_method_calls(traces[root])) && error("Missing construction method invocation")
+        push!(roots,root)
+    end
+    ref=semantic_hash([row["stable_id"],proof["question"],proof["evidence_ref"],get(proof,"catalog",nothing),
+        get(proof["structure"],"role_layout",nothing),get(proof,"method_applications",())])
+    return (;ref,question=proof["question"],header,reads=typed_publication_training_reads(proof),
+        wires,traces,roots,params=first.(columns),lengths=[ncodeunits(canonical_bytes(trace)) for trace in traces])
+end
+
+# Lower bound from three method identifiers, one ordered header and two
+# source identifiers in any selected definition and its two invocations.
+const MINIMUM_CONSTRUCTION_METHOD_LENGTH=3*(length("method_")+64)+length("rel_")+3*64
+
+function learn_construction_method(left,lport,right,rport,registry,methods)
+    before=left.lengths[lport]+right.lengths[rport]
+    before>MINIMUM_CONSTRUCTION_METHOD_LENGTH || return nothing
+    left.header==right.header && left.question!=right.question && isempty(intersect(left.reads,right.reads)) || return nothing
+    l,r=left.traces[lport],right.traces[rport]
+    candidate=anti_unify_construction_calls(l,r,registry,methods)
+    isnothing(candidate) && return nothing
+    parameters,body=candidate.parameters,candidate.body
+    parents=construction_method_calls(body)
+    reads=sort!(unique!([left.reads;right.reads;[r for id in parents for r in methods[id]["reads"]]]))
+    questions=sort!(unique!([left.question;right.question;[q for id in parents for q in methods[id]["questions"]]]))
+    result=wire_sort(left.wires[lport],registry;params=left.params)
+    wire_sort(right.wires[rport],registry;params=right.params)==result || return nothing
+    id="method_"*semantic_hash([left.header,result,parameters,body])
+    sources=[Dict("row"=>left.ref,"root"=>lport),Dict("row"=>right.ref,"root"=>rport)]
+    method=Dict{String,Any}("id"=>id,"header"=>left.header,"parameters"=>parameters,"body"=>body,"result"=>result,
+        "sources"=>sources,"reads"=>reads,"questions"=>questions)
+    for (source,port,operators) in ((left,lport,candidate.lvalues),(right,rport,candidate.rvalues))
+        expand_construction_calls(body,methods,registry,source.header,operators)==source.wires[port] || return nothing
+    end
+    # Charge a shared definition, its source proof and both actual bindings.
+    # This compares description length over this pair, not online run time.
+    after=ncodeunits(canonical_bytes(method))+sum(ops->ncodeunits(canonical_bytes(construction_method_call(id,ops))),
+        (candidate.lvalues,candidate.rvalues))
+    return after<before ? (;method,saved=before-after) : nothing
+end
+
+function verify_construction_methods(rows,signature,registry,definitions,methods)
+    if isempty(methods) && all(row->!haskey(get(row,"typed_evidence",Dict()),"method_applications"),rows)
+        return true
+    end
+    revealed=Dict{String,Any}()
+    source_rows=Dict{String,NamedTuple}()
+    pending=Dict{String,Vector{Any}}()
+    claimed=Set{Tuple{String,Int}}()
+    for method in methods
+        length(method["sources"])==2 || error("Construction method lacks its two source traces")
+        for source in method["sources"]
+            key=(source["row"],source["root"])
+            key ∉ claimed || error("A construction trace contributes savings to two methods")
+            push!(claimed,key)
+        end
+        push!(get!(Vector{Any},pending,last(method["sources"])["row"]),method)
+    end
+    for row in rows
+        source=method_source(row,signature,registry)
+        isnothing(source) && continue
+        for root in source.roots
+            trace=source.traces[root]
+            for id in construction_method_calls(trace)
+                method=revealed[id]
+                source.question ∉ method["questions"] && isempty(intersect(source.reads,method["reads"])) ||
+                    error("Construction method used its own source evidence")
+            end
+            expanded=expand_construction_calls(trace,revealed,registry,source.header)
+            expanded==source.wires[root] || error("Construction method does not recreate its published query")
+            expected_scalar_dependencies([expanded],source.params,registry,definitions)
+        end
+        source_rows[source.ref]=source
+        for method in pop!(pending,source.ref,())
+            left,right=method["sources"]
+            prior=source_rows[left["row"]]
+            checked=learn_construction_method(prior,left["root"],source,right["root"],registry,revealed)
+            !isnothing(checked) && canonical_bytes(checked.method)==canonical_bytes(method) ||
+                error("Construction method does not reconstruct its source traces")
+            id=method["id"]
+            haskey(revealed,id) && error("Duplicate construction method")
+            revealed[id]=method
+        end
+    end
+    isempty(pending) || error("Construction method lacks its original typed publication")
+    return true
+end
+
+function extend_construction_methods(old,rows,first_new,signature,entries)
+    methods=collect(Dict{String,Any},old)
+    any(i->haskey(rows[i],"typed_evidence"),first_new:length(rows)) || return methods
+    registry,_=registry_from(signature,entries)
+    known=Dict(method["id"]=>method for method in methods)
+    claimed=Set{Tuple{String,Int}}((s["row"],s["root"]) for m in methods for s in m["sources"])
+    sources=Dict{Tuple{String,String},Vector{Tuple{NamedTuple,Int}}}()
+    function shape(trace)
+        kind=trace["kind"]
+        if kind=="Call"
+            op=registry[trace["operator"]]
+            return [kind,op["inputs"],op["output"],map(shape,trace["args"])]
+        end
+        return kind=="ApplyMethod" ? [kind,trace["method"]] : trace
+    end
+    for (i,row) in enumerate(rows)
+        source=method_source(row,signature,registry)
+        isnothing(source) && continue
+        ports=[get!(Vector{Tuple{NamedTuple,Int}},sources,(source.header,semantic_hash(shape(trace))))
+            for trace in source.traces]
+        if i>=first_new
+            # A single original expression cannot contribute its description
+            # savings twice to the same publication.
+            best=Dict{Int,NamedTuple}()
+            for (rport,peers) in enumerate(ports), (peer,lport) in peers
+                (peer.ref,lport) in claimed && continue
+                candidate=learn_construction_method(peer,lport,source,rport,registry,known)
+                isnothing(candidate) && continue
+                haskey(known,candidate.method["id"]) && continue
+                prior=get(best,rport,nothing)
+                if isnothing(prior) || candidate.saved>prior.saved
+                    best[rport]=candidate
+                end
+            end
+            for rport in sort!(collect(keys(best));by=i->(-best[i].saved,i))
+                method=best[rport].method
+                id=method["id"]
+                haskey(known,id) && continue
+                roots=[(s["row"],s["root"]) for s in method["sources"]]
+                any(in(claimed),roots) && continue
+                union!(claimed,roots)
+                push!(methods,method)
+                known[id]=method
+            end
+        end
+        for (port,peers) in enumerate(ports)
+            push!(peers,(source,port))
+        end
+    end
+    return methods
 end
 
 """The writer prepares immutable library blocks. Only the cognitive manifest publishes their references."""
@@ -761,9 +917,10 @@ function current_learning_library(directory;head=learning_head(directory))
     base=isnothing(current) ? LibrarySnapshot() : current.snapshot
     signature=isnothing(current) ? nothing : deepcopy(published_signature(current))
     ref=get(head,"construction",nothing)
-    isnothing(ref) && return (;snapshot=base,signature,evidence=Dict{String,Any}[],ref)
+    isnothing(ref) && return (;snapshot=base,signature,evidence=Dict{String,Any}[],methods=Dict{String,Any}[],ref)
     record=read_construction_record(directory,ref)
-    verify_constructed_sources(record["evidence"],record["signature"],record["entries"])
+    methods=get(record,"methods",Dict{String,Any}[])
+    verify_constructed_sources(record["evidence"],record["signature"],record["entries"];methods)
     merged=isnothing(signature) ? record["signature"] : merge_semantic_signature!(signature,record["signature"])
     entries=copy(base.entries)
     by_id=Dict(e["stable_id"]=>e for e in entries)
@@ -776,7 +933,7 @@ function current_learning_library(directory;head=learning_head(directory))
         end
     end
     registry_from(merged,entries)
-    return (;snapshot=LibrarySnapshot(library_version(entries),entries),signature=merged,evidence=record["evidence"],ref)
+    return (;snapshot=LibrarySnapshot(library_version(entries),entries),signature=merged,evidence=record["evidence"],methods,ref)
 end
 
 function typed_publication_training_reads(proof)
@@ -784,10 +941,10 @@ function typed_publication_training_reads(proof)
     reads=isnothing(layout) ? String[] : String[layout["reads"]...]
     for sample in proof["samples"]
         append!(reads,[sample["before"],sample["event"]])
-        for residual in sample["residual_sources"]
+        for residual in get(sample,"residual_sources",())
             append!(reads,[residual["event"],residual["source_before"],residual["before_ref"]])
         end
-        for window in sample["observed_windows"], residual in get(window,"proofs",())
+        for window in get(sample,"observed_windows",()), residual in get(window,"proofs",())
             append!(reads,[residual["event"],residual["source_before"],residual["before_ref"]])
         end
         scope=get(sample,"numeric_scope",nothing)
@@ -814,6 +971,7 @@ function typed_prediction_training_reader(directory)
         isnothing(ref) && error("Prediction parents lack their original construction publication")
         if loaded[]!=ref
             record=read_construction_record(directory,ref)
+            methods=Dict(m["id"]=>m for m in get(record,"methods",()))
             empty!(sources)
             for row in record["evidence"]
                 proof=get(row,"typed_evidence",nothing)
@@ -821,7 +979,11 @@ function typed_prediction_training_reader(directory)
                 definition=row["stable_id"]
                 get!(sources,definition) do
                     evidence=(;definition,question=proof["question"],evidence=proof["evidence_ref"])
-                    (;evidence,reads=typed_publication_training_reads(proof),family=proof["structure"]["family"])
+                    reads=typed_publication_training_reads(proof)
+                    for use in get(proof,"method_applications",()), id in construction_method_calls(use["term"])
+                        union!(reads,methods[id]["reads"])
+                    end
+                    (;evidence,reads=sort!(reads),family=proof["structure"]["family"])
                 end
             end
             loaded[]=ref
@@ -866,12 +1028,16 @@ function publish_constructed_definitions!(directory,schemas,signature)
             push!(proofs,key);push!(evidence,row);added=true
         end
         added || return base
-        verify_constructed_sources(evidence,merged,entries)
-        content=JSON.json((;schema_version=1,entries,signature=merged,evidence))
+        methods=extend_construction_methods(base.methods,evidence,length(base.evidence)+1,merged,entries)
+        verify_constructed_sources(evidence,merged,entries;methods)
+        record=(;schema_version=1,entries,signature=merged,evidence)
+        isempty(methods) || (record=merge(record,(;methods)))
+        content=JSON.json(record)
         ref=content_hash(content)
         atomic_write(store_path(store,"construction-"*ref*".json"),content)
         stage_library_block!(store.public_dir,"construction",ref,setdiff(registered,Set(e["stable_id"] for e in base.snapshot.entries)))
-        return (;snapshot=LibrarySnapshot(library_version(entries),entries),signature=merged,evidence,ref)
+        new_methods=methods[length(base.methods)+1:end]
+        return (;snapshot=LibrarySnapshot(library_version(entries),entries),signature=merged,evidence,methods,new_methods,ref)
     end
 end
 

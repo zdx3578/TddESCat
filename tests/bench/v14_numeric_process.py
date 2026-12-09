@@ -797,6 +797,145 @@ def construction_publication(public):
     return json.loads(raw)
 
 
+def construction_method_references(wire):
+    if wire["kind"] == "ApplyMethod":
+        return {wire["method"]}
+    return {ref for child in wire.get("args", ()) for ref in construction_method_references(child)}
+
+
+def verify_construction_methods(record, defs):
+    from scripts.v14_public_validation import typed_publication_training_reads
+
+    methods, rows = record.get("methods", ()), record["evidence"]
+    if not methods and not any("method_applications" in row.get("typed_evidence", {}) for row in rows):
+        return
+    operators = {op["symbol"]: op for op in record["signature"]["operators"]}
+    operators.update({ref: dict(inputs=d["parameter_sorts"], output=d["result_sort"]) for ref, d in defs.items()})
+    columns = {s["id"]: s["descriptor"]["columns"] for s in record["signature"]["sorts"]
+               if s.get("descriptor", {}).get("kind") == "relation"}
+    pending = defaultdict(list)
+    claimed = set()
+    for method in methods:
+        if len(method["sources"]) != 2:
+            raise ValueError("Construction method needs two source traces")
+        for origin in method["sources"]:
+            key = origin["row"], origin["root"]
+            if key in claimed:
+                raise ValueError("A construction trace contributes savings to two methods")
+            claimed.add(key)
+        pending[method["sources"][-1]["row"]].append(method)
+    revealed, sources = {}, {}
+
+    def ports(name):
+        op = operators[name]
+        return {k: op[k] for k in ("inputs", "output")}
+
+    def expand(wire, header, args=()):
+        def resolve(ref):
+            return args[ref - 1] if type(ref) is int and 0 < ref <= len(args) else ref
+        if wire["kind"] == "Call":
+            return dict(kind="Call", operator=resolve(wire["operator"]),
+                        args=[expand(child, header, args) for child in wire["args"]])
+        if wire["kind"] == "ApplyMethod":
+            method = revealed[wire["method"]]
+            bound = [resolve(ref) for ref in wire["operators"]]
+            if header != method["header"] or [ports(ref) for ref in bound] != method["parameters"]:
+                raise ValueError("Construction method changed its bound operator contract")
+            return expand(method["body"], header, bound)
+        return wire
+
+    def fit(pattern, original, parameters):
+        values = {}
+
+        def bind(ref, name):
+            if type(ref) is int:
+                return (0 < ref <= len(parameters) and parameters[ref - 1] == ports(name)
+                        and values.setdefault(ref, name) == name)
+            return ref == name
+
+        def matches(p, x):
+            kind = p["kind"]
+            if kind != x["kind"]:
+                return False
+            if kind == "ApplyMethod":
+                return (p["method"] == x["method"] and len(p["operators"]) == len(x["operators"])
+                        and all(bind(a, b) for a, b in zip(p["operators"], x["operators"])))
+            if kind == "Call":
+                return (bind(p["operator"], x["operator"]) and len(p["args"]) == len(x["args"])
+                        and all(matches(a, b) for a, b in zip(p["args"], x["args"])))
+            return p == x
+
+        if not matches(pattern, original) or len(values) != len(parameters):
+            raise ValueError("Construction method does not preserve its original call positions")
+        return [values[i] for i in range(1, len(parameters) + 1)]
+
+    def length(value):
+        return len(json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode())
+
+    for row in rows:
+        proof = row.get("typed_evidence")
+        if proof is None:
+            continue
+        op = operators[defs[row["stable_id"]]["body"]["operator"]]
+        layout = op["descriptor"]["layout"]
+        header = "rel_" + digest(dict(kind="relation", version="relation-columns-v1",
+                                     columns=[c for sort in op["inputs"] for c in columns[sort]]))
+        reads = typed_publication_training_reads(proof)
+        wires = [*layout["head"], layout["constraint"]]
+        traces, replaced = wires.copy(), set()
+        for use in proof.get("method_applications", ()):
+            root = use["root"] - 1
+            deps = construction_method_references(use["term"])
+            if (type(use["root"]) is not int or not 0 <= root < len(wires) or root in replaced or not deps
+                    or any(proof["question"] in revealed[ref]["questions"] or reads.intersection(revealed[ref]["reads"])
+                           for ref in deps)
+                    or expand(use["term"], header) != wires[root]):
+                raise ValueError("Construction method used its own sources or changed the actual query")
+            traces[root] = use["term"]
+            replaced.add(root)
+        row_ref = digest([row["stable_id"], proof["question"], proof["evidence_ref"], proof.get("catalog"),
+                          proof["structure"].get("role_layout"), proof.get("method_applications", ())])
+        results = [c[0] for c in columns[op["output"]]] + ["Boolean"]
+        sources[row_ref] = dict(header=header, question=proof["question"], reads=reads,
+                                traces=traces, wires=wires, results=results)
+        for method in pending.pop(row_ref, ()):
+            body, params = method["body"], method["parameters"]
+            identity = "method_" + digest([method["header"], method["result"], params, body])
+            if identity != method["id"] or identity in revealed or not params:
+                raise ValueError("Construction method identity changed")
+            parents = [revealed[ref] for ref in construction_method_references(body)]
+            required_reads = {r for parent in parents for r in parent["reads"]}
+            questions = {q for parent in parents for q in parent["questions"]}
+            samples, refits, bound = [], [], []
+            for origin in method["sources"]:
+                source = sources[origin["row"]]
+                port = origin["root"] - 1
+                if (type(origin["root"]) is not int or not 0 <= port < len(source["wires"])
+                        or source["header"] != header or source["results"][port] != method["result"]
+                        or (samples and (source["reads"] & samples[0]["reads"]
+                                         or source["question"] == samples[0]["question"]))):
+                    raise ValueError("Construction method lacks independent compatible sources")
+                trace = source["traces"][port]
+                operators_bound = fit(body, trace, params)
+                if expand(body, header, operators_bound) != source["wires"][port]:
+                    raise ValueError("Construction method fails ordinary source reconstruction")
+                samples.append(source)
+                refits.append(trace)
+                bound.append(operators_bound)
+                required_reads.update(source["reads"])
+                questions.add(source["question"])
+            substitutions = list(zip(*bound))
+            encoded = length(method) + sum(length(dict(kind="ApplyMethod", method=identity, operators=values))
+                                           for values in bound)
+            if (any(a == b for a, b in substitutions) or len(set(substitutions)) != len(params)
+                    or method["reads"] != sorted(required_reads) or method["questions"] != sorted(questions)
+                    or encoded >= sum(map(length, refits))):
+                raise ValueError("Construction method changed its shared bindings, evidence, or cost")
+            revealed[identity] = method
+    if pending:
+        raise ValueError("Construction method lacks its original published source traces")
+
+
 def construction_sources(public,*,original=None):
     from scripts.v14_public_validation import output_observation_proofs, typed_joint_certificate_reader
 
@@ -810,10 +949,11 @@ def construction_sources(public,*,original=None):
         if ref != "lib_" + identity or set(d["dependencies"]) - defs.keys():
             raise ValueError("Definition or its dependencies changed")
         defs[ref] = d
+    verify_construction_methods(record, defs)
     sources = defaultdict(list)
     paths = grounded_inputs(public,original=original)
     tables={(e["stable_id"],e["typed_evidence"]["evidence_ref"]):e for e in record["evidence"] if "typed_evidence" in e}
-    output_proofs = output_observation_proofs(public, evidence=record["evidence"])
+    output_proofs = output_observation_proofs(public, evidence=record["evidence"], methods=record.get("methods", ()))
     typed_ids = {ref for ref, _ in tables}
     archive = original or public
 
