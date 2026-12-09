@@ -2112,6 +2112,38 @@ function bind_partition_publication!(knowledge,task,partition,definition,proof,i
     end
 end
 
+function matching_construction_publication(owner,definition,origin)
+    owner.kind==:construction_residual && !isnothing(origin) || return nothing
+    publications=get(owner,:publications,())
+    at=findfirst(publications) do p
+        p.definition==definition && (origin.question==owner.key && origin.evidence==p.proof ||
+            any(a->a.definition==p.definition && a.question==owner.key && a.evidence==p.proof,
+                get(origin,:ancestor_evidence,())))
+    end
+    return isnothing(at) ? nothing : publications[at]
+end
+
+function freeze_construction_use_lineage(knowledge,claims)
+    index=knowledge.dependencies
+    lineage=NamedTuple[]
+    seen=Set{Tuple{String,String,String}}()
+    by_definition=Dict{String,Any}()
+    for q in claims, read in get(q,:output_reads,())
+        origin=get(q,:qualification_origin,nothing)
+        isnothing(origin) && continue
+        hits=get!(()->affected_by(index;changed=(read.definition,)),by_definition,read.definition)
+        for hit in hits
+            published=matching_construction_publication(hit.origin,read.definition,origin)
+            isnothing(published) && continue
+            key=(hit.id,q.query_ref,read.definition)
+            key in seen && continue
+            push!(seen,key)
+            push!(lineage,(;problem=hit.id,query=q.query_ref,read.definition,question=hit.origin.key,proof=published.proof))
+        end
+    end
+    return sort!(lineage;by=r->(r.problem,r.query,r.definition))
+end
+
 function settle_construction_consumers!(knowledge,forecasts,checks,event,group,decision,contracts;groups)
     by_query=Dict(c.query_ref=>c for c in checks if !isnothing(c.query_ref))
     index=knowledge.dependencies
@@ -2123,16 +2155,9 @@ function settle_construction_consumers!(knowledge,forecasts,checks,event,group,d
             error("Construction consumer changed its frozen action")
         for hit in affected_by(index;changed=(read.definition,))
             r=hit.origin
-            r.kind==:construction_residual || continue
             origin=get(q,:qualification_origin,nothing)
-            isnothing(origin) && continue
-            published=filter(get(r,:publications,())) do p
-                p.definition==read.definition && (origin.question==r.key && origin.evidence==p.proof ||
-                    any(a->a.definition==p.definition && a.question==r.key && a.evidence==p.proof,
-                        get(origin,:ancestor_evidence,())))
-            end
-            isempty(published) && continue
-            proof=first(published)
+            proof=matching_construction_publication(r,read.definition,origin)
+            isnothing(proof) && continue
             independent=!isnothing(group) && all(r.receipts) do s
                 !isnothing(s.cutoff) && s.cutoff<event["sequence"] && !isnothing(s.group) &&
                     s.group!=group && s.event!=event["event_id"] && s.before!=event["before_ref"]

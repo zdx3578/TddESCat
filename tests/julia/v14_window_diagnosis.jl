@@ -39,6 +39,27 @@ const T=TddESCat
     end
 end
 
+@testset "The ordinary dispatch freezes the publication that settlement actually uses" begin
+    index=T.DependencyIndex()
+    knowledge=(;dependencies=index)
+    sample=(event="old",before="prior",response="old-response",cutoff=1,group="old-group")
+    published=(definition="definition",proof="proof")
+    owner=(kind=:construction_residual,key="question",publications=[published],receipts=[sample],
+        source_set="training",uses=NamedTuple[],status=:awaiting_independent_receipt)
+    T.register_consumer!(index,"problem",owner;reads=["definition"])
+    q=(query_ref="query",output_reads=[(definition="definition",)],qualification_origin=(question="question",evidence="proof"),
+        before_ref="before",action=Dict("id"=>1),reads=["before"],definition_version="version",holds=true,guard="proven")
+    event=Dict("event_id"=>"new","before_ref"=>"before","action"=>q.action,"response_blob"=>"response","sequence"=>5)
+    lineage,=T.freeze_construction_use_lineage(knowledge,[q,q])
+    @test lineage==(problem="problem",query="query",definition="definition",question="question",proof="proof")
+    @test isempty(T.freeze_construction_use_lineage(knowledge,[merge(q,(qualification_origin=nothing,))]))
+    rows=T.settle_construction_consumers!(knowledge,[(claims=[q],)],[(query_ref="query",status=:supported)],
+        event,"new-group",Dict("adopted_proofs"=>()),();groups=Dict())
+    @test only(rows).problem==lineage.problem && only(rows).proof==lineage.proof
+    @test only(rows).purpose==:prediction && only(rows).status==:supported
+    @test index.owners["problem"].origin.status==:adopted
+end
+
 @testset "Diagnosis advances one existing construction slice under its original catalog" begin
     tasks=Dict("normal"=>(front=(catalog="base",),),"requested"=>(front=(catalog="new",),))
     bank=(;queue=["normal","requested"],tasks)

@@ -2511,8 +2511,74 @@ def checked_construction_probe(contract, row, decision, prediction, event, prior
     return ("resolved","construction_hold_refuted") if status=="changed" else ("pending","construction_hold_observed")
 
 
-def checked_construction_consumers(decision,check,prediction,event,verified,receipt,proofs,groups,physical_factors):
+def construction_use_coverage(decision, check, prediction, event, verified, frozen_proofs):
+    """Determine expected use from the frozen publication and the actual picked read."""
+    frozen = decision.get("construction_use_lineage")
+    if frozen is None:
+        return dict(status="historical_lineage_unavailable", expected=[], missing=[], unexpected=[], pending=[])
+    declarations = {q["query_ref"]: q for q in decision.get("effect_declarations", ())}
+    question_reads = {q for c in decision.get("question_contracts", ()) for q in c["queries"]}
+    adopted = {p.get("query_ref") for p in decision["adopted_proofs"]}
+    outcomes = {row.get("query_ref"): row for row in check.get("effect_query_checks", ())}
+    query_scope = set(prediction["query_scope"])
+    reader_sources = set(prediction["event_reads"])
+    expected, pending, seen = {}, [], set()
+    for row in frozen:
+        identity = tuple(row[k] for k in ("problem", "query", "definition"))
+        _, query, definition = identity
+        declaration = declarations.get(query)
+        if identity in seen or declaration is None:
+            raise ValueError("Frozen construction lineage repeated or changed its declared output")
+        seen.add(identity)
+        origin = declaration.get("qualification_origin") or {}
+        direct = (origin.get("question"), origin.get("evidence")) == (row["question"], row["proof"])
+        ancestry = any((a["definition"], a["question"], a["evidence"]) == (definition, row["question"], row["proof"])
+                       for a in origin.get("ancestor_evidence", ()))
+        if (not (direct or ancestry) or declaration["action"] != event["action"]
+                or declaration["before_ref"] != event["before_ref"]
+                or definition not in {r["definition"] for r in declaration.get("output_reads", ())}):
+            raise ValueError("Frozen construction lineage references another declaration or command")
+        if frozen_proofs is None:
+            pending.append(dict(row, state="publication_unavailable_at_dispatch"))
+            continue
+        try:
+            published = frozen_proofs(definition, row["proof"], row["question"])
+        except ValueError:
+            pending.append(dict(row, state="publication_unavailable_at_dispatch"))
+            continue
+        if any(sample.get("cutoff") is not None and sample["cutoff"] >= event["sequence"]
+               for sample in published["samples"]):
+            raise ValueError("Construction use read training evidence from after dispatch")
+        if "claim-" + query not in query_scope or not set(declaration["reads"]) <= reader_sources:
+            pending.append(dict(row, state="available_without_frozen_read"))
+            continue
+        if query not in outcomes:
+            pending.append(dict(row, state="frozen_read_without_settlement"))
+            continue
+        result = outcomes[query]["status"]
+        purpose = "control" if query in adopted else "accompanying" if query in question_reads else "prediction"
+        expected[identity] = dict(row, state="read", purpose=purpose, outcome=result,
+                                  verified_outcome=verified.get(query),
+                                  causal_choice_impact="requires_paired_frozen_decision")
+    reported = {tuple(row[k] for k in ("problem", "query", "definition"))
+                for row in (check.get("public_relation_feedback") or {}).get("construction_uses") or ()}
+    waiting = {tuple(row[k] for k in ("problem", "query", "definition")) for row in pending
+               if row["state"] in ("publication_unavailable_at_dispatch", "frozen_read_without_settlement")}
+    return dict(status="compared", expected=list(expected.values()), missing=sorted(expected.keys() - reported),
+                unexpected=sorted(reported - expected.keys() - waiting), pending=pending)
+
+
+def checked_construction_consumers(decision,check,prediction,event,verified,receipt,proofs,groups,physical_factors,
+                                   *, frozen_proofs=None, coverage=None):
     results=(check.get("public_relation_feedback") or {}).get("construction_uses",())
+    unexpected = set()
+    if decision.get("construction_use_lineage") is not None:
+        compared = construction_use_coverage(decision, check, prediction, event, verified, frozen_proofs)
+        if coverage is not None:
+            coverage.update(compared)
+            unexpected = set(compared["unexpected"])
+        elif compared["missing"] or compared["unexpected"]:
+            raise ValueError("Construction feedback differs from the independently enumerated ordinary uses")
     if not results:
         return []
     declarations={q["query_ref"]:q for q in decision.get("effect_declarations",())}
@@ -2522,6 +2588,9 @@ def checked_construction_consumers(decision,check,prediction,event,verified,rece
     checked=set()
     verified_uses=[]
     for use in results:
+        identity=(use["problem"],use["query"],use["definition"])
+        if identity in unexpected:
+            continue
         q=declarations[use["query"]]
         origin=q["qualification_origin"]
         if (use["event"]!=event["event_id"] or use["before"]!=event["before_ref"] or
@@ -2555,7 +2624,6 @@ def checked_construction_consumers(decision,check,prediction,event,verified,rece
                             and source["event"]!=ref and source["before"]!=event["before_ref"])
         independent &= outside_confirmation_sources(groups,ref,[r for r in q["reads"] if r!=event["before_ref"]])
         purpose="control" if q["query_ref"] in adopted else "accompanying" if q["query_ref"] in accompanying else "prediction"
-        identity=(use["problem"],use["query"],use["definition"])
         if (use["purpose"]!=purpose or use["independent"] is not independent or use["group"]!=group or identity in checked
                 or q["query_ref"] in verified and verified[q["query_ref"]]!=use["status"]):
             raise ValueError("Construction use confused training, control adoption or its original outcome")
@@ -4526,6 +4594,29 @@ def output_observation_proofs(public, *, evidence=None):
         return proof
 
     return lookup
+
+
+def construction_proofs_by_dispatch(public):
+    @lru_cache(maxsize=8)
+    def read(publication):
+        if not re.fullmatch(r"[0-9a-f]{64}", publication):
+            raise ValueError("Malformed construction publication reference")
+        raw = read_public_file(public, Path("publication") / ("construction-" + publication + ".json"))[0]
+        if hashlib.sha256(raw).hexdigest() != publication:
+            raise ValueError("Frozen construction publication was modified")
+        return output_observation_proofs(public, evidence=json.loads(raw)["evidence"])
+
+    def before(event):
+        path = Path("learning/cognitive-journal") / (event["before_ref"] + "-dispatch.json")
+        pointer = json.loads(read_public_file(public, path)[0])
+        epoch = json.loads(public_blob(public, pointer["manifest"]))
+        if (epoch["event"] != event["before_ref"] or epoch["changes"]["phase"] != "dispatch"
+                or epoch["sequence"] >= event["sequence"]):
+            raise ValueError("Construction use did not freeze its original dispatch cutoff")
+        publication = (epoch.get("knowledge_release") or {}).get("library", {}).get("construction")
+        return read(publication) if publication else None
+
+    return before
 
 
 def read_output_observation_port(probe, event, prior, response, proofs, receipt, cache, aligned):
@@ -9333,6 +9424,7 @@ def audit_game(public, game, *, window_snapshot=None):
                     verified[suggestion,problem,record["request"]]=record
         return verified
     read_output_proof=output_observation_proofs(public)
+    frozen_construction_proof=construction_proofs_by_dispatch(public)
     joint_certificate=typed_joint_certificate_reader(public,receipt,output_proofs=read_output_proof)
     @lru_cache(maxsize=64)
     def validate_residual_proof(ref, digest, origin):
@@ -9619,8 +9711,16 @@ def audit_game(public, game, *, window_snapshot=None):
             facts = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
             verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
+            construction_coverage = None if window_rows is None else {}
+            lineage = decision.get("construction_use_lineage")
+            if (closure_session.get("construction_use_audit_version") == 1 and not closure_session["frozen"]
+                    and "effect_declarations" in decision and lineage is None):
+                if construction_coverage is None:
+                    raise ValueError("Ordinary dispatch omitted its frozen construction lineage")
+                construction_coverage["status"] = "missing_frozen_lineage"
             construction_consumers = checked_construction_consumers(
-                decision,check,prediction,event,verified_effects,receipt,read_output_proof,control_groups,physical_factors)
+                decision,check,prediction,event,verified_effects,receipt,read_output_proof,control_groups,physical_factors,
+                frozen_proofs=frozen_construction_proof(event) if lineage else None, coverage=construction_coverage)
             construction_uses.extend(construction_consumers)
             checked_condition_comparison(decision,event,prior,receipt,preceding_control=preceding_control,
                                          decision_at=decision_at,prediction=prediction)
@@ -9808,7 +9908,7 @@ def audit_game(public, game, *, window_snapshot=None):
                     event, prior, decision, prediction, check, facts, verified_questions,
                     construction_sources, construction_consumers, retired_controls,
                     scoped_controls, scoped_control, role_bindings, goal_recheck,
-                    None if preceding_pending is None else sorted(preceding_pending))
+                    None if preceding_pending is None else sorted(preceding_pending), construction_coverage)
             effects = evidence.get("effects", ())
             obligations.append({"queries": queries, "action_consumer": uses,"verified_ports":facts,
                 "selected_experiment_queries":sorted({p["ref"] for p in facts}&requested),

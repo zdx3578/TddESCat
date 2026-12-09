@@ -269,7 +269,7 @@ def window_residual_comparison(rows, actions, adjudicated, *, indexed_contract):
             comparable.add((event, "indexed"))
         elif indexed_contract:
             pending.append(dict(event=event, reason=raw.get("status", "raw_phase_unavailable")))
-        if checked is not None:
+        if checked is not None and "residuals" in checked:
             # The final residual also depends on the frozen model and coverage.
             # A verified check can be compared to its later window projection.
             expected.update((event, q["id"]) for q in checked["residuals"]
@@ -302,9 +302,36 @@ def phase_observation_mismatches(rows, actions):
     return mismatches
 
 
+def construction_projection_comparison(rows, actions, adjudicated):
+    missed, extras, lineage = set(), set(), []
+    fields = ("problem", "query", "definition")
+    for action in actions:
+        event = action["event"]
+        if event not in adjudicated:
+            continue
+        audit = action.get("audit") or {}
+        coverage = audit.get("construction_use_coverage") or {}
+        if coverage.get("status") == "missing_frozen_lineage":
+            lineage.append(event)
+        eligible = {tuple(row[key] for key in fields) for row in coverage.get("expected", ())}
+        already_checked = {tuple(row[key] for key in fields) for row in audit.get("construction_uses", ())}
+        reported = {tuple(row[key] for key in fields)
+                    for row in rows.get(event, {}).get("construction_uses") or ()}
+        missed.update((event, *key) for key in (eligible | already_checked) - reported)
+        missed.update((event, *key) for key in coverage.get("missing", ()))
+        extras.update((event, *key) for key in coverage.get("unexpected", ()))
+        if coverage.get("status") == "compared":
+            awaiting = {tuple(row[key] for key in fields) for row in coverage["pending"]
+                        if row["state"] != "available_without_frozen_read"}
+            extras.update((event, *key) for key in reported - eligible - awaiting)
+    return dict(missing_construction_uses=sorted(missed), false_construction_uses=sorted(extras),
+                missing_construction_lineage=lineage)
+
+
 def native_window_feedback(public, notice, ledger, *, build, consumer):
     """Audit the latest committed window without walking through the run again."""
     from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
+    from scripts.v14_public_validation import construction_proofs_by_dispatch, construction_use_coverage
     from tddesc_tools.codex_feedback import window_findings
 
     ref = notice.get("record")
@@ -324,6 +351,9 @@ def native_window_feedback(public, notice, ledger, *, build, consumer):
         raise ValueError("Codex feedback read an unmatched cognitive window")
     expected = []
     read = {}
+    session = json.loads(read_public_file(public, Path("learning/session.json"))[0])
+    fresh_lineage = session.get("construction_use_audit_version") == 1 and not session["frozen"]
+    proof_at_dispatch = construction_proofs_by_dispatch(public)
 
     def receipt(event_id):
         if event_id not in read:
@@ -342,14 +372,30 @@ def native_window_feedback(public, notice, ledger, *, build, consumer):
         before, _, prior = receipt(cursor)
         check_dispatch_seal(public, event, command, (before, prior))
         public_observation = window_public_observation(event, response, prior, include_residuals=True)
+        checked = None
+        if fresh_lineage and event["event_id"] not in progress["open"]:
+            filename = event["command_ref"] + ".json"
+            decision = json.loads(read_public_file(public, Path("decisions") / filename)[0])
+            lineage = decision.get("construction_use_lineage")
+            if lineage:
+                prediction = json.loads(read_public_file(public, Path("predictions") / filename)[0])
+                check = json.loads(read_public_file(public, Path("checks") / filename)[0])
+                coverage = construction_use_coverage(decision, check, prediction, event, {}, proof_at_dispatch(event))
+                checked = dict(construction_use_coverage=coverage)
+            elif lineage == []:
+                checked = dict(construction_use_coverage=dict(status="compared", expected=[], pending=[]))
+            elif "effect_declarations" in decision and lineage is None:
+                checked = dict(construction_use_coverage=dict(status="missing_frozen_lineage"))
         expected.append(dict(event=event["event_id"], command=event["command_ref"], before=cursor,
-                             step=step, response=event["response_blob"], receipt=dict(public=public_observation)))
+                             step=step, response=event["response_blob"], receipt=dict(public=public_observation),
+                             audit=checked))
     expected.reverse()
     if expected and expected[0]["event"] != body["first_event"]:
         raise ValueError("Codex feedback window escaped the original public prefix")
     rows = {row["event"]: row for row in body["interventions"]}
     adjudicated = {action["event"] for action in expected if action["event"] not in progress["open"]}
     revision = window_residual_comparison(rows, expected, adjudicated, indexed_contract=not body["frozen"])
+    revision.update(construction_projection_comparison(rows, expected, adjudicated))
     revision.update(record=ref, publication=dict(manifest=manifest, event=head["event"], sequence=head["sequence"]),
                     missing_interventions=[a["event"] for a in expected if a["event"] not in rows],
                     phase_observation_mismatches=phase_observation_mismatches(rows, expected))
@@ -462,6 +508,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                 adjudicated = {event for event in events if event in verdicts
                                and order[verdicts[event]["manifest"]] >= cutoff}
                 comparison = window_residual_comparison(rows, actions, adjudicated, indexed_contract=indexed_contract)
+                comparison.update(construction_projection_comparison(rows, actions, adjudicated))
                 for action in actions:
                     row = rows.get(action["event"])
                     if row is None:

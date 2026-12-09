@@ -2421,6 +2421,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         decision_record["pending_before"] = sort!(collect(keys(service.pending)))
         if !isempty(item.forecasts)
             decision_record["effect_declarations"] = claims
+            if relation_tasks && get(session_contract,"construction_use_audit_version",0)==1
+                decision_record["construction_use_lineage"]=freeze_construction_use_lineage(knowledge,claims)
+            end
         end
         comparisons = [(;row.action,row.role_comparisons) for row in decision.ranked if !isempty(row.role_comparisons)]
         isempty(comparisons) || (decision_record["competing_bindings"] = comparisons)

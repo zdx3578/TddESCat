@@ -27,6 +27,7 @@ ISSUE_FIELDS = {
     "phase_observation_mismatches": ("phase_observation", "diagnosis_intervention", "逐相位公开观察与原回执不一致"),
     "missing_construction_uses": ("construction_consumer", "settle_construction_consumers!", "窗口漏报已读取的构造用途"),
     "false_construction_uses": ("unexpected_construction_consumer", "settle_construction_consumers!", "窗口用途与事前读取不一致"),
+    "missing_construction_lineage": ("construction_lineage", "freeze_construction_use_lineage", "普通派发缺少构造发布谱系"),
 }
 
 

@@ -42,7 +42,7 @@ def history_contract(decision, check, questions):
 
 
 def audited_action(event, prior, decision, prediction, check, facts, questions, sources, uses,
-                   retired, controls, main_control, roles, goal_recheck, open_questions):
+                   retired, controls, main_control, roles, goal_recheck, open_questions, construction_coverage=None):
     arbitration = decision.get("task_arbitration") or {}
     checked_ranking = frozen_public_experiment(decision, event, prior, check, exploration_only=False)
     history_wait=arbitration.get("window_history_wait")
@@ -69,7 +69,7 @@ def audited_action(event, prior, decision, prediction, check, facts, questions, 
         before=dict(event=decision["before_ref"], forecast=prediction.get("predicted_values"),
                     uses=decision.get("question_contracts", ())),
         queries=outputs, residuals=feedback.get("residual_questions", ()), sources=sources,
-        construction_uses=uses, controls=controls, roles=list(roles.values()),
+        construction_uses=uses, construction_use_coverage=construction_coverage, controls=controls, roles=list(roles.values()),
         goal=dict(plan=(decision.get("policy") or {}).get("goal_plan"), recheck=goal_recheck),
         confirmation=check.get("repeat_confirmation"),
         whole_effect=dict(complete=(check.get("evidence") or {}).get("complete"),
