@@ -367,7 +367,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
                 end
             end
             visual_preparation_version=get(ticket,:visual_preparation_version,0)
-            if visual_preparation_version==1 && !isnothing(visual_ticket) && spatial_choice===visual_ticket.proposal
+            if visual_preparation_version>=1 && !isnothing(visual_ticket) && spatial_choice===visual_ticket.proposal
                 get(decision_record,"visual_preparation",nothing)==visual_ticket.preparation ||
                     error("Visual preparation lost its original decision")
             end
@@ -2558,7 +2558,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;coverage_service_version,arbitration.coverage_start))
             end
-            if visual_preparation_version==1
+            if visual_preparation_version>=1
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;arbitration.visual_continuations))
             end

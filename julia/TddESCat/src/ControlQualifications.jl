@@ -31,6 +31,7 @@ end
 
 function spatial_control_use(index,model,proposal,field,obs)
     isnothing(proposal) && return nothing
+    observes_visual_frontier(proposal) && return nothing
     destination=get(proposal,:destination,nothing)
     # A contact that predicts progress needs its own public goal receipt.
     (isnothing(destination) || get(proposal,:executes_contact,false) || hasproperty(proposal,:survey) ||

@@ -4233,7 +4233,15 @@ def checked_spatial_templates(templates, sources):
     raise ValueError("Spatial role or orientation lacks its contiguous observation source")
 
 
-def checked_visual_preparation(decision, check, prediction, event, prior, response, receipt):
+def readable_visual_frontier(step, frontier, role, frame):
+    x, y = step["landing"]
+    return (step.get("observe_frontier") is True and step["prepares"] is True and step["signal_after"] is None
+            and step["landing"] == frontier and step["landing"] != step["before"]
+            and set(step["action"]) == {"id"} and step["action"]["id"] not in (0, 6) and bool(role)
+            and all(0 <= y + v < len(frame) and 0 <= x + u < len(frame[y + v]) for u, v, _ in role))
+
+
+def checked_visual_preparation(decision, check, prediction, event, prior, response, receipt, *, frontier_experiments=False):
     from scripts.v14_control_qualification import visual_value
 
     plan = decision.get("visual_preparation")
@@ -4254,8 +4262,12 @@ def checked_visual_preparation(decision, check, prediction, event, prior, respon
     before = prior["frame"][-1]
     refs = plan["role_reads"]
     action = event["action"]
-    followable=(step["signal_after"] is not None if step["prepares"] else
-                step["signal_after"] is None and step["landing"]==plan["frontier"])
+    if "observe_frontier" in step:
+        followable = (frontier_experiments and readable_visual_frontier(step, plan["frontier"], plan["role"], before)
+                      and model.get("reason") == "experiment_on_unknown_visual_effect" and model.get("contact") is None)
+    else:
+        followable = (step["signal_after"] is not None if step["prepares"] else
+                      step["signal_after"] is None and step["landing"] == plan["frontier"])
     if (len(action)!=1 or plan["before_ref"]!=event["before_ref"] or action != plan["action"]
             or action != {"id":model.get("id")} or action["id"] not in prior["available_actions"]
             or model.get("executes_contact",False) or model.get("role")!=plan["start"]["point"]
@@ -4287,13 +4299,14 @@ def checked_visual_preparation(decision, check, prediction, event, prior, respon
     return expected
 
 
-def checked_visual_continuations(decision, event, previous_event, prior, confirmation, *, required):
+def checked_visual_continuations(decision, event, previous_event, prior, confirmation, *, required, frontier_experiments=False):
     from scripts.v14_control_qualification import visual_value
 
     arbitration=decision.get("task_arbitration") or {}
     offers=[p for p in arbitration.get("candidates",()) if p["source"]=="spatial"]
     proposals=[p for p in (decision.get("spatial_experiment"), decision.get("spatial_baseline")) if p]
     expected=[]
+    verified_offers=[]
     for offer in offers:
         model=next((p for p in proposals
                     if p["reason"]==offer["reason"] and {"id":p["id"]}==offer["action"]
@@ -4309,7 +4322,13 @@ def checked_visual_continuations(decision, event, previous_event, prior, confirm
         frame=prior["frame"][-1]
         templates=[confirmation["role"],*confirmation["orientations"]]
         _,bound=spatial_role_binding(frame,templates)
-        expected_signal=dict(model["expected"],mask=str(model["expected"]["mask"]))
+        model_signal=model.get("expected")
+        expected_signal=None if model_signal is None else dict(model_signal,mask=str(model_signal["mask"]))
+        observe_frontier="observe_frontier" in step
+        followable = (frontier_experiments and readable_visual_frontier(step, confirmation["frontier"], confirmation["role"], frame)
+                      and model["reason"] == "experiment_on_unknown_visual_effect" and model.get("contact") is None
+                      and offer.get("contrast") is True and offer.get("control") is False
+                      and offer.get("control_use") is None) if observe_frontier else expected_signal is not None
         if (previous_event["event_id"]!=event["before_ref"] or confirmation["event"]!=event["before_ref"]
                 or confirmation["response"]!=previous_event["response_blob"] or proof!=dict(previous=confirmation,next=step)
                 or step["action"]!=offer["action"] or step["action"]["id"] not in prior["available_actions"]
@@ -4317,10 +4336,19 @@ def checked_visual_continuations(decision, event, previous_event, prior, confirm
                 or bound["point"]!=confirmation["landing"] or model["role"]!=step["before"] or
                 model["destination"]!=step["landing"] or model["frontier"]!=confirmation["frontier"] or
                 visual_value(frame,confirmation["field"])!=step["signal_before"]
-                or expected_signal!=step["signal_after"]):
+                or expected_signal!=step["signal_after"] or not followable):
             raise ValueError("Visual continuation changed its actual prefix, legal command or prospective reader")
         if offer.get("ready"):
             expected.append(offer["question"])
+            verified_offers.append(offer)
+    for contract in decision.get("question_contracts",()):
+        offer=next((p for p in verified_offers if p["question"]==contract["question"]
+                    and p["action"]==contract.get("action")),None)
+        proof=(offer or {}).get("visual_continuation")
+        if contract.get("visual_continuation")!=proof:
+            raise ValueError("A serviced visual continuation lost its verified original proof")
+        if proof is not None and "observe_frontier" in proof["next"] and contract.get("control_use") is not None:
+            raise ValueError("An unknown visual frontier acquired control evidence")
     expected=sorted(set(expected))
     if (required and "visual_continuations" not in arbitration) or expected!=arbitration.get("visual_continuations",[]):
         raise ValueError("A verified visual preparation lost its ordinary arbitration opportunity")
@@ -4375,19 +4403,45 @@ def checked_visual_continuation_answer(contract, row, event, prior, response):
     if proof!=row.get("visual_continuation") or previous["event"]!=event["before_ref"] or step["action"]!=event["action"]:
         raise ValueError("Visual continuation used someone else's public command")
     initial=prior["frame"][-1]
-    readable=receipt_boundary(event,prior,response)=="continuous" and all(
+    boundary=receipt_boundary(event,prior,response)
+    readable=boundary=="continuous" and all(
         len(f)==len(initial) and len(f[0])==len(initial[0]) for f in response["frame"])
     frame=response["frame"][-1]
     final=spatial_role_binding(frame,[previous["role"],*previous["orientations"]])[1] if readable else None
     landing=final["point"] if final else None
     signal=visual_value(frame,previous["field"]) if readable else None
-    status=("unread" if landing is None or signal is None else
-            "supported" if landing==step["landing"] and signal==step["signal_after"] else "refuted")
     expected=dict(event=event["event_id"],previous=previous["event"],response=event["response_blob"],
-                  landing=landing,signal=signal,status=status)
+                  landing=landing,signal=signal)
+    observe_frontier = "observe_frontier" in step
+    if observe_frontier:
+        binding=spatial_role_binding(initial,[previous["role"],*previous["orientations"]])[1]
+        if (not readable_visual_frontier(step,previous["frontier"],previous["role"],initial)
+                or previous["next"] != step or step["action"]["id"] not in prior["available_actions"]
+                or binding is None or binding["point"] != step["before"]
+                or visual_value(initial,previous["field"]) != step["signal_before"]):
+            raise ValueError("Visual frontier experiment lacks its readable frozen role, command or unknown outcome")
+        landing_status = "unread" if landing is None else "supported" if landing == step["landing"] else "refuted"
+        signal_change = "unread" if signal is None else "unchanged" if signal == step["signal_before"] else "changed"
+        old, new, state=prior["levels_completed"],response["levels_completed"],response["state"]
+        public_outcome=dict(levels_before=old,levels_after=new,advanced=new>old,state=state,terminal=state in ("WIN","GAME_OVER"))
+        boundary_observed=boundary in ("continuous","level_boundary") and (public_outcome["advanced"] or public_outcome["terminal"])
+        if boundary_observed:
+            status="boundary_observed"
+        elif landing_status=="refuted":
+            status="refuted"
+        elif landing_status=="supported" and signal is not None:
+            status="observed"
+        else:
+            status="unread"
+        expected.update(landing_status=landing_status,signal_change=signal_change,public_outcome=public_outcome)
+    else:
+        status=("unread" if landing is None or signal is None else
+                "supported" if landing==step["landing"] and signal==step["signal_after"] else "refuted")
+    expected["status"]=status
     if row.get("visual_answer")!=expected:
         raise ValueError("Visual continuation answer disagrees with its own original response")
-    return ("pending" if status=="unread" else "resolved","visual_continuation_"+status)
+    prefix="visual_frontier_" if observe_frontier else "visual_continuation_"
+    return ("pending" if status=="unread" else "resolved",prefix+status)
 
 
 def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,receipt):
@@ -10217,7 +10271,7 @@ def audit_game(public, game, *, window_snapshot=None):
     if type(action_object_version) is not int or action_object_version not in (0,1,2,3,4):
         raise ValueError("Unsupported action–object contract version")
     visual_preparation_version=closure_session.get("visual_preparation_version",0)
-    if type(visual_preparation_version) is not int or visual_preparation_version not in (0,1):
+    if type(visual_preparation_version) is not int or visual_preparation_version not in (0,1,2):
         raise ValueError("Unsupported visual preparation version")
     previous_visual_preparation, visual_continuation_events, terminal_visual_offers = None, [], []
     phase_response_version=closure_session.get("phase_response_contract_version",0)
@@ -10532,11 +10586,13 @@ def audit_game(public, game, *, window_snapshot=None):
                 raise ValueError("Forecast belongs to a different command")
             raw_dispatch="verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions",())
             if visual_preparation_version and not closure_session.get("frozen",False):
+                frontier_experiments=visual_preparation_version>=2
                 continued=checked_visual_continuations(decision,event,previous[0],prior,previous_visual_preparation,
-                                                       required=not raw_dispatch)
+                                                       required=not raw_dispatch,frontier_experiments=frontier_experiments)
                 visual_continuation_events.extend(dict(event=event["event_id"],question=q) for q in continued)
                 terminal_visual_offers.extend(checked_terminal_visual_offers(decision,event,prior,previous_visual_preparation))
-                previous_visual_preparation=checked_visual_preparation(decision,check,prediction,event,prior,response,receipt)
+                previous_visual_preparation=checked_visual_preparation(decision,check,prediction,event,prior,response,receipt,
+                                                                       frontier_experiments=frontier_experiments)
             if not closure_session.get("frozen",False) and not raw_dispatch and (
                     arbitration.get("action_comparison_version",0)!=new_comparison_version or
                     arbitration.get("control_use_collection_version",0)!=new_control_version or

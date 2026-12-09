@@ -529,20 +529,28 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         if !isnothing(control_index) && !isnothing(spatial_use)
             identity=(identity,spatial_use.scope)
         end
-        control=qualify_control_uses ? !isnothing(spatial_use) && !isnothing(spatial_use.grant) :
-            continuing_contact || get(spatial,:effect_gain,0)>0 || !isnothing(get(spatial,:pose,nothing))
         continuation=get(spatial,:visual_continuation,nothing)
+        observe_frontier=observes_visual_frontier(spatial)
+        control=!observe_frontier && (qualify_control_uses ? !isnothing(spatial_use) && !isnothing(spatial_use.grant) :
+            continuing_contact || get(spatial,:effect_gain,0)>0 || !isnothing(get(spatial,:pose,nothing)))
         if !isnothing(continuation)
             identity=(identity,continuation.previous.event,continuation.next.before,continuation.next.landing)
         end
         add(:spatial,action,spatial.reason,subject;identity,
-            control,contrast=!isnothing(spatial_use) && !control)
-        bind_control_use(spatial_use;origin=spatial)
+            control,contrast=observe_frontier || !isnothing(spatial_use) && !control)
+        observe_frontier || bind_control_use(spatial_use;origin=spatial)
         if !isnothing(continuation)
             continuation.previous.event==get(something(science_scope,(;)),:before_ref,nothing) &&
                 continuation.next.prepares && continuation.next.action==action &&
                 continuation.next.before==spatial.role && continuation.next.landing==spatial.destination &&
                 !get(spatial,:executes_contact,false) || error("A visual continuation lost the confirmed preparation")
+            if observe_frontier
+                continuation.next.landing==spatial.frontier &&
+                    isnothing(continuation.next.signal_after) && isnothing(get(spatial,:expected,nothing)) &&
+                    isnothing(get(spatial,:contact,nothing)) &&
+                    spatial.reason=="experiment_on_unknown_visual_effect" ||
+                    error("A visual frontier experiment changed its frozen landing or unknown outcome")
+            end
             proposals[end]=merge(last(proposals),(;visual_continuation=continuation))
         end
         if hasproperty(spatial,:visual_terminal_continuation)

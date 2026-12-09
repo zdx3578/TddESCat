@@ -94,6 +94,82 @@ class VisualPreparationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"acquired service or control"):
             checked_terminal_visual_offers(decision,event,prior,proof)
 
+    def test_unknown_frontier_retains_the_landing_forecast_and_reads_each_public_outcome(self):
+        packets={f"event-{i}":self.packet(i,i-1) for i in range(1,5)}
+        first,second=packets["event-2"],packets["event-3"]
+        signal=dict(width=1,height=1,mask="1",pigment=5)
+        field=dict(box=dict(x=6,y=6,width=1,height=1),background=0,scale=1)
+        role=[[0,0,7],[1,0,8]]
+        reason="experiment_on_unknown_visual_effect"
+        action={"id":1}
+        step=dict(action=action,before=[2,1],landing=[3,1],signal_before=signal,signal_after=None,
+                  prepares=True,observe_frontier=True)
+        view=dict(id=1,reason=reason,role=[1,1],destination=[2,1],frontier=[3,1],expected=signal,executes_contact=False)
+        plan=dict(before_ref="event-2",action=action,start=dict(point=[1,1],orientation=1),landing=[2,1],
+                  after=signal,field=field,role=role,orientations=[],role_reads=["event-1","event-2"],frontier=[3,1],next=step)
+        proof=dict(event="event-3",before_ref="event-2",action=action,response="response-3",phase=0,landing=[2,1],
+                   signal=signal,frontier=[3,1],next=step,field=field,role=role,orientations=[])
+        decision=dict(spatial_experiment=view,visual_preparation=plan)
+        prediction=dict(visual_preparation=plan,event_reads=["event-1","event-2"])
+        check=dict(spatial_feedback={"after":[2,1]},visual_feedback={"actual":signal,"verdict":"supported"},
+                   visual_preparation_confirmation=proof)
+        args=(decision,check,prediction,second[0],first[1],second[1],packets.__getitem__)
+        with self.assertRaisesRegex(ValueError,"frozen next step"):
+            checked_visual_preparation(*args)
+        self.assertEqual(checked_visual_preparation(*args,frontier_experiments=True),proof)
+
+        continuation=dict(previous=proof,next=step)
+        model=dict(view,role=[2,1],destination=[3,1],expected=None,visual_continuation=continuation)
+        offer=dict(source="spatial",action=action,reason=reason,subject=[reason,[3,1]],ready=True,control=False,
+                   contrast=True,question="frontier",visual_continuation=continuation)
+        contract=dict(question="frontier",action=action,visual_continuation=continuation)
+        active=dict(spatial_experiment=model,task_arbitration=dict(candidates=[offer],visual_continuations=["frontier"],
+                                                                   branch_continuations=["frontier"]),question_contracts=[contract])
+        event,actual=packets["event-4"]
+        self.assertEqual(checked_visual_continuations(active,event,second[0],second[1],proof,required=True,
+                                                     frontier_experiments=True),["frontier"])
+        for fake in (dict(contract,visual_continuation=None),dict(contract,action={"id":2})):
+            with self.assertRaisesRegex(ValueError,"verified original proof"):
+                checked_visual_continuations(dict(active,question_contracts=[fake]),event,second[0],second[1],proof,
+                                             required=True,frontier_experiments=True)
+        with self.assertRaisesRegex(ValueError,"acquired control evidence"):
+            checked_visual_continuations(dict(active,question_contracts=[dict(contract,control_use={})]),
+                                         event,second[0],second[1],proof,required=True,frontier_experiments=True)
+        with self.assertRaisesRegex(ValueError,"verified original proof"):
+            checked_visual_continuations(dict(task_arbitration={},question_contracts=[contract]),
+                                         event,second[0],second[1],proof,required=False)
+        offer["control"]=True
+        with self.assertRaisesRegex(ValueError,"prospective reader"):
+            checked_visual_continuations(active,event,second[0],second[1],proof,required=True,frontier_experiments=True)
+        offer["control"]=False
+        step["signal_after"]=signal
+        with self.assertRaisesRegex(ValueError,"frozen next step"):
+            checked_visual_preparation(*args,frontier_experiments=True)
+        step["signal_after"]=None
+        with self.assertRaisesRegex(ValueError,"prospective reader"):
+            checked_visual_continuations(active,event,second[0],dict(second[1],available_actions=[2,3,4]),proof,
+                                         required=True,frontier_experiments=True)
+
+        actual["frame"][0][6][6]=6
+        progress=dict(levels_before=0,levels_after=0,advanced=False,state="NOT_FINISHED",terminal=False)
+        answer=dict(event="event-4",previous="event-3",response="response-4",landing=[3,1],signal=dict(signal,pigment=6),
+                    landing_status="supported",signal_change="changed",public_outcome=progress,status="observed")
+
+        def verify(response, measured):
+            return checked_visual_continuation_answer(contract,dict(contract,visual_answer=measured),event,second[1],response)
+
+        self.assertEqual(verify(actual,answer),("resolved","visual_frontier_observed"))
+        with self.assertRaisesRegex(ValueError,"actual|original response"):
+            verify(second[1],answer)
+        self.assertEqual(verify(second[1],dict(answer,landing=[2,1],signal=signal,landing_status="refuted",
+                                               signal_change="unchanged",status="refuted")),
+                         ("resolved","visual_frontier_refuted"))
+        finished=dict(actual,levels_completed=1,state="WIN")
+        terminal=dict(progress,levels_after=1,advanced=True,state="WIN",terminal=True)
+        self.assertEqual(verify(finished,dict(answer,landing=None,signal=None,landing_status="unread",
+                                             signal_change="unread",public_outcome=terminal,status="boundary_observed")),
+                         ("resolved","visual_frontier_boundary_observed"))
+
     @unittest.skipUnless(os.environ.get("TDDE_SCAT_VISUAL_ROUTE_PUBLIC"),"Original public prefix was not configured")
     def test_frozen_ls20_prefix_reuses_same_command_without_a_competing_commitment(self):
         root=Path(os.environ["TDDE_SCAT_VISUAL_ROUTE_PUBLIC"])

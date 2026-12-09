@@ -114,3 +114,83 @@ end
     @test_throws ErrorException T.task_arbitration(item,
         merge(with_continuation,(executes_contact=true,)),nothing,nothing,same_command;common...)
 end
+
+@testset "The last observable frontier step retains unknown output and ordinary service" begin
+    before,after,arrived=visual_observation(1,2),visual_observation(2,1),visual_observation(4,1)
+    after.frames[1][2,5]=0x09
+    arrived.frames[1][7,7]=0x06
+    control=T.VisualControl()
+    control.field=T.VisualField(T.Window(6,6,1,1),0x00,1)
+    spatial=T.SpatialLearning()
+    spatial.role=T.ColorCell[(0,0,0x07),(1,0,0x08)]
+    append!(spatial.role_reads,["source","old-prefix"])
+    spatial.floors[0x00]=1
+    spatial.offsets[1]=Dict((2,0)=>["motion-source"])
+    signal=T.VisualValue(1,1,0x0000000000000001,0x05)
+    reason="experiment_on_unknown_visual_effect"
+    action=Dict("id"=>1)
+    model=(id=1,reason,role=(1,1),destination=(2,1),expected=signal,frontier=(4,1),
+        reads=["source","old-prefix","motion-source"],executes_contact=false)
+    step=T.VisualStep((2,1),(4,1),signal,nothing,1,(),nothing)
+    cursor=T.VisualContinuation([step],reason,model.frontier,model.reads,nothing,0)
+    @test isnothing(T.freeze_visual_preparation(model,cursor,control.field,spatial,before,"old-prefix"))
+    prep=T.freeze_visual_preparation(model,cursor,control.field,spatial,before,"old-prefix";frontier_experiments=true)
+    @test prep.next.observe_frontier && isnothing(prep.next.signal_after)
+
+    offscreen=T.VisualStep(step.from,(8,1),signal,nothing,1,(),nothing)
+    invalid=T.VisualContinuation([offscreen],reason,offscreen.to,model.reads,nothing,0)
+    @test isnothing(T.freeze_visual_preparation(merge(model,(frontier=offscreen.to,)),invalid,control.field,
+        spatial,before,"old-prefix";frontier_experiments=true))
+    stranded=T.VisualStep(step.from,step.to,signal,nothing,6,(),nothing)
+    missing=T.VisualContinuation([stranded],reason,step.to,model.reads,nothing,0)
+    @test isnothing(T.freeze_visual_preparation(model,missing,control.field,spatial,before,"old-prefix";frontier_experiments=true))
+
+    ticket=(proposal=model,continuation=cursor,preparation=prep)
+    landed=Dict("event_id"=>"landed","before_ref"=>"old-prefix","completion"=>"confirmed",
+        "action"=>action,"response_blob"=>"real-preparation")
+    proved=T.settle_visual_plan!(control,ticket,model,after,(after=(2,1),),
+        (actual=signal,verdict="supported");event=landed,boundary=T.receipt_query_boundary(before,after),preparation_version=2)
+    @test proved.next==prep.next
+    decision=(ranked=[(;action)],)
+    resumed=T.peek_visual_plan(control,spatial,after,decision,"landed";preparation_version=2)
+    @test resumed.proposal.visual_continuation.previous == proved
+    @test resumed.proposal.destination == step.to && isnothing(resumed.proposal.expected)
+    @test isnothing(resumed.continuation)
+    interrupted=T.peek_visual_plan(control,spatial,after,decision,"different";preparation_version=2).proposal
+    @test isnothing(interrupted) || !T.observes_visual_frontier(interrupted)
+
+    scope=(before_ref="landed",)
+    current=(action=Dict("id"=>4),reason="existing observation",unvisited=false)
+    common=(program=false,continuing_contact=false,conditional=false,object_probes=false,science_scope=scope)
+    service=T.ServiceRound()
+    push!(service.remaining,T.service_question_key(:base,(current.reason,T.action_key(current.action))))
+    arb=T.task_arbitration(current,resumed.proposal,nothing,nothing,nothing;common...,service)
+    @test arb.choice.action==action && !arb.choice.control && arb.choice.contrast
+    @test arb.visual_continuations==[arb.choice.question]
+    contracts=T.freeze_question_contracts(arb,(;action,forecasts=()),"landed",(),nothing)
+    question=only(c.question for c in contracts if hasproperty(c,:visual_continuation))
+    event=Dict("event_id"=>"frontier","before_ref"=>"landed","action"=>action,"response_blob"=>"real-frontier",
+        "completion"=>"confirmed")
+    function read(response)
+        return T.read_visual_continuations(contracts,after,response,event,T.receipt_query_boundary(after,response))
+    end
+    result=read(arrived)
+    @test result[question].landing_status==:supported && result[question].status==:observed
+    @test result[question].signal_change==:changed && result[question].public_outcome.levels_after==0
+    settled=T.settle_service!(service,merge(arb,(;contracts)),event;observations=(visual_continuations=result,))
+    @test only(row for row in settled.questions if row.question==question).reason==:visual_frontier_observed
+    @test read(after)[question].landing_status==:refuted && read(after)[question].status==:refuted
+    unread=visual_observation(4,1)
+    unread.frames[1][7,7]=0x00
+    @test read(unread)[question].landing_status==:supported && read(unread)[question].status==:unread
+    finished=T.PublicObservation(after.game_id,after.guid,[zeros(UInt8,8,8)],"WIN",1,1,action,Int[],false)
+    goal=read(finished)[question]
+    @test goal.status==:boundary_observed && goal.public_outcome.advanced && goal.public_outcome.terminal
+    @test isnothing(goal.landing) && isnothing(goal.signal)
+
+    repeat=(action=current.action,origin="established")
+    committed=T.task_arbitration(current,resumed.proposal,nothing,nothing,nothing;common...,confirmation=repeat)
+    ordinary=Base.structdiff(resumed.proposal,(visual_continuation=nothing,))
+    baseline=T.task_arbitration(current,ordinary,nothing,nothing,nothing;common...,confirmation=repeat)
+    @test committed.choice.action==baseline.choice.action==current.action
+end

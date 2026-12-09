@@ -287,23 +287,39 @@ function refresh_visual_facts!(control,spatial,obs,event)
     isnothing(control.field) && bind_visual_fields!(control,spatial,frame,here,event)
 end
 
-function visual_preparation_step(step)
-    return (;action=Dict("id"=>step.action),before=step.from,landing=step.to,
-        signal_before=visual_control_value(step.signal_before),signal_after=visual_control_value(step.signal_after),
-        prepares=isnothing(step.contact))
+function visual_frontier_step(continuation,step)
+    return length(continuation.steps)==1 && continuation.reason=="experiment_on_unknown_visual_effect" &&
+        isnothing(continuation.contact_plan) && isnothing(step.contact) && isnothing(step.signal_after) &&
+        step.to==continuation.frontier && step.from!=step.to
 end
 
-function freeze_visual_preparation(proposal,continuation,field,spatial,obs,event)
+function observes_visual_frontier(proposal)
+    proof=get(proposal,:visual_continuation,nothing)
+    return !isnothing(proof) && get(proof.next,:observe_frontier,false)
+end
+
+function visual_preparation_step(step;observe_frontier=false)
+    record=(;action=Dict("id"=>step.action),before=step.from,landing=step.to,
+        signal_before=visual_control_value(step.signal_before),signal_after=visual_control_value(step.signal_after),
+        prepares=isnothing(step.contact))
+    return observe_frontier ? merge(record,(observe_frontier=true,)) : record
+end
+
+function freeze_visual_preparation(proposal,continuation,field,spatial,obs,event;frontier_experiments=false)
     (isnothing(proposal) || isnothing(continuation) || isnothing(field) ||
         isempty(continuation.steps) || get(proposal,:executes_contact,false) ||
         isnothing(get(proposal,:expected,nothing)) || length(spatial.role_reads)<2) && return nothing
     after=visual_control_value(proposal.expected)
-    step=visual_preparation_step(first(continuation.steps))
-    followable=step.prepares ? !isnothing(step.signal_after) :
+    next=first(continuation.steps)
+    frame=last(obs.frames)
+    observe_frontier=frontier_experiments && visual_frontier_step(continuation,next) &&
+        next.to==proposal.frontier && next.action ∉ (0,6) && !isempty(footprint(frame,spatial.role,next.to))
+    step=visual_preparation_step(next;observe_frontier)
+    followable=step.prepares ? !isnothing(step.signal_after) || observe_frontier :
         step.landing==proposal.frontier && !isnothing(continuation.contact_plan)
     followable && step.before==proposal.destination && step.signal_before==after &&
         step.action["id"] in obs.available_actions || return nothing
-    before=spatial_binding(last(obs.frames),spatial)
+    before=spatial_binding(frame,spatial)
     before isa NamedTuple && before.point==proposal.role || return nothing
     return (;before_ref=event,action=Dict("id"=>proposal.id),start=before,landing=proposal.destination,
         after,field,role=copy(spatial.role),orientations=deepcopy(spatial.orientations),role_reads=copy(spatial.role_reads),
@@ -319,15 +335,16 @@ function peek_visual_plan(control,spatial,obs,decision,event;preparation_version
         stop = last(draft.continuation.steps)
         proposal = merge(proposal,(terminal_contact_step=(from=stop.from,action=stop.action),))
     end
-    preparation=preparation_version==1 ?
-        freeze_visual_preparation(proposal,draft.continuation,control.field,spatial,obs,event) : nothing
+    preparation=preparation_version>=1 ?
+        freeze_visual_preparation(proposal,draft.continuation,control.field,spatial,obs,event;
+            frontier_experiments=preparation_version>=2) : nothing
     return (;proposal,continuation=draft.continuation,preparation)
 end
 
 function settle_visual_plan!(control,ticket,choice,after,spatial_feedback,visual_feedback;
                              event=nothing,boundary=nothing,preparation_version=0)
     # A different or unread receipt cannot leave a dispatch-qualified prefix.
-    preparation_version==1 && (control.continuation = nothing)
+    preparation_version>=1 && (control.continuation = nothing)
     isnothing(ticket) && return nothing
     choice === ticket.proposal && !isnothing(choice) || return nothing
     choice.id == after.action["id"] || return nothing
@@ -338,13 +355,13 @@ function settle_visual_plan!(control,ticket,choice,after,spatial_feedback,visual
     end
     matched || (control.continuation = nothing; return nothing)
     continuation=ticket.continuation
-    control.continuation = if preparation_version==1 && !isnothing(continuation)
+    control.continuation = if preparation_version>=1 && !isnothing(continuation)
         VisualContinuation(continuation.steps,continuation.reason,continuation.frontier,
             continuation.reads,continuation.contact_plan,continuation.effect_gain)
     else
         continuation
     end
-    preparation_version==1 || return nothing
+    preparation_version>=1 || return nothing
     plan=get(ticket,:preparation,nothing)
     (isnothing(plan) || isnothing(event) || isnothing(boundary) || boundary.reason!=:continuous ||
         any(!=(boundary.before_size),boundary.sizes)) && return nothing
@@ -368,9 +385,17 @@ function read_visual_continuations(contracts,before,after,event,boundary)
         proof=get(contract,:visual_continuation,nothing)
         isnothing(proof) && continue
         prior,step=proof.previous,proof.next
+        observe_frontier=get(step,:observe_frontier,false)
         prior.event==event["before_ref"] && step.action==event["action"]==after.action &&
-            step.prepares && !isnothing(step.signal_after) || error("Visual continuation changed its original command")
+            step.prepares && (observe_frontier ? isnothing(step.signal_after) && step==prior.next &&
+                step.landing==prior.frontier && step.landing!=step.before :
+                !isnothing(step.signal_after)) || error("Visual continuation changed its original command")
         frame=last(before.frames)
+        if observe_frontier
+            length(step.action)==1 && step.action["id"] in before.available_actions && step.action["id"] ∉ (0,6) &&
+                !isempty(footprint(frame,prior.role,step.landing)) ||
+                error("Visual frontier experiment lacks a readable landing or legal complete command")
+        end
         source=spatial_binding(frame,prior.role,prior.orientations)
         source isa NamedTuple && source.point==step.before &&
             visual_control_value(visual_value(frame,prior.field))==step.signal_before ||
@@ -379,10 +404,20 @@ function read_visual_continuations(contracts,before,after,event,boundary)
         final=aligned ? spatial_binding(last(after.frames),prior.role,prior.orientations) : nothing
         landing=final isa NamedTuple ? final.point : nothing
         signal=aligned ? visual_control_value(visual_value(last(after.frames),prior.field)) : nothing
-        status=isnothing(landing) || isnothing(signal) ? :unread :
-            landing==step.landing && signal==step.signal_after ? :supported : :refuted
-        results[contract.question]=(;event=event["event_id"],previous=prior.event,
-            response=event["response_blob"],landing,signal,status)
+        reading=(;event=event["event_id"],previous=prior.event,response=event["response_blob"],landing,signal)
+        if observe_frontier
+            landing_status=isnothing(landing) ? :unread : landing==step.landing ? :supported : :refuted
+            signal_change=isnothing(signal) ? :unread : signal==step.signal_before ? :unchanged : :changed
+            public_outcome=(;boundary.levels_before,boundary.levels_after,boundary.advanced,boundary.state,boundary.terminal)
+            boundary_observed=boundary.reason in (:continuous,:level_boundary) && (boundary.advanced || boundary.terminal)
+            status=boundary_observed ? :boundary_observed : landing_status==:refuted ? :refuted :
+                landing_status==:supported && !isnothing(signal) ? :observed : :unread
+            results[contract.question]=merge(reading,(;landing_status,signal_change,public_outcome,status))
+        else
+            status=isnothing(landing) || isnothing(signal) ? :unread :
+                landing==step.landing && signal==step.signal_after ? :supported : :refuted
+            results[contract.question]=merge(reading,(;status))
+        end
     end
     return results
 end
@@ -391,6 +426,7 @@ function autonomous_visual_plan(control,spatial,obs,decision,event;goal=nothing,
     proposed = visual_plan(control,spatial,obs,decision,event;goal,relationship,refuted,facts_ready)
     if !isnothing(proposed) &&
             (proposed.reason in ("learned_visual_contact","experiment_on_contact_relation") ||
+            observes_visual_frontier(proposed) ||
             get(proposed,:effect_gain,0) > 0)
         return proposed
     end
@@ -662,10 +698,10 @@ function take_visual_step!(control, here; checked=String[])
         effect_gain=continuation.effect_gain)
 end
 
-function confirmed_visual_successor(continuation,step,event)
+function confirmed_visual_successor(continuation,step,event;observe_frontier=false)
     confirmed=continuation.confirmed_preparation
     isnothing(confirmed) && return nothing
-    next=visual_preparation_step(step)
+    next=visual_preparation_step(step;observe_frontier)
     confirmed.event==event && confirmed.landing==next.before && confirmed.signal==next.signal_before &&
         confirmed.next==next || return nothing
     return (;previous=confirmed,next)
@@ -725,8 +761,10 @@ function revalidate_visual_step!(control, spatial, frame, here, signal, charge, 
                 if value == step.signal_after && !isnothing(transfer)
                     isnothing(inferred) || append!(reads,inferred.reads)
                     append!(reads,transfer.reads)
-                    preparation=isnothing(step.signal_after) ? nothing :
-                        confirmed_visual_successor(control.continuation,step,event)
+                    observe_frontier=visual_frontier_step(control.continuation,step) && !isempty(patch) &&
+                        !isempty(footprint(frame,spatial.role,step.to))
+                    preparation=isnothing(step.signal_after) && !observe_frontier ? nothing :
+                        confirmed_visual_successor(control.continuation,step,event;observe_frontier)
                     proposal=take_visual_step!(control,here;checked=reads)
                     return isnothing(preparation) ? proposal : merge(proposal,(;visual_continuation=preparation))
                 end

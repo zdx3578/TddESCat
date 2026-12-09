@@ -805,8 +805,8 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         elseif !isnothing(spatial_answer)
             spatial_answer.status,spatial_answer.reason
         elseif !isnothing(visual_answer)
-            visual_answer.status==:unread ? (:pending,:visual_continuation_unread) :
-                visual_answer.status==:supported ? (:resolved,:visual_continuation_supported) : (:resolved,:visual_continuation_refuted)
+            reason=get(c.visual_continuation.next,:observe_frontier,false) ? :visual_frontier_ : :visual_continuation_
+            (visual_answer.status==:unread ? :pending : :resolved,Symbol(reason,visual_answer.status))
         else
             question_result(c,by_ref,observations;event=event["event_id"])
         end
