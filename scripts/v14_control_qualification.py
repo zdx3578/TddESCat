@@ -242,16 +242,25 @@ def history_evidence(h, raw, ref, receipt):
     return dict(definition=definition,value=values)
 
 
-def checked_control_ports(use, choice, decision, check, facts, windows):
+def checked_control_ports(use, choice, decision, check, facts, windows, event):
     effects={q["query_ref"]:q for q in decision.get("effect_declarations",())}
-    checks={q["query_ref"]:q for q in check["effect_query_checks"]}
     actual={r["ref"]:r["status"] for r in facts}
     tasks=(decision.get("public_relation_task") or {}).get("transitions",())
     raw=(check.get("public_relation_feedback") or {}).get("feedback") or {}
-    endpoint_checks={q["query_ref"]:q for t in raw.get("transition_checks",()) for q in t.get("queries",())}
+    declared_refs = {p["query"] for p in use["ports"] if p["query"] is not None}
+    def index(rows):
+        by_ref = {}
+        for row in rows:
+            ref = row.get("query_ref")
+            if ref in declared_refs and row.get("event") == event:
+                by_ref.setdefault(ref, []).append(row)
+        return by_ref
+    effect_checks = index(check["effect_query_checks"])
+    endpoint_checks = index(q for t in raw.get("transition_checks",()) for q in t.get("queries",()))
     endpoint_votes={q["query"]:q["outcome"] for q in windows}
     positive, results = True, []
     declared=use["definition"]["ports"]
+    jointly_required = sum(p["kind"] == "effect" for p in declared) > 1
     tickets=(use.get("origin") or decision.get("policy") or {}).get("endpoint_queries",())
     if tickets and use["definition"]["target"].get("operation")=="regress_public_endpoint":
         expected=[dict(kind="endpoint",key=t["key"],version=t["version"],signature=t["signature"],
@@ -270,8 +279,9 @@ def checked_control_ports(use, choice, decision, check, facts, windows):
         if p["kind"]=="effect":
             matches={q["query_ref"] for q in effects.values() if q["guard"]=="proven" and q["holds"] is True
                      and q["window"]=="final" and all(k=="kind" or q.get(k)==v for k,v in p.items())}
-            row=checks.get(ref)
-            legal=row and row.get("applicability")=="applicable" and row["status"] in ("supported","refuted")
+            candidates=effect_checks.get(ref,())
+            def legal(row):
+                return row.get("applicability")=="applicable" and row["status"] in ("supported","refuted")
             verified=actual.get(ref)
             if ref is not None and not set(effects[ref]["reads"])<=set(use["training"]):
                 raise ValueError("Control qualification omitted the effect training records")
@@ -279,20 +289,30 @@ def checked_control_ports(use, choice, decision, check, facts, windows):
             matches={q["query_ref"] for t in tasks if all(t[k]==p[k] for k in ("key","version","signature"))
                      and digest(t["expected"])==p["forecast"]
                      for q in t.get("query_refs",()) if q["operand"]==p["operand"] and q["window"]=="final"}
-            row=endpoint_checks.get(ref)
-            legal=row and row["agreement"] in ("established","refuted") and row["status"] in ("established","refuted")
+            candidates=endpoint_checks.get(ref,())
+            def legal(row):
+                return row["agreement"] in ("established","refuted") and row["status"] in ("established","refuted")
             verified=endpoint_votes.get(ref)
         else:
             raise ValueError("Unsupported control qualification port")
         if port["kind"]!=p["kind"] or ref!=(next(iter(matches)) if len(matches)==1 else None):
             raise ValueError("Control qualification replaced its original port binding")
-        measured=row["status"] if legal and row.get("observable") is True and row.get("independent") is True else "unread"
-        if measured!="unread":
+        readings = set()
+        for row in candidates:
+            if row.get("observable") is not True or row.get("independent") is not True or not legal(row):
+                continue
+            measured = row["status"]
             if verified is None:
                 positive=False
             elif verified!=measured:
                 raise ValueError("Control port disagrees with the original public receipt")
-        results.append(dict(query=ref,status="supported" if measured=="established" else measured))
+            status = "supported" if measured == "established" else measured
+            if jointly_required and p["kind"]=="effect":
+                joint=row.get("joint_status")
+                status = "refuted" if status=="refuted" or joint=="refuted" else (
+                    "supported" if joint=="established" else "unread")
+            readings.add(status)
+        results.append(dict(query=ref,status=next(iter(readings)) if len(readings)==1 else "unread"))
     return results,positive
 
 
@@ -528,7 +548,7 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
         # Some production reads still need a public certificate for the composed input.
         independently_read=False
         result=reported["result"]
-    ports, ports_verified=checked_control_ports(use,choice,decision,check,facts,windows)
+    ports, ports_verified=checked_control_ports(use,choice,decision,check,facts,windows,ref)
     statuses=[result["status"],*[p["status"] for p in ports]]
     status="refuted" if "refuted" in statuses else "supported" if set(statuses)=={"supported"} else "unread"
     group=groups.get(ref,ref)

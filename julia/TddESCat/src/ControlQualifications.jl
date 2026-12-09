@@ -219,16 +219,29 @@ function control_goal_result(target,before,after;state_history,typed_observation
     return (;status=truth==proven ? :supported : truth==disproven ? :refuted : :unread,preparation=truth)
 end
 
-function control_port_results(ports,effects,endpoints)
-    return map(ports) do p
-        candidates=p.kind==:effect ? effects : Iterators.flatten(get(t,:queries,()) for t in endpoints)
+function control_port_results(ports,effects,endpoints,event)
+    isempty(ports) && return NamedTuple[]
+    jointly_required = count(p->p.kind==:effect,ports)>1
+    readings=Dict{Tuple{Symbol,String},Set{Symbol}}()
+    for (kind,candidates) in ((:effect,effects),(:endpoint,Iterators.flatten(get(t,:queries,()) for t in endpoints)))
+        required=Set(p.query for p in ports if p.kind==kind && !isnothing(p.query))
+        isempty(required) && continue
         for row in candidates
-            isnothing(p.query) && break
-            get(row,:query_ref,nothing)==p.query && get(row,:observable,false) &&
-                get(row,:independent,false) && readable_control_port(row,p.kind) || continue
-            return (;p.query,status=row.status in (:supported,:established) ? :supported : :refuted)
+            ref=get(row,:query_ref,nothing)
+            ref in required && get(row,:event,nothing)==event && get(row,:observable,false) &&
+                get(row,:independent,false) && readable_control_port(row,kind) || continue
+            status=row.status in (:supported,:established) ? :supported : :refuted
+            if jointly_required && kind==:effect
+                joint=get(row,:joint_status,:unresolved)
+                status=status==:refuted || joint==:refuted ? :refuted :
+                    joint==:established ? :supported : :unread
+            end
+            push!(get!(Set{Symbol},readings,(kind,ref)),status)
         end
-        return (;p.query,status=:unread)
+    end
+    return map(ports) do p
+        statuses=get(readings,(p.kind,p.query),())
+        return (;p.query,status=length(statuses)==1 ? only(statuses) : :unread)
     end
 end
 
@@ -267,7 +280,7 @@ function evaluate_control_use(use,before,after,event,prior_sequence,confirmation
     else
         control_goal_result(d.target,before,after;state_history,typed_observations)
     end
-    ports=control_port_results(use.ports,effects,endpoints)
+    ports=control_port_results(use.ports,effects,endpoints,ref)
     statuses=[result.status;[p.status for p in ports]]
     status=:refuted in statuses ? :refuted : all(==(:supported),statuses) ? :supported : :unread
     origin=confirmation_group(confirmation_groups,ref)

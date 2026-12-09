@@ -789,6 +789,35 @@ end
     @test length(changes)==1
 end
 
+@testset "Two required effect ports need one confirmed joint response" begin
+    frame = zeros(UInt8,5,5)
+    frame[2,2] = 0x01
+    other = copy(frame)
+    other[2,2] = 0x00
+    other[2,3] = 0x01
+    action = Dict("id"=>2)
+    obs(pixels,a) = T.PublicObservation("test","session",[pixels],"NOT_FINISHED",0,1,a,[1,2],false)
+    before,after = obs(frame,Dict("id"=>1)),obs(other,action)
+    event = Dict("event_id"=>"response","before_ref"=>"prefix","response_blob"=>"blob",
+        "sequence"=>4,"completion"=>"confirmed","action"=>action)
+    role = T.ColorCell[(0,0,0x01)]
+    binding = T.spatial_binding(frame,role,())
+    target = (;binding,role,orientations=(),destination=(2,1),orientation=nothing,signal=nothing)
+    definition = (owner=:spatial,context=T.control_use_context(before),action,target,ports=())
+    ports = [(kind=:effect,query="one"),(kind=:effect,query="two")]
+    use = merge(T.proposed_control_use(T.DependencyIndex(),definition,["training"]),
+        (question="question",before_ref="prefix",cutoff=3,ports=ports))
+    checked(query,event,joint_status;status=:supported) =
+        (;query_ref=query,event,observable=true,independent=true,applicability=:applicable,status,joint_status)
+    first = checked("one","response",:established)
+    read(effects) = T.evaluate_control_use(use,before,after,event,3,Dict();effects)
+    @test read([first,checked("two","response",:established)]).status == :supported
+    @test read([first,checked("two","earlier-response",:established)]).status == :unread
+    @test read([first,checked("two","response",:unresolved)]).status == :unread
+    @test read([first,checked("two","response",:unresolved;status=:refuted)]).status == :refuted
+    @test read([first,checked("two","response",:refuted)]).status == :refuted
+end
+
 @testset "Endpoint offers freeze a numeric observable and settle its final reading" begin
     action=Dict("id"=>1)
     function observation(frame,command;intermediate=[],level=0)
