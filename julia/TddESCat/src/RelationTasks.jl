@@ -467,7 +467,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
                             groups=nothing,after_groups=nothing,after_regions=nothing,
                             context_obligation=nothing,scientific=nothing,
                             confirmation_group::Union{Nothing,String}=nothing,
-                            role_binding_contracts=(),learning_changes=nothing,click_trace=nothing)
+                            role_binding_contracts=(),learning_changes=nothing,click_trace=nothing,endpoint_view=nothing)
     prev,next = before.observation,after.observation
     advanced = next.levels_completed > prev.levels_completed
     nothing_visible = same_intervention_context(prev,next) && all(==(last(prev.frames)),next.frames)
@@ -586,10 +586,10 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
             push!(agenda.checked_effects,effect_experiment_scope(sample.level,action,history,test))
         end
     end
-    residual_questions=[sequence_residual_queries(before,after,effects);transient_residual_queries(before,after,effects)]
+    residual_questions=[sequence_residual_queries(before,after,effects);transient_residual_queries(before,after,effects;endpoint_view)]
     transitions = observe_transitions!(agenda.transitions,prev,next,effects.event_id,effects.before_id,
         proposal,groups,after_groups;context=sample.context,after_regions,pattern=effects.pattern,
-        residuals=residual_questions,history=endpoint_history(agenda,sample.context;before_ref=effects.before_id))
+        residuals=residual_questions,history=endpoint_history(agenda,sample.context;before_ref=effects.before_id),endpoint_view)
     if !isempty(transitions.checks)
         feedback = merge(feedback,(transition_checks=transitions.checks,))
         if proposal.intent in (:test_endpoint_transform,:apply_endpoint_transform)
@@ -654,7 +654,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         reached=(;advanced,state=next.state),binding,contact=isnothing(contact) ? nothing : contact.event,
         site_transitions=[row.observed for row in site_changes],producer=contract,feedback,failure,unresolved,
         public_outcome,fact_flow,residual_questions,transition_observations=transitions.learned,witnessed_transitions=transitions.witnessed)
-    phase_response = phase_response_summary(effects.pattern)
+    phase_response = phase_response_summary(effects.pattern;endpoint_view)
     isnothing(phase_response) || (observation=merge(observation,(;phase_response)))
     isnothing(role_bindings) || (observation=merge(observation,(;role_bindings)))
     return isnothing(comparison) ? observation : merge(observation,(;context_comparison=comparison))

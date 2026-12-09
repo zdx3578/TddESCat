@@ -523,7 +523,7 @@ end
 Only comparable phases can establish a recovery. Each question uses a
 closed, typed read of the original addresses and keeps its own output phase.
 """
-function transient_residual_queries(before,after,result)
+function transient_residual_queries(before,after,result;endpoint_view=nothing)
     pattern=result.pattern
     (isnothing(pattern) || length(pattern.windows)<2 ||
         any(w->w.alignment!=:aligned,pattern.windows)) && return NamedTuple[]
@@ -531,7 +531,7 @@ function transient_residual_queries(before,after,result)
     final=last(frames)
     output=NamedTuple[]
     signature=nothing
-    for (i,edits) in enumerate(receipt_endpoint_edits(pattern))
+    for (i,edits) in enumerate(receipt_endpoint_edits(pattern,endpoint_view))
         i==length(frames) && break
         points=Pixel[]
         for j in 1:4:length(edits)

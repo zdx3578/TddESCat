@@ -1939,7 +1939,7 @@ function construction_source_row(event,before,domain,group,query,scope,answer,re
     return (;id,origin)
 end
 
-function register_construction_source!(knowledge,observation,before,after,effects,contracts)
+function register_construction_source!(knowledge,observation,before,after,effects,contracts;endpoint_view=nothing)
     event=after.event
     event["action"]["id"]==0 && return NamedTuple[]
     base=before.event["event_id"]
@@ -2014,7 +2014,7 @@ function register_construction_source!(knowledge,observation,before,after,effect
                 phases=collect(0:length(pattern.windows)-1))
             query=response_digest([:construction_read,scope,nothing])
             push!(rows,construction_source_row(event,before,domain,group,query,scope,:held,:observed_equality))
-        elseif aligned && isempty(last(receipt_endpoint_edits(pattern)))
+        elseif aligned && isempty(last(receipt_endpoint_edits(pattern,endpoint_view)))
             scope=(;window="final",phase=-1,comparison=:pre_action,extent=domain[3],points=nothing)
             query=response_digest([:construction_read,scope,nothing])
             push!(rows,construction_source_row(event,before,domain,group,query,scope,:held,:returned_after_change))

@@ -13,11 +13,11 @@ function receipt_edit_map(edits)
 end
 
 """A public query for the exact support that changes mid-receipt and later recovers."""
-function recovering_phase_query(pattern)
+function recovering_phase_query(pattern;endpoint_view=nothing)
     (isnothing(pattern) || pattern.boundary != :continuous || length(pattern.windows) < 2 ||
         any(w->w.alignment != :aligned,pattern.windows) ||
         all(w->isempty(w.edits),@view(pattern.windows[1:end-1]))) && return nothing
-    edits = receipt_edit_map.(receipt_endpoint_edits(pattern))
+    edits = receipt_edit_map.(receipt_endpoint_edits(pattern,endpoint_view))
     baseline = Dict{Pixel,UInt8}()
     for phase in @view(edits[1:end-1]), (point,(old,_)) in phase
         haskey(last(edits),point) || (baseline[point] = old)
@@ -43,13 +43,13 @@ function endpoint_phase_query(pattern)
     return merge(body,(;scope=semantic_hash(body)))
 end
 
-function phase_pattern_values(pattern,query)
+function phase_pattern_values(pattern,query;endpoint_view=nothing)
     frame_count = length(query.response)
     values = Union{Nothing,String}[nothing for _ in 1:frame_count]
     (isnothing(pattern) || pattern.boundary != :continuous ||
         first(pattern.windows).before_size != query.shape) && return values
     baseline = hex2bytes(query.initial)
-    endpoints = receipt_endpoint_edits(pattern)
+    endpoints = receipt_endpoint_edits(pattern,endpoint_view)
     for i in eachindex(values)
         observed = i == frame_count ? last(endpoints) : i < length(endpoints) ? endpoints[i] : nothing
         isnothing(observed) && continue
@@ -65,8 +65,8 @@ function phase_prediction_result(expected, actual)
     return any(isnothing,actual) ? :unread : :supported
 end
 
-function phase_response_summary(pattern)
-    query = recovering_phase_query(pattern)
+function phase_response_summary(pattern;endpoint_view=nothing)
+    query = recovering_phase_query(pattern;endpoint_view)
     isnothing(query) && return nothing
     prior = hex2bytes(query.initial)
     phases = [(;phase=i-1,digest=content_hash(hex2bytes(values)),
@@ -75,7 +75,7 @@ function phase_response_summary(pattern)
         phases,final_recovery=last(query.response)==query.initial,causal_status=:unresolved)
 end
 
-function phase_response_readings(contracts,before,after,event,pattern)
+function phase_response_readings(contracts,before,after,event,pattern;endpoint_view=nothing)
     answers = Dict{String,NamedTuple}()
     for c in contracts
         q = get(c,:public_query,nothing)
@@ -91,7 +91,7 @@ function phase_response_readings(contracts,before,after,event,pattern)
             error("Ordered phase question changed its frozen support")
         isnothing(pattern) || pattern.before == before_ref && pattern.event == event["event_id"] ||
             error("Ordered phase question was read from a different response")
-        observed = phase_pattern_values(pattern,query)
+        observed = phase_pattern_values(pattern,query;endpoint_view)
         verdicts = [(;m.kind,m.version,result=phase_prediction_result(m.expected,observed)) for m in q.alternatives]
         statuses = Set(r.result for r in verdicts)
         status,reason = if statuses == Set([:refuted])

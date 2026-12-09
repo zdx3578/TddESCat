@@ -239,9 +239,9 @@ function receipt_window(before,after,alignment)
     return ReceiptWindow(before_size,after_size,alignment,edits)
 end
 
-function receipt_window_counts(pattern::ReceiptPattern;include_edits=false)
+function receipt_window_counts(pattern::ReceiptPattern;include_edits=false,endpoint_view=nothing)
     changes=[w.alignment==:aligned ? length(w.edits)÷4 : nothing for w in pattern.windows]
-    endpoint=last(receipt_endpoint_edits(pattern))
+    endpoint=last(receipt_endpoint_edits(pattern,endpoint_view))
     prior,current=pattern.public_before,pattern.public_after
     same_context=!isnothing(prior) && all(k->getproperty(prior,k)==getproperty(current,k),
         (:levels_completed,:state,:available_actions))
@@ -319,6 +319,24 @@ function receipt_endpoint_edits(pattern::ReceiptPattern)
         push!(composed,data)
     end
     return composed
+end
+
+"""Pre-action-to-phase edits read within one confirmed receipt."""
+mutable struct ReceiptEndpointView
+    pattern::ReceiptPattern
+    edits::Union{Nothing,Vector{Union{Nothing,Vector{UInt8}}}}
+end
+
+receipt_endpoint_view(pattern) = isnothing(pattern) || length(pattern.windows)<2 ? nothing : ReceiptEndpointView(pattern,nothing)
+
+receipt_endpoint_edits(pattern,::Nothing) = receipt_endpoint_edits(pattern)
+
+function receipt_endpoint_edits(pattern,view::ReceiptEndpointView)
+    pattern === view.pattern || throw(ArgumentError("Endpoint edits belong to another receipt pattern"))
+    if isnothing(view.edits)
+        view.edits = receipt_endpoint_edits(pattern)
+    end
+    return view.edits
 end
 
 function receipt_regions(entry; previous=nothing,previous_regions=nothing)

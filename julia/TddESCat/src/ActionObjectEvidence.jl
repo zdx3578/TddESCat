@@ -12,7 +12,7 @@ function action_object_source(before, after, decision)
         before_response=prior["response_blob"],response=event["response_blob"],decision)
 end
 
-function action_object_observation(pattern, before, after, decision)
+function action_object_observation(pattern, before, after, decision;endpoint_view=nothing)
     source=action_object_source(before,after,decision)
     pattern.event==source.event && pattern.before==source.before ||
         error("An action–object observation cannot change its original read")
@@ -21,7 +21,7 @@ function action_object_observation(pattern, before, after, decision)
         changed=length(edits)÷4
         return (;changed,held=prod(shape)-changed,edits=content_hash(edits))
     end
-    endpoints=receipt_endpoint_edits(pattern)
+    endpoints=receipt_endpoint_edits(pattern,endpoint_view)
     phases=[(;phase=i-1,extent=w.after_size,alignment=string(w.alignment),
         adjacent=observed(w.alignment==:aligned ? w.edits : nothing,w.after_size),
         from_before=observed(endpoints[i],w.after_size)) for (i,w) in enumerate(pattern.windows)]
@@ -248,8 +248,8 @@ function settle_action_object_reads!(index,event,contracts,phase_answers)
 end
 
 function record_action_object!(index, before, after, pattern, decision, history, contracts, phase_answers;
-                               role_answers=(;),interpretation_reads=false,scoped_interpretations=false)
-    observation=action_object_observation(pattern,before,after,decision)
+                               role_answers=(;),interpretation_reads=false,scoped_interpretations=false,endpoint_view=nothing)
+    observation=action_object_observation(pattern,before,after,decision;endpoint_view)
     source, initial=observation.source,observation.initial
     id=action_object_owner(source.event)
     haskey(index.owners,id) && error("The original action–object observation was already recorded")

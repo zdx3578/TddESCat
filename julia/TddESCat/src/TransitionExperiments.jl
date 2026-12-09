@@ -1318,7 +1318,8 @@ function register_transition!(candidate,key,trigger,origin,input,output,context,
 end
 
 function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,after_groups;
-        context=relation_context(prev),after_regions=nothing,pattern=nothing,residuals=(),history=EMPTY_ENDPOINT_HISTORY)
+        context=relation_context(prev),after_regions=nothing,pattern=nothing,residuals=(),history=EMPTY_ENDPOINT_HISTORY,
+        endpoint_view=nothing)
     trials = isnothing(proposal) ? () : get(proposal,:transitions,())
     checks,learned,witnessed = NamedTuple[],NamedTuple[],String[]
     left,right = last(prev.frames),last(next.frames)
@@ -1543,7 +1544,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
     end
     endpoint_edits = if !isnothing(pattern)
         pattern.event==event && pattern.before==before_ref || error("Endpoint evidence changed its public source")
-        receipt_endpoint_edits(pattern)
+        receipt_endpoint_edits(pattern,endpoint_view)
     end
     for phase in 0:(length(next.frames)>1 ? length(next.frames) : 0)
         target = stage_view(phase)

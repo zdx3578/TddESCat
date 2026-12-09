@@ -295,6 +295,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     sample = motion_example(entry,resulting;history,previous_regions=knowledge.receipt)
     before_regions = knowledge.receipt
     after_regions = receipt_regions(resulting;previous=entry,previous_regions=knowledge.receipt)
+    endpoint_view = receipt_endpoint_view(after_regions.pattern)
     click_domain=get(decision_record,"click_binding_domain",nothing)
     click_trace=isnothing(click_domain) || item.action["id"]!=6 ? nothing :
         settle_click_binding(click_domain,entry,resulting,boundary;before_regions,after_regions)
@@ -438,8 +439,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             relation_proposal;groups=decision.groups,after_groups,after_regions,context_obligation,scientific,
             confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin,
             role_binding_contracts=[c for c in arbitration.contracts if hasproperty(c,:role_binding_probe)],learning_changes,
-            click_trace)
-        construction_sources=register_construction_source!(knowledge,observation,entry,resulting,effects,contracts)
+            click_trace,endpoint_view)
+        construction_sources=register_construction_source!(knowledge,observation,entry,resulting,effects,contracts;endpoint_view)
         isempty(construction_sources) || (observation=merge(observation,(;construction_sources)))
         construction_uses=settle_construction_consumers!(knowledge,item.forecasts,query_checks,event,
             observation.confirmation_group,decision_record,contracts;groups=confirmations.seen)
@@ -884,14 +885,14 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     if any(c->get(something(get(c,:public_query,nothing),(;)),:kind,nothing)==:delayed_response,contracts) &&
             !isnothing(before_regions.pattern) && !isnothing(after_regions.pattern)
         delayed_response=(;initial_action=obs.action,followup_action=resulting.observation.action,
-            initial=receipt_window_counts(before_regions.pattern),followup=receipt_window_counts(after_regions.pattern))
+            initial=receipt_window_counts(before_regions.pattern),followup=receipt_window_counts(after_regions.pattern;endpoint_view))
         public_results=merge(public_results,(;delayed_response))
     end
-    rebound_responses=rebound_response_readings(relations,contracts,after_regions.pattern)
+    rebound_responses=rebound_response_readings(relations,contracts,after_regions.pattern;endpoint_view)
     isempty(rebound_responses) || (public_results=merge(public_results,(;rebound_responses)))
-    prefix_responses=prefix_response_readings(store,contracts,after_regions.pattern)
+    prefix_responses=prefix_response_readings(store,contracts,after_regions.pattern;endpoint_view)
     isempty(prefix_responses) || (public_results=merge(public_results,(;prefix_responses)))
-    phase_responses=phase_response_readings(contracts,obs,resulting.observation,event,after_regions.pattern)
+    phase_responses=phase_response_readings(contracts,obs,resulting.observation,event,after_regions.pattern;endpoint_view)
     isempty(phase_responses) || (public_results=merge(public_results,(;phase_responses)))
     role_readings=Dict(c.question=>control_role_reading(c.evidence,obs,resulting.observation)
         for c in contracts if hasproperty(c,:evidence) && !isempty(c.evidence.roles))
@@ -992,7 +993,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         check_record["action_object_unit"]=record_action_object!(knowledge.dependencies,entry,resulting,
             after_regions.pattern,ticket.decision_sha256,action_object_history,contracts,phase_responses;
             role_answers=action_object_version>=2 ? role_bindings : (;),interpretation_reads=action_object_version>=3,
-            scoped_interpretations=action_object_version>=4)
+            scoped_interpretations=action_object_version>=4,endpoint_view)
     end
     isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
     if multiple_controls

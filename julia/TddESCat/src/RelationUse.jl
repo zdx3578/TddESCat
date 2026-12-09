@@ -437,7 +437,7 @@ function rebound_omission_experiment(agenda,obs,decision,context)
     return best
 end
 
-function rebound_response_readings(agenda,contracts,pattern)
+function rebound_response_readings(agenda,contracts,pattern;endpoint_view=nothing)
     results=Dict{String,NamedTuple}()
     isnothing(pattern) && return results
     for c in contracts
@@ -456,7 +456,7 @@ function rebound_response_readings(agenda,contracts,pattern)
         original=consumer.effects.pattern
         isnothing(original) && continue
         source=receipt_window_counts(original;include_edits=true)
-        response=receipt_window_counts(pattern;include_edits=true)
+        response=receipt_window_counts(pattern;include_edits=true,endpoint_view)
         results[c.question]=(;source,response,query.uncontrolled,scope=:confounded_rebinding,isolated=false)
     end
     return results

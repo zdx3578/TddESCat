@@ -261,7 +261,7 @@ function freeze_prefix_responses(store,agenda,experiment,item,obs,before;cell=no
     return queries
 end
 
-function prefix_response_readings(store,contracts,pattern)
+function prefix_response_readings(store,contracts,pattern;endpoint_view=nothing)
     answers=Dict{String,NamedTuple}()
     for c in contracts
         q=get(c,:public_query,nothing)
@@ -273,7 +273,7 @@ function prefix_response_readings(store,contracts,pattern)
         source.event["action"]==q.baseline && source.event["before_ref"]==q.baseline_before &&
             relation_context(prior.observation)==q.baseline_context || error("Prefix experiment changed its source receipt")
         answers[q.question]=(;baseline=receipt_window_counts(receipt_pattern(prior,source);include_edits=true),
-            response=receipt_window_counts(pattern;include_edits=true),same_public_input=q.context==q.baseline_context)
+            response=receipt_window_counts(pattern;include_edits=true,endpoint_view),same_public_input=q.context==q.baseline_context)
     end
     return answers
 end
