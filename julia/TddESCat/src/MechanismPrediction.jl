@@ -55,7 +55,8 @@ function observed_joint_alternatives(selected,rule,access,domain,frame_ref,actio
 end
 
 function candidate_evaluation(active, before, groups, enclosure, action, history; transients=nothing,meters=(),components=nothing,
-                              observed_click=nothing,trained_click=nothing,role_index=nothing,relative_transfer=false,source=nothing,rule=active.rule)
+                              observed_click=nothing,trained_click=nothing,role_index=nothing,relative_transfer=false,source=nothing,
+                              rule=active.rule,numeric_cache=nothing)
     binding_guard = isempty(active.condition.atoms) || !active.condition.feasible ? nothing :
         parts -> effect_condition_truth(active.condition.atoms,parts,before,history;transients,source,components,default=default_effect_port(rule.effects))
     role_condition = role_boundary_condition(active.condition)
@@ -64,7 +65,7 @@ function candidate_evaluation(active, before, groups, enclosure, action, history
     end
     before_ref=source isa GuardQueryFrame ? source.event : source
     result = evaluate_joint_rule(rule,before,groups,enclosure,action;
-        meters,observed_click,trained_click,role_index,relative_transfer,binding_guard,role_condition,history,before_ref)
+        meters,observed_click,trained_click,role_index,relative_transfer,binding_guard,role_condition,history,before_ref,numeric_cache)
     assessable_binding(result) || return result
     scope = measured_scope(result.fragments)
     if !isnothing(scope) && scope ∉ active.meter_scopes
@@ -194,13 +195,117 @@ function typed_output_revalidation(feedback,definition,qualification,reads,seque
     return (;pending,events)
 end
 
+const ScalarEffectExpression = NamedTuple{(:code,:ports,:guard),T} where {T<:Tuple{String,Tuple{Vararg{String}},Tuple{Vararg{NumericAtom}}}}
+const EffectDefinitionBucket = Dict{String,NTuple{2,String}}
+
+struct EffectExpressionEncoding
+    bytes::Vector{UInt8}
+    key::String
+end
+
+struct EffectDefinitionPass
+    encodings::Dict{ScalarEffectExpression,EffectExpressionEncoding}
+    hashes::Dict{Tuple{String,String},EffectDefinitionBucket}
+end
+EffectDefinitionPass() = EffectDefinitionPass(Dict{ScalarEffectExpression,EffectExpressionEncoding}(),
+    Dict{Tuple{String,String},EffectDefinitionBucket}())
+
+mutable struct EffectDefinitionMemo
+    owner::Task
+    previous::EffectDefinitionPass
+    current::EffectDefinitionPass
+    budget::Int
+    remaining::Int
+end
+EffectDefinitionMemo(;budget=16*1024^2) =
+    EffectDefinitionMemo(current_task(),EffectDefinitionPass(),EffectDefinitionPass(),budget,budget)
+
+const EFFECT_DEFINITION_MEMO = Base.ScopedValues.ScopedValue{Union{Nothing,EffectDefinitionMemo}}(nothing)
+
+function effect_definition_memo()
+    memo=EFFECT_DEFINITION_MEMO[]
+    # Scoped values are inherited by child tasks. Sharing the mutable cache
+    # is unnecessary for their independent evaluation of the same recipes.
+    return isnothing(memo) || memo.owner !== current_task() ? nothing : memo
+end
+
+function next_effect_definition_prefix!()
+    memo=effect_definition_memo()
+    isnothing(memo) && return
+    # Retain only definitions revisited at adjacent public prefixes.
+    memo.previous=memo.current
+    memo.current=EffectDefinitionPass()
+    memo.remaining=memo.budget
+end
+
+function reserve_effect_definition_bytes!(memo,bytes)
+    bytes<=memo.remaining || return false
+    memo.remaining-=bytes
+    return true
+end
+
+function effect_expression_wire(expression)
+    bytes=JSON.json(Vector{UInt8},expression)
+    return EffectExpressionEncoding(bytes,String(copy(bytes)))
+end
+
+# Scalar syntax contains only strings, tuples and integer guard literals.
+# Other expression objects can borrow mutable data and are lowered afresh.
+effect_expression_encoding(expression,::EffectDefinitionMemo) = effect_expression_wire(expression)
+effect_expression_encoding(expression,::Nothing) = JSON.json(Vector{UInt8},expression)
+
+function effect_expression_encoding(expression::ScalarEffectExpression,memo::EffectDefinitionMemo)
+    current=memo.current.encodings
+    previous=memo.previous.encodings
+    cached=get(current,expression,nothing)
+    isnothing(cached) || return cached
+    encoded=get(previous,expression,nothing)
+    isnothing(encoded) && (encoded=effect_expression_wire(expression))
+    reserve_effect_definition_bytes!(memo,2*length(encoded.bytes)+128) && (current[expression]=encoded)
+    return encoded
+end
+
+effect_definition_groups(::Nothing,head,guard) = (nothing,nothing)
+
+function effect_definition_groups(memo::EffectDefinitionMemo,head,guard)
+    # These are the exact bytes that precede the per-outcome JSON in the
+    # definition hash. Receipt identity and qualifications are bound below.
+    key=(head,String(copy(guard)))
+    current=get(memo.current.hashes,key,nothing)
+    if isnothing(current) && reserve_effect_definition_bytes!(memo,sizeof(head)+length(guard)+128)
+        current=get!(EffectDefinitionBucket,memo.current.hashes,key)
+    end
+    return current,get(memo.previous.hashes,key,nothing)
+end
+
+function effect_definition_pair(prefix,encoded::Vector{UInt8})
+    expression_prefix=copy(prefix)
+    SHA.update!(expression_prefix,encoded)
+    return (complete_query_hash(expression_prefix,",\"sufficient\"]"),
+            complete_query_hash(expression_prefix,",\"total\"]"))
+end
+
+effect_definition_ids!(::Nothing,groups,prefix,encoded) = effect_definition_pair(prefix,encoded)
+
+function effect_definition_ids!(memo::EffectDefinitionMemo,groups,prefix,encoded::EffectExpressionEncoding)
+    current,previous=groups
+    cached=isnothing(current) ? nothing : get(current,encoded.key,nothing)
+    isnothing(cached) || return cached
+    ids=isnothing(previous) ? nothing : get(previous,encoded.key,nothing)
+    isnothing(ids) && (ids=effect_definition_pair(prefix,encoded.bytes))
+    if !isnothing(current) && reserve_effect_definition_bytes!(memo,length(encoded.bytes)+192)
+        current[encoded.key]=ids
+    end
+    return ids
+end
+
 function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,truth,
                                     relation_reads,scope)
-    (;version,digest,context,before_ref,action,qualification_prefix) = scope
+    (;version,digest,context,before_ref,action,qualification_prefix,definition_memo) = scope
     definition_prefix = query_hash_prefix(p.definition_head,guard_bytes,",")
+    definition_groups=effect_definition_groups(definition_memo,p.definition_head,guard_bytes)
     for outcome in p.alternatives
-        expression_prefix = copy(definition_prefix)
-        SHA.update!(expression_prefix,outcome.encoding)
+        definitions=effect_definition_ids!(definition_memo,definition_groups,definition_prefix,outcome.encoding)
         all_reads = isnothing(outcome.reads) || all(ref->ref in reads,outcome.reads) ?
             reads : union(reads,outcome.reads)
         combined = !p.scoped ? unknown_truth : disproven in (truth,outcome.applicability) ? disproven :
@@ -208,8 +313,7 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
         guard = string(combined)
         qualification_origin=isnothing(p.output_origin) ? nothing :
             (;p.output_origin...,read_count=length(all_reads),read_sha256=semantic_hash(all_reads))
-        for semantics in (:sufficient,:total)
-            definition = complete_query_hash(expression_prefix,semantics==:total ? ",\"total\"]" : ",\"sufficient\"]")
+        for (semantics,definition) in zip((:sufficient,:total),definitions)
             qualification = complete_query_hash(qualification_prefix,definition,p.qualification_tail)
             cause=effect_qualification_withdrawal(feedback,definition,qualification)
             revoked=!isnothing(cause)
@@ -276,7 +380,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
     history_cell = history_read_binding(state_history)
     scope=(;version,digest,context,before_ref,action,sequences,typed_control_sources,
         revalidate_output_head=REVALIDATE_TYPED_OUTPUT_HEAD[],
-        qualification_prefix=query_hash_prefix("[",canonical_bytes(digest),",\""))
+        qualification_prefix=query_hash_prefix("[",canonical_bytes(digest),",\""),definition_memo=effect_definition_memo())
     qual_scope=string("\",",canonical_bytes(context),",",canonical_bytes(history_cell),",")
     ports=map(eachindex(parts)) do slot
         part=parts[slot]
@@ -289,7 +393,8 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         expression=isnothing(part) ? nothing : get(part,:expression,nothing)
         options=isnothing(images) ? [(;expression,value=expected)] : images
         alternatives=map(options) do outcome
-            (;expression=outcome.expression,value=outcome.value,encoding=JSON.json(Vector{UInt8},outcome.expression),
+            (;expression=outcome.expression,value=outcome.value,
+                encoding=effect_expression_encoding(outcome.expression,scope.definition_memo),
                 applicability=get(outcome,:applicable,proven),reads=get(outcome,:reads,nothing),
                 definitions=union(rule.references,get(outcome,:definitions,())))
         end
@@ -550,7 +655,7 @@ end
 
 action_key(a) = (a["id"],get(a,"x",-1),get(a,"y",-1))
 
-function enabled_condition(knowledge, item, current, history; meters=())
+function enabled_condition(knowledge, item, current, history; meters=(),numeric_cache=nothing)
     selected = filter(part -> part.family == :pigment, item.fragments)
     isempty(selected) && return nothing
     result = copy(current.frame)
@@ -563,9 +668,9 @@ function enabled_condition(knowledge, item, current, history; meters=())
         isempty(other.condition.atoms) && continue
         for action in current.actions
             other.rule.action_id == action["id"] || continue
-            original = candidate_evaluation(other,current.frame,current.groups,current.enclosure,action,history;meters)
+            original = candidate_evaluation(other,current.frame,current.groups,current.enclosure,action,history;meters,numeric_cache)
             original.reason == "learned_condition_false" || continue
-            hypothetical = candidate_evaluation(other,result,groups,enclosures,action,[history;item.model.rule.action_id];meters)
+            hypothetical = candidate_evaluation(other,result,groups,enclosures,action,[history;item.model.rule.action_id];meters,numeric_cache)
             hypothetical.truth == proven || continue
             target = plan_channels(hypothetical.fragments)
             isnothing(target) || return (; action, model=other, expected=target)
@@ -644,12 +749,12 @@ function output_observation_port(knowledge,effect,part,groups,role_index,domain,
 end
 
 function output_observation(knowledge,rule,selected,frame,groups,enclosure,action,history,domain,before;
-                            meters,observed_click,trained_click,role_index)
+                            meters,observed_click,trained_click,role_index,numeric_cache=nothing)
     selected.reason in ("incomplete_effect_binding","unresolved_joint_output") || return nothing
     joint=typed_joint_image(rule)
     length(rule.effects)==1 || !isnothing(joint) || return nothing
     binding=evaluate_joint_rule(rule,frame,groups,enclosure,action;
-        meters,observed_click,trained_click,role_index,history,before_ref=before,output_binding_only=true)
+        meters,observed_click,trained_click,role_index,history,before_ref=before,output_binding_only=true,numeric_cache)
     !isnothing(joint) && return joint_output_observation(knowledge,rule,joint,selected,binding,groups,role_index,action,domain,before)
     observation=output_observation_port(knowledge,only(rule.effects),only(binding.fragments),groups,role_index,domain,before,nothing)
     isnothing(observation) && return nothing
@@ -757,7 +862,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         end
         return get(source_frames[],rule.training_event,nothing)
     end
-    function evaluate_action(action)
+    function evaluate_action(action,numeric_cache=nothing)
         action["id"] in observation.available_actions || error("Unavailable public action")
         supports = []
         forecasts = NamedTuple[]
@@ -789,10 +894,10 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 () -> click_role_signature(click_support_signature(scope.support),scope.point),click_roles,model.rule.id)
             selected = candidate_evaluation(model,values.frame,values.groups,values.enclosure,action,history;
                 transients,meters,observed_click,trained_click,role_index,
-                source=guard_source,components=guard_components)
+                source=guard_source,components=guard_components,numeric_cache)
             if inspect_unseen
                 novel_output=output_observation(knowledge,model.rule,selected,values.frame,values.groups,values.enclosure,
-                    action,history,output_domain,before;meters,observed_click,trained_click,role_index)
+                    action,history,output_domain,before;meters,observed_click,trained_click,role_index,numeric_cache)
                 if !isnothing(novel_output) && all(o->o.probe.scope!=novel_output.probe.scope,output_observations)
                     push!(output_observations,novel_output)
                 end
@@ -921,7 +1026,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             end
         end
         if !isnothing(chosen) && !composing
-            follow = enabled_condition(knowledge,chosen,values,history;meters)
+            follow = enabled_condition(knowledge,chosen,values,history;meters,numeric_cache)
             if !isnothing(follow)
                 priority = 0
                 reason = "establishes_observed_condition"
@@ -945,7 +1050,10 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         return compare_residual_omissions && !isnothing(output_domain) ?
             freeze_residual_omissions(item,knowledge,observation,values.groups) : item
     end
-    judged = [evaluate_action(action) for action in values.actions]
+    # Every candidate reads the same frontier during this ranking. The
+    # callable returned below creates no shared state for later evaluations.
+    numeric_cache = IdDict{ScalarFrontier,Dict{Any,NamedTuple}}()
+    judged = [evaluate_action(action,numeric_cache) for action in values.actions]
     sort!(judged;by=row->row.rank,alg=Base.Sort.MergeSort)
     return (;ranked=judged,values.click_count,values.groups,values.enclosure,evaluate_action,
         public_observation=observation,public_history=history,state_history,effect_choice_context)

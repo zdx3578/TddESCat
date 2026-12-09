@@ -1415,7 +1415,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     session_path=store_path(rec.store,"learning","session.json")
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     revalidate_output_head=get(session_contract,"typed_output_revalidation_version",0)>=2
-    return Base.ScopedValues.with(OPERATION_RECEIPTS=>capture, REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head) do
+    definition_memo=EffectDefinitionMemo()
+    return Base.ScopedValues.with(OPERATION_RECEIPTS=>capture,REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head,
+                                  EFFECT_DEFINITION_MEMO=>definition_memo) do
         with_library_writer(rec.store) do
             run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)
         end
@@ -1653,6 +1655,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         knowledge.receipt.event != rec.before_ref &&
             error("Decision would consume a different grounded receipt")
         ranking_started = time_ns()
+        next_effect_definition_prefix!()
         competition = (worker=get(backends,"factor_kernel",nothing),memo=factor_role_memo,
             backend=role_backend,snapshot=rec.before_ref)
         guard_source = GuardQueryFrame(rec.before_ref,last(obs.frames))

@@ -707,17 +707,18 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         end
         n = operand.value
         state = bound_numeric_state(n,model.family,before,groups,operand.members,action;meters,history,language=model.numeric.role_language)
-        function evaluated()
+        function evaluated(obligations)
             images = numeric_images(model.numeric,state,n;upper=operand.capacity)
             expected = numeric_consensus(images)
             reads = sort!(unique!([r for image in images for r in image.reads]))
-            return (;images,expected,reads,numeric_obligations=numeric_obligations(model.numeric))
+            return (;images,expected,reads,numeric_obligations=obligations)
         end
         result = if isnothing(numeric_cache)
-            evaluated()
+            evaluated(numeric_obligations(model.numeric))
         else
             profiles = get!(Dict{Any,NamedTuple},numeric_cache,model.numeric)
-            get!(evaluated,profiles,(state,n,operand.capacity))
+            obligations = get!(() -> numeric_obligations(model.numeric),profiles,:numeric_obligations)
+            get!(() -> evaluated(obligations),profiles,(state,n,operand.capacity))
         end
         common = (;family=model.family,basis=n,result.expected,value=n,operand,result.images,result.reads,operand.instance,
             numeric_state=state,live_meters=meters,result.numeric_obligations)
@@ -785,7 +786,7 @@ end
 function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(), relative_transfer=false,
                              measurement_transfer=false,observed_click=nothing, trained_click=nothing,
                              role_index=nothing,binding_guard=nothing,role_condition=nothing,history=nothing,before_ref=nothing,
-                             output_binding_only=false)
+                             output_binding_only=false,numeric_cache=nothing)
     clicked = nothing
     support = nothing
     relative = false
@@ -820,7 +821,8 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
         fill(nothing,length(rule.effects))
     joint_image=typed_joint_image(rule)
     defer=output_binding_only || !isnothing(joint_image)
-    fragments = Union{Nothing,NamedTuple}[result_model(effect,before,groups,enclosure,action;meters,clicked,position,shift,role_index,history,before_ref,defer)
+    fragments = Union{Nothing,NamedTuple}[result_model(effect,before,groups,enclosure,action;
+        meters,clicked,position,shift,role_index,history,before_ref,defer,numeric_cache)
         for (effect,position) in zip(rule.effects,positions)]
     output_binding_only && return (truth=unknown_truth,fragments,reason="read_output_binding")
     if !isnothing(role_condition)

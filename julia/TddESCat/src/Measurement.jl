@@ -311,10 +311,15 @@ end
 
 function numeric_images(f,state,input;lower=0,upper=nothing)
     images = NamedTuple[]
+    # A guard changes applicability and its reads. The program itself gets
+    # exactly the same input and slots for every guard in this binding.
+    evaluated = Dict{ScalarProgram,Union{Nothing,BigInt}}()
     for ((term,guard),c) in numeric_claims(f)
         applicability = scalar_guard(guard,state)
         applicability == disproven && continue
-        value = scalar_value(term,input,state.slots)
+        value = get!(evaluated,term) do
+            scalar_value(term,input,state.slots)
+        end
         legal = !isnothing(value) && (isnothing(lower) || value>=lower) && (isnothing(upper) || value<=upper)
         syntax = (;code=string(term.code),ports=term.ports,guard)
         refs = unique!(String[r for e in f.order if c.answers[e] in (:positive,:outside) for r in f.rows[e].reads])
