@@ -862,6 +862,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(rebound_responses) || (public_results=merge(public_results,(;rebound_responses)))
     prefix_responses=prefix_response_readings(store,contracts,after_regions.pattern)
     isempty(prefix_responses) || (public_results=merge(public_results,(;prefix_responses)))
+    phase_responses=phase_response_readings(contracts,obs,resulting.observation,event,after_regions.pattern)
+    isempty(phase_responses) || (public_results=merge(public_results,(;phase_responses)))
     role_readings=Dict(c.question=>control_role_reading(c.evidence,obs,resulting.observation)
         for c in contracts if hasproperty(c,:evidence) && !isempty(c.evidence.roles))
     reading_checks=endpoint_reading_checks(contracts,obs,resulting.observation,event["event_id"];
@@ -1875,7 +1877,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 circuit_comparison=relation_comparison,
                 history_model=history_experiment(responses,relations,context,obs.levels_completed;before_ref=rec.before_ref),
                 frontier=exploration_frontier,role_control_index=scoped_role_controls ? knowledge.dependencies : nothing,
-                click_sites,joint_roles=role_version>=3)
+                click_sites,joint_roles=role_version>=3,
+                phase_responses=!frozen && get(session_contract,"phase_response_contract_version",0)==1)
             append!(proposed,partition_experiments(relations,click_scene,obs,context,knowledge.receipt))
         end
         relation_policy = if relation_tasks && isnothing(relations.restart)
@@ -2371,6 +2374,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             end
             for c in contracts
                 prediction.payload["predicted_values"]["question-" * c.question] = c
+                q=get(c,:public_query,nothing)
+                if get(something(q,(;)),:kind,nothing)==:phase_response_contrast
+                    union!(prediction.payload["event_reads"],(ref for s in q.sources for ref in (s.before,s.event)))
+                end
                 if hasproperty(c,:repair_probe)
                     r=c.repair_probe.request
                     union!(prediction.payload["event_reads"],[r.event,r.before])

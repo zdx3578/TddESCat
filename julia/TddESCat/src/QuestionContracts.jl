@@ -64,6 +64,9 @@ function public_relation_question(proposal)
             obligation.writer_event,obligation.consumer_event,obligation.consumer_before,obligation.before,obligation.source_context,
             obligation.comparison_context,obligation.history_width,obligation.history_receipts,
             obligation.uncontrolled,obligation.reads)
+    elseif reason=="test_phase_response"
+        obligation=last(proposal.subject)
+        return merge(obligation,(kind=:phase_response_contrast,window=:ordered_receipt))
     elseif reason=="prepare_public_outcome"
         obligation=last(proposal.subject)
         action=get(something(obligation,(;)),:action,nothing)
@@ -377,6 +380,10 @@ function public_relation_answer(query,receipt,event)
             return (;status=:resolved,reason=:ordered_prefix_contrast_observed,observed)
         end
         return (;status=:pending,reason=:prefix_contrast_window_unresolved,observed)
+    elseif query.kind==:phase_response_contrast
+        readings=isnothing(receipt) || receipt.event!=event ? nothing : get(receipt,:phase_responses,nothing)
+        answer=isnothing(readings) ? nothing : get(readings,query.scope,nothing)
+        return isnothing(answer) ? (;status=:pending,reason=:phase_response_unread_or_indistinguishable,observed=nothing) : answer
     end
     if isnothing(receipt) || receipt.event!=event || receipt.window!=query.window
         return (;status=:pending,reason=:needs_public_receipt,observed=nothing)

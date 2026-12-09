@@ -654,6 +654,8 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         reached=(;advanced,state=next.state),binding,contact=isnothing(contact) ? nothing : contact.event,
         site_transitions=[row.observed for row in site_changes],producer=contract,feedback,failure,unresolved,
         public_outcome,fact_flow,residual_questions,transition_observations=transitions.learned,witnessed_transitions=transitions.witnessed)
+    phase_response = phase_response_summary(effects.pattern)
+    isnothing(phase_response) || (observation=merge(observation,(;phase_response)))
     isnothing(role_bindings) || (observation=merge(observation,(;role_bindings)))
     return isnothing(comparison) ? observation : merge(observation,(;context_comparison=comparison))
 end
@@ -1175,11 +1177,88 @@ function separates_current_effects(obligation,tests)
         distinguish_predictions([test.expected for test in tests]).separated > 0
 end
 
+function phase_response_prediction(kind,action,previous,current_support,previous_support,query)
+    if kind == :preceding_command && isnothing(previous)
+        return nothing
+    end
+    active = kind == :scene_invariant || kind == :current_command && action in current_support ||
+        kind == :preceding_command && previous in previous_support
+    return active ? query.response : fill(query.initial,length(query.response))
+end
+
+"""Offer a legal ordinary action only if its frozen ordered observations separate surviving explanations."""
+function phase_response_experiments(agenda,obs,decision,context)
+    agenda.previous == 0 && return NamedTuple[]
+    preceding = agenda.samples[agenda.previous]
+    preceding.next_context == context && preceding.state == "NOT_FINISHED" || return NamedTuple[]
+    indices = sort!([i for ((prefix,_),rows) in agenda.visits if prefix==context for i in rows];rev=true)
+    query = nothing
+    for i in indices
+        query = recovering_phase_query(agenda.samples[i].effects.pattern)
+        isnothing(query) || break
+    end
+    isnothing(query) && return NamedTuple[]
+    readings = Dict{Tuple{String,Symbol},Vector{Union{Nothing,String}}}()
+    sources = NamedTuple[]
+    for i in indices
+        row = agenda.samples[i]
+        pattern = row.effects.pattern
+        boundary = isnothing(pattern) ? :missing_pattern : pattern.boundary
+        observed = get!(readings,(row.receipt,boundary)) do
+            phase_pattern_values(pattern,query)
+        end
+        event,before = relation_ref(row),row.effects.before_id
+        previous = row.preceding == 0 ? nothing : previous_key(agenda,row.preceding)
+        push!(sources,(;event,before,action=action_key(row.effects.action),previous,
+            available=sort(row.available),group=agenda.confirmation_groups[i],observed))
+    end
+    positive = filter(s->s.observed==query.response,sources)
+    length(positive) >= 2 || return NamedTuple[]
+    current_support = Set(s.action for s in positive)
+    previous_support = Set(s.previous for s in positive if !isnothing(s.previous))
+    hypotheses = filter((:current_command,:scene_invariant,:preceding_command)) do kind
+        kind == :preceding_command && isempty(previous_support) && return false
+        all(sources) do source
+            expected = phase_response_prediction(kind,source.action,source.previous,current_support,previous_support,query)
+            isnothing(expected) || phase_prediction_result(expected,source.observed) != :refuted
+        end
+    end
+    length(hypotheses) >= 2 || return NamedTuple[]
+    previous = action_key(preceding.effects.action)
+    before_ref = relation_ref(preceding)
+    reads = unique([before_ref;[ref for s in sources for ref in (s.before,s.event)]])
+    tried = Set((s.previous,s.action) for s in sources if all(!isnothing,s.observed))
+    versions = Dict(kind=>semantic_hash([string(kind),context,query.scope,
+        kind==:current_command ? sort!(collect(current_support)) :
+        kind==:preceding_command ? sort!(collect(previous_support)) : ()]) for kind in hypotheses)
+    declared_sources = [(;s.event,s.before,s.action,s.previous,s.available,s.group,
+        response_digest=semantic_hash(s.observed)) for s in sources]
+    offers = NamedTuple[]
+    for row in decision.ranked
+        action = action_key(row.action)
+        first(action) in obs.available_actions && (previous,action) ∉ tried &&
+            !observed_failure(agenda,context,action,agenda.previous) || continue
+        alternatives = [(;kind,version=versions[kind],
+            expected=phase_response_prediction(kind,action,previous,current_support,previous_support,query))
+            for kind in hypotheses]
+        outcomes = [Tuple(m.expected) for m in alternatives]
+        separation = length(outcomes)-maximum(count(==(outcome),outcomes) for outcome in unique(outcomes))
+        separation > 0 || continue
+        obligation = (;query.scope,before_ref,context,action=row.action,previous,query,sources=declared_sources,alternatives)
+        push!(offers,(;action=row.action,intent=:test_phase_response,tests=NamedTuple[],reads,obligation,separation))
+        # Each prediction partition is one question. Its earliest ordinary
+        # candidate leaves other questions and already committed work serviceable.
+        break
+    end
+    return offers
+end
+
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
                              circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing,
-                             role_control_index=nothing,click_sites=nothing,joint_roles=false)
+                             role_control_index=nothing,click_sites=nothing,joint_roles=false,phase_responses=true)
     offers = history_test_proposals(history_model,decision,obs.available_actions)
     append!(offers,role_binding_offers(agenda,obs,decision;control_index=role_control_index,click_sites,joint_roles))
+    phase_responses && append!(offers,phase_response_experiments(agenda,obs,decision,context))
     supplied = as_offers(interventions)
     intervention = first_offer(supplied)
     previous = agenda.previous

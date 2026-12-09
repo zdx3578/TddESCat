@@ -4420,6 +4420,164 @@ def checked_followup_response(contract,row,event,prior,response,receipt,predicti
     return "pending","followup_window_unresolved"
 
 
+def recovering_phase_material(event, prior, response):
+    frames = response["frame"]
+    if len(frames) < 2 or receipt_boundary(event, prior, response) != "continuous":
+        return None
+    before, final = prior["frame"][-1], frames[-1]
+    height, width = len(before), len(before[0])
+    if any((len(f), len(f[0])) != (height, width) for f in frames):
+        return None
+    intermediate = [f for f in frames[:-1] if f != before]
+    if not intermediate:
+        return None
+    points = [(x, y) for x in range(width) for y in range(height)
+              if final[y][x] == before[y][x] and any(f[y][x] != before[y][x] for f in intermediate)]
+    if not points:
+        return None
+    def values(frame):
+        return bytes(frame[y][x] for x, y in points).hex()
+    material = dict(shape=[height, width], points=[list(p) for p in points],
+                    initial=values(before), response=[values(f) for f in frames])
+    return dict(material, scope=semantic_digest(material))
+
+
+def checked_phase_response_observation(check, event, prior, response):
+    material = recovering_phase_material(event, prior, response)
+    expected = None
+    if material is not None:
+        initial = bytes.fromhex(material["initial"])
+        phases = []
+        for phase, encoded in enumerate(material["response"]):
+            current = bytes.fromhex(encoded)
+            phases.append(dict(phase=phase, digest=hashlib.sha256(current).hexdigest(),
+                               changed=sum(a != b for a, b in zip(initial, current))))
+        expected = dict(scope=material["scope"], shape=material["shape"], point_count=len(material["points"]),
+                        scope_digest=semantic_digest(material["points"]), phases=phases,
+                        final_recovery=True, causal_status="unresolved")
+    reported = (check.get("public_relation_feedback") or {}).get("phase_response")
+    if reported != expected:
+        raise ValueError("Ordered phase observation differs from independently readable original support")
+    return expected
+
+
+def checked_phase_response(contract, row, event, prior, response, receipt, prediction):
+    from tests.bench.v14_computation_process import action_key, frame_identity
+
+    proof = contract["public_query"]
+    query = proof["query"]
+    points = [tuple(p) for p in query["points"]]
+    height, width = query["shape"]
+    phases = len(query["response"])
+    previous = receipt(event["before_ref"])[0]
+    reads = set(prediction["event_reads"])
+
+    def context(packet):
+        return semantic_digest([packet["levels_completed"], *frame_identity(packet["frame"][-1]),
+                                sorted(packet["available_actions"])])
+
+    def pixel_values(frame):
+        return bytes(frame[y][x] for x, y in points).hex()
+
+    def phase_values(source, before, after):
+        frames = after["frame"]
+        if receipt_boundary(source, before, after) != "continuous":
+            return [None] * phases
+        aligned = []
+        same = True
+        for frame in frames:
+            same = same and [len(frame), len(frame[0])] == query["shape"]
+            aligned.append(pixel_values(frame) if same else None)
+        return [aligned[i] if i < len(aligned) - 1 else None for i in range(phases - 1)] + aligned[-1:]
+
+    def verdict(expected, observed):
+        if any(o is not None and o != e for e, o in zip(expected, observed)):
+            return "refuted"
+        return "unread" if None in observed else "supported"
+
+    if (contract["source"] != "relation" or contract["reason"] != "test_phase_response" or
+            proof != row.get("public_query") or proof["window"] != "ordered_receipt" or
+            contract["subject"][4] != {k: v for k, v in proof.items() if k not in ("kind", "window")} or
+            proof["before_ref"] != event["before_ref"] or proof["action"] != event["action"] or
+            proof["previous"] != action_key(previous["action"]) or event["action"]["id"] not in prior["available_actions"] or
+            proof["context"] != context(prior) or proof["scope"] != query["scope"] or
+            query["scope"] != semantic_digest({k: v for k, v in query.items() if k != "scope"}) or
+            [len(prior["frame"][-1]), len(prior["frame"][-1][0])] != query["shape"] or
+            phases < 2 or not points or points != sorted(set(points)) or
+            any(not (0 <= x < width and 0 <= y < height) for x, y in points) or
+            query["initial"] != pixel_values(prior["frame"][-1]) or query["response"][-1] != query["initial"] or
+            prediction["predicted_values"].get("question-" + contract["question"]) != contract):
+        raise ValueError("Ordered phase question changed its frozen support, action or prefix")
+
+    reconstructed = False
+    sources = proof["sources"]
+    readings = {}
+    seen = set()
+    last_sequence = event["sequence"]
+    for source in sources:
+        origin, packet = receipt(source["event"])
+        before, input_packet = receipt(source["before"])
+        prior_action = None
+        if before["action"]["id"] != 0 and before["before_ref"] is not None:
+            _, preceding = receipt(before["before_ref"])
+            if receipt_boundary(before, preceding, input_packet) == "continuous":
+                prior_action = action_key(before["action"])
+        observed = phase_values(origin, input_packet, packet)
+        if (source["event"] in seen or not before["sequence"] < origin["sequence"] < last_sequence or
+                origin["before_ref"] != source["before"] or source["action"] != action_key(origin["action"]) or
+                source["previous"] != prior_action or source["available"] != sorted(input_packet["available_actions"]) or
+                origin["action"]["id"] not in source["available"] or context(input_packet) != proof["context"] or
+                any(input_packet[k] != prior[k] for k in ("guid", "game_id")) or
+                source["response_digest"] != semantic_digest(observed) or
+                not {source["event"], source["before"]} <= reads):
+            raise ValueError("Ordered phase hypothesis lost a prospectively available original response")
+        readings[source["event"]] = observed
+        seen.add(source["event"])
+        last_sequence = origin["sequence"]
+        if not reconstructed and observed == query["response"]:
+            reconstructed = recovering_phase_material(origin, input_packet, packet) == query
+    positive = [s for s in sources if readings[s["event"]] == query["response"]]
+    if not reconstructed or len(positive) < 2:
+        raise ValueError("Ordered phase query lacks the original recovering support")
+    current_support = {tuple(s["action"]) for s in positive}
+    previous_support = {tuple(s["previous"]) for s in positive if s["previous"] is not None}
+
+    def predicted(kind, action, previous):
+        if kind == "preceding_command" and previous is None:
+            return None
+        applies = (kind == "scene_invariant" or
+                   kind == "current_command" and tuple(action) in current_support or
+                   kind == "preceding_command" and tuple(previous) in previous_support)
+        return query["response"] if applies else [query["initial"]] * phases
+
+    alternatives = []
+    for kind in ("current_command", "scene_invariant", "preceding_command"):
+        if kind == "preceding_command" and not previous_support:
+            continue
+        predictions = [(predicted(kind, s["action"], s["previous"]), readings[s["event"]]) for s in sources]
+        if all(exp is None or verdict(exp, obs) != "refuted" for exp, obs in predictions):
+            support = (sorted(current_support) if kind == "current_command"
+                       else sorted(previous_support) if kind == "preceding_command" else [])
+            version = semantic_digest([kind, proof["context"], proof["scope"], support])
+            alternatives.append(dict(kind=kind, version=version,
+                                     expected=predicted(kind, action_key(event["action"]), proof["previous"])))
+    if proof["alternatives"] != alternatives or len({tuple(a["expected"]) for a in alternatives}) < 2:
+        raise ValueError("Ordered phase command does not distinguish its surviving hypotheses")
+    values = phase_values(event, prior, response)
+    verdicts = [dict(kind=a["kind"], version=a["version"], result=verdict(a["expected"], values))
+                for a in alternatives]
+    observed = dict(scope=proof["scope"], event=event["event_id"], before_ref=event["before_ref"],
+                    action=event["action"], response_blob=event["response_blob"], values=values, verdicts=verdicts)
+    if row.get("observed") != observed:
+        raise ValueError("Ordered phase answer disagrees with the original joint response")
+    statuses = {v["result"] for v in verdicts}
+    if statuses == {"refuted"}:
+        return "resolved", "phase_predictions_refuted"
+    if {"refuted", "supported"} <= statuses:
+        return "resolved", "phase_predictions_distinguished"
+    return "pending", "phase_response_unread_or_indistinguishable"
+
+
 def checked_prefix_response(contract,row,decision,event,prior,response,receipt,prediction):
     from tests.bench.v14_computation_process import action_key, frame_identity
 
@@ -5605,6 +5763,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
         elif query and query["kind"] == "prefix_contrast_response":
             if receipt is not None and prediction is not None:
                 expected=checked_prefix_response(c,row,decision,event,prior,response,receipt,prediction)
+        elif query and query["kind"] == "phase_response_contrast":
+            if receipt is not None and prediction is not None:
+                expected = checked_phase_response(c,row,event,prior,response,receipt,prediction)
         elif query and query["kind"] == "rebound_response":
             if receipt is not None and prediction is not None:
                 expected=checked_rebound_response(c,row,event,prior,response,receipt,prediction)
@@ -9338,6 +9499,7 @@ def audit_game(public, game, *, window_snapshot=None):
     residual_routes={} if residual_omission_experiments and residual_omission_version in (3,4) else None
     effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
     effect_read_grouping=closure_session.get("effect_read_grouping_version",0)==1
+    phase_response_contract=closure_session.get("phase_response_contract_version",0)==1
     if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5,6,7):
         raise ValueError("Unsupported effect read dependency version")
     effect_read_origins={}
@@ -9647,6 +9809,8 @@ def audit_game(public, game, *, window_snapshot=None):
             question_effects = {}
             construction_sources = checked_construction_sources(check,event,prior,response,
                 required=new_comparison_version==1 and not closure_session.get("frozen",False))
+            if phase_response_contract and not closure_session.get("frozen",False) and not raw_dispatch:
+                checked_phase_response_observation(check,event,prior,response)
             joint_output_gains=[] if closure_session.get("cognitive_closure_version",0)>=26 or "joint_output_gains" in check else None
             output_observation_gains=[]
             typed_control_gains=[]
