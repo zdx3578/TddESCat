@@ -19,6 +19,11 @@ const T=TddESCat
             push!(receipts,event)
         end
         last_event=last(receipts)
+        effect_checks=[Dict("query_ref"=>"query-$i","status"=>status,"raw_value"=>value)
+            for (i,(status,value)) in enumerate((("supported",5),("refuted",3),("unknown",nothing),("inapplicable",nothing)))]
+        check_record=Dict("event_ref"=>last_event["event_id"],"effect_query_checks"=>effect_checks)
+        raw_check=" \n" * T.JSON.json(check_record) * "\n\n"
+        T.atomic_write(T.store_path(store,"checks",last_event["command_ref"]*".json"),codeunits(raw_check))
         progress=(;counts=Dict("N"=>5),confirmed=last_event["event_id"],completed="e-6",
             open=Dict("e-7"=>Dict("status"=>"T")),closed=NamedTuple[])
         boundary=T.next_window_diagnosis(store,last_event,"cognitive_timeout",progress,nothing,"before",run,nothing)
@@ -27,12 +32,17 @@ const T=TddESCat
         @test raw["start_step"]==1 && raw["end_step"]==5
         @test [r["event"] for r in raw["interventions"]]==["e-2","e-3","e-5","e-6","e-7"]
         @test raw["cognition"]["open"]["e-7"]["status"]=="T"
+        @test last(raw["interventions"])["check"]===nothing
         second=merge(progress,(completed="e-7",open=Dict()))
+        state.intervention_closure.verdicts["e-7"]=(verdict="L",)
         prior=Dict("self_diagnosis"=>T.parse_json(T.JSON.json(boundary)))
         closed=T.next_window_diagnosis(store,last_event,"settled",second,prior,"timeout-root",run,nothing)
         actual=read(closed.record)
         @test actual["id"]==raw["id"] && actual["revision"]
         @test actual["previous_record"]==boundary.record && isempty(actual["cognition"]["open"])
+        finalized=last(actual["interventions"])
+        @test finalized["check"]==T.content_hash(raw_check)
+        @test finalized["effect_queries"]==effect_checks
         elapsed=T.next_window_diagnosis(store,last_event,"settled",second,
             Dict("self_diagnosis"=>T.parse_json(T.JSON.json(closed))),"completed",run,nothing)
         @test elapsed["record"]==closed.record

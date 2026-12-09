@@ -57,8 +57,9 @@ function diagnosis_intervention(store,event,state,progress;version=1)
         return merge(result,(;verdict=get(something(pending,Dict()),"status",nothing),check=nothing,
             residuals=nothing,qualifications=nothing,goal=nothing))
     end
-    raw=read(path)
-    check=parse_json(String(copy(raw)))
+    raw=read(path,String)
+    check_digest=content_hash(raw)
+    check=parse_json(raw)
     check["event_ref"]==ref || error("Window diagnosis found another intervention's check")
     relation=something(get(check,"public_relation_feedback",nothing),Dict())
     coverage=something(get(check,"coverage",nothing),Dict())
@@ -71,7 +72,7 @@ function diagnosis_intervention(store,event,state,progress;version=1)
     if haskey(check,"action_object_unit")
         result=merge(result,(;action_object_unit=check["action_object_unit"]))
     end
-    return merge(result,(;verdict=verdict.verdict,check=content_hash(raw),residuals,
+    return merge(result,(;verdict=verdict.verdict,check=check_digest,residuals,
         public_domain=get(coverage,"domain",nothing),unexplained_pixels=get(coverage,"unexplained_pixels",nothing),
         qualifications,goal=get(check,"policy",nothing),
         effect_queries=get(check,"effect_query_checks",()),history=get(check,"history_prediction_feedback",nothing),
@@ -349,7 +350,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
         previous_consumptions=isnothing(old) ? () : get(old,"last_consumptions",()),
         previous_record=isnothing(old) ? nothing : old["record"], revision,
         frozen=!enabled,collection_ns=Int(time_ns()-start_ns))
-    serialized=Vector{UInt8}(codeunits(JSON.json(record)))
+    serialized=JSON.json(Vector{UInt8},record)
     written=time_ns()
     ref=write_blob(store,serialized)
     return (;version,start_step=record.start_step,last_step=n,phase,record=ref,window=identity,
