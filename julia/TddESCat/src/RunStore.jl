@@ -11,6 +11,18 @@ sha_input(bytes) = bytes
 sha_input(bytes::Base.CodeUnits{UInt8}) = length(bytes)>64 ? Vector{UInt8}(bytes) : bytes
 sha_input(text::AbstractString) = sha_input(codeunits(String(text)))
 content_hash(bytes) = bytes2hex(sha256(sha_input(bytes)))
+content_hash(text::AbstractString) = content_hash(codeunits(String(text)))
+
+function content_hash(bytes::Union{Vector{UInt8},Base.CodeUnits{UInt8,String}})
+    # Larger evidence buffers use the same host SHA-256 implementation as file seals.
+    length(bytes)<1024 && return bytes2hex(sha256(sha_input(bytes)))
+    digest=Vector{UInt8}(undef,32)
+    result=GC.@preserve bytes digest ccall((:SHA256,libcrypto),Ptr{UInt8},
+        (Ptr{UInt8},Csize_t,Ptr{UInt8}),pointer(bytes),length(bytes),pointer(digest))
+    result==C_NULL && error("Could not hash the evidence buffer")
+    return bytes2hex(digest)
+end
+
 content_hash_file(path) = open(content_hash_io, path, "r")
 
 function content_hash_io(io)
