@@ -147,8 +147,12 @@ function relation_witness!(evaluation, kind, refs; detail=nothing, events=String
     parents = sort!(unique!(collect(String,refs)))
     record = Dict("kind"=>kind,"parents"=>parents,"detail"=>detail,
         "event_reads"=>sort!(unique!(collect(String,events))),"scope"=>scope_identity(evaluation.scope))
-    id = "witness-" * semantic_hash(record)
-    get!(evaluation.witnesses,id,record) == record || error("Relation witness digest collision")
+    material=canonical_bytes(record)
+    id = "witness-" * content_hash(material)
+    prior=get!(evaluation.witnesses,id,record)
+    # Typed join layouts may be freshly built or decoded from a publication.
+    # Compare the same canonical evidence used to address the witness.
+    (prior===record || canonical_bytes(prior)==material) || error("Relation witness digest collision")
     return id
 end
 

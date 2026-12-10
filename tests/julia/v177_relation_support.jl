@@ -33,6 +33,33 @@ const T=TddESCat
     @test isempty(next.withdrawn)
 end
 
+@testset "Ordinary joins keep the same witnesses after typed definitions are read from JSON" begin
+    evaluation=T.RelationEvaluation(T.RelationScope("episode","scene","ordinary","bound_action","before"),
+        Dict("left-source"=>1,"right-source"=>2),3)
+    columns=fill(("Integer","before"),2)
+    T.observe_relation!(evaluation,"left",columns,[(1,7),(2,8)];event_reads=["left-source"],domain_complete=true)
+    T.observe_relation!(evaluation,"right",columns,[(1,9),(2,10)];event_reads=["right-source"],domain_complete=true)
+    signature=Dict{String,Any}("schema_version"=>3,"signature_id"=>"join-witness",
+        "sorts"=>Dict{String,Any}[],"operators"=>Dict{String,Any}[])
+    left=T.relation_atom!(signature,"left",columns)
+    right=T.relation_atom!(signature,"right",columns)
+    query=T.relation_join!(signature,left,right;shared=[(0,0)],output=[1,3],distinct=[(1,3)])
+    direct=T.evaluate_relation(query.term,evaluation,signature;slots=["SceneBefore"])
+    wire=T.parse_json(T.JSON.json(signature))
+    empty!(evaluation.expressions)
+    restored=T.evaluate_relation(query.term,evaluation,wire;slots=["SceneBefore"])
+    @test T.same_relation(direct,restored)
+    @test Set(keys(restored.rows))==Set([(7,9),(8,10)])
+    @test all(T.relation_support(evaluation,id)==(valid=true,events=Set(["left-source","right-source"]))
+        for id in values(restored.rows))
+
+    id=restored.rows[(7,9)]
+    saved=evaluation.witnesses[id]
+    evaluation.witnesses[id]=merge(saved,Dict("detail"=>[saved["detail"][1:3]...,(1,7,1,10)]))
+    empty!(evaluation.expressions)
+    @test_throws "Relation witness digest collision" T.evaluate_relation(query.term,evaluation,wire;slots=["SceneBefore"])
+end
+
 function replay_control_withdrawals(directory)
     store=T.RunStore(directory)
     seq=Dict("retired-source"=>1,"keep-source"=>2,"second-port"=>3,"counterexample"=>4,"before"=>5)
