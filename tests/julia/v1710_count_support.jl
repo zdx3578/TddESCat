@@ -55,6 +55,7 @@ end
     mktempdir() do directory
         store=T.RunStore(directory)
         capture=T.OperationReceipts((;store,before_ref="frame"),ReentrantLock(),Dict(),Set())
+        capture.counts[("relations","CountDistinct")]=T.OPERATION_RECEIPT_SAMPLE_LIMIT
         branch, predicted=Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
             ordinary=only(T.effect_guard_predictions([guard],[fragment],frame,();source,default=1))
             image_read=T.evaluate_output_image(relation,rows,nothing,nothing,"frame")
@@ -72,7 +73,9 @@ end
             @test query["request"]["program"]==text && query["request"]["purpose"]==purpose
             @test query["ref"]==link.node
         end
-        capture.counts[("relations","CountDistinct")]=6
+        ordinary_sample=T.operation_sample_name("CountDistinct",:ordinary)
+        @test capture.counts[("relations",ordinary_sample)]==2
+        capture.counts[("relations",ordinary_sample)]=T.OPERATION_RECEIPT_SAMPLE_LIMIT
         later=Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
             T.evaluate_output_image(relation,rows,nothing,nothing,"frame")
         end
@@ -117,6 +120,47 @@ function capture_count_support(f;subdirectory=nothing)
     isnothing(subdirectory) || (directory=joinpath(directory,subdirectory))
     isempty(readdir(mkpath(directory))) || error("Use a new count evidence directory")
     return f(directory)
+end
+
+@testset "One prepared guard query preserves each source proof and count request" begin
+    sig=Dict{String,Any}("schema_version"=>3,"signature_id"=>"prepared-count-query",
+        "sorts"=>Dict{String,Any}[],"operators"=>Dict{String,Any}[])
+    function source(frame,rows)
+        scope=T.RelationScope("episode",frame,"content","guard-layout","before")
+        evaluation=T.RelationEvaluation(scope,Dict("inventory"=>1,frame=>2),3)
+        witness=T.relation_witness!(evaluation,"atom",();events=[frame])
+        inputs=Dict{Tuple,String}(row=>witness for row in rows)
+        query=count_query(sig,evaluation,"source",inputs,[(20,"subject"),(30,"other")])
+        return (;evaluation,query)
+    end
+    examples=[("frame-a",[("subject",2,20,1),("subject",2,20,2)]),
+              ("frame-b",[("subject",2,20,1),("other",3,30,1)])]
+    baseline=[source(frame,rows) for (frame,rows) in examples]
+    prepared=[source(frame,rows) for (frame,rows) in examples]
+    program=T.render_term(first(baseline).query.counted.term)
+    compiled=T.prepare_relation_query(program,sig;slots=COUNT_SLOTS)
+    @test T.relation_definition(compiled)==T.relation_definition(program,sig)
+    function run(f,directory,frame)
+        store=T.RunStore(directory)
+        capture=T.OperationReceipts((;store,before_ref=frame),ReentrantLock(),Dict(),Set())
+        return Base.ScopedValues.with(f,T.OPERATION_RECEIPTS=>capture)
+    end
+    material(evaluation)=Dict(k=>(T.scope_identity(r.scope),r.digest,r.completion_ref) for (k,r) in evaluation.reads)
+    mktempdir() do directory
+        for ((frame,_),old,current) in zip(examples,baseline,prepared)
+            a,b=NamedTuple[],NamedTuple[]
+            older=run(joinpath(directory,frame,"original"),frame) do
+                T.evaluate_relation(program,old.evaluation,sig;slots=COUNT_SLOTS,count_reads=a)
+            end
+            newer=run(joinpath(directory,frame,"prepared"),frame) do
+                T.evaluate_prepared_relation(compiled,current.evaluation,:observation;count_reads=b)
+            end
+            @test T.same_relation(older,newer)
+            @test old.evaluation.witnesses==current.evaluation.witnesses
+            @test material(old.evaluation)==material(current.evaluation)
+            @test length(a)==length(b)==1 && a==b
+        end
+    end
 end
 
 @testset "Ordinary projected counts carry effective row support and current proofs" begin

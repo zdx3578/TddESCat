@@ -1155,7 +1155,7 @@ function evaluate_output_image(relation,bindings,interfaces,previous_action,befo
     inputs=(;name,bindings,counts=interfaces,previous_action)
     defer && return (;value=nothing,expression=relation.structure,output_inputs=inputs)
     count_reads=isnothing(before_ref) || !hasproperty(relation.structure,:definition) ? nothing :
-        count_read_buffer(relation.image.signature)
+        count_read_buffer(relation.image.signature,before_ref)
     table=try
         evaluate_relation_effect(relation.image,bindings,before_ref;name,interface_rows=interfaces,previous_action,count_reads)
     catch ex

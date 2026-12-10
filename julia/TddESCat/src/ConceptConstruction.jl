@@ -122,11 +122,12 @@ function evaluate_relation_effect(image,bindings,before_ref;count_reads=nothing,
     return execute_output_relation(image,evaluation;count_reads)
 end
 
-function count_read_buffer(signature)
+function count_read_buffer(signature,before)
     capture=OPERATION_RECEIPTS[]
-    isnothing(capture) && return nothing
+    (isnothing(capture) || before!=capture.recorder.before_ref) && return nothing
+    sample=operation_sample_name("CountDistinct",:ordinary)
     available=lock(capture.lock) do
-        get(capture.counts,("relations","CountDistinct"),0)<OPERATION_RECEIPT_SAMPLE_LIMIT
+        get(capture.counts,("relations",sample),0)<OPERATION_RECEIPT_SAMPLE_LIMIT
     end
     available || return nothing
     uses_count=any(signature["operators"]) do op
@@ -1303,15 +1304,17 @@ function invent_path_conditions(contexts,examples,connectivity;max_depth=typemax
 end
 
 function relation_definition(program,signature,library=[];slots=["SceneBefore"])
-    registry,_ = registry_from(signature,library)
-    input = decode_program(program,registry)
-    sort = wire_sort(input,registry;slots)
+    return relation_definition(prepare_relation_query(program,signature;slots,library))
+end
+
+function relation_definition(compiled)
+    (;registry,wire,sort,slots)=compiled
     function parameterize(term)
         term["kind"] == "Slot" && return wire_parameter(term["index"])
         term["kind"] == "Call" || return term
         return wire_call(term["operator"],parameterize.(term["args"]))
     end
-    body = parameterize(input)
+    body = parameterize(wire)
     return constructed_definition(registered_pattern(body),slots,sort,registry)
 end
 
@@ -1319,6 +1322,16 @@ function relation_truth(program, signature, observed, connectivity; library=[],r
     ref = observed.subjects[connectivity]
     isnothing(ref) && return (; verdict=unknown_truth, witness=nothing)
     result = evaluate_relation(program,observed.context,signature;slots=["SceneBefore"],library,read_set,count_reads)
+    return relation_guard_answer(result,ref)
+end
+
+function relation_truth(compiled,observed,connectivity)
+    ref=observed.subjects[connectivity]
+    isnothing(ref) && return (;verdict=unknown_truth,witness=nothing)
+    return relation_guard_answer(evaluate_prepared_relation(compiled,observed.context,:observation),ref)
+end
+
+function relation_guard_answer(result,ref)
     verdict = relation_member(result,(ref,))
     witness = verdict == proven ? result.rows[(ref,)] : result.completion_ref
     return (; verdict,witness)
@@ -1656,9 +1669,13 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
             return
         end
         generated_by[term] = Set([generator])
-        judged = [relation_truth(term,signature,observed,connectivity) for observed in contexts]
+        all(observed->isnothing(observed.subjects[connectivity]),contexts) && return
+        # Candidate generation owns this signature. It will next add operators
+        # only after every source and the accepted definition have been read.
+        compiled=prepare_relation_query(term,signature;slots=["SceneBefore"])
+        judged = [relation_truth(compiled,observed,connectivity) for observed in contexts]
         all(i->judged[i].verdict==recalled[i].verdict,labelled) || return
-        entry = relation_definition(term,signature)
+        entry = relation_definition(compiled)
         push!(candidates,(;term,entry,connectivity,pigment,judged,neighbor_count,depth,membership))
     end
     for connectivity in (4,8)
@@ -1843,7 +1860,7 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
     return Dict(map(zip(predicate.candidates,predicate.programs,predicate.certificate["candidates"])) do item
         ref,program,record = item
         function direct(read_set=nothing)
-            capture=source isa GuardQueryFrame ? count_read_buffer(predicate.signature) : nothing
+            capture=source isa GuardQueryFrame ? count_read_buffer(predicate.signature,source.event) : nothing
             answer=relation_truth(program,predicate.signature,observed,record["connectivity"];
                 library=predicate.library,read_set,count_reads=capture)
             (isnothing(capture) || answer.verdict==unknown_truth) && return answer

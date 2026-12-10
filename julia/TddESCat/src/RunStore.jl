@@ -401,11 +401,15 @@ end
 const OPERATION_RECEIPTS = Base.ScopedValues.ScopedValue{Union{Nothing,OperationReceipts}}(nothing)
 const OPERATION_RECEIPT_SAMPLE_LIMIT = 6
 
-function record_operation!(contents,family,operation,work;limit=OPERATION_RECEIPT_SAMPLE_LIMIT,identified=false,reference=nothing)
+operation_sample_name(operation,scope) = isnothing(scope) ? operation : string(operation,"/",scope)
+
+function record_operation!(contents,family,operation,work;limit=OPERATION_RECEIPT_SAMPLE_LIMIT,identified=false,
+                           reference=nothing,sample_scope=nothing)
     capture = OPERATION_RECEIPTS[]
     isnothing(capture) && return
     lock(capture.lock) do
-        key = (family,operation)
+        sample = operation_sample_name(operation,sample_scope)
+        key = (family,sample)
         count = get(capture.counts,key,0)
         !identified && count>limit && return
         cutoff = capture.recorder.before_ref
@@ -413,18 +417,20 @@ function record_operation!(contents,family,operation,work;limit=OPERATION_RECEIP
         directory = store_path(capture.recorder.store,"learning","operations")
         if !identified && count==limit
             capture.counts[key]=count+1
-            skipped=joinpath(directory,content_hash(family * "/" * operation) * "-sampled.json")
-            isfile(skipped) || atomic_json(skipped,(;family,operation,cutoff,status="sample_limit",limit))
+            skipped=joinpath(directory,content_hash(family * "/" * sample) * "-sampled.json")
+            row=(;family,operation,cutoff,status="sample_limit",limit)
+            isfile(skipped) || atomic_json(skipped,isnothing(sample_scope) ? row : merge(row,(;sample_scope)))
             return
         end
         units = work isa Function ? work() : work
         if units>4096
             # A dropped capture conveys no finite result. A later smaller call
             # in this operation class is still eligible for inspection.
-            omitted=family * "/" * operation * ":size"
+            omitted=family * "/" * sample * ":size"
             if omitted ∉ capture.seen
                 skipped = joinpath(directory,content_hash(omitted) * "-omitted.json")
-                isfile(skipped) || atomic_json(skipped,(;family,operation,cutoff,status="omitted_size",work=units))
+                row=(;family,operation,cutoff,status="omitted_size",work=units)
+                isfile(skipped) || atomic_json(skipped,isnothing(sample_scope) ? row : merge(row,(;sample_scope)))
                 push!(capture.seen,omitted)
             end
             return

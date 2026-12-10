@@ -481,7 +481,9 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
     window_review=isnothing(join) ? nothing : get(join,:window_review,nothing)
     reference=operation=="CountDistinct" && !isnothing(count_query) && !isnothing(count_update) && !isnothing(count_reads) ?
         Ref{Union{Nothing,String}}(nothing) : nothing
-    record_operation!("relations",operation,work;identified=!isnothing(window_review),reference) do
+    sample_scope=!isnothing(reference) && evaluation.scope.frame_ref==OPERATION_RECEIPTS[].recorder.before_ref ?
+        :ordinary : nothing
+    record_operation!("relations",operation,work;identified=!isnothing(window_review),reference,sample_scope) do
         cutoff=OPERATION_RECEIPTS[].recorder.before_ref
         if !isnothing(join)
             sample_join_delivery!(join.request,backend,cutoff,length(join.pairs),"exact-relation-join";window_review)
@@ -1117,13 +1119,23 @@ function relation_page!(evaluation,name,pattern::Tuple,limit;cursor=nothing)
     return (;execution="completed",coverage,rows=rows[offset+1:stop],cursor=next)
 end
 
+function prepare_relation_query(term,signature;slots,library=[])
+    registry, definitions = registry_from(signature,library)
+    wire = decode_program(term isa AbstractString ? term : render_term(term),registry)
+    sort=wire_sort(wire,registry;slots)
+    return (;signature,slots,registry,definitions,wire,sort)
+end
+
 function evaluate_relation(term, evaluation, signature; slots, library=[],read_set=nothing,purpose=:observation,
                            consumer=nothing,count_reads=nothing)
     purpose in (:observation,:prediction) || error("Invalid relation evaluation purpose")
     purpose == :prediction && evaluation.scope.phase != "before" && error("Prediction requires a before scene")
-    registry, definitions = registry_from(signature,library)
-    wire = decode_program(term isa AbstractString ? term : render_term(term),registry)
-    sort=wire_sort(wire,registry;slots)
+    compiled=prepare_relation_query(term,signature;slots,library)
+    return evaluate_prepared_relation(compiled,evaluation,purpose;read_set,consumer,count_reads)
+end
+
+function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing,consumer=nothing,count_reads=nothing)
+    (;signature,slots,registry,definitions,wire,sort)=compiled
     request=Ref{Union{Nothing,NamedTuple}}(nothing)
     function count_node(node,header,operator)
         isnothing(OPERATION_RECEIPTS[]) && return nothing
