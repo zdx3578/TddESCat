@@ -309,20 +309,28 @@ function sort_numeric_images(images)
     return images[sortperm(order)]
 end
 
-function numeric_images(f,state,input;lower=0,upper=nothing)
-    images = NamedTuple[]
+function numeric_successors(f,state,input;lower=0,upper=nothing)
     # A guard changes applicability and its reads. The program itself gets
     # exactly the same input and slots for every guard in this binding.
     evaluated = Dict{ScalarProgram,Union{Nothing,BigInt}}()
-    for ((term,guard),c) in numeric_claims(f)
-        applicability = scalar_guard(guard,state)
-        applicability == disproven && continue
+    function successor(term,guard,claim,applicable)
         value = get!(evaluated,term) do
             scalar_value(term,input,state.slots)
         end
         legal = !isnothing(value) && (isnothing(lower) || value>=lower) && (isnothing(upper) || value<=upper)
+        result = legal ? (typemin(Int)<=value<=typemax(Int) ? Int(value) : value) : nothing
+        return (;term,guard,claim,applicable,value=result)
+    end
+    bindings = ((term,guard,claim,scalar_guard(guard,state)) for ((term,guard),claim) in numeric_claims(f))
+    return (successor(term,guard,claim,applicable)
+        for (term,guard,claim,applicable) in bindings if applicable != disproven)
+end
+
+function numeric_images(f,state,input;lower=0,upper=nothing)
+    images = NamedTuple[]
+    for (;term,guard,claim,applicable,value) in numeric_successors(f,state,input;lower,upper)
         syntax = (;code=string(term.code),ports=term.ports,guard)
-        refs = unique!(String[r for e in f.order if c.answers[e] in (:positive,:outside) for r in f.rows[e].reads])
+        refs = unique!(String[r for e in f.order if claim.answers[e] in (:positive,:outside) for r in f.rows[e].reads])
         definitions=String[]
         for name in (term.ports...,first.(guard)...)
             role=get(f.role_language,name,nothing)
@@ -330,8 +338,7 @@ function numeric_images(f,state,input;lower=0,upper=nothing)
             union!(refs,role.reads)
             role.parent in definitions || push!(definitions,role.parent)
         end
-        push!(images,(;expression=syntax,value=legal ? (typemin(Int)<=value<=typemax(Int) ? Int(value) : value) : nothing,
-            applicable=applicability,reads=refs,definitions))
+        push!(images,(;expression=syntax,value,applicable,reads=refs,definitions))
     end
     return sort_numeric_images(images)
 end
@@ -663,10 +670,16 @@ function numeric_obligations(f)
 end
 
 function numeric_consensus(images)
-    isempty(images) && return nothing
-    all(i->i.applicable==proven && !isnothing(i.value),images) || return nothing
-    v=first(images).value
-    return all(i->i.value==v,images) ? v : nothing
+    expected=nothing
+    for image in images
+        (image.applicable==proven && !isnothing(image.value)) || return nothing
+        if isnothing(expected)
+            expected=image.value
+        elseif image.value!=expected
+            return nothing
+        end
+    end
+    return expected
 end
 
 """Freeze the alternative successor values of one named public measurement.

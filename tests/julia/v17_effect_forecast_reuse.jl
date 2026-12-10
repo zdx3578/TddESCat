@@ -27,10 +27,18 @@ end
     @test [row.expression.guard for row in images] == [(),(("unread",1),),(("visible",1),)]
     @test [row.applicable for row in images] == [T.proven,T.unknown_truth,T.proven]
     @test all(row->row.value==3 && row.reads==["training"],images)
+    for features in (Dict("visible"=>1,"unread"=>1),Dict("visible"=>1),Dict("visible"=>0,"unread"=>0))
+        binding=(;slots,features)
+        for upper in (2,3)
+            @test T.numeric_consensus(T.numeric_successors(frontier,binding,2;upper)) ==
+                T.numeric_consensus(T.numeric_images(frontier,binding,2;upper))
+        end
+    end
 
     slots.bindings["source"]=5
+    previous_reads=slots.reads[]
     rebound=T.numeric_images(frontier,state,2;upper=4)
-    @test slots.reads[] == 2
+    @test slots.reads[] == previous_reads+1
     @test length(rebound) == length(images)
     @test all(row->isnothing(row.value),rebound)
 end
@@ -54,6 +62,21 @@ end
     @test changed.numeric_obligations === initial.numeric_obligations
     @test changed.images !== initial.images
     @test changed == T.result_model(effect,frame,groups,[],other)
+
+    rule=T.JointMechanism("trial-count",1,[effect],String[],"training",
+        T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
+    trial=T.PublicTrial(T.MotionExample("event","before",1,frame,frame,[0]),action)
+    full=T.evaluate_joint_rule(rule,frame,groups,T.enclosure_pairs(groups),action;history=[0])
+    training=T.evaluate_joint_rule(rule,frame,groups,T.enclosure_pairs(groups),action;
+        history=[0],trial_consensus_only=true)
+    @test full.truth==training.truth==T.proven
+    @test !isempty(only(full.fragments).images) && !hasproperty(only(training.fragments),:images)
+    @test only(full.fragments).expected==only(training.fragments).expected
+    measured=T.measure_joint((model=rule,fragments=full.fragments),frame)
+    actual=T.evaluate_joint_trial(rule,trial)
+    @test actual.verdict==T.joint_query_truth(measured.assessments)==T.proven
+    @test T.effect_role_query(:count,only(actual.roles))==
+        T.effect_role_query(:count,T.effect_role(only(full.fragments)))
 end
 
 @testset "Reused definitions leave full fresh queries and withdrawals at the original scope" begin

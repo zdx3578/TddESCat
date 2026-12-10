@@ -686,7 +686,7 @@ end
 
 function result_model(model, before, groups, enclosure, action; meters=(),clicked=nothing,
                       position=nothing,shift=nothing,role_index=nothing,history=nothing,numeric_cache=nothing,before_ref=nothing,
-                      defer=false)
+                      defer=false,trial_consensus_only=false)
     if model.family == :translation
         bound = model_binding(model, groups, [role.target for role in enclosure];position,role_index)
         isnothing(bound) && return nothing
@@ -707,6 +707,10 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         end
         n = operand.value
         state = bound_numeric_state(n,model.family,before,groups,operand.members,action;meters,history,language=model.numeric.role_language)
+        if trial_consensus_only
+            expected=numeric_consensus(numeric_successors(model.numeric,state,n;upper=operand.capacity))
+            return merge(bound_quantity_fragment(model,operand,meters),(;expected))
+        end
         function evaluated(obligations)
             images = numeric_images(model.numeric,state,n;upper=operand.capacity)
             expected = numeric_consensus(images)
@@ -786,7 +790,7 @@ end
 function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(), relative_transfer=false,
                              measurement_transfer=false,observed_click=nothing, trained_click=nothing,
                              role_index=nothing,binding_guard=nothing,role_condition=nothing,history=nothing,before_ref=nothing,
-                             output_binding_only=false,numeric_cache=nothing)
+                             output_binding_only=false,numeric_cache=nothing,trial_consensus_only=false)
     clicked = nothing
     support = nothing
     relative = false
@@ -822,7 +826,7 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
     joint_image=typed_joint_image(rule)
     defer=output_binding_only || !isnothing(joint_image)
     fragments = Union{Nothing,NamedTuple}[result_model(effect,before,groups,enclosure,action;
-        meters,clicked,position,shift,role_index,history,before_ref,defer,numeric_cache)
+        meters,clicked,position,shift,role_index,history,before_ref,defer,numeric_cache,trial_consensus_only)
         for (effect,position) in zip(rule.effects,positions)]
     output_binding_only && return (truth=unknown_truth,fragments,reason="read_output_binding")
     if !isnothing(role_condition)

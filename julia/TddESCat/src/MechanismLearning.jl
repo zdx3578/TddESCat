@@ -104,8 +104,11 @@ function evaluate_joint_trial(rule, trial;frame_components=nothing)
         row = trial.sample
         groups = isnothing(frame_components) ? public_components(row.before) : trial_public_components(row.before,frame_components)
         meters = isnothing(trial.effects) ? MeterBinding[] : trial_meters(trial.effects)
+        # An assessment retains the verdict and bound roles. Ordinary
+        # forecasts separately materialize the explanatory alternatives.
         evaluation = evaluate_joint_rule(rule,row.before,groups,enclosure_pairs(groups),trial.action;
-            meters,relative_transfer=true,measurement_transfer=true,history=row.previous_actions,before_ref=row.before_id)
+            meters,relative_transfer=true,measurement_transfer=true,history=row.previous_actions,
+            before_ref=row.before_id,trial_consensus_only=true)
         assessable_binding(evaluation) || return nothing
         assessed = measure_joint((model=rule,fragments=evaluation.fragments),row.after;effects=trial.effects)
         verdict = joint_query_truth(assessed.assessments)
