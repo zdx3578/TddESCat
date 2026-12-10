@@ -459,7 +459,8 @@ function relation_count_distinct!(signature, operand, domain; groups, distinct)
     return (;term=Call(head,operand.term,domain.term),sort)
 end
 
-function finite_relation_result(evaluation, kind, header, rows, tables; detail=nothing,role=relation_result_role(tables))
+function finite_relation_result(evaluation, kind, header, rows, tables;
+                                detail=nothing,role=relation_result_role(tables),witnessed=false)
     all(table->scope_identity(table.scope) == scope_identity(evaluation.scope),tables) ||
         error("Cannot mix relation evaluation scopes")
     enumerated = all(table->table.enumerated,tables)
@@ -467,7 +468,7 @@ function finite_relation_result(evaluation, kind, header, rows, tables; detail=n
     complete = enumerated && domain_complete
     completion = complete ? relation_witness!(evaluation,kind * "_complete",
         [table.completion_ref for table in tables];detail) : nothing
-    return RelationTable(header,evaluation.scope,emit_relation_rows(evaluation,rows),enumerated,
+    return RelationTable(header,evaluation.scope,witnessed ? rows : emit_relation_rows(evaluation,rows),enumerated,
         domain_complete,all(table->table.witnesses_complete,tables),completion,role)
 end
 
@@ -898,15 +899,21 @@ function count_support_digest(state)
     return semantic_hash(["count-support-state-v1",classes,rows])
 end
 
-function count_output_edits(before,after)
-    removed=sort!([(row,ref) for (row,ref) in before.rows if !haskey(after.rows,row)];by=canonical_bytes)
-    inserted=sort!([(row,ref) for (row,ref) in after.rows if !haskey(before.rows,row)];by=canonical_bytes)
-    replaced=sort!([(row,before.rows[row],ref) for (row,ref) in after.rows if
-        haskey(before.rows,row) && before.rows[row]!=ref];by=canonical_bytes)
+function count_output_edits(before,after;ordered=true)
+    removed=[(row,ref) for (row,ref) in before.rows if !haskey(after.rows,row)]
+    inserted=[(row,ref) for (row,ref) in after.rows if !haskey(before.rows,row)]
+    replaced=[(row,before.rows[row],ref) for (row,ref) in after.rows if
+        haskey(before.rows,row) && before.rows[row]!=ref]
+    if ordered
+        sort!(removed;by=canonical_bytes)
+        sort!(inserted;by=canonical_bytes)
+        sort!(replaced;by=canonical_bytes)
+    end
     return (;removed,inserted,replaced,completion=(;before=before.completion_ref,after=after.completion_ref))
 end
 
-function exact_count_distinct(evaluation,input,domain,layout;purpose=nothing,count_query=nothing,count_reads=nothing)
+function exact_count_distinct(evaluation,input,domain,layout;
+                              purpose=nothing,count_query=nothing,count_reads=nothing,count_step=nothing)
     groups, distinct = layout["groups"],layout["distinct"]
     header = distinct_count_columns(input.columns,domain.columns,groups,distinct)
     all(table->scope_identity(table.scope) == scope_identity(evaluation.scope),(input,domain)) ||
@@ -973,7 +980,12 @@ function exact_count_distinct(evaluation,input,domain,layout;purpose=nothing,cou
         else
             nothing
         end
-        workspace[:count_distinct]=(;contract,plan,count_state.rows,grouped,completion,receipt=count_receipt,origin)
+        token=isnothing(count_step) ? nothing : Ref(nothing)
+        if !isnothing(count_step)
+            before=isnothing(change) ? nothing : prior.token
+            count_step[]=(;before,token,table=result,method=plan.program.ref)
+        end
+        workspace[:count_distinct]=(;contract,plan,count_state.rows,grouped,completion,receipt=count_receipt,origin,token)
     end
     return result
 end
@@ -1131,9 +1143,11 @@ function exact_expected_rows(evaluation,tables,op,header,registry,definitions)
     return finite_relation_result(evaluation,"expected_rows",header,rows,tables;detail=op["symbol"],role=:prediction)
 end
 
-function apply_relation_operator(evaluation, operation, args, layout;purpose=nothing,count_query=nothing,count_reads=nothing)
+function apply_relation_operator(evaluation, operation, args, layout;
+                                 purpose=nothing,count_query=nothing,count_reads=nothing,count_step=nothing)
     operation == "Join" && return exact_relation_join(evaluation,args...,layout)
-    operation == "CountDistinct" && return exact_count_distinct(evaluation,args...,layout;purpose,count_query,count_reads)
+    operation == "CountDistinct" && return exact_count_distinct(evaluation,args...,layout;
+        purpose,count_query,count_reads,count_step)
     input = first(args)
     header = input.columns
     rows = Dict{Tuple,Vector{String}}()
@@ -1266,6 +1280,103 @@ function prepare_relation_query(term,signature;slots,library=[])
     return (;signature,slots,registry,definitions,wire,sort)
 end
 
+function prepared_count_projection(compiled)
+    (;wire,registry,definitions,signature)=compiled
+    function operation(node,kind,arity)
+        node["kind"]=="Call" && length(node["args"])==arity || return nothing
+        name=node["operator"]
+        haskey(definitions,name) && return nothing
+        op=registry[name]
+        descriptor=get(op,"descriptor",nothing)
+        descriptor isa AbstractDict && get(descriptor,"kind",nothing)==kind || return nothing
+        return op
+    end
+    project=operation(wire,"Project",1)
+    isnothing(project) && return nothing
+    select_node=only(wire["args"])
+    select=operation(select_node,"SelectEqual",1)
+    isnothing(select) && return nothing
+    count_node=only(select_node["args"])
+    count=operation(count_node,"CountDistinct",2)
+    isnothing(count) && return nothing
+    columns=query_columns(signature,count["output"])
+    select_layout,project_layout=select["descriptor"]["layout"],project["descriptor"]["layout"]
+    count_column=length(columns)-1
+    !isempty(columns) && last(columns)==("Integer","timeless") &&
+        select_layout["left"]==count_column && isnothing(get(select_layout,"right",nothing)) &&
+        strict_integer(select_layout["value"]) && project_layout["columns"]==collect(0:count_column-1) || return nothing
+    return (;select_node,count_node,count_sort=count["output"],select_sort=select["output"],project_sort=project["output"],
+        select_layout,project_layout)
+end
+
+whole_count_projection(table)=table.enumerated && table.domain_complete && table.witnesses_complete &&
+    !isnothing(table.completion_ref)
+
+function transform_count_edits(edits,keep,project)
+    removed=[(project(row),ref) for (row,ref) in edits.removed if keep(row)]
+    inserted=[(project(row),ref) for (row,ref) in edits.inserted if keep(row)]
+    replaced=[(project(row),old,ref) for (row,old,ref) in edits.replaced if keep(row)]
+    return (;removed,inserted,replaced,edits.completion)
+end
+
+function apply_count_projection_edits(evaluation,kind,layout,header,old,source,edits)
+    whole_count_projection(old) && whole_count_projection(source) && old.columns==header &&
+        scope_identity(old.scope)==scope_identity(source.scope)==scope_identity(evaluation.scope) &&
+        source.completion_ref==edits.completion.after || return nothing
+    before=relation_witness!(evaluation,kind * "_complete",[edits.completion.before];detail=layout)
+    old.completion_ref==before || return nothing
+    rows=copy(old.rows)
+    for (row,ref) in edits.removed
+        get(rows,row,nothing)==ref || return nothing
+        delete!(rows,row)
+    end
+    for (row,ref) in edits.inserted
+        haskey(rows,row) && return nothing
+        rows[row]=ref
+    end
+    for (row,previous,ref) in edits.replaced
+        get(rows,row,nothing)==previous || return nothing
+        rows[row]=ref
+    end
+    table=finite_relation_result(evaluation,kind,header,rows,[source];detail=layout,witnessed=true)
+    table.completion_ref in evaluation.withdrawn && return nothing
+    completion=(;before,after=table.completion_ref)
+    return (;table,edits=merge(edits,(;completion)))
+end
+
+function compile_count_projection(shape,parent_method)
+    (;count_sort,select_sort,project_sort,select_layout,project_layout)=shape
+    constant=select_layout["value"]
+    order=Tuple(project_layout["columns"])
+    nominal(name)="prog_"*semantic_hash(["count-projection-v1",name,count_sort,select_sort,project_sort,constant,order])
+    source_edits,selected_edits,projected_edits,selection,projection,context=
+        nominal.(("count-edits","selected-edits","projected-edits","selection","projection","evaluation"))
+    port(inputs,output,execute)=(;inputs,output,execute)
+    operators=Dict{String,NamedTuple}(
+        "filter_count_edits"=>port([source_edits],selected_edits,
+            edits->transform_count_edits(edits,row->last(row)==constant,identity)),
+        "project_selected_edits"=>port([selected_edits],projected_edits,
+            edits->transform_count_edits(edits,_->true,row->count_projection(row,order))),
+        "apply_select_edits"=>port([select_sort,count_sort,selected_edits,context],selection,
+            (old,source,edits,evaluation)->apply_count_projection_edits(evaluation,"SelectEqual",select_layout,
+                source.columns,old,source,edits)),
+        "apply_project_edits"=>port([project_sort,select_sort,projected_edits,context],projection,
+            (old,source,edits,evaluation)->apply_count_projection_edits(evaluation,"Project",project_layout,
+                source.columns[collect(order).+1],old,source,edits)))
+    ports=Dict(name=>Dict("inputs"=>port.inputs,"output"=>port.output) for (name,port) in operators)
+    function stage(apply,transform,old_sort,source_sort,edit_sort,result)
+        params=[old_sort,source_sort,edit_sort,context]
+        edits=wire_call(transform,[wire_parameter(2)])
+        body=wire_call(apply,[wire_parameter(0),wire_parameter(1),edits,wire_parameter(3)])
+        return (;execute=compile_count_body(body,operators,ports,params,result),
+            wire=(;parameters=Tuple(params),result,body=count_body_evidence(body)))
+    end
+    select=stage("apply_select_edits","filter_count_edits",select_sort,count_sort,source_edits,selection)
+    project=stage("apply_project_edits","project_selected_edits",project_sort,select_sort,selected_edits,projection)
+    material=(;version="count-projection-v1",parent_method,select=select.wire,project=project.wire)
+    return (;select=select.execute,project=project.execute,ref=semantic_hash(material))
+end
+
 function evaluate_relation(term, evaluation, signature; slots, library=[],read_set=nothing,purpose=:observation,
                            consumer=nothing,count_reads=nothing)
     purpose in (:observation,:prediction) || error("Invalid relation evaluation purpose")
@@ -1277,6 +1388,7 @@ end
 function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing,consumer=nothing,count_reads=nothing)
     (;signature,slots,registry,definitions,wire,sort)=compiled
     request=Ref{Union{Nothing,NamedTuple}}(nothing)
+    projection=Ref{Union{Nothing,NamedTuple}}(nothing)
     function count_node(node,header,operator)
         isnothing(OPERATION_RECEIPTS[]) && return nothing
         if isnothing(request[])
@@ -1323,14 +1435,65 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             return chosen.value
         end
         reads = empty(evaluation.reads)
+        if node === wire && read_counts && purpose==:observation && evaluation.scope.phase=="before" &&
+                isnothing(COMPRESSION_TRIAL[])
+            shape=prepared_count_projection(compiled)
+            if !isnothing(shape)
+                previous=pop!(evaluation.count_workspace,:count_projection,nothing)
+                if !isnothing(previous) && previous.key!=key
+                    previous=nothing
+                end
+                projection[]=(;shape,previous,count=Ref{Union{Nothing,NamedTuple}}(nothing),
+                    selection=Ref{Union{Nothing,NamedTuple}}(nothing),
+                    plan=Ref{Union{Nothing,NamedTuple}}(nothing),count_read=Ref(false),applied=Ref(false))
+            end
+        end
         table = apply(node,reads;count_purpose=purpose,read_counts)
         staged = @timed (;table=copy_relation_table(table),reads)
         scope=scope_identity(evaluation.scope)
         register_relation_consumer!(evaluation,semantic_hash(["relation-expression",scope,key]),
             (;kind=:relation_expression,key,scope),table,reads)
         memo[key] = merge(staged.value,(;setup_ns=compression_ns(staged),setup_allocated=staged.bytes))
+        pending=projection[]
+        if node === wire && !isnothing(pending) && pending.count_read[] && whole_count_projection(table)
+            tracked=pending.count[]
+            count=get(memo,(identity,wire_text(pending.shape.count_node)),nothing)
+            selected=get(memo,(identity,wire_text(pending.shape.select_node)),nothing)
+            if !isnothing(count) && !isnothing(selected) && whole_count_projection(selected.table)
+                evaluation.count_workspace[:count_projection]=(;key,tracked.token,parent_method=tracked.method,
+                    count=count.table,selected=selected.table,projected=staged.value.table,
+                    plan=pending.plan[],applied=pending.applied[])
+            end
+        end
         isnothing(parent) || merge!(parent,reads)
         return table
+    end
+    function advance_count_selection(pending,source,layout)
+        tracked=pending.count[]
+        !isnothing(tracked) && tracked.table === source && whole_count_projection(source) || return nothing
+        pending.count_read[]=true
+        previous=pending.previous
+        # Another count with the same mathematical layout may have updated
+        # the G1 workspace. Only this root's physical predecessor qualifies.
+        !isnothing(previous) && tracked.before === previous.token &&
+            tracked.method==previous.parent_method || return nothing
+        edits=count_output_edits(previous.count,source;ordered=false)
+        isempty(edits.removed) && isempty(edits.inserted) && isempty(edits.replaced) &&
+            edits.completion.before==edits.completion.after && return nothing
+        plan=isnothing(previous.plan) ? compile_count_projection(pending.shape,tracked.method) : previous.plan
+        step=plan.select((previous.selected,source,edits,evaluation))
+        isnothing(step) && return nothing
+        pending.selection[]=step
+        pending.plan[]=plan
+        return record_relation_operation!(evaluation,"SelectEqual",[source],layout,step.table,"count_projection_delta")
+    end
+    function advance_count_projection(pending,source,layout)
+        selection=pending.selection[]
+        !isnothing(selection) && selection.table === source || return nothing
+        step=pending.plan[].project((pending.previous.projected,source,selection.edits,evaluation))
+        isnothing(step) && return nothing
+        pending.applied[]=true
+        return record_relation_operation!(evaluation,"Project",[source],layout,step.table,"count_projection_delta")
     end
     function apply(node,reads;range=nothing,count_purpose=nothing,read_counts=true)
         node["kind"] == "Call" || error("Expected relation operator")
@@ -1368,6 +1531,7 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             else
                 [evaluate(child,reads;read_counts) for child in node["args"]]
             end
+            pending=read_counts && !isnothing(count_purpose) ? projection[] : nothing
             table = if operation == "ExpectedRows"
                 exact_expected_rows(evaluation,args,op,header,registry,definitions)
             elseif operation == "Join"
@@ -1385,10 +1549,18 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
                 exact_relation_join(evaluation,args...,layout;reads=members,attribute_columns=columns)
             elseif operation == "CountDistinct"
                 query=count_node(node,header,op)
+                count_step=!isnothing(pending) && node === pending.shape.count_node ? pending.count : nothing
                 apply_relation_operator(evaluation,operation,args,layout;purpose=count_purpose,count_query=query,
-                    count_reads=read_counts ? count_reads : nothing)
+                    count_reads=read_counts ? count_reads : nothing,count_step)
             else
-                apply_relation_operator(evaluation,operation,args,layout;purpose=count_purpose)
+                updated=if !isnothing(pending) && node === pending.shape.select_node
+                    advance_count_selection(pending,only(args),layout)
+                elseif !isnothing(pending) && node === wire
+                    advance_count_projection(pending,only(args),layout)
+                else
+                    nothing
+                end
+                isnothing(updated) ? apply_relation_operator(evaluation,operation,args,layout;purpose=count_purpose) : updated
             end
             live_relation_table(evaluation,table)
         end

@@ -368,6 +368,76 @@ end
     end
 end
 
+@testset "The ordinary prepared guard consumes the typed count update" begin
+    scope=T.RelationScope("episode","frame","content","prepared-count-project","before")
+    events=Dict("inventory"=>1,"a"=>2,"b"=>3,"c"=>4,"d"=>5)
+    evaluation=T.RelationEvaluation(scope,events,6)
+    signature=Dict{String,Any}("schema_version"=>3,"signature_id"=>"prepared-count-project-test-v1",
+        "sorts"=>Dict{String,Any}[],"operators"=>Dict{String,Any}[])
+    source(event)=T.relation_witness!(evaluation,"atom",();events=[event])
+    a,b,c,d=source.(("a","b","c","d"))
+    alternate=T.relation_witness!(evaluation,"or",[a,b,c,d])
+    g,h=(30,"first"),(20,"second")
+    query=count_query(signature,evaluation,"guard",Dict{Tuple,String}(("first",4,30,1)=>alternate),[g,h];
+        completion_support=[alternate])
+    select_layout=Dict("left"=>2,"value"=>1)
+    select=T.relation_operator!(signature,"SelectEqual",[query.counted.sort],query.counted.sort;layout=select_layout)
+    selected=(;term=T.Call(select,query.counted.term),sort=query.counted.sort)
+    projected=T.relation_project!(signature,selected,[0,1])
+    prepared=T.prepare_relation_query(projected.term,signature;slots=COUNT_SLOTS)
+    result(read_set)=T.evaluate_prepared_relation(prepared,evaluation,:observation;read_set)
+    reads()=Dict{Tuple{String,Tuple},T.RelationRead}()
+    read_evidence(rows)=Dict(key=>(r.name,T.scope_identity(r.scope),r.pattern,r.digest,r.completion_ref) for (key,r) in rows)
+    function from_scratch(read_set)
+        input=T.evaluate_relation(query.input.term,evaluation,signature;slots=COUNT_SLOTS,read_set)
+        domain=T.evaluate_relation(query.domain.term,evaluation,signature;slots=COUNT_SLOTS,read_set)
+        count=T.exact_count_distinct(evaluation,input,domain,query.layout)
+        filtered=T.apply_relation_operator(evaluation,"SelectEqual",[count],select_layout)
+        return T.apply_relation_operator(evaluation,"Project",[filtered],Dict("columns"=>[0,1]))
+    end
+
+    capture_count_support(;subdirectory="prepared-count-projection") do directory
+        capture=T.OperationReceipts((;store=T.RunStore(directory),before_ref="frame"),ReentrantLock(),Dict(),Set())
+        Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
+            initial=result(reads())
+            original=evaluation.count_workspace[:count_projection]
+            @test !original.applied && T.relation_member(initial,g)==T.proven
+            @test T.same_relation(initial,result(reads()))
+            @test evaluation.count_workspace[:count_projection].token === original.token
+            T.withdraw_relation_premises!(evaluation,[a])
+            updated_reads,expected_reads=reads(),reads()
+            updated=result(updated_reads)
+            current=evaluation.count_workspace[:count_projection]
+            @test current.applied && current.plan.ref isa String
+            @test current.parent_method==evaluation.count_workspace[:count_distinct].plan.program.ref
+            @test current.token !== original.token
+            @test T.same_relation(updated,from_scratch(expected_reads))
+            @test read_evidence(updated_reads)==read_evidence(expected_reads)
+            @test updated.rows[g]!=initial.rows[g] && updated.completion_ref!=initial.completion_ref
+            @test T.relation_member(updated,h)==T.disproven
+        end
+        operations=[T.read_json(path) for path in readdir(joinpath(directory,"learning","operations");join=true)]
+        for name in ("SelectEqual","Project")
+            @test count(row->row["operation"]==name && get(get(row,"body",Dict()),"backend",nothing)=="count_projection_delta",operations)==1
+        end
+    end
+
+    T.withdraw_relation_premises!(evaluation,[b])
+    updated=result(reads())
+    @test evaluation.count_workspace[:count_projection].applied
+    @test T.same_relation(updated,from_scratch(reads()))
+
+    other=count_query(signature,evaluation,"unrelated",Dict{Tuple,String}(("first",4,30,1)=>alternate),[g,h])
+    T.evaluate_relation(other.counted.term,evaluation,signature;slots=COUNT_SLOTS)
+    T.withdraw_relation_premises!(evaluation,[c])
+    fallback=result(reads())
+    @test !evaluation.count_workspace[:count_projection].applied
+    @test T.same_relation(fallback,from_scratch(reads()))
+    T.withdraw_relation_premises!(evaluation,[d])
+    @test T.relation_member(result(reads()),g)==T.unknown_truth
+    @test !haskey(evaluation.count_workspace,:count_projection)
+end
+
 @testset "The ordered injective layout selects and executes projected witnesses" begin
     scope=T.RelationScope("episode","frame","content","reordered-proof-layout","before")
     evaluation=T.RelationEvaluation(scope,Dict("inventory"=>1,"older"=>2,"newer"=>3),4)
