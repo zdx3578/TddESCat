@@ -1,15 +1,17 @@
 """Compare publicly provable five-step obligations with the live diagnoses."""
 
 from collections import Counter, defaultdict
+from hashlib import sha256
 import json
 from pathlib import Path
+import re
 from shlex import join
 
 from scripts.v14_public_prefix import (
     check_event_names, confirmed_public_response, expand_public_decision, public_blob, read_public_file, window_public_observation,
 )
 from tests.bench.v14_computation_process import action_key, canonical, digest, frame_identity, response_context
-from tddesc_tools.window_observer import window_identity
+from tddesc_tools.window_observer import WINDOW_SIZE, window_identity
 
 
 def diagnosis_records(public, snapshot):
@@ -328,17 +330,137 @@ def construction_projection_comparison(rows, actions, adjudicated):
                 missing_construction_lineage=lineage)
 
 
+def audit_ingestion_failure(public, notice, *, build=None):
+    """Bind a known ingestion failure to its original terminal window."""
+    from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
+
+    window = notice["id"]
+
+    def pending(reason):
+        return dict(status="pending", window=window, reason=reason)
+
+    if notice.get("kind") != "terminal" or notice.get("status") != "FAILED":
+        return pending("no_failed_terminal_notice")
+    event_ref = notice.get("last_event")
+    dispatch = notice.get("cognitive_manifest")
+    if not event_ref or event_ref != notice.get("terminal_event") or not dispatch:
+        return pending("unbound_confirmation_or_dispatch")
+    if not re.fullmatch(r"e-[a-f0-9]{16}-c[0-9]{9,}", event_ref):
+        raise ValueError("Invalid ingestion failure event identity")
+    journal = Path("learning/cognitive-journal")
+    failure_path = journal / (event_ref + "-ingestion-failure.json")
+    try:
+        raw, _ = read_public_file(public, failure_path)
+        failure = json.loads(raw)
+        if failure.get("error") != "Relation witness digest collision":
+            return pending("unclassified_ingestion_error")
+        supervision = json.loads(read_public_file(public, "supervision.json")[0])
+        original_build = supervision.get("implementation_commit")
+        if not isinstance(original_build, str) or not re.fullmatch(r"[a-f0-9]{40}", original_build):
+            return pending("missing_original_build")
+        if (supervision["state"] != "FAILED" or (build is not None and build != original_build)
+                or notice["reported_by"] != "native_supervisor"):
+            raise ValueError("Ingestion failure does not match the original supervisor")
+        event = history_review_event(public, event_ref)
+        if not event["action"]["id"] or not event["before_ref"] or event.get("dispatch") is None:
+            return pending("missing_ordinary_dispatch_seal")
+        before = history_review_event(public, event["before_ref"])
+        before_ticket_path = journal / (before["event_id"] + "-dispatch.json")
+        ticket = json.loads(read_public_file(public, before_ticket_path)[0])
+        checkpoint = json.loads(public_blob(public, dispatch))
+        progress = checkpoint["cognitive_progress"]
+        start, end = notice["start_step"], notice["end_step"]
+        game = event["version_refs"]["game"]
+        if (checkpoint["changes"]["phase"] != "dispatch" or ticket["manifest"] != dispatch
+                or (checkpoint["event"], checkpoint["sequence"], checkpoint["response"])
+                != (before["event_id"], before["sequence"], before["response_blob"])
+                or checkpoint["build"]["build"] != supervision["learning_build"]
+                or checkpoint["build"]["config"] != supervision["config_sha256"]
+                or before["sequence"] >= event["sequence"]
+                or progress["confirmed"] != before["event_id"] or notice["cognitive_confirmed"] != before["event_id"]
+                or notice["transport_confirmed"] != event_ref or notice["awaiting_ingestion"] != [event_ref]
+                or progress["counts"]["N"] != notice["cognition_absorbed_step"]
+                or type(start) is not int or type(end) is not int or end != progress["counts"]["N"] + 1
+                or start != ((end - 1) // WINDOW_SIZE) * WINDOW_SIZE + 1 or notice["game"] != game):
+            raise ValueError("Ingestion failure changed its frozen dispatch or window cutoff")
+        cursor = event
+        for _ in range(end - start):
+            while True:
+                if cursor["before_ref"] is None:
+                    raise ValueError("Ingestion failure changed its confirmed window prefix")
+                previous = history_review_event(public, cursor["before_ref"])
+                if previous["sequence"] >= cursor["sequence"] or previous["version_refs"]["game"] != game:
+                    raise ValueError("Ingestion failure changed its confirmed window prefix")
+                cursor = previous
+                if cursor["action"]["id"]:
+                    break
+        if notice["first_event"] != cursor["event_id"] or window != window_identity(game, cursor["event_id"], event_ref):
+            raise ValueError("Ingestion failure changed its original window identity")
+        receipts = []
+        for original in (before, event):
+            command = json.loads(read_public_file(public, Path("commands") / (original["command_ref"] + ".json"))[0])
+            check_receipt_command(command, original, game)
+            receipts.append(confirmed_public_response(public, original, command))
+        prior, response = receipts
+        if event["action"]["id"] not in prior["available_actions"] or response["state"] != notice["public_state"]:
+            raise ValueError("Ingestion failure changed its legal command or original receipt")
+        check_dispatch_seal(public, event, command, (before, prior))
+        decision = event["dispatch"]["decision_sha256"]
+        if any(failure.get(k) != v for k, v in dict(event=event_ref, before=before["event_id"],
+                response=event["response_blob"], dispatch=dispatch, decision=decision, owner="ingestion").items()):
+            raise ValueError("Ingestion failure does not identify the original frozen intervention")
+    except (FileNotFoundError, KeyError):
+        return pending("missing_original_evidence")
+
+    record = sha256(raw).hexdigest()
+    occurrence = dict(contract="confirmed_ingestion_witness_identity", function="relation_witness!", semantic_version=1,
+        build=original_build, public=str(public.resolve()), window=window, record=record, event=event_ref,
+        step=end, command=event["command_ref"], action=event["action"], before=before["event_id"],
+        response_sha256=event["response_blob"], before_response_sha256=before["response_blob"],
+        cutoff=dict(manifest=dispatch, event=before["event_id"],
+            sequence=before["sequence"], confirmed_ordinary=end - 1),
+        original=dict(failure=str(failure_path), dispatch_ticket=str(before_ticket_path), decision_sha256=decision,
+                      prediction_sha256=event["dispatch"]["prediction_sha256"]),
+        observed=failure["error"], expected="同一作用域中规范内容相同的见证可供已确认干预继续吸收",
+        reproduction=dict(command=["python", "scripts/run.py", "public-run", "--recover-learning",
+                                   "--config", "<原版配置>", "--public-dir", "<独立副本>"],
+                          build=original_build, receipt=event_ref, dispatch=dispatch, new_dispatches=0),
+        adjacent_check="同摘要而规范内容不同的见证仍须拒绝",
+        next_opportunity="修复提交的新原版实际进入同一见证重用分支，并独立确认该回执已吸收和裁决")
+    return dict(status="verified", window=window, occurrence=occurrence,
+                notice=dict(id=window, public=occurrence["public"], stage="ingestion_failure",
+                            record=record, end_step=end, event=event_ref))
+
+
+def audit_recorded_ingestion_failure(public, window):
+    if not re.fullmatch(r"[a-f0-9]{64}", window):
+        raise ValueError("Invalid ingestion failure window identity")
+    path = Path("learning/self-diagnosis") / window / "terminal-failed.json"
+    try:
+        notice = json.loads(read_public_file(public, path)[0])
+    except FileNotFoundError:
+        return dict(status="pending", window=window, reason="missing_terminal_notice")
+    if notice.get("id") != window:
+        raise ValueError("Ingestion failure notice belongs to another window")
+    return audit_ingestion_failure(public, notice)
+
+
 def native_window_feedback(public, notice, ledger, *, build, consumer):
     """Audit the latest committed window without walking through the run again."""
-    from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
-    from scripts.v14_public_validation import construction_proofs_by_dispatch, construction_use_coverage
-    from tddesc_tools.codex_feedback import window_findings
+    from tddesc_tools.codex_feedback import publish_ingestion_failure, window_findings
 
     ref = notice.get("record")
     window = dict(id=notice["id"], public=str(public), stage=notice["kind"], record=ref,
                   end_step=notice["end_step"], status=notice["status"], recovered=notice["recovered"])
+    if notice["kind"] == "terminal" and notice["status"] == "FAILED":
+        sequence = ledger.publish(window, (), consumer=consumer)
+        publish_ingestion_failure(ledger, audit_ingestion_failure(public, notice, build=build), consumer=consumer)
+        return sequence
     if ref is None or ledger.has_notice(window):
         return ledger.publish(window, (), consumer=consumer)
+    from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
+    from scripts.v14_public_validation import construction_proofs_by_dispatch, construction_use_coverage
+
     body = json.loads(public_blob(public, ref))
     manifest = notice.get("observation_manifest")
     if manifest is None or body["schema_version"] < 2:

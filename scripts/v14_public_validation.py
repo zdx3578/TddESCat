@@ -11459,6 +11459,11 @@ def main():
     next_claim = operations.add_parser("claim-next", help="Resume or claim the next routed repair")
     next_claim.add_argument("--audit-dir", required=True, type=Path)
     next_claim.add_argument("--consumer", required=True)
+    ingestion = operations.add_parser("audit-ingestion", help="Audit a failed terminal window from its original dispatch")
+    ingestion.add_argument("--public", required=True, type=Path)
+    ingestion.add_argument("--window", required=True, help="Original terminal window identity")
+    ingestion.add_argument("--audit-dir", type=Path, help="Publish the verified failure outside the public evidence")
+    ingestion.add_argument("--consumer", help="Route a verified failure to this Codex session")
     record = operations.add_parser("record")
     record.add_argument("--audit-dir", required=True, type=Path)
     record.add_argument("--claim", required=True)
@@ -11488,6 +11493,17 @@ def main():
         return 0
     if args.operation == "codex-feedback":
         from tddesc_tools.codex_feedback import FeedbackLedger
+
+        if args.feedback_operation == "audit-ingestion":
+            from scripts.v14_public_diagnosis_audit import audit_recorded_ingestion_failure
+            from tddesc_tools.codex_feedback import feedback_dir, publish_ingestion_failure
+
+            result = audit_recorded_ingestion_failure(args.public, args.window)
+            if args.audit_dir is not None:
+                ledger = FeedbackLedger(feedback_dir(args.audit_dir, args.public))
+                result["notice_sequence"] = publish_ingestion_failure(ledger, result, consumer=args.consumer)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
 
         ledger = FeedbackLedger(args.audit_dir)
         if args.feedback_operation == "pending":

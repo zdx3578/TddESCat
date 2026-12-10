@@ -12,6 +12,7 @@ from scripts.v14_public_prefix import (
 )
 from scripts.check_v13_process import check_receipt_command
 from tests.bench.check_real_public import frozen_public_experiment
+from tddesc_tools.window_observer import window_identity
 
 
 WINDOW_SIZE = 5
@@ -506,9 +507,13 @@ def public_action_window_report(public, audit_game):
                     ordinary=audit["ordinary_actions"], startup=audit["startup"], state=audit["state"],
                     win=audit["WIN"], resumptions=audit["resumed_ledgers"]),
                 computation_processes=measured)
-    from scripts.v14_public_diagnosis_audit import compare_runtime_diagnosis
+    from scripts.v14_public_diagnosis_audit import audit_recorded_ingestion_failure, compare_runtime_diagnosis
 
     report["runtime_diagnosis"] = compare_runtime_diagnosis(root,snapshot,report)
+    if termination.get("ingestion_failure") and report["windows"]:
+        actions = report["windows"][-1]["actions"]
+        window = window_identity(game or common["startup"]["game"], actions[0]["event"], actions[-1]["event"])
+        report["ingestion_failure_audit"] = audit_recorded_ingestion_failure(root, window)
     return report
 
 

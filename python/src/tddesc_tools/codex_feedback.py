@@ -309,6 +309,12 @@ def window_findings(window, revision, *, public, build, semantic_version, reprod
     return failures
 
 
+def publish_ingestion_failure(ledger, audit, *, consumer=None):
+    if audit.get("status") == "verified":
+        return ledger.publish(audit["notice"], [audit["occurrence"]], consumer=consumer)
+    return None
+
+
 def project_window_report(directory, report, *, consumer=None):
     public = Path(report["public"])
     ledger = FeedbackLedger(feedback_dir(Path(directory), public))
@@ -327,4 +333,5 @@ def project_window_report(directory, report, *, consumer=None):
                                        build=build, semantic_version=revision.get("schema_version", 1),
                                        reproduction=reproduction)
             ledger.publish(dict(boundary, stage="independent_audit", record=revision["record"]), findings, consumer=consumer)
+    publish_ingestion_failure(ledger, report.get("ingestion_failure_audit", {}), consumer=consumer)
     return ledger

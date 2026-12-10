@@ -8,7 +8,9 @@ from unittest.mock import patch
 import zlib
 
 from scripts.check_v13_process import check_dispatch_seal
-from scripts.v14_public_diagnosis_audit import checked_computation_consumptions
+from scripts.v14_public_diagnosis_audit import (
+    audit_recorded_ingestion_failure, checked_computation_consumptions, native_window_feedback,
+)
 from scripts.v14_public_prefix import (
     EFFECT_CLAIM_VIEW, EFFECT_DECLARATIONS_CODEC, EFFECT_QUESTION_LIST_CODEC,
     freeze_prefix, live_cognitive_progress, public_decision_matches,
@@ -19,6 +21,7 @@ from scripts.v14_public_validation import (
     required_open_refutations, semantic_digest,
 )
 from scripts.v14_public_windows import group_action_windows
+from tddesc_tools.codex_feedback import FeedbackLedger, publish_ingestion_failure
 from tddesc_tools.window_observer import PublicWindowObserver, window_identity
 from tests.bench.v14_computation_process import refuted_library_reads
 
@@ -77,6 +80,57 @@ class VerifiedLedgerTests(unittest.TestCase):
                        dict(version=1, construction=summary["construction"]), dict(summary, version=True)):
             with self.assertRaisesRegex(ValueError, "differs from the original check"):
                 checked_window_request_feedback(checked, dict(proof, window_request_feedback=forged))
+
+    def test_ingestion_failure_deduplicates_native_and_independent_delivery(self):
+        before = self.after
+        failed = self.receipt(3, before, {"id": 1}, [[[4, 2], [3, 5]]])
+        event = failed["event_id"]
+        build, config = "a"*40, "b"*64
+        learning = dict(source_sha256="c"*64)
+        self.write("supervision.json", dict(state="FAILED", implementation_commit=build,
+                                            config_sha256=config, learning_build=learning))
+        dispatch = self.blob(dict(event=before["event_id"], sequence=2, response=before["response_blob"],
+            changes=dict(phase="dispatch"), build=dict(build=learning, config=config),
+            cognitive_progress=dict(confirmed=before["event_id"], counts=dict(N=1))))
+        journal = self.public/"learning/cognitive-journal"
+        journal.mkdir()
+        self.write(f"learning/cognitive-journal/{before['event_id']}-dispatch.json", dict(manifest=dispatch))
+        window = window_identity("game", before["event_id"], event)
+        terminal = dict(id=window, game="game", kind="terminal", status="FAILED", start_step=1, end_step=2,
+                        reported_by="native_supervisor", recovered=False, first_event=before["event_id"],
+                        last_event=event, terminal_event=event, transport_confirmed=event,
+                        cognitive_manifest=dispatch, cognitive_confirmed=before["event_id"],
+                        cognition_absorbed_step=1, awaiting_ingestion=[event], public_state="NOT_FINISHED")
+        terminal_path = f"learning/self-diagnosis/{window}/terminal-failed.json"
+        (self.public/terminal_path).parent.mkdir(parents=True)
+        self.write(terminal_path, terminal)
+        failure_path = f"learning/cognitive-journal/{event}-ingestion-failure.json"
+        failure = dict(event=event, before=before["event_id"], response=failed["response_blob"],
+                       dispatch=dispatch, decision=failed["dispatch"]["decision_sha256"], owner="ingestion",
+                       error="Relation witness digest collision")
+
+        with TemporaryDirectory() as audit_dir:
+            ledger = FeedbackLedger(audit_dir)
+            first = native_window_feedback(self.public, terminal, ledger, build=build, consumer="codex")
+            self.assertIsNone(ledger.claim_next("codex"))
+            self.assertEqual(audit_recorded_ingestion_failure(self.public, window)["status"], "pending")
+            self.write(failure_path, dict(failure, error="An unrelated process stopped"))
+            self.assertEqual(audit_recorded_ingestion_failure(self.public, window)["status"], "pending")
+            signature = self.write(failure_path, failure)
+            audit = audit_recorded_ingestion_failure(self.public, window)
+            self.assertEqual(audit["occurrence"]["record"], signature)
+            self.assertEqual(audit["occurrence"]["cutoff"]["manifest"], dispatch)
+            second = publish_ingestion_failure(ledger, audit, consumer="codex")
+            self.assertEqual(native_window_feedback(self.public, terminal, ledger, build=build, consumer="codex"), first)
+            issue = ledger.claim_next("codex")
+            self.assertEqual([n["stage"] for n in ledger.pending("codex")["notices"]], ["terminal", "ingestion_failure"])
+            occurrence, = issue["occurrences"]
+            self.assertEqual((occurrence["sequence"], occurrence["event"], occurrence["function"]),
+                             (second, event, "relation_witness!"))
+            self.assertEqual(ledger.claim_next("codex"), issue)
+            self.write(failure_path, dict(failure, decision="d"*64))
+            with self.assertRaisesRegex(ValueError, "original frozen intervention"):
+                audit_recorded_ingestion_failure(self.public, window)
 
     def receipt(self, sequence, prior, action, frames):
         ref = f"c{sequence:09}"
