@@ -65,6 +65,28 @@ function phase_prediction_result(expected, actual)
     return any(isnothing,actual) ? :unread : :supported
 end
 
+function phase_action_object_distinction(query, alternatives, action)
+    known(m) = !isnothing(m.expected) && length(m.expected)==length(query.response) &&
+        all(!isnothing,m.expected)
+    first_model=findfirst(known,alternatives)
+    isnothing(first_model) && return nothing
+    left=alternatives[first_model]
+    transition(model,_) = known(model) ? (;legal=true,output=model.expected,next=nothing) : nothing
+    for right in @view alternatives[first_model+1:end]
+        result=dynamic_distinction(left,right,(action,),transition)
+        result.status==:distinguished || continue
+        witness=result.witness
+        phase=findfirst(i->witness.left[i]!=witness.right[i],eachindex(witness.left))
+        a,b=hex2bytes(witness.left[phase]),hex2bytes(witness.right[phase])
+        point=findfirst(i->a[i]!=b[i],eachindex(a))
+        # A single differing pixel distinguishes this pair. Keep the other
+        # ordered phases in the ordinary query for receipt adjudication.
+        return (;command=witness.label,models=[left.version,right.version],phase=phase-1,
+            point=query.points[point],left=a[point],right=b[point])
+    end
+    return nothing
+end
+
 function phase_response_summary(pattern;endpoint_view=nothing)
     query = recovering_phase_query(pattern;endpoint_view,reader=:phase_response_summary)
     isnothing(query) && return nothing
@@ -89,6 +111,10 @@ function phase_response_readings(contracts,before,after,event,pattern;endpoint_v
         size(frame) == query.shape &&
             bytes2hex(UInt8[frame[y+1,x+1] for (x,y) in query.points]) == query.initial ||
             error("Ordered phase question changed its frozen support")
+        if hasproperty(q,:distinction)
+            isequal(q.distinction,phase_action_object_distinction(query,q.alternatives,action)) &&
+                !isnothing(q.distinction) || error("Ordered phase distinction changed its common command or minimal read")
+        end
         isnothing(pattern) || pattern.before == before_ref && pattern.event == event["event_id"] ||
             error("Ordered phase question was read from a different response")
         observed = phase_pattern_values(pattern,query;endpoint_view)

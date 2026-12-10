@@ -163,3 +163,115 @@ end
     @test Set(hit.origin.source.event for hit in TC.affected_by(index;changed=("observed-receipt-2",)))==
         Set(["receipt-2","receipt-3"])
 end
+
+@testset "An original joint role interpretation is consumed by ordinary revalidation" begin
+    left,right=(2,2),(8,7)
+    shape(x,y)=[(x,y),(x+1,y),(x,y+1),(x+1,y+1)]
+    function scene(primary,secondary)
+        frame=zeros(UInt8,18,25)
+        for (pigment,rows) in ((0x04,primary),(0x09,secondary),(0x0c,[(22,2)])), (x,y) in rows
+            for (a,b) in shape(x,y)
+                frame[b+1,a+1]=pigment
+            end
+        end
+        return frame
+    end
+    init=scene((left,right),((2,6),(8,11)))
+    matched=scene(((4,2),right),((2,8),(8,11)))
+    contrary=scene(((4,2),right),((2,6),(8,13)))
+    options=(;interpretation_reads=true,scoped_interpretations=true,dynamic_interpretations=true)
+    agenda,knowledge,index=TC.RelationAgenda(),TC.OnlineKnowledge(),TC.DependencyIndex()
+    function record(before,after,contracts=(),answers=Dict();dependencies=index)
+        return TC.record_action_object!(dependencies,before,after,TC.receipt_pattern(before,after),
+            after.event["command_ref"],(),contracts,Dict();role_answers=answers,options...)
+    end
+    function assess(before,after,contracts)
+        return TC.observe_relations!(agenda,before,after,TC.observed_effects(before,after),nothing,NamedTuple[],
+            nothing;role_binding_contracts=contracts)
+    end
+    reset=action_object_entry(1,Dict("id"=>0),[scene((left,),((2,6),))])
+    trained=action_object_entry(2,Dict("id"=>1),[scene(((4,2),),((2,8),))])
+    original=assess(reset,trained,())
+    push!(knowledge.rules,agenda.producers[original.producer.key].rule)
+    source=record(reset,trained).source
+
+    function dispatch(seq,frame)
+        before=action_object_entry(seq,Dict("id"=>0),[init])
+        obs=before.observation
+        TC.begin_relation_attempt!(agenda,nothing;observation=obs)
+        decision=TC.ranked_public_actions(knowledge,obs,[0],Dict(),16)
+        offers=filter(x->hasproperty(x,:role_binding_probe),
+            TC.relation_experiments(agenda,obs,decision,nothing,TC.relation_context(obs);
+                joint_roles=true,role_control_index=index,role_interpretation_index=index,before_ref=before.event["event_id"]))
+        @test length(offers)==1
+        if seq==7
+            missing=only(TC.role_binding_offers(agenda,obs,decision;control_index=index,joint_roles=true,
+                interpretation_index=TC.DependencyIndex(),before_ref=before.event["event_id"]))
+            @test missing.intent==:revalidate_role_binding && !hasproperty(missing,:control_use)
+        end
+        item=only(r for r in decision.ranked if r.action==Dict("id"=>2))
+        service=TC.ServiceRound()
+        arbitrate()=TC.task_arbitration(item,nothing,nothing,offers,nothing;
+            program=false,continuing_contact=false,conditional=false,object_probes=false,service)
+        candidate=only(p for p in arbitrate().candidates if hasproperty(p,:role_binding_probe))
+        push!(service.remaining,candidate.question)
+        routing=arbitrate()
+        @test routing.choice.question==candidate.question
+        chosen=only(r for r in decision.ranked if r.action==routing.choice.action)
+        use=TC.freeze_control_use(routing.control_use,routing.choice,chosen,before.event["event_id"],seq,nothing)
+        contracts=TC.freeze_question_contracts(routing,chosen,before.event["event_id"],(),nothing;control_use=use)
+        contract=only(c for c in contracts if hasproperty(c,:role_binding_probe))
+        after=action_object_entry(seq+1,chosen.action,[frame])
+        answers=assess(before,after,[contract]).role_bindings
+        aocu=contract.role_binding_probe.action_object
+        changed=merge(aocu.distinction,(command=Dict("id"=>2),))
+        broken=merge(contract.role_binding_probe,(action_object=merge(aocu,(distinction=changed,)),))
+        @test_throws ErrorException record(before,after,[merge(contract,(role_binding_probe=broken,))],answers;
+            dependencies=deepcopy(index))
+        result=record(before,after,contracts,answers)
+        return (;aocu,result,chosen=routing.choice)
+    end
+
+    first=dispatch(3,matched)
+    @test isnothing(first.aocu.read)
+    @test first.aocu.distinction.command==Dict("id"=>1)
+    @test first.aocu.distinction.origins==[left,right]
+    established=only(r for r in first.result.revisions if r.source==source.event)
+    second=dispatch(5,matched)
+    @test second.chosen.reason=="revalidate_role_binding"
+    @test second.aocu.read.version==established.version
+    @test only(second.result.interpretation_uses).result=="supported"
+    @test all(r->!hasproperty(r,:withdrawals),second.result.revisions)
+    rejected=dispatch(7,contrary)
+    @test rejected.chosen.reason=="validate_role_control"
+    read=only(rejected.result.interpretation_uses)
+    @test read.version==established.version && read.result=="refuted"
+    withdrawals=[w for r in rejected.result.revisions for w in get(r,:withdrawals,())]
+    @test Set(w.consumer for w in withdrawals)==Set([read.consumer,only(second.result.interpretation_uses).consumer])
+    @test established.version in index.invalid
+    @test index.owners[TC.action_object_owner(source.event)].origin.source==source
+end
+
+@testset "Ordinary history refinement witnesses the same complete command and old history" begin
+    frame=zeros(UInt8,6,6)
+    first_output=copy(frame)
+    first_output[2,2]=3
+    second_output=copy(frame)
+    second_output[2,2]=5
+    actions=[0,1,2,3,1,2]
+    frames=[frame,frame,first_output,frame,frame,second_output]
+    rows=[action_object_entry(i,Dict("id"=>id),[pixels]) for (i,(id,pixels)) in enumerate(zip(actions,frames))]
+    agenda,frontier=TC.RelationAgenda(),TC.PublicFrontier()
+    result=nothing
+    for (before,after) in zip(rows[1:end-1],rows[2:end])
+        TC.observe_relations!(agenda,before,after,TC.observed_effects(before,after),nothing,NamedTuple[],nothing)
+        result=TC.frontier_observe!(frontier,agenda;dynamic_interpretations=true)
+    end
+    @test result.status=="refined"
+    @test result.distinction.command==Dict("id"=>2)
+    @test result.distinction.history==((1,-1,-1),)
+    @test result.distinction.left.event==rows[3].event["event_id"]
+    @test result.distinction.right.event==rows[6].event["event_id"]
+    @test result.distinction.left.output!=result.distinction.right.output
+    @test TC.history_scope(agenda,result.context).width>result.distinction.scope.width
+end

@@ -644,6 +644,55 @@ def checked_receipt_successor(witness, action, dispatch, receipt, visits, *, liv
     return before, after
 
 
+def checked_future_abstraction(gap, prior):
+    """Check the comparison path in the frozen planning model."""
+    future = gap["query"].get("future")
+    if future is None:
+        return
+    steps, answer = future["steps"], future["distinction"]
+    if not steps or future["qualification"] != "declared_model":
+        raise ValueError("Future abstraction lost its declared model")
+    states = (steps[0]["left"], steps[0]["right"])
+    if states[0] == states[1] or set(states) != {gap["state"], gap["other"]}:
+        raise ValueError("Future abstraction changed its paired predecessor")
+    reads = set()
+    for index, step in enumerate(steps):
+        if (step["left"], step["right"]) != states:
+            raise ValueError("Future abstraction changed its paired predecessor")
+        action = step["action"]
+        if (len(action) != 3 or any(type(value) is not int for value in action)
+                or not 1 <= action[0] <= 7
+                or (not all(0 <= value < 64 for value in action[1:]) if action[0] == 6 else action[1:] != [-1, -1])):
+            raise ValueError("Future abstraction lost its full legal command")
+        if index == 0 and 1 in states and action[0] not in prior["available_actions"]:
+            raise ValueError("Future abstraction starts with a command outside the public menu")
+        left, right = step["left_output"], step["right_output"]
+        if len(left) != 1 or len(right) != 1 or None in left or None in right:
+            raise ValueError("Future abstraction requires one known output per model state")
+        if index + 1 < len(steps) and semantic_digest(left) != semantic_digest(right):
+            raise ValueError("Future abstraction continued past a known public distinction")
+        states = (step["left_successor"], step["right_successor"])
+        reads.update(step["left_reads"])
+        reads.update(step["right_reads"])
+    if (future["reads"] != sorted(reads) or set(future["versions"]) != reads
+            or any(version is not None and not isinstance(version, str) for version in future["versions"].values())):
+        raise ValueError("Future abstraction changed its scoped dependencies")
+    if answer["kind"] == "output":
+        if (len(steps) < 2 or answer["label"] != steps[-1]["action"]
+                or semantic_digest(answer["left"]) != semantic_digest(left)
+                or semantic_digest(answer["right"]) != semantic_digest(right)):
+            raise ValueError("Future abstraction changed its terminal public distinction")
+    elif answer["kind"] == "query":
+        if (type(answer["index"]) is not int or answer["index"] < 1
+                or semantic_digest(left) != semantic_digest(right)
+                or answer["left"] is None or answer["right"] is None):
+            raise ValueError("Future abstraction changed its necessary query")
+    else:
+        raise ValueError("Unknown future abstraction distinction")
+    if semantic_digest(answer["left"]) == semantic_digest(answer["right"]):
+        raise ValueError("Future abstraction did not distinguish its two results")
+
+
 def checked_projected_effect_steps(steps, prediction, event, ledger, decision_at, *, include_head, adopted=(),
                                    receipt_checker=None):
     """Recheck the earlier receipt used by each projected control port."""
@@ -6698,7 +6747,8 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                     scoped=(deadline.get("timing_scope")=="required_endpoint_optimization"
                             and bool(requested) and sorted(requested)==work["required_endpoints"])
                     if session["cognitive_closure_version"]>=11 and deadline.get("timing_scope")=="required_open_effect_optimization":
-                        original=open_work_roots(required_open_refutations(public,cut,decision,check))
+                        logical=expand_public_decision(public,decision)
+                        original=open_work_roots(required_open_refutations(public,cut,logical,check))
                         complete=work.get("completed_open",[])
                         ordered=[d["parent"] for d in original]
                         scoped=(original==work.get("required_open",[]) and complete==ordered[:len(complete)] and
@@ -6712,7 +6762,7 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                                     len(done)<len(expected) and answers[len(done)]["truth"] in ("proven","disproven") and
                                     all(contracts[a["question"]]["request"]["event"]==a["origin"] for a in answers))
                     if session["cognitive_closure_version"]>=12 and deadline.get("timing_scope")=="required_program_optimization":
-                        original=required_program_condition(public,cut,decision,check,
+                        original=required_program_condition(public,cut,expand_public_decision(public,decision),check,
                             allow_readable_waiting=session["cognitive_closure_version"]<25)
                         recovered=checked_recovered_program_refutations(public,cut,check)
                         roots=[r["root"] for r in recovered.values()]
@@ -9831,6 +9881,51 @@ def checked_endpoint_history_reinterpretations(event, relation, receipt):
     return len(used)
 
 
+def checked_action_object_history_distinction(event, refinement, receipt, scope):
+    from tests.bench.v14_computation_process import action_key
+    from tests.bench.v14_program_process import public_context, public_receipt
+
+    if refinement is None:
+        return None
+    pair = refinement["evidence"]
+    context = refinement["context"]
+    if (len(pair) != 2 or pair[0] == pair[1] or pair[1] != event["event_id"]
+            or scope != dict(width=refinement["before_width"], receipts=refinement["before_receipts"])):
+        raise ValueError("History distinction changed its original scope or confirmation cutoff")
+
+    def instance(ref):
+        row, raw = receipt(ref)
+        before = row["before_ref"]
+        _, prior = receipt(before)
+        action = row["action"]
+        if (row["completion"] != "confirmed" or row["sequence"] > event["sequence"]
+                or action != event["action"] or action["id"] not in prior["available_actions"]
+                or public_context(prior) != context):
+            raise ValueError("History distinction used a different legal command or public input")
+        history = []
+        current = before
+        while current and len(history) < scope["width"]:
+            prefix, response = receipt(current)
+            if not prefix["action"]["id"]:
+                break
+            _, predecessor = receipt(prefix["before_ref"])
+            if any(response[k] != predecessor[k] for k in ("levels_completed", "guid", "game_id")):
+                break
+            key = action_key(prefix["action"])
+            history.append([key, public_receipt(response)] if scope["receipts"] else key)
+            current = prefix["before_ref"]
+        output = [public_context(raw), raw["state"], raw["levels_completed"] > prior["levels_completed"]]
+        return history[::-1], dict(event=ref, before=before, output=output)
+
+    first_history, left = instance(pair[0])
+    second_history, right = instance(pair[1])
+    expected = dict(command=event["action"], context=context, scope=scope, history=first_history, left=left, right=right)
+    if (first_history != second_history or left["output"] == right["output"]
+            or refinement.get("distinction") != expected):
+        raise ValueError("History distinction is detached from the two original public responses")
+    return expected
+
+
 def action_object_observation(event, previous, response, decision_sha):
     """Rebuild the visible observation from the SDK frames and the frozen command."""
     prior_event, prior = previous
@@ -9886,6 +9981,13 @@ def receipt_endpoint_reuse_at_dispatch(decision, session):
     return version == 1 and not session.get("frozen", False)
 
 
+def checked_action_object_contract_version(decision, version):
+    if version >= 5 or "action_object_contract_version" in decision:
+        recorded = decision.get("action_object_contract_version")
+        if type(recorded) is not int or recorded != version:
+            raise ValueError("Action–object version differs between the sealed decision and session")
+
+
 def checked_receipt_endpoint_reuse(check, observation, phase_response, before_phase):
     """Link the shared input to outputs already rebuilt from the original frames."""
     expected = None
@@ -9936,7 +10038,53 @@ def action_object_phase_read(units, query):
     return None
 
 
-def checked_action_object_reads(check, decision, prediction, event, verified_questions, units):
+def action_object_phase_distinction(query, alternatives, action):
+    known = [m for m in alternatives if m["expected"] is not None
+             and len(m["expected"]) == len(query["response"]) and None not in m["expected"]]
+    if not known:
+        return None
+    left = known[0]
+    right = next((m for m in known[1:] if m["expected"] != left["expected"]), None)
+    if right is None:
+        return None
+    phase = next(i for i, (a, b) in enumerate(zip(left["expected"], right["expected"], strict=True)) if a != b)
+    a, b = bytes.fromhex(left["expected"][phase]), bytes.fromhex(right["expected"][phase])
+    point = next(i for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y)
+    return dict(command=action, models=[left["version"], right["version"]], phase=phase,
+                point=query["points"][point], left=a[point], right=b[point])
+
+
+def action_object_role_obligation(units, probe, before_ref):
+    premise = probe["premise"]
+    known = [c for c in premise["cases"] if c["forecast"] == "predicted"]
+    if not known:
+        raise ValueError("Joint role question has no jointly readable cases")
+    left = known[0]
+    right = next((c for c in known[1:] if c["changes"] != left["changes"]), None)
+    if right is None:
+        raise ValueError("Joint role question has no common-command distinction")
+    changes = [i for i, (a, b) in enumerate(zip(left["changes"], right["changes"], strict=True), 1) if a != b]
+    cohort = changes[0]
+    distinction = dict(command=premise["action"], origins=[left["origin"], right["origin"]], cohort=cohort,
+                       left=left["changes"][cohort-1], right=right["changes"][cohort-1],
+                       changed_cohorts=changes,
+                       shared_cohorts=[i for i in range(1, len(left["changes"])+1) if i not in changes])
+    state = units.get(premise["training"], {})
+    role = state.get("role_interpretations", {}).get((premise["context"], probe["scope"]))
+    validation = probe.get("validation")
+    read = None
+    if validation is not None and role is not None and role["origin"] == validation["origin"]:
+        origin = state["observation"]["source"]
+        if origin["before"] == premise["training_before"]:
+            read = dict(source=origin["event"], unit=state["observation"]["initial"]["unit"], version=role["version"],
+                        issued_at=role["issued_at"], before_ref=before_ref, action=premise["action"],
+                        context=premise["context"], scope=probe["scope"], origin=role["origin"],
+                        expected=role["expected"], reads=sorted({origin["before"], origin["event"], role["issued_at"]}))
+    return dict(distinction=distinction, read=read)
+
+
+def checked_action_object_reads(check, decision, prediction, event, verified_questions, units, *,
+                                dynamic_interpretations=False, role_bindings=None):
     answers = {r["question"]:r for r in (check.get("question_settlement") or {}).get("questions", ())}
     arbitration = decision.get("task_arbitration") or {}
     proposals = [*arbitration.get("candidates", ())]
@@ -9945,6 +10093,10 @@ def checked_action_object_reads(check, decision, prediction, event, verified_que
     uses = []
     for contract in decision.get("question_contracts", ()):
         query = contract.get("public_query") or {}
+        if dynamic_interpretations and query.get("kind") == "phase_response_contrast":
+            distinction = action_object_phase_distinction(query["query"], query["alternatives"], event["action"])
+            if distinction is None or query.get("distinction") != distinction:
+                raise ValueError("Ordered phase question changed its common command or minimal distinction")
         read = action_object_phase_read(units, query) if query.get("kind") == "phase_response_contrast" else None
         if contract.get("action_object_read") != read:
             raise ValueError("Ordinary phase question changed its current action–object interpretation")
@@ -9972,11 +10124,43 @@ def checked_action_object_reads(check, decision, prediction, event, verified_que
                    result="supported" if read["expected"] == answer["values"] else "refuted")
         state.setdefault("uses", []).append(use)
         uses.append(use)
+    if dynamic_interpretations:
+        for contract in decision.get("question_contracts", ()):
+            probe = contract.get("role_binding_probe") or {}
+            if "joint" not in probe.get("premise", {}):
+                continue
+            expected = action_object_role_obligation(units, probe, event["before_ref"])
+            if probe.get("action_object") != expected:
+                raise ValueError("Joint role question changed its original action–object interpretation")
+            read = expected["read"]
+            if read is None:
+                continue
+            question = contract["question"]
+            state = units[read["source"]]
+            role = state["role_interpretations"][read["context"], read["scope"]]
+            if (role["issued_sequence"] >= event["sequence"] or read["action"] != event["action"]
+                    or not prediction or not set(read["reads"]) <= set(prediction["event_reads"])
+                    or prediction["predicted_values"].get("question-" + question) != contract
+                    or not any(p["question"] == question and p["action"] == event["action"]
+                               and p.get("ready", True) and p.get("role_binding_probe") == probe for p in proposals)):
+                raise ValueError("Joint role interpretation lost its original receipt cutoff or ordinary reader")
+            answer = (role_bindings or {}).get(question)
+            if not answer or not answer["window"]["readable"]:
+                continue
+            if (answer["event"], answer["scope"]) != (event["event_id"], read["scope"]):
+                raise ValueError("Joint role interpretation differs from its independently read receipt")
+            consumer = "action-object-read/" + semantic_digest([event["event_id"], question, read["unit"], read["version"]])
+            use = dict(consumer=consumer, event=event["event_id"], response_blob=event["response_blob"], question=question,
+                       source=read["source"], unit=read["unit"], version=read["version"], scope=read["scope"],
+                       origin=read["origin"], result="supported" if read["expected"] == answer["anchors"] else "refuted")
+            state.setdefault("uses", []).append(use)
+            uses.append(use)
     return uses
 
 
 def checked_action_object_unit(check, decision, previous, event, response, decision_sha, verified_questions, units, *,
-                               role_bindings=None, interpretation_reads=False, scoped_interpretations=False, prediction=None):
+                               role_bindings=None, interpretation_reads=False, scoped_interpretations=False,
+                               dynamic_interpretations=False, history_distinction=None, prediction=None):
     """Rebuild both the original observation and every independently qualified later version."""
     observation = action_object_observation(event, previous, response, decision_sha)
     ref = event["event_id"]
@@ -9984,7 +10168,9 @@ def checked_action_object_unit(check, decision, previous, event, response, decis
         raise ValueError("An original action–object observation was counted more than once")
     units[ref] = dict(observation=observation, latest=observation["initial"]["version"], work=set())
     revisions = []
-    uses = checked_action_object_reads(check, decision, prediction, event, verified_questions, units) if interpretation_reads else []
+    uses = checked_action_object_reads(check, decision, prediction, event, verified_questions, units,
+                                       dynamic_interpretations=dynamic_interpretations,
+                                       role_bindings=role_bindings) if interpretation_reads else []
 
     def add(source, evidence, history=()):
         if source not in units:
@@ -10000,6 +10186,8 @@ def checked_action_object_unit(check, decision, previous, event, response, decis
                     source_reads=sorted({origin["before"],source,*history}), evidence=evidence)
         version = semantic_digest(body)
         revision = dict(body, version=version)
+        retired = None
+        retired_models = None
         is_phase = evidence["kind"] == "phase_response_distinction"
         if interpretation_reads and (is_phase or not scoped_interpretations):
             phase = None
@@ -10012,18 +10200,45 @@ def checked_action_object_unit(check, decision, previous, event, response, decis
                 key = (evidence["context"], evidence["scope"])
                 previous_phase = current_action_object_phase(state, *key)
                 scopes = state.setdefault("phase_interpretations", {})
-                if phase is None:
-                    scopes.pop(key, None)
+                remaining = []
+                if dynamic_interpretations and previous_phase is not None:
+                    refuted = [{k:v[k] for k in ("kind", "version")} for v in evidence["verdicts"] if v["result"] == "refuted"]
+                    remaining = [model for model in previous_phase["models"] if model not in refuted]
+                if remaining:
+                    retired_models = [model for model in previous_phase["models"] if model not in remaining]
+                    if retired_models:
+                        retired = previous_phase["version"]
+                    scopes[key] = dict(previous_phase, models=remaining)
                 else:
-                    scopes[key] = dict(phase, version=version)
-                retired = previous_phase["version"] if previous_phase is not None else None
+                    if phase is None:
+                        scopes.pop(key, None)
+                    else:
+                        scopes[key] = dict(phase, version=version)
+                    retired = previous_phase["version"] if previous_phase is not None else None
             else:
                 retired = state["latest"]
                 state["phase_interpretation"] = phase
+        elif dynamic_interpretations and evidence["kind"] == "joint_object_role_interpretation":
+            key = (evidence["context"], evidence["scope"])
+            scopes = state.setdefault("role_interpretations", {})
+            previous_role = scopes.get(key)
+            if previous_role is not None and any(
+                    r["origin"] == previous_role["origin"] and r["reading"] == "refuted"
+                    for r in evidence["assignments"]):
+                retired = scopes.pop(key)["version"]
+            if key not in scopes and evidence["status"] == "distinguished":
+                origin, = (r["origin"] for r in evidence["assignments"] if r["reading"] == "compatible")
+                scopes[key] = dict(context=evidence["context"], scope=evidence["scope"], origin=origin,
+                                   expected=evidence["observed_anchors"], issued_at=ref,
+                                   issued_sequence=event["sequence"], version=version)
+        if retired is not None:
+            withdrawn = state.setdefault("withdrawn", set())
             withdrawals = [dict(consumer=u["consumer"], version=retired, superseded_by=version, withdrawn_at=ref)
-                           for u in state.get("uses", ()) if u["version"] == retired]
+                           for u in state.get("uses", ()) if u["version"] == retired and u["consumer"] not in withdrawn
+                           and (retired_models is None or u.get("model") in retired_models)]
             if withdrawals:
                 revision["withdrawals"] = sorted(withdrawals, key=lambda w:w["consumer"])
+                withdrawn.update(w["consumer"] for w in withdrawals)
         revisions.append(revision)
         state["latest"] = version
         state["work"].add(evidence["work"])
@@ -10033,8 +10248,14 @@ def checked_action_object_unit(check, decision, previous, event, response, decis
     for row in relation.get("history_reinterpretations", ()):
         scope = row["scope"]
         dependencies = [scope["transition"], scope["definition"]]
-        add(row["event"], dict(kind="endpoint_history_condition", source=row["event"], work=row["work"],
-                              scope=scope, dependencies=dependencies),
+        evidence = dict(kind="endpoint_history_condition", source=row["event"], work=row["work"],
+                        scope=scope, dependencies=dependencies)
+        if dynamic_interpretations:
+            if history_distinction is None or history_distinction["context"] != scope["context"]:
+                raise ValueError("Historical re-interpretation lost the independently read distinction")
+            dependencies.extend(history_distinction[side]["event"] for side in ("left", "right"))
+            evidence.update(distinction=history_distinction, dependencies=list(dict.fromkeys(dependencies)))
+        add(row["event"], evidence,
             [row["reads"]["before"], *row["reads"]["prefix"]])
 
     answers = {r["question"]:r for r in (check.get("question_settlement") or {}).get("questions", ())}
@@ -10055,6 +10276,8 @@ def checked_action_object_unit(check, decision, previous, event, response, decis
                             observed_values=observed["values"], verdicts=verdicts, dependencies=dependencies)
             if interpretation_reads:
                 evidence["context"] = q["context"]
+            if dynamic_interpretations:
+                evidence["distinction"] = q["distinction"]
             add(source, evidence)
 
     for contract in decision.get("question_contracts", ()):
@@ -10081,10 +10304,13 @@ def checked_action_object_unit(check, decision, previous, event, response, decis
         dependencies=sorted({*probe["reads"], *(probe.get("validation") or {}).get("reads", ()), premise["version"],question})
         for source in [premise["training"], ref]:
             work = semantic_digest([ref, question, probe["scope"], source])
-            add(source, dict(kind="joint_object_role_interpretation", source=source,work=work,scope=probe["scope"],
-                             question=question,training=premise["training"],definition=premise["version"],command=premise["action"],
-                             history=premise["history"],cohorts=premise["joint"]["cohorts"],phase=answer["window"]["index"],
-                             assignments=assignments,observed_anchors=answer["anchors"],status=answer["status"],dependencies=dependencies))
+            evidence = dict(kind="joint_object_role_interpretation", source=source,work=work,scope=probe["scope"],
+                            question=question,training=premise["training"],definition=premise["version"],command=premise["action"],
+                            history=premise["history"],cohorts=premise["joint"]["cohorts"],phase=answer["window"]["index"],
+                            assignments=assignments,observed_anchors=answer["anchors"],status=answer["status"],dependencies=dependencies)
+            if dynamic_interpretations:
+                evidence.update(context=premise["context"], distinction=probe["action_object"]["distinction"])
+            add(source, evidence)
 
     expected=dict(observation, contract_version=1, revisions=revisions)
     if interpretation_reads:
@@ -10300,7 +10526,7 @@ def audit_game(public, game, *, window_snapshot=None):
     sequence_phase_version=closure_session.get("sequence_phase_dependency_version",0)
     if type(sequence_phase_version) is not int or sequence_phase_version not in (0,1):
         raise ValueError("Unsupported sequence phase dependency version")
-    if type(action_object_version) is not int or action_object_version not in (0,1,2,3,4):
+    if type(action_object_version) is not int or action_object_version not in (0,1,2,3,4,5):
         raise ValueError("Unsupported action–object contract version")
     visual_preparation_version=closure_session.get("visual_preparation_version",0)
     if type(visual_preparation_version) is not int or visual_preparation_version not in (0,1,2):
@@ -10507,6 +10733,7 @@ def audit_game(public, game, *, window_snapshot=None):
             attempted.add(binding_key)
             decision_bytes = (public / "decisions" / (command + ".json")).read_bytes()
             decision, prediction = read_public_decision_and_prediction(public, command + ".json", decision_bytes=decision_bytes)
+            checked_action_object_contract_version(decision, action_object_version)
             verify_endpoint_reuses = receipt_endpoint_reuse_at_dispatch(decision, closure_session)
             check = json.loads((public / "checks" / (command + ".json")).read_bytes())
             query_obligations=decision.get("abstract_query_obligations")
@@ -10517,6 +10744,8 @@ def audit_game(public, game, *, window_snapshot=None):
                     row["gap"]["reason"] not in ("query_disagreement", "no_public_distinguishing_command")
                     for row in query_obligations):
                 raise ValueError("An unresolved abstraction query claimed a dispatch or another prefix")
+            for row in query_obligations or ():
+                checked_future_abstraction(row["gap"], prior)
             if (closure_session.get("action_domain_coverage_version") == 1 and not closure_session["frozen"]
                     and decision.get("action_domain_coverage_version") != 1):
                 raise ValueError("Ordinary action omitted its frozen coverage contract")
@@ -10555,7 +10784,7 @@ def audit_game(public, game, *, window_snapshot=None):
             role_bindings=checked_role_bindings(decision,check,event,prior,response,receipt,effect_check_at,
                 frontier_coverage,frontier_scopes,role_binding_history,enabled=role_binding_version!=0,
                 control_grants=control_grants if role_binding_version>=2 else None,clicked_roles=click_binding_version==1,
-                joint_roles=role_binding_version>=3)
+                joint_roles=role_binding_version>=3,action_objects=action_object_units if action_object_version>=5 else None)
             projected_preparation=any(c.get("projected_distinction") for c in decision.get("question_contracts", ()))
             projected_candidates=resume_projected_distinctions and any(
                 (p.get("projected_distinction") or {}).get("previous") is not None
@@ -10578,12 +10807,14 @@ def audit_game(public, game, *, window_snapshot=None):
             visits.append(ref)
             refinement = relation.get("history_refinement")
             history_input = None
+            history_scope = frontier_scopes.get(raw_context, {"width":1,"receipts":False})
+            history_distinction = checked_action_object_history_distinction(
+                event, refinement, receipt, history_scope) if action_object_version>=5 else None
             if refinement and refinement["status"] == "refined":
                 if closure_session.get("history_input_carrier_version",0)>=1 and not refinement.get("input_information_loss"):
                     raise ValueError("History refinement did not preserve its original information carrier")
                 if refinement.get("input_information_loss") is not None:
-                    scope = frontier_scopes.get(raw_context, {"width":1,"receipts":False})
-                    history_input = frontier_information_observation(event,refinement,receipt,visits,scope,
+                    history_input = frontier_information_observation(event,refinement,receipt,visits,history_scope,
                         require_carrier=closure_session.get("history_input_carrier_version",0)>=1)
                     history_partitions.append(history_input)
                 frontier_scopes[raw_context] = {"width":refinement["width"],"receipts":refinement["receipts"]}
@@ -10865,6 +11096,7 @@ def audit_game(public, game, *, window_snapshot=None):
                     decision_sha,verified_questions,action_object_units,
                     role_bindings=role_bindings if action_object_version>=2 else None,
                     interpretation_reads=action_object_version>=3,scoped_interpretations=action_object_version>=4,
+                    dynamic_interpretations=action_object_version>=5,history_distinction=history_distinction,
                     prediction=prediction))
             endpoint_reuse = checked_receipt_endpoint_reuse(check,
                 action_object_units[ref]["observation"] if verify_endpoint_reuses else None,

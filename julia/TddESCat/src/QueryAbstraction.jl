@@ -2,6 +2,129 @@ unresolved_mapping_value(value) = isnothing(value) || ismissing(value) || value 
 
 observation_class_key(candidate,signature,complete) = complete ? (true,signature) : (false,candidate)
 
+function dynamic_transition(row)
+    unresolved_mapping_value(row) && return nothing
+    row.legal === false && return (;legal=false,output=nothing,next=nothing)
+    row.legal === true || throw(ArgumentError("A declared change needs a known legality"))
+    return (;legal=true,output=row.output,next=row.next)
+end
+
+function dynamic_change_difference(left,right,class)
+    (isnothing(left) || isnothing(right)) && return (;kind=:unknown,left,right)
+    left.legal != right.legal && return (;kind=:legality,left=left.legal,right=right.legal)
+    left.legal || return (;kind=:agree,left=nothing,right=nothing)
+    read_output = !unresolved_mapping_value(left.output) && !unresolved_mapping_value(right.output)
+    read_output && !isequal(left.output,right.output) && return (;kind=:output,left=left.output,right=right.output)
+    a = unresolved_mapping_value(left.next) ? nothing : class(left.next)
+    b = unresolved_mapping_value(right.next) ? nothing : class(right.next)
+    read_next = !unresolved_mapping_value(a) && !unresolved_mapping_value(b)
+    read_next && !isequal(a,b) && return (;kind=:successor,left=left.next,right=right.next)
+    kind = read_output && read_next ? :agree : :unknown
+    return (;kind,left=nothing,right=nothing)
+end
+
+"""Find a difference under the same declared change. Unread outcomes remain open."""
+function dynamic_distinction(left,right,labels,transition;class=identity)
+    pending = false
+    for label in labels
+        a = dynamic_transition(transition(left,label))
+        b = dynamic_transition(transition(right,label))
+        result = dynamic_change_difference(a,b,class)
+        if result.kind == :unknown
+            pending = true
+        elseif result.kind != :agree
+            return (;status=:distinguished,witness=(;label,result...))
+        end
+    end
+    return (;status=pending ? :unresolved : :agree,witness=nothing)
+end
+
+function dynamic_partition_round(states::AbstractVector{S},previous,signatures,unresolved) where S
+    groups = Dict{Any,Int}()
+    updated = Dict{S,Int}()
+    representatives = Dict{Any,S}()
+    split = Tuple{S,S}[]
+    for state in states
+        parent = previous[state]
+        key = observation_class_key(state,(parent,signatures(state)),state ∉ unresolved)
+        updated[state] = get!(groups,key,length(groups)+1)
+        first_state = get!(representatives,parent,state)
+        if updated[first_state] != updated[state] && first_state ∉ unresolved && state ∉ unresolved
+            push!(split,(first_state,state))
+        end
+    end
+    return (;updated,split)
+end
+
+function dynamic_formula(left,right,queries,labels,transition,depth)
+    first_read,second_read = queries[left],queries[right]
+    if !unresolved_mapping_value(first_read) && !unresolved_mapping_value(second_read) && !isequal(first_read,second_read)
+        return (;kind=:query,left=first_read,right=second_read)
+    end
+    depth == 0 && return nothing
+    for label in labels
+        a,b = transition(left,label),transition(right,label)
+        here = dynamic_change_difference(a,b,_ -> ())
+        here.kind in (:output,:legality) && return (;label,here...)
+        if here.kind == :agree && a.legal && !isequal(a.next,b.next) && haskey(queries,a.next) && haskey(queries,b.next)
+            next = dynamic_formula(a.next,b.next,queries,labels,transition,depth-1)
+            isnothing(next) || return (;kind=:successor,label,left=a.next,right=b.next,continuation=next)
+        end
+    end
+    return nothing
+end
+
+"""Refine a declared state domain under fixed change labels and necessary queries."""
+function dynamic_state_partition(states,labels,query,transition;complete_domain=false,max_work=typemax(Int))
+    order = sort!(collect(states);by=repr)
+    actions = sort!(collect(labels);by=repr)
+    !isempty(order) && allunique(order) && allunique(actions) && !any(unresolved_mapping_value,order) &&
+        positive_integer(max_work) ||
+        throw(ArgumentError("Invalid dynamic state or change domain"))
+    values_at = Dict(state=>query(state) for state in order)
+    unresolved = Set{eltype(order)}(state for state in order if unresolved_mapping_value(values_at[state]))
+    classes = Dict(state=>1 for state in order)
+    initial = dynamic_partition_round(order,classes,state->values_at[state],unresolved)
+    partition = initial.updated
+    splits = NamedTuple[]
+    for (left,right) in initial.split
+        formula = dynamic_formula(left,right,values_at,actions,transition,0)
+        push!(splits,(;left,right,round=0,formula))
+    end
+    edges = Dict{Tuple{eltype(order),eltype(actions)},Any}()
+    work = 0
+    for state in order, label in actions
+        work == max_work && return (;partition,status=:work_limit,complete=false,coarsest=false,splits,unresolved,work)
+        work += 1
+        row = dynamic_transition(transition(state,label))
+        edges[(state,label)] = row
+        if isnothing(row) || row.legal && (unresolved_mapping_value(row.output) || !haskey(partition,row.next))
+            push!(unresolved,state)
+        end
+    end
+    cached(state,label) = edges[(state,label)]
+    for round in 1:length(order)
+        function signatures(state)
+            return Tuple(begin
+                edge = cached(state,label)
+                isnothing(edge) || !edge.legal ? edge : (edge.output,get(partition,edge.next,nothing))
+            end for label in actions)
+        end
+        next = dynamic_partition_round(order,partition,signatures,unresolved)
+        for (left,right) in next.split
+            formula = dynamic_formula(left,right,values_at,actions,cached,round)
+            isnothing(formula) || push!(splits,(;left,right,round,formula))
+        end
+        stable = length(Set(values(next.updated))) == length(Set(values(partition)))
+        partition = next.updated
+        if stable
+            complete = complete_domain && isempty(unresolved)
+            return (;partition,status=complete ? :stable : :unresolved,complete,coarsest=complete,splits,unresolved,work)
+        end
+    end
+    error("Finite refinement did not stabilize")
+end
+
 function factor_query(partition, query; max_work)
     positive_integer(max_work) || throw(ArgumentError("Invalid query budget"))
     representatives = Dict()
@@ -38,8 +161,7 @@ function refine_partition(model::PlanningModel{S,A,O}, partition, queries; max_w
     unresolved = Set{S}()
     work = 0
     while true
-        updated = Dict{S,Int}()
-        signatures = Dict()
+        signatures = Dict{S,Any}()
         for state in states
             enabled = sort!(collect(common_actions(model,Set([state])));by=repr)
             own = [get(query,state,nothing) for query in queries]
@@ -60,16 +182,14 @@ function refine_partition(model::PlanningModel{S,A,O}, partition, queries; max_w
                     for (observation,targets) in scope.branches for target in targets)
                 push!(successors,(action,sort!(collect(outputs);by=repr)))
             end
-            signature = (classes[state],Tuple(own),Tuple(successors))
-            key=observation_class_key(state,signature,state ∉ unresolved)
-            updated[state] = get!(signatures,key,length(signatures)+1)
+            signatures[state] = (Tuple(own),Tuple(successors))
         end
-        # Each signature preserves its prior class, so unchanged cardinality establishes stability.
-        if length(signatures) == length(Set(values(classes)))
-            return (;partition=updated,complete=isempty(unresolved),
+        round = dynamic_partition_round(states,classes,state->signatures[state],unresolved)
+        if length(Set(values(round.updated))) == length(Set(values(classes)))
+            return (;partition=round.updated,complete=isempty(unresolved),
                 reason=isempty(unresolved) ? "stable" : "unknown_values",reads,unresolved,work)
         end
-        classes = updated
+        classes = round.updated
     end
 end
 
@@ -154,6 +274,61 @@ function executable_abstraction_split(model,left,right)
             guaranteed=isdisjoint(lread,rread),reads=sort!(collect(union(l.dependencies,r.dependencies)))))
     end
     return witnesses
+end
+
+function public_deterministic_change(model::PlanningModel{S,A,O},state,action) where {S,A,O}
+    scope = transition_view(model,state,action)
+    scope.domain == proven && scope.complete && !scope.failed && length(scope.states) == 1 || return nothing
+    (isnothing(scope.weights) || transition_goal(scope,scope.states).mass == 1) || return nothing
+    target = only(scope.states)
+    output = get(model.observations,target,Set{O}())
+    length(output) == 1 && !unresolved_mapping_value(only(output)) || return nothing
+    return (;legal=true,output=(only(output),),next=target,reads=scope.dependencies)
+end
+
+function future_public_distinction(model::PlanningModel{S,A},left,right,queries) where {S,A}
+    nodes = Tuple{S,S}[(left,right)]
+    parents = Int[0]
+    steps = NamedTuple[]
+    seen = Set(nodes)
+    function evidence(index,last_step,answer)
+        trace = NamedTuple[last_step]
+        while parents[index] != 0
+            push!(trace,steps[index-1])
+            index = parents[index]
+        end
+        reverse!(trace)
+        refs = sort!(unique([ref for row in trace for ref in Iterators.flatten((row.left_reads,row.right_reads))]))
+        return (;steps=trace,distinction=answer,reads=refs,
+            versions=Dict(ref=>get(model.versions,ref,nothing) for ref in refs),qualification=:declared_model)
+    end
+    for (i,(first_state,second_state)) in enumerate(nodes)
+        for action in sort!(collect(common_actions(model,[first_state,second_state]));by=repr)
+            a = public_deterministic_change(model,first_state,action)
+            b = public_deterministic_change(model,second_state,action)
+            (isnothing(a) || isnothing(b)) && continue
+            readings(state,_) = state == first_state ? a : b
+            answer = dynamic_distinction(first_state,second_state,(action,),readings;class=_ -> ())
+            step = (;action,left=first_state,right=second_state,left_successor=a.next,right_successor=b.next,
+                left_output=a.output,right_output=b.output,left_reads=sort!(collect(a.reads)),right_reads=sort!(collect(b.reads)))
+            if answer.status == :distinguished
+                i == 1 || return evidence(i,step,answer.witness)
+                continue
+            end
+            for (index,query) in enumerate(queries)
+                l,r = get(query,a.next,nothing),get(query,b.next,nothing)
+                (unresolved_mapping_value(l) || unresolved_mapping_value(r) || isequal(l,r)) && continue
+                return evidence(i,step,(;kind=:query,index,left=l,right=r))
+            end
+            pair = (a.next,b.next)
+            (isequal(pair[1],pair[2]) || pair in seen) && continue
+            push!(seen,pair)
+            push!(nodes,pair)
+            push!(parents,i)
+            push!(steps,step)
+        end
+    end
+    return nothing
 end
 
 function projected_transition(scope,alpha)
@@ -380,12 +555,9 @@ function induce_control_abstraction(model::PlanningModel{S,A,O},queries;max_work
         end
     end
     while true
-        updated = Dict{S,Int}()
-        representatives = Dict{Int,S}()
         rho = Dict{Tuple{S,Int},Set{A}}()
         operation_ids = Dict()
         descriptions = Dict{S,Dict{Int,Any}}()
-        empty!(groups)
         for s in states
             local_actions = Dict{Int,Any}()
             descriptions[s] = local_actions
@@ -407,18 +579,23 @@ function induce_control_abstraction(model::PlanningModel{S,A,O},queries;max_work
                 push!(get!(Set{A},rho,(s,token)),a)
                 local_actions[token] = image
             end
-            signature = (alpha[s],Tuple(sort!(collect(keys(local_actions)))))
-            key=observation_class_key(s,signature,s ∉ unresolved)
-            updated[s] = get!(groups,key,length(groups)+1)
-            representative = get!(representatives,alpha[s],s)
-            if updated[representative] != updated[s] && s ∉ unresolved && representative ∉ unresolved
-                left,right = keys(descriptions[representative]),keys(local_actions)
-                distinctions = executable_abstraction_split(model,representative,s)
-                actions = Set{A}(r.action for r in distinctions)
-                push!(revisions,(left=representative,right=s,actions,source=representative,
-                    reason=isempty(actions) ? :no_public_distinguishing_command : :intervention,
-                    query=(;left_operators=sort!(collect(left)),right_operators=sort!(collect(right)),distinctions)))
+        end
+        round = dynamic_partition_round(states,alpha,s->Tuple(sort!(collect(keys(descriptions[s])))),unresolved)
+        updated = round.updated
+        for (left,right) in round.split
+            distinctions = executable_abstraction_split(model,left,right)
+            actions = Set{A}(r.action for r in distinctions)
+            query = (;left_operators=sort!(collect(keys(descriptions[left]))),
+                right_operators=sort!(collect(keys(descriptions[right]))),distinctions)
+            if isempty(actions) && max_work == typemax(Int)
+                future = future_public_distinction(model,left,right,queries)
+                if !isnothing(future)
+                    union!(reads,future.reads)
+                    query = merge(query,(;future))
+                end
             end
+            push!(revisions,(;left,right,actions,source=left,
+                reason=isempty(actions) ? :no_public_distinguishing_command : :intervention,query))
         end
         if !isempty(unresolved)
             alpha=updated

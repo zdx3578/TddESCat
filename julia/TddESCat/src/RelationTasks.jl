@@ -1202,7 +1202,7 @@ function shared_endpoint_query(agenda,indices)
 end
 
 """Bind one frozen public phase query to whichever complete command is available."""
-function phase_response_reader(agenda,obs,context;interpretation_index=nothing)
+function phase_response_reader(agenda,obs,context;interpretation_index=nothing,dynamic_interpretations=false)
     agenda.previous == 0 && return nothing
     preceding = agenda.samples[agenda.previous]
     preceding.next_context == context && preceding.state == "NOT_FINISHED" || return nothing
@@ -1262,6 +1262,11 @@ function phase_response_reader(agenda,obs,context;interpretation_index=nothing)
         separation = length(outcomes)-maximum(count(==(outcome),outcomes) for outcome in unique(outcomes))
         separation > 0 || return nothing
         obligation = (;query.scope,before_ref,context,action=command,previous,query,sources=declared_sources,alternatives)
+        if dynamic_interpretations
+            distinction=phase_action_object_distinction(query,alternatives,command)
+            isnothing(distinction) && return nothing
+            obligation=merge(obligation,(;distinction))
+        end
         offer=(;action=command,intent=:test_phase_response,tests=NamedTuple[],reads,obligation,separation)
         action_object_read=action_object_phase_read(interpretation_index,context,query.scope,before_ref,
             command,declared_sources,alternatives)
@@ -1281,9 +1286,10 @@ end
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
                              circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing,
                              role_control_index=nothing,click_sites=nothing,joint_roles=false,phase_responses=true,
-                             phase_reader=nothing)
+                             phase_reader=nothing,role_interpretation_index=nothing,before_ref=nothing)
     offers = history_test_proposals(history_model,decision,obs.available_actions)
-    append!(offers,role_binding_offers(agenda,obs,decision;control_index=role_control_index,click_sites,joint_roles))
+    append!(offers,role_binding_offers(agenda,obs,decision;control_index=role_control_index,click_sites,joint_roles,
+        interpretation_index=role_interpretation_index,before_ref))
     if phase_responses
         reader=isnothing(phase_reader) ? phase_response_reader(agenda,obs,context) : phase_reader
         append!(offers,phase_response_experiments(agenda,obs,decision,context;reader))

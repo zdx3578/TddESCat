@@ -306,7 +306,7 @@ function advance_relation_execution!(run,evaluation,limit)
             end
             run.frontier=nothing
         else
-            t=apply_relation_operator(evaluation,node.kind,args,node.layout)
+            t=apply_relation_operator(evaluation,node.kind,args,node.layout;purpose=run.purpose)
         end
         t.columns==node.header || error("Execution returned an incompatible relation")
         result=restrict_relation(evaluation,live_relation_table(evaluation,t),node.range)

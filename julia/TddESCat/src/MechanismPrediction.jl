@@ -128,9 +128,7 @@ end
 
 Base.@nospecializeinfer function residual_omission_comparison(@nospecialize(q),@nospecialize(choice),
         tasks,domain,action,groups,historical)
-    hasproperty(q,:residual_omissions) && return nothing
-    q.semantics==:sufficient && q.holds===true && hasproperty(q,:qualification_origin) &&
-        (historical || q.before_ref ∉ control_training_reads(q)) || return nothing
+    historical || q.before_ref ∉ control_training_reads(q) || return nothing
     part=choice.fragments[q.port]
     hasproperty(part,:output_inputs) || return nothing
     effect=choice.model.effects[q.port]
@@ -168,6 +166,8 @@ function freeze_residual_omissions(item,knowledge,observation,groups;historical=
         any(effect->residual_omission_for_action(effect,action),group.choice.model.effects) || continue
         claims=nothing
         for (j,q) in enumerate(group.claims)
+            !hasproperty(q,:residual_omissions) && q.holds===true && q.semantics==:sufficient &&
+                hasproperty(q,:qualification_origin) || continue
             comparison=residual_omission_comparison(q,group.choice,knowledge.constructions.tasks,
                 domain,action,groups,historical)
             isnothing(comparison) && continue

@@ -68,6 +68,61 @@ end
     @test isnothing(gap.action) && gap.reason=="query_disagreement" && gap.query.left_value != gap.query.right_value
 end
 
+@testset "A stable summary preserves the outputs of legal future changes" begin
+    T=GPre
+    present(n)=n>0
+    deletion(n,_)=n==0 ? (;legal=false) : (;legal=true,output=present(n-1),next=n-1)
+    immediate=T.dynamic_distinction(2,3,[:delete],deletion;class=present)
+    @test immediate.status==:agree
+    result=T.dynamic_state_partition(0:3,[:delete],present,deletion;complete_domain=true)
+    @test result.status==:stable && result.coarsest && result.complete
+    @test allunique(values(result.partition))
+    witness=only(r.formula for r in result.splits if Set((r.left,r.right))==Set((2,3)))
+    @test witness.kind==:successor && witness.label==:delete
+    @test witness.continuation==(;label=:delete,kind=:output,left=false,right=true)
+    open(n,label)=n==2 ? nothing : deletion(n,label)
+    @test T.dynamic_distinction(2,3,[:delete],open;class=present).status==:unresolved
+    partial=T.dynamic_state_partition(0:3,[:delete],present,open;complete_domain=true)
+    @test partial.status==:unresolved && !partial.coarsest && partial.unresolved==Set([2])
+    @test !T.dynamic_state_partition(0:3,[:delete],present,deletion).coarsest
+    limited=T.dynamic_state_partition(0:3,[:delete],present,deletion;complete_domain=true,max_work=2)
+    @test limited.status==:work_limit && limited.work==2 && !limited.complete
+    @test T.dynamic_distinction(0,1,[:delete],deletion).witness.kind==:legality
+end
+
+@testset "Ordinary projection preserves a future public test without issuing its second command" begin
+    T=GPre
+    prepare,observe=(6,2,3),(6,4,5)
+    enabled=Dict(1=>Set([prepare]),2=>Set([prepare]),3=>Set([observe]),4=>Set([observe]),
+        5=>Set{typeof(prepare)}(),6=>Set{typeof(prepare)}())
+    observations=Dict(i=>Set([label]) for (i,label) in enumerate(["origin","origin","prepared","prepared","left","right"]))
+    dependencies=Dict("source-$i"=>"v1" for i in 1:4)
+    sources(i)=Set(["source-$i"])
+    edges=Dict((i,only(enabled[i]))=>T.SuccessorScope(Set([i+2]),T.proven,true,sources(i)) for i in 1:4)
+    model=T.PlanningModel(Set(1:6),enabled,edges,observations,dependencies)
+    view=T.induce_control_abstraction(model,[])
+    first_split=only(r for r in view.revisions if Set((r.left,r.right))==Set((1,2)))
+    @test view.status==:qualified && isempty(first_split.actions)
+    @test first_split.reason==:no_public_distinguishing_command && isempty(first_split.query.distinctions)
+    future=first_split.query.future
+    @test future.qualification==:declared_model && future.distinction.kind==:output
+    @test getproperty.(future.steps,:action)==[prepare,observe]
+    @test future.reads==sort!(collect(keys(dependencies)))
+    states=[T.ProjectedState(fill(UInt8(i),2,2),Int[],Int[]) for i in 1:6]
+    projection=T.GoalProjection(model,states,Dict(),Set{Int}(),NamedTuple[],0,0)
+    roles=Dict(label=>(roles=Dict(),) for label in ("origin","prepared","left","right"))
+    T.record_projection_abstraction_gap!(projection,roles,first_split)
+    gap=only(projection.gaps)
+    @test isnothing(gap.action) && gap.query.future==future
+    open_edges=copy(edges)
+    open_edges[(4,observe)]=T.SuccessorScope(Set([6]),T.proven,false,sources(4))
+    open_model=T.PlanningModel(model.states,enabled,open_edges,observations,dependencies)
+    @test isnothing(T.future_public_distinction(open_model,1,2,[]))
+    ambiguous=merge(observations,Dict(6=>Set(["left","right"])))
+    ambiguous_model=T.PlanningModel(model.states,enabled,edges,ambiguous,dependencies)
+    @test isnothing(T.future_public_distinction(ambiguous_model,1,2,[]))
+end
+
 @testset "A planning split needs one commonly legal command with different public outputs" begin
     T=GPre
     shared,left_only,right_only = ((6,1,1),(6,2,2),(6,3,3))

@@ -61,7 +61,9 @@ def check_dispatch_seal(public, event, command, previous=None):
     seal = command.get("dispatch")
     if seal is None:
         return
-    from scripts.v14_public_prefix import check_effect_claim_source, effect_declarations_storage, read_public_file
+    from scripts.v14_public_prefix import (
+        check_effect_claim_source, check_effect_question_list_blobs, effect_declarations_storage, read_public_file,
+    )
     if previous is None:
         before = json.loads(read_public_file(public,Path("events")/(event["before_ref"]+".json"))[0])
         previous = before, public_response(public,before)
@@ -83,6 +85,7 @@ def check_dispatch_seal(public, event, command, previous=None):
             f"Frozen public dispatch changed its decision, prediction or preceding frame at {ref}")
     if "effect_claim_view" in prediction:
         check_effect_claim_source(prediction, chosen, command, decision_digest)
+    check_effect_question_list_blobs(public, chosen)
     storage = effect_declarations_storage(chosen)
     if storage is not None:
         for chunk in storage["chunks"]:

@@ -314,7 +314,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         unit = source==:circuit || information>0 ? :nats : separation>0 || haskey(scientific_domains,vote) ? :excluded_models : control ? :control :
             contrast ? :controlled_contrast : unvisited ? :public_coverage : :observation
         comparison_domain=(;unit=string(unit),target=measure)
-        comparison_scope=compute_digest(parse_json(JSON.json(comparison_domain)))
+        direct_definitions=source==:effect_discrimination && reason=="distinguish_effect_definitions" && measure isa Vector{String}
+        comparison_scope=direct_definitions ?
+            compute_digest(Dict("unit"=>comparison_domain.unit,"target"=>measure)) : response_digest(comparison_domain)
         p=(;source,action,reason,question=q,subject=question,separation,control,contrast,unvisited,
             information,unit,comparison_domain,comparison_scope,ready=available && (source!=:circuit || information>0))
         push!(proposals,isnothing(vote) ? p : merge(p,(scientific_question=vote,)))
@@ -333,7 +335,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     add_circuit(circuit)
     for c in as_offers(contrast)
-        ids = sort!(unique(q.definition for f in c.forecasts for q in f.claims if !isnothing(q.holds)))
+        ids = sort!(unique!(String[q.definition for f in c.forecasts for q in f.claims if !isnothing(q.holds)]))
         add(:effect_discrimination,c.action,"distinguish_effect_definitions",ids;separation=c.separation,measure=ids)
     end
     for q in open_questions

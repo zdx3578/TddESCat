@@ -10,7 +10,8 @@ import zlib
 from scripts.check_v13_process import check_dispatch_seal
 from scripts.v14_public_diagnosis_audit import checked_computation_consumptions
 from scripts.v14_public_prefix import (
-    EFFECT_CLAIM_VIEW, EFFECT_DECLARATIONS_CODEC, freeze_prefix, live_cognitive_progress, public_decision_matches,
+    EFFECT_CLAIM_VIEW, EFFECT_DECLARATIONS_CODEC, EFFECT_QUESTION_LIST_CODEC,
+    freeze_prefix, live_cognitive_progress, public_decision_matches,
     read_public_decision, read_public_decision_and_prediction, read_public_prediction,
 )
 from scripts.v14_public_validation import (
@@ -165,6 +166,76 @@ class VerifiedLedgerTests(unittest.TestCase):
         self.write(f"decisions/{filename}", archived)
         with self.assertRaisesRegex(ValueError, "chunk inventory"):
             read_public_decision(self.public, filename)
+
+    def test_ordered_effect_question_lists_are_lossless_and_sealed(self):
+        filename = self.after["command_ref"] + ".json"
+        path = f"decisions/{filename}"
+        decision = json.loads((self.public / path).read_bytes())
+        reason = "distinguish_effect_definitions"
+        definitions = [("c2"*32), ("01"*32), ("c2"*32)]
+        queries = definitions[::-1] + ["04"*32]
+
+        def save(values):
+            raw = b"".join(bytes.fromhex(value) for value in values)
+            digest = sha256(raw).hexdigest()
+            (self.public / "blobs" / digest).write_bytes(raw)
+            return {"effect_question_list": digest}
+
+        subject, query_refs = save(definitions), save(queries)
+        definition_sha, query_sha = subject["effect_question_list"], query_refs["effect_question_list"]
+        candidate = dict(reason=reason, subject=subject, comparison_domain=dict(unit="excluded_models", target=subject))
+        contract = dict(reason=reason, queries=query_refs, subject=subject)
+        archived = dict(effect_question_storage=dict(codec=EFFECT_QUESTION_LIST_CODEC,
+                        entries={definition_sha:len(definitions), query_sha:len(queries)}), **decision,
+                        task_arbitration=dict(choice=candidate, candidates=[candidate]), question_contracts=[contract])
+        digest = self.write(path, archived)
+        command = json.loads((self.public / "commands" / filename).read_bytes())
+        self.after["dispatch"]["decision_sha256"] = digest
+        command["dispatch"] = self.after["dispatch"]
+        self.write(f"commands/{filename}", command)
+        self.write(f"events/{self.after['event_id']}.json", self.after)
+        check_dispatch_seal(self.public, self.after, command)
+        wire = (self.public / path).read_bytes()
+        logical_candidate = dict(candidate, subject=definitions, comparison_domain=dict(unit="excluded_models", target=definitions))
+        logical = dict(decision, task_arbitration=dict(choice=logical_candidate, candidates=[logical_candidate]),
+                       question_contracts=[dict(contract, queries=queries, subject=definitions)])
+        loaded = read_public_decision(self.public, filename)
+        self.assertEqual(loaded, logical)
+        self.assertTrue(public_decision_matches(self.public, wire, logical))
+        loaded["task_arbitration"]["choice"]["subject"].pop()
+        self.assertEqual(loaded["task_arbitration"]["candidates"][0]["subject"], definitions)
+
+        for name in ("supervision.json", "native-access.json", "agent.toml", "arc-source.json", "supervisor.lock"):
+            (self.public / name).touch()
+        self.write(f"predictions/{self.before['command_ref']}.json", {})
+        (self.public / "learning/cognitive-journal").mkdir()
+        self.write(f"learning/cognitive-journal/{self.before['event_id']}-dispatch.json", dict(manifest=self.closed["dispatch"]))
+        prefix = self.public / "retained-question-prefix"
+        freeze_prefix(self.public, prefix, [self.before, self.after])
+        self.assertEqual((prefix / path).read_bytes(), wire)
+        self.assertEqual(read_public_decision(prefix, filename), logical)
+        check_dispatch_seal(prefix, self.after, command)
+
+        blob = self.public / "blobs" / query_sha
+        raw = blob.read_bytes()
+        for wrong in (raw[:-1], bytes([raw[0] ^ 1]) + raw[1:]):
+            blob.write_bytes(wrong)
+            with self.assertRaisesRegex(ValueError, "Frozen effect question list blob changed"):
+                check_dispatch_seal(self.public, self.after, command)
+            with self.assertRaisesRegex(ValueError, "Public blob changed"):
+                read_public_decision(self.public, filename)
+        blob.unlink()
+        with self.assertRaises(FileNotFoundError):
+            read_public_decision(self.public, filename)
+        blob.write_bytes(raw)
+        broken = deepcopy(archived)
+        del broken["question_contracts"][0]["queries"]
+        self.write(path, broken)
+        with self.assertRaisesRegex(ValueError, "Incomplete effect question list inventory"):
+            read_public_decision(self.public, filename)
+
+        self.write(path, logical)
+        self.assertEqual(read_public_decision(self.public, filename), logical)
 
     def test_effect_claim_view_preserves_the_frozen_forecast_and_rejects_changes(self):
         ref = self.after["command_ref"]

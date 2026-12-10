@@ -74,6 +74,7 @@ class Evidence:
         self.examples = defaultdict(lambda: defaultdict(list))
         self.omitted = Counter()
         self.program_dimensions = defaultdict(set)
+        self.count_updates = Counter()
 
     def record(self, key, dimension, evidence):
         if dimension not in REQUIRED[key]:
@@ -100,6 +101,9 @@ class Evidence:
                     for (d,p,c),names in sorted(self.program_dimensions.items())]
         qualified = any(set(REQUIRED["P36"]) <= observed for observed in self.program_dimensions.values())
         result["P36"] = qualified, dict(details,programs=programs)
+        if self.count_updates:
+            passed, details = result["I03"]
+            result["I03"] = passed, dict(details,count_updates=dict(self.count_updates))
         return result
 
 
@@ -345,6 +349,230 @@ def finite_relation(info, op, state, ref):
     if op=="CountDistinct" and actual:
         state.record("P11","count",ref)
         state.record("I03","distinct_count",ref)
+
+
+def count_support_model(bound):
+    states = list(product(range(3), repeat=bound))
+    labels = [(kind, i, proof) for i in range(1, bound+1) for kind, proof in
+              (("delete", 0), ("insert", 1), ("insert", 2), ("replace", 1), ("replace", 2))]
+
+    def query(state):
+        return dict(present=any(state), proofs=tuple(sorted(set(state)-{0})))
+
+    def step(state, label):
+        kind, i, proof = label
+        previous = state[i-1]
+        if not (previous == 0 if kind == "insert" else previous != 0 and previous != proof):
+            return None
+        successor = state[:i-1] + (proof,) + state[i:]
+        return successor, dict(count_delta=int(any(successor))-int(any(state)), proofs=query(successor)["proofs"])
+
+    def classes(signatures):
+        groups = {}
+        return {state:groups.setdefault(key(signature), len(groups)) for state, signature in zip(states, signatures)}
+
+    refined = classes(query(state) for state in states)
+    while True:
+        current = classes((refined[state], [None if (edge := step(state, label)) is None else
+                          (edge[1], refined[edge[0]]) for label in labels]) for state in states)
+        if current == refined:
+            break
+        refined = current
+    return states, labels, query, step, refined
+
+
+def checked_count_method(info):
+    update, method, layout = info["count_update"], info["count_method"], info["layout"]
+    certificate, omitted = update["certificate"], update["omitted"]
+    columns = info["inputs"][0]["columns"]
+    bound = 1 if not omitted else 2 if len(omitted) == 1 and columns[omitted[0]][0] == "Boolean" else 3
+    states, labels, query, step, stable = count_support_model(bound)
+    verify(certificate["bound"] == bound and certificate["states"] == len(states) and
+           certificate["labels"] == len(labels) and certificate["complete"] is True,
+           "Grouped count trained over a different typed relation domain")
+    deletion = certificate["distinction"]
+    if bound == 1:
+        verify(deletion is None, "An injective count claimed duplicate-row deletion support")
+    else:
+        left, right = bound-1, bound
+        verify((deletion["left"], deletion["right"], deletion["round"]) == (left,right,bound-1),
+               "Grouped count changed its duplicate-row distinction")
+        formula = deletion["formula"]
+        for _ in range(bound-2):
+            left, right = left-1, right-1
+            verify((formula["kind"], formula["label"], formula["left"], formula["right"]) ==
+                   ("successor", "delete_one", left, right), "Grouped count changed an equal first deletion")
+            formula = formula["continuation"]
+        verify((formula["kind"], formula["label"], formula["left"], formula["right"]) ==
+               ("output", "delete_one", -1, 0), "Grouped count changed the distinguishing final deletion")
+    candidates = {"projection_exists":any, "group_support_count":lambda s:sum(value != 0 for value in s),
+                  "projected_witnesses":query, "row_witnesses":tuple}
+    verify([record["candidate"] for record in certificate["candidates"]] == list(candidates),
+           "Grouped count lost a proposed relation summary")
+
+    def distinguishes(left, right, formula):
+        kind = formula["kind"]
+        if kind == "query":
+            a, b = query(left), query(right)
+            return a != b and key([a,b]) == key([formula["left"],formula["right"]])
+        label = tuple(formula["label"])
+        if label not in labels:
+            return False
+        a, b = step(left, label), step(right, label)
+        observed = key([formula["left"],formula["right"]])
+        if kind == "legality":
+            return (a is None) != (b is None) and observed == key([a is not None,b is not None])
+        if a is None or b is None:
+            return False
+        if kind == "output":
+            return a[1] != b[1] and observed == key([a[1],b[1]])
+        return (kind == "successor" and a[1] == b[1] and observed == key([a[0],b[0]]) and
+                distinguishes(a[0], b[0], formula["continuation"]))
+
+    qualified = []
+    for record in certificate["candidates"]:
+        name = record["candidate"]
+        summary = candidates[name]
+        images = {}
+        sufficient = all(images.setdefault(key(summary(state)), stable[state]) == stable[state] for state in states)
+        if sufficient:
+            qualified.append(name)
+            verify(record["status"] == "sufficient" and record["distinction"] is None,
+                   "Grouped count rejected a sufficient summary")
+        else:
+            verify(record["status"] == "refuted" and record["distinction"] is not None,
+                   "Grouped count promoted an indistinguishable summary without refuting it")
+            distinction = record["distinction"]
+            a, b = tuple(distinction["left"]), tuple(distinction["right"])
+            verify(a in stable and b in stable and key(summary(a)) == key(summary(b)) == key(distinction["summary"]) and
+                   distinguishes(a, b, distinction["formula"]), "Grouped count supplied an invalid future distinction")
+    selected = qualified[0] if qualified else None
+    verify(selected == certificate["selected"] == method["state"] and method["status"] == "selected" and
+           method["initialize"] == "group_live_rows" and method["update"] == "change_effective_rows" and
+           method["changes"] == ["insert", "delete", "replace_proof"] and
+           method["required"] == ["proofs", "input_completion", "domain_completion"] and
+           method["side_inputs"] == ["current_operand_rows", "current_group_rows", "current_completion_proofs"],
+           "Grouped count executed a different method than its proof-bearing qualification")
+    covered = layout["groups"] + layout["distinct"]
+    inverse = [covered.index(i)+1 for i in range(len(columns))] if selected == "projected_witnesses" else None
+    verify(method["inverse"] == inverse, "Grouped count changed how its projection reconstructs row identity")
+
+
+def checked_count_unresolved(info):
+    method, output = info["count_method"], info["output"]
+    verify(method["status"] == "unresolved" and info["backend"] == "finite" and
+           method["purpose"] in ("observation", "prediction") and type(method["cutoff"]) is int,
+           "Grouped count claimed an unproved method")
+    missing = [name for name, table in zip(("input", "domain"), info["inputs"]) if table["completion_ref"] is None]
+    if method["reason"] == "missing_completion":
+        verify(missing and method["missing"] == missing and not output["rows"] and
+               output["closed"] is False and output["completion_ref"] is None,
+               "Grouped count treated an unknown completion as a result")
+    else:
+        verify(method["reason"] == "state_certificate" and not missing,
+               "Grouped count did not identify its unresolved method obligation")
+
+
+def checked_count_snapshot(info):
+    update, layout, scope = info["count_update"], info["layout"], info["scope"]
+    source_order = update["source_sequence"]
+    version = update["evidence_version"]
+    verify(type(version) is int and version in (1,2) and
+           type(update["cutoff"]) is int and update["purpose"] in ("observation", "prediction") and
+           [ref for ref, _ in source_order] == sorted(set(info["sources"])) and
+           all(type(position) is int and position < update["cutoff"] for _, position in source_order),
+           "Grouped count crossed its evidence cutoff or purpose")
+    inputs, output = info["inputs"], info["output"]
+    projection, distinct = layout["groups"], layout["distinct"]
+    headers = [table["columns"] for table in inputs]
+    width = len(headers[0])
+    verify(all(len(set(order)) == len(order) and all(type(i) is int and 0 <= i < width for i in order)
+               for order in (projection, distinct)) and
+           [headers[0][i] for i in projection] == headers[1] and
+           output["columns"] == headers[1] + [["Integer", "timeless"]] and
+           (version == 2 or update["omitted"]) and
+           update["omitted"] == [i for i in range(width) if i not in projection and i not in distinct],
+           "Grouped count changed its ordered projection")
+    if version == 2:
+        checked_count_method(info)
+
+    def witness(kind, parents, detail):
+        return "witness-" + semantic_digest(dict(kind=kind, parents=sorted(set(parents)), detail=detail,
+                                                  event_reads=[], scope=scope))
+
+    def rows(table):
+        result = {tuple(row["values"]):row for row in table["rows"]}
+        verify(table["scope"] == scope and table["closed"] is True and table["completion_ref"] and
+               type(table["completion_valid"]) is bool and
+               len(result) == len(table["rows"]) and all(len(row) == len(table["columns"]) for row in result) and
+               all(r["witness"] and type(r["valid"]) is bool for r in result.values()),
+               "Grouped count lost its closed relation operands")
+        return result
+
+    input_rows, domain_rows, result_rows = (rows(t) for t in [*inputs, output])
+    input_complete, domain_complete = (t["completion_ref"] for t in inputs)
+    verify(update["completion"] == dict(input=input_complete, domain=domain_complete) and
+           output["completion_ref"] == witness("count_distinct_complete", [input_complete, domain_complete], layout) and
+           all(t["completion_valid"] is True for t in inputs) and
+           all(r["valid"] is True for r in [*input_rows.values(), *domain_rows.values()]),
+           "Grouped count substituted an incomplete input or completion proof")
+    grouped = defaultdict(lambda: defaultdict(list))
+    for row, proof in input_rows.items():
+        group, value = (tuple(row[i] for i in order) for order in (projection, distinct))
+        verify(group in domain_rows, "Grouped count escaped its group domain")
+        grouped[group][value].append(proof)
+    verify(result_rows.keys() == {g + (len(grouped.get(g, ())),) for g in domain_rows},
+           "Grouped count differs from the full live input projection")
+    for group, proof in domain_rows.items():
+        classes = grouped.get(group, {})
+        count = len(classes)
+        parents = [proof["witness"], input_complete]
+        contributing = set(proof["sources"]) | set(inputs[0]["completion_sources"])
+        for value, alternatives in classes.items():
+            parents.append(witness("distinct_member", [r["witness"] for r in alternatives], [group, value]))
+            contributing.update(ref for r in alternatives for ref in r["sources"])
+        result = result_rows[group + (count,)]
+        verify(result["witness"] == witness("distinct_count", parents, [group, count]) and
+               set(result["sources"]) == (contributing if result["valid"] else set()),
+               "Grouped count lost an effective row or proof alternative")
+    complete_sources = set(inputs[0]["completion_sources"]) | set(inputs[1]["completion_sources"])
+    verify(set(output["completion_sources"]) == (complete_sources if output["completion_valid"] else set()),
+           "Grouped count changed the source of the completion proof")
+    referenced = {ref for table in [*inputs, output]
+                  for refs in [table["completion_sources"], *(r["sources"] for r in table["rows"])] for ref in refs}
+    verify(referenced == set(info["sources"]) and
+           update["snapshot"] == semantic_digest(["count-distinct-input-v1", scope, update["cutoff"],
+                                                  update["purpose"], layout, inputs]),
+           "Grouped count changed its sealed operand snapshot or read sources")
+    contract = (scope, update["cutoff"], update["purpose"], layout, headers, [t["role"] for t in inputs])
+    return dict(contract=contract, rows={r:p["witness"] for r,p in input_rows.items()},
+                values={(g,v) for g,classes in grouped.items() for v in classes}, completion=update["completion"])
+
+
+def checked_count_changes(update, backend, snapshots):
+    change = update["change"]
+    prior_ref = update["before_snapshot"]
+    if change is None:
+        verify(backend == "finite" and prior_ref is None and update["before_completion"] is None,
+               "A full grouped count claimed an incremental predecessor")
+        return "initialized"
+    fields = {"inserted", "removed", "replacements", "appeared", "disappeared", "inspected"}
+    verify(backend == "grouped_row_support" and set(change) == fields and
+           all(type(value) is int and value >= 0 for value in change.values()) and update["before_completion"],
+           "Grouped count did not declare a valid row change")
+    prior = snapshots.get(prior_ref)
+    if prior is None:
+        return "pending_prior_snapshot"
+    current = snapshots[update["snapshot"]]
+    verify(prior["contract"] == current["contract"] and prior["completion"] == update["before_completion"],
+           "Grouped count reused a foreign scope or incomplete predecessor")
+    old, new = prior["rows"], current["rows"]
+    expected = dict(inserted=len(new.keys()-old.keys()), removed=len(old.keys()-new.keys()),
+                    replacements=sum(old[row] != new[row] for row in old.keys() & new.keys()),
+                    appeared=len(current["values"]-prior["values"]), disappeared=len(prior["values"]-current["values"]),
+                    inspected=len(old)+len(new))
+    verify(change == expected, "Grouped count confused a row edit, proof replacement or support zero crossing")
+    return "recomputed"
 
 
 def order_truth(a,b):
@@ -718,6 +946,7 @@ def transition(info,state,ref):
 
 def operation_evidence(public,state,sequence):
     rows, order_versions = [],defaultdict(list)
+    count_snapshots, count_changes = {}, []
     for path in sorted((public/"learning"/"operations").glob("*.json")):
         raw=path.read_bytes(); item=json.loads(raw)
         if item.get("status") in ("omitted_size","sample_limit"):
@@ -730,8 +959,22 @@ def operation_evidence(public,state,sequence):
         family,op=item["family"],item["operation"]
         if family=="compute":
             rows.append((identity,item))
-        elif family=="relations" and public_read_set(info["sources"],cutoff,sequence):
-            finite_relation(info,op,state,identity)
+        elif family=="relations":
+            readable=public_read_set(info["sources"],cutoff,sequence)
+            if op in ("CountDistinct","CountDistinctUnresolved") and "count_method" in info and "count_update" not in info:
+                checked_count_unresolved(info)
+                state.count_updates["unresolved"]+=1
+            elif op=="CountDistinct" and "completion_ref" in info["output"]:
+                update=info["count_update"]
+                snapshot=checked_count_snapshot(info)
+                if readable:
+                    verify(count_snapshots.setdefault(update["snapshot"],snapshot)==snapshot,
+                           "Grouped count changed an earlier operand snapshot")
+                    count_changes.append((update,info["backend"]))
+                else:
+                    state.count_updates["pending_public_sources"]+=1
+            if readable:
+                finite_relation(info,op,state,identity)
         elif family=="publications":
             from tests.bench.v14_evidence_process import checked_publication
             checked=checked_publication(info,op,public)
@@ -818,6 +1061,8 @@ def operation_evidence(public,state,sequence):
                 (sequence[cutoff],event,checkpoint,ranked,identity))
         elif family=="transitions" and public_read_set(info["dependencies"],cutoff,sequence):
             transition(info,state,identity)
+    for update,backend in count_changes:
+        state.count_updates[checked_count_changes(update,backend,count_snapshots)]+=1
     compute_transactions(rows,state,sequence)
     for versions in order_versions.values():
         ordered=sorted(versions,key=lambda r:r[0])
@@ -1535,7 +1780,10 @@ def grade_recorded_operations(directory,originals):
                 verify(public_response(public,e)["game_id"]==game,"Operation cutoff belongs to another original game")
     verify(cutoffs and cutoffs<=events.keys(),"Operation receipts lack original public cutoffs")
     result=Evidence(); operation_evidence(directory,result,events)
-    return {"sources":list(map(str,originals)),"captures":captures,"observed":dict(result.counts),"omitted":result.omitted}
+    report={"sources":list(map(str,originals)),"captures":captures,"observed":dict(result.counts),"omitted":result.omitted}
+    if result.count_updates:
+        report["count_updates"]=dict(result.count_updates)
+    return report
 
 
 if __name__=="__main__":

@@ -250,7 +250,7 @@ function read_public_prediction(store, filename; expand_claims=true)
     check_effect_claim_source(prediction,command,decision,digest)
     values=prediction["predicted_values"]
     scope=Set(prediction["query_scope"])
-    for q in expand_public_decision!(store,decision)["effect_declarations"]
+    for q in expand_effect_declarations!(store,decision)["effect_declarations"]
         key="claim-"*q["query_ref"]
         key in scope && !haskey(values,key) || error("Prediction effect claim scope differs from its declarations")
         values[key]=Dict{String,Any}(string(k)=>v for (k,v) in pairs(effect_claim_prediction(q,Any[])))
@@ -515,16 +515,16 @@ function check_frozen_prediction(store, command, action, sequence_by_event; pred
         predecessor=(;event=before,observation=checked_receipt(store,request))
     end
     path=store_path(store,"decisions",id * ".json")
-    decision_bytes=effect_view ? read(path) : nothing
-    decision_digest=effect_view ? content_hash(decision_bytes) : content_hash_file(path)
+    decision_bytes=effect_view || has_effect_question_storage(path) ? read(path) : nothing
+    decision_digest=isnothing(decision_bytes) ? content_hash_file(path) : content_hash(decision_bytes)
     predecessor.event["event_id"]==command["before_ref"] && seal==Dict("format"=>"public-action-dispatch/v1",
         "decision_sha256"=>decision_digest,
         "prediction_sha256"=>digest,"before_response"=>predecessor.event["response_blob"],
         "before_frame_sha256"=>frame_key(last(predecessor.observation.frames))) ||
         error("Frozen public dispatch changed its decision, prediction or preceding frame")
-    if effect_view
+    if !isnothing(decision_bytes)
         decision=parse_json(String(decision_bytes))
-        check_effect_claim_source(prediction,command,decision,decision_digest)
+        effect_view && check_effect_claim_source(prediction,command,decision,decision_digest)
         check_decision_blobs(store,decision)
     end
 end

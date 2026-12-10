@@ -93,23 +93,72 @@ function action_object_phase_read(index,context,scope,before_ref,action,sources,
     return nothing
 end
 
-function withdraw_action_object_reads!(index,previous,version,event)
+function action_object_role_distinction(premise)
+    cases=premise.cases
+    known(c)=c.forecast=="predicted"
+    first_case=findfirst(known,cases)
+    isnothing(first_case) && return nothing
+    left=cases[first_case]
+    transition(row,_) = known(row) ? (;legal=true,output=row.changes,next=nothing) : nothing
+    for right in @view cases[first_case+1:end]
+        result=dynamic_distinction(left,right,(premise.action,),transition)
+        result.status==:distinguished || continue
+        witness=result.witness
+        changed=findall(i->witness.left[i]!=witness.right[i],eachindex(witness.left))
+        cohort=first(changed)
+        # The witness needs one cohort. The ordinary receipt still reads every
+        # joint cohort and retains the unexamined hypotheses.
+        return (;command=witness.label,origins=[left.origin,right.origin],cohort,
+            left=witness.left[cohort],right=witness.right[cohort],changed_cohorts=changed,
+            shared_cohorts=setdiff(collect(eachindex(witness.left)),changed))
+    end
+    return nothing
+end
+
+function current_action_object_role(state,context,scope)
+    roles=get(state,:role_interpretations,nothing)
+    return isnothing(roles) ? nothing : get(roles,(context,scope),nothing)
+end
+
+function action_object_role_read(index,probe,before_ref)
+    premise=probe.premise
+    isnothing(probe.validation) && return nothing
+    owner=get(index.owners,action_object_owner(premise.training),nothing)
+    isnothing(owner) && return nothing
+    state=owner.origin
+    role=current_action_object_role(state,premise.context,probe.scope)
+    (isnothing(role) || role.version in index.invalid || state.source.before!=premise.training_before ||
+        role.origin!=probe.validation.origin) && return nothing
+    reads=sort!(unique([state.source.before,state.source.event,role.issued_at]))
+    return (;source=state.source.event,state.unit,role.version,role.issued_at,before_ref,action=premise.action,
+        premise.context,probe.scope,role.origin,role.expected,reads)
+end
+
+function action_object_role_obligation(index,probe,before_ref)
+    distinction=action_object_role_distinction(probe.premise)
+    isnothing(distinction) && error("A joint role question has no common-command distinction")
+    return (;distinction,read=action_object_role_read(index,probe,before_ref))
+end
+
+function withdraw_action_object_reads!(index,previous,version,event;models=nothing)
     withdrawals=NamedTuple[]
     for hit in affected_by(index;changed=(previous,))
         get(hit.origin,:kind,nothing)==:action_object_interpretation_read && hit.origin.version==previous &&
             !hasproperty(hit.origin,:withdrawn_at) || continue
+        (isnothing(models) || get(hit.origin,:model,nothing) in models) || continue
         owner=index.owners[hit.id]
         change=(;consumer=hit.id,version=previous,superseded_by=version,withdrawn_at=event["event_id"])
         register_consumer!(index,hit.id,merge(hit.origin,(;change.superseded_by,change.withdrawn_at));
             reads=unique([owner.reads;change.withdrawn_at]),watches=owner.watches,proofs=owner.proofs)
         push!(withdrawals,change)
     end
-    invalidate_dependents!(index,[previous])
+    roots=isnothing(models) ? [previous] : String[w.consumer for w in withdrawals]
+    invalidate_dependents!(index,roots)
     return withdrawals
 end
 
 function apply_action_object_revision!(index, original, event, evidence;historical_reads=(),interpretation_reads=false,
-                                       scoped_interpretations=false)
+                                       scoped_interpretations=false,dynamic_interpretations=false)
     original.event==evidence.source || error("Interpretation is detached from the original action")
     id=action_object_owner(original.event)
     owner=index.owners[id]
@@ -126,6 +175,7 @@ function apply_action_object_revision!(index, original, event, evidence;historic
     revision=(;body...,version)
     if interpretation_reads
         previous_version=nothing
+        retired_models=nothing
         if scoped_interpretations
             if evidence.kind=="phase_response_distinction"
                 key=(evidence.context,evidence.scope)
@@ -133,12 +183,36 @@ function apply_action_object_revision!(index, original, event, evidence;historic
                 previous_version=isnothing(prior) ? nothing : prior.version
                 phases=copy(get(state,:phase_interpretations,Dict{Tuple{String,String},NamedTuple}()))
                 interpretation=phase_object_interpretation(evidence,event)
-                if isnothing(interpretation)
+                remaining=if dynamic_interpretations && !isnothing(prior)
+                    refuted=[(;v.kind,v.version) for v in evidence.verdicts if v.result=="refuted"]
+                    setdiff(prior.models,refuted)
+                else
+                    []
+                end
+                if !isempty(remaining)
+                    retired_models=setdiff(prior.models,remaining)
+                    isempty(retired_models) && (previous_version=nothing)
+                    phases[key]=merge(prior,(models=remaining,))
+                elseif isnothing(interpretation)
                     delete!(phases,key)
                 else
                     phases[key]=(;interpretation...,version)
                 end
                 next=merge(next,(;phase_interpretations=phases))
+            elseif dynamic_interpretations && evidence.kind=="joint_object_role_interpretation"
+                key=(evidence.context,evidence.scope)
+                prior=current_action_object_role(state,key...)
+                roles=copy(get(state,:role_interpretations,Dict{Tuple{String,String},NamedTuple}()))
+                if !isnothing(prior) && any(r->r.origin==prior.origin && r.reading=="refuted",evidence.assignments)
+                    previous_version=prior.version
+                    delete!(roles,key)
+                end
+                if !haskey(roles,key) && evidence.status=="distinguished"
+                    origin=only(r.origin for r in evidence.assignments if r.reading=="compatible")
+                    roles[key]=(;evidence.context,evidence.scope,origin,expected=evidence.observed_anchors,
+                        issued_at=event["event_id"],issued_sequence=event["sequence"],version)
+                end
+                next=merge(next,(;role_interpretations=roles))
             end
         else
             prior=get(state,:phase_interpretation,nothing)
@@ -146,7 +220,7 @@ function apply_action_object_revision!(index, original, event, evidence;historic
             next=merge(next,(phase_interpretation=phase_object_interpretation(evidence,event),))
         end
         if !isnothing(previous_version)
-            withdrawals=withdraw_action_object_reads!(index,previous_version,version,event)
+            withdrawals=withdraw_action_object_reads!(index,previous_version,version,event;models=retired_models)
             isempty(withdrawals) || (revision=merge(revision,(;withdrawals)))
         end
     end
@@ -164,7 +238,7 @@ function action_object_joint_cases(premise, answer)
 end
 
 function action_object_revisions!(index,event,history,contracts,phase_answers,role_answers;interpretation_reads=false,
-                                  scoped_interpretations=false)
+                                  scoped_interpretations=false,dynamic_interpretations=false,history_distinction=nothing)
     revisions=NamedTuple[]
     function previous_source(ref)
         found=get(index.owners,action_object_owner(ref),nothing)
@@ -178,6 +252,13 @@ function action_object_revisions!(index,event,history,contracts,phase_answers,ro
         original_reads=[row.reads.before;row.reads.prefix]
         evidence=(;kind="endpoint_history_condition",source=row.event,row.work,
             scope=row.scope,dependencies=[row.scope.transition,row.scope.definition])
+        if dynamic_interpretations
+            !isnothing(history_distinction) && history_distinction.right.event==event["event_id"] &&
+                history_distinction.context==row.scope.context ||
+                error("Historical re-interpretation lost its original shared-command distinction")
+            dependencies=[evidence.dependencies;history_distinction.left.event;history_distinction.right.event]
+            evidence=merge(evidence,(distinction=history_distinction,dependencies=unique(dependencies)))
+        end
         revision=apply_action_object_revision!(index,source,event,evidence;
             historical_reads=original_reads,interpretation_reads,scoped_interpretations)
         isnothing(revision) || push!(revisions,revision)
@@ -185,6 +266,10 @@ function action_object_revisions!(index,event,history,contracts,phase_answers,ro
     for contract in contracts
         q=get(contract,:public_query,nothing)
         get(something(q,(;)),:kind,nothing)==:phase_response_contrast || continue
+        if dynamic_interpretations
+            hasproperty(q,:distinction) && !isnothing(q.distinction) ||
+                error("An ordered phase question lost its common-command distinction")
+        end
         answer=get(phase_answers,q.scope,nothing)
         (isnothing(answer) || answer.status!=:resolved) && continue
         observed=answer.observed
@@ -199,7 +284,9 @@ function action_object_revisions!(index,event,history,contracts,phase_answers,ro
                 question=contract.question,reference_events=references,observed_values=observed.values,verdicts,
                 dependencies=[contract.question;getproperty.(verdicts,:version);references])
             interpretation_reads && (evidence=merge(evidence,(;q.context)))
-            revision=apply_action_object_revision!(index,source,event,evidence;interpretation_reads,scoped_interpretations)
+            dynamic_interpretations && (evidence=merge(evidence,(;q.distinction)))
+            revision=apply_action_object_revision!(index,source,event,evidence;
+                interpretation_reads,scoped_interpretations,dynamic_interpretations)
             isnothing(revision) || push!(revisions,revision)
         end
     end
@@ -218,13 +305,19 @@ function action_object_revisions!(index,event,history,contracts,phase_answers,ro
         assignments=action_object_joint_cases(premise,answer)
         validation=get(something(probe.validation,(;)),:reads,String[])
         dependencies=sort!(unique([probe.reads;validation;premise.version;contract.question]))
-        for source in (training,previous_source(answer.event))
+        current=previous_source(answer.event)
+        isnothing(current) && error("A joint role interpretation needs the confirmed consumer receipt")
+        for source in (training,current)
             work=semantic_hash([answer.event,contract.question,probe.scope,source.event])
             evidence=(;kind="joint_object_role_interpretation",source=source.event,work,scope=probe.scope,
                 contract.question,training=premise.training,definition=premise.version,command=premise.action,
                 history=premise.history,cohorts=premise.joint.cohorts,phase=answer.window.index,
                 assignments,observed_anchors=answer.anchors,status=string(answer.status),dependencies)
-            revision=apply_action_object_revision!(index,source,event,evidence;interpretation_reads,scoped_interpretations)
+            if dynamic_interpretations
+                evidence=merge(evidence,(;premise.context,distinction=probe.action_object.distinction))
+            end
+            revision=apply_action_object_revision!(index,source,event,evidence;
+                interpretation_reads,scoped_interpretations,dynamic_interpretations)
             isnothing(revision) || push!(revisions,revision)
         end
     end
@@ -263,8 +356,37 @@ function settle_action_object_reads!(index,event,contracts,phase_answers)
     return uses
 end
 
+function settle_action_object_role_reads!(index,event,contracts,role_answers)
+    uses=NamedTuple[]
+    for contract in contracts
+        probe=get(contract,:role_binding_probe,nothing)
+        (isnothing(probe) || !hasproperty(probe.premise,:joint)) && continue
+        expected=action_object_role_obligation(index,probe,event["before_ref"])
+        get(probe,:action_object,nothing)==expected ||
+            error("A joint role question changed its original action–object interpretation")
+        read=expected.read
+        isnothing(read) && continue
+        answer=get(role_answers,contract.question,nothing)
+        (isnothing(answer) || !answer.window.readable) && continue
+        source=index.owners[action_object_owner(read.source)].origin
+        role=current_action_object_role(source,read.context,read.scope)
+        role.issued_sequence<event["sequence"] && answer.event==event["event_id"] &&
+            answer.scope==probe.scope && read.action==event["action"] ||
+            error("A joint role interpretation read needs its independently readable receipt")
+        id="action-object-read/"*semantic_hash([answer.event,contract.question,read.unit,read.version])
+        result=answer.anchors==read.expected ? "supported" : "refuted"
+        use=(;consumer=id,answer.event,response_blob=event["response_blob"],contract.question,read.source,read.unit,
+            read.version,read.scope,origin=read.origin,result)
+        register_consumer!(index,id,(;kind=:action_object_interpretation_read,use...);
+            reads=[read.version;read.reads;answer.event])
+        push!(uses,use)
+    end
+    return uses
+end
+
 function record_action_object!(index, before, after, pattern, decision, history, contracts, phase_answers;
-                               role_answers=(;),interpretation_reads=false,scoped_interpretations=false,endpoint_view=nothing)
+                               role_answers=(;),interpretation_reads=false,scoped_interpretations=false,
+                               dynamic_interpretations=false,history_distinction=nothing,endpoint_view=nothing)
     observation=action_object_observation(pattern,before,after,decision;endpoint_view)
     source, initial=observation.source,observation.initial
     id=action_object_owner(source.event)
@@ -272,8 +394,11 @@ function record_action_object!(index, before, after, pattern, decision, history,
     origin=(;kind=:action_object,source,initial.unit,initial.version,work=String[])
     register_consumer!(index,id,origin;reads=[source.before,source.event,source.before_response,source.response,decision])
     uses=interpretation_reads ? settle_action_object_reads!(index,after.event,contracts,phase_answers) : nothing
+    if dynamic_interpretations
+        append!(uses,settle_action_object_role_reads!(index,after.event,contracts,role_answers))
+    end
     revisions=action_object_revisions!(index,after.event,history,contracts,phase_answers,role_answers;
-        interpretation_reads,scoped_interpretations)
+        interpretation_reads,scoped_interpretations,dynamic_interpretations,history_distinction)
     result=(;contract_version=1,observation...,revisions)
     return interpretation_reads ? merge(result,(;interpretation_uses=uses)) : result
 end

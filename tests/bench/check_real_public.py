@@ -32,6 +32,7 @@ from tddesc_tools.run import (
     write_json,
 )
 
+from scripts.v14_public_prefix import expand_effect_question_lists
 from tests.bench.autonomous_audit import (
     OBSERVED_CONTACT_DOMAIN,
     SiteDomain,
@@ -796,7 +797,8 @@ def autonomous_report(root, run):
                 elif not decisions and decision["reason"] == "uncovered":
                     bootstrap_actions.append(ref)
                 elif not (check["definition_refs"] and prediction["model_version"]):
-                    explored = frozen_public_experiment(decision, descriptor, before_receipt, check)
+                    ranking = expand_effect_question_lists(public, decision)
+                    explored = frozen_public_experiment(ranking, descriptor, before_receipt, check)
                     require(explored is not None, "unaccounted_action_selection")
                     exploration_actions.append(explored)
                 else:

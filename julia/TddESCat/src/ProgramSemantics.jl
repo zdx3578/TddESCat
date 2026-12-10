@@ -1721,7 +1721,7 @@ function read_adopted_program_outputs(store,cursor,item,assessment,observed,disp
             !isnothing(program_command_role((;command.contract,point=action_key(command.action)[2:3],
                 support=semantic_hash(command.support)),evidence.source.observation,dispatch.action)) || return readings
     end
-    declarations=Dict(q["query_ref"]=>q for q in get(expand_public_decision!(store,decision),"effect_declarations",()))
+    declarations=Dict(q["query_ref"]=>q for q in get(expand_effect_declarations!(store,decision),"effect_declarations",()))
     for (;port,part,proof) in pending
         q=get(declarations,proof.query_ref,nothing)
         !isnothing(q) && q["holds"]===true && q["guard"]=="proven" &&

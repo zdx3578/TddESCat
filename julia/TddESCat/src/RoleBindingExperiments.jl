@@ -154,7 +154,8 @@ function motion_click_actions(agenda,sites,joint_roles)
     return click_action.(sort!(collect(points)))
 end
 
-function role_binding_offers(agenda,obs,decision;control_index=nothing,click_sites=nothing,joint_roles=false)
+function role_binding_offers(agenda,obs,decision;control_index=nothing,click_sites=nothing,joint_roles=false,
+                             interpretation_index=nothing,before_ref=nothing)
     offers=NamedTuple[]
     actions=[item.action for item in decision.ranked]
     isnothing(click_sites) || append!(actions,motion_click_actions(agenda,click_sites,joint_roles))
@@ -194,10 +195,15 @@ function role_binding_offers(agenda,obs,decision;control_index=nothing,click_sit
             validation=motion_role_validation(agenda,trials,state)
             state.status==:unobserved || !isnothing(validation) || continue
             probe=(;design...,validation)
+            if !isnothing(interpretation_index) && hasproperty(premise,:joint)
+                isnothing(before_ref) && error("A joint role question needs its actual public prefix")
+                probe=merge(probe,(action_object=action_object_role_obligation(interpretation_index,probe,before_ref),))
+            end
             reads=isnothing(validation) ? design.reads : union(design.reads,validation.reads)
             control_use=nothing
             separation=design.separation
-            if state.distinct_groups
+            proof=get(probe,:action_object,nothing)
+            if state.distinct_groups && (isnothing(proof) || !isnothing(proof.read))
                 isnothing(control_index) && continue
                 control_use=motion_role_control(control_index,obs,probe)
                 isnothing(control_use) && continue
@@ -255,7 +261,8 @@ function settle_role_binding_probes!(agenda,contracts,before,after,index;groups,
         contract.before_ref==before.event["event_id"]==after.event["before_ref"] &&
             contract.action==premise.action==after.observation.action || error("Role experiment changed its public command")
         design=motion_role_design(agenda,premise.producer,before.observation,groups,premise.action;click_site)
-        !isnothing(design) && merge(design,(validation=probe.validation,))==probe ||
+        frozen=(;probe.scope,probe.premise,probe.separation,probe.reads,probe.validation)
+        !isnothing(design) && merge(design,(validation=probe.validation,))==frozen ||
             error("Role experiment changed its original candidate scope")
         producer=agenda.producers[premise.producer]
         trials=motion_role_trials(producer,probe.scope)

@@ -68,11 +68,11 @@ class ActionObjectInterpretationTests(unittest.TestCase):
             with (patch.object(validation, "tracks_source_semantics", return_value=False),
                   patch.object(validation, "tracks_cognitive_closure", return_value=True),
                   patch.object(validation, "read_public_file", side_effect=FileNotFoundError("original cognitive head"))):
-                for version in (0, 1, 2, 3, 4):
+                for version in (0, 1, 2, 3, 4, 5):
                     with self.subTest(version=version), self.assertRaisesRegex(FileNotFoundError, "original cognitive head"):
                         session.write_text(json.dumps(dict(frozen=False, action_object_contract_version=version)))
                         validation.audit_game(public, "test")
-                for version in (True, 5):
+                for version in (True, 6):
                     with self.subTest(version=version), self.assertRaisesRegex(ValueError, "Unsupported action–object"):
                         session.write_text(json.dumps(dict(frozen=False, action_object_contract_version=version)))
                         validation.audit_game(public, "test")

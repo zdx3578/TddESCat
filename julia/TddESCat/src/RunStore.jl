@@ -138,22 +138,160 @@ end
 
 const EFFECT_DECLARATIONS_CODEC = "public-effect-declarations/zlib-json-v1"
 const EFFECT_DECLARATIONS_CHUNK_ROWS = 2048
+const EFFECT_QUESTION_LIST_CODEC = "public-effect-question-lists/sha256-v1"
+const EFFECT_QUESTION_LIST_PREFIX = "{\"effect_question_storage\":"
+
+function decision_field(row::NamedTuple, key, value)
+    return merge(row,NamedTuple{(key,)}((value,)))
+end
+function decision_field(row::AbstractDict, key, value)
+    updated=copy(row)
+    updated[string(key)]=value
+    return updated
+end
+
+# The same ordered definitions occur in a vote, its comparison domain and its
+# served contract. Only those schema-defined fields can contain list references.
+function map_effect_question_lists(rewrite,record)
+    function fields(row, names)
+        (isnothing(row) || response_field(row,:reason)!="distinguish_effect_definitions") && return row
+        for name in names
+            original=response_field(row,name)
+            value=rewrite(original)
+            value===original || (row=decision_field(row,name,value))
+        end
+        return row
+    end
+    function candidate(row)
+        result=fields(row,(:subject,))
+        isnothing(row) && return result
+        domain=response_field(row,:comparison_domain)
+        if response_field(row,:reason)=="distinguish_effect_definitions" && !isnothing(domain)
+            target=response_field(domain,:target)
+            value=rewrite(target)
+            value===target || (result=decision_field(result,:comparison_domain,decision_field(domain,:target,value)))
+        end
+        return result
+    end
+    arbitration=get(record,"task_arbitration",nothing)
+    updated=record
+    if !isnothing(arbitration)
+        revised=arbitration
+        for key in (:choice,:baseline)
+            prior=response_field(arbitration,key)
+            next=candidate(prior)
+            next===prior || (revised=decision_field(revised,key,next))
+        end
+        candidates=response_field(arbitration,:candidates)
+        if !isnothing(candidates)
+            rows=Any[candidate(row) for row in candidates]
+            all(((a,b),)->a===b,zip(rows,candidates)) || (revised=decision_field(revised,:candidates,rows))
+        end
+        revised===arbitration || (updated=decision_field(updated,:task_arbitration,revised))
+    end
+    contracts=get(record,"question_contracts",nothing)
+    if !isnothing(contracts)
+        rows=Any[fields(row,(:subject,:queries)) for row in contracts]
+        all(((a,b),)->a===b,zip(rows,contracts)) ||
+            (updated=decision_field(updated,:question_contracts,rows))
+    end
+    return updated
+end
+
+effect_question_digest(value) = value isa String && occursin(r"^[0-9a-f]{64}\z",value)
+
+function pack_effect_question_lists(store,record)
+    entries=Dict{String,Int}()
+    memo=IdDict{Any,Any}()
+    stored=map_effect_question_lists(record) do ids
+        ids isa AbstractVector && length(ids)>EFFECT_DECLARATIONS_CHUNK_ROWS || return ids
+        get!(memo,ids) do
+            all(effect_question_digest,ids) || return ids
+            bytes=Vector{UInt8}(undef, Base.Checked.checked_mul(length(ids),32))
+            for (i,value) in enumerate(ids)
+                hex2bytes!(@view(bytes[32(i-1)+1:32i]),value)
+            end
+            digest=write_blob(store,bytes)
+            entries[digest]=length(ids)
+            (;effect_question_list=digest)
+        end
+    end
+    isempty(entries) && return stored,nothing
+    return stored,(;codec=EFFECT_QUESTION_LIST_CODEC,entries)
+end
+
+function write_effect_question_decision(path,record,storage)
+    # Recovery can detect a packed decision without parsing large legacy files.
+    return atomic_write(path) do io
+        write(io,EFFECT_QUESTION_LIST_PREFIX)
+        JSON.json(io,storage)
+        for (key,value) in record
+            write(io,UInt8(','))
+            JSON.json(io,key)
+            write(io,UInt8(':'))
+            JSON.json(io,value)
+        end
+        write(io,"}\n")
+        flush(io)
+        seekstart(io)
+        return content_hash_io(io)
+    end
+end
+
+function has_effect_question_storage(path)
+    return open(path,"r") do io
+        return read(io,ncodeunits(EFFECT_QUESTION_LIST_PREFIX))==codeunits(EFFECT_QUESTION_LIST_PREFIX)
+    end
+end
+
+function effect_question_list_storage(record)
+    haskey(record,"effect_question_storage") || return nothing
+    storage=record["effect_question_storage"]
+    storage isa AbstractDict && length(storage)==2 && get(storage,"codec",nothing)==EFFECT_QUESTION_LIST_CODEC ||
+        error("Invalid effect question storage")
+    entries=get(storage,"entries",nothing)
+    valid((digest,count)) = effect_question_digest(digest) && count isa Integer && !(count isa Bool) && count>0
+    entries isa AbstractDict && !isempty(entries) && all(valid,entries) ||
+        error("Invalid effect question storage inventory")
+    return entries
+end
+
+function resolve_effect_question_lists(read,record)
+    entries=effect_question_list_storage(record)
+    seen=Set{String}()
+    updated=map_effect_question_lists(record) do value
+        value isa AbstractDict && haskey(value,"effect_question_list") || return value
+        digest=value["effect_question_list"]
+        length(value)==1 && effect_question_digest(digest) && !isnothing(entries) && haskey(entries,digest) ||
+            error("Invalid effect question list reference")
+        push!(seen,digest)
+        read(value,digest,entries[digest])
+    end
+    isnothing(entries) || seen==Set(keys(entries)) || error("Incomplete effect question list inventory")
+    return updated
+end
+
+function checked_effect_question_list_size(bytes,count)
+    iszero(rem(bytes,32)) && bytes÷32==count || error("Effect question list size mismatch")
+end
 
 function write_public_decision(store, filename, record)
     path = store_path(store, "decisions", filename)
+    haskey(record,"effect_question_storage") && error("A decision writer needs logical question lists")
+    saved, question_lists=pack_effect_question_lists(store,record)
     declarations = get(record, "effect_declarations", nothing)
-    if isnothing(declarations) || length(declarations) <= EFFECT_DECLARATIONS_CHUNK_ROWS
-        return atomic_json(path, record; digest=true)
+    if !isnothing(declarations) && length(declarations) > EFFECT_DECLARATIONS_CHUNK_ROWS
+        chunks = map(Iterators.partition(declarations, EFFECT_DECLARATIONS_CHUNK_ROWS)) do rows
+            bytes = JSON.json(Vector{UInt8}, rows)
+            payload = transcode(CodecZlib.ZlibCompressor, bytes)
+            (;sha256=write_blob(store, payload), bytes=length(bytes), count=length(rows))
+        end
+        saved=copy(saved)
+        delete!(saved, "effect_declarations")
+        saved["effect_declarations_storage"] = (;codec=EFFECT_DECLARATIONS_CODEC, count=length(declarations), chunks)
     end
-    chunks = map(Iterators.partition(declarations, EFFECT_DECLARATIONS_CHUNK_ROWS)) do rows
-        bytes = JSON.json(Vector{UInt8}, rows)
-        payload = transcode(CodecZlib.ZlibCompressor, bytes)
-        (;sha256=write_blob(store, payload), bytes=length(bytes), count=length(rows))
-    end
-    stored = copy(record)
-    delete!(stored, "effect_declarations")
-    stored["effect_declarations_storage"] = (;codec=EFFECT_DECLARATIONS_CODEC, count=length(declarations), chunks)
-    return atomic_json(path, stored; digest=true)
+    return isnothing(question_lists) ? atomic_json(path,saved;digest=true) :
+        write_effect_question_decision(path,saved,question_lists)
 end
 
 function effect_declarations_storage(record)
@@ -172,6 +310,16 @@ function effect_declarations_storage(record)
 end
 
 function check_decision_blobs(store, record)
+    verified=Set{String}()
+    resolve_effect_question_lists(record) do value,digest,count
+        if digest ∉ verified
+            path=blob_path(store,digest)
+            checked_effect_question_list_size(filesize(path),count)
+            content_hash_file(path)==digest || error("Effect question list blob digest mismatch")
+            push!(verified,digest)
+        end
+        return value
+    end
     storage = effect_declarations_storage(record)
     isnothing(storage) && return
     for chunk in storage["chunks"]
@@ -181,6 +329,21 @@ function check_decision_blobs(store, record)
 end
 
 function expand_public_decision!(store, record)
+    decoded=Dict{String,Vector{String}}()
+    expanded=resolve_effect_question_lists(record) do _,digest,count
+        values=get!(decoded,digest) do
+            bytes=read_blob(store,digest)
+            checked_effect_question_list_size(length(bytes),count)
+            [bytes2hex(@view(bytes[i:i+31])) for i in 1:32:length(bytes)]
+        end
+        return copy(values)
+    end
+    expanded===record || merge!(record,expanded)
+    delete!(record,"effect_question_storage")
+    return expand_effect_declarations!(store,record)
+end
+
+function expand_effect_declarations!(store,record)
     storage = effect_declarations_storage(record)
     isnothing(storage) && return record
     declarations = Any[]

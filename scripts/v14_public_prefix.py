@@ -67,6 +67,7 @@ def public_blob(public, digest):
 
 EFFECT_DECLARATIONS_CODEC = "public-effect-declarations/zlib-json-v1"
 EFFECT_CLAIM_VIEW = "public-effect-claim-view/v1"
+EFFECT_QUESTION_LIST_CODEC = "public-effect-question-lists/sha256-v1"
 EFFECT_CLAIM_FIELDS = (
     "holds", "value", "channel", "guard", "semantics", "context", "definition_version",
     "semantic_digest", "qualification", "port", "before_ref", "window", "phase", "numeric_scope",
@@ -117,7 +118,101 @@ def effect_declaration_rows(public, record):
         yield from rows
 
 
+def map_effect_question_lists(record, rewrite):
+    def fields(row, names):
+        if not row or row.get("reason") != "distinguish_effect_definitions":
+            return row
+        return dict(row, **{name: rewrite(row[name]) for name in names if name in row})
+
+    def candidate(row):
+        revised = fields(row, ("subject",))
+        if revised is not row:
+            domain = revised.get("comparison_domain")
+            if isinstance(domain, dict) and "target" in domain:
+                revised["comparison_domain"] = dict(domain, target=rewrite(domain["target"]))
+        return revised
+
+    result = dict(record)
+    arbitration = record.get("task_arbitration")
+    if arbitration is not None:
+        saved = dict(arbitration)
+        for name in ("choice", "baseline"):
+            if name in saved:
+                saved[name] = candidate(saved[name])
+        if "candidates" in saved:
+            saved["candidates"] = [candidate(row) for row in saved["candidates"]]
+        result["task_arbitration"] = saved
+    if "question_contracts" in record:
+        result["question_contracts"] = [fields(row, ("subject", "queries")) for row in record["question_contracts"]]
+    return result
+
+
+def effect_question_list_entries(record):
+    if "effect_question_storage" not in record:
+        return {}
+    storage = record["effect_question_storage"]
+    if not isinstance(storage, dict) or len(storage) != 2 or storage.get("codec") != EFFECT_QUESTION_LIST_CODEC:
+        raise ValueError("Invalid effect question storage")
+    entries = storage.get("entries")
+    if not isinstance(entries, dict) or not entries or any(
+        not re.fullmatch(r"[a-f0-9]{64}", ref) or type(count) is not int or count <= 0
+        for ref, count in entries.items()
+    ):
+        raise ValueError("Invalid effect question storage inventory")
+    return entries
+
+
+def resolve_effect_question_lists(record, read):
+    entries = effect_question_list_entries(record)
+    seen = set()
+
+    def rewrite(value):
+        if not isinstance(value, dict) or "effect_question_list" not in value:
+            return value
+        digest = value["effect_question_list"]
+        if len(value) != 1 or not isinstance(digest, str) or digest not in entries:
+            raise ValueError("Invalid effect question list reference")
+        seen.add(digest)
+        return read(value, digest, entries[digest])
+
+    expanded = map_effect_question_lists(record, rewrite)
+    if seen != entries.keys():
+        raise ValueError("Incomplete effect question list inventory")
+    return expanded
+
+
+def expand_effect_question_lists(public, record):
+    decoded = {}
+
+    def read(_reference, digest, count):
+        if digest not in decoded:
+            raw = public_blob(public, digest)
+            if len(raw) != 32*count:
+                raise ValueError("Effect question list size mismatch")
+            decoded[digest] = [raw[i:i+32].hex() for i in range(0, len(raw), 32)]
+        return list(decoded[digest])
+
+    expanded = resolve_effect_question_lists(record, read)
+    expanded.pop("effect_question_storage", None)
+    return expanded
+
+
+def check_effect_question_list_blobs(public, record):
+    verified = set()
+
+    def check(value, digest, count):
+        if digest not in verified:
+            actual, info = read_public_file(public, Path("blobs") / digest, digest=True)
+            if info.st_size != 32*count or actual != digest:
+                raise ValueError("Frozen effect question list blob changed")
+            verified.add(digest)
+        return value
+
+    resolve_effect_question_lists(record, check)
+
+
 def expand_public_decision(public, record):
+    record = expand_effect_question_lists(public, record)
     if "effect_declarations_storage" not in record:
         return record
     expanded = dict(record, effect_declarations=list(effect_declaration_rows(public, record)))
@@ -131,6 +226,9 @@ def decode_public_decision(public, contents):
 
 def public_decision_matches(public, contents, decision):
     record = json.loads(contents)
+    if "effect_question_storage" in decision:
+        return record == decision
+    record = expand_effect_question_lists(public, record)
     storage = effect_declarations_storage(record)
     if storage is None or "effect_declarations_storage" in decision:
         return record == decision
@@ -797,20 +895,35 @@ def freeze_prefix(public, destination, selected):
             receipt_roots.add(pointer["manifest"])
         for sub in ("checks","decisions"):
             result = transfer(Path(sub)/cmd)
-            if sub == "decisions":
-                record = json.loads(result.read_bytes())
-                storage = effect_declarations_storage(record)
-                if storage is not None:
-                    for chunk in storage["chunks"]:
-                        digest = chunk["sha256"]
-                        if digest not in known:
-                            transfer(Path("blobs") / digest)
-                            known.add(digest)
-                for query in effect_declaration_rows(destination, record):
-                    expression = query.get("expression")
-                    joint = expression.get("joint_output") if isinstance(expression,dict) else None
-                    if joint:
-                        copy_joint_composition(joint["certificate"])
+            if sub != "decisions":
+                continue
+            record = json.loads(result.read_bytes())
+            transferred_lists = set()
+
+            def transfer_list(value, digest, count):
+                if digest not in transferred_lists:
+                    path = Path("blobs") / digest
+                    if digest not in known:
+                        transfer(path)
+                    known.add(digest)
+                    transferred_lists.add(digest)
+                return value
+
+            resolve_effect_question_lists(record, transfer_list)
+            if transferred_lists:
+                check_effect_question_list_blobs(destination, record)
+            storage = effect_declarations_storage(record)
+            if storage is not None:
+                for chunk in storage["chunks"]:
+                    digest = chunk["sha256"]
+                    if digest not in known:
+                        transfer(Path("blobs") / digest)
+                        known.add(digest)
+            for query in effect_declaration_rows(destination, record):
+                expression = query.get("expression")
+                joint = expression.get("joint_output") if isinstance(expression,dict) else None
+                if joint:
+                    copy_joint_composition(joint["certificate"])
         ptr=Path("learning/cognitive-journal")/(e["before_ref"]+"-dispatch.json")
         dispatch = json.loads(transfer(ptr).read_bytes())
         walk(dispatch)

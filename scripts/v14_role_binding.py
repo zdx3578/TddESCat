@@ -123,7 +123,8 @@ def role_control_definition(probe, prior, previous_action):
 
 
 def checked_role_bindings(decision, check, event, prior, response, receipt, check_at, coverage, scopes, history, *,
-                          enabled=False, control_grants=None, clicked_roles=False, joint_roles=False):
+                          enabled=False, control_grants=None, clicked_roles=False, joint_roles=False,
+                          action_objects=None):
     arbitration = decision.get("task_arbitration") or {}
     relation = check.get("public_relation_feedback") or {}
     reported = relation.get("role_bindings", {})
@@ -134,7 +135,7 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
                   if "role_binding_probe" in p or p["reason"] in reasons]
     if not (candidates or contracts or reported):
         return {}
-    from scripts.v14_public_validation import receipt_boundary, semantic_digest
+    from scripts.v14_public_validation import action_object_role_obligation, receipt_boundary, semantic_digest
     from tests.bench.v14_program_process import public_context
 
     if not enabled or coverage is None or event["completion"] != "confirmed":
@@ -219,8 +220,12 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
         validation = role_validation(trials, previous)
         if probe["validation"] != validation or (previous["status"] != "unobserved" and validation is None):
             raise ValueError("Motion-role proposal changed the evidence for revalidation")
+        action_object = None if action_objects is None or joint is None else action_object_role_obligation(
+            action_objects, probe, before_ref)
+        if probe.get("action_object") != action_object:
+            raise ValueError("Joint role proposal changed its independently derived action–object obligation")
         summary, definition, grant = None, None, None
-        if previous["distinct_groups"]:
+        if previous["distinct_groups"] and (action_object is None or action_object["read"] is not None):
             if control_grants is None:
                 raise ValueError("Motion-role control has no scoped qualification registry")
             definition = role_control_definition(probe, prior, receipt(before_ref)[0]["action"])

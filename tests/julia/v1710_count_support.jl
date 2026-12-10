@@ -1,0 +1,227 @@
+using Test, TddESCat
+
+const T=TddESCat
+const COUNT_SLOTS=["SceneBefore"]
+const INPUT_COLUMNS=[("Role","before"),("Color","before"),("Integer","before"),("Integer","before")]
+const DOMAIN_COLUMNS=INPUT_COLUMNS[[1,3,4]]
+const GROUP_COLUMNS=[2,0]
+const DISTINCT_COLUMNS=[1]
+const COUNT_LAYOUT=Dict("groups"=>GROUP_COLUMNS,"distinct"=>DISTINCT_COLUMNS)
+
+function count_query(signature,evaluation,name,rows,groups;closed=true,distinct=DISTINCT_COLUMNS)
+    input=T.relation_atom!(signature,name,INPUT_COLUMNS)
+    raw_domain=T.relation_atom!(signature,name*"-range",DOMAIN_COLUMNS)
+    completion=closed ? T.relation_witness!(evaluation,"finite_domain",();
+        detail=(name,sort!(collect(keys(rows)))),events=["inventory"]) : nothing
+    table=T.RelationTable(INPUT_COLUMNS,evaluation.scope,rows,closed,closed,true,completion)
+    T.install_relation_atom!(evaluation,name,table)
+    T.observe_relation!(evaluation,name*"-range",DOMAIN_COLUMNS,
+        [(g[2],g[1],i) for (i,g) in enumerate(groups)];event_reads=["inventory"],domain_complete=true)
+    domain=T.relation_project!(signature,raw_domain,[1,0])
+    counted=T.relation_count_distinct!(signature,input,domain;groups=GROUP_COLUMNS,distinct)
+    return (;input,domain,counted,table,layout=Dict("groups"=>GROUP_COLUMNS,"distinct"=>distinct))
+end
+
+function check_count(evaluation,signature,query;direct=false,purpose=:observation)
+    if direct
+        return T.evaluate_relation(query.counted.term,evaluation,signature;slots=COUNT_SLOTS,purpose)
+    end
+    execution=T.relation_execution(query.counted.term,evaluation,signature;slots=COUNT_SLOTS,purpose)
+    step=T.advance_relation_execution!(execution,evaluation,10)
+    @test step.status==:completed
+    return step.table
+end
+
+function recount(evaluation,signature,query,actual;purpose=:observation)
+    input=T.evaluate_relation(query.input.term,evaluation,signature;slots=COUNT_SLOTS,purpose)
+    domain=T.evaluate_relation(query.domain.term,evaluation,signature;slots=COUNT_SLOTS,purpose)
+    expected=T.live_relation_table(evaluation,T.exact_count_distinct(evaluation,input,domain,query.layout))
+    @test T.same_relation(actual,expected)
+    @test all(T.relation_support(evaluation,ref)==T.relation_support(evaluation,expected.rows[row])
+        for (row,ref) in actual.rows)
+    if isnothing(input.completion_ref) || isnothing(domain.completion_ref)
+        @test isempty(actual.rows) && !actual.domain_complete
+    else
+        # Independent definition: project the live row set under the ordered
+        # columns, then count its distinct values for every live domain row.
+        project(row,columns)=Tuple(row[i+1] for i in columns)
+        from_scratch=Set((g...,length(Set(project(row,query.layout["distinct"]) for row in keys(input.rows)
+            if project(row,query.layout["groups"])==g))) for g in keys(domain.rows))
+        @test Set(keys(actual.rows))==from_scratch
+    end
+    return (;input,domain)
+end
+
+function capture_count_support(f;subdirectory=nothing)
+    isempty(ARGS) && return mktempdir(f)
+    directory=abspath(only(ARGS))
+    isnothing(subdirectory) || (directory=joinpath(directory,subdirectory))
+    isempty(readdir(mkpath(directory))) || error("Use a new count evidence directory")
+    return f(directory)
+end
+
+@testset "Ordinary projected counts carry effective row support and current proofs" begin
+    scope=T.RelationScope("episode","frame","content","query-scope","before")
+    events=Dict("inventory"=>1,"a"=>2,"b"=>3,"rows"=>4)
+    evaluation=T.RelationEvaluation(scope,events,5)
+    signature=Dict{String,Any}("schema_version"=>3,"signature_id"=>"dynamic-count-test-v1",
+        "sorts"=>Dict{String,Any}[],"operators"=>Dict{String,Any}[])
+    source(event)=T.relation_witness!(evaluation,"atom",();detail=event,events=[event])
+    a,b,s=source.(("a","b","rows"))
+    alternate=T.relation_witness!(evaluation,"or",[a,b])
+    r1=("first",4,30,1)
+    r2=("first",4,30,2)
+    r3=("first",4,30,3)
+    r4=("first",4,30,4)
+    g=(30,"first")
+    h=(10,"second")
+    p=(20,"third")
+    stages=[([r1=>s,r2=>s,r3=>s],[g,h]),([r2=>s,r3=>s],[h,g]),([r3=>s],[g]),
+        ([r4=>alternate],[p,g]),([r4=>alternate],[g,p]),(Pair{Tuple,String}[],[p,g])]
+    queries=[count_query(signature,evaluation,"stage-"*string(i),Dict{Tuple,String}(rows),groups)
+        for (i,(rows,groups)) in enumerate(stages)]
+    counts_expected=[Set([(g...,1),(h...,0)]),Set([(g...,1),(h...,0)]),Set([(g...,1)]),
+        Set([(p...,0),(g...,1)]),Set([(p...,0),(g...,1)]),Set([(p...,0),(g...,0)])]
+    grouped=nothing
+    capture_count_support() do directory
+        store=T.RunStore(directory)
+        capture=T.OperationReceipts((;store,before_ref="frame"),ReentrantLock(),Dict(),Set())
+        for (i,query) in enumerate(queries)
+            actual=Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
+                check_count(evaluation,signature,query;direct=isodd(i))
+            end
+            @test Set(keys(actual.rows))==counts_expected[i]
+            inputs=recount(evaluation,signature,query,actual)
+            current=evaluation.count_workspace[:count_distinct]
+            @test current.rows==inputs.input.rows && current.rows !== inputs.input.rows
+            @test current.completion.input==inputs.input.completion_ref
+            @test current.completion.domain==inputs.domain.completion_ref
+            @test current.contract.omitted==(3,)
+            @test current.contract.method.state==:row_witnesses
+            isnothing(grouped) && (grouped=current.grouped)
+            @test current.grouped===grouped
+            if i<6
+                @test length(grouped[g][(4,)])==[3,2,1,1,1][i]
+            else
+                @test isempty(grouped)
+            end
+        end
+        records=[T.read_json(path) for path in readdir(joinpath(directory,"learning","operations");join=true)]
+        results=[r["body"] for r in records if r["operation"]=="CountDistinct"]
+        @test length(results)==6
+        @test count(r->r["backend"]=="grouped_row_support",results)==5
+        @test all(r["count_update"]["cutoff"]==5 && r["count_update"]["purpose"]=="observation" &&
+            r["output"]["completion_valid"] for r in results)
+        captured=Set(r["count_update"]["snapshot"] for r in results)
+        @test all(isnothing(r["count_update"]["change"]) || r["count_update"]["before_snapshot"] in captured for r in results)
+        @test any(results) do r
+            edit=r["count_update"]["change"]
+            !isnothing(edit) && edit["inserted"]==edit["removed"]==1 && edit["appeared"]==edit["disappeared"]==0
+        end
+        @test any(results) do r
+            edit=r["count_update"]["change"]
+            !isnothing(edit) && edit["removed"]==edit["disappeared"]==1 && edit["inserted"]==0
+        end
+        cert=first(results)["count_update"]["certificate"]
+        @test cert["bound"]==3
+        @test cert["selected"]=="row_witnesses"
+        @test [r["status"] for r in cert["candidates"]]==["refuted","refuted","refuted","sufficient"]
+        @test cert["distinction"]["formula"]["kind"]=="successor"
+        @test cert["distinction"]["formula"]["continuation"]["kind"]=="output"
+    end
+    boolean_support=T.count_support_certificate(2)
+    @test boolean_support.selected==:row_witnesses
+    @test boolean_support.distinction.formula.kind==:output
+
+    # The ordinary expression cache hands off to current witnesses after a
+    # premise changes. The alternate proof keeps the same observed row alive.
+    actual=check_count(evaluation,signature,queries[5];direct=true)
+    T.withdraw_relation_premises!(evaluation,[a])
+    survived=check_count(evaluation,signature,queries[5];direct=true)
+    @test keys(actual.rows)==keys(survived.rows)
+    @test actual.rows[(g...,1)]!=survived.rows[(g...,1)]
+    @test T.relation_support(evaluation,survived.rows[(g...,1)]).events==Set(["b","inventory"])
+    @test length(evaluation.count_workspace[:count_distinct].grouped[g][(4,)])==1
+    recount(evaluation,signature,queries[5],survived)
+    T.withdraw_relation_premises!(evaluation,[b])
+    incomplete=check_count(evaluation,signature,queries[5];direct=true)
+    @test T.relation_member(incomplete,(g...,0))==T.unknown_truth
+    @test isempty(evaluation.count_workspace)
+    recount(evaluation,signature,queries[5],incomplete)
+
+    complete=count_query(signature,evaluation,"restored",Dict{Tuple,String}(r2=>s),[g])
+    recovered=check_count(evaluation,signature,complete;direct=true)
+    recount(evaluation,signature,complete,recovered)
+    @test recovered.domain_complete && recovered.rows[(g...,1)] isa String
+    T.withdraw_relation_premises!(evaluation,[complete.table.completion_ref])
+    @test T.relation_member(check_count(evaluation,signature,complete;direct=true),(g...,1))==T.unknown_truth
+    @test isempty(evaluation.count_workspace)
+
+    # A different cutoff, purpose or recovered proof graph starts fresh.
+    different_scope=T.RelationScope("episode","other-frame","content","query-scope","before")
+    other=T.RelationEvaluation(different_scope,events,5)
+    @test_throws ErrorException T.exact_count_distinct(other,queries[1].table,
+        T.evaluate_relation(queries[1].domain.term,evaluation,signature;slots=COUNT_SLOTS),COUNT_LAYOUT;purpose=:observation)
+    @test isempty(other.count_workspace)
+    next_cutoff=T.RelationEvaluation(scope,events,6)
+    @test isempty(next_cutoff.count_workspace)
+    isolated=count_query(signature,evaluation,"isolated",Dict{Tuple,String}(r2=>s),[g])
+    observation=check_count(evaluation,signature,isolated;direct=true)
+    previous=evaluation.count_workspace[:count_distinct].grouped
+    prediction=check_count(evaluation,signature,isolated;purpose=:prediction)
+    @test T.same_relation(observation,prediction)
+    @test evaluation.count_workspace[:count_distinct].grouped !== previous
+    wire=T.pack_cognition(evaluation)
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(wire)))
+    @test isempty(restored.count_workspace)
+    @test T.same_relation(observation,check_count(restored,signature,isolated;direct=true))
+    legacy=T.parse_json(T.JSON.json(wire))
+    node=only(r for r in legacy["nodes"] if r[1]=="struct" && legacy["types"][r[2]]==["type","RelationEvaluation"])
+    pop!(node[3])
+    @test isempty(T.unpack_cognition(legacy).count_workspace)
+end
+
+@testset "The ordered injective layout selects and executes projected witnesses" begin
+    scope=T.RelationScope("episode","frame","content","reordered-proof-layout","before")
+    evaluation=T.RelationEvaluation(scope,Dict("inventory"=>1,"older"=>2,"newer"=>3),4)
+    signature=Dict{String,Any}("schema_version"=>3,"signature_id"=>"projected-count-test-v1",
+        "sorts"=>Dict{String,Any}[],"operators"=>Dict{String,Any}[])
+    older=T.relation_witness!(evaluation,"atom",();events=["older"])
+    newer=T.relation_witness!(evaluation,"atom",();events=["newer"])
+    first=("first",4,30,1)
+    second=("first",4,30,2)
+    third=("second",2,20,5)
+    g,h=(30,"first"),(20,"second")
+    before=count_query(signature,evaluation,"first",Dict{Tuple,String}(first=>older,second=>older),[g,h];distinct=[3,1])
+    after=count_query(signature,evaluation,"second",Dict{Tuple,String}(first=>newer,third=>newer),[h,g];distinct=[3,1])
+    capture_count_support(;subdirectory="injective") do directory
+        store=T.RunStore(directory)
+        capture=T.OperationReceipts((;store,before_ref="frame"),ReentrantLock(),Dict(),Set())
+        for (query,expected) in ((before,Set([(g...,2),(h...,0)])),(after,Set([(g...,1),(h...,1)])))
+            result=Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
+                check_count(evaluation,signature,query;direct=query===before)
+            end
+            @test Set(keys(result.rows))==expected
+            inputs=recount(evaluation,signature,query,result)
+            state=evaluation.count_workspace[:count_distinct]
+            @test state.rows===nothing && state.contract.method.state==:projected_witnesses
+            @test state.contract.method.inverse==(2,4,1,3)
+            @test Dict(T.count_source_rows(state))==inputs.input.rows
+        end
+        open=count_query(signature,evaluation,"open",Dict{Tuple,String}(first=>newer),[g];distinct=[3,1],closed=false)
+        unresolved=Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
+            check_count(evaluation,signature,open;direct=true)
+        end
+        @test T.relation_member(unresolved,(g...,1))==T.unknown_truth
+        @test isempty(evaluation.count_workspace)
+        artifacts=[T.read_json(path) for path in readdir(joinpath(directory,"learning","operations");join=true)]
+        counts=[r["body"] for r in artifacts if r["operation"]=="CountDistinct"]
+        @test length(counts)==2
+        @test all(r["count_method"]["state"]=="projected_witnesses" for r in counts)
+        @test only(r["count_update"]["change"] for r in counts if r["backend"]=="grouped_row_support")==
+            Dict("inserted"=>1,"removed"=>1,"replacements"=>1,"appeared"=>1,"disappeared"=>1,"inspected"=>4)
+        missing=only(r["body"] for r in artifacts if r["operation"]=="CountDistinctUnresolved")
+        @test missing["count_method"]["missing"]==["input"]
+        @test missing["output"]["completion_ref"]===nothing
+    end
+end

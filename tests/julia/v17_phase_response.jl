@@ -17,7 +17,7 @@ function observe_response!(agenda,before,after)
     return TC.observe_relations!(agenda,before,after,effect,nothing,NamedTuple[],nothing)
 end
 
-@testset "A further ordinary phase read uses and withdraws a frozen action interpretation" begin
+@testset "An ordinary phase read reuses its frozen interpretation (dynamic=$dynamic)" for dynamic in (false,true)
     frame=fill(0x00,8,8)
     raised=copy(frame)
     raised[3:4,3:4].=0x06
@@ -28,12 +28,16 @@ end
     distinguished=response_entry(3,Dict("id"=>2),response)
     ordinary=response_entry(4,Dict("id"=>3),response)
     unread=response_entry(4,Dict("id"=>3),[frame,frame])
+    other=copy(raised)
+    other[3:4,3:4].=0x09
+    contrary=response_entry(4,Dict("id"=>3),[frame,other,frame,other,frame])
     agenda=TC.RelationAgenda()
     index=TC.DependencyIndex()
 
     function record(before,after,contracts=(),answers=Dict();dependency=index)
         TC.record_action_object!(dependency,before,after,TC.receipt_pattern(before,after),
-            "decision-"*after.event["event_id"],(),contracts,answers;interpretation_reads=true)
+            "decision-"*after.event["event_id"],(),contracts,answers;interpretation_reads=true,
+            scoped_interpretations=dynamic,dynamic_interpretations=dynamic)
     end
     for (before,after) in ((reset,first),(first,repeated))
         observe_response!(agenda,before,after)
@@ -41,7 +45,8 @@ end
     end
     function freeze_ordinary(before,after)
         context=TC.relation_context(before.observation)
-        reader=TC.phase_response_reader(agenda,before.observation,context;interpretation_index=index)
+        reader=TC.phase_response_reader(agenda,before.observation,context;interpretation_index=index,
+            dynamic_interpretations=dynamic)
         item=(;action=after.observation.action,reason="uncovered")
         phase_offer=only(TC.phase_response_experiments(agenda,before.observation,(;ranked=[item]),context;reader))
         candidates=TC.task_arbitration(item,nothing,nothing,[phase_offer],nothing;program=false,
@@ -79,13 +84,44 @@ end
     partial=record(distinguished,unread,contracts,missing;dependency=deepcopy(index))
     @test isempty(partial.interpretation_uses)
 
+    if dynamic
+        q=contract.public_query
+        distinction=q.distinction
+        @test distinction.command==ordinary.event["action"] && distinction.phase==1
+        @test distinction.point==Base.first(q.query.points) && Set([distinction.left,distinction.right])==Set([0,6])
+        tampered=merge(contract,(public_query=merge(q,(distinction=merge(distinction,(phase=0,)),)),))
+        @test_throws ErrorException TC.phase_response_readings([tampered],distinguished.observation,
+            ordinary.observation,ordinary.event,TC.receipt_pattern(distinguished,ordinary))
+        contrary_index=deepcopy(index)
+        contrary_answers=TC.phase_response_readings(contracts,distinguished.observation,contrary.observation,
+            contrary.event,TC.receipt_pattern(distinguished,contrary))
+        refuted=record(distinguished,contrary,contracts,contrary_answers;dependency=contrary_index)
+        refuted_use=only(refuted.interpretation_uses)
+        revoked=only(w for r in refuted.revisions for w in get(r,:withdrawals,()))
+        @test refuted_use.result=="refuted" && revoked.consumer==refuted_use.consumer
+        @test refuted_use.consumer in contrary_index.invalid && read.version in contrary_index.invalid
+
+        prior=TC.current_action_object_phase(index.owners[TC.action_object_owner(read.source)].origin,read.context,read.scope)
+        alternate=only(model for model in prior.models if model.kind=="preceding_command")
+        TC.register_consumer!(index,"preceding-reader",
+            (;kind=:action_object_interpretation_read,read.version,model=alternate);reads=[read.version])
+    end
+
     settled=record(distinguished,ordinary,contracts,answers)
     use=only(settled.interpretation_uses)
     @test use.result=="supported" && use.response_blob==ordinary.event["response_blob"]
     @test use.version==read.version && use.source==read.source
-    withdrawal=only(w for r in settled.revisions for w in get(r,:withdrawals,()))
-    @test withdrawal.consumer==use.consumer && withdrawal.version==read.version
-    @test withdrawal.withdrawn_at==ordinary.event["event_id"] && use.consumer in index.invalid
+    if dynamic
+        @test [w.consumer for r in settled.revisions for w in get(r,:withdrawals,())]==["preceding-reader"]
+        @test "preceding-reader" in index.invalid
+        @test use.consumer ∉ index.invalid && read.version ∉ index.invalid
+        phase=TC.current_action_object_phase(index.owners[TC.action_object_owner(read.source)].origin,read.context,read.scope)
+        @test phase.models==[read.model]
+    else
+        withdrawal=only(w for r in settled.revisions for w in get(r,:withdrawals,()))
+        @test withdrawal.consumer==use.consumer && withdrawal.version==read.version
+        @test withdrawal.withdrawn_at==ordinary.event["event_id"] && use.consumer in index.invalid
+    end
 end
 
 @testset "Distinct commands with one common endpoint keep independent legal domains" begin

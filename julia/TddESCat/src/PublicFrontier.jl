@@ -280,7 +280,21 @@ function frontier_input_information(agenda,visits,context,old,candidate)
         measure="uniform_over_confirmed_observed_interventions",unit="nats")
 end
 
-function frontier_observe!(search,agenda)
+function frontier_history_distinction(agenda,left,right,scope)
+    command=right.effects.action
+    history=relation_history_key(agenda,right.context,right.preceding;scope)
+    left.context==right.context &&
+        relation_history_key(agenda,left.context,left.preceding;scope)==history || return nothing
+    transition(row,label)=row.effects.action==label && label["id"] in row.available ?
+        (;legal=true,output=frontier_outcome(row),next=nothing) : nothing
+    result=dynamic_distinction(left,right,(command,),transition)
+    result.status==:distinguished && result.witness.kind==:output || return nothing
+    source(row,value)=(;event=relation_ref(row),before=row.effects.before_id,output=value)
+    return (;command=result.witness.label,context=right.context,scope=(;scope.width,scope.receipts),history,
+        left=source(left,result.witness.left),right=source(right,result.witness.right))
+end
+
+function frontier_observe!(search,agenda;dynamic_interpretations=false)
     index = length(agenda.samples)
     row = agenda.samples[index]
     context = row.context
@@ -290,8 +304,14 @@ function frontier_observe!(search,agenda)
     all_visits = push!(get!(Vector{Int},search.visits,context),index)
     bucket = index_frontier_observation!(search,agenda,index)
     contrasted = first(bucket)
-    frontier_outcome(agenda.samples[contrasted]) == frontier_outcome(row) && return nothing
+    previous=agenda.samples[contrasted]
+    frontier_outcome(previous)==frontier_outcome(row) && return nothing
     old = history_scope(agenda,context)
+    distinction=if dynamic_interpretations
+        candidate=frontier_history_distinction(agenda,previous,row,old)
+        isnothing(candidate) && return nothing
+        candidate
+    end
     candidates = [RelationHistoryScope(width,receipts) for receipts in (false,true)
         for width in search.allowed_widths if width >= old.width &&
         ((receipts == old.receipts && width > old.width) || (receipts && !old.receipts))]
@@ -317,10 +337,11 @@ function frontier_observe!(search,agenda)
     histories = [relation_ref.(agenda.samples[frontier_prior(agenda,agenda.samples[i].preceding,scope.width)])
         for i in (contrasted,index)]
     matrix = frontier_response_matrix(search,agenda,context)
-    return (;context,before_width=old.width,before_receipts=old.receipts,scope.width,scope.receipts,
+    result=(;context,before_width=old.width,before_receipts=old.receipts,scope.width,scope.receipts,
         history_reads=histories,response_matrix=matrix,input_information_loss=information,
         evidence=relation_ref.(agenda.samples[[contrasted,index]]),
         status=isnothing(refined) ? "unresolved" : "refined")
+    return isnothing(distinction) ? result : merge(result,(;distinction))
 end
 
 function reinterpret_endpoint_history!(agenda,refinement)

@@ -80,6 +80,26 @@ function copy_public_dependencies!(source,replica,material,known)
     end
 end
 
+function copy_replay_decision_storage!(source,replica,decision,known)
+    function copy_leaf(digest)
+        digest in known && return
+        P.write_blob(replica,P.read_blob(source,digest))==digest || error("Copied decision dependency differs")
+        push!(known,digest)
+    end
+    # These payloads are binary leaves, including when their first byte is a JSON marker.
+    if haskey(decision,"effect_question_storage")
+        P.resolve_effect_question_lists(decision) do value,digest,_
+            copy_leaf(digest)
+            return value
+        end
+    end
+    if haskey(decision,"effect_declarations_storage")
+        for chunk in P.effect_declarations_storage(decision)["chunks"]
+            copy_leaf(chunk["sha256"])
+        end
+    end
+end
+
 function replay_controller(input,entries,metrics)
     config = P.load_run_config(joinpath(input,"agent.toml"))
     compared = ("event_ref","action","read_events","expected","actual","definition_refs","effect_query_checks",
@@ -105,12 +125,17 @@ function replay_controller(input,entries,metrics)
             original = P.read_json(joinpath(input,"checks",cmd))
             ticket = P.read_json(joinpath(input,"learning","cognitive-journal",event["before_ref"]*"-dispatch.json"))
             timed!(metrics,"isolate_frozen_dispatch_dependencies") do
-                copy_public_dependencies!(source,store,ticket,known)
-                P.atomic_json(P.store_path(store,"learning","cognitive-current.json"),ticket)
                 for folder in ("decisions","predictions")
                     path=P.store_path(source,folder,cmd)
-                    isfile(path) && P.atomic_write(P.store_path(store,folder,cmd),read(path))
+                    isfile(path) || continue
+                    wire=read(path,String)
+                    if folder=="decisions" && occursin(r"\"effect_(?:declarations|question)_storage\"",wire)
+                        copy_replay_decision_storage!(source,store,P.parse_json(wire),known)
+                    end
+                    P.atomic_write(P.store_path(store,folder,cmd),wire)
                 end
+                copy_public_dependencies!(source,store,ticket,known)
+                P.atomic_json(P.store_path(store,"learning","cognitive-current.json"),ticket)
             end
             isfile(checked) && error("Replay has read a future receipt judgment")
             restored = timed!(metrics,"restore_frozen_decision_and_apply_confirmed_learning") do

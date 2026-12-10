@@ -3,9 +3,9 @@ import hashlib
 import unittest
 
 from scripts.v14_public_validation import (
-    action_object_observation, checked_action_object_unit, checked_phase_response_observation,
-    checked_receipt_endpoint_reuse, checked_sequence_phase_dependencies, receipt_endpoint_reuse_at_dispatch,
-    semantic_digest,
+    action_object_observation, checked_action_object_contract_version, checked_action_object_history_distinction,
+    checked_action_object_reads, checked_action_object_unit, checked_phase_response_observation, checked_receipt_endpoint_reuse,
+    checked_sequence_phase_dependencies, receipt_endpoint_reuse_at_dispatch, semantic_digest,
 )
 
 
@@ -16,6 +16,65 @@ class ActionObjectEvidenceTest(unittest.TestCase):
         response = dict(game_id="synthetic", guid="session", frame=frames, state="NOT_FINISHED",
                         levels_completed=0, win_levels=2, available_actions=[1, 2], full_reset=False)
         return event, response
+
+    def test_joint_role_use_requires_original_scope_and_complete_command(self):
+        command = {"id": 6, "x": 4, "y": 7}
+        first, second = [1, 2], [3, 4]
+        left, right = dict(removed=[first], added=[[2, 2]]), dict(removed=[second], added=[[4, 4]])
+        shared = dict(removed=[], added=[])
+        scope = ("public-side", "joint-role")
+        role = dict(origin=first, expected=[[[2, 2]], []], version="proof-3", issued_at="receipt-3", issued_sequence=3)
+        units = {"receipt-2": dict(role_interpretations={scope: role},
+                                   observation=dict(source=dict(event="receipt-2", before="receipt-1"),
+                                                    initial=dict(unit="original-unit")))}
+        premise = dict(training="receipt-2", training_before="receipt-1", context=scope[0], action=command, joint={},
+                       cases=[dict(origin=first, forecast="predicted", changes=[left, shared]),
+                              dict(origin=[6, 8], forecast="unread", changes=None),
+                              dict(origin=second, forecast="predicted", changes=[right, shared])])
+        read = dict(source="receipt-2", unit="original-unit", version="proof-3", issued_at="receipt-3",
+                    before_ref="receipt-3", action=command, context=scope[0], scope=scope[1],
+                    origin=first, expected=role["expected"], reads=["receipt-1", "receipt-2", "receipt-3"])
+        distinction = dict(command=command, origins=[first, second], cohort=1, left=left, right=right,
+                           changed_cohorts=[1], shared_cohorts=[2])
+        probe = dict(scope=scope[1], premise=premise, validation=dict(origin=first),
+                     action_object=dict(distinction=distinction, read=read))
+        contract = dict(question="obligation", role_binding_probe=probe)
+        decision = dict(question_contracts=[contract], task_arbitration=dict(candidates=[
+            dict(question="obligation", action=command, role_binding_probe=probe)]))
+        prediction = dict(event_reads=read["reads"], predicted_values={"question-obligation": contract})
+        event = dict(event_id="receipt-4", before_ref="receipt-3", action=command, sequence=4, response_blob="raw-confirmation")
+        answer = dict(event="receipt-4", scope=scope[1], window=dict(readable=True), anchors=[[[4, 4]], []])
+        use, = checked_action_object_reads({}, decision, prediction, event, {}, copy.deepcopy(units),
+                                           dynamic_interpretations=True, role_bindings={"obligation": answer})
+        self.assertEqual((use["version"], use["result"], use["response_blob"]), ("proof-3", "refuted", "raw-confirmation"))
+        unread = dict(answer, window=dict(readable=False))
+        self.assertEqual(checked_action_object_reads({}, decision, prediction, event, {}, copy.deepcopy(units),
+                         dynamic_interpretations=True, role_bindings={"obligation": unread}), [])
+        for altered in (None, dict(distinction, command=dict(command, x=5)), dict(distinction, shared_cohorts=[])):
+            corrupted = copy.deepcopy(decision)
+            corrupted["question_contracts"][0]["role_binding_probe"]["action_object"]["distinction"] = altered
+            with self.assertRaisesRegex(ValueError, "original action–object interpretation"):
+                checked_action_object_reads({}, corrupted, prediction, event, {}, copy.deepcopy(units),
+                                            dynamic_interpretations=True, role_bindings={"obligation": answer})
+
+    def test_history_distinction_reconstructs_the_observed_outputs(self):
+        from tests.bench.v14_program_process import public_context
+
+        scene, changed = [[0, 0], [0, 0]], [[4, 0], [0, 0]]
+        observations = [self.packet(i, action, [image]) for i, (action, image) in enumerate(
+            [(0, scene), (1, scene), (2, changed), (0, scene), (1, scene), (2, scene)], 1)]
+        rows = {e["event_id"]: (dict(e, completion="confirmed"), packet) for e, packet in observations}
+        left, right = "event-3", "event-6"
+        event = rows[right][0]
+        context = public_context(rows["event-5"][1])
+        scope = dict(width=1, receipts=False)
+        witness = dict(command=dict(id=2), context=context, scope=scope, history=[[1, -1, -1]],
+                       left=dict(event=left, before="event-2", output=[public_context(rows[left][1]), "NOT_FINISHED", False]),
+                       right=dict(event=right, before="event-5", output=[context, "NOT_FINISHED", False]))
+        refinement = dict(context=context, evidence=[left, right], before_width=1, before_receipts=False, distinction=witness)
+        self.assertEqual(checked_action_object_history_distinction(event, refinement, rows.__getitem__, scope), witness)
+        with self.assertRaisesRegex(ValueError, "two original public responses"):
+            checked_action_object_history_distinction(event, dict(refinement, distinction=None), rows.__getitem__, scope)
 
     def test_missing_endpoint_reuse_session_version_cannot_disable_a_sealed_requirement(self):
         decision = {"receipt_endpoint_reuse_version": 1}
@@ -30,6 +89,14 @@ class ActionObjectEvidenceTest(unittest.TestCase):
         self.assertFalse(receipt_endpoint_reuse_at_dispatch(decision, dict(session, frozen=True)))
         self.assertFalse(receipt_endpoint_reuse_at_dispatch({}, {}))
         self.assertFalse(receipt_endpoint_reuse_at_dispatch({"receipt_endpoint_reuse_version": 0}, {}))
+
+    def test_session_downgrade_cannot_disable_a_sealed_action_object_version(self):
+        checked_action_object_contract_version({}, 4)
+        checked_action_object_contract_version({"action_object_contract_version": 5}, 5)
+        for decision, version in (({}, 5), ({"action_object_contract_version": 5}, 4),
+                                  ({"action_object_contract_version": 5.0}, 5)):
+            with self.subTest(decision=decision, version=version), self.assertRaisesRegex(ValueError, "sealed decision"):
+                checked_action_object_contract_version(decision, version)
 
     def test_receipt_endpoint_reuse_checks_original_inputs_and_both_reader_results(self):
         base = [[0, 0], [0, 0]]

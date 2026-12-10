@@ -63,10 +63,11 @@ struct RelationEvaluation
     withdrawn::Set{String}
     dependencies::DependencyIndex
     role_slots::Int
+    count_workspace::IdDict{Symbol,NamedTuple}
 end
 
 RelationEvaluation(scope, sequences, cutoff; slot=0,dependencies=DependencyIndex(),role_slots=0) =
-    RelationEvaluation(scope,sequences,cutoff,slot,Dict(),Dict(),Dict(),IdDict(),Dict(),Set{String}(),dependencies,role_slots)
+    RelationEvaluation(scope,sequences,cutoff,slot,Dict(),Dict(),Dict(),IdDict(),Dict(),Set{String}(),dependencies,role_slots,IdDict())
 
 role_atom_name(slot,name) = string("role-slot:",slot,":",name)
 relation_slot_identity(evaluation) = evaluation.role_slots==0 ? evaluation.slot : ("before-roles",evaluation.role_slots)
@@ -455,7 +456,8 @@ function finite_relation_result(evaluation, kind, header, rows, tables; detail=n
         domain_complete,all(table->table.witnesses_complete,tables),completion,role)
 end
 
-function record_relation_operation!(evaluation,operation,tables,layout,result,backend;join=nothing,execution=nothing)
+function record_relation_operation!(evaluation,operation,tables,layout,result,backend;
+                                    join=nothing,execution=nothing,count_update=nothing,count_receipt=nothing,count_method=nothing)
     isnothing(OPERATION_RECEIPTS[]) && return result
     operation=="Join" && !isnothing(COMPRESSION_TRIAL[]) && return result
     work = sum(t->length(t.rows),tables) + length(result.rows)
@@ -470,20 +472,36 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
         end
         sources = Set{String}()
         memo = Dict{String,NamedTuple}()
+        count_evidence=!isnothing(count_update) || !isnothing(count_method)
+        with_proofs=!isnothing(join) || count_evidence
         function wire(t)
             rows = map(sort!(collect(t.rows);by=x->repr(first(x)))) do (row,ref)
                 support = relation_support(evaluation,ref;memo)
                 union!(sources,support.events)
                 base=(;values=row,sources=sort!(collect(support.events)),valid=support.valid)
-                isnothing(join) ? base : merge(base,(;witness=ref))
+                with_proofs ? merge(base,(;witness=ref)) : base
             end
             base=(;columns=t.columns,closed=t.enumerated && t.domain_complete,rows)
-            return isnothing(join) ? base : merge(base,(;scope=scope_identity(t.scope),t.enumerated,t.domain_complete,
+            with_proofs || return base
+            body=merge(base,(;scope=scope_identity(t.scope),t.enumerated,t.domain_complete,
                 t.witnesses_complete,t.completion_ref,role=string(t.role)))
+            if count_evidence && !isnothing(t.completion_ref)
+                support=relation_support(evaluation,t.completion_ref;memo)
+                union!(sources,support.events)
+                return merge(body,(;completion_sources=sort!(collect(support.events)),completion_valid=support.valid))
+            end
+            return body
         end
         inputs,output = wire.(tables),wire(result)
         info=(;backend,scope=scope_identity(evaluation.scope),layout,inputs,output,sources=sort!(collect(sources)))
         isnothing(execution) || (info=merge(info,(;execution)))
+        isnothing(count_method) || (info=merge(info,(;count_method)))
+        if !isnothing(count_update)
+            snapshot=semantic_hash(["count-distinct-input-v1",info.scope,count_update.cutoff,count_update.purpose,layout,inputs])
+            source_sequence=[[ref,evaluation.sequence_by_event[ref]] for ref in info.sources]
+            count_receipt[]=snapshot
+            info=merge(info,(;count_update=merge(count_update,(;evidence_version=2,snapshot,source_sequence))))
+        end
         if !isnothing(join)
             proof=Dict{String,Any}()
             for ref in values(result.rows)
@@ -567,22 +585,193 @@ function named_before_join_attribute(signature,registry,definitions,node,column,
     return nothing
 end
 
-function exact_count_distinct(evaluation,input,domain,layout)
+count_projection(row,columns) = Tuple(row[i+1] for i in columns)
+
+function count_support_group!(grouped,key,value,ref)
+    classes = get!(Dict{Tuple,Vector{String}},grouped,key)
+    proofs=push!(get!(Vector{String},classes,value),ref)
+    return length(proofs)==1
+end
+
+function complete_count_support(input,domain,groups,distinct)
+    grouped = Dict{Tuple,Dict{Tuple,Vector{String}}}()
+    for (row,ref) in input.rows
+        key=count_projection(row,groups)
+        haskey(domain.rows,key) || error("Count input escaped its declared group domain")
+        count_support_group!(grouped,key,count_projection(row,distinct),ref)
+    end
+    return grouped
+end
+
+# These local mathematical models use symbolic row positions and proof IDs.
+# The cache holds no input rows or evidence from any relation evaluation.
+const COUNT_SUPPORT_CERTIFICATES = (lock=ReentrantLock(),bounds=Dict{Int,NamedTuple}())
+
+function count_deletion_distinction(bound)
+    bound==1 && return nothing
+    present(n) = n > 0
+    function delete_one(n,_)
+        n == 0 && return (;legal=false)
+        next=n-1
+        return (;legal=true,next,output=Int(present(next))-Int(present(n)))
+    end
+    refined=dynamic_state_partition(0:bound,(:delete_one,),present,delete_one;complete_domain=true)
+    index=findfirst(r->r.left==bound-1 && r.right==bound && r.round>0,refined.splits)
+    return isnothing(index) ? nothing : refined.splits[index]
+end
+
+function learn_count_support(bound)
+    states=vec(collect(Iterators.product(ntuple(_->0:2,bound)...)))
+    labels=[(kind,i,proof) for i in 1:bound for (kind,proof) in
+        ((:delete,0),(:insert,1),(:insert,2),(:replace,1),(:replace,2))]
+    present(state)=any(!iszero,state)
+    proof_query(state)=(;present=present(state),proofs=Tuple(sort!(unique([ref for ref in state if ref!=0]))))
+    function change(state,label)
+        kind,i,proof=label
+        old=state[i]
+        legal=kind==:delete ? old!=0 : kind==:insert ? old==0 : old!=0 && old!=proof
+        legal || return (;legal=false)
+        next=Base.setindex(state,proof,i)
+        summary=proof_query(next)
+        return (;legal,next,output=(;count_delta=Int(summary.present)-Int(present(state)),proofs=summary.proofs))
+    end
+    stable=dynamic_state_partition(states,labels,proof_query,change;complete_domain=true)
+    reads=Dict(state=>proof_query(state) for state in states)
+    candidates=((:projection_exists,present),(:group_support_count,s->count(!iszero,s)),
+                (:projected_witnesses,proof_query),(:row_witnesses,identity))
+    reviews=map(candidates) do (candidate,summary)
+        factor=factor_query(Dict(s=>summary(s) for s in states),stable.partition;max_work=length(states))
+        if !isempty(factor.disagreements)
+            conflict=first(sort!(collect(values(factor.disagreements));by=r->(r.left,r.right)))
+            formula=dynamic_formula(conflict.left,conflict.right,reads,labels,change,length(states))
+            if !isnothing(formula)
+                return (;candidate,status=:refuted,
+                    distinction=(;conflict.left,conflict.right,summary=summary(conflict.left),formula))
+            end
+        end
+        return (;candidate,status=stable.complete && factor.sufficient ? :sufficient : :unresolved,distinction=nothing)
+    end
+    selected=findfirst(r->r.status==:sufficient,reviews)
+    return (;bound,states=length(states),labels=length(labels),complete=stable.complete,
+        distinction=count_deletion_distinction(bound),candidates=reviews,
+        selected=isnothing(selected) ? nothing : reviews[selected].candidate)
+end
+
+function count_support_certificate(bound)
+    return lock(COUNT_SUPPORT_CERTIFICATES.lock) do
+        get!(() -> learn_count_support(bound),COUNT_SUPPORT_CERTIFICATES.bounds,bound)
+    end
+end
+
+function count_support_contract(input,domain,groups,distinct,purpose)
+    isnothing(purpose) && return nothing
+    omitted=Tuple(i for i in eachindex(input.columns) if (i-1) ∉ groups && (i-1) ∉ distinct)
+    bound=isempty(omitted) ? 1 : length(omitted)==1 && input.columns[only(omitted)][1]=="Boolean" ? 2 : 3
+    certificate=count_support_certificate(bound)
+    selected=certificate.selected
+    selected in (:projected_witnesses,:row_witnesses) || return nothing
+    # The finite model supplies distinctions. The executable method also
+    # needs exact row identity for every admissible input, either retained
+    # directly or reconstructed through an inverse of the ordered projection.
+    inverse=if selected==:projected_witnesses
+        covered=(groups...,distinct...)
+        Tuple(findfirst(==(i-1),covered) for i in eachindex(input.columns))
+    else
+        nothing
+    end
+    !isnothing(inverse) && any(isnothing,inverse) && return nothing
+    key=(purpose,Tuple(input.columns),Tuple(domain.columns),Tuple(groups),Tuple(distinct),input.role,domain.role)
+    method=(;state=selected,initialize=:group_live_rows,update=:change_effective_rows,
+        changes=(:insert,:delete,:replace_proof),required=(:proofs,:input_completion,:domain_completion),
+        side_inputs=(:current_operand_rows,:current_group_rows,:current_completion_proofs),inverse)
+    return (;key,omitted=Tuple(i-1 for i in omitted),certificate,method)
+end
+
+function count_unproject(group,value,inverse)
+    values=(group...,value...)
+    return Tuple(values[i] for i in inverse)
+end
+
+function count_source_rows(prior)
+    isnothing(prior.rows) || return prior.rows
+    inverse=prior.contract.method.inverse
+    return (count_unproject(group,value,inverse)=>only(refs) for (group,classes) in prior.grouped for (value,refs) in classes)
+end
+
+function update_count_support!(prior,input,domain,groups,distinct)
+    rows=prior.rows
+    grouped=prior.grouped
+    changes=Tuple{Tuple,String,Union{Nothing,String}}[]
+    inserted=Pair{Tuple,String}[]
+    inspected=length(input.rows)
+    for (row,ref) in count_source_rows(prior)
+        inspected+=1
+        current=get(input.rows,row,nothing)
+        current==ref && continue
+        push!(changes,(row,ref,current))
+    end
+    for (row,ref) in input.rows
+        known=if isnothing(rows)
+            classes=get(grouped,count_projection(row,groups),nothing)
+            !isnothing(classes) && haskey(classes,count_projection(row,distinct))
+        else
+            haskey(rows,row)
+        end
+        known || push!(inserted,row=>ref)
+    end
+    appeared=0
+    disappeared=0
+    removed=0
+    replacements=0
+    # One batch exposes only its net change. Installing new rows first leaves
+    # the same projected value present when its last source row is replaced.
+    for (row,ref) in inserted
+        appeared+=count_support_group!(grouped,count_projection(row,groups),count_projection(row,distinct),ref)
+        isnothing(rows) || (rows[row]=ref)
+    end
+    for (row,ref,current) in changes
+        key,value=count_projection(row,groups),count_projection(row,distinct)
+        classes=grouped[key]
+        proofs=classes[value]
+        index=findfirst(==(ref),proofs)
+        isnothing(index) && return nothing
+        if isnothing(current)
+            removed+=1
+            deleteat!(proofs,index)
+            if isempty(proofs)
+                delete!(classes,value)
+                disappeared+=1
+            end
+            isempty(classes) && delete!(grouped,key)
+            isnothing(rows) || delete!(rows,row)
+        else
+            proofs[index]=current
+            replacements+=1
+            isnothing(rows) || (rows[row]=current)
+        end
+    end
+    all(key->haskey(domain.rows,key),keys(grouped)) || error("Count input escaped its declared group domain")
+    return (;inserted=length(inserted),removed,replacements,appeared,disappeared,inspected)
+end
+
+function exact_count_distinct(evaluation,input,domain,layout;purpose=nothing)
     groups, distinct = layout["groups"],layout["distinct"]
     header = distinct_count_columns(input.columns,domain.columns,groups,distinct)
     all(table->scope_identity(table.scope) == scope_identity(evaluation.scope),(input,domain)) ||
         error("Cannot count across different relation scopes")
+    workspace=evaluation.count_workspace
+    prior=isnothing(purpose) ? nothing : pop!(workspace,:count_distinct,nothing)
     if isnothing(input.completion_ref) || isnothing(domain.completion_ref)
-        return RelationTable(header,evaluation.scope,Dict(),false,false,false,nothing,relation_result_role((input,domain)))
+        incomplete=RelationTable(header,evaluation.scope,Dict(),false,false,false,nothing,relation_result_role((input,domain)))
+        isnothing(purpose) && return incomplete
+        missing=Tuple(name for (name,t) in (("input",input),("domain",domain)) if isnothing(t.completion_ref))
+        count_method=(;status=:unresolved,reason=:missing_completion,missing,cutoff=evaluation.cutoff,purpose=String(purpose))
+        return record_relation_operation!(evaluation,"CountDistinctUnresolved",[input,domain],layout,incomplete,"finite";count_method)
     end
-    grouped = Dict{Tuple,Dict{Tuple,Vector{String}}}()
-    for (row,ref) in input.rows
-        key = Tuple(row[i+1] for i in groups)
-        haskey(domain.rows,key) || error("Count input escaped its declared group domain")
-        value = Tuple(row[i+1] for i in distinct)
-        classes = get!(Dict{Tuple,Vector{String}},grouped,key)
-        push!(get!(Vector{String},classes,value),ref)
-    end
+    contract=count_support_contract(input,domain,groups,distinct,purpose)
+    reusable=!isnothing(prior) && !isnothing(contract) && prior.contract.key==contract.key
+    change=reusable ? update_count_support!(prior,input,domain,groups,distinct) : nothing
+    grouped=isnothing(change) ? complete_count_support(input,domain,groups,distinct) : prior.grouped
     rows = Dict{Tuple,Vector{String}}()
     for (key,ref) in domain.rows
         classes = get(grouped,key,nothing)
@@ -598,7 +787,28 @@ function exact_count_distinct(evaluation,input,domain,layout)
         rows[(key...,count)] = [proof]
     end
     table = finite_relation_result(evaluation,"count_distinct",header,rows,[input,domain];detail=layout)
-    return record_relation_operation!(evaluation,"CountDistinct",[input,domain],layout,table,"finite")
+    count_update=nothing
+    count_receipt=nothing
+    count_method=nothing
+    if !isnothing(contract)
+        before_completion=isnothing(change) ? nothing : prior.completion
+        before_snapshot=isnothing(change) || isnothing(prior.receipt) ? nothing : prior.receipt[]
+        completion=(;input=input.completion_ref,domain=domain.completion_ref)
+        snapshot=if contract.method.state==:row_witnesses
+            isnothing(change) ? copy(input.rows) : prior.rows
+        else
+            nothing
+        end
+        count_receipt=isnothing(OPERATION_RECEIPTS[]) ? nothing : Ref{Union{Nothing,String}}(nothing)
+        workspace[:count_distinct]=(;contract,rows=snapshot,grouped,completion,receipt=count_receipt)
+        count_update=(;contract.omitted,contract.certificate,change,before_completion,before_snapshot,completion,
+            cutoff=evaluation.cutoff,purpose=String(purpose))
+        count_method=(;status=:selected,contract.method...)
+    elseif !isnothing(purpose)
+        count_method=(;status=:unresolved,reason=:state_certificate,cutoff=evaluation.cutoff,purpose=String(purpose))
+    end
+    backend=isnothing(change) ? "finite" : "grouped_row_support"
+    return record_relation_operation!(evaluation,"CountDistinct",[input,domain],layout,table,backend;count_update,count_receipt,count_method)
 end
 
 function pure_scalar_ports(name, sorts)
@@ -754,9 +964,9 @@ function exact_expected_rows(evaluation,tables,op,header,registry,definitions)
     return finite_relation_result(evaluation,"expected_rows",header,rows,tables;detail=op["symbol"],role=:prediction)
 end
 
-function apply_relation_operator(evaluation, operation, args, layout)
+function apply_relation_operator(evaluation, operation, args, layout;purpose=nothing)
     operation == "Join" && return exact_relation_join(evaluation,args...,layout)
-    operation == "CountDistinct" && return exact_count_distinct(evaluation,args...,layout)
+    operation == "CountDistinct" && return exact_count_distinct(evaluation,args...,layout;purpose)
     input = first(args)
     header = input.columns
     rows = Dict{Tuple,Vector{String}}()
@@ -926,7 +1136,7 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
             return chosen.value
         end
         reads = empty(evaluation.reads)
-        table = apply(node,reads)
+        table = apply(node,reads;count_purpose=purpose)
         staged = @timed (;table=copy_relation_table(table),reads)
         scope=scope_identity(evaluation.scope)
         register_relation_consumer!(evaluation,semantic_hash(["relation-expression",scope,key]),
@@ -935,7 +1145,7 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
         isnothing(parent) || merge!(parent,reads)
         return table
     end
-    function apply(node,reads;range=nothing)
+    function apply(node,reads;range=nothing,count_purpose=nothing)
         node["kind"] == "Call" || error("Expected relation operator")
         name = node["operator"]
         if haskey(definitions,name)
@@ -987,7 +1197,7 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
                 members=isnothing(reads) ? values(evaluation.reads) : values(reads)
                 exact_relation_join(evaluation,args...,layout;reads=members,attribute_columns=columns)
             else
-                apply_relation_operator(evaluation,operation,args,layout)
+                apply_relation_operator(evaluation,operation,args,layout;purpose=count_purpose)
             end
             live_relation_table(evaluation,table)
         end

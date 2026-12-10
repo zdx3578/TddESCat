@@ -4977,7 +4977,7 @@ function restore_effect_evidence(prior,features,store,row,decision,recovered)
     p,_=confirmed_circuit_ticket(store,recovered)
     actual=[t["kind"]=="response" ? response_class(row) : get(features.post,t["id"],nothing) for t in p["targets"]]
     actual==recovered["actual"] || error("Restored effect evidence differs from the original receipt")
-    declarations=saved_effect_declarations(expand_public_decision!(store,decision))
+    declarations=saved_effect_declarations(expand_effect_declarations!(store,decision))
     views=effect_query_output_views(p["targets"],declarations,p["before_ref"],p["action"])
     sources=get(decision,"control_experiment_sources",())
     experiment_views=experiment_control_views(p["targets"],declarations,p["before_ref"],p["action"],sources)

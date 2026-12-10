@@ -44,6 +44,66 @@ const T = TddESCat
     end
 end
 
+@testset "Ordinary effect question lists share only byte-identical ordered contents" begin
+    mktempdir() do directory
+        store=T.RunStore(directory)
+        filename="c000000004.json"
+        path=T.store_path(store,"decisions",filename)
+        definitions=[T.content_hash(string(i)) for i in 1:(T.EFFECT_DECLARATIONS_CHUNK_ROWS+1)]
+        queries=reverse(definitions)
+        reason="distinguish_effect_definitions"
+        candidate=(;reason,subject=definitions,comparison_domain=(;unit="excluded_models",target=definitions))
+        contract=(;reason,subject=copy(definitions),queries)
+        unrelated=(;reason="uncovered",subject=definitions)
+        record=Dict{String,Any}("task_arbitration"=>(;choice=candidate,baseline=unrelated,candidates=[candidate,unrelated]),
+            "question_contracts"=>[contract])
+        expected=T.parse_json(T.JSON.json(record))
+        digest=T.write_public_decision(store,filename,record)
+        stored=T.read_json(path)
+        @test digest==T.content_hash_file(path) && T.has_effect_question_storage(path)
+        definitions_ref=stored["task_arbitration"]["choice"]["subject"]["effect_question_list"]
+        queries_ref=only(stored["question_contracts"])["queries"]["effect_question_list"]
+        @test definitions_ref != queries_ref
+        @test stored["task_arbitration"]["baseline"]["subject"]==definitions
+        @test stored["task_arbitration"]["candidates"][1]["comparison_domain"]["target"]==
+            Dict("effect_question_list"=>definitions_ref)
+        @test only(stored["question_contracts"])["subject"]==Dict("effect_question_list"=>definitions_ref)
+        @test length(stored["effect_question_storage"]["entries"])==2
+        @test T.check_decision_blobs(store,stored)===nothing && haskey(stored,"effect_question_storage")
+        @test T.read_public_decision(store,filename)==expected
+        logical=T.read_public_decision(store,filename)
+        pop!(logical["task_arbitration"]["choice"]["subject"])
+        @test logical["task_arbitration"]["candidates"][1]["subject"]==definitions
+        @test logical["task_arbitration"]["choice"]["comparison_domain"]["target"]==definitions
+        @test T.parse_json(T.JSON.json(record))==expected
+        proofs=[(;definition,holds=true) for definition in definitions[1:3]]
+        model=(;action=Dict("id"=>2),forecasts=[(;claims=proofs)],separation=1)
+        ar=T.task_arbitration((;action=Dict("id"=>1),reason="uncovered"),nothing,nothing,nothing,nothing;
+            program=false,continuing_contact=false,conditional=false,object_probes=false,contrast=model)
+        offer=only(p for p in ar.candidates if p.reason==reason)
+        @test offer.comparison_scope==T.response_digest(offer.comparison_domain)
+
+        broken=deepcopy(stored)
+        delete!(only(broken["question_contracts"]),"queries")
+        @test_throws ErrorException T.check_decision_blobs(store,broken)
+        missing=deepcopy(stored)
+        delete!(missing,"effect_question_storage")
+        @test_throws ErrorException T.expand_public_decision!(store,missing)
+        blob=T.blob_path(store,queries_ref)
+        bytes=read(blob)
+        @test length(bytes)==32*length(queries)
+        T.atomic_write(blob,bytes[1:end-1])
+        @test_throws ErrorException T.check_decision_blobs(store,stored)
+        bytes[1]⊻=0x01
+        T.atomic_write(blob,bytes)
+        @test_throws ErrorException T.read_public_decision(store,filename)
+
+        T.atomic_json(path,record)
+        @test !T.has_effect_question_storage(path)
+        @test T.read_public_decision(store,filename)==expected
+    end
+end
+
 @testset "A large effect forecast retains each claim across ordinary dispatch and recovery" begin
     mktempdir() do directory
         store=T.RunStore(directory)

@@ -17,7 +17,7 @@ if __name__ == "__main__":
 from tddesc_tools.run import runtime_paths, write_json
 from tddesc_tools.isolation import check_launch_access, run_native_solver
 from tddesc_tools.storage import record_disk_usage
-from scripts.v14_public_prefix import frozen_replay_tree, prefix_identity
+from scripts.v14_public_prefix import expand_effect_question_lists, frozen_replay_tree, prefix_identity
 from tddesc_tools.suite import learning_build_identity
 from tests.bench.check_real_public import frozen_public_experiment
 from tests.bench.measurement_audit import receipts
@@ -140,7 +140,9 @@ def run_replay(args, out, cpu):
                 feedback = json.loads((public / "checks" / fname).read_bytes())
                 assert all(feedback[k] == value for k, value in consumer["fields"].items())
                 before = samples[event["before_ref"]][1]
-                decision = json.loads((public / "decisions" / fname).read_bytes())
+                decision = expand_effect_question_lists(
+                    public, json.loads((public / "decisions" / fname).read_bytes())
+                )
                 assert frozen_public_experiment(decision, event, before, feedback, exploration_only=False)
             assert ordinary and all(row["consumer_sha256"] == cold["consumer_sha256"] for row in warm)
         costs = data["native_cost"]
