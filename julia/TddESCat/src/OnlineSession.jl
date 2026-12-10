@@ -218,6 +218,7 @@ function receipt_action_item(item;contracts=())
             hasproperty(q,:qualification_origin) && (open=merge(open,(;q.qualification_origin,q.output_revalidation)))
             hasproperty(q,:parent_predictions) && (open=merge(open,(;q.parent_predictions)))
             hasproperty(q,:residual_omissions) && (open=merge(open,(;q.residual_omissions)))
+            hasproperty(q,:output_count_reads) && (open=merge(open,(;q.output_count_reads)))
             return hasproperty(q,:output_reads) ? merge(open,(;q.output_reads)) : open
         end
     end

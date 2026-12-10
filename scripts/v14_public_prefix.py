@@ -75,6 +75,7 @@ EFFECT_CLAIM_FIELDS = (
 )
 OPTIONAL_EFFECT_CLAIM_FIELDS = (
     "open_owner", "output_reads", "qualification_origin", "parent_predictions", "joint_prediction", "residual_omissions",
+    "output_count_reads",
 )
 
 
@@ -779,11 +780,23 @@ def freeze_prefix(public, destination, selected):
         return raw
     library_files = set()
     joint_compositions = set()
+    count_receipts = set()
+    count_guards = set()
 
     def copy_joint_composition(ref):
         if ref not in joint_compositions:
             transfer(joint_composition_path(ref))
             joint_compositions.add(ref)
+
+    def copy_count_operation(link):
+        ref = link["operation"]
+        if not isinstance(ref, str) or not re.fullmatch(r"[a-f0-9]{64}", ref):
+            raise ValueError("Invalid frozen count operation")
+        if ref not in count_receipts:
+            name = Path("learning/operations") / (ref + ".json")
+            if hashlib.sha256(transfer(name).read_bytes()).hexdigest() != ref:
+                raise ValueError("Frozen count operation changed")
+            count_receipts.add(ref)
 
     def copy_library(kind, ref):
         if not isinstance(ref, str) or not re.fullmatch(r"[0-9a-f]{64}", ref):
@@ -924,6 +937,22 @@ def freeze_prefix(public, destination, selected):
                 joint = expression.get("joint_output") if isinstance(expression,dict) else None
                 if joint:
                     copy_joint_composition(joint["certificate"])
+                for link in query.get("output_count_reads", ()):
+                    copy_count_operation(link)
+                for reader in query.get("relation_reads") or ():
+                    if not isinstance(reader, dict):
+                        continue
+                    links = reader.get("count_reads", ())
+                    if not links:
+                        continue
+                    ref = reader["certificate"]
+                    if not isinstance(ref, str) or not re.fullmatch(r"[a-f0-9]{64}", ref):
+                        raise ValueError("Invalid frozen count guard certificate")
+                    if ref not in count_guards:
+                        transfer(Path("publication/constructed") / (ref + ".json"))
+                        count_guards.add(ref)
+                    for link in links:
+                        copy_count_operation(link)
         ptr=Path("learning/cognitive-journal")/(e["before_ref"]+"-dispatch.json")
         dispatch = json.loads(transfer(ptr).read_bytes())
         walk(dispatch)

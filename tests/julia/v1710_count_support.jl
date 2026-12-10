@@ -22,12 +22,71 @@ function count_query(signature,evaluation,name,rows,groups;closed=true,distinct=
     return (;input,domain,counted,table,layout=Dict("groups"=>GROUP_COLUMNS,"distinct"=>distinct))
 end
 
-function check_count(evaluation,signature,query;direct=false,purpose=:observation)
+@testset "Ordinary guard and typed output keep only their own captured request" begin
+    signature(name)=Dict{String,Any}("schema_version"=>3,"signature_id"=>name,
+        "sorts"=>[Dict{String,Any}("id"=>sort) for sort in ("Integer","Color","Boolean")],
+        "operators"=>Dict{String,Any}[])
+    guard_sig=signature("bound-count-guard")
+    condition=T.relation_condition!(guard_sig,4,2;neighbor_count=1)
+    guard_program=T.render_term(condition.term)
+    guarded=T.relation_definition(guard_program,guard_sig)
+    guard_record=Dict{String,Any}("entry"=>guarded,"connectivity"=>4,"program"=>guard_program)
+    certificate=Dict{String,Any}("candidates"=>[guard_record])
+    guard=T.RelationPredicate([guarded["stable_id"]],[guard_program],guard_sig,certificate,
+        T.semantic_hash(certificate),Dict{String,Any}[],String[])
+    frame=UInt8[1 2; 0 0]
+    source=T.GuardQueryFrame("frame",frame)
+    fragment=(family=:selection,basis=T.ColorCell[(0,0,1)])
+
+    sig=signature("bound-count-output")
+    binding=T.relation_atom!(sig,"open-role-pair",T.output_input_columns(:translation))
+    domain=T.relation_project!(sig,binding,[0])
+    count=T.relation_count_distinct!(sig,binding,domain;groups=[0],distinct=[1,2,3,4])
+    yes=T.wire_call(T.pure_scalar_operator!(sig,"true",String[]),[])
+    output=T.expected_rows_operator!(sig,[count],T.output_columns(:translation),
+        [T.wire_parameter(1),T.wire_parameter(0)],yes)
+    program=T.render_term(output.term)
+    definition=T.relation_definition(program,sig)
+    image=(;program,signature=sig)
+    structure=(;definition,row_program=program,signature=sig,library=Dict{String,Any}[])
+    relation=(;image,structure,family=:translation)
+    rows=[(7,4,8,4,2)]
+
+    mktempdir() do directory
+        store=T.RunStore(directory)
+        capture=T.OperationReceipts((;store,before_ref="frame"),ReentrantLock(),Dict(),Set())
+        branch, predicted=Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
+            ordinary=only(T.effect_guard_predictions([guard],[fragment],frame,();source,default=1))
+            image_read=T.evaluate_output_image(relation,rows,nothing,nothing,"frame")
+            return ordinary,image_read
+        end
+        @test only(branch.relations).truth=="proven"
+        @test predicted.value==(1,7)
+        guard_link=only(only(branch.relations).count_reads)
+        output_link=only(predicted.count_reads)
+        @test guard_link!=output_link
+        for (link,purpose,text) in ((guard_link,"observation",guard_program),(output_link,"prediction",program))
+            path=joinpath(directory,"learning","operations",link.operation*".json")
+            @test T.content_hash(read(path))==link.operation
+            query=T.read_json(path)["body"]["count_query"]
+            @test query["request"]["program"]==text && query["request"]["purpose"]==purpose
+            @test query["ref"]==link.node
+        end
+        capture.counts[("relations","CountDistinct")]=6
+        later=Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
+            T.evaluate_output_image(relation,rows,nothing,nothing,"frame")
+        end
+        @test later.value==predicted.value && !hasproperty(later,:count_reads)
+    end
+    @test !hasproperty(T.evaluate_output_image(relation,rows,nothing,nothing,"frame"),:count_reads)
+end
+
+function check_count(evaluation,signature,query;direct=false,purpose=:observation,count_reads=nothing)
     if direct
-        return T.evaluate_relation(query.counted.term,evaluation,signature;slots=COUNT_SLOTS,purpose)
+        return T.evaluate_relation(query.counted.term,evaluation,signature;slots=COUNT_SLOTS,purpose,count_reads)
     end
     execution=T.relation_execution(query.counted.term,evaluation,signature;slots=COUNT_SLOTS,purpose)
-    step=T.advance_relation_execution!(execution,evaluation,10)
+    step=T.advance_relation_execution!(execution,evaluation,10;count_reads)
     @test step.status==:completed
     return step.table
 end
@@ -87,9 +146,19 @@ end
         store=T.RunStore(directory)
         capture=T.OperationReceipts((;store,before_ref="frame"),ReentrantLock(),Dict(),Set())
         for (i,query) in enumerate(queries)
+            count_reads=NamedTuple[]
             actual=Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
-                check_count(evaluation,signature,query;direct=isodd(i))
+                check_count(evaluation,signature,query;direct=isodd(i),count_reads)
             end
+            readback=only(count_reads)
+            path=joinpath(directory,"learning","operations",readback.operation*".json")
+            @test T.content_hash(read(path))==readback.operation
+            node=T.read_json(path)["body"]["count_query"]
+            @test node["request"]["ref"]==readback.request && node["ref"]==readback.node
+            @test node["request"]["purpose"]=="observation" && node["request"]["scope"][2]=="frame"
+            @test node["request"]["cutoff"]==5
+            @test length(T.frozen_count_reads(count_reads,"frame",T.render_term(query.counted.term)))==1
+            @test isempty(T.frozen_count_reads(count_reads,"foreign-frame",T.render_term(query.counted.term)))
             @test Set(keys(actual.rows))==counts_expected[i]
             inputs=recount(evaluation,signature,query,actual)
             current=evaluation.count_workspace[:count_distinct]

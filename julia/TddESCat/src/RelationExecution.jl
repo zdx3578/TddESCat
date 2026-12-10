@@ -71,6 +71,7 @@ function relation_execution(term,evaluation,signature;slots,library=[],purpose=:
     all(isnothing(v) || relation_value(c[1],v) for (v,c) in zip(range,header)) || error("Invalid range value")
     nodes=NamedTuple[]
     index=Dict{Tuple,Int}()
+    request=relation_request(evaluation,slots,purpose,wire_text(root),range)
     function compile(w,r)
         w["kind"]=="Call" || error("Expected relation operator")
         name=w["operator"]
@@ -94,12 +95,13 @@ function relation_execution(term,evaluation,signature;slots,library=[],purpose=:
             inputs=[compile(arg,rng) for (arg,rng) in zip(w["args"],patterns)]
         end
         cachekey=("ranged-"*string(purpose),semantic_hash([evaluation.cutoff,relation_slot_identity(evaluation),slots,wire_text(w),r]))
-        push!(nodes,(;name,kind,layout,header=output,range=r,inputs,cachekey))
+        node=(;name,kind,layout,header=output,range=r,inputs,cachekey)
+        kind=="CountDistinct" && (node=merge(node,(count_query=relation_count_node(request,w,r,op),)))
+        push!(nodes,node)
         return index[key]=length(nodes)
     end
     compile(root,range)
-    id=semantic_hash([scope_identity(evaluation.scope),evaluation.cutoff,relation_slot_identity(evaluation),slots,String(purpose),wire_text(root),range])
-    return RelationExecution(id,purpose,scope_identity(evaluation.scope),evaluation.cutoff,evaluation.slot,nodes,RelationTable[],1,nothing,Dict(),Dict{Tuple{String,Tuple},RelationRead}[],copy(evaluation.withdrawn),0,registry,definitions,evaluation.role_slots)
+    return RelationExecution(request.ref,purpose,request.scope,evaluation.cutoff,evaluation.slot,nodes,RelationTable[],1,nothing,Dict(),Dict{Tuple{String,Tuple},RelationRead}[],copy(evaluation.withdrawn),0,registry,definitions,evaluation.role_slots)
 end
 
 function restrict_relation(evaluation,table,pattern)
@@ -245,7 +247,7 @@ function advance_resumable_join!(run,evaluation,node,args,budget)
     return (;measured.value...,info.request)
 end
 
-function advance_relation_execution!(run,evaluation,limit)
+function advance_relation_execution!(run,evaluation,limit;count_reads=nothing)
     positive_integer(limit) || throw(ArgumentError("Invalid relation execution slice"))
     live=run.scene==scope_identity(evaluation.scope) && run.cutoff==evaluation.cutoff &&
         run.slot==evaluation.slot && run.role_slots==evaluation.role_slots && run.withdrawn==evaluation.withdrawn
@@ -305,6 +307,9 @@ function advance_relation_execution!(run,evaluation,limit)
                 t=finite_relation_result(evaluation,"expected_rows",node.header,f.rows,args;detail=node.name,role=:prediction)
             end
             run.frontier=nothing
+        elseif node.kind=="CountDistinct"
+            t=apply_relation_operator(evaluation,node.kind,args,node.layout;purpose=run.purpose,
+                count_query=get(node,:count_query,nothing),count_reads)
         else
             t=apply_relation_operator(evaluation,node.kind,args,node.layout;purpose=run.purpose)
         end

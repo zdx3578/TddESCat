@@ -117,29 +117,54 @@ function relation_effect_inputs(image,bindings,before_ref;name=nothing,cases=not
     return evaluation
 end
 
-function evaluate_relation_effect(image,bindings,before_ref;kwargs...)
+function evaluate_relation_effect(image,bindings,before_ref;count_reads=nothing,kwargs...)
     evaluation=relation_effect_inputs(image,bindings,before_ref;kwargs...)
-    return execute_output_relation(image,evaluation)
+    return execute_output_relation(image,evaluation;count_reads)
 end
 
-function execute_output_relation(image,evaluation)
+function count_read_buffer(signature)
+    capture=OPERATION_RECEIPTS[]
+    isnothing(capture) && return nothing
+    available=lock(capture.lock) do
+        get(capture.counts,("relations","CountDistinct"),0)<OPERATION_RECEIPT_SAMPLE_LIMIT
+    end
+    available || return nothing
+    uses_count=any(signature["operators"]) do op
+        descriptor=get(op,"descriptor",nothing)
+        !isnothing(descriptor) && descriptor["kind"]=="CountDistinct"
+    end
+    return uses_count ? NamedTuple[] : nothing
+end
+
+function frozen_count_reads(reads,before,program)
+    (isnothing(reads) || isempty(reads)) && return ()
+    root=content_hash(program)
+    return Tuple(unique([(;row.operation,row.request,row.node) for row in reads if row.before==before && row.program==root]))
+end
+
+function execute_output_relation(image,evaluation;count_reads=nothing)
     library=get(image,:library,[])
     slots=fill("SceneBefore",max(1,evaluation.role_slots))
-    direct()=evaluate_relation(image.program,evaluation,image.signature;slots,library,purpose=:prediction)
+    isnothing(COMPRESSION_RUN[]) && return evaluate_relation(image.program,evaluation,image.signature;
+        slots,library,purpose=:prediction,count_reads)
+    direct_reads=isnothing(count_reads) ? nothing : empty(count_reads)
+    streamed_reads=isnothing(count_reads) ? nothing : empty(count_reads)
+    direct()=evaluate_relation(image.program,evaluation,image.signature;slots,library,purpose=:prediction,count_reads=direct_reads)
     function streamed()
         cursor=relation_execution(image.program,evaluation,image.signature;slots,library,purpose=:prediction)
         while true
-            r=advance_relation_execution!(cursor,evaluation,256)
+            r=advance_relation_execution!(cursor,evaluation,256;count_reads=streamed_reads)
             r.status==:completed && return r.table
             r.status==:incomplete || error("A synchronous public input changed")
         end
     end
-    isnothing(COMPRESSION_RUN[]) && return direct()
     atoms=sort!([(k,indexed_relation_range(evaluation,t,ntuple(_->nothing,length(t.columns))).digest,t.completion_ref)
         for (k,t) in evaluation.atoms];by=first)
     reads=[semantic_hash(scope_identity(evaluation.scope)),semantic_hash(atoms),semantic_hash(image.program)]
-    return compression_choice(:relation,"effect-image/"*content_hash(image.program),reads,direct,streamed,same_relation;
-        consumer="typed-public-output").value
+    chosen=compression_choice(:relation,"effect-image/"*content_hash(image.program),reads,direct,streamed,same_relation;
+        consumer="typed-public-output")
+    isnothing(count_reads) || append!(count_reads,chosen.alternate ? streamed_reads : direct_reads)
+    return chosen.value
 end
 
 function joint_role_slots(expressions)
@@ -1290,10 +1315,10 @@ function relation_definition(program,signature,library=[];slots=["SceneBefore"])
     return constructed_definition(registered_pattern(body),slots,sort,registry)
 end
 
-function relation_truth(program, signature, observed, connectivity; library=[],read_set=nothing)
+function relation_truth(program, signature, observed, connectivity; library=[],read_set=nothing,count_reads=nothing)
     ref = observed.subjects[connectivity]
     isnothing(ref) && return (; verdict=unknown_truth, witness=nothing)
-    result = evaluate_relation(program,observed.context,signature;slots=["SceneBefore"],library,read_set)
+    result = evaluate_relation(program,observed.context,signature;slots=["SceneBefore"],library,read_set,count_reads)
     verdict = relation_member(result,(ref,))
     witness = verdict == proven ? result.rows[(ref,)] : result.completion_ref
     return (; verdict,witness)
@@ -1817,8 +1842,14 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
     observed = guard_context(frame,binding,source)
     return Dict(map(zip(predicate.candidates,predicate.programs,predicate.certificate["candidates"])) do item
         ref,program,record = item
-        direct(read_set=nothing) = relation_truth(program,predicate.signature,observed,record["connectivity"];
-            library=predicate.library,read_set)
+        function direct(read_set=nothing)
+            capture=source isa GuardQueryFrame ? count_read_buffer(predicate.signature) : nothing
+            answer=relation_truth(program,predicate.signature,observed,record["connectivity"];
+                library=predicate.library,read_set,count_reads=capture)
+            (isnothing(capture) || answer.verdict==unknown_truth) && return answer
+            reads=frozen_count_reads(capture,source.event,program)
+            return isempty(reads) ? answer : merge(answer,(count_reads=reads,))
+        end
         if isnothing(COMPRESSION_RUN[]) || !haskey(observed,:predictions)
             return ref=>direct()
         end
@@ -1834,7 +1865,8 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
         if !isnothing(check) && check.value
             reads = [semantic_hash(scope_identity(observed.context.scope)),predicate.certificate_sha]
             append!(reads,[semantic_hash([r.name,r.pattern,r.digest,r.completion_ref]) for r in values(old.reads)])
-            use = compression_choice(:semantic,ref,reads,direct,()->old.answer,(a,b)->a==b;
+            same_answer(a,b)=a.verdict==b.verdict && a.witness==b.witness
+            use = compression_choice(:semantic,ref,reads,direct,()->old.answer,same_answer;
                 consumer="relation-predicate-prediction",setup_ns=old.setup_ns,setup_token=string(objectid(old.reads)),setup_allocated=old.setup_allocated,
                 lookup_ns=compression_ns(check),lookup_allocated=check.bytes)
             merge!(observed.context.reads,old.reads)

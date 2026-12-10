@@ -399,8 +399,9 @@ mutable struct OperationReceipts
     seen::Set{String}
 end
 const OPERATION_RECEIPTS = Base.ScopedValues.ScopedValue{Union{Nothing,OperationReceipts}}(nothing)
+const OPERATION_RECEIPT_SAMPLE_LIMIT = 6
 
-function record_operation!(contents,family,operation,work;limit=6,identified=false)
+function record_operation!(contents,family,operation,work;limit=OPERATION_RECEIPT_SAMPLE_LIMIT,identified=false,reference=nothing)
     capture = OPERATION_RECEIPTS[]
     isnothing(capture) && return
     lock(capture.lock) do
@@ -430,10 +431,17 @@ function record_operation!(contents,family,operation,work;limit=6,identified=fal
         end
         body = contents()
         identity = content_hash(JSON.json((;family,operation,body)))
-        identity in capture.seen && return
+        repeated=identity in capture.seen
+        repeated && isnothing(reference) && return
         raw = JSON.json((;family,operation,cutoff,body))
-        path = joinpath(directory,content_hash(raw) * ".json")
+        ref=content_hash(raw)
+        path = joinpath(directory,ref * ".json")
+        if repeated
+            isfile(path) && (reference[]=ref)
+            return
+        end
         isfile(path) || atomic_write(path,raw)
+        isnothing(reference) || (reference[]=ref)
         push!(capture.seen,identity)
         identified || (capture.counts[key] = count+1)
     end

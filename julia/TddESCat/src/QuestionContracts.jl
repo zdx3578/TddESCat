@@ -909,6 +909,7 @@ function effect_claim_prediction(q, empty_relation_reads=())
     has_claim_field(q,:open_owner) && (record=merge(record,(;open_owner=field(:open_owner))))
     has_claim_field(q,:output_reads) && (record=merge(record,(;output_reads=field(:output_reads),
         output_revalidation=field(:output_revalidation))))
+    has_claim_field(q,:output_count_reads) && (record=merge(record,(;output_count_reads=field(:output_count_reads))))
     has_claim_field(q,:qualification_origin) && (record=merge(record,(;qualification_origin=field(:qualification_origin))))
     has_claim_field(q,:parent_predictions) && (record=merge(record,(;parent_predictions=field(:parent_predictions))))
     has_claim_field(q,:joint_prediction) && (record=merge(record,(;joint_prediction=field(:joint_prediction))))

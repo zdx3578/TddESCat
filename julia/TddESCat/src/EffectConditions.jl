@@ -201,6 +201,7 @@ function effect_guard_predictions(atoms,fragments,frame,history;transients=nothi
                     row=merge(row,(methods=sort!(construction_method_calls(application["term"])),
                         method_reads=application["reads"]))
                 end
+                hasproperty(answers[id],:count_reads) && (row=merge(row,(count_reads=answers[id].count_reads,)))
                 return binding isa CountRelationBinding ? merge(row,(count_domain=binding.instance,members=binding.members)) : row
             end
             return [(;tree=(;port=slot,definition=id),truth=answers[id].verdict,

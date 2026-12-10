@@ -4,10 +4,11 @@ from fractions import Fraction
 from hashlib import sha256
 from itertools import product
 import json
+import re
 import struct
 from pathlib import Path
 
-from scripts.v14_public_prefix import read_public_decision
+from scripts.v14_public_prefix import read_public_decision_and_prediction, read_public_file
 from scripts.check_v13_process import check_command_binding, public_response
 from scripts.v14_public_validation import (
     checked_program_interface_confirmation, checked_query_contracts, checked_question_outcomes, semantic_digest,
@@ -575,6 +576,124 @@ def checked_count_changes(update, backend, snapshots):
     return "recomputed"
 
 
+def checked_count_request(info):
+    node = info["count_query"]
+    request = node["request"]
+    identity = [request[k] for k in ("scope", "cutoff", "binding", "slots", "purpose", "program", "range")]
+    verify(request["scope"] == info["scope"] and type(request["cutoff"]) is int and
+           request["purpose"] in ("prediction", "observation") and request["ref"] == semantic_digest(identity) and
+           len(node["inputs"]) == 2 and node["term"].startswith("(" + node["operator"] + " ") and
+           node["ref"] == semantic_digest([request["ref"], node["term"], node["range"], node["inputs"], node["output"]]),
+           "CountDistinct changed its typed node or original request")
+    scope = info.get("count_update") or info.get("count_method") or {}
+    if "cutoff" in scope:
+        verify(request["cutoff"] == scope["cutoff"] and request["purpose"] == scope["purpose"],
+               "CountDistinct changed its computation cutoff or purpose")
+    return node, request
+
+
+def checked_count_read(link, info, before, purpose, program, signature, operators, definitions):
+    from tests.bench.v14_numeric_process import unpack_term
+
+    node, request = checked_count_request(info)
+    op = operators.get(node["operator"], {})
+    descriptor = op.get("descriptor", {})
+    columns = {sort["id"]:sort["descriptor"]["columns"] for sort in signature["sorts"]
+               if (sort.get("descriptor") or {}).get("kind") == "relation"}
+    verify(link["request"] == request["ref"] and link["node"] == node["ref"] and request["program"] == program and
+           request["scope"][1] == before and request["scope"][-1] == "before" and request["purpose"] == purpose and
+           request["slots"] == ["SceneBefore"] and request["binding"] == 0 and
+           all(part is None for part in request["range"]) and
+           set(info["sources"]) == {before} and descriptor.get("kind") == "CountDistinct" and
+           descriptor.get("layout") == info["layout"] and op.get("inputs") == node["inputs"] and
+           op.get("output") == node["output"] and
+           [table["columns"] for table in info["inputs"]] == [columns.get(sort) for sort in node["inputs"]] and
+           info["output"]["columns"] == columns.get(node["output"]) and
+           unpack_term(node["term"], definitions) in unpack_term(program, definitions),
+           "Frozen count read does not belong to this original typed consumer")
+
+
+def checked_count_consumers(public, decision, check, prediction, event, prior):
+    from scripts.v14_public_validation import open_effect_registry, read_open_effect_value, typed_output_read_scopes
+    from tests.bench.v14_construction_process import components
+    from tests.bench.v16_relation_evidence import guard_method_replay, guard_registry
+
+    operations, guards = {}, {}
+    read_counts, adopted_counts = set(), set()
+    adopted = {proof["query_ref"] for proof in decision.get("adopted_proofs", ()) if proof.get("kind") == "effect"}
+    settled = {row["query_ref"]:row["status"] for row in check.get("effect_query_checks", ())}
+    before = event["before_ref"]
+    values = prediction.get("predicted_values", {})
+
+    def operation(link):
+        ref = link["operation"]
+        if ref not in operations:
+            verify(isinstance(ref,str) and re.fullmatch(r"[a-f0-9]{64}",ref), "Invalid original count operation reference")
+            raw, _ = read_public_file(public, Path("learning/operations")/(ref+".json"))
+            packet = json.loads(raw)
+            verify(sha256(raw).hexdigest() == ref and packet["family"] == "relations" and
+                   packet["operation"] == "CountDistinct" and packet["cutoff"] == before and "body" in packet,
+                   "Frozen count read lost its original operation receipt")
+            info = packet["body"]
+            checked_count_snapshot(info)
+            operations[ref] = info
+        return operations[ref]
+
+    for query in decision.get("effect_declarations", ()):
+        output = query.get("output_count_reads", ())
+        relations = query.get("relation_reads") or ()
+        guard_rows = [row for row in relations if isinstance(row, dict) and row.get("count_reads")]
+        if not output and not guard_rows:
+            continue
+        ref = query["query_ref"]
+        forecast = values.get("claim-"+ref, {})
+        verify(query["before_ref"] == before and query["action"] == event["action"] and
+               forecast.get("output_count_reads", ()) == output and list(forecast.get("relation_reads", ())) == list(relations),
+               "CountDistinct read changed between the forecast and dispatch")
+        links = []
+        if output:
+            expression = query["expression"]
+            cache = {"previous_action":prior.get("action_input", {}).get("id")}
+            numeric = query.get("numeric_scope")
+            verify(query["holds"] is True and query.get("joint_prediction") is None and
+                   query["value"] == read_open_effect_value(expression,query["operand"],prior["frame"][-1],cache,
+                                                            numeric_scope=values.get("numeric-scope-"+numeric) if numeric else None),
+                   "Frozen count output was not used by the selected typed prediction")
+            plan = typed_output_read_scopes(query,prior,cache)
+            verify(query["output_reads"] == forecast.get("output_reads") == plan,
+                   "CountDistinct output lost its original frozen read plan")
+            operators, definitions = open_effect_registry(expression,cache)
+            for link in output:
+                verify({k:link[k] for k in ("definition","scope")} == plan[0],
+                       "CountDistinct output changed the actual definition reader")
+                checked_count_read(link,operation(link),before,"prediction",expression["row_program"],
+                                   expression["signature"],operators,definitions)
+                links.append(("output",link["operation"]))
+        for row in guard_rows:
+            certificate = row["certificate"]
+            if certificate not in guards:
+                verify(isinstance(certificate,str) and re.fullmatch(r"[a-f0-9]{64}",certificate), "Invalid count guard certificate")
+                raw, _ = read_public_file(public,Path("publication/constructed")/(certificate+".json"))
+                packet = json.loads(raw)
+                verify(semantic_digest(packet["certificate"]) == packet["certificate_sha256"] == certificate,
+                       "CountDistinct guard certificate changed")
+                guards[certificate] = packet
+            packet = guards[certificate]
+            candidate = next((item for item in packet["certificate"]["candidates"] if item["entry"]["stable_id"] == row["definition"]), None)
+            verify(candidate is not None and row["truth"] in ("proven","disproven") and
+                   guard_method_replay(packet,candidate,prior["frame"][-1],row,components) == row["truth"],
+                   "CountDistinct guard lost its original bound query")
+            operators, definitions = guard_registry(packet,candidate["entry"])
+            for link in row["count_reads"]:
+                checked_count_read(link,operation(link),before,"observation",candidate["program"],
+                                   packet["signature"],operators,definitions)
+                links.append(("guard",link["operation"]))
+        read_counts.update(links)
+        if ref in adopted and settled.get(ref) == "supported":
+            adopted_counts.update(links)
+    return read_counts, adopted_counts
+
+
 def order_truth(a,b):
     if (a["axis"],a["domain"])!=(b["axis"],b["domain"]):
         return None
@@ -961,6 +1080,8 @@ def operation_evidence(public,state,sequence):
             rows.append((identity,item))
         elif family=="relations":
             readable=public_read_set(info["sources"],cutoff,sequence)
+            if op in ("CountDistinct","CountDistinctUnresolved") and "count_query" in info:
+                checked_count_request(info)
             if op in ("CountDistinct","CountDistinctUnresolved") and "count_method" in info and "count_update" not in info:
                 checked_count_unresolved(info)
                 state.count_updates["unresolved"]+=1
@@ -1101,6 +1222,12 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
         if coord.get("protocol_points")==4096 and 0<=x<64 and 0<=y<64:
             state.record("P22","legal_points",point)
     facts, adopted=checked_query_contracts(dec,check,pred,event,prior,response,set(seen))
+    if dec.get("effect_declarations"):
+        count_reads, count_adoptions = checked_count_consumers(public,dec,check,pred,event,prior)
+        for reader, _ in count_reads:
+            state.count_updates["ordinary_"+reader+"_read"]+=1
+        if count_adoptions:
+            state.count_updates["adopted_read"]+=len(count_adoptions)
     declarations={q.get("query_ref"):q for q in dec.get("effect_declarations",()) if q.get("query_ref")}
     current=(check.get("evidence") or {})
     if action["id"]==6 and facts:
@@ -1695,8 +1822,8 @@ def observe(public, *, audited=None):
         previous=geometry(state,public,event,prior,raw,previous,replay_row)
         command=event["command_ref"]
         if event["action"]["id"]:
-            dec=read_public_decision(public, command+".json"); check=read(public/"checks"/(command+".json"))
-            pred=read(public/"predictions"/(command+".json"))
+            dec,pred=read_public_decision_and_prediction(public,command+".json")
+            check=read(public/"checks"/(command+".json"))
             verify(check["event_ref"]==ref and dec["before_ref"]==prior_ref and dec["action"]==event["action"],
                    "Policy evidence belongs to another command")
             original_decision(public,state,event,prior,raw,seq,dec,check,pred,report)

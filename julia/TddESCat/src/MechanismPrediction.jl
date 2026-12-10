@@ -353,6 +353,11 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
                     include_head=scope.revalidate_output_head)
                 query=merge(query,(;p.output_reads,output_revalidation=validation.pending,reads=union(query.reads,validation.events)))
                 isnothing(qualification_origin) || (query=merge(query,(;qualification_origin)))
+                if holds===true && isnothing(p.joint_prediction) && !isempty(p.output_count_reads) &&
+                        hasproperty(outcome.expression,:definition) &&
+                        outcome.expression.definition["stable_id"]==first(p.output_reads).definition
+                    query=merge(query,(;p.output_count_reads))
+                end
             end
             if hasproperty(outcome.expression,:joint_output)
                 confirmation=get(feedback,(definition,qualification),nothing)
@@ -421,6 +426,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         end
         operand=operands[slot]
         output_reads=NamedTuple[]
+        output_count_reads=()
         training=nothing
         if !isnothing(output_domain) && !isnothing(action) && hasproperty(part,:output_inputs) &&
                 hasproperty(expression,:definition)
@@ -429,6 +435,11 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                 (;reads=typed_output_read_plan(expression),parents)
             end
             output_reads=bound_output_reads(plan.reads,part.output_inputs,output_domain,action,operand)
+            captured=get(part,:count_reads,())
+            if !isempty(captured) && !isempty(output_reads)
+                head=first(output_reads)
+                output_count_reads=Tuple(merge(head,read) for read in captured)
+            end
             training=plan.parents
         end
         output_origin=if typed_control_sources && !isempty(output_reads)
@@ -439,7 +450,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         end
         reads=isnothing(part) ? String[] : get(part,:reads,String[])
         isnothing(training) || isempty(training.reads) || (reads=union(reads,training.reads))
-        return (;slot,channel,slice,witness,scoped,operand,alternatives,output_reads,output_origin,
+        return (;slot,channel,slice,witness,scoped,operand,alternatives,output_reads,output_count_reads,output_origin,
             joint_prediction=isnothing(part) ? nothing : get(part,:joint_prediction,nothing),
             open_owner=isnothing(rule.effects[slot].output_relation) ? nothing : rule.id,
             numeric_scope=isnothing(images) && (isnothing(expression) || !quantity_output(part.family)) ?
@@ -1143,8 +1154,10 @@ function evaluate_output_image(relation,bindings,interfaces,previous_action,befo
     name=primary_output_atom(relation.family)
     inputs=(;name,bindings,counts=interfaces,previous_action)
     defer && return (;value=nothing,expression=relation.structure,output_inputs=inputs)
+    count_reads=isnothing(before_ref) || !hasproperty(relation.structure,:definition) ? nothing :
+        count_read_buffer(relation.image.signature)
     table=try
-        evaluate_relation_effect(relation.image,bindings,before_ref;name,interface_rows=interfaces,previous_action)
+        evaluate_relation_effect(relation.image,bindings,before_ref;name,interface_rows=interfaces,previous_action,count_reads)
     catch ex
         ex isa OverflowError || rethrow()
         return nothing
@@ -1155,6 +1168,8 @@ function evaluate_output_image(relation,bindings,interfaces,previous_action,befo
     result=(;value,expression=relation.structure,expected_rows=[row],output_complete=true)
     if hasproperty(relation.structure,:definition)
         result=merge(result,(;output_inputs=inputs))
+        certified=frozen_count_reads(count_reads,before_ref,relation.structure.row_program)
+        isempty(certified) || (result=merge(result,(count_reads=certified,)))
     end
     return result
 end

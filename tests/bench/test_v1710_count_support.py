@@ -5,7 +5,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.v14_public_validation import semantic_digest
-from tests.bench.v14_program_process import Evidence, key, operation_evidence
+from scripts.v14_public_prefix import EFFECT_CLAIM_FIELDS, expand_effect_claims
+from tests.bench.v14_program_process import Evidence, checked_count_read, key, operation_evidence
 
 
 SCOPE = ["episode", "frame", "model", "visible", "before"]
@@ -154,6 +155,41 @@ class CountUpdateEvidenceTests(unittest.TestCase):
         body["output"]["closed"] = True
         with self.assertRaisesRegex(ValueError, "unknown completion"):
             self.audit(missing)
+
+    def test_operation_request_matches_only_its_original_consumer(self):
+        body = deepcopy(self.before["body"])
+        body["sources"] = ["frame"]
+        operator = "op_count"
+        term = "(op_count (input $0) (groups $0))"
+        program = "(project "+term+")"
+        scope = dict(scope=SCOPE,cutoff=3,binding=0,slots=["SceneBefore"],purpose="observation",program=program,range=[None])
+        scope["ref"] = semantic_digest(list(scope.values()))
+        inputs, output = ["source", "domain"], "count"
+        node = dict(request=scope,term=term,operator=operator,range=[None,None],inputs=inputs,output=output)
+        node["ref"] = semantic_digest([scope["ref"],term,node["range"],inputs,output])
+        body["count_query"] = node
+        link = dict(request=scope["ref"],node=node["ref"])
+        operators = {operator:dict(inputs=inputs,output=output,descriptor=dict(kind="CountDistinct",layout=LAYOUT))}
+        signature = dict(sorts=[dict(id=name,descriptor=dict(kind="relation",columns=table["columns"]))
+                                for name,table in zip([*inputs,output],[*body["inputs"],body["output"]])])
+        checked_count_read(link,body,"frame","observation",program,signature,operators,{})
+        for before, purpose, root in (("other","observation",program), ("frame","prediction",program),
+                                       ("frame","observation","(project (input $0))")):
+            with self.assertRaisesRegex(ValueError,"original typed consumer"):
+                checked_count_read(link,body,before,purpose,root,signature,operators,{})
+        body["inputs"][0]["columns"] = [["Integer", "after"]]*3
+        with self.assertRaisesRegex(ValueError,"original typed consumer"):
+            checked_count_read(link,body,"frame","observation",program,signature,operators,{})
+
+    def test_compact_claim_carries_the_exact_output_read(self):
+        row = {field:None for field in EFFECT_CLAIM_FIELDS}
+        plan = dict(definition="definition",scope="original-scope")
+        read = dict(plan,operation="sealed",request="request",node="typed-node")
+        row.update(query_ref="query",output_reads=[plan],output_revalidation=[],output_count_reads=[read])
+        prediction = dict(predicted_values={},effect_claim_view={},query_scope=["claim-query"])
+        restored = expand_effect_claims(prediction,[row])["predicted_values"]["claim-query"]
+        self.assertEqual(restored["output_count_reads"], [read])
+        self.assertEqual(restored["output_reads"], [plan])
 
     def test_old_finite_record_does_not_owe_dynamic_evidence(self):
         old = deepcopy(self.before)

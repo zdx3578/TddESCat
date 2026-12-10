@@ -171,6 +171,12 @@ class VerifiedLedgerTests(unittest.TestCase):
         filename = self.after["command_ref"] + ".json"
         path = f"decisions/{filename}"
         decision = json.loads((self.public / path).read_bytes())
+        operation = b'{"operation":"CountDistinct"}'
+        operation_ref = sha256(operation).hexdigest()
+        operation_path = Path("learning/operations") / (operation_ref + ".json")
+        (self.public / operation_path.parent).mkdir()
+        (self.public / operation_path).write_bytes(operation)
+        decision["effect_declarations"] = [{"output_count_reads": [{"operation": operation_ref}]}]
         reason = "distinguish_effect_definitions"
         definitions = [("c2"*32), ("01"*32), ("c2"*32)]
         queries = definitions[::-1] + ["04"*32]
@@ -213,6 +219,7 @@ class VerifiedLedgerTests(unittest.TestCase):
         prefix = self.public / "retained-question-prefix"
         freeze_prefix(self.public, prefix, [self.before, self.after])
         self.assertEqual((prefix / path).read_bytes(), wire)
+        self.assertEqual((prefix / operation_path).read_bytes(), operation)
         self.assertEqual(read_public_decision(prefix, filename), logical)
         check_dispatch_seal(prefix, self.after, command)
 
