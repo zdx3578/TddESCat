@@ -2539,7 +2539,7 @@ function register_output_task!(knowledge,source_schema,model,family,root,selecto
     bank=knowledge.constructions
     haskey(bank.tasks,question) && return
     front=typed_relation_catalog(question,language.sig,language.entries,output_atoms(family),language.output,sources;
-        methods=get(language,:methods,()))
+        methods=get(language,:methods,()),share_catalog=true)
     seeds=output_construction_seeds(front,family)
     bank.tasks[question]=(;front,selector,role_layout=layout,root,family,model,parent=source_schema,accepted=Set{String}(),seeds,
         inherited=Set{String}(),base_question=question,domain=knowledge.trial_scope,
@@ -3254,7 +3254,7 @@ function stage_output_catalog!(knowledge,original,language,introduced)
     methods=get(language,:methods,())
     any(in(introduced),registered) || any(m->m["id"] in introduced,methods) || return
     front=typed_relation_catalog(original.base_question,language.sig,language.entries,
-        output_atoms(original.family),language.output,original.front.sources;methods)
+        output_atoms(original.family),language.output,original.front.sources;methods,share_catalog=true)
     union!(registered,(r.symbol for r in front.rules if r.kind==:method))
     fresh=intersect(registered,introduced)
     isempty(fresh) && return

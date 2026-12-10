@@ -24,7 +24,35 @@ function scene_prediction_definition(def,registry)
     return !isnothing(op) && get(get(op,"descriptor",Dict()),"kind",nothing)=="ExpectedRows"
 end
 
-function typed_relation_catalog(question,signature,entries,atoms,output,sources;methods=())
+const RELATION_CATALOG_CACHE = (lock=ReentrantLock(), catalog=Dict{String,NamedTuple}())
+const RELATION_CATALOG_CACHE_LIMIT = 32
+
+function typed_relation_catalog(question,signature,entries,atoms,output,sources;methods=(),share_catalog=false)
+    independent=filter(method->startswith(method["header"],"rel_") &&
+        construction_method_independent(method,question,sources),collect(methods))
+    catalog=share_catalog ? shared_relation_catalog(signature,entries,atoms,output,independent) :
+        build_relation_catalog(signature,entries,atoms,output,independent)
+    sig=catalog.signature
+    (;library,rules)=catalog
+    identity=semantic_hash(parse_json(JSON.json([question,rules,output,sort!([e["stable_id"] for e in library])])))
+    return RelationConstructionFrontier(question,identity,sig,library,rules,output,NamedTuple[],Dict(),
+        1,1,Int[],Int[],Dict(),true,Set{String}(),copy(sources))
+end
+
+function shared_relation_catalog(signature,entries,atoms,output,methods)
+    key=semantic_hash(parse_json(JSON.json([signature,entries,collect(atoms),output,methods])))
+    return lock(RELATION_CATALOG_CACHE.lock) do
+        cached=RELATION_CATALOG_CACHE.catalog
+        haskey(cached,key) && return cached[key]
+        # The grammar is read-only. Construction images own a fresh signature,
+        # and each frontier owns its sources, cursor and tested candidates.
+        catalog=build_relation_catalog(signature,entries,atoms,output,deepcopy(methods))
+        length(cached)>=RELATION_CATALOG_CACHE_LIMIT && delete!(cached,first(keys(cached)))
+        return cached[key]=catalog
+    end
+end
+
+function build_relation_catalog(signature,entries,atoms,output,independent)
     sig=deepcopy(signature)
     library=deepcopy(Dict{String,Any}[entries...])
     predicted=query_sort!(sig,output)
@@ -73,8 +101,6 @@ function typed_relation_catalog(question,signature,entries,atoms,output,sources;
     scalar_headers=Set{String}()
     callable_sorts=Set{String}()
     callable(ports)="callable/"*semantic_hash([ports["inputs"],ports["output"]])
-    independent=filter(method->startswith(method["header"],"rel_") &&
-        construction_method_independent(method,question,sources),collect(methods))
     function scalar_rules(header,params)
         header in scalar_headers && return
         push!(scalar_headers,header)
@@ -122,9 +148,7 @@ function typed_relation_catalog(question,signature,entries,atoms,output,sources;
             scalar(pair,"Boolean")],"prediction")
     end
     sort!(rules;by=r->(r.result,string(r.kind),r.symbol,Tuple(r.inputs)))
-    identity=semantic_hash(parse_json(JSON.json([question,rules,output,sort!([e["stable_id"] for e in library])])))
-    return RelationConstructionFrontier(question,identity,sig,library,rules,output,NamedTuple[],Dict(),
-        1,1,Int[],Int[],Dict(),true,Set{String}(),copy(sources))
+    return (;signature=sig,library,rules)
 end
 
 function construction_scalar_operator(name,registry,definitions)

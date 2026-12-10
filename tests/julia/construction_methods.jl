@@ -46,13 +46,29 @@ const T=TddESCat
         method=only(learned.methods)
         @test method["parameters"]==[Dict("inputs"=>["Integer","Integer"],"output"=>"Integer")]
         @test only(T.current_learning_library(dir).methods)["id"]==method["id"]
-        same=T.typed_relation_catalog("first",sig,[],["open-role-pair"],output,add_examples;methods=learned.methods)
+        same=T.typed_relation_catalog("first",sig,[],["open-role-pair"],output,add_examples;
+            methods=learned.methods,share_catalog=true)
         @test all(r->r.kind!=:method,same.rules)
 
         outside=examples("outside",x->expected(multiply,x))
-        front=T.typed_relation_catalog("outside",sig,[],["open-role-pair"],output,outside;methods=learned.methods)
+        front=T.typed_relation_catalog("outside",sig,[],["open-role-pair"],output,outside;
+            methods=learned.methods,share_catalog=true)
+        peer_sources=examples("peer",x->expected(multiply,x))
+        peer=T.typed_relation_catalog("peer",deepcopy(sig),[],["open-role-pair"],output,peer_sources;
+            methods=learned.methods,share_catalog=true)
+        ordinary=T.typed_relation_catalog("outside",sig,[],["open-role-pair"],output,outside;
+            methods=learned.methods)
+        @test front.rules === peer.rules && front.library === peer.library && front.signature === peer.signature
+        @test front.rules !== same.rules && any(r->r.kind==:method,front.rules)
+        @test front.catalog==ordinary.catalog && front.rules==ordinary.rules && front.catalog!=peer.catalog
+        @test front.sources==outside && peer.sources==peer_sources
         judge(f,work)=T.advance_relation_construction!(T.judge_constructed_output,f,work)
         early=judge(front,25)
+        @test isempty(peer.tested) && isempty(peer.terms) && !isempty(front.terms)
+        bundle=T.parse_json(T.JSON.json(T.pack_cognition((;front,peer))))
+        mirror=T.unpack_cognition(bundle)
+        @test mirror.front.rules === mirror.peer.rules && mirror.front.signature === mirror.peer.signature
+        @test mirror.front.tested !== mirror.peer.tested && mirror.front.sources==outside && mirror.peer.sources==peer_sources
         restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(front))))
         resumed=judge(restored,200)
         @test [(i.image.program,i.observation) for i in judge(front,200)]==
