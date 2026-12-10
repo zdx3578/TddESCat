@@ -6,7 +6,7 @@ import unittest
 
 from scripts.v14_public_validation import semantic_digest
 from scripts.v14_public_prefix import EFFECT_CLAIM_FIELDS, expand_effect_claims
-from tests.bench.v14_program_process import Evidence, checked_count_read, key, operation_evidence
+from tests.bench.v14_program_process import Evidence, checked_count_read, count_method_program, key, operation_evidence
 
 
 SCOPE = ["episode", "frame", "model", "visible", "before"]
@@ -82,6 +82,27 @@ def derived_count_record(record):
     return result
 
 
+def compiled_count_record(record):
+    result = derived_count_record(record)
+    body = result["body"]
+    operand, domain = body["inputs"]
+    update, method = body["count_update"], body["count_method"]
+    classes = {}
+    retained = []
+    for row in operand["rows"]:
+        group, value, _ = row["values"]
+        classes.setdefault(group, {}).setdefault(value, []).append(row["witness"])
+        retained.append([row["values"], row["witness"]])
+    classes = sorted(([[g], sorted(([[v], sorted(refs)] for v, refs in by_value.items()), key=key)]
+                      for g, by_value in classes.items()), key=key)
+    update.update(evidence_version=3,
+                  state_digest=semantic_digest(["count-support-state-v1", classes, sorted(retained, key=key)]))
+    method.update(program=count_method_program(operand["columns"], domain["columns"], body["layout"],
+                                               method["state"], method["inverse"]),
+                  executed="initial" if update["change"] is None else "step")
+    return result
+
+
 class CountUpdateEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.before = count_record("before", [([30,1,1],"first"), ([30,1,2],"first"), ([30,7,3],"first")], [30,40])
@@ -140,6 +161,25 @@ class CountUpdateEvidenceTests(unittest.TestCase):
         forged = deepcopy(after)
         forged["body"]["count_method"]["state"] = "group_support_count"
         with self.assertRaisesRegex(ValueError, "different method"):
+            self.audit(before, forged)
+
+    def test_compiled_method_is_bound_to_the_qualified_layout_and_row_witnesses(self):
+        before, after = map(compiled_count_record, (self.before, self.after))
+        self.assertEqual(self.audit(before, after), ({"initialized":1,"recomputed":1},2))
+        self.assertEqual(self.audit(after), ({"pending_prior_snapshot":1},1))
+        forged = deepcopy(after)
+        program = forged["body"]["count_method"]["program"]
+        program["step"]["body"]["args"][2]["index"] = 1
+        program["ref"] = semantic_digest({k:v for k,v in program.items() if k != "ref"})
+        with self.assertRaisesRegex(ValueError, "different typed support body"):
+            self.audit(before, forged)
+        forged = deepcopy(after)
+        forged["body"]["count_method"]["executed"] = "initial"
+        with self.assertRaisesRegex(ValueError, "different typed support body"):
+            self.audit(before, forged)
+        forged = deepcopy(after)
+        forged["body"]["count_update"]["state_digest"] = before["body"]["count_update"]["state_digest"]
+        with self.assertRaisesRegex(ValueError, "different set of effective row witnesses"):
             self.audit(before, forged)
 
     def test_unknown_source_completeness_has_no_selected_method(self):

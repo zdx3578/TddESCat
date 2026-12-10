@@ -457,6 +457,52 @@ def checked_count_method(info):
     covered = layout["groups"] + layout["distinct"]
     inverse = [covered.index(i)+1 for i in range(len(columns))] if selected == "projected_witnesses" else None
     verify(method["inverse"] == inverse, "Grouped count changed how its projection reconstructs row identity")
+    if update["evidence_version"] == 3:
+        domain = info["inputs"][1]["columns"]
+        expected = count_method_program(columns, domain, layout, selected, inverse)
+        verify(method["program"] == expected and
+               method["executed"] == ("initial" if update["change"] is None else "step"),
+               "Grouped count executed a different typed support body")
+
+
+def count_method_program(columns, domain, layout, selected, inverse):
+    layout = dict(columns=columns, domain=domain, groups=layout["groups"], distinct=layout["distinct"],
+                  state=selected, inverse=inverse)
+
+    def relation_sort(header):
+        return "rel_" + semantic_digest(dict(kind="relation", version="relation-columns-v1", columns=header))
+
+    def call(kind, *args):
+        return dict(kind="Call", operator=kind, args=list(args))
+
+    def param(index):
+        return dict(kind="Param", index=index)
+
+    operand, group_domain = map(relation_sort, (columns, domain))
+    grouped, state, row_stream, edits, change = (
+        "prog_" + semantic_digest(["count-support-v1", name, layout])
+        for name in ("groups", "state", "rows", "edits", "change")
+    )
+    ports = {}
+
+    def port(name, inputs, output):
+        ports[name] = dict(inputs=inputs, output=output)
+        return name
+
+    group = port("group_live_rows", [operand, group_domain], grouped)
+    compare = port("compare_live_rows", [row_stream, operand], edits)
+    apply = port("apply_live_row_edits", [state, edits, group_domain], change)
+    stream = port("read_" + selected, [state], row_stream)
+    grouped_body = call(group, param(0), param(1))
+    if selected == "projected_witnesses":
+        init = call(port("keep_projected_witnesses", [grouped], state), grouped_body)
+    else:
+        init = call(port("retain_row_witnesses", [grouped, operand], state), grouped_body, param(0))
+    initial = dict(parameters=[operand, group_domain], result=state, body=init)
+    step = dict(parameters=[state, operand, group_domain], result=change,
+                body=call(apply, param(0), call(compare, call(stream, param(0)), param(1)), param(2)))
+    material = dict(version="count-support-v1", initial=initial, step=step, ports=ports)
+    return dict(material, ref=semantic_digest(material))
 
 
 def checked_count_unresolved(info):
@@ -478,7 +524,7 @@ def checked_count_snapshot(info):
     update, layout, scope = info["count_update"], info["layout"], info["scope"]
     source_order = update["source_sequence"]
     version = update["evidence_version"]
-    verify(type(version) is int and version in (1,2) and
+    verify(type(version) is int and version in (1,2,3) and
            type(update["cutoff"]) is int and update["purpose"] in ("observation", "prediction") and
            [ref for ref, _ in source_order] == sorted(set(info["sources"])) and
            all(type(position) is int and position < update["cutoff"] for _, position in source_order),
@@ -491,10 +537,10 @@ def checked_count_snapshot(info):
                for order in (projection, distinct)) and
            [headers[0][i] for i in projection] == headers[1] and
            output["columns"] == headers[1] + [["Integer", "timeless"]] and
-           (version == 2 or update["omitted"]) and
+           (version >= 2 or update["omitted"]) and
            update["omitted"] == [i for i in range(width) if i not in projection and i not in distinct],
            "Grouped count changed its ordered projection")
-    if version == 2:
+    if version >= 2:
         checked_count_method(info)
 
     def witness(kind, parents, detail):
@@ -522,6 +568,14 @@ def checked_count_snapshot(info):
         group, value = (tuple(row[i] for i in order) for order in (projection, distinct))
         verify(group in domain_rows, "Grouped count escaped its group domain")
         grouped[group][value].append(proof)
+    if version == 3:
+        classes = sorted(([group, sorted(([value, sorted(r["witness"] for r in alternatives)]
+                                          for value, alternatives in members.items()), key=key)]
+                          for group, members in grouped.items()), key=key)
+        retained = (sorted(([row, proof["witness"]] for row, proof in input_rows.items()), key=key)
+                    if info["count_method"]["state"] == "row_witnesses" else None)
+        verify(update["state_digest"] == semantic_digest(["count-support-state-v1", classes, retained]),
+               "Grouped count stored a different set of effective row witnesses")
     verify(result_rows.keys() == {g + (len(grouped.get(g, ())),) for g in domain_rows},
            "Grouped count differs from the full live input projection")
     for group, proof in domain_rows.items():

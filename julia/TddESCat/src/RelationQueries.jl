@@ -473,7 +473,7 @@ end
 
 function record_relation_operation!(evaluation,operation,tables,layout,result,backend;
                                     join=nothing,execution=nothing,count_update=nothing,count_receipt=nothing,
-                                    count_method=nothing,count_query=nothing,count_reads=nothing)
+                                    count_method=nothing,count_state=nothing,count_query=nothing,count_reads=nothing)
     isnothing(OPERATION_RECEIPTS[]) && return result
     operation=="Join" && !isnothing(COMPRESSION_TRIAL[]) && return result
     work = sum(t->length(t.rows),tables) + length(result.rows)
@@ -521,7 +521,8 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
             snapshot=semantic_hash(["count-distinct-input-v1",info.scope,count_update.cutoff,count_update.purpose,layout,inputs])
             source_sequence=[[ref,evaluation.sequence_by_event[ref]] for ref in info.sources]
             count_receipt[]=snapshot
-            info=merge(info,(;count_update=merge(count_update,(;evidence_version=2,snapshot,source_sequence))))
+            state_digest=count_support_digest(count_state)
+            info=merge(info,(;count_update=merge(count_update,(;evidence_version=3,snapshot,source_sequence,state_digest))))
         end
         if !isnothing(join)
             proof=Dict{String,Any}()
@@ -632,6 +633,8 @@ end
 # These local mathematical models use symbolic row positions and proof IDs.
 # The cache holds no input rows or evidence from any relation evaluation.
 const COUNT_SUPPORT_CERTIFICATES = (lock=ReentrantLock(),bounds=Dict{Int,NamedTuple}())
+const COUNT_SUPPORT_PLANS = (lock=ReentrantLock(),plans=Dict{Tuple,NamedTuple}())
+const COUNT_SUPPORT_PLAN_LIMIT = 32
 
 function count_deletion_distinction(bound)
     bound==1 && return nothing
@@ -720,31 +723,32 @@ end
 
 function count_source_rows(prior)
     isnothing(prior.rows) || return prior.rows
-    inverse=prior.contract.method.inverse
-    return (count_unproject(group,value,inverse)=>only(refs) for (group,classes) in prior.grouped for (value,refs) in classes)
+    return count_projected_rows(prior.grouped,prior.contract.method.inverse)
 end
 
-function update_count_support!(prior,input,domain,groups,distinct)
-    rows=prior.rows
-    grouped=prior.grouped
+function count_projected_rows(grouped,inverse)
+    return (count_unproject(group,value,inverse)=>only(refs) for (group,classes) in grouped for (value,refs) in classes)
+end
+
+function count_input_edits(previous,input)
     changes=Tuple{Tuple,String,Union{Nothing,String}}[]
     inserted=Pair{Tuple,String}[]
     inspected=length(input.rows)
-    for (row,ref) in count_source_rows(prior)
+    for (row,ref) in previous.rows
         inspected+=1
         current=get(input.rows,row,nothing)
         current==ref && continue
         push!(changes,(row,ref,current))
     end
     for (row,ref) in input.rows
-        known=if isnothing(rows)
-            classes=get(grouped,count_projection(row,groups),nothing)
-            !isnothing(classes) && haskey(classes,count_projection(row,distinct))
-        else
-            haskey(rows,row)
-        end
-        known || push!(inserted,row=>ref)
+        previous.contains(row) || push!(inserted,row=>ref)
     end
+    return (;changes,inserted,inspected)
+end
+
+function apply_count_support_edits!(state,edits,domain,groups,distinct)
+    rows,grouped=state.rows,state.grouped
+    changes,inserted,inspected=edits.changes,edits.inserted,edits.inspected
     appeared=0
     disappeared=0
     removed=0
@@ -780,6 +784,99 @@ function update_count_support!(prior,input,domain,groups,distinct)
     return (;inserted=length(inserted),removed,replacements,appeared,disappeared,inspected)
 end
 
+function compile_count_body(body,operators,registry,params,result)
+    wire_sort(body,registry;params)==result || error("Count method result sort differs")
+    function lower(term)
+        if term["kind"]=="Param"
+            index=term["index"]+1
+            return args->args[index]
+        end
+        operator=operators[term["operator"]].execute
+        arguments=Tuple(lower(arg) for arg in term["args"])
+        return args->operator(map(argument->argument(args),arguments)...)
+    end
+    return lower(body)
+end
+
+function count_body_evidence(term)
+    kind=term["kind"]
+    kind=="Param" && return (;kind,index=term["index"])
+    return (;kind,operator=term["operator"],args=Tuple(count_body_evidence(arg) for arg in term["args"]))
+end
+
+function compile_count_support(key)
+    columns,domain,groups,distinct,selected,inverse=key
+    layout=(;columns,domain,groups,distinct,state=string(selected),inverse)
+    relation_sort(cols)="rel_"*semantic_hash((;kind="relation",version="relation-columns-v1",columns=cols))
+    nominal_sort(name)="prog_"*semantic_hash(["count-support-v1",name,layout])
+    operand,group_domain=relation_sort(columns),relation_sort(domain)
+    grouped,state,row_stream,edits,change=nominal_sort.(("groups","state","rows","edits","change"))
+    port(inputs,output,execute)=(;inputs,output,execute)
+    operators=Dict{String,NamedTuple}(
+        "group_live_rows"=>port([operand,group_domain],grouped,
+            (input,keys)->complete_count_support(input,keys,groups,distinct)),
+        "compare_live_rows"=>port([row_stream,operand],edits,count_input_edits),
+        "apply_live_row_edits"=>port([state,edits,group_domain],change,
+            (prior,edits,keys)->apply_count_support_edits!(prior,edits,keys,groups,distinct)))
+    param=wire_parameter
+    call(name,args...)=wire_call(name,collect(args))
+    groups_body=call("group_live_rows",param(0),param(1))
+    if selected==:projected_witnesses
+        operators["keep_projected_witnesses"]=port([grouped],state,groups->(;rows=nothing,grouped=groups))
+        function projected(prior)
+            function contains(row)
+                classes=get(prior.grouped,count_projection(row,groups),nothing)
+                return !isnothing(classes) && haskey(classes,count_projection(row,distinct))
+            end
+            return (;rows=count_projected_rows(prior.grouped,inverse),contains)
+        end
+        operators["read_projected_witnesses"]=port([state],row_stream,projected)
+        initialize=call("keep_projected_witnesses",groups_body)
+        previous=call("read_projected_witnesses",param(0))
+    else
+        operators["retain_row_witnesses"]=port([grouped,operand],state,
+            (groups,input)->(;rows=copy(input.rows),grouped=groups))
+        operators["read_row_witnesses"]=port([state],row_stream,
+            prior->(;prior.rows,contains=row->haskey(prior.rows,row)))
+        initialize=call("retain_row_witnesses",groups_body,param(0))
+        previous=call("read_row_witnesses",param(0))
+    end
+    update=call("apply_live_row_edits",param(0),call("compare_live_rows",previous,param(1)),param(2))
+    ports=Dict(name=>Dict("inputs"=>port.inputs,"output"=>port.output) for (name,port) in operators)
+    initial=(;parameters=(operand,group_domain),result=state,body=count_body_evidence(initialize))
+    step=(;parameters=(state,operand,group_domain),result=change,body=count_body_evidence(update))
+    sealed_ports=(; (Symbol(name)=>(;inputs=Tuple(port["inputs"]),output=port["output"])
+        for (name,port) in sort!(collect(ports);by=first))...)
+    material=(;version="count-support-v1",initial,step,ports=sealed_ports)
+    program=merge(material,(;ref=semantic_hash(material)))
+    init=compile_count_body(initialize,operators,ports,initial.parameters,initial.result)
+    advance=compile_count_body(update,operators,ports,step.parameters,step.result)
+    return (;program,init,advance)
+end
+
+function count_support_plan(contract)
+    _,columns,domain,groups,distinct,_,_=contract.key
+    key=(columns,domain,groups,distinct,contract.method.state,contract.method.inverse)
+    # Only the checked wire and its code are shared here. Rows and witnesses
+    # stay in the evaluation that owns their cutoff and scope.
+    return lock(COUNT_SUPPORT_PLANS.lock) do
+        plans=COUNT_SUPPORT_PLANS.plans
+        previous=get(plans,key,nothing)
+        isnothing(previous) || return previous
+        plan=compile_count_support(key)
+        length(plans)>=COUNT_SUPPORT_PLAN_LIMIT && delete!(plans,first(keys(plans)))
+        plans[key]=plan
+        return plan
+    end
+end
+
+function count_support_digest(state)
+    classes=sort!([[group,sort!([[value,sort(proofs)] for (value,proofs) in values];by=canonical_bytes)]
+        for (group,values) in state.grouped];by=canonical_bytes)
+    rows=isnothing(state.rows) ? nothing : sort!([[row,ref] for (row,ref) in state.rows];by=canonical_bytes)
+    return semantic_hash(["count-support-state-v1",classes,rows])
+end
+
 function exact_count_distinct(evaluation,input,domain,layout;purpose=nothing,count_query=nothing,count_reads=nothing)
     groups, distinct = layout["groups"],layout["distinct"]
     header = distinct_count_columns(input.columns,domain.columns,groups,distinct)
@@ -796,8 +893,10 @@ function exact_count_distinct(evaluation,input,domain,layout;purpose=nothing,cou
     end
     contract=count_support_contract(input,domain,groups,distinct,purpose)
     reusable=!isnothing(prior) && !isnothing(contract) && prior.contract.key==contract.key
-    change=reusable ? update_count_support!(prior,input,domain,groups,distinct) : nothing
-    grouped=isnothing(change) ? complete_count_support(input,domain,groups,distinct) : prior.grouped
+    plan=reusable ? prior.plan : isnothing(contract) ? nothing : count_support_plan(contract)
+    change=reusable ? plan.advance((prior,input,domain)) : nothing
+    count_state=isnothing(plan) ? nothing : isnothing(change) ? plan.init((input,domain)) : prior
+    grouped=isnothing(count_state) ? complete_count_support(input,domain,groups,distinct) : count_state.grouped
     rows = Dict{Tuple,Vector{String}}()
     for (key,ref) in domain.rows
         classes = get(grouped,key,nothing)
@@ -820,22 +919,17 @@ function exact_count_distinct(evaluation,input,domain,layout;purpose=nothing,cou
         before_completion=isnothing(change) ? nothing : prior.completion
         before_snapshot=isnothing(change) || isnothing(prior.receipt) ? nothing : prior.receipt[]
         completion=(;input=input.completion_ref,domain=domain.completion_ref)
-        snapshot=if contract.method.state==:row_witnesses
-            isnothing(change) ? copy(input.rows) : prior.rows
-        else
-            nothing
-        end
         count_receipt=isnothing(OPERATION_RECEIPTS[]) ? nothing : Ref{Union{Nothing,String}}(nothing)
-        workspace[:count_distinct]=(;contract,rows=snapshot,grouped,completion,receipt=count_receipt)
+        workspace[:count_distinct]=(;contract,plan,count_state.rows,grouped,completion,receipt=count_receipt)
         count_update=(;contract.omitted,contract.certificate,change,before_completion,before_snapshot,completion,
             cutoff=evaluation.cutoff,purpose=String(purpose))
-        count_method=(;status=:selected,contract.method...)
+        count_method=(;status=:selected,contract.method...,plan.program,executed=isnothing(change) ? "initial" : "step")
     elseif !isnothing(purpose)
         count_method=(;status=:unresolved,reason=:state_certificate,cutoff=evaluation.cutoff,purpose=String(purpose))
     end
     backend=isnothing(change) ? "finite" : "grouped_row_support"
     return record_relation_operation!(evaluation,"CountDistinct",[input,domain],layout,table,backend;
-        count_update,count_receipt,count_method,count_query,count_reads)
+        count_update,count_receipt,count_method,count_state,count_query,count_reads)
 end
 
 function pure_scalar_ports(name, sorts)

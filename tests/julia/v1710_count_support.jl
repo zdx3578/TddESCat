@@ -186,6 +186,7 @@ end
     counts_expected=[Set([(g...,1),(h...,0)]),Set([(g...,1),(h...,0)]),Set([(g...,1)]),
         Set([(p...,0),(g...,1)]),Set([(p...,0),(g...,1)]),Set([(p...,0),(g...,0)])]
     grouped=nothing
+    compiled=nothing
     capture_count_support() do directory
         store=T.RunStore(directory)
         capture=T.OperationReceipts((;store,before_ref="frame"),ReentrantLock(),Dict(),Set())
@@ -197,7 +198,8 @@ end
             readback=only(count_reads)
             path=joinpath(directory,"learning","operations",readback.operation*".json")
             @test T.content_hash(read(path))==readback.operation
-            node=T.read_json(path)["body"]["count_query"]
+            operation=T.read_json(path)["body"]
+            node=operation["count_query"]
             @test node["request"]["ref"]==readback.request && node["ref"]==readback.node
             @test node["request"]["purpose"]=="observation" && node["request"]["scope"][2]=="frame"
             @test node["request"]["cutoff"]==5
@@ -211,6 +213,13 @@ end
             @test current.completion.domain==inputs.domain.completion_ref
             @test current.contract.omitted==(3,)
             @test current.contract.method.state==:row_witnesses
+            isnothing(compiled) && (compiled=current.plan)
+            @test current.plan===compiled
+            @test operation["count_update"]["evidence_version"]==3
+            @test operation["count_update"]["state_digest"]==T.count_support_digest(current)
+            @test operation["count_method"]["program"]["ref"]==compiled.program.ref
+            @test operation["count_method"]["executed"]==(i==1 ? "initial" : "step")
+            @test compiled.program.initial.body.operator=="retain_row_witnesses"
             isnothing(grouped) && (grouped=current.grouped)
             @test current.grouped===grouped
             if i<6
@@ -280,14 +289,21 @@ end
     @test isempty(next_cutoff.count_workspace)
     isolated=count_query(signature,evaluation,"isolated",Dict{Tuple,String}(r2=>s),[g])
     observation=check_count(evaluation,signature,isolated;direct=true)
-    previous=evaluation.count_workspace[:count_distinct].grouped
+    previous=evaluation.count_workspace[:count_distinct]
     prediction=check_count(evaluation,signature,isolated;purpose=:prediction)
     @test T.same_relation(observation,prediction)
-    @test evaluation.count_workspace[:count_distinct].grouped !== previous
+    prediction_state=evaluation.count_workspace[:count_distinct]
+    @test prediction_state.plan===previous.plan
+    @test prediction_state.grouped !== previous.grouped
     wire=T.pack_cognition(evaluation)
     restored=T.unpack_cognition(T.parse_json(T.JSON.json(wire)))
     @test isempty(restored.count_workspace)
     @test T.same_relation(observation,check_count(restored,signature,isolated;direct=true))
+    operands=recount(restored,signature,isolated,observation)
+    reopened=T.exact_count_distinct(restored,operands.input,operands.domain,isolated.layout;purpose=:observation)
+    @test T.same_relation(observation,reopened)
+    @test restored.count_workspace[:count_distinct].plan===previous.plan
+    @test restored.count_workspace[:count_distinct].grouped !== previous.grouped
     legacy=T.parse_json(T.JSON.json(wire))
     node=only(r for r in legacy["nodes"] if r[1]=="struct" && legacy["types"][r[2]]==["type","RelationEvaluation"])
     pop!(node[3])
@@ -320,6 +336,13 @@ end
             @test state.rows===nothing && state.contract.method.state==:projected_witnesses
             @test state.contract.method.inverse==(2,4,1,3)
             @test Dict(T.count_source_rows(state))==inputs.input.rows
+            method=state.plan.program
+            @test method.initial.body.operator=="keep_projected_witnesses"
+            @test method.step.body.args[2].args[1].operator=="read_projected_witnesses"
+            wire=T.parse_json(T.canonical_bytes(method))
+            step=wire["step"]
+            @test T.wire_sort(step["body"],wire["ports"];params=step["parameters"])==step["result"]
+            @test_throws ErrorException T.wire_sort(step["body"],wire["ports"];params=reverse(step["parameters"]))
         end
         open=count_query(signature,evaluation,"open",Dict{Tuple,String}(first=>newer),[g];distinct=[3,1],closed=false)
         unresolved=Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
