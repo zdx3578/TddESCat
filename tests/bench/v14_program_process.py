@@ -457,7 +457,7 @@ def checked_count_method(info):
     covered = layout["groups"] + layout["distinct"]
     inverse = [covered.index(i)+1 for i in range(len(columns))] if selected == "projected_witnesses" else None
     verify(method["inverse"] == inverse, "Grouped count changed how its projection reconstructs row identity")
-    if update["evidence_version"] == 3:
+    if update["evidence_version"] >= 3:
         domain = info["inputs"][1]["columns"]
         expected = count_method_program(columns, domain, layout, selected, inverse)
         verify(method["program"] == expected and
@@ -524,7 +524,7 @@ def checked_count_snapshot(info):
     update, layout, scope = info["count_update"], info["layout"], info["scope"]
     source_order = update["source_sequence"]
     version = update["evidence_version"]
-    verify(type(version) is int and version in (1,2,3) and
+    verify(type(version) is int and version in (1,2,3,4) and
            type(update["cutoff"]) is int and update["purpose"] in ("observation", "prediction") and
            [ref for ref, _ in source_order] == sorted(set(info["sources"])) and
            all(type(position) is int and position < update["cutoff"] for _, position in source_order),
@@ -568,7 +568,7 @@ def checked_count_snapshot(info):
         group, value = (tuple(row[i] for i in order) for order in (projection, distinct))
         verify(group in domain_rows, "Grouped count escaped its group domain")
         grouped[group][value].append(proof)
-    if version == 3:
+    if version >= 3:
         classes = sorted(([group, sorted(([value, sorted(r["witness"] for r in alternatives)]
                                           for value, alternatives in members.items()), key=key)]
                           for group, members in grouped.items()), key=key)
@@ -628,6 +628,48 @@ def checked_count_changes(update, backend, snapshots):
                     inspected=len(old)+len(new))
     verify(change == expected, "Grouped count confused a row edit, proof replacement or support zero crossing")
     return "recomputed"
+
+
+def checked_count_output(info):
+    update, output, query = info["count_update"], info["output"], info.get("count_query")
+    verify(query and query["range"] == [None] * len(output["columns"]) and
+           output["witnesses_complete"] is True and output["completion_valid"] is True and
+           all(row["valid"] is True for row in output["rows"]) and
+           "output_snapshot" in update and "output_transition" in update,
+           "Count output transition requires the original whole typed result and current proofs")
+    snapshot = semantic_digest(["count-distinct-output-v1", query["ref"], output])
+    verify(snapshot == update["output_snapshot"], "Count output snapshot digest differs")
+    transition = update["output_transition"]
+    if transition is not None:
+        verify(update["change"] is not None and update["before_snapshot"] and
+               set(transition) == {"operation", "before", "edits"} and
+               re.fullmatch(r"[0-9a-f]{64}", transition["operation"]) and
+               re.fullmatch(r"[0-9a-f]{64}", transition["before"]) and transition["before"] != snapshot,
+               "Count output lost its original transition predecessor")
+    return dict(node=query["ref"], snapshot=snapshot, transition=transition,
+                input=update["snapshot"], before_input=update["before_snapshot"], completion=output["completion_ref"],
+                rows={tuple(row["values"]): row["witness"] for row in output["rows"]})
+
+
+def checked_count_output_change(current, outputs, operations):
+    transition = current["transition"]
+    previous = outputs.get(transition["operation"])
+    if previous is None:
+        verify(transition["operation"] not in operations, "Count output predecessor is a different operation")
+        return "pending_output_predecessor"
+    verify(previous["node"] == current["node"] and previous["capture_cutoff"] == current["capture_cutoff"] and
+           previous["snapshot"] == transition["before"] and previous["input"] == current["before_input"],
+           "Count output predecessor has a different typed node, cutoff, or snapshot")
+    if not previous["readable"]:
+        return "pending_output_predecessor"
+    old, new = previous["rows"], current["rows"]
+    expected = dict(removed=sorted(([row, old[row]] for row in old.keys()-new.keys()), key=key),
+                    inserted=sorted(([row, new[row]] for row in new.keys()-old.keys()), key=key),
+                    replaced=sorted(([row, old[row], new[row]] for row in old.keys() & new.keys()
+                                     if old[row] != new[row]), key=key),
+                    completion=dict(before=previous["completion"], after=current["completion"]))
+    verify(key(expected) == key(transition["edits"]), "Count output changed a row, proof replacement, or completion edit")
+    return "recomputed_output_transition"
 
 
 def checked_count_request(info):
@@ -1120,12 +1162,14 @@ def transition(info,state,ref):
 def operation_evidence(public,state,sequence):
     rows, order_versions = [],defaultdict(list)
     count_snapshots, count_changes = {}, []
+    count_outputs, operation_refs = {}, set()
     for path in sorted((public/"learning"/"operations").glob("*.json")):
         raw=path.read_bytes(); item=json.loads(raw)
         if item.get("status") in ("omitted_size","sample_limit"):
             state.omitted[item["operation"]+"/"+item["status"]]+=1
             continue
         verify(sha256(raw).hexdigest()==path.stem,"Operation receipt content digest differs")
+        operation_refs.add(path.stem)
         cutoff,info=item["cutoff"],item["body"]
         verify(cutoff in sequence,"Production operation refers to a missing public prefix")
         identity={"cutoff":cutoff,"operation_sha256":path.stem}
@@ -1142,6 +1186,9 @@ def operation_evidence(public,state,sequence):
             elif op=="CountDistinct" and "completion_ref" in info["output"]:
                 update=info["count_update"]
                 snapshot=checked_count_snapshot(info)
+                if update["evidence_version"] == 4:
+                    output = checked_count_output(info)
+                    count_outputs[path.stem] = dict(output, capture_cutoff=cutoff, readable=readable)
                 if readable:
                     verify(count_snapshots.setdefault(update["snapshot"],snapshot)==snapshot,
                            "Grouped count changed an earlier operand snapshot")
@@ -1238,6 +1285,9 @@ def operation_evidence(public,state,sequence):
             transition(info,state,identity)
     for update,backend in count_changes:
         state.count_updates[checked_count_changes(update,backend,count_snapshots)]+=1
+    for output in count_outputs.values():
+        if output["readable"] and output["transition"] is not None:
+            state.count_updates[checked_count_output_change(output,count_outputs,operation_refs)]+=1
     compute_transactions(rows,state,sequence)
     for versions in order_versions.values():
         ordered=sorted(versions,key=lambda r:r[0])

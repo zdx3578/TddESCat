@@ -473,15 +473,22 @@ end
 
 function record_relation_operation!(evaluation,operation,tables,layout,result,backend;
                                     join=nothing,execution=nothing,count_update=nothing,count_receipt=nothing,
-                                    count_method=nothing,count_state=nothing,count_query=nothing,count_reads=nothing)
+                                    count_method=nothing,count_state=nothing,count_query=nothing,count_reads=nothing,
+                                    count_output=nothing)
     isnothing(OPERATION_RECEIPTS[]) && return result
     operation=="Join" && !isnothing(COMPRESSION_TRIAL[]) && return result
     work = sum(t->length(t.rows),tables) + length(result.rows)
     isnothing(join) || (work+=length(join.pairs))
     window_review=isnothing(join) ? nothing : get(join,:window_review,nothing)
-    reference=operation=="CountDistinct" && !isnothing(count_query) && !isnothing(count_update) && !isnothing(count_reads) ?
-        Ref{Union{Nothing,String}}(nothing) : nothing
-    sample_scope=!isnothing(reference) && evaluation.scope.frame_ref==OPERATION_RECEIPTS[].recorder.before_ref ?
+    requested=operation=="CountDistinct" && !isnothing(count_query) && !isnothing(count_update) && !isnothing(count_reads)
+    reference=if !isnothing(count_output)
+        count_output.operation
+    elseif requested
+        Ref{Union{Nothing,String}}(nothing)
+    else
+        nothing
+    end
+    sample_scope=requested && evaluation.scope.frame_ref==OPERATION_RECEIPTS[].recorder.before_ref ?
         :ordinary : nothing
     record_operation!("relations",operation,work;identified=!isnothing(window_review),reference,sample_scope) do
         cutoff=OPERATION_RECEIPTS[].recorder.before_ref
@@ -522,7 +529,21 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
             source_sequence=[[ref,evaluation.sequence_by_event[ref]] for ref in info.sources]
             count_receipt[]=snapshot
             state_digest=count_support_digest(count_state)
-            info=merge(info,(;count_update=merge(count_update,(;evidence_version=3,snapshot,source_sequence,state_digest))))
+            update=merge(count_update,(;evidence_version=3,snapshot,source_sequence,state_digest))
+            if !isnothing(count_output) && output.closed && output.witnesses_complete &&
+                    output.completion_valid && all(row->row.valid,output.rows) &&
+                    (isempty(evaluation.withdrawn) || same_relation(live_relation_table(evaluation,result),result))
+                output_snapshot=semantic_hash(["count-distinct-output-v1",count_query.ref,output])
+                count_output.snapshot[]=output_snapshot
+                previous=count_output.previous
+                output_transition=if !isnothing(previous) && previous.capture_cutoff==cutoff && previous.snapshot!=output_snapshot
+                    (;operation=previous.operation,before=previous.snapshot,edits=count_output_edits(previous,result))
+                else
+                    nothing
+                end
+                update=merge(update,(;evidence_version=4,output_snapshot,output_transition))
+            end
+            info=merge(info,(;count_update=update))
         end
         if !isnothing(join)
             proof=Dict{String,Any}()
@@ -539,7 +560,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
         end
         info
     end
-    if !isnothing(reference) && !isnothing(reference[])
+    if requested && !isnothing(reference[])
         request=count_query.request
         push!(count_reads,(;operation=reference[],request=request.ref,node=count_query.ref,
             before=evaluation.scope.frame_ref,program=content_hash(request.program)))
@@ -877,6 +898,14 @@ function count_support_digest(state)
     return semantic_hash(["count-support-state-v1",classes,rows])
 end
 
+function count_output_edits(before,after)
+    removed=sort!([(row,ref) for (row,ref) in before.rows if !haskey(after.rows,row)];by=canonical_bytes)
+    inserted=sort!([(row,ref) for (row,ref) in after.rows if !haskey(before.rows,row)];by=canonical_bytes)
+    replaced=sort!([(row,before.rows[row],ref) for (row,ref) in after.rows if
+        haskey(before.rows,row) && before.rows[row]!=ref];by=canonical_bytes)
+    return (;removed,inserted,replaced,completion=(;before=before.completion_ref,after=after.completion_ref))
+end
+
 function exact_count_distinct(evaluation,input,domain,layout;purpose=nothing,count_query=nothing,count_reads=nothing)
     groups, distinct = layout["groups"],layout["distinct"]
     header = distinct_count_columns(input.columns,domain.columns,groups,distinct)
@@ -915,21 +944,38 @@ function exact_count_distinct(evaluation,input,domain,layout;purpose=nothing,cou
     count_update=nothing
     count_receipt=nothing
     count_method=nothing
+    count_output=nothing
     if !isnothing(contract)
         before_completion=isnothing(change) ? nothing : prior.completion
         before_snapshot=isnothing(change) || isnothing(prior.receipt) ? nothing : prior.receipt[]
         completion=(;input=input.completion_ref,domain=domain.completion_ref)
         count_receipt=isnothing(OPERATION_RECEIPTS[]) ? nothing : Ref{Union{Nothing,String}}(nothing)
-        workspace[:count_distinct]=(;contract,plan,count_state.rows,grouped,completion,receipt=count_receipt)
         count_update=(;contract.omitted,contract.certificate,change,before_completion,before_snapshot,completion,
             cutoff=evaluation.cutoff,purpose=String(purpose))
         count_method=(;status=:selected,contract.method...,plan.program,executed=isnothing(change) ? "initial" : "step")
+        if !isnothing(count_receipt) && !isnothing(count_query) && all(isnothing,count_query.range)
+            previous=isnothing(change) ? nothing : prior.origin
+            if !isnothing(previous) && previous.node!=count_query.ref
+                previous=nothing
+            end
+            count_output=(;previous,operation=Ref{Union{Nothing,String}}(nothing),snapshot=Ref{Union{Nothing,String}}(nothing))
+        end
     elseif !isnothing(purpose)
         count_method=(;status=:unresolved,reason=:state_certificate,cutoff=evaluation.cutoff,purpose=String(purpose))
     end
     backend=isnothing(change) ? "finite" : "grouped_row_support"
-    return record_relation_operation!(evaluation,"CountDistinct",[input,domain],layout,table,backend;
-        count_update,count_receipt,count_method,count_state,count_query,count_reads)
+    result=record_relation_operation!(evaluation,"CountDistinct",[input,domain],layout,table,backend;
+        count_update,count_receipt,count_method,count_state,count_query,count_reads,count_output)
+    if !isnothing(contract)
+        origin=if !isnothing(count_output) && !isnothing(count_output.operation[]) && !isnothing(count_output.snapshot[])
+            (;node=count_query.ref,operation=count_output.operation[],snapshot=count_output.snapshot[],
+                capture_cutoff=OPERATION_RECEIPTS[].recorder.before_ref,rows=copy(table.rows),table.completion_ref)
+        else
+            nothing
+        end
+        workspace[:count_distinct]=(;contract,plan,count_state.rows,grouped,completion,receipt=count_receipt,origin)
+    end
+    return result
 end
 
 function pure_scalar_ports(name, sorts)

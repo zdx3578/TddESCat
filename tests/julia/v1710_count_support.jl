@@ -8,10 +8,10 @@ const GROUP_COLUMNS=[2,0]
 const DISTINCT_COLUMNS=[1]
 const COUNT_LAYOUT=Dict("groups"=>GROUP_COLUMNS,"distinct"=>DISTINCT_COLUMNS)
 
-function count_query(signature,evaluation,name,rows,groups;closed=true,distinct=DISTINCT_COLUMNS)
+function count_query(signature,evaluation,name,rows,groups;closed=true,distinct=DISTINCT_COLUMNS,completion_support=())
     input=T.relation_atom!(signature,name,INPUT_COLUMNS)
     raw_domain=T.relation_atom!(signature,name*"-range",DOMAIN_COLUMNS)
-    completion=closed ? T.relation_witness!(evaluation,"finite_domain",();
+    completion=closed ? T.relation_witness!(evaluation,"finite_domain",completion_support;
         detail=(name,sort!(collect(keys(rows)))),events=["inventory"]) : nothing
     table=T.RelationTable(INPUT_COLUMNS,evaluation.scope,rows,closed,closed,true,completion)
     T.install_relation_atom!(evaluation,name,table)
@@ -215,7 +215,8 @@ end
             @test current.contract.method.state==:row_witnesses
             isnothing(compiled) && (compiled=current.plan)
             @test current.plan===compiled
-            @test operation["count_update"]["evidence_version"]==3
+            @test operation["count_update"]["evidence_version"]==4
+            @test isnothing(operation["count_update"]["output_transition"])
             @test operation["count_update"]["state_digest"]==T.count_support_digest(current)
             @test operation["count_method"]["program"]["ref"]==compiled.program.ref
             @test operation["count_method"]["executed"]==(i==1 ? "initial" : "step")
@@ -308,6 +309,63 @@ end
     node=only(r for r in legacy["nodes"] if r[1]=="struct" && legacy["types"][r[2]]==["type","RelationEvaluation"])
     pop!(node[3])
     @test isempty(T.unpack_cognition(legacy).count_workspace)
+end
+
+@testset "Count output change keeps the exact preceding whole typed result" begin
+    scope=T.RelationScope("episode","frame","content","same-count-node","before")
+    events=Dict("inventory"=>1,"old-proof"=>2,"new-proof"=>3)
+    evaluation=T.RelationEvaluation(scope,events,4)
+    signature=Dict{String,Any}("schema_version"=>3,"signature_id"=>"count-output-change-v1",
+        "sorts"=>Dict{String,Any}[],"operators"=>Dict{String,Any}[])
+    older=T.relation_witness!(evaluation,"atom",();events=["old-proof"])
+    newer=T.relation_witness!(evaluation,"atom",();events=["new-proof"])
+    alternate=T.relation_witness!(evaluation,"or",[older,newer])
+    first,second=("first",4,30,1),("first",4,30,2)
+    g,h=(30,"first"),(20,"second")
+    query=count_query(signature,evaluation,"same-count",Dict{Tuple,String}(first=>alternate,second=>alternate),[g,h];
+        completion_support=[alternate])
+    capture_count_support(;subdirectory="output-transition") do directory
+        capture=T.OperationReceipts((;store=T.RunStore(directory),before_ref="frame"),ReentrantLock(),Dict(),Set())
+        Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
+            count_reads=NamedTuple[]
+            original=check_count(evaluation,signature,query;direct=true,count_reads)
+            old_rows=copy(original.rows)
+            old_link=only(count_reads)
+            old_path=joinpath(directory,"learning","operations",old_link.operation*".json")
+            old_update=T.read_json(old_path)["body"]["count_update"]
+            @test isnothing(old_update["output_transition"])
+            empty!(original.rows)
+
+            empty!(count_reads)
+            T.withdraw_relation_premises!(evaluation,[older])
+            revised=check_count(evaluation,signature,query;direct=true,count_reads)
+            new_link=only(count_reads)
+            @test new_link.node==old_link.node && new_link.request==old_link.request
+            new_path=joinpath(directory,"learning","operations",new_link.operation*".json")
+            new_update=T.read_json(new_path)["body"]["count_update"]
+            @test new_update["before_snapshot"]==old_update["snapshot"]
+            transition=new_update["output_transition"]
+            @test transition["operation"]==T.content_hash(read(old_path))
+            @test transition["before"]==old_update["output_snapshot"]
+            edits=transition["edits"]
+            @test isempty(edits["inserted"]) && isempty(edits["removed"])
+            @test Set((Tuple(row),before,after) for (row,before,after) in edits["replaced"])==
+                Set((row,old_rows[row],ref) for (row,ref) in revised.rows)
+            @test all(old_rows[row]!=ref for (row,ref) in revised.rows)
+            @test original.completion_ref!=revised.completion_ref
+            @test edits["completion"]==Dict("before"=>original.completion_ref,"after"=>revised.completion_ref)
+            recount(evaluation,signature,query,revised)
+
+            empty!(count_reads)
+            ranged=T.relation_execution(query.counted.term,evaluation,signature;slots=COUNT_SLOTS,pattern=(nothing,nothing,1))
+            result=T.advance_relation_execution!(ranged,evaluation,10;count_reads)
+            @test Set(keys(result.table.rows))==Set([(g...,1)])
+            ranged_link=only(count_reads)
+            @test ranged_link.node!=new_link.node
+            ranged_update=T.read_json(joinpath(directory,"learning","operations",ranged_link.operation*".json"))["body"]["count_update"]
+            @test ranged_update["evidence_version"]==3 && !haskey(ranged_update,"output_transition")
+        end
+    end
 end
 
 @testset "The ordered injective layout selects and executes projected witnesses" begin

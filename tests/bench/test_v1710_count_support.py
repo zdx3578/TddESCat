@@ -103,6 +103,23 @@ def compiled_count_record(record):
     return result
 
 
+def whole_count_record(record, operator="count"):
+    result = compiled_count_record(record)
+    body = result["body"]
+    update = body["count_update"]
+    term = f"({operator} (operand $0) (domain $0))"
+    request = dict(scope=SCOPE, cutoff=3, binding=0, slots=["SceneBefore"], purpose=update["purpose"],
+                   program=term, range=[None,None])
+    request["ref"] = semantic_digest(list(request.values()))
+    node = dict(request=request, term=term, operator=operator, range=[None,None],
+                inputs=["operand", "domain"], output="count-result")
+    node["ref"] = semantic_digest([request["ref"], term, node["range"], node["inputs"], node["output"]])
+    body["count_query"] = node
+    update.update(evidence_version=4, output_snapshot=semantic_digest(["count-distinct-output-v1", node["ref"], body["output"]]),
+                  output_transition=None)
+    return result
+
+
 class CountUpdateEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.before = count_record("before", [([30,1,1],"first"), ([30,1,2],"first"), ([30,7,3],"first")], [30,40])
@@ -181,6 +198,41 @@ class CountUpdateEvidenceTests(unittest.TestCase):
         forged["body"]["count_update"]["state_digest"] = before["body"]["count_update"]["state_digest"]
         with self.assertRaisesRegex(ValueError, "different set of effective row witnesses"):
             self.audit(before, forged)
+
+    def test_actual_output_transition_requires_the_exact_typed_predecessor(self):
+        before = whole_count_record(self.before)
+        after = count_record("replacement", [([30,1,2],"alternate"), ([30,7,3],"first"),
+                                             ([30,1,4],"first")], [30,50])
+        after["body"]["backend"] = "grouped_row_support"
+        old_update = before["body"]["count_update"]
+        update = after["body"]["count_update"]
+        update.update(before_snapshot=old_update["snapshot"], before_completion=old_update["completion"],
+                      change=dict(inserted=1,removed=1,replacements=1,appeared=0,disappeared=0,inspected=6))
+        after = whole_count_record(after)
+        old, new = [record["body"]["output"] for record in (before, after)]
+        keep_old, remove_old = (r["witness"] for r in old["rows"])
+        keep_new, add_new = (r["witness"] for r in new["rows"])
+        edits = dict(removed=[[[40,0], remove_old]], inserted=[[[50,0], add_new]],
+                     replaced=[[[30,2], keep_old, keep_new]],
+                     completion=dict(before=old["completion_ref"], after=new["completion_ref"]))
+        after["body"]["count_update"]["output_transition"] = dict(operation=sha256(key(before).encode()).hexdigest(),
+                                                                  before=old_update["output_snapshot"], edits=edits)
+        self.assertEqual(self.audit(before, after), ({"initialized":1,"recomputed":1,"recomputed_output_transition":1},2))
+        self.assertEqual(self.audit(after), ({"pending_prior_snapshot":1,"pending_output_predecessor":1},1))
+        forged = deepcopy(after)
+        forged["body"]["count_update"]["output_transition"]["edits"]["replaced"] = []
+        with self.assertRaisesRegex(ValueError, "proof replacement"):
+            self.audit(before, forged)
+        forged = deepcopy(after)
+        del forged["body"]["count_update"]["output_transition"]
+        with self.assertRaisesRegex(ValueError, "whole typed result"):
+            self.audit(before, forged)
+        other = whole_count_record(self.before, operator="different_count")
+        forged = deepcopy(after)
+        forged["body"]["count_update"]["output_transition"].update(operation=sha256(key(other).encode()).hexdigest(),
+            before=other["body"]["count_update"]["output_snapshot"])
+        with self.assertRaisesRegex(ValueError, "different typed node"):
+            self.audit(other, forged)
 
     def test_unknown_source_completeness_has_no_selected_method(self):
         missing = deepcopy(self.before)
