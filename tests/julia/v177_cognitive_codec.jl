@@ -27,6 +27,34 @@ const T = TddESCat
         written = T.parse_json(T.JSON.json(T.write_cognitive_owner(store, raw;metrics)))
         @test haskey(metrics,"content_write_and_verify_ns")
         @test T.read_cognitive_owner(store, written) == raw
+
+        page = collect(codeunits(repeat("bound cognitive page\n", 20_000)))
+        owner = T.parse_json(T.JSON.json(T.write_cognitive_owner(store,page)))
+        @test length(owner["chunks"]) <= cld(length(page),131_072)
+        @test T.read_cognitive_owner(store,owner) == page
+    end
+end
+
+@testset "An older page layout stays valid through resumed writes" begin
+    mktempdir() do directory
+        store=T.RunStore(directory)
+        epoch=T.CognitiveEpoch(page_nodes=128)
+        event=Dict("event_id"=>"legacy", "sequence"=>1, "response_blob"=>"raw")
+        T.atomic_json(T.store_path(store,"events","legacy.json"),event)
+        build=(;kind="legacy-page-width")
+        rows=[[i] for i in 1:300]
+        first=T.checkpoint_cognition!(store,event,(;rows),build;epoch)
+        old=T.parse_json(String(T.read_blob(store,first)))["graph"]
+        @test old["page_size"] == 128 && length(old["pages"]) > 1
+        recovered=T.recover_cognition(store,[(;event)];build,reuse_epoch=true)
+        @test recovered.epoch.page_nodes == 128
+        @test recovered.owners["rows"] == rows
+        push!(recovered.owners["rows"],[301])
+        next=T.checkpoint_cognition!(store,event,(;rows=recovered.owners["rows"]),build;epoch=recovered.epoch)
+        manifest=T.parse_json(String(T.read_blob(store,next)))
+        @test manifest["graph"]["page_size"]==128 && manifest["parent"]==first
+        @test T.unpack_epoch_graph(store,manifest["graph"])["rows"]==[rows;[[301]]]
+        @test T.unpack_epoch_graph(store,old)["rows"]==rows
     end
 end
 

@@ -87,13 +87,15 @@ function restore_type(row,variables=TypeVar[])
     return Core.apply_type(base,(restore_type(k,variables) for k in row[3])...)
 end
 
-const COGNITIVE_PAGE_NODES = 128
+const COGNITIVE_PAGE_NODES = 1024
+valid_cognitive_page_width(width) = strict_integer(width) && width in (128,COGNITIVE_PAGE_NODES)
 const CognitiveScalarFields = Tuple{Vararg{Union{Nothing,Bool,Int,UInt8,Float64,Symbol,String}}}
 const CognitiveScalarRecord = Union{CognitiveScalarFields,NamedTuple{Names,T} where {Names,T<:CognitiveScalarFields}}
 
 """Writer-local identities. A disk root never relies on these process addresses."""
 mutable struct CognitiveEpoch
     parent::Union{Nothing,String}
+    page_nodes::Int
     objects::IdDict{Any,Int}
     nodes::Vector{Any}
     edges::Vector{Vector{Int}}
@@ -107,7 +109,12 @@ mutable struct CognitiveEpoch
     metrics::Dict{String,Int}
     lock::ReentrantLock
 end
-CognitiveEpoch() = CognitiveEpoch(nothing,IdDict(),Any[],Vector{Int}[],Int[],Any[],IdDict(),-1,nothing,Dict(),BitSet(),Dict(),ReentrantLock())
+
+function CognitiveEpoch(;page_nodes=COGNITIVE_PAGE_NODES)
+    valid_cognitive_page_width(page_nodes) || error("Unsupported cognitive page width")
+    return CognitiveEpoch(nothing,page_nodes,IdDict(),Any[],Vector{Int}[],Int[],Any[],IdDict(),
+        -1,nothing,Dict(),BitSet(),Dict(),ReentrantLock())
+end
 
 Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing,stable_owners=nothing)
     nodes,types = isnothing(epoch) ? (Any[],Any[]) : (epoch.nodes,epoch.types)
@@ -214,7 +221,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             pop!(enclosing)
             if !isequal(nodes[slot],kind)
                 nodes[slot] = kind
-                push!(epoch.dirty,cld(slot,COGNITIVE_PAGE_NODES))
+                push!(epoch.dirty,cld(slot,epoch.page_nodes))
             end
         end
         return ["ref",slot]
@@ -435,11 +442,13 @@ function write_cognitive_owner(store,bytes;metrics=nothing)
     rolling = zero(UInt64)
     chunks = String[]
     raw_chunks = Int[]
+    large=length(bytes)>=131_072
+    min_bytes,max_bytes,mask=large ? (131_072,1_048_576,0x3ffff) : (16_384,262_144,0xffff)
     for i in eachindex(bytes)
         byte = bytes[i]
         rolling = (rolling << 1) + COGNITIVE_GEAR[Int(byte)+1]
         count = i-first+1
-        if i==lastindex(bytes) || count>=262144 || (count>=16384 && iszero(rolling & 0xffff))
+        if i==lastindex(bytes) || count>=max_bytes || (count>=min_bytes && iszero(rolling & mask))
             source = Vector{UInt8}(@view bytes[first:i])
             # The raw receipt remains independently addressable. This choice
             # controls the physical representation read by cognitive recovery.
@@ -753,15 +762,15 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             changed = copy(epoch.dirty)
             pages = copy(epoch.pages)
             for page in changed
-                start = 1+(page-1)*COGNITIVE_PAGE_NODES
-                stop = min(page*COGNITIVE_PAGE_NODES,length(epoch.nodes))
+                start = 1+(page-1)*epoch.page_nodes
+                stop = min(page*epoch.page_nodes,length(epoch.nodes))
                 bytes = cognitive_duration(()->codeunits(JSON.json(@view epoch.nodes[start:stop])),metrics,"encode_nodes_ns")
                 pages[page] = write_cognitive_owner(store,bytes;metrics)
             end
-            count = cld(length(epoch.nodes),COGNITIVE_PAGE_NODES)
+            count = cld(length(epoch.nodes),epoch.page_nodes)
             all(i->haskey(pages,i),1:count) || error("Missing cognitive node page")
             type_ref=length(epoch.types)==epoch.saved_types ? epoch.types_ref : write_blob(store,codeunits(JSON.json(epoch.types)))
-            graph = (;page_size=COGNITIVE_PAGE_NODES,nodes=length(epoch.nodes),root=packed.root,
+            graph = (;page_size=epoch.page_nodes,nodes=length(epoch.nodes),root=packed.root,
                 types=type_ref,pages=[pages[i] for i in 1:count])
             manifest = (;schema_version=3,parent,migrated_from=migrated,event=event["event_id"],
                 sequence=event["sequence"],response=event["response_blob"],build,graph,response_refs,
@@ -801,7 +810,7 @@ end
 
 function unpack_epoch_graph(store,graph;epoch=nothing)
     n,width = graph["nodes"],graph["page_size"]
-    width==COGNITIVE_PAGE_NODES && length(graph["pages"])==cld(n,width) || error("Invalid cognitive page directory")
+    valid_cognitive_page_width(width) && length(graph["pages"])==cld(n,width) || error("Invalid cognitive page directory")
     nodes = Any[]
     for page in graph["pages"]
         rows = parse_json(String(read_cognitive_owner(store,page)))
@@ -811,6 +820,7 @@ function unpack_epoch_graph(store,graph;epoch=nothing)
     types = parse_json(String(read_blob(store,graph["types"])))
     root = unpack_cognition(Dict("schema_version"=>1,"types"=>types,"nodes"=>nodes,"root"=>graph["root"]);store,epoch)
     if !isnothing(epoch) && !isempty(epoch.nodes)
+        epoch.page_nodes=width
         epoch.saved_types,epoch.types_ref = length(types),graph["types"]
         for (i,page) in enumerate(graph["pages"])
             epoch.pages[i] = page

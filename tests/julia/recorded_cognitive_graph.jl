@@ -2,7 +2,7 @@
 # build and original object schema stored in the cognitive manifest.
 function read_recorded_graph(store,graph)
     width,n = graph["page_size"],graph["nodes"]
-    @assert width==T.COGNITIVE_PAGE_NODES && length(graph["pages"])==cld(n,width)
+    @assert T.valid_cognitive_page_width(width) && length(graph["pages"])==cld(n,width)
     nodes = Any[]
     for page in graph["pages"]
         rows = T.parse_json(String(T.read_cognitive_owner(store,page)))

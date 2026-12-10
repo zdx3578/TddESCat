@@ -77,7 +77,7 @@ function graph_summary(manifest)
             changed_chunks=sum(length(p[i]["chunks"]) for i in dirty))
 end
 function cloned_writer(ep)
-    return T.CognitiveEpoch(ep.parent,copy(ep.objects),copy(ep.nodes),copy.(ep.edges),copy(ep.free),
+    return T.CognitiveEpoch(ep.parent,ep.page_nodes,copy(ep.objects),copy(ep.nodes),copy.(ep.edges),copy(ep.free),
                             copy(ep.types),copy(ep.type_ids),ep.saved_types,ep.types_ref,copy(ep.pages),
                             copy(ep.dirty),copy(ep.metrics),ReentrantLock())
 end
