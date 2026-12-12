@@ -508,7 +508,13 @@ end
             check_count(evaluation,signature,open;direct=true)
         end
         @test T.relation_member(unresolved,(g...,1))==T.unknown_truth
-        @test isempty(evaluation.count_workspace)
+        # The open input belongs to a third logical query. Neither of the
+        # two independently complete queries can supply its missing evidence.
+        retained=evaluation.count_workspace[:count_distinct]
+        @test retained.instance==previous.instance
+        @test retained.operation==previous.operation
+        @test length(retained.history)==1
+        @test only(retained.history).instance!=retained.instance
         artifacts=[T.read_json(path) for path in readdir(joinpath(directory,"learning","operations");join=true)]
         counts=[r["body"] for r in artifacts if r["operation"]=="CountDistinct"]
         @test length(counts)==2
@@ -517,5 +523,20 @@ end
         missing=only(r["body"] for r in artifacts if r["operation"]=="CountDistinctUnresolved")
         @test missing["count_method"]["missing"]==["input"]
         @test missing["output"]["completion_ref"]===nothing
+        @test isnothing(T.count_predecessor(retained,missing["count_query"]["ref"]))
+        @test Set(r["count_update"]["instance"] for r in counts)==
+            Set([retained.instance,only(retained.history).instance])
+        Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
+            older_id=only(retained.history).instance
+            copyspace=copy(evaluation.count_workspace)
+            T.discard_count_instance!(copyspace,retained.instance)
+            @test copyspace[:count_distinct].instance==older_id
+            @test isnothing(T.count_predecessor(copyspace[:count_distinct],retained.instance))
+            T.discard_count_instance!(evaluation.count_workspace,older_id)
+            @test isempty(evaluation.count_workspace[:count_distinct].history)
+            @test evaluation.count_workspace[:count_distinct].operation==retained.operation
+            T.discard_count_instance!(evaluation.count_workspace,retained.instance)
+            @test isempty(evaluation.count_workspace)
+        end
     end
 end

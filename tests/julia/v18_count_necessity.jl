@@ -68,6 +68,16 @@ end
     @test [r.instance for r in recent.history]==[:e,:d,:c]
     @test all(r->isempty(r.history),recent.history)
     @test isnothing(TddESCat.count_predecessor(recent,:b))
+    surviving=TddESCat.surviving_count_instances
+    @test surviving(recent,:missing,:scope)==recent
+    @test [r.instance for r in surviving(recent,:d,:scope).history]==[:e,:c]
+    @test surviving(recent,:f,:scope).instance==:e
+    large=advance(recent,:big,4097)
+    @test surviving(large,:missing,:scope)==large
+    @test surviving(large,:e,:scope).instance==:big
+    @test isnothing(surviving(large,:e,:foreign))
+    @test isnothing(surviving(large,:e,nothing))
+    @test isnothing(surviving(large,nothing,:scope))
 end
 
 @testset "用真实输入列的碰撞与可逆性生成不同支持程序" begin

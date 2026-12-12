@@ -1667,12 +1667,25 @@ function count_instance_history(last,instance,capture)
     return history
 end
 
+function surviving_count_instances(last,instance,capture)
+    (isnothing(last) || isnothing(instance) || isnothing(capture)) && return nothing
+    if last.instance!=instance && last.capture==capture && !isnothing(last.operation)
+        # A missing operand is not a new publication. The current query is
+        # outside the three-entry history budget and must not evict a sibling.
+        keep=filter(r->r.instance!=instance && r.capture==capture,last.history)
+        return merge(last,(history=keep,))
+    end
+    keep=count_instance_history(last,instance,capture)
+    isempty(keep) && return nothing
+    head=popfirst!(keep)
+    return merge(head,(history=keep,))
+end
+
 function discard_count_instance!(workspace,instance)
     last=pop!(workspace,:count_distinct,nothing)
-    keep=count_instance_history(last,instance,count_capture_key())
-    isempty(keep) && return
-    head=popfirst!(keep)
-    workspace[:count_distinct]=merge(head,(history=keep,))
+    surviving=surviving_count_instances(last,instance,count_capture_key())
+    isnothing(surviving) || (workspace[:count_distinct]=surviving)
+    return
 end
 
 function count_delivery_live(evaluation,previous)
