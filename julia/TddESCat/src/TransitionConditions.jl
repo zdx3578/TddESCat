@@ -214,10 +214,13 @@ end
 function grade_transition_guard(terms,rows)
     support,excluded,unresolved=String[],String[],String[]
     contexts=Set{String}()
+    necessary=BitSet()
     for row in rows
         truth=condition_conjunction(terms,row.observation)
         if row.outcome.truth==:refuted
             truth==disproven || return nothing
+            falsifiers=findall(t->condition_term(t,row.observation)==disproven,terms)
+            length(falsifiers)==1 && push!(necessary,only(falsifiers))
             push!(excluded,row.event)
         elseif row.outcome.truth==:supported && truth==proven
             push!(support,row.event)
@@ -226,10 +229,24 @@ function grade_transition_guard(terms,rows)
             push!(unresolved,row.event)
         end
     end
-    isempty(support) && return nothing
+    # A reinterpreted history may leave coverage intact while making one of
+    # the former terms redundant. Reopen its subguards before granting use.
+    (isempty(support) || length(necessary)!=length(terms)) && return nothing
     foreach(sort!, (support,excluded,unresolved))
     return (;terms,support,excluded,unresolved,qualified=length(contexts)>=2 && isempty(unresolved))
 end
+
+function transition_distinction(terms,rows)
+    negatives=[r for r in rows if r.outcome.truth==:refuted]
+    clauses=[BitSet(i for (i,t) in pairs(terms) if condition_term(t,r.observation)==disproven)
+        for r in negatives]
+    return minimal_distinction_cover(clauses;sources=[r.event for r in negatives])
+end
+
+# Source events and public scenes are immutable. Reinterpretation can change
+# history, definitions and applicability without adding a receipt.
+transition_fit_inputs(rows)=[(;r.event,r.source,r.context,r.definition,r.version,r.window,r.phase,
+    r.outcome,r.observation.history,signature=get(r,:input_signature,nothing)) for r in rows]
 
 function factored_transition_guards(condition,work;clause_families=false)
     rows=sort!(collect(values(condition.rows));by=r->r.event)
@@ -243,7 +260,8 @@ function factored_transition_guards(condition,work;clause_families=false)
         clauses=[BitSet(i for (i,term) in pairs(terms) if condition_term(term,row.observation)==disproven)
             for row in negatives]
         factors=factored_guard_subsets(clauses,length(terms);work)
-        proof=(;ref=anchor.event,literals=predicate_key.(terms))
+        distinction=minimal_distinction_cover(clauses;sources=[r.event for r in negatives])
+        proof=(;ref=anchor.event,literals=predicate_key.(terms),distinction)
         if isnothing(factors)
             clause_families || return nothing
             # The minimal hitting sets are unchanged by absorbing supersets.
@@ -254,7 +272,7 @@ function factored_transition_guards(condition,work;clause_families=false)
         end
         push!(proofs,(;proof,terms=predicate_record.(terms)))
     end
-    return (;events=[r.event for r in rows],known=[r.event for r in known],proofs,
+    return (;events=[r.event for r in rows],known=[r.event for r in known],inputs=transition_fit_inputs(rows),proofs,
         finished=Set(r.event for r in anchors))
 end
 
@@ -266,18 +284,18 @@ function advance_transition_condition!(condition,work;effect=nothing)
     known=[r.event for r in graded_rows]
     negative=filter(r->r.outcome.truth==:refuted,graded_rows)
     previous=condition.construction
+    inputs=transition_fit_inputs(rows)
     seeds=[r.event for r in graded_rows if r.outcome.truth==:supported]
-    if isnothing(previous) || previous.events!=ids
+    if isnothing(previous) || previous.events!=ids || !isequal(get(previous,:inputs,nothing),inputs)
         frontier=isnothing(previous) ? Dict{String,GuardFrontier}() : previous.frontiers
         solutions=isnothing(previous) ? Dict{String,NamedTuple}() : previous.solutions
         for (id,guard) in solutions
             current=grade_transition_guard(guard.terms,rows)
             isnothing(current) ? delete!(solutions,id) : (solutions[id]=current)
         end
-        finished=isnothing(previous) || known!=previous.known ? Set{String}() : previous.finished
+        finished=Set{String}()
         next_seed=isnothing(previous) ? 1 : mod1(previous.next[1],length(seeds))
-        retained=isnothing(previous) ? NamedTuple[] : get(previous,:factored,NamedTuple[])
-        previous=(events=ids,known,frontiers=frontier,solutions,finished,next=Int[next_seed],factored=retained)
+        previous=(events=ids,known,inputs,frontiers=frontier,solutions,finished,next=Int[next_seed],factored=NamedTuple[])
         condition.construction=previous
     end
     if length(previous.finished)==length(seeds)
@@ -449,7 +467,10 @@ function applicable_condition(condition,observation)
     proofs = get(state,:factored,())
     isempty(state.solutions) && isempty(proofs) && return nothing
     rows=sort!(collect(values(condition.rows));by=r->r.event)
-    changed=length(state.events)!=length(rows)
+    changed=!isequal(get(state,:inputs,nothing),transition_fit_inputs(rows))
+    # Factored families encode the original negative rows and literal pool.
+    # An explicit conjunction can be regraded, an obsolete family cannot.
+    changed && (proofs=())
     answers=NamedTuple[]
     for (id,saved) in state.solutions
         guard=changed ? grade_transition_guard(saved.terms,rows) : saved
@@ -475,6 +496,9 @@ function applicable_condition(condition,observation)
         return (;truth,qualified=false,clauses=nothing,reads=String[],guard=nothing)
     end
     (;id,guard)=answers[selected]
+    distinction=transition_distinction(guard.terms,rows)
+    distinction.status==:covered && length(distinction.selected)==length(guard.terms) ||
+        error("Selected endpoint guard lost a necessary distinction")
     events=Set([guard.support;guard.excluded;guard.unresolved])
     width=maximum((length(t.atom[2]) for t in guard.terms
         if first(t.atom) in ("public_action_suffix","public_receipt_suffix"));init=0)
@@ -484,5 +508,5 @@ function applicable_condition(condition,observation)
     union!(reads,history_reads(observation.history))
     clauses=all(t->first(t.atom)=="rectangle",guard.terms) ?
         [(t.required,(t.atom[2],t.atom[3])) for t in guard.terms] : nothing
-    return (;truth=proven,qualified=guard.qualified,clauses,reads,guard=merge(guard,(;id)))
+    return (;truth=proven,qualified=guard.qualified,clauses,reads,guard=merge(guard,(;id,distinction)))
 end

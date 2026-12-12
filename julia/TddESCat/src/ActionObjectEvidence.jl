@@ -95,24 +95,30 @@ end
 
 function action_object_role_distinction(premise)
     cases=premise.cases
-    known(c)=c.forecast=="predicted"
-    first_case=findfirst(known,cases)
-    isnothing(first_case) && return nothing
-    left=cases[first_case]
-    transition(row,_) = known(row) ? (;legal=true,output=row.changes,next=nothing) : nothing
-    for right in @view cases[first_case+1:end]
+    known=[c for c in cases if c.forecast=="predicted"]
+    transition(row,_) = (;legal=true,output=row.changes,next=nothing)
+    clauses=BitSet[]
+    sources=Vector{Pixel}[]
+    for (i,left) in pairs(known), right in @view known[i+1:end]
         result=dynamic_distinction(left,right,(premise.action,),transition)
         result.status==:distinguished || continue
         witness=result.witness
-        changed=findall(i->witness.left[i]!=witness.right[i],eachindex(witness.left))
-        cohort=first(changed)
-        # The witness needs one cohort. The ordinary receipt still reads every
-        # joint cohort and retains the unexamined hypotheses.
-        return (;command=witness.label,origins=[left.origin,right.origin],cohort,
-            left=witness.left[cohort],right=witness.right[cohort],changed_cohorts=changed,
-            shared_cohorts=setdiff(collect(eachindex(witness.left)),changed))
+        push!(clauses,BitSet(j for j in eachindex(witness.left) if witness.left[j]!=witness.right[j]))
+        push!(sources,[left.origin,right.origin])
     end
-    return nothing
+    isempty(clauses) && return nothing
+    cover=minimal_distinction_cover(clauses;sources)
+    # The first pair remains an example. Only the whole cover can certify
+    # separation, and only within the readable predicted cases.
+    left=first(known)
+    right=first(c for c in known if c.origin==sources[1][2])
+    changed=collect(first(clauses))
+    cohort=first(changed)
+    return (;command=premise.action,origins=first(sources),cohort,
+        left=left.changes[cohort],right=right.changes[cohort],changed_cohorts=changed,
+        shared_cohorts=setdiff(collect(eachindex(left.changes)),changed),cover,
+        unread=[c.origin for c in cases if c.forecast=="unread"],
+        outside=[c.origin for c in cases if c.forecast=="outside_entry_scope"])
 end
 
 function current_action_object_role(state,context,scope)

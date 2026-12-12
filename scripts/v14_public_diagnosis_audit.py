@@ -675,6 +675,13 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     if row["response"]!=action["response"] or row["before"]!=action["before"]:
                         raise ValueError("Runtime diagnosis changed its original public receipt")
                     checked = action.get("audit")
+                    if session.get("action_object_contract_version")==6:
+                        if action["event"] not in adjudicated:
+                            if "learning_effects" in row:
+                                raise ValueError("Diagnosis attributed later learning to an open confirmation")
+                        elif checked is not None and checked.get("learning_effects") is not None:
+                            if row.get("learning_effects") != checked["learning_effects"]:
+                                raise ValueError("Diagnosis changed a source, revision, protocol or reuse claim")
                     if (action["event"] in adjudicated and checked is not None
                             and row.get("history_wait") != checked.get("window_history_wait")):
                         raise ValueError("Runtime diagnosis changed the recorded waiting decision")

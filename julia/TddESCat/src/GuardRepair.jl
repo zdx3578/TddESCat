@@ -275,6 +275,40 @@ function grade_minimal_guard(group,clauses)
         all(j->any(c->j in c && length(intersect(group,c))==1,clauses),group)
 end
 
+"""Choose one inclusion-minimal set of jointly readable columns.
+
+Keep the original rows, including repeated clauses with independent sources.
+An empty row blocks the entire claim. A caller that needs every alternative
+continues to use the resumable guard frontier.
+"""
+function minimal_distinction_cover(clauses;sources=collect(eachindex(clauses)))
+    length(sources)==length(clauses) || throw(DimensionMismatch("Each requirement needs a source"))
+    rows=BitSet.(clauses)
+    all(row->isempty(row) || first(row)>0,rows) || throw(ArgumentError("Expected one-based column indices"))
+    requirements=[(;source,columns=collect(row)) for (source,row) in zip(sources,rows)]
+    unresolved=[r.source for r in requirements if isempty(r.columns)]
+    status=isempty(rows) ? :no_conflict : isempty(unresolved) ? :covered : :unseparated
+    chosen=BitSet()
+    deletion=NamedTuple[]
+    if status==:covered
+        # One deterministic branch is sufficient here. Reverse deletion removes
+        # redundant choices introduced by later clauses, even when they overlap.
+        for row in sort!(unique(rows);lt=guard_clause_less)
+            isdisjoint(chosen,row) && push!(chosen,first(row))
+        end
+        for column in reverse(collect(chosen))
+            delete!(chosen,column)
+            any(row->isdisjoint(chosen,row),rows) && push!(chosen,column)
+        end
+        grade_minimal_guard(chosen,rows) || error("Distinction lost its deletion witness")
+        for column in chosen
+            i=findfirst(row->column in row && length(intersect(row,chosen))==1,rows)
+            push!(deletion,(;column,source=requirements[i].source))
+        end
+    end
+    return (;status,selected=collect(chosen),requirements,deletion,unresolved)
+end
+
 function advance_guard_subsets!(f,clauses,observed_clauses,negatives;max_atoms=nothing,max_work=nothing,priority=nothing)
     # Reopen exactly the branches whose former depth limit has been relaxed.
     blocked = BitSet[]

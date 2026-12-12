@@ -72,6 +72,14 @@ function diagnosis_intervention(store,event,state,progress;version=1)
     if haskey(check,"action_object_unit")
         result=merge(result,(;action_object_unit=check["action_object_unit"]))
     end
+    proof=parse_json(String(read_blob(store,verdict.proof)))
+    proof["event"]==ref && proof["check"]==check_digest && proof["verdict"]==verdict.verdict ||
+        error("Window diagnosis changed the original adjudication")
+    learning=get(proof,"learning",nothing)
+    if !isnothing(learning) && learning["version"]==2
+        learning["event"]==ref || error("Window diagnosis changed the original learning event")
+        result=merge(result,(;learning_effects=learning["effects"]))
+    end
     return merge(result,(;verdict=verdict.verdict,check=check_digest,residuals,
         public_domain=get(coverage,"domain",nothing),unexplained_pixels=get(coverage,"unexplained_pixels",nothing),
         qualifications,goal=get(check,"policy",nothing),

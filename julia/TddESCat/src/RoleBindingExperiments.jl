@@ -238,9 +238,21 @@ function role_binding_observation(probe,boundary,groups)
         observed=[census_change(c.anchors,after) for (c,after) in zip(joint.cohorts,anchors)]
     end
     compatible,refuted=Pixel[],Pixel[]
+    obligation=get(probe,:action_object,nothing)
+    if !isnothing(obligation)
+        distinction=obligation.distinction
+        distinction==action_object_role_distinction(premise) && distinction.cover.status==:covered ||
+            error("Joint role distinction changed its frozen requirements")
+    end
     for c in premise.cases
         c.forecast=="predicted" || continue
         expected=isnothing(joint) ? (removed=[c.origin],added=[c.destination]) : c.changes
+        # The separating columns can refute a case. Agreement still has to
+        # include all other outputs, including changes not predicted by any case.
+        if !isnothing(obligation) && any(j->observed[j]!=expected[j],distinction.cover.selected)
+            push!(refuted,c.origin)
+            continue
+        end
         if observed==expected
             push!(compatible,c.origin)
         else

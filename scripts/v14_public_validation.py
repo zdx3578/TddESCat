@@ -3517,7 +3517,7 @@ def transition_condition_effect(definition, event, prior, actual, scene):
     raise ValueError(f"Unknown support condition effect {kind}")
 
 
-def check_transition_condition(trial, frozen, event, prior, earlier, receipt):
+def check_transition_condition(trial, frozen, event, prior, earlier, receipt, *, require_distinction=False):
     proof = trial.get("condition_proof")
     if proof is None:
         if trial["scope"] == "inferred_context" and not trial.get("clauses"):
@@ -3542,26 +3542,35 @@ def check_transition_condition(trial, frozen, event, prior, earlier, receipt):
         history = transition_condition_history(ref,widths["public_action_suffix"],receipt,reads)
         receipt_history = transition_condition_history(ref,widths["public_receipt_suffix"],receipt,reads,receipts=True)
         scene = transition_condition_scene(frame,action)
-        return transition_condition_truth(terms,frame,scene,history,receipt_history), scene
+        return transition_condition_truth(terms,frame,scene,history,receipt_history), (frame,scene,history,receipt_history)
 
     if read_guard(event["before_ref"],prior,event["action"])[0] is not True:
         raise ValueError("Transition condition does not hold on the actual predecessor")
     contexts = set()
+    falsifiers = []
     for observed in evidence:
         row, result = receipt(observed)
         ref = row["before_ref"]
         if ref not in reads or row["action"]["id"] != event["action"]["id"]:
             raise ValueError("Transition condition changed its original intervention")
         _, source = receipt(ref)
-        guard, scene = read_guard(ref,source,row["action"])
+        guard, inputs = read_guard(ref,source,row["action"])
+        scene = inputs[1]
         accepted = observed in support
         measured = transition_condition_effect(definition,row,source,result,scene)
         if guard is not accepted or measured is not accepted:
             raise ValueError("Transition condition disagrees with an original support row")
         if accepted:
             contexts.add(semantic_digest([source["levels_completed"],source["frame"][-1],sorted(source["available_actions"])]))
+        elif require_distinction:
+            falsifiers.append([i for i, term in enumerate(terms, 1)
+                               if transition_condition_truth([term], *inputs) is False])
     if len(contexts) < 2:
         raise ValueError("Transition condition transfer has no independent contexts")
+    if require_distinction:
+        expected = minimal_distinction_cover(falsifiers, excluded)
+        if expected["selected"] != list(range(1,len(terms)+1)) or proof.get("distinction") != expected:
+            raise ValueError("Transition guard has a redundant term or changed its deletion witnesses")
 
 
 def endpoint_revision_ports(decision, check, prediction, event, prior, response, earlier, uses, *, slot_history=None, receipt=None):
@@ -3581,7 +3590,8 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
     requested = {ref for c in decision.get("question_contracts",()) if c["question"]==chosen and c["source"]=="endpoint"
                  for ref in c["queries"]}
     for t in task.get("transitions",()):
-        check_transition_condition(t,frozen,event,prior,earlier,receipt)
+        check_transition_condition(t,frozen,event,prior,earlier,receipt,
+                                   require_distinction=decision.get("action_object_contract_version")==6)
     if (prior["levels_completed"]!=response["levels_completed"] or response.get("full_reset") or
             prior["guid"]!=response["guid"] or prior["state"]!="NOT_FINISHED"):
         return rows,changes
@@ -7198,8 +7208,9 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
             if len(typed_history) != len(typed_reads):
                 raise ValueError("Endpoint condition receipt suffix is discontinuous")
             observed[eid] = (frame, scene, history, typed_history)
+        require_distinction = decision.get("action_object_contract_version") == 6
         language = (transition_condition_language(observed.values())
-                    if any("factors" in f or "clauses" in f for f in fit["frontiers"]) else ())
+                    if require_distinction or any("factors" in f or "clauses" in f for f in fit["frontiers"]) else ())
         for frontier in fit["frontiers"]:
             literals = frontier["literals"]
             atoms = [json.loads(key) for key in literals]
@@ -7209,11 +7220,14 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
             falsifiers = [{i for i, atom in enumerate(atoms, 1)
                            if transition_condition_truth([atom], *observed[negative]) is False}
                           for negative in negatives]
-            if "factors" in frontier or "clauses" in frontier:
+            if require_distinction and frontier.get("distinction") != minimal_distinction_cover(falsifiers, negatives):
+                raise ValueError("Endpoint fit changed the original conflicts or their deletion witnesses")
+            if require_distinction or "factors" in frontier or "clauses" in frontier:
                 complete = {semantic_digest(atom) for atom in language
                             if transition_condition_truth([atom], *observed[frontier["ref"]]) is True}
                 if complete != {semantic_digest(atom) for atom in atoms}:
-                    raise ValueError("Factored endpoint fit omitted part of the original literal language")
+                    raise ValueError("Endpoint fit omitted part of the original literal language")
+            if "factors" in frontier or "clauses" in frontier:
                 if "clauses" in frontier:
                     check_guard_clause_family(frontier,falsifiers,negatives)
                 else:
@@ -9387,7 +9401,27 @@ def record_projected_learning(changes,event,gains):
             record_learning_change(changes,event,"projected_successor",query,scope,"possible","excluded",gain)
 
 
-def checked_receipt_learning(event, reported, changes, *, frozen=False):
+def receipt_learning_effects(changes, control):
+    """Classify only changes reconstructed by the independent receipt readers."""
+    revision_owners = {
+        "candidate_evaluation", "circuit_design_members", "control_qualification",
+        "frontier_response_matrix", "frozen_effect_queries", "joint_prediction_with_observations",
+        "motion_role_binding", "program_interface_view", "projected_state_abstraction",
+        "projected_successor", "published_effect_projection", "published_output_projection",
+        "transition_trials", "typed_effect_control",
+    }
+    kinds = {name: "revisions" for name in revision_owners}
+    kinds.update(receipt_pixel_query="sources", continuing_history_protocol="protocols")
+    groups = dict(sources=[], protocols=[], observations=[], revisions=[])
+    for i, change in enumerate(changes, 1):
+        groups[kinds.get(change["consumer"], "observations")].append(i)
+    priorities = (("revision", groups["revisions"]), ("reuse", control),
+                  ("observation", groups["observations"]), ("protocol", groups["protocols"]),
+                  ("source", groups["sources"]))
+    return dict(primary=next((k for k, rows in priorities if rows), "unresolved"), reused=control, **groups)
+
+
+def checked_receipt_learning(event, reported, changes, *, frozen=False, control=None):
     def identity(change):
         return change["consumer"], change["query"], change["scope"]
 
@@ -9399,7 +9433,9 @@ def checked_receipt_learning(event, reported, changes, *, frozen=False):
         raise ValueError("Receipt learning reused a prior action, unchanged query or duplicated an owner")
     expected = dict(version=1, event=ref, before=event["before_ref"], cutoff=event["sequence"],
                     action=event["action"], response=event["response_blob"], changes=sorted(changes, key=identity))
-    if expected != reported:
+    if control is not None:
+        expected.update(version=2, effects=receipt_learning_effects(expected["changes"], control))
+    if expected != reported or semantic_digest(reported) != semantic_digest(expected):
         raise ValueError("Learning ledger differs from the independently re-read query changes")
     return bool(changes)
 
@@ -9708,7 +9744,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
             record_learning_change(learning_changes,ref,"control_qualification",r["question"],r["scope"],
                                    "qualified","withdrawn",r["withdrawal"])
         record_projected_learning(learning_changes,ref,projected_learning)
-        learning=checked_receipt_learning(event,proof.get("learning"),learning_changes,frozen=frozen)
+        learning=checked_receipt_learning(event,proof.get("learning"),learning_changes,frozen=frozen,
+                                         control=control if session.get("action_object_contract_version")==6 else None)
     else:
         learning=(learned or repairs_learned or history_learned or endpoint_gains or context_gain or binding_gain
                   or program_condition or circuit_gain or circuit_effect_gain or interface_gain or verified_joint_gains
@@ -9727,6 +9764,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     control_verified=set(control)<=independent if control_use is None else control_use["verified"]
     result={"event":ref,"verdict":verdict,"independent":control_verified,"pending_questions":pending,
             "history_learning":history_learned}
+    if session.get("action_object_contract_version")==6:
+        result["learning_effects"]=proof["learning"]["effects"]
     if control_use is not None:
         r=control_use["receipt"]
         result["scope_qualification"]=dict(scope=r["scope"],grant=r["grant"],admitted=r["admitted"],
@@ -10054,7 +10093,27 @@ def action_object_phase_distinction(query, alternatives, action):
                 point=query["points"][point], left=a[point], right=b[point])
 
 
-def action_object_role_obligation(units, probe, before_ref):
+def minimal_distinction_cover(clauses, sources):
+    """Reconstruct a deterministic minimal hitting set and each private witness."""
+    rows = [set(c) for c in clauses]
+    requirements = [dict(source=s, columns=sorted(r)) for s, r in zip(sources, rows, strict=True)]
+    unresolved = [r["source"] for r in requirements if not r["columns"]]
+    columns = set()
+    if rows and not unresolved:
+        for row in sorted(rows, key=lambda r: (len(r), sorted(r))):
+            if not row & columns:
+                columns.add(min(row))
+        for column in sorted(columns, reverse=True):
+            if all(r & (columns - {column}) for r in rows):
+                columns.remove(column)
+    selected = sorted(columns)
+    deletion = [dict(column=c, source=next(req["source"] for req, row in zip(requirements, rows, strict=True)
+                                           if columns & row == {c})) for c in selected]
+    status = "unseparated" if unresolved else "covered" if rows else "no_conflict"
+    return dict(status=status, selected=selected, requirements=requirements, deletion=deletion, unresolved=unresolved)
+
+
+def action_object_role_obligation(units, probe, before_ref, *, joint_cover=False):
     premise = probe["premise"]
     known = [c for c in premise["cases"] if c["forecast"] == "predicted"]
     if not known:
@@ -10069,6 +10128,17 @@ def action_object_role_obligation(units, probe, before_ref):
                        left=left["changes"][cohort-1], right=right["changes"][cohort-1],
                        changed_cohorts=changes,
                        shared_cohorts=[i for i in range(1, len(left["changes"])+1) if i not in changes])
+    if joint_cover:
+        clauses, sources = [], []
+        for i, a in enumerate(known):
+            for b in known[i+1:]:
+                changed = [j for j, (x, y) in enumerate(zip(a["changes"], b["changes"], strict=True), 1) if x != y]
+                if changed:
+                    sources.append([a["origin"], b["origin"]])
+                    clauses.append(changed)
+        distinction.update(cover=minimal_distinction_cover(clauses, sources),
+                           unread=[c["origin"] for c in premise["cases"] if c["forecast"] == "unread"],
+                           outside=[c["origin"] for c in premise["cases"] if c["forecast"] == "outside_entry_scope"])
     state = units.get(premise["training"], {})
     role = state.get("role_interpretations", {}).get((premise["context"], probe["scope"]))
     validation = probe.get("validation")
@@ -10129,7 +10199,8 @@ def checked_action_object_reads(check, decision, prediction, event, verified_que
             probe = contract.get("role_binding_probe") or {}
             if "joint" not in probe.get("premise", {}):
                 continue
-            expected = action_object_role_obligation(units, probe, event["before_ref"])
+            expected = action_object_role_obligation(units, probe, event["before_ref"],
+                joint_cover=decision.get("action_object_contract_version") == 6)
             if probe.get("action_object") != expected:
                 raise ValueError("Joint role question changed its original action–object interpretation")
             read = expected["read"]
@@ -10526,8 +10597,10 @@ def audit_game(public, game, *, window_snapshot=None):
     sequence_phase_version=closure_session.get("sequence_phase_dependency_version",0)
     if type(sequence_phase_version) is not int or sequence_phase_version not in (0,1):
         raise ValueError("Unsupported sequence phase dependency version")
-    if type(action_object_version) is not int or action_object_version not in (0,1,2,3,4,5):
+    if type(action_object_version) is not int or action_object_version not in (0,1,2,3,4,5,6):
         raise ValueError("Unsupported action–object contract version")
+    if action_object_version == 6 and closure_session.get("cognitive_closure_version", 0) < 28:
+        raise ValueError("Separated learning evidence requires signed change ledgers")
     visual_preparation_version=closure_session.get("visual_preparation_version",0)
     if type(visual_preparation_version) is not int or visual_preparation_version not in (0,1,2):
         raise ValueError("Unsupported visual preparation version")
@@ -11177,6 +11250,9 @@ def audit_game(public, game, *, window_snapshot=None):
                     construction_sources, construction_consumers, retired_controls,
                     scoped_controls, scoped_control, role_bindings, goal_recheck,
                     None if preceding_pending is None else sorted(preceding_pending), construction_coverage)
+                if closure_tracked and "learning_effects" in closed:
+                    window_rows[ref]["learning_effects"] = closed["learning_effects"]
+                    window_rows[ref]["reuse_verified"] = bool(closed["learning_effects"]["reused"] and closed["independent"])
                 if guard_uses:
                     window_rows[ref]["guard_method_uses"] = guard_uses
                 if endpoint_reuse is not None:

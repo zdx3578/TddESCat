@@ -572,7 +572,7 @@ function fit_revised_endpoint!(memory,key,event,advance;optimize=run->run(),
                 isnothing(guard) || (solutions[id]=guard)
             end
         end
-        finished=(events=factored.events,known=factored.known,frontiers=Dict{String,GuardFrontier}(),
+        finished=(events=factored.events,known=factored.known,inputs=factored.inputs,frontiers=Dict{String,GuardFrontier}(),
             solutions,finished=factored.finished,next=Int[1],factored=factored.proofs)
         condition.construction=finished
         finish_condition_frontier!(memory,condition,findfirst(==(key),memory.condition_queue))
@@ -605,11 +605,14 @@ function fit_revised_endpoint!(memory,key,event,advance;optimize=run->run(),
         error("A replacement condition relabelled its confirmed counterexample")
     finished=condition.construction
     Set(matching)==finished.finished || error("Condition search stopped with active support anchors")
+    rows=sort!(collect(values(condition.rows));by=r->r.event)
+    terms=Dict(predicate_key(p)=>p for p in transition_condition_pool(filter(r->r.outcome.truth!=:unknown,rows)))
     frontiers=map(matching) do ref
         f=finished.frontiers[ref]
         f.cursor>length(f.queue) && isempty(f.deferred) ||
             error("An evaluated condition retained executable guard work")
-        (;ref,digest=f.digest,literals=f.literals,solutions=collect.(f.solutions))
+        distinction=transition_distinction([terms[key] for key in f.literals],rows)
+        (;ref,digest=f.digest,literals=f.literals,solutions=collect.(f.solutions),distinction)
     end
     return (;receipt...,frontiers,status="finite_scope_evaluated")
 end

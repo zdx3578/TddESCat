@@ -221,7 +221,7 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
         if probe["validation"] != validation or (previous["status"] != "unobserved" and validation is None):
             raise ValueError("Motion-role proposal changed the evidence for revalidation")
         action_object = None if action_objects is None or joint is None else action_object_role_obligation(
-            action_objects, probe, before_ref)
+            action_objects, probe, before_ref, joint_cover=decision.get("action_object_contract_version") == 6)
         if probe.get("action_object") != action_object:
             raise ValueError("Joint role proposal changed its independently derived action–object obligation")
         summary, definition, grant = None, None, None

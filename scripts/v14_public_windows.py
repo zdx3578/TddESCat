@@ -296,13 +296,14 @@ def action_coverage(actions):
         # different histories does not prove equal causal or reachable domains.
         prior = row["before"]
         for action_id in available:
-            domain = domains.setdefault(action_id, dict(menus=set(), parameters=0, dispatched=0, offered=set(),
+            domain = domains.setdefault(action_id, dict(menus=set(), parameters=0, dispatched=0, offered=set(), tried=set(),
                                                          readable=0, effects=0, scoped_controls=0))
             if prior not in domain["menus"]:
                 domain["menus"].add(prior)
                 domain["parameters"] += 4096 if action_id == 6 else 1
             if receipt["action"]["id"] == action_id:
                 domain["dispatched"] += 1
+                domain["tried"].add(step_key(receipt["action"]))
                 phases = receipt["public"]["phases"]
                 domain["readable"] += any(p["changed"] is not None for p in phases)
                 domain["effects"] += any(p["changed"] for p in phases)
@@ -313,8 +314,61 @@ def action_coverage(actions):
                 domains[action["id"]]["offered"].add((prior, step_key(action)))
     return {k: dict(predecessors=len(v["menus"]), legal_parameters=v["parameters"], dispatched=v["dispatched"],
                     frozen_ready_bindings=len(v["offered"]), unvisited=v["parameters"]-v["dispatched"],
+                    distinct_commands=len(v["tried"]), legal_command_union=4096 if k==6 else 1,
+                    parameter_coverage=len(v["tried"])/(4096 if k==6 else 1),
+                    opportunity_adoption=v["dispatched"]/v["parameters"],
                     public_reads=v["readable"], public_effects=v["effects"], verified_control_uses=v["scoped_controls"])
             for k, v in sorted(domains.items())}
+
+
+def control_group_outcomes(controls):
+    """Keep scopes separate, including repeated confirmations in the same source group."""
+    groups = defaultdict(lambda: defaultdict(dict))
+    for item in controls:
+        receipt = item["receipt"]
+        if not receipt["source_outside"]:
+            continue
+        group = groups[receipt["scope"]][receipt["group"]]
+        event = receipt["event"]
+        status = receipt["status"] if item["verified"] else "unread"
+        if group.setdefault(event, status) != status:
+            raise ValueError("A single public confirmation has conflicting scoped control readings")
+    results = []
+    for scope, sources in sorted(groups.items()):
+        outcomes = {}
+        for source, seen in sorted(sources.items()):
+            values = set(seen.values())
+            outcomes[source] = ("supported" if values == {"supported"} else
+                                "mixed" if {"supported", "refuted"} <= values else
+                                "refuted" if "refuted" in values else "unread")
+        counts = Counter(outcomes.values())
+        total = len(outcomes)
+        decidable = counts["supported"] + counts["refuted"]
+        results.append(dict(scope=scope, outcomes=outcomes, events=dict(sources), counts=dict(counts),
+                            total=total, decidable=decidable, support_rate=counts["supported"]/total,
+                            unresolved_rate=(counts["unread"]+counts["mixed"])/total,
+                            decidable_support_rate=counts["supported"]/decidable if decidable else None))
+    return results
+
+
+def learning_effect_counts(actions):
+    # The full audit can settle an action later. Do not backfill the original
+    # as-of verdict or credit a later adoption to the proposal that led to it.
+    primary = Counter()
+    events = defaultdict(list)
+    for row in actions:
+        checked = row.get("audit") or {}
+        effects = checked.get("learning_effects")
+        if effects is None:
+            primary["unverified"] += 1
+            continue
+        primary[effects["primary"]] += 1
+        for kind in ("sources", "protocols", "observations", "revisions", "reused"):
+            if effects[kind]:
+                events[kind].append(row["event"])
+        if checked["reuse_verified"]:
+            events["verified_reuse"].append(row["event"])
+    return dict(confirmed=len(actions), primary=dict(primary), events=dict(events))
 
 
 def termination_state(snapshot, status):
@@ -394,6 +448,7 @@ def window_verdicts(actions, history, termination):
                      else "yellow" if controls else "gray", attempts=len(controls), scopes=len(scope),
                      source_outside_readable=len(readable_controls),
                      source_outside_groups=len({c["group"] for c in readable_controls}),
+                     source_groups_by_scope=control_group_outcomes(controls),
                      supported=sum(c["status"]=="supported" for c in readable_controls),
                      refuted=sum(c["status"]=="refuted" for c in readable_controls),
                      unread=sum(item["receipt"]["status"]=="unread" or not item["verified"] for item in controls),
@@ -497,6 +552,7 @@ def group_action_windows(snapshot, audit, status, *, physical=(), termination=No
         windows.append(dict(
             start=first["step"], end=last["step"], complete=len(rows) == WINDOW_SIZE, actions=rows, resets=scoped_resets,
             as_of=latest, termination=terminal, later_adjudications=followups,
+            audited_learning=learning_effect_counts(rows),
             obligations=question_flow(rows, seen_questions), history=history_events, action_coverage=action_coverage(rows),
             cumulative=dict(ordinary_steps=last["step"], residual_queries=len(residual_ids),
                             definitions_read=len(verified_definitions), pending_identities_seen=len(seen_questions)),
@@ -505,7 +561,9 @@ def group_action_windows(snapshot, audit, status, *, physical=(), termination=No
                              scope="连接交付的证据截止，无法据此分摊物理执行时间",
                              whole_window_cost=None)))
         before_sequence = after_sequence
-    return dict(windows=windows, termination=termination)
+    return dict(windows=windows, termination=termination, audited_learning=learning_effect_counts(actions),
+                action_coverage=action_coverage(actions), source_groups_by_scope=control_group_outcomes(
+                    c for row in actions for c in (row.get("audit") or {}).get("controls", ())))
 
 
 def public_action_window_report(public, audit_game):
@@ -575,6 +633,13 @@ def public_window_summary(report):
     for w in report["windows"]:
         tail = "" if w["complete"] else "（不足五步）"
         lines.append(f'普通第 {w["start"]}–{w["end"]} 步{tail}')
+        learning = w.get("audited_learning")
+        if learning is not None:
+            events = learning["events"]
+            lines.append(f'  独立复核，纯来源新增 {learning["primary"].get("source",0)} 次，'
+                         f'用途修订 {len(events.get("revisions",()))} 次，'
+                         f'已验证复用 {len(events.get("verified_reuse",()))} 次，'
+                         f'待核 {learning["primary"].get("unverified",0)} 次。')
         lines.append("  " + "  ".join(f'{COLORS[f["color"]]} {labels[k]}' for k, f in w["claims"].items()))
         example = w["deepest"]
         lines.append(f'  进展证据 {example["request"]}  {example["descriptor"]}')

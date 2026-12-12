@@ -425,7 +425,38 @@ function record_learning_change!(changes,event,consumer,query,scope,previous,cur
     return
 end
 
-function receipt_learning_ledger(changes,event;frozen)
+function receipt_learning_effects(changes,control)
+    # Disjoint 1-based indices into the signed ledger. A new writer must
+    # demonstrate a change of prediction, admissibility or usable scope
+    # before it can earn revision credit.
+    sources=Int[]
+    protocols=Int[]
+    observations=Int[]
+    revisions=Int[]
+    for (i,r) in pairs(changes)
+        if r.consumer=="receipt_pixel_query"
+            push!(sources,i)
+        elseif r.consumer=="continuing_history_protocol"
+            push!(protocols,i)
+        elseif r.consumer in ("control_qualification","typed_effect_control","program_interface_view",
+                "projected_state_abstraction","projected_successor","candidate_evaluation",
+                "frozen_effect_queries","transition_trials","frontier_response_matrix","motion_role_binding",
+                "circuit_design_members","published_effect_projection","published_output_projection",
+                "joint_prediction_with_observations")
+            push!(revisions,i)
+        else
+            push!(observations,i)
+        end
+    end
+    # Only outputs adopted before dispatch can populate control. This excludes
+    # a qualification issued for the first time by the present confirmation.
+    primary=!isempty(revisions) ? "revision" : !isempty(control) ? "reuse" :
+        !isempty(observations) ? "observation" : !isempty(protocols) ? "protocol" :
+        !isempty(sources) ? "source" : "unresolved"
+    return (;primary,sources,protocols,observations,revisions,reused=control)
+end
+
+function receipt_learning_ledger(changes,event;frozen,control=String[],classify=false)
     frozen && !isempty(changes) && error("A frozen receipt cannot publish learning")
     ref=event["event_id"]
     identity(r)=(r.consumer,r.query,r.scope)
@@ -434,8 +465,9 @@ function receipt_learning_ledger(changes,event;frozen)
     event["before_ref"] isa String && event["sequence"]>0 &&
         event["completion"]=="confirmed" && event["action"]["id"]>0 ||
         error("Receipt learning requires an original ordinary confirmation")
-    return (;version=1,event=ref,before=event["before_ref"],cutoff=event["sequence"],action=event["action"],
+    ledger=(;version=classify ? 2 : 1,event=ref,before=event["before_ref"],cutoff=event["sequence"],action=event["action"],
         response=event["response_blob"],changes=sort!(changes;by=identity))
+    return classify ? merge(ledger,(effects=receipt_learning_effects(ledger.changes,control),)) : ledger
 end
 
 function receipt_source_learning!(changes,source,event)
@@ -969,7 +1001,11 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     if !isempty(observation_gains)
         observation_gains=verified_output_observation_gains(state.knowledge.constructions,observation_gains;changes)
     end
-    learning=isnothing(changes) ? nothing : receipt_learning_ledger(changes,event;work.frozen)
+    classify=get(work.ticket,:action_object_contract_version,0)==6
+    classify && isnothing(changes) && error("The frozen learning contract requires a signed change ledger")
+    learning=isnothing(changes) ? nothing : receipt_learning_ledger(changes,event;work.frozen,control,classify)
+    # L remains the cognitive completion contract, including a first recorded
+    # fact. Only the effects field can credit a change to an existing use.
     learned=isnothing(learning) ? archived_receipt_learned(work.source,fit,program_condition,open_repairs,continued,observation_gains) :
         !isempty(learning.changes)
     verdict = learned && get(fit,:learning_primary,false) ? "L" : !isempty(control) ? "R" : learned ? "L" : "F"
