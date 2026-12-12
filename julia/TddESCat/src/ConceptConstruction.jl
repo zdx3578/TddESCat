@@ -1382,11 +1382,52 @@ function observe_guard_search!(records,q,row,sequence,groups)
         status=string(row.status),reads=sort!(unique(String[q.reads...]))))
 end
 
-function guard_binding_order(default,sources,scope)
-    rejected=Set(Tuple(r.operators) for r in sources if r.status=="refuted")
-    preferred=Set(Tuple(r.operators) for r in sources if r.status=="supported" && r.scope!=scope)
-    setdiff!(preferred,rejected)
-    return sortperm(default;by=b->b in preferred ? 0 : 1,alg=Base.Sort.MergeSort)
+function guard_binding_support(default,sources,scope)
+    # Repeats in one originating scope do not establish transfer. A
+    # counterexample withdraws preference, never membership in the search.
+    support=Dict{Tuple,Set{String}}()
+    retired=Set{Tuple}()
+    for row in sources
+        key=Tuple(row.operators)
+        row.status=="refuted" && push!(retired,key)
+        row.status=="supported" && row.scope!=scope && push!(get!(Set{String},support,key),row.scope)
+    end
+    return [b in retired ? 0 : length(get(support,b,())) for b in default]
+end
+
+guard_binding_order(default,sources,scope) =
+    sortperm(guard_binding_support(default,sources,scope);rev=true,alg=Base.Sort.MergeSort)
+
+"""Replay the identical, fully evaluated binding block in its original order.
+Count each new program once. No value is inferred for a skipped binding, a
+previously available expression or a block interrupted by a failed evaluation."""
+function guard_search_comparison(schedule,proposals)
+    length(schedule.order)==length(schedule.attempted) || return nothing
+    programs=Dict{Int,Tuple{String,String}}()
+    for (index,attempt) in zip(schedule.order,schedule.attempted)
+        attempt==0 && continue
+        row=proposals[attempt]
+        row["first"]<schedule.start && continue
+        origin=proposals[row["first"]]
+        origin["kind"]=="first_generation" && origin["outcome"] in ("supported","counterexample","unknown") ||
+            return nothing
+        programs[index]=(origin["program"],origin["outcome"])
+    end
+    function replay(order)
+        seen=Set{String}()
+        for index in order
+            haskey(programs,index) || continue
+            key,outcome=programs[index]
+            key in seen && continue
+            push!(seen,key)
+            outcome=="supported" && return (;program=key,index,evaluations=length(seen))
+        end
+        return nothing
+    end
+    original=replay(eachindex(schedule.default))
+    applied=replay(schedule.order)
+    delta=isnothing(original) ? nothing : original.evaluations-applied.evaluations
+    return (;original,applied,delta,evaluated=length(Set(first(v) for v in values(programs))))
 end
 
 function order_guard_bindings!(generation,method,bindings,examples)
@@ -1395,7 +1436,7 @@ function order_guard_bindings!(generation,method,bindings,examples)
     (isnothing(history) || length(default)<2 || !(generation.scope isa String)) && return default
     inputs=Set(ref for e in examples for ref in (e.sample.before_id,e.sample.event_id))
     sources=filter(history.records) do r
-        r.method==method && r.port==generation.port && Tuple(r.operators) in bindings &&
+        r.method==method && r.port==generation.port && Tuple(r.operators) in bindings && 0<r.sequence<=history.sequence &&
             (r.status=="refuted" || r.sequence<history.sequence && r.scope!=generation.scope &&
                 r.event ∉ inputs && r.before ∉ inputs && isdisjoint(inputs,r.reads))
     end
@@ -1493,9 +1534,11 @@ function propose_guard!(generation,program,connectivity,kind;trace=nothing,gener
 end
 
 function guard_generation_record(generation)
+    schedules=[merge(s,(;support=guard_binding_support(s.default,s.sources,generation.scope),
+        comparison=guard_search_comparison(s,generation.proposals))) for s in generation.schedules]
     return Dict("version"=>1,"scope"=>generation.scope,"port"=>generation.port,
         "available"=>generation.available,"proposals"=>generation.proposals,
-        "search"=>Dict("version"=>1,"schedules"=>generation.schedules))
+        "search"=>Dict("version"=>2,"schedules"=>schedules))
 end
 
 function record_unpublished_guard!(generation,examples)
@@ -1628,8 +1671,9 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
                 return true
             end
             supported=false
+            prior_schedules=length(generation.schedules)
             ordered=order_guard_bindings!(generation,method["id"],bindings,examples)
-            schedule=isempty(generation.schedules) ? nothing : last(generation.schedules)
+            schedule=length(generation.schedules)==prior_schedules ? nothing : last(generation.schedules)
             for bound in ordered
                 prior=length(generation.proposals)
                 tracked=!isnothing(schedule) && schedule.method==method["id"]

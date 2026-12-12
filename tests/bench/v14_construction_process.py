@@ -183,10 +183,33 @@ def policy_training_columns(rec):
     return rows,answers,defs
 
 
+def checked_command_cover(rows,answers,commands,history):
+    """Replay every formerly indistinguishable pair and the private witness of each selected test."""
+    from scripts.v14_public_validation import minimal_distinction_cover
+
+    domain=sorted(set(map(tuple,commands)))
+    index={cmd:i for i,cmd in enumerate(domain,1)}
+    clauses,sources=[],[]
+    for j,(row,answer,command) in enumerate(zip(rows,answers,commands,strict=True)):
+        for i in range(j):
+            if answers[i]!=answer and rows[i]==row:
+                a,b=index[tuple(commands[i])],index[tuple(command)]
+                clauses.append([] if a==b else [a,b])
+                sources.append([i+1,j+1])
+    cover=minimal_distinction_cover(clauses,sources)
+    if not clauses or digest(history)!=digest(dict(domain=domain,cover=cover)):
+        raise ValueError("Policy command cover differs from original conflicts or deletion witnesses")
+    if cover["unresolved"]:
+        return None
+    return [domain[k-1] for k in cover["selected"]]
+
+
 def checked_policy_determinacy(public,sequence,cutoff,layout,*,training=None,rejected=None):
     from tests.bench.v14_policy_evidence import checked_view_conflict,logic,previous_command
     rec,proof=layout["incidence"],layout["determinacy"]
-    if proof["version"]!=1 or proof["domain"]!="observed_policy_rows":
+    version=proof["version"]
+    if (type(version) is not int or version not in (1,2) or proof["domain"]!="observed_policy_rows"
+            or (version==2)!=("history" in proof)):
         raise ValueError("Unsupported policy determination scope")
     train=[op["event"] for op in rec["operands"]]
     held=[op["event"] for op in proof["held_out"]]
@@ -199,20 +222,27 @@ def checked_policy_determinacy(public,sequence,cutoff,layout,*,training=None,rej
     raw_policy_view(public,events,rec)
     rows,answers,defs=policy_training_columns(rec)
     first,refined,rewrite=proof["initial"],proof["refined"],proof["rewrite"]
+    history=proof.get("history")
+    if history is not None and first["status"]!="insufficient":
+        raise ValueError("Policy expanded its vocabulary without a counterexample")
     if first["status"]=="pending" and rejected=="pending" and refined is rewrite is None:
         return
     conflict=checked_view_conflict(rows,answers,first)
     if conflict:
         commands=[previous_command(public_response(public,events[e])) for e in train]
         if None in commands:
-            if rejected=="unreadable_command" and refined is rewrite is None:
+            if rejected=="unreadable_command" and history is refined is rewrite is None:
                 return
             raise ValueError("A policy command is unreadable")
-        if commands[conflict[0]]==commands[conflict[1]]:
+        if version==2:
+            selected=checked_command_cover(rows,answers,commands,history)
+        else:
+            selected=None if commands[conflict[0]]==commands[conflict[1]] else sorted(set(map(tuple,commands)))
+        if selected is None:
             if rejected=="unseparated" and refined is rewrite is None:
                 return
             raise ValueError("Command refinement failed to separate the original pair")
-        for cmd in sorted(set(map(tuple,commands))):
+        for cmd in selected:
             defs.append(dict(kind="previous_command",value=list(cmd)))
             for row,value in zip(rows,commands,strict=True):
                 row.append(tuple(value)==cmd)
@@ -246,6 +276,10 @@ def checked_policy_determinacy(public,sequence,cutoff,layout,*,training=None,rej
     if wrong or rewrite["status"]!="verified":
         raise ValueError("Guard rewrite differs on the frozen finite domain")
     for op,y in zip(proof["held_out"],(True,False),strict=True):
+        if history is not None and previous_command(public_response(public,events[op["event"]])) not in history["domain"]:
+            if rejected=="held_out_failed":
+                return
+            raise ValueError("Held-out policy command is outside its training domain")
         value=policy_atom_reader(public,events,op)
         if logic(layout["guard"],{k:value(a) for k,a in layout["atoms"].items()}) is not y:
             if rejected=="held_out_failed":
@@ -1009,12 +1043,44 @@ def checked_join_window_feedback(public,snapshot,decisions,deliveries):
     return results
 
 
+def checked_three_join_deliveries(public, row, generation, deliveries):
+    """Verify the ordered output commitments, including binary wins and remeasurements."""
+    if not deliveries or sorted(deliveries) != list(range(1, row["uses"]+1)):
+        raise ValueError("Three-input decision omitted or repeated a delivery")
+    root = digest(["exact-row-triples/v2", generation, row["scope"], row["dependency"]])
+    arms = Counter()
+    paired = 0
+    last_operands = None
+    refuted = False
+    for ordinal in range(1, row["uses"]+1):
+        operation, backend, delivery = deliveries[ordinal]
+        root = digest([root, operation])
+        arms[backend] += 1
+        if delivery["paired"] != (not refuted and ordinal & (ordinal-1) == 0):
+            raise ValueError("Incorrect three-input measurement schedule")
+        if delivery["paired"]:
+            paired += 1
+            last_operands = delivery["operands"]
+            direct, alternate = (join_proof_operand(public, last_operands[k]) for k in ("direct","alternative"))
+            if digest(direct) != delivery["output"]:
+                raise ValueError("Three-input delivery does not match its original binary evaluation")
+            refuted = direct != alternate
+        if refuted and backend != "binary":
+            raise ValueError("A refuted contraction was delivered")
+    if (root != row["delivery_root"] or paired != row["paired_trials"] or last_operands != row["operands"]
+            or (row["status"] == "refuted") != refuted or (row["status"] == "materialized") != (backend == "galley")
+            or arms["binary"] != row["account"]["direct_served"]
+            or arms["galley"] != row["account"]["alternative_served"]):
+        raise ValueError("Three-input physical decisions disagree with delivered operations")
+
+
 def compressions(public):
     outcomes=defaultdict(list)
     base=public/"learning"
     deliveries={}
     fragments=Counter()
     confirmed=Counter()
+    ordered_fragments=defaultdict(dict)
     for operation in (base/"operations").glob("*.json"):
         evidence=load(operation)
         if evidence.get("family")=="relations" and evidence.get("operation")=="JoinFragment" and "body" in evidence:
@@ -1023,7 +1089,15 @@ def compressions(public):
                 raise ValueError("Three-input join delivery lost its content address")
             checked_three_join(evidence["body"],evidence["cutoff"])
             f=evidence["body"]["fragment"]
-            fragments[f["generation"],f["scope"],digest(f["dependencies"])]+=1
+            plan=(f["generation"],f["scope"],digest(f["dependencies"]))
+            if f["version"]=="exact-row-triples/v2":
+                delivery=f["delivery"]
+                ordinal=delivery["ordinal"]
+                if ordinal in ordered_fragments[plan]:
+                    raise ValueError("Three-input delivery was published twice")
+                ordered_fragments[plan][ordinal]=(operation.stem,evidence["body"]["backend"],delivery)
+            else:
+                fragments[plan]+=1
             continue
         if evidence.get("family")!="relations" or evidence.get("operation")!="Join" or "body" not in evidence:
             continue
@@ -1103,13 +1177,16 @@ def compressions(public):
                 equal=json.loads(a)==json.loads(b)
             if row["status"]=="materialized" and not equal:
                 raise ValueError("Chosen alternate changed its compiled observation")
-            if row["consumer"]=="three-relation-join":
+            if row["consumer"] in ("three-relation-join","three-relation-join/v2"):
                 joins=data["exact_joins"]
                 if (kind!="relation" or joins["galley"]!="0.2.2" or row["paired_trials"]<1 or
                         row["dependency"]!=digest(row["reads"]) or len(row["reads"])!=3):
                     raise ValueError("Three-input delivery has no paired physical comparison")
-                if row["account"]["alternative_served"]:
-                    confirmed[joins["generation"],row["scope"],row["dependency"]]+=row["account"]["alternative_served"]
+                plan=(joins["generation"],row["scope"],row["dependency"])
+                if row["consumer"]=="three-relation-join/v2":
+                    checked_three_join_deliveries(public,row,joins["generation"],ordered_fragments.pop(plan,None))
+                elif row["account"]["alternative_served"]:
+                    confirmed[plan]+=row["account"]["alternative_served"]
             total=row["total"]
             required={n+u for n in ("direct","alternative","verification","setup","lookup","reuse","record") for u in ("_ns","_allocated")}
             if "record_storage_bytes" in total:
@@ -1141,7 +1218,7 @@ def compressions(public):
                 "total":total,"publication_ns":published["elapsed_ns"],"objective":row["objective"]})
     # Identical deliveries are content-addressed once. Every frozen result
     # must still map to a real, selected call in this process generation.
-    if fragments.keys()!=confirmed.keys() or fragments-confirmed:
+    if ordered_fragments or fragments.keys()!=confirmed.keys() or fragments-confirmed:
         raise ValueError("Three-input join receipt and delivered physical calls disagree")
     return dict(outcomes)
 

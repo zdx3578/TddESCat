@@ -32,3 +32,30 @@ using Test, TddESCat
     record=G.guard_generation_record(history)
     @test record["version"]==1 && record["proposals"][1]["outcome"]=="supported"
 end
+
+@testset "跨用途偏好按不同来源计数，同一候选集合双序复算" begin
+    T=TddESCat
+    default=[("a",),("b",),("c",),("d",)]
+    hint(op,scope,status="supported")=(;operators=[op],scope,status)
+    sources=[hint("a","x"),hint("a","x"),hint("b","x"),hint("b","y"),
+        hint("d","x"),hint("d","z"),hint("d","x","refuted"),hint("c","current")]
+    @test T.guard_binding_support(default,sources,"current")==[1,2,0,0]
+    order=T.guard_binding_order(default,sources,"current")
+    @test order==[2,1,3,4]
+    block=(;order,default,attempted=[2,3,4,5],start=2)
+    entry(key,outcome,first) = Dict("first"=>first,"program"=>key,"outcome"=>outcome,
+        "kind"=>outcome=="reused" ? "equivalent_source" : "first_generation")
+    rows=[entry("prior","supported",1),entry("p","supported",2),entry("q","unknown",3),
+        entry("prior","reused",1),entry("p","reused",2)]
+    report=T.guard_search_comparison(block,rows)
+    @test report.delta==1 && report.evaluated==2 && report.applied.index==2
+    @test report.original.program==report.applied.program=="p"
+    @test report.original.evaluations==2 && report.applied.evaluations==1
+    rows[2]["outcome"]="counterexample"
+    @test isnothing(T.guard_search_comparison(block,rows).delta)
+    rows[3]["outcome"]="supported"
+    @test T.guard_search_comparison(block,rows).delta == -1
+    rows[2]["outcome"]="evaluation_error"
+    @test isnothing(T.guard_search_comparison(block,rows))
+    @test isnothing(T.guard_search_comparison(merge(block,(attempted=[2],)),rows))
+end

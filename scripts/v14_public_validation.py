@@ -5605,6 +5605,18 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
                         source = dict(scope=history["scope"], operators=use["term"]["operators"])
                         if read.get("method_origin") != source:
                             raise ValueError("Guard binding changed its original scope or operators")
+                        for block in schedules:
+                            comparison = block.get("comparison")
+                            if (not comparison or comparison["applied"] is None
+                                    or origin["order"] not in block["attempted"]):
+                                continue
+                            index = comparison["applied"]["index"]
+                            if (block["attempted"][block["order"].index(index)] == origin["order"]
+                                    and comparison["applied"]["program"] == hashlib.sha256(
+                                        candidate["program"].encode()).hexdigest()):
+                                result["first_guard_read"] = dict(method=block["method"], start=block["start"],
+                                    changed=bool(block["advanced"]), support=block["support"][index-1],
+                                    **comparison)
                         outcome = outcomes[q["query_ref"]]
                         status = outcome["status"]
                         if (len(q["relation_reads"]) == len(read["methods"]) == 1
@@ -5620,6 +5632,8 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
                                           reads=sorted(set(q["reads"])))
                             if record not in search["evidence"]:
                                 search["evidence"].append(record)
+                            if "first_guard_read" in result:
+                                result["first_guard_read"]["later_verdict"] = status
                 proposals = history["proposals"]
                 first = proposals[origin["first"]-1]
                 result["generation"] = dict(origin, scope=history["scope"], first_kind=first["kind"],
@@ -11583,7 +11597,7 @@ def audit_game(public, game, *, window_snapshot=None):
                 guard_uses = checked_guard_method_uses(decision,check,prediction,event,prior,earlier,
                     frozen_construction_proof(event),guard_method_certificate,
                     generation_version=closure_session.get("guard_method_generation_version"),
-                    search=guard_search if closure_session.get("guard_method_search_version") == 1 else None,
+                    search=guard_search if closure_session.get("guard_method_search_version") in (1,2) else None,
                     groups=control_groups)
             guard_search["prefix"][ref] = event["sequence"]
             guard_method_uses.extend(guard_uses)

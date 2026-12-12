@@ -826,16 +826,60 @@ def construction_method_references(wire):
     return {ref for child in wire.get("args", ()) for ref in construction_method_references(child)}
 
 
-def guard_binding_order(default, sources, scope):
+def guard_binding_support(default, sources, scope):
     retired = {tuple(r["operators"]) for r in sources if r["status"] == "refuted"}
-    preferred = {tuple(r["operators"]) for r in sources
-                 if r["status"] == "supported" and r["scope"] != scope} - retired
-    return sorted(range(1, len(default) + 1), key=lambda i: tuple(default[i-1]) not in preferred)
+    scopes = defaultdict(set)
+    for row in sources:
+        key = tuple(row["operators"])
+        if row["status"] == "supported" and row["scope"] != scope and key not in retired:
+            scopes[key].add(row["scope"])
+    return [len(scopes[tuple(b)]) for b in default]
+
+
+def guard_binding_order(default, sources, scope, *, version=1):
+    scores = guard_binding_support(default, sources, scope)
+    if version == 1:
+        scores = [int(bool(s)) for s in scores]
+    return sorted(range(1, len(default) + 1), key=lambda i: -scores[i-1])
+
+
+def guard_search_comparison(schedule, proposals):
+    """Compare the first fresh successful evaluation on the exact same program set."""
+    if len(schedule["attempted"]) != len(schedule["order"]):
+        return None
+    by_index, outcomes = {}, {}
+    for index, attempt in zip(schedule["order"], schedule["attempted"], strict=True):
+        if not attempt:
+            continue
+        row = proposals[attempt-1]
+        if row["first"] < schedule["start"]:
+            continue
+        if row["kind"] == "first_generation":
+            if row["outcome"] not in ("supported", "counterexample", "unknown"):
+                return None
+            outcomes[row["program"]] = row["outcome"]
+        by_index[index] = row["program"]
+
+    def first_hit(indices):
+        seen = set()
+        for index in indices:
+            key = by_index.get(index)
+            if key is None or key in seen:
+                continue
+            seen.add(key)
+            if outcomes[key] == "supported":
+                return dict(program=key, index=index, evaluations=len(seen))
+        return None
+
+    original = first_hit(sorted(by_index))
+    applied = first_hit(schedule["order"])
+    delta = original["evaluations"] - applied["evaluations"] if original else None
+    return dict(original=original, applied=applied, delta=delta, evaluated=len(outcomes))
 
 
 def checked_guard_search(generation, comparisons, *, evidence=None, prefix=None):
     search = generation["search"]
-    if type(search["version"]) is not int or search["version"] != 1:
+    if type(search["version"]) is not int or search["version"] not in (1,2):
         raise ValueError("Unknown guard binding preference")
     inputs = {r[k] for r in comparisons for k in ("event_ref", "before_ref")}
     seen = set()
@@ -861,7 +905,7 @@ def checked_guard_search(generation, comparisons, *, evidence=None, prefix=None)
             expected = sorted(filter(eligible, evidence), key=lambda r: (r["sequence"], r["query"]))
             if prefix.get(schedule["cutoff"]) != sequence or expected != sources:
                 raise ValueError("Guard preference omitted or changed an earlier observed result")
-        order = guard_binding_order(default, sources, generation["scope"])
+        order = guard_binding_order(default, sources, generation["scope"], version=search["version"])
         if (schedule["order"] != order or schedule["advanced"] != [i for j, i in enumerate(order, 1) if i > j]):
             raise ValueError("Guard preference changed the stable ordering")
         position = schedule["start"]
@@ -878,6 +922,10 @@ def checked_guard_search(generation, comparisons, *, evidence=None, prefix=None)
                     proposal["trace"] != dict(kind="ApplyMethod", method=method, operators=list(default[i-1]))):
                 raise ValueError("Guard search did not apply its recorded order")
             position += 1
+        if search["version"] == 2:
+            if (schedule["support"] != guard_binding_support(default, sources, generation["scope"])
+                    or digest(schedule["comparison"]) != digest(guard_search_comparison(schedule, generation["proposals"]))):
+                raise ValueError("Guard transfer changed the evidence scopes or evaluation order")
     return search["schedules"]
 
 

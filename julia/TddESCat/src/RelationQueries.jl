@@ -498,7 +498,7 @@ function count_capture_key()
 end
 
 function record_relation_operation!(evaluation,operation,tables,layout,result,backend;
-                                    join=nothing,fragment=nothing,execution=nothing,count_update=nothing,count_receipt=nothing,
+                                    join=nothing,fragment=nothing,fragment_ref=nothing,execution=nothing,count_update=nothing,count_receipt=nothing,
                                     count_method=nothing,count_state=nothing,count_query=nothing,count_reads=nothing,
                                     count_output=nothing)
     isnothing(OPERATION_RECEIPTS[]) && return result
@@ -509,7 +509,9 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
     requested=operation=="CountDistinct" && !isnothing(count_query) && !isnothing(count_update) && !isnothing(count_reads)
     reference=if !isnothing(count_output)
         count_output.operation
-    elseif requested || !isnothing(fragment)
+    elseif !isnothing(fragment)
+        fragment_ref
+    elseif requested
         Ref{Union{Nothing,String}}(nothing)
     else
         nothing
@@ -597,7 +599,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
     return result
 end
 
-function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_columns=())
+function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_columns=(),route=nothing)
     domains=(scope_identity(evaluation.scope),scope_identity(left.scope),scope_identity(right.scope))
     if !(domains[1]==domains[2]==domains[3])
         record_operation!("relation_contract","different_join_domains",length(left.rows)+length(right.rows)) do
@@ -617,6 +619,7 @@ function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_col
     context=(;types,layout,definitions,attribute_columns,before=evaluation.scope.frame_ref,cutoff=evaluation.cutoff,reads=inputs)
     joined=execute_exact_join([key(row,1) for (row,_) in left_rows],[key(row,2) for (row,_) in right_rows];
         consumer="exact-relation-join",request_context=context)
+    isnothing(route) || push!(route,joined.backend)
     result = Dict{Tuple,Vector{String}}()
     for (l,r) in joined.pairs
         lrow,lref = left_rows[l]
@@ -734,9 +737,33 @@ struct RejectedThreeJoin <: Exception
     reason::String
 end
 
+function three_join_output_digest(value)
+    # Same canonical material as compression_operand(:relation). No proof
+    # object is reused when a subsequent frame has the same physical keys.
+    return semantic_hash(compression_wire((;value.columns,value.rows,value.enumerated,value.domain_complete,
+        value.witnesses_complete,value.completion_ref)))
+end
+
 function execute_three_join(evaluation,tables,layout,prepared,request,term,shape)
+    ledger=COMPRESSION_RUN[]
+    plan=prepared.value
+    key=(:relation,plan.scope,semantic_hash(plan.dependencies))
+    # compression_choice uses this reentrant lock. Keep the delivery and its
+    # paired operands together even if another reader asks for the same plan.
+    owner=lock(ledger.lock) do
+        get!(ReentrantLock,ledger.owners,key)
+    end
+    return lock(owner) do
+        deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,request,term,shape)
+    end
+end
+
+function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,request,term,shape)
     plan=prepared.value
     inner,outer=layout.inner,layout.outer
+    generation=ledger.exact_joins.generation
+    prior=lock(() -> get(ledger.choices,key,nothing),ledger.lock)
+    previous=isnothing(prior) ? semantic_hash([THREE_JOIN_VERSION,generation,plan.scope,last(key)]) : prior.delivery_root
     # Price each trial from its own proof dictionary. The live evaluator
     # receives only the selected proof DAG and its already recorded reads.
     function scratch()
@@ -750,11 +777,12 @@ function execute_three_join(evaluation,tables,layout,prepared,request,term,shape
     source=Ref{Any}(nothing)
     alternate=Ref{Any}(nothing)
     triples=Ref{Any}(nothing)
+    route=String[]
     function binary()
         env=isnothing(COMPRESSION_TRIAL[]) ? evaluation : scratch()
         source[]=env
-        first=exact_relation_join(env,tables[1],tables[2],inner)
-        return exact_relation_join(env,first,tables[3],outer)
+        first=exact_relation_join(env,tables[1],tables[2],inner;route)
+        return exact_relation_join(env,first,tables[3],outer;route)
     end
     function fused()
         env=alternate[]=scratch()
@@ -770,7 +798,7 @@ function execute_three_join(evaluation,tables,layout,prepared,request,term,shape
     end
     choice=try
         compression_choice(:relation,plan.scope,plan.dependencies,binary,fused,same_relation;
-            consumer="three-relation-join",default_alternative=false,lookup_ns=compression_ns(prepared),
+            consumer="three-relation-join/v2",default_alternative=false,lookup_ns=compression_ns(prepared),
             lookup_allocated=prepared.bytes)
     catch err
         err isa RejectedThreeJoin || rethrow()
@@ -786,12 +814,28 @@ function execute_three_join(evaluation,tables,layout,prepared,request,term,shape
             (prior===proof || canonical_bytes(prior)==canonical_bytes(proof)) || error("Join witness collision")
         end
     end
-    choice.alternate || return choice.value
     full_third=isnothing(shape.selection) ? nothing : sort!(collect(keys(evaluation.atoms[shape.names[3]].rows));by=canonical_bytes)
-    generation=COMPRESSION_RUN[].exact_joins.generation
-    fragment=(;version=THREE_JOIN_VERSION,generation,request,term,shape.names,shape.selection,full_third,plan.galley,scheduler="adaptive",plan.previous,
+    decision=lock(() -> ledger.choices[key],ledger.lock)
+    paired=!isnothing(source[]) && !isnothing(alternate[])
+    output=three_join_output_digest(choice.value)
+    if paired
+        selected=choice.alternate ? decision.operands.alternative : decision.operands.direct
+        selected.sha256==output || error("Three-input delivery changed its selected operand")
+    end
+    delivery=(;ordinal=decision.uses,paired,binary=route,output,operands=paired ? decision.operands : nothing)
+    fragment=(;version=THREE_JOIN_VERSION,generation,request,term,delivery,shape.names,shape.selection,full_third,plan.galley,scheduler="adaptive",plan.previous,
         plan.repeats,plan.scope,plan.dependencies,plan.path.middle,plan.sizes_join,plan.rows,triples=triples[])
-    return record_relation_operation!(evaluation,"JoinFragment",tables,layout,choice.value,"galley";fragment)
+    fragment_ref=Ref{Union{Nothing,String}}(nothing)
+    backend=choice.alternate ? "galley" : "binary"
+    result=record_relation_operation!(evaluation,"JoinFragment",tables,layout,choice.value,backend;fragment,fragment_ref)
+    isnothing(fragment_ref[]) && error("Three-input delivery lost its original query")
+    # Fixed-size commitment survives remeasurement, which replaces the
+    # ledger's most recent paired operands. Operations carry the older ones.
+    delivery_root=semantic_hash([previous,fragment_ref[]])
+    lock(ledger.lock) do
+        ledger.choices[key]=merge(decision,(;delivery_root))
+    end
+    return result
 end
 
 function named_before_join_attribute(signature,registry,definitions,node,column,side)

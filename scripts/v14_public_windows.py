@@ -375,6 +375,7 @@ def experimental_use_counts(actions):
     offers = selections = 0
     outcomes = Counter()
     uses = defaultdict(set)
+    searches, later = {}, Counter()
     for row in actions:
         audit = row.get("audit") or {}
         experiment = audit.get("effect_preparation")
@@ -384,10 +385,20 @@ def experimental_use_counts(actions):
                 selections += 1
                 outcomes[experiment["outcome"]] += 1
         for use in audit.get("guard_method_uses", ()):
+            hit = use.get("first_guard_read")
+            if hit and hit["changed"]:
+                # One construction may supply several ordinary queries.
+                # Count its ordering once, and the later observations separately.
+                searches[(use["certificate"], hit["method"], hit["start"])] = hit["delta"]
+                if "later_verdict" in hit:
+                    later[hit["later_verdict"]] += 1
             generation = use.get("generation")
             if generation:
                 uses[generation["kind"]].add((row["event"], use["query"], use["definition"]))
+    order = dict(earlier=sum(d>0 for d in searches.values()), later=sum(d<0 for d in searches.values()),
+                 same=sum(d==0 for d in searches.values()), observed=dict(later))
     return dict(offered=offers, selected=selections, unselected=offers-selections, outcomes=dict(outcomes),
+                first_guard_read=order,
                 guard_uses={k: len(v) for k, v in uses.items()})
 
 
@@ -677,6 +688,12 @@ def public_window_summary(report):
                          f'不符 {counts.get("effect_mismatch",0)}，跨边界 {counts.get("effect_boundary",0)}。')
         if uses.get("guard_uses"):
             lines.append('  守卫方法实际读取 ' + '，'.join(f'{k} {v}' for k,v in sorted(uses["guard_uses"].items())))
+        search = uses.get("first_guard_read") or {}
+        if any(search.get(k) for k in ("earlier","later","same")):
+            lines.append(f'  已读取的首个新守卫在同批重排中提前 {search["earlier"]}，'
+                         f'持平 {search["same"]}，推迟 {search["later"]}。'
+                         f'后续独立支持 {search["observed"].get("supported",0)}，'
+                         f'反例 {search["observed"].get("refuted",0)}。')
         conflicts = w.get("policy_conflicts") or {}
         if conflicts.get("problems") or conflicts.get("reread"):
             lines.append(f'  共同策略冲突 {conflicts["problems"]}，可直接区别 {conflicts["testable"]}，'

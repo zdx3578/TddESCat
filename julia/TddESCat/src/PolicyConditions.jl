@@ -89,6 +89,13 @@ function policy_atom_value(scene,atom)
 end
 
 function policy_guard_value(layout,scene)
+    proof = get(layout,"determinacy",nothing)
+    if !isnothing(proof) && proof["version"]==2 && !isnothing(proof["history"])
+        # Otherwise a novel command aliases the all-false class of the
+        # retained one-hot columns, which may carry a definite answer.
+        command = policy_command(scene)
+        any(c->Tuple(c)==command,proof["history"]["domain"]) || return nothing
+    end
     valuation = Dict(name=>policy_atom_value(scene,atom) for (name,atom) in layout["atoms"])
     return evaluate_constraint(layout["guard"],valuation)
 end
@@ -141,7 +148,7 @@ function typed_policy_guard(worker,positives,negatives,snapshot)
     source(e) = (;event=e.event,support=[isnothing(b) ? nothing : b.support for b in e.bindings])
     incidence = grounded ? (;view=certificate,atoms,operands=source.(examples)) : nothing
     initial = constraint_determinacy!(worker,snapshot,samples)
-    proof = Dict{String,Any}("version"=>1,"domain"=>"observed_policy_rows","initial"=>initial,
+    proof = Dict{String,Any}("version"=>2,"domain"=>"observed_policy_rows","initial"=>initial,"history"=>nothing,
         "refined"=>nothing,"rewrite"=>nothing,"held_out"=>grounded ? source.(held) : nothing)
     function reject(reason;guard=nothing,reads=nothing)
         if grounded && !isnothing(OPERATION_RECEIPTS[])
@@ -154,9 +161,12 @@ function typed_policy_guard(worker,positives,negatives,snapshot)
     end
     if initial.status=="insufficient"
         commands = policy_command.(examples)
-        any(isnothing,commands) && return reject("unreadable_command")
-        commands[initial.left]==commands[initial.right] && return reject("unseparated")
-        for command in sort!(unique(commands))
+        history = constraint_command_cover(samples,commands)
+        isnothing(history) && return reject("unreadable_command")
+        proof["history"] = history
+        history.cover.status==:covered || return reject("unseparated")
+        for column in history.cover.selected
+            command = history.domain[column]
             push!(definitions,(kind="previous_command",value=command))
             for (row,value) in zip(valuations,commands)
                 push!(row,value==command)

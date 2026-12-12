@@ -1,6 +1,17 @@
 using Test
 using TddESCat
 
+@testset "三表查询输出按列、行见证与完成见证规范化" begin
+    table=(;columns=[("Integer","before")],rows=Dict((2,)=>"b",(10,)=>"a"),
+        enumerated=true,domain_complete=true,witnesses_complete=true,completion_ref="c")
+    digest=TddESCat.three_join_output_digest(table)
+    # Shared finite algebra vector with test_v18_three_join.py.
+    @test digest=="a655c3219d85eee8ac6b9c3c4630b8d0b324058c2fba868e848a3482b97e39be"
+    @test digest==TddESCat.three_join_output_digest(merge(table,(rows=Dict((10,)=>"a",(2,)=>"b"),)))
+    @test digest!=TddESCat.three_join_output_digest(merge(table,(rows=Dict((2,)=>"a",(10,)=>"b"),)))
+    @test digest!=TddESCat.three_join_output_digest(merge(table,(completion_ref="d",)))
+end
+
 @testset "正关系三表收缩保留原始行和投影前的全部支持" begin
     # Finite binary columns. No public observations or receipts.
     a=[(0,0),(1,0),(0,1)]

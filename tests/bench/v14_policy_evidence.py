@@ -65,8 +65,18 @@ def previous_command(observation):
     return [action["id"],data.get("x",-1),data.get("y",-1)]
 
 
-def guard_value(layout,observation,memberships):
+def policy_history_in_scope(proof,command):
+    return (not proof or proof["version"]==1 or
+            proof["version"]==2 and (proof["history"] is None or command in proof["history"]["domain"]))
+
+
+def guard_value(layout,observation,memberships,*,consumed=False):
     from tests.bench.v14_program_process import components
+    proof=layout.get("determinacy")
+    if proof and proof.get("history") is not None and not policy_history_in_scope(proof,previous_command(observation)):
+        if consumed:
+            raise ValueError("A selected branch read a command outside its training domain")
+        return None
     frame=observation["frame"][-1]
     if memberships is None:
         memberships=components(frame)
@@ -203,7 +213,7 @@ def inspect_programs(public,sequence,state):
                     if len(layouts)!=1:
                         continue
                     layout=next(iter(layouts.values()))
-                    truth=guard_value(layout,context,None)
+                    truth=guard_value(layout,context,None,consumed=True)
                     if truth is None:
                         continue
                     verify(truth==choice["outcome"],"Original public guard disagrees with actual branch selection")

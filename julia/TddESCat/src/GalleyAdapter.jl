@@ -4,7 +4,7 @@ const GALLEY_QUERY_LOCK = ReentrantLock()
 const GALLEY_JOIN_SCHEDULER = Galley.galley_scheduler(;cache=true)
 const EXACT_RELATION_JOIN_SCHEDULER = Galley.default_scheduler()
 const EXACT_JOIN_VERSION = "exact-row-pairs/v1"
-const THREE_JOIN_VERSION = "exact-row-triples/v1"
+const THREE_JOIN_VERSION = "exact-row-triples/v2"
 const JOIN_DEFINITION_CONTEXT = Base.ScopedValues.ScopedValue{Tuple}(())
 const GALLEY_JOIN_WAIT = Base.ScopedValues.ScopedValue{Union{Nothing,Ref{Int}}}(nothing)
 

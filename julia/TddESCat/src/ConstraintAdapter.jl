@@ -96,6 +96,33 @@ function constraint_determinacy!(worker,snapshot,samples)
     return (;status="insufficient",left=i,right=j)
 end
 
+"""Cover all opposite-answer pairs indistinguishable in the original vocabulary.
+
+An equality test on either command separates a pair with different commands.
+Equal commands give an empty clause, blocking the entire refinement. Sources
+are one-based positions in the frozen incidence, including repeated pairs.
+"""
+function constraint_command_cover(samples,commands)
+    length(samples)==length(commands) || throw(DimensionMismatch("One command per training row required"))
+    any(isnothing,commands) && return nothing
+    isempty(samples) || decided_constraint_rows(samples,length(first(samples).features)) || return nothing
+    domain = sort!(unique(commands))
+    column = Dict(command=>j for (j,command) in enumerate(domain))
+    prior = Dict{Tuple,Vector{Int}}()
+    clauses = Vector{Int}[]
+    sources = Tuple{Int,Int}[]
+    for (j,row) in enumerate(samples)
+        view = Tuple(row.features)
+        for i in get(prior,(view,!row.expected),())
+            a,b = column[commands[i]],column[commands[j]]
+            push!(clauses,a==b ? Int[] : [a,b])
+            push!(sources,(i,j))
+        end
+        push!(get!(Vector{Int},prior,(view,row.expected)),j)
+    end
+    return (;domain,cover=minimal_distinction_cover(clauses;sources))
+end
+
 """Challenge a proposed guard on the same observed relation using only its read set."""
 function constraint_guard_rewrite!(worker,snapshot,samples,names,used,guard)
     isempty(samples) && return (;status="empty_domain")

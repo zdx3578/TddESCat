@@ -327,14 +327,43 @@ def three_join_paths(rows, inner, outer):
     return inner_pairs, triples, groups, matches
 
 
+def three_join_output_digest(table):
+    """Canonical relation material independently reconstructed from delivered row proofs."""
+    rows = sorted((dict(key=r["values"], value=r["witness"]) for r in table["rows"]), key=lambda r: key(r["key"]))
+    return semantic_digest(dict(rows=rows, **{name: table[name] for name in
+        ("columns", "enumerated", "domain_complete", "witnesses_complete", "completion_ref")}))
+
+
+def checked_three_join_routes(delivery, backend, sizes, contracted, output):
+    n, m, projected, k = sizes
+    paired = delivery["paired"]
+    binary = delivery["binary"]
+    verify(type(delivery["ordinal"]) is int and delivery["ordinal"] > 0 and type(paired) is bool and
+           backend in ("binary", "galley") and contracted == (paired or backend == "galley") and
+           isinstance(binary, list) and len(binary) == (2 if paired or backend == "binary" else 0) and
+           delivery["output"] == output, "Three-input join did not deliver the recorded physical result")
+    for route, (left, right) in zip(binary, [(n,m), (projected,k)]):
+        expected = "empty_input" if not left or not right else "index" if max(left,right) <= 32 else "galley"
+        verify(route == expected if paired or expected == "empty_input" else route in ("index", "galley"),
+               "Three-input join changed a binary stage")
+    operands = delivery["operands"]
+    if paired:
+        selected = "alternative" if backend == "galley" else "direct"
+        verify(isinstance(operands, dict) and operands.get("context") is None and
+               operands[selected]["sha256"] == output, "Three-input join selected a different paired output")
+    else:
+        verify(operands is None, "An unpaired delivery claimed a new comparison")
+
+
 def checked_three_join(info, cutoff):
     fragment, layout, scope = info["fragment"], info["layout"], info["scope"]
     inner, outer = layout["inner"], layout["outer"]
     request, tables, output = fragment["request"], info["inputs"], info["output"]
     identity = [request[k] for k in ("scope", "cutoff", "binding", "slots", "purpose", "program", "range")]
-    verify(fragment["version"] == "exact-row-triples/v1" and fragment["galley"] == "0.2.2" and
+    modern = fragment["version"] == "exact-row-triples/v2"
+    verify((modern or fragment["version"] == "exact-row-triples/v1" and "delivery" not in fragment) and fragment["galley"] == "0.2.2" and
            isinstance(fragment["generation"], str) and fragment["generation"] and
-           fragment["scheduler"] == "adaptive" and info["backend"] == "galley" and
+           fragment["scheduler"] == "adaptive" and (modern or info["backend"] == "galley") and
            request["ref"] == semantic_digest(identity) and request["scope"] == scope and
            request["purpose"] == "observation" and request["slots"] == ["SceneBefore"] and request["binding"] == 0 and
            all(v is None for v in request["range"]) and scope[:2] == ["visible-frame", cutoff] and scope[-1] == "before"
@@ -421,7 +450,9 @@ def checked_three_join(info, cutoff):
            fragment["dependencies"] == sorted(semantic_digest([i,r]) for i,r in enumerate(rows,1)),
            "Three-input join changed the ordered keys of its physical comparison")
     count, triples, groups, matches = three_join_paths(rows, inner, outer)
-    verify(key(triples) == key(fragment["triples"]) and fragment["sizes_join"] == dict(inner=count,triples=len(triples)) and
+    contracted = fragment["triples"] is not None
+    verify((modern and not contracted or key(triples) == key(fragment["triples"])) and
+           fragment["sizes_join"] == dict(inner=count,triples=len(triples)) and
            0 < len(triples) < count and n+m+k+count+len(triples) <= 4096,
            "Three-input join lost an origin or fabricated a pruning opportunity")
 
@@ -440,6 +471,9 @@ def checked_three_join(info, cutoff):
            len(output["rows"]) == len(expected) and
            {tuple(row["values"]):row["witness"] for row in output["rows"]} == expected,
            "Three-input join changed a projected result, alternative proof, or completion")
+    if modern:
+        checked_three_join_routes(fragment["delivery"], info["backend"], (n,m,len(groups),k), contracted,
+                                  three_join_output_digest(output))
 
 
 def finite_relation(info, op, state, ref):

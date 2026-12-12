@@ -39,3 +39,39 @@ class GuardGenerationTests(unittest.TestCase):
         proposal.update(outcome="counterexample", counterexample=proposal.pop("unknown"))
         with self.assertRaisesRegex(ValueError, "unknown as false"):
             checked_guard_generation(history, labels, [])
+
+
+class BindingOrderTests(unittest.TestCase):
+    def test_distinct_scopes_and_retired_preferences(self):
+        from tests.bench.v14_numeric_process import guard_binding_order, guard_binding_support
+
+        default = [("a",), ("b",), ("c",), ("d",)]
+        def source(name, scope, status="supported"):
+            return dict(operators=[name], scope=scope, status=status)
+        rows = [source("a", "x"), source("a", "x"), source("b", "x"), source("b", "z"),
+                source("c", "current"), source("d", "y"), source("d", "y", "refuted")]
+        self.assertEqual(guard_binding_support(default, rows, "current"), [1, 2, 0, 0])
+        self.assertEqual(guard_binding_order(default, rows, "current", version=1), [1, 2, 3, 4])
+        self.assertEqual(guard_binding_order(default, rows, "current", version=2), [2, 1, 3, 4])
+
+    def test_first_success_uses_a_fixed_program_set(self):
+        from itertools import permutations
+        from tests.bench.v14_numeric_process import guard_search_comparison
+
+        programs = ["old", "x", "y", "y", "z"]
+        for order in permutations(range(1, 6)):
+            seen = {"old": 1}
+            rows = [dict(program="old", kind="ordinary", first=1, outcome="supported")]
+            for i in order:
+                key = programs[i-1]
+                reused = key in seen
+                rows.append(dict(program=key, first=seen.setdefault(key,len(rows)+1),
+                                 kind="equivalent_source" if reused else "first_generation",
+                                 outcome="reused" if reused else "supported" if key == "y" else "unknown"))
+            schedule = dict(order=order, attempted=list(range(2, 7)), start=2)
+            result = guard_search_comparison(schedule, rows)
+            actual = list(dict.fromkeys(programs[i-1] for i in order if i != 1))
+            self.assertEqual(result["evaluated"], 3)
+            self.assertEqual(result["delta"], 1-actual.index("y"))
+            self.assertEqual(result["original"]["index"], 3)
+            self.assertIsNone(guard_search_comparison(dict(schedule,attempted=[2]), rows))
