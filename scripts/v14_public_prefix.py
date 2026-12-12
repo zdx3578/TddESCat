@@ -882,7 +882,7 @@ def freeze_prefix(public, destination, selected):
     count_dependencies = False
     if tracked:
         session = json.loads(transfer(Path("learning/session.json")).read_bytes())
-        count_dependencies = session.get("count_dependency_version") == 1
+        count_dependencies = session.get("count_dependency_version") in (1, 2)
     for n in range(1,selected[-1]["sequence"]+1):
         cmd = transfer(Path("commands")/f"c{n:09}.json")
         tx=json.loads(cmd.read_bytes())

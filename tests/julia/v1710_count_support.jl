@@ -220,7 +220,7 @@ end
             @test current.completion.domain==inputs.domain.completion_ref
             @test current.contract.omitted==(3,)
             @test current.contract.method.state==:row_witnesses
-            @test operation["count_update"]["count_dependency_version"]==1
+            @test operation["count_update"]["count_dependency_version"]==2
             @test current.instance==node["ref"]==operation["count_update"]["instance"]
             isnothing(compiled) && (compiled=current.plan)
             @test current.plan===compiled

@@ -725,7 +725,7 @@ def count_necessity(bound):
                 requirements=len(clauses), digest=semantic_digest(cover["requirements"]))
 
 
-def derived_count_keys(rows, width, groups, distinct, *, identity_only=False):
+def derived_count_keys(rows, width, groups, distinct, *, identity_only=False, search_decoders=False):
     """Reconstruct collisions directly from ordered source tuples, independent of the execution state."""
     base = list(dict.fromkeys([*groups, *distinct]))
     omitted = [i for i in range(width) if i not in base]
@@ -767,12 +767,21 @@ def derived_count_keys(rows, width, groups, distinct, *, identity_only=False):
     if second is None:
         return dict(status="work_limit")
     determinant, decoder = second
+    search = {}
+    if search_decoders:
+        from tests.bench.v18_decoder_search import choose_decoder
+        winner, family = choose_decoder(ordered, retained, residual, determinant, decoder)
+        if winner != determinant:
+            refined = cover_for([], family["order"], residual)
+            verify(refined is not None and refined[0] == winner, "Winning decoder lacks its own deletion proof")
+            determinant, decoder = refined
+        search["decoder_family"] = family
     entries = len({tuple(row[c] for c in determinant) for row in rows})
     original = n*(width+1)
     encoded = (n*(len(retained)+1) if extra else 0) + entries*(len(determinant)+len(residual)+1)
     layout = dict(retained=retained, residual=residual, determinant=determinant, indexed=bool(extra))
     return dict(status="lossless" if encoded<original else "not_smaller", layout=layout, identity=identity,
-                decoder=decoder, entries=entries, original=original, encoded=encoded)
+                decoder=decoder, entries=entries, original=original, encoded=encoded, **search)
 
 
 def checked_count_method(info):
@@ -840,7 +849,7 @@ def checked_count_method(info):
             verify(a in stable and b in stable and key(summary(a)) == key(summary(b)) == key(distinction["summary"]) and
                    distinguishes(a, b, distinction["formula"]), "Grouped count supplied an invalid future distinction")
     selected = qualified[0] if qualified else None
-    if update.get("count_dependency_version") == 1:
+    if update.get("count_dependency_version") in (1,2):
         necessity = count_necessity(bound)
         verify(key(certificate.get("necessity")) == key(necessity) and necessity["status"] == "covered" and
                necessity["selected"] == [list(candidates).index(selected) + 1],
@@ -850,7 +859,8 @@ def checked_count_method(info):
     encoding = None
     if synthesized:
         rows = [tuple(row["values"]) for row in info["inputs"][0]["rows"]]
-        derived = derived_count_keys(rows, len(columns), layout["groups"], layout["distinct"])
+        derived = derived_count_keys(rows, len(columns), layout["groups"], layout["distinct"],
+                                     search_decoders=update.get("count_dependency_version") == 2)
         verify(key(derived) == key(update["derivation"]), "Incorrect count collision, decoder, or retained column cost")
         if derived["status"] == "lossless":
             encoding = derived["layout"]
@@ -957,7 +967,7 @@ def count_dependency_version(public, field="count_dependency_version"):
     except FileNotFoundError:
         return 0
     version = json.loads(data).get(field, 0)
-    allowed = (0,1,2) if field == "join_dependency_version" else (0,1)
+    allowed = (0,1,2) if field in ("join_dependency_version", "count_dependency_version") else (0,1)
     verify(type(version) is int and version in allowed, "Unsupported relation dependency contract")
     return version
 
@@ -1013,7 +1023,7 @@ def checked_count_snapshot(info, *, required_version=0):
     source_order = update["source_sequence"]
     version = update["evidence_version"]
     dependency = update.get("count_dependency_version", 0)
-    verify(type(dependency) is int and dependency in (0,1) and dependency >= required_version,
+    verify(type(dependency) is int and dependency in (0,1,2) and dependency >= required_version,
            "Grouped count changed its dependency contract")
     instance = None
     prefix = ["count-distinct-input-v1"]
@@ -1047,6 +1057,8 @@ def checked_count_snapshot(info, *, required_version=0):
     if version >= 2:
         checked_count_method(info)
     synthesis = update.get("count_synthesis_version",0)
+    if dependency == 2:
+        verify(synthesis == 2 and version >= 3, "Grouped count omitted decoder search or source binding")
     if synthesis == 2:
         roles = {t["role"] for t in inputs}
         role = "prediction" if "prediction" in roles else "input" if "input" in roles else "observation"

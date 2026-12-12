@@ -161,7 +161,7 @@ def count_key_material(body, cutoff):
             request["slots"] == ["SceneBefore"] and all(x is None for x in request["range"]+query["range"]) and
             all(table["role"] == "observation" for table in tables) and
             body["sources"] == [cutoff] and update and update["evidence_version"] == 4 and
-            update.get("count_dependency_version") == 1 and update.get("count_synthesis_version") == 2 and
+            update.get("count_dependency_version") in (1,2) and update.get("count_synthesis_version") == 2 and
             update["delivery"]["available"] is True and
             update["omitted"] and 2 <= n <= 4096 and width <= 16 and n*width <= 32768,
             "Count key search escaped the complete, bounded, visible-frame operand")
@@ -296,6 +296,24 @@ def summarize_count_keys(records, sequence):
                 **examples)
 
 
+def decoder_work(derivation, reused):
+    """Count actual scans separately from adoption of a previously checked key."""
+    family = derivation.get("decoder_family")
+    if not family:
+        return {}
+    seed, trials = family["seed"], family["trials"]
+    layout = derivation["layout"]
+    entries = derivation["entries"]
+    cells = entries * (1 + len(layout["determinant"]) + len(layout["residual"]))
+    require(cells <= seed["cells"], "Decoder search increased its retained dictionary")
+    return dict(decoder_reuses=int(reused), decoder_candidates=0 if reused else len(trials),
+                decoder_collisions=0 if reused else sum(t["collision"] is not None for t in trials),
+                decoder_limited=int(family["status"] == "work_limit"),
+                decoder_smaller=int(cells < seed["cells"]),
+                decoder_adopted_smaller=int(cells < seed["cells"] and derivation["status"] == "lossless"),
+                decoder_seed_cells=seed["cells"], decoder_candidate_cells=cells)
+
+
 def count_cost(detail, body, sample, original, cutoff):
     from tests.bench.v14_program_process import three_join_output_digest
     method = body["count_method"]
@@ -325,6 +343,7 @@ def count_cost(detail, body, sample, original, cutoff):
     if update is None:
         return "fallback", work, None, "state_certificate"
     work["compiled"] = int(detail["compiled"])
+    work.update(decoder_work(update.get("derivation", {}), (detail.get("key_search") or {}).get("status") == "reused"))
     if matched:
         work.update(reference_full_scans=1, reference_rows_read=n)
     change = update["change"]

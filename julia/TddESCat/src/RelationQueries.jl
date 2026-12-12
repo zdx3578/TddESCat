@@ -565,7 +565,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
             source_sequence=[[ref,evaluation.sequence_by_event[ref]] for ref in info.sources]
             count_receipt[]=snapshot
             state_digest=count_support_digest(count_state)
-            update=merge(count_update,(;evidence_version=3,count_dependency_version=1,instance,snapshot,source_sequence,state_digest))
+            update=merge(count_update,(;evidence_version=3,count_dependency_version=2,instance,snapshot,source_sequence,state_digest))
             if !isnothing(count_output) && all(isnothing,count_query.range) && output.closed && output.witnesses_complete &&
                     output.completion_valid && all(row->row.valid,output.rows) && count_update.delivery.available
                 output_snapshot=semantic_hash(["count-distinct-output-v1",count_query.ref,output])
@@ -1202,6 +1202,69 @@ function remember_count_search!(costs,search,operation)
     end
 end
 
+function count_decoder_trial(rows,columns,residual)
+    first=Dict{Tuple,Int}()
+    for (i,row) in pairs(rows)
+        j=get!(first,count_projection(row,columns),i)
+        i==j && continue
+        count_projection(rows[j],residual)==count_projection(row,residual) && continue
+        return (;columns,collision=(j,i),entries=nothing)
+    end
+    return (;columns,collision=nothing,entries=length(first))
+end
+
+"""Search other inclusion-minimal decoders for this retained row identity.
+
+Each failed candidate supplies one more required distinction. Rebuild the
+frontier on a new clause: a set pruned as a superset of a former solution
+may be necessary now. A candidate already validated on all rows stays valid.
+"""
+function count_decoder_family(rows,retained,residual,decoder)
+    winner=decoder.selected
+    cells(key,entries)=entries*(length(key)+length(residual)+1)
+    entries=length(Set(count_projection(row,winner) for row in rows))
+    seed=(;columns=winner,entries,cells=cells(winner,entries))
+    best=seed.cells
+    trials=NamedTuple[]
+    limited=length(retained)>6 || length(rows)*(1<<length(retained))>32768
+    if !limited
+        clauses=BitSet[BitSet(r.columns) for r in decoder.proof.requirements]
+        tested=Set{Tuple}([Tuple(decoder.proof.selected)])
+        while true
+            frontier=GuardFrontier("",1,[BitSet()],Set{Tuple}([()]),BitSet[],BitSet[])
+            advance_guard_subsets!(frontier,minimal_guard_clauses(clauses),clauses,eachindex(clauses))
+            refined=false
+            for group in sort!(frontier.solutions;lt=guard_clause_less)
+                Tuple(group) in tested && continue
+                push!(tested,Tuple(group))
+                columns=Tuple(retained[i] for i in group)
+                trial=count_decoder_trial(rows,columns,residual)
+                push!(trials,trial)
+                if !isnothing(trial.collision)
+                    a,b=trial.collision
+                    clause=BitSet(i for (i,c) in pairs(retained) if rows[a][c+1]!=rows[b][c+1])
+                    isempty(clause) && error("Retained row identity does not determine its residual")
+                    push!(clauses,clause)
+                    refined=true
+                    break
+                end
+                cost=cells(columns,trial.entries)
+                if cost<best
+                    winner,best=columns,cost
+                end
+            end
+            refined || break
+        end
+    end
+    # Replay the same source-preserving cover with the winning columns first.
+    # Its one-based deletion witnesses refer to this explicitly recorded order.
+    order=winner==seed.columns ? retained : (winner...,(i for i in retained if i ∉ winner)...)
+    chosen=order==retained ? decoder : count_key_cover(rows,(),order,residual)
+    !isnothing(chosen) && chosen.selected==winner || error("Decoder lost a private collision")
+    family=(;status=limited ? :work_limit : :complete,order,seed,trials)
+    return (;chosen,family)
+end
+
 function derive_ordered_count_keys(rows,width,groups,distinct,omitted)
     n=length(rows)
     base=Tuple(unique((groups...,distinct...)))
@@ -1212,6 +1275,8 @@ function derive_ordered_count_keys(rows,width,groups,distinct,omitted)
     isempty(residual) && return (;status=:all_columns,identity=extra.proof)
     decoder=count_key_cover(rows,(),retained,residual)
     isnothing(decoder) && return (;status=:work_limit)
+    search=count_decoder_family(rows,retained,residual,decoder)
+    decoder=search.chosen
     entries=length(Set(count_projection(row,decoder.selected) for row in rows))
     # The grouped relation already contains all base keys and proofs when
     # there is exactly one source per value. Charge the extra integer count
@@ -1221,7 +1286,7 @@ function derive_ordered_count_keys(rows,width,groups,distinct,omitted)
         entries*(length(decoder.selected)+length(residual)+1)
     layout=(;retained,residual,determinant=decoder.selected,indexed=!isempty(extra.selected))
     return (;status=encoded<original ? :lossless : :not_smaller,layout,identity=extra.proof,
-        decoder=decoder.proof,entries,original,encoded)
+        decoder=decoder.proof,decoder_family=search.family,entries,original,encoded)
 end
 
 function count_support_contract(input,domain,groups,distinct,purpose;search=nothing)
