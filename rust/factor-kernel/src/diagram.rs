@@ -11,6 +11,8 @@ use num_bigint::BigInt;
 use num_traits::{One, Zero};
 use serde::{Deserialize, Serialize};
 
+mod literals;
+
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -124,12 +126,12 @@ pub struct CountMeasure {
     conditional: Option<RationalWire>,
 }
 
-fn count_measure(total: Q, joint: Q) -> CountMeasure {
+fn count_measure(total: &Q, joint: &Q) -> CountMeasure {
     let wire = |q: &Q| (q.numer().to_string(), q.denom().to_string());
-    let conditional = (!total.is_zero()).then(|| wire(&(&joint / &total)));
+    let conditional = (!total.is_zero()).then(|| wire(&(joint / total)));
     CountMeasure {
-        total: wire(&total),
-        joint: wire(&joint),
+        total: wire(total),
+        joint: wire(joint),
         conditional,
     }
 }
@@ -201,6 +203,9 @@ impl Diagram {
                 .product(),
             Function::Canonical(data, _) => {
                 let tree = self.tree.as_ref().unwrap();
+                if weights.is_empty() && fixed.is_none() {
+                    return data.model_count(tree);
+                }
                 let mut weighted = data.clone();
                 for (index, block) in weighted.node.iter_mut().enumerate() {
                     if let NodeData::Leaf(matrix) = block {
@@ -242,20 +247,37 @@ impl Diagram {
                 Ok((bit, [coefficient(negative)?, coefficient(positive)?]))
             })
             .collect::<Result<BTreeMap<_, _>>>()?;
-        let joint = self.combine(target, Combine::And)?;
-        let measure = |fixed| {
-            count_measure(
-                self.weighted_count(&weights, fixed),
-                joint.weighted_count(&weights, fixed),
+        self.compatible(target)?;
+        let model = self.literal_masses(&requested, &weights)?;
+        // Share only identities certified by this request. Equal totals alone
+        // say nothing about the joint distribution of two Boolean functions.
+        let joint = if std::ptr::eq(self, target)
+            || matches!(self.function, Function::Constant(false))
+            || matches!(target.function, Function::Constant(true))
+        {
+            None
+        } else if matches!(self.function, Function::Constant(true))
+            || matches!(target.function, Function::Constant(false))
+        {
+            Some(target.literal_masses(&requested, &weights)?)
+        } else {
+            Some(
+                self.combine(target, Combine::And)?
+                    .literal_masses(&requested, &weights)?,
             )
         };
-        let unconditional = measure(None);
+        let joint = joint.as_ref().unwrap_or(&model);
+        let unconditional = count_measure(&model.total, &joint.total);
         let literals = bits
             .into_iter()
-            .map(|bit| LiteralMeasure {
-                bit,
-                negative: measure(Some((bit, false))),
-                positive: measure(Some((bit, true))),
+            .map(|bit| {
+                let values = &model.literals[&bit];
+                let hits = &joint.literals[&bit];
+                LiteralMeasure {
+                    bit,
+                    negative: count_measure(&values[0], &hits[0]),
+                    positive: count_measure(&values[1], &hits[1]),
+                }
             })
             .collect();
         Ok(LiteralCounts {
