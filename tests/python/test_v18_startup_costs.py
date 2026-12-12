@@ -2,10 +2,20 @@
 
 import unittest
 
-from scripts.v18_startup_costs import STAGES, partition_ns
+from scripts.v18_startup_costs import ONLINE_POINTS, STAGES, partition_ns, process_intervals
 
 
 class StartupCosts(unittest.TestCase):
+    def test_process_counters_may_overlap(self):
+        points = {k: [i, i * 3, i, i * 2] for i, k in enumerate(ONLINE_POINTS)}
+        measured = process_intervals(points)
+        self.assertEqual(list(measured), list(ONLINE_POINTS[1:]))
+        for interval in measured.values():
+            self.assertEqual(interval, dict(elapsed=1, compile=3, recompile=1, gc=2))
+        for sample in (None, [4] * 3, [4, 12, 4, 5], [4, True, 4, 8], [2**64, 12, 4, 8]):
+            with self.assertRaises(ValueError):
+                process_intervals(dict(points, settled=sample))
+
     def test_exact_partition_independent_of_epoch(self):
         for epoch in (0, 1_800_000_000_000_000_000):
             times = {name: epoch + i * i for i, name in enumerate(STAGES)}

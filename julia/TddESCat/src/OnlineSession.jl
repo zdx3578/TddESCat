@@ -1510,6 +1510,7 @@ end
 
 function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(), frozen=false,
                      visual_state=nothing, backends=Dict{String,ComputeWorker}(),restored=nothing)
+    record_startup_point!()
     capture = OperationReceipts(rec,ReentrantLock(),Dict(),Set())
     session_path=store_path(rec.store,"learning","session.json")
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
@@ -1525,6 +1526,7 @@ end
 
 function run_online_recorded!(rec, entry, config, repo_root; session_contract,knowledge=OnlineKnowledge(), frozen=false,
                      visual_state=nothing, backends=Dict{String,ComputeWorker}(),restored=nothing)
+    record_startup_point!()
     attempts = Dict{Tuple{Int,Int,Int},Int}()
     history = [0]
     pairs = []
@@ -1675,8 +1677,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             build;response_refs=response_artifact_refs(responses),epoch)
     end
     commit_intervention(entry,state,work) = checkpoint(entry;state,intervention=work)
-    if isnothing(restored) || !isnothing(restored.ticket)
-        checkpoint(entry)
+    startup_measurement=if isnothing(restored) || !isnothing(restored.ticket)
+        record_startup_point!()
+        initial_manifest=checkpoint(entry)
+        finish_startup!(initial_manifest)
     end
     ready_at = time_ns()
     withdrawn_before_dispatch=NamedTuple[]
@@ -2482,6 +2486,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             "coordinate_domain"=>Dict("visible_candidates"=>decision.click_count,
                 "protocol_points"=>6 in obs.available_actions ? 4096 : 0,
                 "attempted"=>sum(key[1] == 6 for key in keys(attempts);init=0)))
+        if !isnothing(startup_measurement) && rec.ordinary_sent==0 && entry.event["before_ref"]===nothing
+            decision_record["online_startup"]=startup_measurement
+        end
         isempty(reviews) || (decision_record["projected_successor_reviews"]=reviews)
         isempty(query_obligations) || (decision_record["abstract_query_obligations"]=unique(query_obligations))
         if relation_tasks

@@ -91,7 +91,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         frozen = collect_only || get(config.execution,"frozen_evaluation",false)
         if !isnothing(config.learning)
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
-                "frozen"=>frozen,"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,
+                "frozen"=>frozen,"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,"online_startup_version"=>1,
                 "source_semantics_version"=>1,"indexed_residual_version"=>1,"history_input_carrier_version"=>2,"history_projection_version"=>2,
                 "ordered_control_version"=>1,"preservation_feedback_version"=>1,
                 "knowledge_release_version"=>1,"relation_image_version"=>1,"base_model_service_version"=>1,
@@ -151,9 +151,11 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                         isempty(backends) || TddESCat.atomic_json(
                             TddESCat.store_path(store,"learning","backends.json"),
                             Dict(name=>worker.capabilities for (name,worker) in backends))
-                        Base.invokelatest(TddESCat.run_online!,rec,
-                            (event=event,observation=rec.observation),config,ROOT;
-                            knowledge,frozen,backends)
+                        TddESCat.with_startup_measurement() do
+                            Base.invokelatest(TddESCat.run_online!,rec,
+                                (event=event,observation=rec.observation),config,ROOT;
+                                knowledge,frozen,backends)
+                        end
                     end
                 end
             end

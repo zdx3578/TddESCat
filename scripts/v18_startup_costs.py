@@ -10,6 +10,26 @@ from scripts.v14_public_prefix import check_event_names, read_public_file
 
 STAGES = ("reset", "backends", "policy", "settled_manifest", "decision",
           "dispatch_manifest", "prediction", "action")
+ONLINE_POINTS = ("invoke", "online", "recorded", "before_checkpoint", "settled")
+COUNTERS = ("elapsed", "compile", "recompile", "gc")
+
+
+def process_intervals(points):
+    """Difference Julia's process counters without treating them as disjoint costs."""
+    previous = None
+    intervals = {}
+    for key in ONLINE_POINTS:
+        sample = points.get(key)
+        if (type(sample) is not list or len(sample) != len(COUNTERS) or
+                any(type(n) is not int or not 0 <= n < 2**64 for n in sample)):
+            raise ValueError(f"invalid_process_sample:{key}")
+        if previous is not None:
+            delta = [b - a for a, b in zip(previous, sample)]
+            if min(delta) < 0:
+                raise ValueError(f"reversed_process_counter:{key}")
+            intervals[key] = dict(zip(COUNTERS, delta))
+        previous = sample
+    return intervals
 
 
 def partition_ns(times):
@@ -93,7 +113,22 @@ def _markers(public, first, command):
     _require(decision["before_ref"] == before and decision["command_id"] == command
              and prediction["created_before_command"]["command_id"] == command
              and decision["action"] == first["action"] == prediction["action"], "command_mismatch")
-    return {name: markers[name] for name in STAGES}
+    session = read("learning/session.json")
+    version = session.get("online_startup_version")
+    profile = decision.get("online_startup")
+    measurement = None
+    if version is not None or profile is not None:
+        try:
+            _require(type(version) is int and version == 1 and isinstance(profile, dict) and
+                     type(profile.get("version")) is int and profile["version"] == version and
+                     profile.get("manifest") == root and type(session.get("native_online_precompile")) is bool,
+                     "startup_measurement_not_bound")
+            measurement = dict(status="reported", manifest=root,
+                               native_online_precompile=session["native_online_precompile"],
+                               intervals_ns=process_intervals(profile))
+        except ValueError as exc:
+            measurement = dict(status="unknown", reason=str(exc))
+    return {name: markers[name] for name in STAGES}, measurement
 
 
 def startup_costs(public, first_event, command, ready_seconds, transport_seconds):
@@ -105,7 +140,9 @@ def startup_costs(public, first_event, command, ready_seconds, transport_seconds
                   monotonic_seconds=dict(ready_to_decision=annotation(ready_seconds),
                                          submit_action=annotation(transport_seconds)))
     try:
-        markers = _markers(public, first_event, command)
+        markers, profile = _markers(public, first_event, command)
+        if profile is not None:
+            report["process_counters"] = profile
         segments = partition_ns({name: row["mtime_ns"] for name, row in markers.items()})
     except (KeyError, TypeError, AttributeError, UnicodeError, json.JSONDecodeError) as exc:
         report["reason"] = f"invalid_original:{type(exc).__name__}"
