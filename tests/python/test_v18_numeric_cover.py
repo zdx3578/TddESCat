@@ -2,7 +2,7 @@
 from copy import deepcopy
 import unittest
 
-from scripts.v18_numeric_cover import checked_expressions, checked_numeric_covers, term_proofs
+from scripts.v18_numeric_cover import checked_expressions, checked_numeric_covers, role_supported, term_proofs
 
 
 def scalar_row(label, x, y, *, slots=None, **features):
@@ -93,6 +93,22 @@ class TestNumericCover(unittest.TestCase):
         for code, ports in [("00", []), ("-1", []), ("1", ["unused"]), ("0", [""])]:
             with self.assertRaises(ValueError):
                 term_proofs(self.rows, code, ports)
+
+    def test_role_must_be_a_whole_component_of_the_original_port(self):
+        template = ((0, 0, 4), (1, 0, 4))
+        group = [(4, frozenset(((3, 2), (4, 2))))]
+        points = [[3, 2, 4], [4, 2, 4]]
+        count = dict(family="count", context=dict(before_members=[points]))
+        other = dict(family="translation", context={}, before=[[0, 0, 4], [1, 0, 4]])
+        box = dict(x=3, y=2, width=2, height=1)
+        display = dict(family="measurement", context=dict(binding=dict(face=dict(box=box))))
+        self.assertTrue(role_supported(count, template, group))
+        self.assertFalse(role_supported(other, template, group))
+        self.assertTrue(role_supported(display, template, group))
+        points.pop()
+        box["width"] = 1
+        self.assertFalse(role_supported(count, template, group))
+        self.assertFalse(role_supported(display, template, group))
 
     def test_envelope_versions_and_typed_scope_are_separate(self):
         def check(scope, version, *, typed=False):
