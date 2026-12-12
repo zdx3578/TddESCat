@@ -5,10 +5,47 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from tddesc_tools.codex_feedback import FeedbackLedger
+from tddesc_tools.codex_feedback import FeedbackLedger, WITNESS_ISSUE, original_opportunity
+from tddesc_tools.public_run import implementation_identity
+from tddesc_tools.suite import learning_source_digest
 
 
 class CodexFeedbackTests(unittest.TestCase):
+    def test_commit_qualification_checks_the_actual_source_before_launch(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+            git("init", "-q")
+            (root / "python").mkdir()
+            source = root / "python/entry.py"
+            source.write_text("pass\n")
+            git("add", "python")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false",
+                "commit", "-qm", "建立本地源码基线")
+            build = dict(source_sha256=learning_source_digest(root))
+            self.assertEqual(implementation_identity(root, build), (git("rev-parse", "HEAD"), "verified"))
+            self.assertEqual(implementation_identity(root, dict(source_sha256="")),
+                             (None, "changed_during_build"))
+            source.write_text("pass\npass\n")
+            self.assertEqual(implementation_identity(root, build), (None, "uncommitted_sources"))
+            git("add", "python")
+            self.assertEqual(implementation_identity(root, build), (None, "uncommitted_sources"))
+
+    def test_an_empty_review_never_qualifies_a_repair(self):
+        commit = "a" * 40
+        report = dict(supervision=dict(implementation_commit=commit))
+        with self.assertRaisesRegex(ValueError, "sealed"):
+            original_opportunity(report, WITNESS_ISSUE, commit, "original_passed", "", "")
+        report["supervision"]["launch_identity"] = "verified"
+        report.update(audit_status="audited_prefix", windows=[])
+        with self.assertRaisesRegex(ValueError, "opportunity"):
+            original_opportunity(report, WITNESS_ISSUE, commit, "original_passed", "", "")
+        with self.assertRaisesRegex(ValueError, "ingestion failure"):
+            original_opportunity(report, WITNESS_ISSUE, commit, "original_refuted", "", "")
+
     @staticmethod
     def publish_issue(ledger, window, contract, *, consumer=None, build="base"):
         notice = dict(id=window, stage="committed", record=f"revision-{window}")

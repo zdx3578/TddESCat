@@ -44,6 +44,8 @@ def history_contract(decision, check, questions):
 
 def audited_action(event, prior, decision, prediction, check, facts, questions, sources, uses,
                    retired, controls, main_control, roles, goal_recheck, open_questions, construction_coverage=None):
+    from scripts.v14_public_diagnosis_audit import checked_witness_reuse
+
     arbitration = decision.get("task_arbitration") or {}
     checked_ranking = frozen_public_experiment(decision, event, prior, check, exploration_only=False)
     history_wait=arbitration.get("window_history_wait")
@@ -71,6 +73,7 @@ def audited_action(event, prior, decision, prediction, check, facts, questions, 
                     uses=decision.get("question_contracts", ())),
         queries=outputs, residuals=feedback.get("residual_questions", ()), sources=sources,
         construction_uses=uses, construction_use_coverage=construction_coverage, controls=controls, roles=list(roles.values()),
+        witness_reuse=checked_witness_reuse(event["event_id"], check.get("witness_reuse")),
         action_object_unit=check.get("action_object_unit"), abstract_query_obligations=check.get("abstract_query_obligations"),
         goal=dict(plan=(decision.get("policy") or {}).get("goal_plan"), recheck=goal_recheck),
         confirmation=check.get("repeat_confirmation"),
@@ -90,6 +93,42 @@ def audited_action(event, prior, decision, prediction, check, facts, questions, 
         history=history_contract(decision, check, questions))
 
 
+def original_launch_identity(public, supervision):
+    """Verify launch-time bytes. A later checkout cannot qualify an old session."""
+    if "implementation_status" not in supervision:
+        return "unsealed_origin"
+    try:
+        private = json.loads(read_public_file(public.parent / "private", "native-supervision.json")[0])
+    except (FileNotFoundError, PermissionError):
+        return "missing_private_origin"
+    if set(private) == {"config_sha256", "policy_sha256", "engine_identity", "learning_build"}:
+        return "unsealed_origin"
+    keys = ("config_sha256", "policy_sha256", "engine_identity", "learning_build",
+            "implementation_status", "implementation_commit", "arc_source_sha256", "native_access_sha256")
+    build = supervision["learning_build"]
+    if (any(private[k] != supervision[k] for k in keys)
+            or supervision["solver_source_sha256"] != build["source_sha256"]
+            or supervision["binary_sha256"] != private["engine_identity"]["binary_sha256"]):
+        raise ValueError("Original supervision does not match the sealed launch")
+    if (supervision["implementation_status"] != "verified"
+            or not re.fullmatch(r"[a-f0-9]{40}", supervision["implementation_commit"] or "")):
+        return "unverified_commit"
+    if private["arc_source_sha256"] is None or supervision["execution_mode"] != "native_host":
+        return "missing_official_source"
+    try:
+        for path, key in (("agent.toml", "config_sha256"), ("arc-source.json", "arc_source_sha256"),
+                          ("native-access.json", "native_access_sha256")):
+            if read_public_file(public, path, digest=True)[0] != private[key]:
+                raise ValueError("Original source, access or agent changed after launch")
+    except FileNotFoundError:
+        return "missing_launch_evidence"
+    source = json.loads(read_public_file(public, "arc-source.json")[0])
+    if (source["environment"] != "official_offline_http" or source["game_id"] != original_startup(public)["game"]
+            or build["worker"] != private["engine_identity"] or private["policy_sha256"] != build["policy_sha256"]):
+        return "unmatched_official_profile"
+    return "verified"
+
+
 def original_run_status(public):
     path = Path("supervision.json")
     if not (public / path).is_file():
@@ -97,8 +136,10 @@ def original_run_status(public):
     raw, _ = read_public_file(public, path)
     supervision = json.loads(raw)
     fields = ("state", "execution_mode", "reason", "launch_mode", "code",
-              "solver_source_sha256", "learning_build", "implementation_commit", "codex_feedback")
+              "solver_source_sha256", "learning_build", "implementation_commit", "codex_feedback",
+              "implementation_status", "config_sha256", "native_access_sha256", "arc_source_sha256")
     status = {key: supervision[key] for key in fields if key in supervision}
+    status["launch_identity"] = original_launch_identity(public, supervision)
     if status.get("state") in {"FAILED", "BLOCKED"} and (public / "solver.log").is_file():
         status["solver_log"] = dict(path="solver.log", sha256=read_public_file(public, "solver.log", digest=True)[0])
     return status

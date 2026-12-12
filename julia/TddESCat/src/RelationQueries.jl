@@ -139,7 +139,21 @@ function relation_matching_rows(evaluation,table,pattern;indexed=true)
     return (index.rows[position] for position in found)
 end
 
-function relation_witness!(evaluation, kind, refs; detail=nothing, events=String[])
+# A qualification is scoped to the actual ingestion call. Diagnostic trials and
+# ordinary repeats of the same Julia layout are not regression opportunities.
+const INGESTION_JOIN_REUSE = Base.ScopedValues.ScopedValue{Union{Nothing,Base.RefValue{Any}}}(nothing)
+
+function record_join_reuse!(evaluation,id,prior,current,operands)
+    capture=INGESTION_JOIN_REUSE[]
+    (isnothing(capture) || !isnothing(capture[]) || !isnothing(COMPRESSION_TRIAL[])) && return
+    layout(record)=[p isa Tuple ? "tuple" : "array" for p in first(record["detail"])]
+    prior_layout,current_layout=layout(prior),layout(current)
+    prior_layout==current_layout && return
+    capture[]=(;version=1,id,operands,prior=deepcopy(prior),current=deepcopy(current),prior_layout,current_layout,
+        evaluation.cutoff)
+end
+
+function relation_witness!(evaluation, kind, refs; detail=nothing, events=String[], exact_join=nothing)
     all(haskey(evaluation.witnesses,ref) for ref in refs) || error("Unknown relation witness parent")
     all(haskey(evaluation.sequence_by_event,ref) &&
         evaluation.sequence_by_event[ref] < evaluation.cutoff for ref in events) ||
@@ -153,6 +167,7 @@ function relation_witness!(evaluation, kind, refs; detail=nothing, events=String
     # Typed join layouts may be freshly built or decoded from a publication.
     # Compare the same canonical evidence used to address the witness.
     (prior===record || canonical_bytes(prior)==material) || error("Relation witness digest collision")
+    !isnothing(exact_join) && prior!==record && record_join_reuse!(evaluation,id,prior,record,exact_join)
     return id
 end
 
@@ -600,7 +615,8 @@ function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_col
         row = (lrow...,rrow...)
         all(row[a+1] != row[b+1] for (a,b) in distinct) || continue
         values = Tuple(row[i+1] for i in output)
-        witness = relation_witness!(evaluation,"and",[lref,rref];detail=[shared,output,distinct,row])
+        witness = relation_witness!(evaluation,"and",[lref,rref];detail=[shared,output,distinct,row],
+            exact_join=(;left=lrow,right=rrow,lref,rref))
         push!(get!(Vector{String},result,values),witness)
     end
     table = finite_relation_result(evaluation,"join",header,result,[left,right];detail=layout)

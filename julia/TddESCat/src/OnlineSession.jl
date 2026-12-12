@@ -995,6 +995,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_transitions"=>site_transitions,
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
+    reuse_capture=INGESTION_JOIN_REUSE[]
+    if !isnothing(reuse_capture)
+        check_record["witness_reuse"]=isnothing(reuse_capture[]) ? nothing :
+            merge(reuse_capture[],(;event=sample.event_id))
+    end
     if haskey(decision_record,"abstract_query_obligations")
         check_record["abstract_query_obligations"]=decision_record["abstract_query_obligations"]
     end
@@ -1168,8 +1173,10 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     event = resulting.event
     settled,fit = try
         verify_cognitive_decision(store,ticket)
-        result=ingest_confirmed_intervention!(store,before,resulting,state,ticket,config,responses,backends;
-            frozen,remaining,elapsed)
+        result=Base.ScopedValues.with(INGESTION_JOIN_REUSE=>Ref{Any}(nothing)) do
+            ingest_confirmed_intervention!(store,before,resulting,state,ticket,config,responses,backends;
+                frozen,remaining,elapsed)
+        end
         fit = isnothing(result.fit) ?
             archived_intervention_fit(store,event,(;frozen);transitions=state.relations.transitions) : result.fit
         Base.structdiff(result,(;fit=nothing)),fit

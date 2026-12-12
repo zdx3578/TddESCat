@@ -330,6 +330,37 @@ def construction_projection_comparison(rows, actions, adjudicated):
                 missing_construction_lineage=lineage)
 
 
+def checked_witness_reuse(event, reuse):
+    """Reconstruct the exact join and both content addresses at the ingestion site."""
+    if reuse is None:
+        return None
+    prior, current = reuse["prior"], reuse["current"]
+    shared, output, distinct, row = current["detail"]
+    before, after = reuse["prior_layout"], reuse["current_layout"]
+    operands = reuse["operands"]
+    left, right = operands["left"], operands["right"]
+    parents = sorted({operands["lref"], operands["rref"]})
+    expected = dict(kind="and", scope=current["scope"], parents=parents, event_reads=[],
+                    detail=[shared, output, distinct, left + right])
+    address = "witness-" + canonical(expected)
+    if (type(reuse["version"]) is not int or reuse["version"] != 1 or reuse["event"] != event
+            or type(reuse["cutoff"]) is not int or reuse["cutoff"] < 1
+            or not shared or len(shared) != len(before) or len(shared) != len(after)
+            or before == after or not set(before + after) <= {"tuple", "array"}
+            or any(not re.fullmatch(r"witness-[a-f0-9]{64}", ref) for ref in parents)
+            or len(current["scope"]) != 5 or row != left + right
+            or any(type(i) is not int or not 0 <= i < len(row) for i in output)
+            or any(type(a) is not int or type(b) is not int or not 0 <= a < len(left)
+                   or not 0 <= b < len(right) or left[a] != right[b] for a, b in shared)
+            or any(type(a) is not int or type(b) is not int or not 0 <= a < len(row)
+                   or not 0 <= b < len(row) or row[a] == row[b] for a, b in distinct)
+            or reuse["id"] != address or canonical(prior) != canonical(expected)
+            or canonical(current) != canonical(expected)):
+        raise ValueError("Ingestion did not reread the same canonical join witness across layouts")
+    return dict(id=address, prior_layout=before, current_layout=after, scope=current["scope"],
+                cutoff=reuse["cutoff"], evidence=canonical(reuse))
+
+
 def audit_ingestion_failure(public, notice, *, build=None):
     """Bind a known ingestion failure to its original terminal window."""
     from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
@@ -448,7 +479,12 @@ def audit_recorded_ingestion_failure(public, window):
 def native_window_feedback(public, notice, ledger, *, build, consumer):
     """Audit the latest committed window without walking through the run again."""
     from tddesc_tools.codex_feedback import publish_ingestion_failure, window_findings
+    from scripts.v14_public_windows import original_run_status
 
+    supervision = original_run_status(public)
+    if "implementation_status" in supervision and build != (
+            supervision.get("implementation_commit") or supervision["solver_source_sha256"]):
+        raise ValueError("Native feedback changed the launch identity")
     ref = notice.get("record")
     window = dict(id=notice["id"], public=str(public), stage=notice["kind"], record=ref,
                   end_step=notice["end_step"], status=notice["status"], recovered=notice["recovered"])
@@ -474,6 +510,8 @@ def native_window_feedback(public, notice, ledger, *, build, consumer):
     expected = []
     read = {}
     session = json.loads(read_public_file(public, Path("learning/session.json"))[0])
+    if body["schema_version"] != session["self_diagnosis_version"]:
+        raise ValueError("Native diagnosis changed its session version")
     fresh_lineage = session.get("construction_use_audit_version") == 1 and not session["frozen"]
     proof_at_dispatch = construction_proofs_by_dispatch(public)
 
@@ -499,16 +537,14 @@ def native_window_feedback(public, notice, ledger, *, build, consumer):
             filename = event["command_ref"] + ".json"
             decision = json.loads(read_public_file(public, Path("decisions") / filename)[0])
             lineage = decision.get("construction_use_lineage")
-            if lineage:
+            if lineage is not None or any(key in decision for key in ("effect_declarations", "effect_declarations_storage")):
                 prediction = json.loads(read_public_file(public, Path("predictions") / filename)[0])
                 check = json.loads(read_public_file(public, Path("checks") / filename)[0])
                 coverage = construction_use_coverage(expand_public_decision(public, decision), check, prediction,
                                                      event, {}, proof_at_dispatch(event))
                 checked = dict(construction_use_coverage=coverage)
-            elif lineage == []:
-                checked = dict(construction_use_coverage=dict(status="compared", expected=[], pending=[]))
-            elif lineage is None and any(key in decision for key in ("effect_declarations", "effect_declarations_storage")):
-                checked = dict(construction_use_coverage=dict(status="missing_frozen_lineage"))
+                if lineage is None:
+                    coverage["status"] = "missing_frozen_lineage"
         expected.append(dict(event=event["event_id"], command=event["command_ref"], before=cursor,
                              step=step, response=event["response_blob"], receipt=dict(public=public_observation),
                              audit=checked))
@@ -524,7 +560,7 @@ def native_window_feedback(public, notice, ledger, *, build, consumer):
                     phase_observation_mismatches=phase_observation_mismatches(rows, expected))
     command = join(["python", "-m", "scripts.v14_public_validation", "windows", "--public", str(public)])
     findings = window_findings(dict(window, actions=expected), revision, public=public, build=build,
-                               semantic_version=2, reproduction=command)
+                               semantic_version=body["schema_version"], reproduction=command)
     return ledger.publish(window, findings, consumer=consumer)
 
 
@@ -654,6 +690,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                 scope["consumers"].extend(physical)
                 consumed.update(r["id"] for r in physical)
                 scope["revisions"].append(dict(record=ref,publication=published,phase=body["phase"],
+                    adjudicated=sorted(adjudicated),
                     schema_version=version,
                     missing_interventions=[event for event in events if event not in rows],
                     phase_observation_mismatches=phase_observation_mismatches(rows, actions) if version==2 else [],

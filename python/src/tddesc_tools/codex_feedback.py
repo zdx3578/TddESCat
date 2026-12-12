@@ -57,6 +57,76 @@ def feedback_dir(directory, public):
     return directory
 
 
+WITNESS_ISSUE = identity(["confirmed_ingestion_witness_identity", "relation_witness!", 1])
+
+
+def original_opportunity(report, issue, repair, stage, window_id, event):
+    """Select one independently checked occurrence of the claimed operation."""
+    launch = report.get("supervision", {})
+    if launch.get("implementation_commit") != repair or launch.get("launch_identity") != "verified":
+        raise ValueError("Original review needs the independently sealed repair build")
+    if issue == WITNESS_ISSUE and stage == "original_refuted":
+        audit = report.get("ingestion_failure_audit") or {}
+        occurrence = audit.get("occurrence") or {}
+        if (audit.get("status") != "verified" or occurrence.get("build") != repair
+                or occurrence.get("window") != window_id or occurrence.get("event") != event
+                or identity([occurrence.get(k) for k in ("contract", "function", "semantic_version")]) != issue):
+            raise ValueError("Original refutation needs the same verified ingestion failure")
+        return occurrence
+    if report.get("audit_status") != "audited_prefix":
+        raise ValueError("Original review needs an audited action prefix")
+    for window in report["windows"]:
+        runtime = window.get("runtime_diagnosis") or {}
+        if runtime.get("id") != window_id or event not in runtime.get("adjudicated", ()):
+            continue
+        action = next((a for a in window["actions"] if a["event"] == event), None)
+        if not action or not action.get("audit") or event in runtime["awaiting_ingestion"]:
+            continue
+        for revision in reversed(runtime["revisions"]):
+            if event not in revision.get("adjudicated", ()):
+                continue
+            checked = action["audit"]
+            errors = {field for field in ISSUE_FIELDS if any(
+                (item if isinstance(item, str) else item[0]) == event for item in revision.get(field, ()))}
+            if issue == WITNESS_ISSUE:
+                eligible = bool(checked.get("witness_reuse"))
+            else:
+                field = next((f for f, (contract, function, _) in ISSUE_FIELDS.items()
+                              if identity([contract, function, revision["schema_version"]]) == issue), None)
+                if field is None:
+                    continue
+                if stage == "original_refuted":
+                    eligible = field in errors
+                elif "residual" in field:
+                    raw = action["receipt"]["public"].get("indexed_residuals", {})
+                    eligible = bool(raw.get("ids") or checked.get("residuals")) and not any(
+                        r["event"] == event for r in revision["unresolved_residuals"])
+                elif "construction" in field:
+                    coverage = checked.get("construction_use_coverage") or {}
+                    eligible = coverage.get("status") == "compared" and bool(coverage.get("expected"))
+                else:
+                    eligible = field == "missing_interventions" or revision["schema_version"] >= 2
+            if eligible and (stage == "original_refuted" or not errors):
+                return dict(action=action, revision=revision)
+            break
+    raise ValueError("No adjudicated opportunity for this defect and requested outcome")
+
+
+def verify_original_review(report, issue, repair, stage, window_id, event):
+    """A requester-supplied report plus its digest is not an independent verdict."""
+    submitted = original_opportunity(report, issue, repair, stage, window_id, event)
+    from scripts.v14_public_validation import audit_game
+    from scripts.v14_public_windows import public_action_window_report
+
+    public = Path(report["public"])
+    if not public.is_absolute():
+        raise ValueError("Original review needs an absolute public evidence directory")
+    audited = public_action_window_report(public, audit_game)
+    actual = original_opportunity(audited, issue, repair, stage, window_id, event)
+    if identity(actual) != identity(submitted):
+        raise ValueError("Review changed the independently checked operation or outcome")
+
+
 class FeedbackLedger:
     def __init__(self, directory):
         self.directory = Path(directory)
@@ -241,6 +311,16 @@ class FeedbackLedger:
         stage = evidence.get("stage")
         if stage not in TRANSITIONS or not isinstance(evidence.get("evidence"), dict) or not evidence["evidence"]:
             raise ValueError("A feedback transition needs a supported stage and evidence")
+        result = self._record(claim, evidence)
+        if isinstance(result, dict):
+            return result
+        # The full audit can take longer than a feedback writer's lock timeout.
+        # Recheck the claim, stage, sources and exact report bytes after it.
+        verify_original_review(*result)
+        return self._record(claim, evidence, reviewed=True)
+
+    def _record(self, claim, evidence, *, reviewed=False):
+        stage = evidence["stage"]
         with self.transaction() as db:
             row = db.execute("SELECT * FROM issues WHERE claim=?", (claim,)).fetchone()
             if row is None:
@@ -276,17 +356,13 @@ class FeedbackLedger:
                 event = original_result.get("event")
                 if not window_id or not event or original_result.get("qualification") is not True:
                     raise ValueError("Original review needs the confirmed event and qualified window")
-                report = json.loads(report_raw)
-                if (report.get("supervision", {}).get("implementation_commit") != repair
-                        or report.get("audit_status") != "audited_prefix"
-                        or not any(w.get("runtime_diagnosis", {}).get("id") == window_id
-                                   and event in {a["event"] for a in w["actions"]}
-                                   and w["runtime_diagnosis"]["revisions"] for w in report["windows"])):
-                    raise ValueError("Original review needs the independently audited repair build and window")
                 for source in db.execute("SELECT body FROM occurrences WHERE issue=?", (row["id"],)):
                     occurrence = json.loads(source[0])
-                    if window_id == occurrence["window"] or event == occurrence.get("event"):
+                    if (window_id == occurrence["window"] or event == occurrence.get("event")
+                            or event.rsplit("-c", 1)[0] == (occurrence.get("event") or "").rsplit("-c", 1)[0]):
                         raise ValueError("Original review reused the source occurrence")
+                if not reviewed:
+                    return json.loads(report_raw), row["id"], repair, stage, window_id, event
             db.execute("UPDATE issues SET status=?,repair=? WHERE id=?", (status, repair, row["id"]))
             self._history(db, row, stage, evidence, fingerprint)
             return dict(db.execute("SELECT sequence,status,at_ns FROM history WHERE sequence=last_insert_rowid()").fetchone())

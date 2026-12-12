@@ -385,6 +385,31 @@ def process_jobs(
         }).encode())
 
 
+BUILD_SEAL_KEYS = ("config_sha256", "policy_sha256", "engine_identity", "learning_build")
+ORIGIN_SEAL_KEYS = ("implementation_commit", "implementation_status", "native_access_sha256", "arc_source_sha256")
+
+
+def implementation_identity(root, build):
+    """Only a clean source tree matching the observed build can identify a repair."""
+    from .suite import learning_source_digest
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root, text=True, stderr=subprocess.PIPE).strip()
+
+    try:
+        head = git("rev-parse", "--verify", "HEAD")
+        if not re.fullmatch(r"[0-9a-f]{40}", head):
+            return None, "unavailable_commit"
+        if git("status", "--porcelain=v1", "--untracked-files=normal", "--", "config", "julia", "python",
+               "protocol", "rust", "scripts", "tests", "third_party", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml"):
+            return None, "uncommitted_sources"
+        if learning_source_digest(root) != build["source_sha256"] or git("rev-parse", "--verify", "HEAD") != head:
+            return None, "changed_during_build"
+    except (OSError, subprocess.CalledProcessError):
+        return None, "unavailable_commit"
+    return head, "verified"
+
+
 @contextmanager
 def supervisor_liveness(public, state, *, recovery):
     with public_stream(public, public / "supervisor.lock", "ab" if recovery else "xb") as lock:
@@ -401,16 +426,23 @@ def supervisor_liveness(public, state, *, recovery):
                     raise ValueError("The recorded public session has already finished")
             if any(
                 previous[key] != state[key]
-                for key in ("config_sha256", "engine_identity", "policy_sha256", "learning_build")
+                for key in BUILD_SEAL_KEYS
             ):
                 raise ValueError(
                     "Recovery must use the original run configuration and worker"
                 )
         identity = public.parent / "private/native-supervision.json"
-        frozen = {k: state[k] for k in ("config_sha256", "policy_sha256", "engine_identity", "learning_build")}
+        frozen = {k: state[k] for k in BUILD_SEAL_KEYS + ORIGIN_SEAL_KEYS}
         if recovery:
-            if json.loads(identity.read_bytes()) != frozen:
-                raise ValueError("The recovered engine or policy differs from the private origin")
+            original = json.loads(identity.read_bytes())
+            if set(original) == set(BUILD_SEAL_KEYS):
+                # A historical launch did not seal a commit. A restart cannot supply it.
+                frozen = {k: frozen[k] for k in BUILD_SEAL_KEYS}
+                state.update(implementation_commit=None, implementation_status="unsealed_origin")
+            elif any(previous.get(k) != frozen[k] for k in ORIGIN_SEAL_KEYS):
+                raise ValueError("Recovery changed the recorded implementation or original source")
+            if original != frozen:
+                raise ValueError("The recovered implementation or build differs from the private origin")
         else:
             if identity.exists():
                 raise ValueError("The native run already has a private supervision receipt")
@@ -511,6 +543,7 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
     policy = (config.parent / data["learning"]["policy_file"]).resolve()
     policy_sha = sha256(policy.read_bytes()).hexdigest()
     account = host_policy(runtime)["solver"]
+    commit, implementation_status = implementation_identity(root, build)
     state = {
         "state": "RUNNING",
         "scope": None,
@@ -525,6 +558,11 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
         "engine_identity": identity,
         "solver_source_sha256": build["source_sha256"],
         "learning_build": build,
+        "implementation_commit": commit,
+        "implementation_status": implementation_status,
+        "native_access_sha256": sha256(public_bytes(public, public / "native-access.json")).hexdigest(),
+        "arc_source_sha256": (sha256(public_bytes(public, public / "arc-source.json")).hexdigest()
+                              if (public / "arc-source.json").is_file() else None),
         "solver_memory_bytes": solver_memory,
         "learning_memory_bytes": hard_memory,
         "config_sha256": config_sha,
@@ -542,12 +580,12 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
         if not isinstance(consumer, str) or not consumer.strip():
             raise ValueError("Configure the Codex feedback execution session")
         ledger = FeedbackLedger(directory)
-        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-        state["implementation_commit"] = commit
         state["codex_feedback"] = "configured"
 
         def feedback(notice):
-            return native_window_feedback(public, notice, ledger, build=commit, consumer=consumer)
+            return native_window_feedback(public, notice, ledger,
+                                          build=state["implementation_commit"] or state["solver_source_sha256"],
+                                          consumer=consumer)
 
     command = _solver_arguments(root, runtime, config, public, data, recovery=recovery, resume=resume)
     with (
