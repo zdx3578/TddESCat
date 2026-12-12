@@ -423,6 +423,20 @@ def learning_effect_counts(actions):
     return dict(confirmed=len(actions), primary=dict(primary), events=dict(events))
 
 
+def learning_effect_summary(learning):
+    # Primary effects partition confirmations. A revision may also have
+    # consumed existing knowledge, so verified reuse is counted separately.
+    labels = {"source": "纯来源新增", "protocol": "历史协议", "observation": "新增观测",
+              "revision": "用途修订", "reuse": "复用", "unresolved": "未判明", "unverified": "待核"}
+    primary = learning["primary"]
+    if set(primary) - labels.keys() or sum(primary.values()) != learning["confirmed"]:
+        raise ValueError("Learning classes must account for every confirmed action")
+    counts = "，".join(f"{label} {primary.get(kind, 0)} 次" for kind, label in labels.items())
+    verified = len(learning["events"].get("verified_reuse", ()))
+    return (f'独立复核按主效应分列 {learning["confirmed"]} 次确认，{counts}。'
+            f'各类中已验证复用共 {verified} 次。')
+
+
 def experimental_use_counts(actions):
     offers = selections = 0
     outcomes = Counter()
@@ -875,11 +889,7 @@ def public_window_summary(report):
                          f'后续排除时读取反例 {len(conflicts["reread"])} 次。')
         learning = w.get("audited_learning")
         if learning is not None:
-            events = learning["events"]
-            lines.append(f'  独立复核，纯来源新增 {learning["primary"].get("source",0)} 次，'
-                         f'用途修订 {len(events.get("revisions",()))} 次，'
-                         f'已验证复用 {len(events.get("verified_reuse",()))} 次，'
-                         f'待核 {learning["primary"].get("unverified",0)} 次。')
+            lines.append("  " + learning_effect_summary(learning))
         lines.append("  " + "  ".join(f'{COLORS[f["color"]]} {labels[k]}' for k, f in w["claims"].items()
                                       if k in labels))
         example = w["deepest"]
