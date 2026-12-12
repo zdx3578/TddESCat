@@ -6086,7 +6086,8 @@ def construction_training_at_dispatch(read_original, read_dispatch):
 
 
 def checked_guard_method_uses(decision, check, prediction, event, prior, earlier, frozen, read_guard,
-                              *, generation_version=None, search=None, groups=None, search_version=None, repair_version=0):
+                              *, generation_version=None, search=None, groups=None, search_version=None, repair_version=0,
+                              attribution_version=0):
     from tests.bench.v14_construction_process import components
     from tests.bench.v14_numeric_process import construction_method_references
     from tests.bench.v16_relation_evidence import guard_method_replay
@@ -6095,6 +6096,10 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
         raise ValueError("Unknown ordinary guard method generation version")
     effects = {c["query_ref"]: c["status"] for c in check.get("effect_query_checks", ())}
     outcomes = {c["query_ref"]: c for c in check.get("effect_query_checks", ())}
+    attribution = None
+    if attribution_version:
+        from scripts.v18_guard_attribution import guard_attributions
+        attribution = guard_attributions(decision.get("effect_declarations", ()), outcomes, groups, event["event_id"])
     adopted = {e.get("query_ref") for e in decision.get("adopted_proofs", ())}
     accompanying = {ref for c in decision.get("question_contracts", ()) for ref in c["queries"]}
     answers = []
@@ -6180,7 +6185,10 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
                         outcome = outcomes[q["query_ref"]]
                         status = outcome["status"]
                         reads = sorted(set(q["reads"]).union(ordering))
-                        if (len(q["relation_reads"]) == len(read["methods"]) == 1
+                        if attribution is not None and q["query_ref"] in attribution:
+                            result["attribution"] = attribution[q["query_ref"]]
+                        if ((attribution is None or result.get("attribution", {}).get("verdict") == status)
+                                and len(q["relation_reads"]) == len(read["methods"]) == 1
                                 and q["holds"] is True and q["guard"] == truth == "proven"
                                 and q["semantics"] == "sufficient" and q["port"] == read["port"]
                                 and isinstance(source["scope"], str)
@@ -11915,6 +11923,11 @@ class EffectPreparationAudit:
         if not selected and ("effect_route" in policy or "effect_route" in (check.get("policy") or {})):
             raise ValueError("An experimental route has no served question")
         result = dict(offered=sorted(expected), selected=None, outcome=None)
+        if arb.get("experiment_deadline_version"):
+            from scripts.v18_effect_route import served_experimental_starts
+            deadline = served_experimental_starts(arb, seen, selected, remaining)
+            if deadline:
+                result["deadline"] = deadline
         rebound = sorted(key for key, cap in expected.items() if "rebound" in cap["goal"]["condition"])
         if rebound:
             result["rebound_offers"] = rebound
@@ -12074,7 +12087,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     from scripts.v18_numeric_consumers import declared_scalar_inputs, measured_consumers
     prefix_version = closure_session.get("projected_prefix_version", 0)
     repair_version = closure_session.get("guard_repair_cover_version", 0)
-    if any(type(v) is not int or v not in (0, 1) for v in (prefix_version, repair_version)):
+    attribution_version = closure_session.get("guard_attribution_version", 0)
+    deadline_version = closure_session.get("experiment_deadline_version", 0)
+    if any(type(v) is not int or v not in (0, 1) for v in (
+            prefix_version, repair_version, attribution_version, deadline_version)):
         raise ValueError("Unsupported projection horizon or guard repair contract")
     scalar_version = closure_session.get("scalar_work_version", 0)
     guard_cover_version = closure_session.get("numeric_guard_cover_version", 0)
@@ -12224,6 +12240,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             type(new_comparison_version) is not int or new_comparison_version not in (0,1,2,3) or
             type(coverage_service_version) is not int or coverage_service_version not in (0,1)):
         raise ValueError("Unsupported ordinary comparison or control collection version")
+    deadline_enabled = (deadline_version == service_vote_version == coverage_service_version == 1
+                        and new_comparison_version == 3 and not closure_session.get("frozen", False))
     prepared_experiments={}
     projected_continuations=[]
     projected_refutations={} if review_projected_successors else None
@@ -12250,6 +12268,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 if window_snapshot is None else audit_head)
         final_progress = json.loads(public_blob(public,head["manifest"]))["cognitive_progress"]
     remaining = final_progress["open"] if final_progress else {}
+    numeric_dispatch = None
+    if guard_cover_version:
+        from scripts.v18_numeric_dispatch import NumericDispatchAudit
+        if not closure_tracked:
+            raise ValueError("Numerical guard auditing needs committed dispatch snapshots")
+        numeric_dispatch = NumericDispatchAudit(public, head["manifest"], remaining, window_snapshot)
     closure_counts = Counter(dict.fromkeys(("N","L","R","T","F","O"),0))
     closure_sources,closure_verdicts = {},[]
     ordinal = {}
@@ -12584,6 +12608,13 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     arbitration.get("control_use_collection_version",0)!=new_control_version or
                     arbitration.get("coverage_service_version",0)!=coverage_service_version):
                 raise ValueError("Ordinary dispatch changed its comparison or control collection contract")
+            reported_deadline = arbitration.get("experiment_deadline_version", 0)
+            if (type(reported_deadline) is not int or reported_deadline != int(deadline_enabled and not raw_dispatch)
+                    or not reported_deadline and "deadline" in (arbitration.get("comparison") or {})):
+                raise ValueError("Experiment rotation changed its frozen protocol")
+            if reported_deadline and (type(arbitration["service_index"]) is not int
+                                      or arbitration["service_index"] != len(ledger_events)):
+                raise ValueError("Experiment rotation skipped or duplicated a settled receipt")
             probe_audit=checked_conflict_experiments(decision,query_obligations,refinement_version)
             if public_goal_plan_version >= 2 and not raw_dispatch and (
                     arbitration.get("planning_proofs") or probe_audit["problems"] or probe_audit.get("open_problems")):
@@ -12734,7 +12765,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             if declared_scalars:
                 wall_times[-1]["declared_scalars"] = declared_scalars
             guard_proofs = checked_numeric_covers(decision, prediction, event, receipt, effect_check_at,
-                                                  version=guard_cover_version)
+                                                  version=guard_cover_version, dispatch=numeric_dispatch)
             guard_refs = {q for proof in guard_proofs for q in proof["queries"]}
             guard_votes = {}
             direct = set()
@@ -12787,6 +12818,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     generation_version=closure_session.get("guard_method_generation_version"),
                     search=guard_search if closure_session.get("guard_method_search_version") in (1,2,3) else None,
                     search_version=closure_session.get("guard_method_search_version"), repair_version=repair_version,
+                    attribution_version=attribution_version,
                     groups=control_groups)
             guard_search["prefix"][ref] = event["sequence"]
             guard_method_uses.extend(guard_uses)
@@ -13179,7 +13211,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
         "grouped_interventions": len({x["event"] for x in obligations}),
         "confirmed_resets": reset_count, "observed_public_contexts": len(available),
         **({"numeric_revisions": numeric_revisions.records} if numeric_revisions is not None else {}),
-        **({"numeric_guards": guard_readings} if guard_cover_version else {}),
+        **({"numeric_guards": guard_readings, "numeric_dispatch": numeric_dispatch.report()}
+           if guard_cover_version else {}),
         "revision_followups":followups, "P24_confirmed_revisions":p24, "P24_scope_withdrawals":withdrawals, "P45_confirmed_revisions": p45, "P46_current_ledger": p46,
         "independently_closed_interventions":p46 and all(r["verdict"] in ("L","R") for r in closure_verdicts),
         **({"settled_without_dispatch": settlements} if settlements else {}),
@@ -13350,7 +13383,8 @@ def checked_capture(directory):
         "capability_evidence": audited["capability_evidence"], "distinction_uses": audited["distinction_uses"],
         "source_unchanged": identity["solver_sources"] == result["solver_sources_at_end"], "cost": cost,
         "numeric_revisions": audited.get("numeric_revisions"),
-        **({"numeric_guards": audited["numeric_guards"]} if "numeric_guards" in audited else {}),
+        **({"numeric_guards": audited["numeric_guards"], "numeric_dispatch": audited["numeric_dispatch"]}
+           if "numeric_guards" in audited else {}),
         **({"settled_without_dispatch": audited["settled_without_dispatch"]}
            if "settled_without_dispatch" in audited else {}),
         "actual_actions": audited["ordinary_actions"], "observed_progress": audited["progress"], "WIN": audited["WIN"],

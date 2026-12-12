@@ -1,0 +1,348 @@
+"""Recover scalar claim groups from the committed pre-dispatch checkpoint.
+
+Only the ticket and its selected forecast ports are traversed. The original
+frontier supplies the training domain, including its insertion order. This
+cannot show that every eligible public trial was offered to that frontier.
+"""
+from collections import Counter, OrderedDict, defaultdict
+from hashlib import sha256
+import json
+import zlib
+
+from scripts.v14_public_prefix import committed_action_verdicts, inspect_ledger_work, public_blob
+from scripts.v18_numeric_cover import require, term_proofs
+from tests.bench.v14_numeric_process import digest
+
+
+def decoded_page(descriptor, blob):
+    """Read one content-addressed page of the original cognitive graph."""
+    if isinstance(descriptor, str):
+        return json.loads(blob(descriptor))
+    codec, parts = descriptor["codec"], descriptor["chunks"]
+    raw = descriptor.get("raw_chunks", [])
+    require(codec in ("gear-v2", "zlib-gear-v1") and (not raw or codec == "gear-v2") and
+            all(type(i) is int and 1 <= i <= len(parts) for i in raw) and len(set(raw)) == len(raw),
+            "Invalid cognitive chunk directory")
+    plain = set(raw)
+    data = bytearray()
+    for i, ref in enumerate(parts, 1):
+        piece = blob(ref)
+        if i not in plain:
+            decoder = zlib.decompressobj()
+            piece = decoder.decompress(piece, 1_048_577)
+            require(decoder.eof and not decoder.unused_data, "Incomplete or oversized cognitive chunk")
+        require(len(piece) <= 1_048_576, "Oversized cognitive chunk")
+        data.extend(piece)
+    require(len(data) == descriptor["bytes"] and sha256(data).hexdigest() == descriptor["sha256"],
+            "Cognitive dispatch page changed")
+    return json.loads(data)
+
+
+class DispatchGraph:
+    """Read just the supported scalar data shapes. Never restore or execute Julia objects."""
+    def __init__(self, graph, blob):
+        self.blob = blob
+        self.root, self.size, self.width = graph["root"], graph["nodes"], graph["page_size"]
+        self.directory = graph["pages"]
+        require(type(self.size) is int and self.size > 0 and self.width in (128, 1024) and
+                len(self.directory) == (self.size + self.width - 1) // self.width,
+                "Invalid dispatch checkpoint directory")
+        self.types = json.loads(blob(graph["types"]))
+        self.pages = OrderedDict()
+        self.visited = set()
+        self.decodes = 0
+
+    def node(self, ref, kind=None):
+        require(isinstance(ref, list) and len(ref) == 2 and ref[0] == "ref" and
+                type(ref[1]) is int and 0 < ref[1] <= self.size, "Invalid cognitive node reference")
+        page, slot = divmod(ref[1] - 1, self.width)
+        if page not in self.pages:
+            rows = decoded_page(self.directory[page], self.blob)
+            require(isinstance(rows, list) and len(rows) == min(self.width, self.size - page * self.width),
+                    "Wrong dispatch page length")
+            if len(self.pages) >= 12:
+                self.pages.popitem(last=False)
+            self.pages[page] = rows
+            self.visited.add(page)
+            self.decodes += 1
+        self.pages.move_to_end(page)
+        row = self.pages[page][slot]
+        require(isinstance(row, list) and row and (kind is None or row[0] == kind), "Unexpected dispatch node")
+        return row
+
+    def type_name(self, number):
+        require(type(number) is int and 0 < number <= len(self.types), "Invalid dispatch type")
+        kind = self.types[number - 1]
+        require(kind[0] in ("type", "apply"), "Unsupported dispatch type")
+        return kind[1]
+
+    def struct(self, ref, name, arity):
+        _, number, fields = self.node(ref, "struct")
+        require(self.type_name(number) == name and len(fields) == arity, "Unexpected dispatch record layout")
+        return fields
+
+    def vector(self, ref):
+        _, _, dims, items, _ = self.node(ref, "array")
+        require(isinstance(items, list) and dims == [len(items)], "Expected a dispatch vector")
+        return items
+
+    def named(self, ref):
+        _, keys, items = self.node(ref, "named")
+        if len(keys) == 2 and keys[0] == "ref" and type(keys[1]) is int:
+            names = self.node(keys, "tuple")[1]
+            require(all(v[0] == "symbol" for v in names), "Invalid dispatch field names")
+            keys = [v[1] for v in names]
+        require(len(keys) == len(items) == len(set(keys)) and all(isinstance(k, str) for k in keys),
+                "Changed named tuple in dispatch")
+        return dict(zip(keys, items, strict=True))
+
+    def mapping(self, ref):
+        entries = self.node(ref, "dict")[2]
+        require(all(isinstance(k, str) for k, _ in entries) and len(dict(entries)) == len(entries),
+                "Repeated or invalid scalar dictionary key")
+        return dict(entries)
+
+    def value(self, atom, depth=0):
+        if atom is None or type(atom) in (str, bool, int):
+            return atom
+        require(depth < 24 and isinstance(atom, list) and atom, "Invalid nested scalar value")
+        if atom[0] == "symbol":
+            return atom[1]
+        if atom[0] == "number":
+            require(self.type_name(atom[1]) in ("BigInt", "UInt8"), "Unknown scalar integer type")
+            return int(atom[2])
+        record = self.node(atom)
+        kind = record[0]
+        if kind in ("tuple", "array"):
+            entries = record[1] if kind == "tuple" else self.vector(atom)
+            return [self.value(x, depth + 1) for x in entries]
+        if kind == "struct":
+            fields = {"Window": ("x", "y", "width", "height"),
+                      "MeterFace": ("box", "fill", "rim", "source"),
+                      "MeterBinding": ("face", "blank", "from_end", "calibrated_at")}
+            names = fields.get(self.type_name(record[1]))
+            require(names is not None, "Unexpected scalar measurement record")
+            mapping = dict(zip(names, record[2], strict=True))
+        elif kind == "named":
+            mapping = self.named(atom)
+        else:
+            mapping = self.mapping(atom)
+        return {k: self.value(v, depth + 1) for k, v in mapping.items()}
+
+    def forecasts(self, event, decision_sha):
+        run = self.named(self.named(self.root)["run"])
+        ticket = self.named(run["ticket"])
+        item = self.named(ticket["item"])
+        require(ticket["kind"] == ["symbol", "action"] and ticket["before"] == event["before_ref"] and
+                ticket["decision_sha256"] == decision_sha and self.value(item["action"]) == event["action"],
+                "Scalar guards came from another dispatch ticket")
+        return self.vector(item["forecasts"])
+
+
+def term_key(expression):
+    return expression["code"], tuple(expression["ports"])
+
+
+def expected_proofs(rows, requested, literals, answers, attached):
+    """Recompute each fully assessed term, even when both published copies are empty.
+
+    An unfinished unconditional assessment, another guard order from the
+    grammar, and a generated but unvoted expression are distinct cases.
+    """
+    from tests.bench.v14_numeric_process import integer_program
+
+    generated, found = {}, {}
+    vocabulary = set(map(tuple, literals))
+    for expr in requested:
+        if not expr["guard"]:
+            continue
+        term = term_key(expr)
+        if term not in generated:
+            code, ports = term
+            known = answers.get(term, {})
+            require(known.keys() <= {r["event"] for r in rows}, "Guard assessment escaped the training domain")
+            for row in rows:
+                if row["event"] not in known:
+                    continue
+                value = integer_program(int(code), iter(ports), row["before"], row["state"]["slots"])
+                status = "unresolved" if value is None else "positive" if value == row["after"] else "counterexample"
+                require(known[row["event"]] == status, "Dispatch changed a scalar conflict classification")
+            generated[term] = term_proofs(rows, code, list(ports)) if len(known) == len(rows) else {}
+        key = digest(expr)
+        candidate = generated[term].get(key)
+        if candidate is not None and all(tuple(atom) in vocabulary for atom in expr["guard"]):
+            found[key] = candidate
+    require(digest(found) == digest(attached), "Dispatch lost or changed a guard for a voted scalar expression")
+    return sorted(found.values(), key=lambda p: (len(p["expression"]["code"]), p["expression"]["code"],
+                                                 p["expression"]["ports"], p["expression"]["guard"]))
+
+
+def frontier_proofs(view, frontier, rows, expressions):
+    """Find the attached candidates and the corresponding unconditional term assessments."""
+    wanted = {digest(expr) for expr in expressions}
+    terms = {term_key(expr) for expr in expressions if expr["guard"]}
+    answers, attached = {}, {}
+    for key, ref in view.node(frontier[9], "dict")[2]:
+        term, guard = view.node(key, "tuple")[1]
+        claim = view.named(ref)
+        if claim.get("numeric_cover") is not None:
+            proof = view.named(claim["numeric_cover"])
+            expr = view.value(proof["expression"])
+            identity = digest(expr)
+            if identity in wanted:
+                code, ports = view.struct(term, "ScalarProgram", 2)
+                owner = dict(code=str(view.value(code)), ports=view.value(ports), guard=view.value(guard))
+                require(identity not in attached and identity == digest(owner),
+                        "Repeated or misassigned scalar cover in the dispatch frontier")
+                attached[identity] = view.value(claim["numeric_cover"])
+        if not terms or view.node(guard, "tuple")[1]:
+            continue
+        code, ports = view.struct(term, "ScalarProgram", 2)
+        syntax = str(view.value(code)), tuple(view.value(ports))
+        if syntax in terms:
+            require(syntax not in answers, "Repeated unconditional scalar term")
+            answers[syntax] = view.value(claim["answers"])
+    require(terms <= answers.keys(), "A voted guard has no unconditional term")
+    return expected_proofs(rows, expressions, view.value(frontier[7]), answers, attached)
+
+
+def historical_rows(view, frontier, instance, capacity, language):
+    """Return every row in insertion order, or the first failed eligibility condition."""
+    order, table = view.value(frontier[5]), view.mapping(frontier[4])
+    require(order and len(order) == len(table) and set(order) == table.keys(),
+            "Scalar frontier has missing or repeated training identities")
+    rows = []
+    for ref in order:
+        row = view.value(table[ref])
+        source = row.get("guard_input")
+        if source is None or row["phase"] != "final" or row["before"] is None or row["after"] is None:
+            return [], "incomplete_training"
+        if source["instance"] != instance:
+            return [], "different_instance"
+        if not language.keys() <= row["state"]["features"].keys():
+            return [], "missing_roles"
+        require(row["capacity"] == capacity, "Scalar guard training changed its bound")
+        rows.append(dict(event=ref, before=row["before"], after=row["after"], reads=row["reads"],
+                         state=row["state"], meters=source["meters"]))
+    return rows, None
+
+
+def check_envelope(record, rows, proofs):
+    require(digest(record["proofs"]) == digest(proofs) and digest(record["rows"]) == digest(rows if proofs else []),
+            "Numerical guard envelope omitted, reordered or replaced original proofs or training rows")
+
+
+def check_frontier(view, effect, fragment, claims, scope):
+    frontier = view.struct(effect[9], "ScalarFrontier", 15)
+    language = view.value(frontier[14])
+    require(scope["family"] == view.value(effect[0]) == view.value(fragment["family"]) and
+            scope["before"] == fragment["basis"] and scope["instance"] == fragment["instance"] and
+            digest(scope["state"]) == digest(view.value(fragment["numeric_state"])) and
+            digest(scope["language"]) == digest(language) and
+            digest(scope["meters"]) == digest(view.value(fragment["live_meters"])),
+            "Scalar dispatch changed its operand, state or language")
+    source = scope["source"]
+    shifted = False
+    if scope["family"] == "count":
+        require(view.value(effect[1]) == source["template"] and view.value(fragment["visibility"]) == source["visibility"],
+                "Count guard changed its visible support")
+        shifted = view.value(effect[4]) != source["visibility"]
+    else:
+        require(scope["family"] == "measurement" and view.value(fragment["binding"]) == source["binding"],
+                "Measurement guard changed its calibrated binding")
+
+    images = {}
+    for image in view.vector(fragment["images"]):
+        frozen = view.named(image)
+        images[digest(view.value(frozen["expression"]))] = view.value(frozen["value"])
+    requested = {}
+    for claim in claims:
+        expr = claim["expression"]
+        key = digest(expr)
+        require(key in images and images[key] == claim["value"], "Scalar declaration never appeared in its forecast")
+        requested[key] = expr
+    rows, reason = ([], "shifted_visibility") if shifted else historical_rows(
+        view, frontier, scope["instance"], scope["capacity"], language)
+    proofs = frontier_proofs(view, frontier, rows, requested.values()) if rows else []
+    check_envelope(scope["guard_covers"], rows, proofs)
+    if not proofs and reason is None:
+        reason = "no_applicable_cover" if any(e["guard"] for e in requested.values()) else "no_voted_guard"
+    return rows, reason
+
+
+class NumericDispatchAudit:
+    """Resolve actual dispatches from the committed head, never a superseded journal filename."""
+    def __init__(self, public, head, remaining, window_snapshot=None):
+        self.public, self.head, self.remaining = public, head, remaining
+        self.verified = {r["event"]: r["evidence"] for r in (window_snapshot or {}).get("confirmed_actions", ())
+                         if (r.get("evidence") or {}).get("dispatch")}
+        self.committed = None
+        self.counts = Counter()
+        self.empty = Counter()
+
+    def check(self, event, decision, scopes):
+        ref = event["event_id"]
+        seal = self.verified.get(ref)
+        if seal is None:
+            if self.committed is None:
+                self.committed = committed_action_verdicts(self.public, self.head)
+            work = self.committed.get(ref) or self.remaining.get(ref)
+            require(work, "Scalar dispatch has no committed receipt or open root")
+            seal = inspect_ledger_work(self.public, event, work, committed=ref in self.committed)
+        manifest = json.loads(public_blob(self.public, seal["dispatch"]))
+        require(manifest["changes"]["phase"] == "dispatch" and manifest["event"] == event["before_ref"] and
+                manifest["sequence"] < event["sequence"] and
+                event["dispatch"]["decision_sha256"] == seal["decision_sha256"] and
+                manifest["response"] == event["dispatch"]["before_response"],
+                "Scalar evidence did not precede its original receipt")
+        view = DispatchGraph(manifest["graph"], lambda key: public_blob(self.public, key))
+        forecasts = view.forecasts(event, seal["decision_sha256"])
+        declarations = iter(decision.get("effect_declarations") or ())
+        domains = {}
+        for forecast in forecasts:
+            group = view.named(forecast)
+            choice = view.named(group["choice"])
+            rule = view.struct(choice["model"], "JointMechanism", 11)
+            effects, fragments = view.vector(rule[2]), view.vector(choice["fragments"])
+            require(rule[1] == event["action"]["id"] and len(effects) == len(fragments),
+                    "Dispatch forecast changed its original intervention")
+            readers = defaultdict(list)
+            for value in view.vector(view.struct(group["claims"], "FrozenReceiptClaims", 1)[0]):
+                frozen, q = view.named(value), next(declarations, None)
+                require(q and all(frozen[k] == q[k] for k in ("query_ref", "port", "channel", "definition",
+                                                             "definition_version", "semantic_digest")) and
+                        1 <= frozen["port"] <= len(effects), "Dispatch dropped or reassigned an effect declaration")
+                readers[frozen["port"]].append(q)
+            for port, claims in readers.items():
+                effect = view.struct(effects[port - 1], "EffectModel", 11)
+                part = fragments[port - 1]
+                if part is None or effect[9] is None or effect[10] is not None:
+                    continue
+                fragment = view.named(part)
+                if "images" not in fragment:
+                    continue
+                first = claims[0]
+                channel = view.value(effect[0]) + "-" + fragment["instance"]
+                scope = digest([first["definition_version"], port, channel])
+                require(scope in scopes and scope not in domains and
+                        all(q["numeric_scope"] == scope and q["channel"] == channel and
+                            q["definition_version"] == first["definition_version"] for q in claims),
+                        "Scalar forecasts do not identify a unique declared scope")
+                rows, reason = check_frontier(view, effect, fragment, claims, scopes[scope])
+                domains[scope] = rows
+                self.counts["scalar_declarations"] += len(claims)
+                self.counts["bound_training_rows"] += len(rows)
+                self.counts["voted_proofs"] += len(scopes[scope]["guard_covers"]["proofs"])
+                if reason is not None:
+                    self.empty[reason] += 1
+        require(next(declarations, None) is None and domains.keys() == {k for k, s in scopes.items() if "state" in s},
+                "Scalar declarations do not match the original dispatch groups")
+        self.counts["dispatches"] += 1
+        self.counts["scopes"] += len(domains)
+        self.counts["pages_read"] += len(view.visited)
+        self.counts["page_decodes"] += view.decodes
+        self.counts["pages_available"] += len(view.directory)
+        return domains
+
+    def report(self):
+        return dict(version=1, scope="dispatched_frontiers", counts=dict(self.counts), empty_scopes=dict(self.empty))

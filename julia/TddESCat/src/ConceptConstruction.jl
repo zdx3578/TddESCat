@@ -1429,20 +1429,64 @@ end
 const GUARD_METHOD_LANGUAGE=("published-guard-methods",:guard)
 const GUARD_SEARCH_HISTORY=("observed-guard-search",:guard)
 const GUARD_REPAIR_COVER=Base.ScopedValues.ScopedValue(false)
+const GUARD_ATTRIBUTION=Base.ScopedValues.ScopedValue(false)
 
 function guard_transfer_credit(transfer,prior,lineage,sequence)
     return transfer["status"]=="witnessed" && !any(r->r.status=="refuted" && r.method in lineage &&
         0<r.sequence<sequence,prior)
 end
 
+function guard_search_read(q)
+    reads=get(q,:relation_reads,())
+    length(reads)==1 && get(q,:semantics,nothing)==:sufficient || return nothing
+    r=only(reads)
+    hasproperty(r,:method_origin) && r.truth=="proven" && r.port==q.port &&
+        length(r.methods)==1 && r.method_origin.scope isa String || return nothing
+    return r
+end
+
+"""Group competing output values by the guard and the actual input it read.
+An inapplicable term makes no prediction. An unresolved one is still a rival."""
+function collect_guard_attribution!(pending,q,row,groups)
+    r=guard_search_read(q)
+    (isnothing(r) || q.guard=="disproven") && return
+    key=(q.definition_version,q.port,q.channel,q.predicate,effect_operand_digest(q),r.certificate,r.definition)
+    eligible=q.guard=="proven" && q.holds===true && !isnothing(q.value) && row.observable &&
+        row.independent && !isempty(q.reads) && (row.status==:refuted ||
+            row.status==:supported && row.joint_status==:established) &&
+        outside_confirmation_sources(groups,row.event,union(q.reads,get(r.method_origin,:ordering_reads,())))
+    push!(pending,(;key,eligible,row.actual,row.status,q,row))
+end
+
+"""One measured contradiction can disprove a particular expression without
+disproving the shared guard. A disagreement stays open for this entire receipt."""
+function guard_attribution_verdicts(pending)
+    results=Dict{Tuple,NamedTuple}()
+    for r in pending
+        current=(;r.status,r.actual)
+        accepted=r.eligible && !isnothing(r.actual) && r.status in (:supported,:refuted) &&
+            get(results,r.key,current)==current
+        results[r.key]=accepted ? current : (status=:unresolved,actual=nothing)
+    end
+    return results
+end
+
+function settle_guard_attributions!(records,pending,sequence,groups;knowledge)
+    isempty(pending) && return
+    results=guard_attribution_verdicts(pending)
+    # Preserve declaration order in the search history, including distinct
+    # expressions reaching the same measured value through different reads.
+    for r in pending
+        results[r.key].status==:unresolved && continue
+        observe_guard_search!(records,r.q,r.row,sequence,groups;knowledge)
+    end
+end
+
 # Only a single, actually tested guard can supply a preference. A frozen query
 # may still be read after retirement. It cannot reinstate its search priority.
 function observe_guard_search!(records,q,row,sequence,groups;knowledge=nothing)
-    reads=get(q,:relation_reads,())
-    length(reads)==1 && q.holds===true && q.guard=="proven" && q.semantics==:sufficient || return
-    r=only(reads)
-    hasproperty(r,:method_origin) && r.truth=="proven" && r.port==q.port &&
-        length(r.methods)==1 && r.method_origin.scope isa String || return
+    r=guard_search_read(q)
+    !isnothing(r) && q.holds===true && q.guard=="proven" || return
     row.status in (:supported,:refuted) || return
     reads=sort!(unique!(String[q.reads...,get(r.method_origin,:ordering_reads,())...]))
     if row.status==:supported

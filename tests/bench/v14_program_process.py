@@ -2623,6 +2623,7 @@ def circuit_dispatch_changed(decision):
 class Fairness:
     def __init__(self):
         self.remaining={}
+        self.service_receipts=set()
         self.blocked=set()
         self.endpoint_pending={}
         self.history_pending=set()
@@ -2651,6 +2652,18 @@ class Fairness:
     def consume(self,event,decision,check,state,projected_continuations=()):
         arb=decision.get("task_arbitration") or {}
         claims=decision.get("question_contracts")
+        settlement=check.get("question_settlement") or {}
+        confirmed=(event.get("completion")=="confirmed" and event.get("event_id") is not None and
+                   settlement.get("event")==event["event_id"])
+        if arb.get("experiment_deadline_version")==1:
+            verify(claims is not None and "comparison_scope" in arb["choice"] and confirmed and
+                   event["event_id"] not in self.service_receipts and type(arb.get("service_index")) is int and
+                   arb["service_index"]==len(self.service_receipts),
+                   "Experiment rotation lost a confirmed service receipt or changed its order")
+        # Isolated coverage receipts advance the same service clock even
+        # when their own dispatch has no experimental comparison.
+        if confirmed:
+            self.service_receipts.add(event["event_id"])
         if claims is None or "service_index" not in arb or "comparison_scope" not in arb["choice"]:
             return
         candidates=arb.get("candidates",arb.get("ranking",[]))
@@ -2782,7 +2795,7 @@ class Fairness:
         self.blocked.update(parked)
         self.blocked.difference_update(frozen)
         self.blocked.difference_update(retired)
-        settled=check.get("question_settlement") or {}
+        settled=settlement
         serve=set(arb["served"])
         if claims and {r["question"] for r in claims}==serve and {r["question"] for r in settled.get("questions",())}==serve:
             verify(all(r["action"]==event["action"] and r["before_ref"]==event["before_ref"] for r in claims),

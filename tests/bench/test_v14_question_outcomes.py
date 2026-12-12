@@ -105,7 +105,8 @@ class QuestionEvidenceTest(unittest.TestCase):
         decision = dict(question_contracts=[dict(question=q,control_use=use) for q in ("main","alias")])
         prior = {"frame":[[[1]]]}
         def answers(status, group, *, independent=True, verified=True):
-            row = dict(representative="main",status=status,source_outside=independent,group=group,grant=None)
+            row = dict(representative="main",status=status,source_outside=independent,group=group,grant=None,
+                       scope=use["scope"],event=group)
             return {q:dict(receipt=row,verified=verified) for q in ("main","alias")}
 
         tallies = {}
@@ -117,6 +118,8 @@ class QuestionEvidenceTest(unittest.TestCase):
         self.assertEqual(row["counts"],dict(attempts=4,supported=1,training_group_readable=1,unread=1,unverified=1))
         self.assertEqual(row["groups"],{"new"})
         self.assertEqual(len(row["backgrounds"]),1)
+        self.assertEqual([o["receipt"]["event"] for o in row["outcomes"]], ["new", "old", "unknown", "no-proof"])
+        self.assertTrue(all(o["receipt"]["scope"] == use["scope"] for o in row["outcomes"]))
 
     def test_construction_probe_reads_the_original_hold_and_every_frozen_phase(self):
         action = {"id":1}

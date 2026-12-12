@@ -609,6 +609,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                                 joint_goal_plans=false)
     checks = NamedTuple[]
     search_evidence=NamedTuple[]
+    attribution=GUARD_ATTRIBUTION[] ? NamedTuple[] : nothing
     for group in forecasts
         isempty(group.claims) && continue
         measured=measure_joint(group.choice,after;effects,groups,boundary)
@@ -755,7 +756,11 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
         for (q,row) in zip(group.claims,group_checks)
             status=row.status
             if learn && sequence>0 && !isnothing(confirmation_groups)
-                observe_guard_search!(search_evidence,q,row,sequence,confirmation_groups;knowledge)
+                if isnothing(attribution)
+                    observe_guard_search!(search_evidence,q,row,sequence,confirmation_groups;knowledge)
+                else
+                    collect_guard_attribution!(attribution,q,row,confirmation_groups)
+                end
             end
             joint_support=joint==:established && q.guard=="proven" && q.holds===true
             if learn && status in (:supported,:refuted) && (!composed || status==:refuted || joint_support)
@@ -795,6 +800,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
             end
         end
     end
+    isnothing(attribution) || settle_guard_attributions!(search_evidence,attribution,sequence,confirmation_groups;knowledge)
     if learn && sequence>0 && (!isempty(search_evidence) || haskey(knowledge.access.languages,GUARD_SEARCH_HISTORY))
         prior=get(knowledge.access.languages,GUARD_SEARCH_HISTORY,nothing)
         records=isnothing(prior) ? NamedTuple[] : prior.records

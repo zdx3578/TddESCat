@@ -1528,12 +1528,15 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     revalidate_output_head=get(session_contract,"typed_output_revalidation_version",0)>=2
     numeric_guard_version=get(session_contract,"numeric_guard_cover_version",0)
     numeric_guard_version===0 || numeric_guard_version===1 || error("Unsupported numerical guard cover version")
+    guard_attribution_version=get(session_contract,"guard_attribution_version",0)
+    guard_attribution_version===0 || guard_attribution_version===1 || error("Unknown guard attribution contract")
     repair_cover_version=get(session_contract,"guard_repair_cover_version",0)
     repair_cover_version===0 || repair_cover_version===1 || error("Unsupported guard repair cover version")
     definition_memo=EffectDefinitionMemo()
     return Base.ScopedValues.with(OPERATION_RECEIPTS=>capture,REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head,
                                   NUMERIC_GUARD_COVER=>(numeric_guard_version==1),
                                   GUARD_REPAIR_COVER=>(repair_cover_version==1),
+                                  GUARD_ATTRIBUTION=>(guard_attribution_version==1),
                                   EFFECT_DEFINITION_MEMO=>definition_memo) do
         with_library_writer(rec.store) do
             run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)
@@ -1646,6 +1649,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     rebound_preparation=effect_route_planning && effect_preparation_version==4
     action_domain_version=relation_tasks ? get(session_contract,"action_domain_coverage_version",0) : 0
     coverage_service_version=relation_tasks ? get(session_contract,"coverage_service_version",0) : 0
+    deadline_protocol=get(session_contract,"experiment_deadline_version",0)
+    deadline_protocol===0 || deadline_protocol===1 || error("Unknown experiment deadline protocol")
+    experiment_deadline_version=coverage_service_version==1 && compatible_service_votes && !frozen &&
+        action_comparison && action_comparison_version==3 ? deadline_protocol : 0
     control_collection_version=relation_tasks ? get(session_contract,"control_use_collection_version",0) : 0
     control_collection=control_collection_version>=1
     receipt_frontier_routes=get(session_contract,"frontier_preparation_version",0)==2
@@ -2216,7 +2223,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing,
             compatible_service_votes,receipt_frontier_routes,action_comparison,compact_distinction,action_tradeoffs=action_comparison_version>=2,
             protect_opportunities=action_comparison && action_comparison_version==3,remaining_actions=remaining,
-            control_collection,construction_offers,window_history,preservation,preservation_feedback_version,coverage_service=coverage_service_version==1 && !frozen)
+            control_collection,construction_offers,window_history,preservation,preservation_feedback_version,
+            coverage_service=coverage_service_version==1 && !frozen,experiment_deadline_version)
         arbitration = attach_phase_response(arbitration,phase_reader)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         prediction_started = time_ns()
@@ -2812,6 +2820,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                     request=only(r for r in preservation if r["id"]==review.id)
                     decision_record["window_preservation"]=(;request,review,selected.question)
                 end
+            end
+            if experiment_deadline_version==1
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;experiment_deadline_version))
             end
             if coverage_service_version==1 && !frozen
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],

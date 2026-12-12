@@ -481,6 +481,7 @@ def learning_effect_summary(learning):
 def experimental_use_counts(actions):
     offers = selections = 0
     routes, denials, rebound = Counter(), Counter(), Counter()
+    starts, services, attribution = Counter(), Counter(), {}
     outcomes = Counter()
     uses = defaultdict(set)
     searches, later = {}, defaultdict(set)
@@ -495,6 +496,9 @@ def experimental_use_counts(actions):
             rebound["offered"] += len(experiment.get("rebound_offers", ()))
             routes["offered"] += len(experiment.get("routed_offers", ()))
             denials.update(r["reason"] for r in experiment.get("route_rejections", ()))
+            for start in experiment.get("deadline", {}).get("rows", ()):
+                starts[start["reason"]] += 1
+                services[start["service"]] += 1
             if experiment["selected"] is not None:
                 selections += 1
                 outcomes[experiment["outcome"]] += 1
@@ -505,6 +509,9 @@ def experimental_use_counts(actions):
                     routes["selected"] += 1
                     routes[experiment["outcome"]] += 1
         for use in audit.get("guard_method_uses", ()):
+            reported = use.get("attribution")
+            if reported:
+                attribution[row["event"], reported["group"]] = reported["verdict"]
             reading = use.get("method_read")
             if reading:
                 counts = purposes[use["purpose"]]
@@ -544,6 +551,8 @@ def experimental_use_counts(actions):
             matched=observed(transferred))
     return dict(offered=offers, selected=selections, unselected=offers-selections, outcomes=dict(outcomes),
                 **({"rebound": dict(rebound)} if rebound["offered"] else {}),
+                **({"guard_attribution": dict(Counter(attribution.values()))} if attribution else {}),
+                **({"deadline": dict(reasons=dict(starts), service=dict(services))} if starts else {}),
                 **({"effect_routes": dict(routes, declined=dict(denials))} if routes["offered"] or denials else {}),
                 first_guard_read=order,
                 **({"guard_reads_by_purpose": {k: dict(v, observed=observed(by_purpose[k]))
@@ -824,6 +833,7 @@ def public_action_window_report(public, audit_game):
                 origin=snapshot["receipt_verification"], audited_head=head, game=game,
                 capability_evidence=None if audit is None else audit.get("capability_evidence"),
                 physical_evidence=None if audit is None else audit.get("physical_evidence"),
+                **({"numeric_dispatch": audit["numeric_dispatch"]} if audit and "numeric_dispatch" in audit else {}),
                 distinction_uses=None if audit is None else audit.get("distinction_uses"),
                 confirmed_ordinary=len(snapshot["confirmed_actions"]), confirmed_resets=snapshot["confirmed_resets"],
                 independent_audit=None if audit is None else dict(
@@ -926,6 +936,13 @@ def public_window_summary(report):
             lines.append(f'  首次进展前准备实验采用 {uses["selected"]}/{uses["offered"]}，'
                          f'准备吻合 {counts.get("effect_prepared",0)}，效果重现 {counts.get("effect_repeated",0)}，'
                          f'不符 {counts.get("effect_mismatch",0)}，跨边界 {counts.get("effect_boundary",0)}。')
+        if deadline := uses.get("deadline"):
+            service = deadline["service"]
+            lines.append(f'  准备实验首次提议中，主选 {service.get("leader", 0)}，'
+                         f'伴随 {service.get("accompanying", 0)}，未服务 {service.get("not_served", 0)}。')
+        if attribution := uses.get("guard_attribution"):
+            lines.append(f'  按同一前件和端口核对守卫，支持 {attribution.get("supported", 0)} 组，'
+                         f'反驳 {attribution.get("refuted", 0)} 组，未决 {attribution.get("unresolved", 0)} 组。')
         if rebound := uses.get("rebound"):
             lines.append(f'  未隔离的重绑定实验采用 {rebound.get("selected", 0)}/{rebound["offered"]}，'
                          f'准备吻合 {rebound.get("rebound_prepared", 0)}，局部读写重现 {rebound.get("rebound_repeated", 0)}，'
@@ -1072,6 +1089,8 @@ def verify_capture_windows(capture, audit_game):
         value = summary["cost"][key] if key == "physical_evidence" else summary[key]
         if report[key] != value:
             raise ValueError(f"The two independent reads disagree on {key}")
+    if report.get("numeric_dispatch") != summary.get("numeric_dispatch"):
+        raise ValueError("Scalar dispatch groups differ between the committed head and the five-step windows")
     guard_uses = [entry for row in actions for entry in row["audit"].get("numeric_guards", ())]
     if guard_uses != summary.get("numeric_guards", []):
         raise ValueError("Scalar guard derivations differ from the independently replayed decisions")
@@ -1099,7 +1118,11 @@ def verify_capture_windows(capture, audit_game):
         numerical = numeric_window(group["actions"])
         if numerical != {k: group[k] for k in ("numeric_guards", "scalar_work", "declared_scalars") if k in group}:
             raise ValueError("Numerical summary does not cover the actual window")
-        result.append(dict(start=start, end=end, primary=group["audited_learning"]["primary"], **numerical,
+        methods = experimental_use_counts(group["actions"])
+        extra = {k: methods[k] for k in ("guard_attribution", "deadline") if k in methods}
+        if any(group["experimental_uses"].get(k) != extra.get(k) for k in ("guard_attribution", "deadline")):
+            raise ValueError("Guard or preparation credit changed at the window boundary")
+        result.append(dict(start=start, end=end, primary=group["audited_learning"]["primary"], **numerical, **extra,
                            numeric_followups=group.get("numeric_followups"),
                            diagnosis=diagnosis.get("id"), publication=diagnosis.get("state")))
     if observed != (summary["numeric_revisions"] or []):

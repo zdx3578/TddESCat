@@ -813,6 +813,111 @@ def checked_preserving_choice(rows, order, counts, leaders, offers, ready, arbit
     return None
 
 
+def experiment_dispatch_cost(p):
+    """Cost of a new attempt, not a claim about the future response.
+
+    EffectPreparationAudit independently reconstructs the sources and the
+    complete route from the public prefix. A continuation already has a
+    service obligation, so never count it as another initial opportunity.
+    """
+    cap = p.get("capability")
+    if cap is None or cap["previous"] is not None:
+        return None
+    if (p["source"] != "public_goal" or p["control"] is not False or p["ready"] is not True
+            or p["contrast"] is not True or p["unit"] != "controlled_contrast"
+            or p.get("planning_service") != dict(linked=False, binding=False)):
+        raise ValueError("Experimental deadline has no eligible planning ticket")
+    goal = cap["goal"]
+    if "route" in cap:
+        route = cap["route"]
+        if (p["reason"] != "route_observed_effect" or route["confirmed"] or not route["steps"]
+                or cap.get("live") is None or "chain" in goal):
+            raise ValueError("Experimental deadline lost its initial route")
+        first = route["steps"][0]
+        rank = first["rank"]
+        if (type(rank) is not int or not 0 < rank < 2**63-1
+                or tuple(first["action"]) != public_action_key(p["action"])):
+            raise ValueError("Experimental deadline lost its guaranteed route bound or command")
+        return "route", rank + 1
+    if p["reason"] != "prepare_observed_effect" or goal["condition"]["producer"] != p["action"]:
+        raise ValueError("Experimental deadline changed its producer")
+    if "chain" not in goal:
+        return "pair", 2
+    if goal["confirmed"] or goal["stage"] != 0 or len(goal["chain"]) < 2:
+        raise ValueError("An experimental chain cannot restart after a confirmed prefix")
+    return "chain", len(goal["chain"]) + 1
+
+
+def experiment_rotation(rows, coverage, remaining, index):
+    """Give each command one place regardless of aliases and ticket count."""
+    by_command = {}
+    for row in rows:
+        if row["admitted"] and row["required"] == remaining:
+            by_command.setdefault(row["action"], set()).add(row["question"])
+    due = sorted(by_command)
+    if not due or not coverage:
+        return due, None, None, None
+    rotation = index // 2
+    if index % 2 == 0:
+        return due, "coverage", rotation, None
+    action = due[rotation % len(due)]
+    choices = sorted(by_command[action])
+    question = choices[(rotation // len(due)) % len(choices)]
+    return due, "experiment", rotation, (action, question)
+
+
+def checked_experiment_deadlines(offers, ready, selection, index, arbitration, *, protected, cover):
+    remaining = arbitration["remaining_actions"]
+    if type(index) is not int or index < 0 or type(remaining) is not int or not 0 < remaining <= 2**63-1:
+        raise ValueError("Missing confirmed service index or remaining dispatch budget")
+    rows = []
+    for p in offers:
+        cost = experiment_dispatch_cost(p)
+        if cost is None:
+            continue
+        kind, required = cost
+        if required > remaining:
+            raise ValueError("Initial experimental ticket exceeds its remaining budget")
+        rows.append(dict(question=p["question"], action=public_action_key(p["action"]), kind=kind, required=required,
+                         ranked=p["question"] in ready, admitted=p["question"] in selection and not protected))
+    if not rows:
+        return None
+    coverage = sorted({public_action_key(p["action"]) for p in offers
+                       if cover and p["question"] in selection and p["unvisited"] and p["unit"] == "public_coverage"})
+    due, turn, rotation, selected = experiment_rotation(rows, coverage, remaining, index)
+    return dict(remaining=remaining, coverage=coverage, due=due, turn=turn, rotation=rotation, rows=rows, selected=selected)
+
+
+def experiment_deadline_report(schedule, group, choice, ready):
+    tickets = planning_service(group, choice, ready)
+    rows = []
+    for row in schedule["rows"]:
+        key, question = row["action"], row["question"]
+        if not row["ranked"]:
+            reason = "not_ranked"
+        elif not row["admitted"]:
+            reason = "protected"
+        elif row["required"] < schedule["remaining"]:
+            reason = "slack"
+        elif not schedule["turn"]:
+            reason = "ordinary"
+        elif schedule["turn"] == "coverage":
+            reason = "coverage_turn"
+        elif key != schedule["selected"][0]:
+            reason = "other_command"
+        elif question != schedule["selected"][1]:
+            reason = "other_ticket"
+        else:
+            reason = "experiment_turn"
+        service = "not_served"
+        if key == public_action_key(choice["action"]) and question in tickets:
+            service = "leader" if question == choice["question"] else "accompanying"
+        rows.append(dict(question=question, action=list(key), kind=row["kind"], required=row["required"],
+                         reason=reason, service=service))
+    return dict(remaining=schedule["remaining"], coverage=list(map(list, schedule["coverage"])),
+                due=list(map(list, schedule["due"])), turn=schedule["turn"], rotation=schedule["rotation"], rows=rows)
+
+
 def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False, arbitration=None, check_report=False):
     groups = {}
     for p in offers:
@@ -827,6 +932,16 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
         selection = ready
     coverage = {p["comparison_scope"] for p in offers if p["question"] in selection
                 and p["unvisited"] and p["unit"] == "public_coverage"} if arbitration and arbitration.get("coverage_start") and not constraints else set()
+    version = (arbitration or {}).get("experiment_deadline_version", 0)
+    if (type(version) is not int or version not in (0, 1)
+            or version and not (compatible and protected and arbitration.get("coverage_service_version") == 1)):
+        raise ValueError("Unsupported experimental deadline arbitration contract")
+    schedule = checked_experiment_deadlines(offers, ready, selection, index, arbitration,
+                                           protected=bool(constraints), cover=bool(coverage)) if version else None
+    start = schedule and schedule["selected"]
+    if start:
+        admissible = [p for p in admissible if (public_action_key(p["action"]), p["question"]) == start]
+        coverage = set()
     scopes = sorted(coverage or {p["comparison_scope"] for p in admissible if p["question"] in selection})
     if not scopes:
         raise ValueError("No available comparison domain")
@@ -863,6 +978,10 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                         winner=list(winner), reason=reason)
         if protected:
             expected.update(opportunities=constraints)
+        if schedule:
+            expected.update(deadline=experiment_deadline_report(schedule, groups[winner], leaders[winner], ready))
+            if json.dumps(arbitration["comparison"].get("deadline"), sort_keys=True) != json.dumps(expected["deadline"], sort_keys=True):
+                raise ValueError("Experimental deadline differs from the frozen starts or the selected planning ticket")
         if review:
             expected.update(preservation=review)
         if arbitration.get("comparison") != expected:

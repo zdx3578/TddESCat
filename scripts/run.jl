@@ -114,7 +114,8 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "action_domain_coverage_version"=>1,"coverage_service_version"=>1,
                 "self_diagnosis_version"=>3,"window_history_routing_version"=>2,"construction_use_audit_version"=>1,
                 "guard_method_generation_version"=>1,
-                "guard_method_search_version"=>3,"guard_repair_cover_version"=>1,"projected_prefix_version"=>1,
+                "guard_method_search_version"=>3,"guard_repair_cover_version"=>1,"guard_attribution_version"=>1,
+                "projected_prefix_version"=>1,"experiment_deadline_version"=>1,
                 "policy_conflict_refinement_version"=>3,"effect_preparation_version"=>4,
                 "literal_distinction_version"=>1,"joint_distinction_version"=>1,"service_vote_version"=>1,"role_binding_version"=>3,"click_binding_version"=>1))
         end

@@ -216,6 +216,81 @@ function continuation_opportunities(offers,grouped,ready,inputs)
     return (;duties,eligible=leaders[feasible],conflict)
 end
 
+# A demonstrated pair needs two dispatches. Adjacent pairs share one
+# dispatch. A common route uses its worst branch rank plus the consumer.
+# None of these costs is a prediction that the experiment will succeed.
+function experiment_dispatch_cost(p)
+    cap=get(p,:capability,nothing)
+    (isnothing(cap) || !isnothing(cap.previous)) && return nothing
+    p.source==:public_goal && p.ready && p.contrast && !p.control &&
+        p.planning_service==(;linked=false,binding=false) ||
+        error("Initial effect experiment changed its service contract")
+    if hasproperty(cap,:route)
+        route=cap.route
+        p.reason=="route_observed_effect" && isempty(route.confirmed) && !isempty(route.steps) &&
+            !hasproperty(cap.goal,:chain) && !isnothing(get(cap,:live,nothing)) &&
+            first(route.steps)["action"]==action_key(p.action) || error("Unbound experimental route")
+        rank=first(route.steps)["rank"]
+        strict_integer(rank) && 0<rank<typemax(Int) || error("Missing experimental preparation bound")
+        return (;kind=:route,required=rank+1)
+    end
+    p.reason=="prepare_observed_effect" && cap.goal.condition.producer==p.action ||
+        error("Initial experiment changed its producer")
+    if hasproperty(cap.goal,:chain)
+        cap.goal.stage==0 && isempty(cap.goal.confirmed) && length(cap.goal.chain)>1 ||
+            error("An experiment with a confirmed prefix cannot enter as a new start")
+        return (;kind=:chain,required=length(cap.goal.chain)+1)
+    end
+    return (;kind=:pair,required=2)
+end
+
+# Rotate service classes first, complete commands second and distinct
+# questions last. Extra tickets for one command cannot buy it more turns.
+function experiment_rotation(rows,coverage,remaining,index)
+    due=sort!(unique([r.action for r in rows if r.admitted && r.required==remaining]))
+    if isempty(coverage) || isempty(due)
+        return (;due,turn=nothing,rotation=nothing,selected=nothing)
+    end
+    rotation,slot=divrem(index,2)
+    slot==0 && return (;due,turn=:coverage,rotation,selected=nothing)
+    cycle,position=divrem(rotation,length(due))
+    action=due[position+1]
+    questions=sort!(unique([r.question for r in rows if r.admitted &&
+        r.required==remaining && r.action==action]))
+    selected=(;action,question=questions[mod1(cycle+1,length(questions))])
+    return (;due,turn=:experiment,rotation,selected)
+end
+
+function experiment_deadlines(offers,priority,ready,remaining,index;protected,cover)
+    rows=NamedTuple[]
+    for p in offers
+        cost=experiment_dispatch_cost(p)
+        isnothing(cost) && continue
+        cost.required<=remaining || error("An experimental start exceeds the public action budget")
+        push!(rows,(;p.question,action=action_key(p.action),cost...,ranked=p.question in ready,
+            admitted=p.question in priority && !protected))
+    end
+    isempty(rows) && return nothing
+    coverage=cover ? sort!(unique([action_key(p.action) for p in offers if
+        p.question in priority && unexplored_command_offer(p)])) : PublicActionKey[]
+    rotation=experiment_rotation(rows,coverage,remaining,index)
+    return (;remaining,coverage,protected,rows,rotation...)
+end
+
+function experiment_deadline_report(d,group,choice,ready)
+    served=planning_service(group,choice,ready).questions
+    rows=map(d.rows) do r
+        reason=!r.ranked ? :not_ranked : d.protected || !r.admitted ? :protected :
+            r.required<d.remaining ? :slack : isnothing(d.turn) ? :ordinary :
+            d.turn==:coverage ? :coverage_turn : r.action!=d.selected.action ? :other_command :
+            r.question!=d.selected.question ? :other_ticket : :experiment_turn
+        service=r.question ∉ served || r.action!=action_key(choice.action) ? :not_served :
+            r.question==choice.question ? :leader : :accompanying
+        (;r.question,r.action,r.kind,r.required,reason,service)
+    end
+    return (;d.remaining,d.coverage,d.due,d.turn,d.rotation,rows)
+end
+
 function select_action_group(offers,ready_questions,service_ready,service_index,comparison_inputs)
     grouped=Dict{PublicActionKey,Vector{NamedTuple}}()
     for p in offers
@@ -229,9 +304,19 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
     coverage_scopes=isnothing(opportunities) && get(comparison_inputs,:coverage_start,false) ?
         sort!(unique(p.comparison_scope for p in offers if p.question in ready_questions && unexplored_command_offer(p))) : String[]
     cover=!isempty(coverage_scopes)
-    cover && (scopes=coverage_scopes)
+    deadline=get(comparison_inputs,:experiment_deadline_version,0)==1 ?
+        experiment_deadlines(offers,priority,service_ready,comparison_inputs.remaining,service_index;
+            protected=!isnothing(opportunities),cover) : nothing
+    start=isnothing(deadline) ? nothing : deadline.selected
+    selected_start(p)=p.question==start.question && action_key(p.action)==start.action
+    if !isnothing(start)
+        scopes=sort!(unique(p.comparison_scope for p in admissible if selected_start(p)))
+    elseif cover
+        scopes=coverage_scopes
+    end
     scope=scopes[mod1(service_index+1,length(scopes))]
-    eligible(p)=p.question in priority && p.comparison_scope==scope && (!cover || unexplored_command_offer(p))
+    eligible(p)=p.question in priority && p.comparison_scope==scope &&
+        (isnothing(start) ? (!cover || unexplored_command_offer(p)) : selected_start(p))
     leaders=Dict{PublicActionKey,NamedTuple}()
     counts=Dict{PublicActionKey,Int}()
     for p in admissible
@@ -287,6 +372,10 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             length(order)==1 ? :only_in_service_domain : scores[order[1]]!=scores[order[2]] ?
             :comparison_value : counts[winner]!=counts[keys_in_order[order[2]]] ? :distinct_service : :action_key
         comparison=merge(comparison,(;winner,reason))
+        if !isnothing(deadline)
+            record=experiment_deadline_report(deadline,grouped[winner],leaders[winner],service_ready)
+            comparison=merge(comparison,(deadline=record,))
+        end
     end
     return (;group=grouped[winner],choice=leaders[winner],counts,comparison)
 end
@@ -356,8 +445,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           literal_worker=nothing,literal_available=nothing,receipt_goal=nothing,
                           projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,
-                          protect_opportunities=false,remaining_actions=typemax(Int),
+                          protect_opportunities=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
                           construction_offers=(),window_history=nothing,coverage_service=false,preservation=(),preservation_feedback_version=1)
+    experiment_deadline_version===0 || (experiment_deadline_version===1 && protect_opportunities &&
+        action_comparison && compatible_service_votes && coverage_service) ||
+        error("Experimental deadlines require protected, compatible coverage arbitration")
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
     scientific_tests = Dict{String,Vector{NamedTuple}}()
@@ -912,7 +1004,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     comparison_inputs=(;preservation,preservation_feedback_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
         coverage_start,compact=compact_distinction,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
-        remaining=remaining_actions)
+        remaining=remaining_actions,experiment_deadline_version)
     ranked_group=select_action_group(available,selection,round_ready,service_index,comparison_inputs)
     history_review=nothing
     history_wait=nothing

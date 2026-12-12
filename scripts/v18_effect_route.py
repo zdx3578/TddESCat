@@ -23,6 +23,36 @@ def operation_and_action(cap):
     return "test_prepared_effect", condition["consumer"]
 
 
+def served_experimental_starts(arbitration, proposals, selected, remaining):
+    """Tie the rotation to actual planning tickets, independently of the winner's source."""
+    starts = {key: p for key, p in proposals.items() if p["capability"]["previous"] is None}
+    comparison = arbitration.get("comparison") or {}
+    deadline = comparison.get("deadline")
+    if not starts:
+        if "deadline" in comparison:
+            raise ValueError("An experimental continuation was counted as a fresh start")
+        return None
+    if (not deadline or type(deadline["remaining"]) is not int or deadline["remaining"] != remaining
+            or len(deadline["rows"]) != len(starts) or {r["question"] for r in deadline["rows"]} != starts.keys()):
+        raise ValueError("Experiment rotation lost an initial question or changed the dispatch budget")
+    choice = arbitration["choice"]
+    served = set(arbitration["served"])
+    contracts = {c["question"]: c for c in selected}
+    for row in deadline["rows"]:
+        question = row["question"]
+        proposal = starts[question]
+        ticket = contracts.get(question)
+        if ((question in served) != (ticket is not None)
+                or ticket is not None and (ticket["capability"] != proposal["capability"]
+                                           or ticket["action"] != choice["action"])):
+            raise ValueError("Experimental service lacks the selected capability and command")
+        service = ("not_served" if ticket is None else
+                   "leader" if choice["question"] == question else "accompanying")
+        if row["service"] != service or row["action"] != action_key(proposal["action"]):
+            raise ValueError("A rotation assigned experimental credit to a different planning ticket")
+    return deadline
+
+
 def receipt_reads(row):
     witness = row.get("receipt_successor")
     if witness:

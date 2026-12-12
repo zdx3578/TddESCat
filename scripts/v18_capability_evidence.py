@@ -414,7 +414,7 @@ class CapabilityEvidence:
             outcome = experiment["outcome"] or "not_selected"
             if experiment["offered"] and (not experiment.get("skipped_route") or experiment["selected"] is not None):
                 self.mark("pre_progress", outcome, source=parent, goal=experiment["selected"], offers=len(experiment["offered"]),
-                          **{k: experiment[k] for k in ("route", "rebound_offers", "rebound") if k in experiment})
+                          **{k: experiment[k] for k in ("route", "rebound_offers", "rebound", "deadline") if k in experiment})
             if experiment["selected"] is not None:
                 self.preparations[self.last] = outcome
         for key, prefix in (("policy_conflict", ""), ("open_policy_contrast", "open_")):

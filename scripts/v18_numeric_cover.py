@@ -248,7 +248,7 @@ def checked_consumers(queries, proof, scope, operand, state, event, frozen, read
     return dict(question=refs[0], queries=refs, method=definitions[0], definitions=list(dict.fromkeys(definitions)))
 
 
-def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, version=0):
+def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, version=0, dispatch=None):
     """Return one row per proved expression and all the declarations using it."""
     from scripts.v14_public_validation import quantity_operand
 
@@ -281,9 +281,18 @@ def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, ve
                 type(record["version"]) is int and record["version"] == 1 and
                 isinstance(record["rows"], list) and isinstance(record["proofs"], list) and
                 bool(record["rows"]) == bool(record["proofs"]), "Incomplete numerical guard envelope")
-        if not record["proofs"]:
+
+    # Resolve the actual readers before considering an empty envelope. A
+    # scalar scope may have been dropped in full, along with every proof.
+    require(event is None or dispatch is not None, "Missing original scalar dispatch audit")
+    domains = dispatch.check(event, decision, scopes) if dispatch is not None else {}
+    for key, scope in scopes.items():
+        if "guard_covers" not in scope:
             continue
-        rows, proofs = record["rows"], record["proofs"]
+        record = scope["guard_covers"]
+        rows, proofs = record["rows"] or domains.get(key, ()), record["proofs"]
+        if not rows:
+            continue
         root = checked_rows(rows, scope, event, receipt, check_at, groups, calibrated)
         checked_expressions(rows, proofs)
         previous, prior = receipt(event["before_ref"])
