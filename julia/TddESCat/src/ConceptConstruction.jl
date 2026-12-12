@@ -1167,9 +1167,16 @@ function relation_condition!(signature,connectivity,pigment;slot=0,neighbor_coun
         edges = relation_join!(signature,edges,scope;shared=[(0,0)],output=[0,1])
     end
     colors = relation_atom!(signature,"color-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_COLOR_COLUMN];slot)
-    selected = relation_operator!(signature,"SelectEqual",[colors.sort],colors.sort;
-        layout=Dict("left"=>1,"value"=>pigment))
-    filtered = (; term=Call(selected,colors.term),sort=colors.sort)
+    filtered = if isnothing(pigment)
+        # A role with several observed colours still counts once. Keep its
+        # original rows and their alternatives until CountDistinct groups them.
+        isnothing(neighbor_count) && throw(ArgumentError("A role total requires a measured cardinality"))
+        colors
+    else
+        selected = relation_operator!(signature,"SelectEqual",[colors.sort],colors.sort;
+            layout=Dict("left"=>1,"value"=>pigment))
+        (; term=Call(selected,colors.term),sort=colors.sort)
+    end
     joined = relation_join!(signature,edges,filtered;shared=[(1,0)],output=[0,1,3])
     if !isnothing(neighbor_count)
         domain = isnothing(scope) ? relation_project!(signature,colors,[0]) : scope
@@ -1182,7 +1189,7 @@ function relation_condition!(signature,connectivity,pigment;slot=0,neighbor_coun
     return relation_project!(signature,joined,[0])
 end
 
-function observed_neighbor_counts(observed,connectivity;membership=false)
+function observed_neighbor_profile(observed,connectivity;membership=false)
     subject = observed.subjects[connectivity]
     isnothing(subject) && return nothing
     suffix = string(connectivity)
@@ -1194,17 +1201,37 @@ function observed_neighbor_counts(observed,connectivity;membership=false)
         push!(get!(Vector{Int},colors,role),pigment)
     end
     counts = zeros(Int,16)
+    roles = 0
     cursor = nothing
     while true
         page = relation_page!(observed.context,graph,(subject,nothing),64;cursor)
         page.execution == "completed" || return nothing
-        for ((_,neighbor),_) in page.rows, pigment in colors[neighbor]
-            counts[pigment+1] += 1
+        # Each adjacency or membership fact is one distinct ordered pair.
+        # Different pigments of a composite must not change the role count.
+        for ((_,neighbor),_) in page.rows
+            haskey(colors,neighbor) || return nothing
+            roles += 1
+            for pigment in colors[neighbor]
+                counts[pigment+1] += 1
+            end
         end
-        page.coverage == "complete" && return counts
+        page.coverage == "complete" && return (;counts,roles)
         cursor = page.cursor
         isnothing(cursor) && return nothing
     end
+end
+
+neighbor_pigments(profile) = isnothing(profile) ? nothing : profile.counts
+observed_neighbor_counts(observed,connectivity;membership=false) =
+    neighbor_pigments(observed_neighbor_profile(observed,connectivity;membership))
+
+function separating_role_count(profiles,positive,negative)
+    (isempty(positive) || isempty(negative)) && return nothing
+    any(i->isnothing(profiles[i]),positive) && return nothing
+    n=profiles[first(positive)].roles
+    all(i->profiles[i].roles==n,positive) || return nothing
+    all(i->!isnothing(profiles[i]) && profiles[i].roles!=n,negative) || return nothing
+    return n
 end
 
 function pigment_conjunctions(observations,examples)
@@ -2165,7 +2192,8 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         push!(candidates,(;term,entry,connectivity,pigment,judged,neighbor_count,depth,membership,pattern))
     end
     for connectivity in (4,8)
-        counts = [observed_neighbor_counts(ctx,connectivity) for ctx in contexts]
+        profiles = [observed_neighbor_profile(ctx,connectivity) for ctx in contexts]
+        counts = neighbor_pigments.(profiles)
         positive = findall(r->r.verdict==proven,recalled)
         negative = findall(r->r.verdict==disproven,recalled)
         incidence = Dict((i,c)=>(isnothing(counts[i]) ? unknown_truth : counts[i][c+1]>0 ? proven : disproven) for i in eachindex(counts) for c in 0:15)
@@ -2205,6 +2233,8 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
             n = first(values[positive])
             all(i->values[i]!=n,negative) && test_candidate(connectivity,pigment;neighbor_count=n,generator="distinct_count")
         end
+        total=separating_role_count(profiles,positive,negative)
+        isnothing(total) || test_candidate(connectivity,nothing;neighbor_count=total,generator="role_cardinality")
         for pigments in pigment_conjunctions(counts[labelled],recalled[labelled])
             length(pigments)>1 && test_candidate(connectivity,pigments;generator="minimal_conjunction")
         end
@@ -2214,7 +2244,8 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         end
     end
     if count_subject
-        values = [observed_neighbor_counts(ctx,4;membership=true) for ctx in contexts]
+        profiles = [observed_neighbor_profile(ctx,4;membership=true) for ctx in contexts]
+        values = neighbor_pigments.(profiles)
         if all(i->!isnothing(values[i]),labelled)
             positive = findall(row->row.verdict==proven,recalled)
             negative = findall(row->row.verdict==disproven,recalled)
@@ -2224,6 +2255,8 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
                 n == 0 && isempty(negative) && continue
                 test_candidate(4,pigment;neighbor_count=n,generator="count_domain_members",membership=true)
             end
+            total=separating_role_count(profiles,positive,negative)
+            isnothing(total) || test_candidate(4,nothing;neighbor_count=total,generator="role_cardinality",membership=true)
             if !published_only
                 pattern=count_guard_pattern(values,positive,negative)
                 isnothing(pattern) || test_candidate(4,nothing;generator="count_conjunction",pattern,membership=true)
@@ -2275,6 +2308,8 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
             elseif !isnothing(get(candidate,:pattern,nothing))
                 certificate["count_pattern"] = candidate.pattern
                 certificate["pigments"] = candidate.pattern.cover.selected .- 1
+            elseif "role_cardinality" in generated_by[candidate.term]
+                certificate["role_cardinality"] = true
             elseif hasproperty(candidate,:pigment) && (!hasproperty(candidate,:method_use) || !isnothing(candidate.pigment))
                 if candidate.pigment isa Tuple
                     certificate["pigments"] = collect(candidate.pigment)

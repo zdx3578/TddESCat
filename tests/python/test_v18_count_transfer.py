@@ -4,7 +4,7 @@ from unittest import TestCase
 
 from scripts.v14_public_validation import semantic_digest
 from tests.bench.v14_program_process import count_method_program, derived_count_keys
-from tests.bench.v18_query_costs import count_key_pattern, count_key_transition
+from tests.bench.v18_query_costs import CountKeyHistory, count_key_pattern, count_key_transition
 
 
 def algebra(rows, label):
@@ -16,6 +16,49 @@ def algebra(rows, label):
                                    "keyed_witnesses" if encoding else "row_witnesses",None,encoding)
     return dict(family="integers",pattern=count_key_pattern(rows,width),derivation=derived,
                 method=program["ref"],proofs={label})
+
+
+class CountKeyHistoryMath(TestCase):
+    def test_latest_source_is_relative_to_lookup_not_completion(self):
+        history = CountKeyHistory()
+        history.publish(1,10,9)
+        history.check("g",None,None,0,5,1,7)
+        history.remember("g","first")
+        history.publish(2,20,19)
+        history.remember("g","second")
+        history.publish(3,40,35)
+        # The third call could have read before or after the second publication.
+        history.check("g","first",1,1,15,12,30)
+        history.check("g","second",2,2,25,12,30)
+        for source, ordinal, prefix, at in [
+            ("first",1,2,25), (None,None,2,25), ("second",1,2,25),
+            ("first",1,1,25), ("second",2,2,15), ("first",1,1,11),
+            ("second",2,2,31), ("second",2,3,25), ("first",True,1,15),
+        ]:
+            with self.assertRaises(ValueError):
+                history.check("g",source,ordinal,prefix,at,12,30)
+        with self.assertRaises(ValueError):
+            history.publish(4,39,38)
+        with self.assertRaises(ValueError):
+            history.publish(4,41,42)
+
+    def test_eviction_and_repeat_publications(self):
+        history = CountKeyHistory()
+        for i in range(1,33):
+            history.publish(i,10*i,10*i-1)
+            history.remember(str(i),str(i))
+        history.publish(33,330,329)
+        history.remember("1","1")
+        history.publish(34,340,339)
+        history.remember("new","new")
+        history.publish(35,350,349)
+        history.check("2","2",2,33,335,331,348)
+        history.check("2",None,None,34,345,331,348)
+        history.check("1","1",33,34,345,331,348)
+        with self.assertRaises(ValueError):
+            history.check("2","2",2,34,345,331,348)
+        with self.assertRaises(ValueError):
+            history.check("1","1",1,34,345,331,348)
 
 
 class CountTransferMath(TestCase):

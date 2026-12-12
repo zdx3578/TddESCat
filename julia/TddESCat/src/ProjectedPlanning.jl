@@ -722,7 +722,7 @@ end
 
 function search_observed_goal(knowledge,obs,history,goal,history_width,max_action_coordinates,command;
                               meters=(),state_history=nothing,history_agenda=nothing,effect_evidence=(;),
-                              require_goal_action=false,root_decision=nothing)
+                              require_goal_action=false,root_decision=nothing,open_contrasts=false)
     projection = project_goal_model(knowledge,obs,last(history,min(history_width,length(history))),
         goal,history_width,max_action_coordinates;meters,state_history,history_agenda,effect_evidence,require_goal_action,root_decision)
     role_maps = Dict{String,NamedTuple}()
@@ -770,6 +770,18 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
             end
         else
             status="incomplete"
+        end
+    end
+    if open_contrasts && status=="incomplete" && certified && isnothing(solved.policy) &&
+            any(t->length(t.states)>1,values(projection.model.effects))
+        frontier=any(g->g.reason in ("unexpanded_task_frontier","unmodeled_click_domain",
+            "unproved_public_history_successor"),projection.gaps)
+        probes=pending_policy_contrasts(projection.model,projection.roots,projection.goals;frontier)
+        if !isempty(probes.probes) || !isempty(probes.prepared)
+            proof=merge(planning_wire(projection.model,projection.roots,projection.goals,nothing),
+                (;projected_inputs=projection_inputs(projection)))
+            query=(;status="incomplete",proof,probes...)
+            push!(projection.gaps,(;state=minimum(projection.roots),action=nothing,reason="open_policy_contrast",query))
         end
     end
     return (;cursor,projection,status,search_work=solved.work,role_maps,learned=learned.reads,
@@ -1275,8 +1287,14 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
     witnesses=NamedTuple[]
     if observable_successors && conflict_probes
         for gap in projection.gaps
-            gap.reason=="common_policy_conflict" || continue
+            gap.reason in ("common_policy_conflict","open_policy_contrast") || continue
             problem=semantic_hash(parse_json(JSON.json(gap.query)))
+            if gap.reason=="open_policy_contrast"
+                for probe in Iterators.flatten((gap.query.probes,gap.query.prepared))
+                    push!(witnesses,(;probe...,problem))
+                end
+                continue
+            end
             for probe in gap.query.probes
                 probe.guaranteed==0 && continue
                 push!(witnesses,(;probe...,problem))
@@ -1295,6 +1313,16 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         states = (witness.state,witness.other)
         conflict=hasproperty(witness,:problem)
         prepared=conflict && hasproperty(witness,:targets)
+        if conflict && !prepared && get(witness,:pending,false)
+            # The root copies are hypotheses. A single rule supporting both
+            # visible outcomes cannot be refuted by either of them.
+            original=projection.edges[(1,witness.action)]
+            all(states) do s
+                length(projection.edges[(s,witness.action)])==1 || return false
+                edge=only(projection.edges[(s,witness.action)])
+                all(e->e.rule!=edge.rule || e.target==edge.target,original)
+            end || continue
+        end
         if prepared
             # State 1 is the original unfactored decision. A loop back
             # to that same input cannot establish a future distinction.

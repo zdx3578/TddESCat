@@ -191,3 +191,49 @@ end
     @test [e["versions"] for e in proof["nodes"][2]["bindings"]]==[Dict("r3"=>"v3"),Dict("r4"=>"v4")]
     @test T.experiment_reachability(p,pair.state;comparison=pair).status=="incomplete"
 end
+
+@testset "未闭合规划只允许完整命令上的可见区别" begin
+    T=TddESCat
+    commands=Dict(1=>Set([1,6]),2=>Set([1,6]),3=>Set([2]),4=>Set([3]),5=>Set{Int}())
+    scope(ids...;complete=true)=T.SuccessorScope(Set(ids),T.proven,complete,Set{String}())
+    transitions=Dict((1,1)=>scope(3),(2,1)=>scope(4),(3,2)=>scope(5))
+    labels=Dict(i=>Set([i<=2 ? 0 : i]) for i in 1:5)
+    model=T.PlanningModel(Set(1:5),commands,transitions,labels,Dict{String,String}())
+    starts,goal=Set([1,2]),Set([5])
+    scan()=T.pending_policy_contrasts(model,starts,goal)
+    @test T.solve_policy(model,starts,goal;abstract=false).status=="incomplete"
+    @test T.common_policy_conflict(model,starts,goal,()).status==:incomplete
+    @test only(scan().probes)==(;state=1,other=2,action=1,rank=1,pending=true)
+    labels[4]=Set([3])
+    @test isempty(scan().probes)
+    labels[4]=Set([4])
+    transitions[2,1]=scope(4;complete=false)
+    @test isempty(scan().probes)
+    transitions[2,1]=scope(4)
+    transitions[4,3]=scope(5)
+    @test isempty(scan().probes)
+    @test T.solve_policy(model,starts,goal;abstract=false).rank==2
+    delete!(transitions,(4,3))
+    for s in (1,2)
+        delete!(commands[s],6)
+    end
+    empty!(commands[4])
+    @test isempty(scan().probes)
+    @test only(T.pending_policy_contrasts(model,starts,goal;frontier=true).probes).pending
+
+    # The first answer is uniform. Both rivals must reach the future test.
+    push!(commands[1],6)
+    push!(commands[2],6)
+    push!(commands[4],2)
+    labels[4]=Set([3])
+    commands[6]=Set{Int}()
+    labels[6]=Set([6])
+    push!(model.states,6)
+    transitions[4,2]=scope(6)
+    @test isempty(scan().probes)
+    @test isempty(T.prepared_policy_probes(model,starts,goal))
+    @test only(scan().prepared)==(;state=3,other=4,action=2,targets=(5,6),belief=[3,4],
+        rank=0,preparation_rank=1,pending=true)
+    transitions[4,2]=scope(6;complete=false)
+    @test isempty(scan().prepared)
+end

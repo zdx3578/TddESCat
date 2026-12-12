@@ -398,7 +398,7 @@ end
 """Offer producers of a witnessed public preparation and the legal command that consumes it."""
 function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordinates,meters,remaining;
                             before_ref=nothing,observable_successors=false,plan_command=nothing,receipt_census=nothing,
-                            compare_actions=false,query_obligations=nothing)
+                            compare_actions=false,query_obligations=nothing,open_contrasts=false)
     offers = NamedTuple[]
     width = goal_history_width(knowledge)
     can_plan=nothing
@@ -445,10 +445,11 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         can_plan || continue
         result = search_observed_goal(knowledge,obs,history,goal,width,coordinates,something(plan_command,goal.definition);
             meters,state_history,history_agenda=agenda,effect_evidence=get(decision,:projected_effect_evidence,(;)),
-            require_goal_action=!isnothing(plan_command),root_decision=decision)
+            require_goal_action=!isnothing(plan_command),root_decision=decision,
+            open_contrasts=open_contrasts && compare_actions && !isnothing(query_obligations))
         if !isnothing(query_obligations)
             for gap in result.projection.gaps
-                gap.reason in ("query_disagreement","no_public_distinguishing_command","common_policy_conflict") || continue
+                gap.reason in ("query_disagreement","no_public_distinguishing_command","common_policy_conflict","open_policy_contrast") || continue
                 push!(query_obligations,(;before_ref,goal=goal.definition,gap,reads=result.learned))
             end
         end

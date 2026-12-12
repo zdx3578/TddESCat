@@ -182,3 +182,40 @@ class CommonPolicyTest(unittest.TestCase):
         for changed in ([], [dict(probe, targets=[4,3])], [dict(probe, rank=1)], [dict(probe, preparation_rank=0)]):
             with self.assertRaises(ValueError):
                 checked_policy_conflict(dict(q, prepared=changed))
+
+    def test_incomplete_graph_preserves_a_single_complete_test(self):
+        from scripts.v14_public_validation import pending_policy_contrasts, checked_open_policy_contrast
+        from scripts.v14_public_windows import policy_conflict_counts
+        proof = self.proof
+        for row in proof["enabled"][:2]:
+            row["actions"].append([6])
+        proof["observations"][3]["labels"] = ["d"]
+        proof["transitions"].pop()
+        probe = dict(state=1, other=2, action=[1], rank=1, pending=True)
+        query = dict(status="incomplete", probes=[probe], proof=proof, prepared=[])
+        checked_open_policy_contrast(query)
+        for patch in (dict(status="conflict"), dict(probes=[]), dict(probes=[dict(probe, rank=0)]),
+                      dict(conflict={}), dict(proof=dict(proof, max_work=1))):
+            with self.assertRaises(ValueError):
+                checked_open_policy_contrast(dict(query, **patch))
+        for change in (dict(complete=False), dict(failed=True), dict(domain="unknown_truth")):
+            revised = deepcopy(proof)
+            revised["transitions"][1].update(change)
+            self.assertEqual(pending_policy_contrasts(revised), ([], []))
+
+        proof["observations"][3]["labels"] = ["b"]
+        self.assertEqual(pending_policy_contrasts(proof), ([], []))
+        proof["states"].append(6)
+        proof["enabled"][3]["actions"] = [[2]]
+        proof["enabled"].append(dict(state=6, actions=[]))
+        proof["observations"].append(dict(state=6, labels=["f"]))
+        proof["transitions"].append(dict(proof["transitions"][2], state=4, successors=[6]))
+        prepared = dict(state=3, other=4, action=[2], targets=[5,6], belief=[3,4], rank=0,
+                        preparation_rank=1, pending=True)
+        checked_open_policy_contrast(dict(query, probes=[], prepared=[prepared]))
+        self.assertEqual(prepared_policy_probes(proof), [])
+        checked = dict(open_problems=1, open_offered=1, open_selected=True, problems=0,
+                       selected=True, offered=1, revised=True, reread=[])
+        report = policy_conflict_counts([dict(audit=dict(policy_conflicts=checked))])
+        self.assertEqual((report["problems"], report["selected"], report["revised"]), (0,0,0))
+        self.assertEqual((report["open_problems"], report["open_selected"], report["open_revised"]), (1,1,1))

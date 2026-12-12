@@ -48,6 +48,32 @@ using TddESCat
     extra=check(ordered(vcat(source,Tuple[(0,0,0,8)])),previous,:changed)
     @test extra.derivation.status==:all_columns
 
+    @testset "并发读取保留当时的键，按最后成功发布顺序淘汰" begin
+        costs=T.QueryCosts()
+        function insert_key(family,found)
+            costs.calls+=1
+            search=(;frame=string(costs.calls),metadata=(;family,found.pattern),found.derivation)
+            T.remember_count_search!(costs,search,family)
+        end
+        @test isnothing(T.count_key_lookup(costs,"1").previous)
+        limit=T.COUNT_SUPPORT_PLAN_LIMIT
+        for i in 1:limit
+            insert_key(string(i),initial)
+        end
+        pending=T.count_key_lookup(costs,"1")
+        @test pending.issued_after==limit && pending.previous.ordinal==1
+        insert_key("1",switched)
+        insert_key("1",extra)
+        recent=T.count_key_lookup(costs,"1")
+        @test recent.issued_after==limit+2 && recent.previous.ordinal==limit+1
+        @test pending.lookup_ns<=recent.lookup_ns
+        @test pending.previous.pattern==initial.pattern && recent.previous.pattern==switched.pattern
+        insert_key("new",initial)
+        @test isnothing(T.count_key_lookup(costs,"2").previous)
+        @test T.count_key_lookup(costs,"1").previous==recent.previous
+        @test T.count_key_lookup(costs,"new").previous.ordinal==limit+3
+    end
+
     # Reuse the executable plan, then reconstruct full rows from each separate
     # operand. Neither changed values nor changed proofs may leak across fits.
     function initialize(rows,name,search)

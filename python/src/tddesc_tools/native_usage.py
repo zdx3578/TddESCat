@@ -7,6 +7,11 @@ from contextlib import nullcontext
 from time import monotonic
 
 
+def peak_rss_kib(value):
+    # wait4 reports bytes on Darwin and KiB on Linux.
+    return (value + 1023) // 1024 if sys.platform == "darwin" else value
+
+
 def main(output, command):
     start = monotonic()
     try:
@@ -19,7 +24,7 @@ def main(output, command):
     with destination as stream:
         print(f"User time (seconds): {usage.ru_utime:.6f}", file=stream)
         print(f"System time (seconds): {usage.ru_stime:.6f}", file=stream)
-        print(f"Maximum resident set size (kbytes): {usage.ru_maxrss}", file=stream)
+        print(f"Maximum resident set size (kbytes): {peak_rss_kib(usage.ru_maxrss)}", file=stream)
         print(f"Elapsed time (seconds): {monotonic() - start:.6f}", file=stream)
     code = os.waitstatus_to_exitcode(status)
     return code if code >= 0 else 128 - code

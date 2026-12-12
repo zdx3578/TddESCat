@@ -326,10 +326,10 @@ continuation on each *observable branch*, including every interpretation
 that can produce it. A contrast needs both a finite solution and a closed
 failure. Its preparation must preserve the comparison on every route.
 The rank is local to the future branch, never a guarantee at the root."""
-function prepared_policy_probes(model,roots,goal)
+function prepared_policy_probes(model,roots,goal;allow_open=false,
+                                graph=solve_policy(model,roots,goal;abstract=false,root_frontier=true))
     probes=NamedTuple[]
-    graph=solve_policy(model,roots,goal;abstract=false,root_frontier=true)
-    (graph.missing || graph.interrupted || haskey(graph.nodes,1)) && return probes
+    ((!allow_open && graph.missing) || graph.interrupted || haskey(graph.nodes,1)) && return probes
     for i in 2:length(graph.beliefs)
         haskey(graph.nodes,i) && continue
         group=graph.beliefs[i]
@@ -359,6 +359,37 @@ function prepared_policy_probes(model,roots,goal)
         isnothing(preparation_rank) || push!(prepared,(;probe...,preparation_rank))
     end
     return sort!(prepared;by=p->(p.preparation_rank,p.rank,repr(p.action),p.state,p.other,p.targets,p.belief))
+end
+
+"""When other commands remain open, ask about a complete command only.
+A rank on one visible branch and no current rank on another is an
+experiment opportunity. Neither global failure nor control follows."""
+function pending_policy_contrasts(model,roots,goal;frontier=false)
+    probes=NamedTuple[]
+    empty_result=(;probes,prepared=NamedTuple[])
+    isempty(goal) && return empty_result
+    graph=solve_policy(model,roots,goal;abstract=false,root_frontier=true)
+    (graph.interrupted || haskey(graph.nodes,1) || !(frontier || graph.missing)) && return empty_result
+    for edge in graph.edges[1]
+        ranks=Dict(o=>get(graph.ranks,i,nothing) for (o,i) in edge.children)
+        any(isnothing,values(ranks)) && !all(isnothing,values(ranks)) || continue
+        # Only single-outcome bindings identify one side of a direct test.
+        # The rank itself is over the whole set giving this public answer.
+        cases=Tuple[]
+        for s in sort!(collect(roots))
+            targets=transition_view(model,s,edge.action).states
+            length(targets)==1 || continue
+            labels=model.observations[only(targets)]
+            length(labels)==1 && push!(cases,(s,ranks[only(labels)]))
+        end
+        for (state,rank) in cases, (other,unknown) in cases
+            (isnothing(rank) || !isnothing(unknown)) && continue
+            push!(probes,(;state,other,edge.action,rank,pending=true))
+        end
+    end
+    sort!(probes;by=p->(p.rank,repr(p.action),p.state,p.other))
+    prepared=[merge(p,(;pending=true)) for p in prepared_policy_probes(model,roots,goal;allow_open=true,graph)]
+    return (;probes,prepared)
 end
 
 function planning_wire(model::PlanningModel{S,A,O},belief,goal,max_work) where {S,A,O}

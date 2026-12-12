@@ -105,6 +105,8 @@ def credential_options(runtime, role):
     if policy.get("mode") == "current_user":
         return {}
     account = policy[role]
+    if not hasattr(os, "getresuid") or not hasattr(os, "getresgid"):
+        raise NativeAccessUnavailable("The separate-account profile requires native credential verification")
     if os.geteuid() == 0:
         return {"user": account["uid"], "group": account["gid"], "extra_groups": account["groups"]}
     if (os.getresuid() != (account["uid"],) * 3 or os.getresgid() != (account["gid"],) * 3
@@ -127,6 +129,8 @@ def native_process(runtime, role, command, *, memory=None, **options):
         if memory is not None:
             if type(memory) is not int or memory <= 0:
                 raise ValueError("Invalid per-process address-space limit")
+            if not os.access("/usr/bin/prlimit", os.X_OK):
+                raise NativeAccessUnavailable("Native address-space enforcement requires /usr/bin/prlimit")
             args = ["/usr/bin/prlimit", f"--as={memory}:{memory}", "--", *args]
     else:
         args = role_command(runtime, role, "exec", ["none" if memory is None else memory, *command])
@@ -136,7 +140,7 @@ def native_process(runtime, role, command, *, memory=None, **options):
 
 def optional_time(output=None):
     executable = shutil.which("time", path="/usr/bin:/bin")
-    if executable is None:
+    if executable is None or sys.platform == "darwin":
         return [sys.executable, "-I", "-S", str(Path(__file__).with_name("native_usage.py")),
                 *([str(output)] if output is not None else ["-"])]
     return [executable, "-v", *(["-o", str(output)] if output is not None else []), "--"]
@@ -242,6 +246,28 @@ def _checked_paths(paths):
     return result
 
 
+def _current_user_identity():
+    """Measure all three IDs even when Python lacks getresuid/getresgid."""
+    if hasattr(os, "getresuid") and hasattr(os, "getresgid"):
+        uids, gids = os.getresuid(), os.getresgid()
+    elif sys.platform == "darwin":
+        # Darwin ps exposes the saved IDs as separate fields. Never infer them
+        # from the effective IDs or use this for the isolated service profile.
+        try:
+            row = subprocess.check_output(
+                ["/bin/ps", "-p", str(os.getpid()), "-o", "ruid=", "-o", "uid=", "-o", "svuid=",
+                 "-o", "rgid=", "-o", "gid=", "-o", "svgid="], env={"LC_ALL": "C"}, text=True, timeout=5)
+            ruid, uid, suid, rgid, gid, sgid = map(int, row.split())
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise NativeAccessUnavailable("Cannot measure the current native account IDs") from exc
+        if (ruid, uid, rgid, gid) != (os.getuid(), os.geteuid(), os.getgid(), os.getegid()):
+            raise NativeAccessViolation("Measured native account IDs changed during inspection")
+        uids, gids = (ruid, uid, suid), (rgid, gid, sgid)
+    else:
+        raise NativeAccessUnavailable("This host cannot measure saved user and group IDs")
+    return {"uids": list(uids), "gids": list(gids), "groups": sorted(os.getgroups())}
+
+
 def _inspect(root, runtime, public, private_paths, *, pid=None, url=None, trusted_paths=(), readable=()):
     policy = host_policy(runtime)
     if policy.get("mode") == "current_user":
@@ -251,8 +277,7 @@ def _inspect(root, runtime, public, private_paths, *, pid=None, url=None, truste
         writable = public is not None and os.access(public, os.R_OK | os.W_OK | os.X_OK)
         if public is not None and not writable:
             raise NativeAccessUnavailable(f"Run directory is not writable: {public}")
-        identity = {"uids": list(os.getresuid()), "gids": list(os.getresgid()),
-                    "groups": sorted(os.getgroups())}
+        identity = _current_user_identity()
         statuses = {}
         if url is not None:
             endpoint = urlsplit(url)

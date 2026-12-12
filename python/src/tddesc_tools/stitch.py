@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -171,7 +172,10 @@ def run_worker(
     if memory_enforcement != "native_process":
         raise ValueError("Learning workers require memory_enforcement=native_process")
     # Create new outputs as their actual owner so durable search frontiers can be reused.
-    with native_process(runtime, "solver", ["/usr/bin/mkdir", "--", str(output)], cwd=public) as mkdir:
+    mkdir_path = shutil.which("mkdir", path="/usr/bin:/bin")
+    if mkdir_path is None:
+        raise NativeAccessUnavailable("No native mkdir in /usr/bin or /bin")
+    with native_process(runtime, "solver", [mkdir_path, "--", str(output)], cwd=public) as mkdir:
         if mkdir.wait():
             raise NativeAccessUnavailable(f"Configured solver cannot create the worker output: {output}")
     worker_args = [str(binary), "--manifest", str(manifest_file), "--output", str(output)]

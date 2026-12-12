@@ -1847,7 +1847,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         goal_offers = public_goal_offers(shared_goals,relations,knowledge,obs,history,decision,
             coordinates,meters,remaining;before_ref=rec.before_ref,observable_successors,receipt_census,
             plan_command=learned_goal_plans ? command_id(rec.next_sequence) : nothing,compare_actions=action_comparison,
-            query_obligations=frozen ? nothing : query_obligations)
+            query_obligations=frozen ? nothing : query_obligations,
+            open_contrasts=get(session_contract,"policy_conflict_refinement_version",0)>=3)
         isnothing(resumed_goal.offer) || pushfirst!(goal_offers,resumed_goal.offer)
         append!(goal_offers,effect_offers)
         if composing && !isnothing(get(selection,:distinction,nothing))

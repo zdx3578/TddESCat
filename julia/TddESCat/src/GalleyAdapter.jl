@@ -99,9 +99,10 @@ function execute_join_backend(left_keys,right_keys,backend,schedule)
     if backend=="empty_input"
         return ExactJoinPairResult(Tuple{Int,Int}[],backend)
     end
+    backend=="index" && return ExactJoinPairResult(indexed_join_pairs(left_keys,right_keys),backend)
+    backend=="galley" || throw(ArgumentError("Unsupported exact join backend: $backend"))
     scheduler=schedule=="default" ? EXACT_RELATION_JOIN_SCHEDULER : GALLEY_JOIN_SCHEDULER
-    pairs=backend=="index" ? indexed_join_pairs(left_keys,right_keys) : galley_join_pairs(left_keys,right_keys;scheduler)
-    return ExactJoinPairResult(pairs,backend)
+    return ExactJoinPairResult(galley_join_pairs(left_keys,right_keys;scheduler),backend)
 end
 
 function measured_join_backend(ledger,workload,left_keys,right_keys,backend,lane;index_layout=nothing)

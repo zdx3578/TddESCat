@@ -1050,6 +1050,8 @@ def replay_as_solver(args):
                    str(source / "tests/julia/v14_public_replay.jl"), str(public), str(output), arm, repeats]
         if mode == "controller":
             command.append("--controller")
+        if not hasattr(os, "sched_setaffinity"):
+            raise RuntimeError("Paired replay requires native CPU affinity on the measurement host")
         os.sched_setaffinity(0, {int(cpu)})
         env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", TMPDIR=str(work),
                    TDDESC_RUNTIME_CONFIG=str(source/"config/runtime.local.toml"))
@@ -1065,10 +1067,11 @@ def replay_as_solver(args):
         usage = resource.getrusage(resource.RUSAGE_CHILDREN)
         if not unchanged():
             raise ValueError("Public replay sources changed during execution")
+        rss_kib = (usage.ru_maxrss + 1023) // 1024 if sys.platform == "darwin" else usage.ru_maxrss
         report = json.loads(output.read_bytes())
         report.update(source_sha256=digest, public_prefix_sha256=expected_prefix,
                       native_cost=dict(wall_seconds=elapsed, user_seconds=usage.ru_utime,
-                                       system_seconds=usage.ru_stime, peak_rss_kib=usage.ru_maxrss))
+                                       system_seconds=usage.ru_stime, peak_rss_kib=rss_kib))
         json.dump(report, sys.stdout, separators=(",", ":"))
 
 

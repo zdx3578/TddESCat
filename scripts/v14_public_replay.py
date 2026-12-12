@@ -87,6 +87,8 @@ def main():
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     with record_disk_usage(out):
+        if not hasattr(os, "sched_getaffinity"):
+            raise RuntimeError("Paired replay requires native CPU affinity on the measurement host")
         cpus = sorted(os.sched_getaffinity(0))
         cpu = cpus[0] if args.cpu is None else args.cpu
         if cpu not in cpus or args.warm_repeats < 1:

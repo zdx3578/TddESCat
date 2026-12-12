@@ -106,10 +106,11 @@ function publish_query_cost!(meter,kind,detail;count_search=nothing)
     sample=query_sample(meter)
     lock(costs.lock) do
         publication=@timed begin
+            publication_start_ns=time_ns()
             reference=Ref{Union{Nothing,String}}(nothing)
             ordinal=costs.calls+1
             record_operation!("query_cost",kind,1;required=true,reference) do
-                (;version=1,generation,ordinal,sample,detail)
+                (;version=1,generation,ordinal,publication_start_ns,sample,detail)
             end
             isnothing(reference[]) && error("Query cost lost its capture prefix")
             prior=ordinal==1 ? semantic_hash(["query-cost/v1",generation]) : costs.root
@@ -129,7 +130,7 @@ function query_cost_snapshot(ledger)
     costs=ledger.query_costs
     return lock(costs.lock) do
         costs.calls==0 && return nothing
-        (;version=1,ledger.exact_joins.generation,trials=Dict(String(k)=>n for (k,n) in costs.trials),
+        (;version=1,count_key_version=2,ledger.exact_joins.generation,trials=Dict(String(k)=>n for (k,n) in costs.trials),
             costs.calls,costs.root,costs.publication_ns,
             costs.publication_allocated)
     end

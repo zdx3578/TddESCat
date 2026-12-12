@@ -307,7 +307,46 @@ def count_guard_pattern(counts, positive, negative):
     return dict(version=1, anchor=anchor, concept=dict(intent=intent, extent=extent, possible=possible), cover=cover)
 
 
-def count_pattern_expression(pattern, connectivity, *, count_subject, membership):
+def role_cardinality_target(values, positive, negative):
+    """Infer an equality from complete labelled roles. Unlabelled rows have no vote."""
+    if not positive or not negative or any(values[i] is None for i in positive + negative):
+        return None
+    n = values[positive[0]]
+    if all(values[i] == n for i in positive) and all(values[i] != n for i in negative):
+        return n
+    return None
+
+
+def role_count_candidate(candidate):
+    return ("role_cardinality" in candidate or "role_cardinality" in candidate["generators"]
+            or "neighbor_count" in candidate and not {"pigment", "pigments"}.intersection(candidate))
+
+
+def role_count_threshold(candidate):
+    n = candidate.get("neighbor_count")
+    generators = candidate["generators"]
+    if (candidate.get("role_cardinality") is not True or "role_cardinality" not in generators
+            or set(generators) - {"role_cardinality", "typed_construction_method"}
+            or type(n) is not int or n < 0 or any(k in candidate for k in ("pigment", "pigments", "count_pattern"))
+            or "relation" in candidate and candidate["relation"] != "domain_membership"):
+        raise ValueError("Role cardinality needs an unfiltered nonnegative role count")
+    return n
+
+
+def measured_role_counts(subject, tables, connectivity, *, membership, cardinality):
+    graph = ("member-" if membership else "adjacent-") + str(connectivity)
+    roles = {r for source, r in tables[graph] if source == subject}
+    colors = tables[f"color-{connectivity}"]
+    if cardinality:
+        # A composite neighbour can have many colour witnesses for one role.
+        if roles.difference(r for r, _ in colors):
+            raise ValueError("A counted role has no source colour evidence")
+        return len(roles)
+    counts = Counter(p for role, p in colors if role in roles)
+    return [counts[p] for p in range(16)]
+
+
+def count_pattern_expression(pattern, connectivity, *, count_subject, membership, role_count=None):
     def op(kind, *args, **layout):
         return [dict(kind=kind, layout=layout), *args]
 
@@ -318,12 +357,17 @@ def count_pattern_expression(pattern, connectivity, *, count_subject, membership
     scope = atom("count-domain") if count_subject else op("Project", colors, columns=[0])
     if count_subject and not membership:
         edges = op("Join", edges, scope, shared=[[0, 0]], output=[0, 1], distinct=[])
-    expected = None
-    for j in pattern["cover"]["selected"]:
-        selected = op("SelectEqual", colors, left=1, value=j-1)
+
+    def arm(selected, n):
         joined = op("Join", edges, selected, shared=[[1, 0]], output=[0, 1, 3], distinct=[])
         size = op("CountDistinct", joined, scope, groups=[0], distinct=[1])
-        clause = op("Project", op("SelectEqual", size, left=1, value=pattern["anchor"][j-1]), columns=[0])
+        return op("Project", op("SelectEqual", size, left=1, value=n), columns=[0])
+
+    if role_count is not None:
+        return arm(colors, role_count)
+    expected = None
+    for j in pattern["cover"]["selected"]:
+        clause = arm(op("SelectEqual", colors, left=1, value=j-1), pattern["anchor"][j-1])
         expected = clause if expected is None else op("Join", expected, clause, shared=[[0, 0]], output=[0], distinct=[])
     return expected
 
@@ -336,13 +380,20 @@ def checked_count_conjunction(public, packet, rec, candidate, events, relation_c
     domain = cert.get("count_domain")
     membership = candidate.get("relation") == "domain_membership"
     connectivity = rec["connectivity"]
+    cardinality = role_count_candidate(candidate)
     if (membership and (domain is None or connectivity != 4) or candidate["path_length"] != 1
-            or "count_conjunction" not in candidate["generators"]):
-        raise ValueError("Count conjunction changed the role or generator of its measured conditions")
+            or candidate["connectivity"] != connectivity or connectivity not in (4, 8)):
+        raise ValueError("Count guard changed the role of its measured conditions")
+    if cardinality:
+        target = role_count_threshold(candidate)
+        if ([b["port"] for b in rec["operands"]] != cert["precise_ports"]
+                or any(b.get("count_domain") != domain for b in rec["operands"])
+                or list(dict.fromkeys(b["event"] for b in rec["operands"])) != cert["recalled_events"]):
+            raise ValueError("Role cardinality changed the source binding, scope or recalled interventions")
+    elif "count_conjunction" not in candidate["generators"]:
+        raise ValueError("Count conjunction changed its generator")
     ops, definitions = guard_registry(packet, candidate["entry"])
     root = candidate["entry"]["definition"]["body"]
-    graph = ("member-" if membership else "adjacent-") + str(connectivity)
-    color = f"color-{connectivity}"
     ref = candidate["entry"]["stable_id"]
 
     def read(before, binding):
@@ -354,48 +405,61 @@ def checked_count_conjunction(public, packet, rec, candidate, events, relation_c
         subject, tables = component_relations(frame, groups, connectivity, binding, domain)
         if subject is None:
             return None, "unknown_truth"
-        roles = {r for source, r in tables[graph] if source == subject}
-        counts = Counter(p for role, p in tables[color] if role in roles)
+        counts = measured_role_counts(subject, tables, connectivity, membership=membership, cardinality=cardinality)
         result = (subject,) in guard_operand_rows(root, [None], ops, definitions, tables)
-        return [counts[p] for p in range(16)], "proven" if result else "disproven"
+        if cardinality and result != (counts == target):
+            raise ValueError("Compiled guard differs from the distinct role count")
+        return counts, "proven" if result else "disproven"
 
     positive, negative, counts = [], [], []
     for i, (comparison, binding) in enumerate(zip(cert["comparison"], rec["operands"], strict=True)):
         origin, before = comparison["event_ref"], comparison["before_ref"]
         if (origin != binding["event"] or before != binding["before"] or events[origin]["before_ref"] != before
                 or events[origin]["completion"] != "confirmed" or events[before]["sequence"] >= events[origin]["sequence"]):
-            raise ValueError("Count conjunction lost the measured role of its original comparisons")
+            raise ValueError("Count guard lost the measured role of its original comparisons")
+        if cardinality and comparison["verdict"] == "unknown_truth":
+            counts.append(None)
+            continue
         row, verdict = read(before, binding)
         counts.append(row)
         if comparison["verdict"] == "unknown_truth":
             continue
         if comparison["verdict"] != verdict:
-            raise ValueError("Count conjunction differs from a measured source")
+            raise ValueError("Count guard differs from a measured source")
         (positive if verdict == "proven" else negative).append(i)
-    pattern = count_guard_pattern(counts, positive, negative)
-    if (pattern is None or digest(pattern) != digest(candidate["count_pattern"])
-            or candidate["pigments"] != [j-1 for j in pattern["cover"]["selected"]]):
-        raise ValueError("Count conjunction changed its closure, minimal columns or omission evidence")
+    if cardinality:
+        n = role_cardinality_target(counts, positive, negative)
+        if n is None or n != target:
+            raise ValueError("Role cardinality lacks complete separating positive and negative evidence")
+        expected = count_pattern_expression(None, connectivity, count_subject=domain is not None,
+                                            membership=membership, role_count=n)
+        detail = dict(neighbor_count=n, membership=membership)
+    else:
+        pattern = count_guard_pattern(counts, positive, negative)
+        if (pattern is None or digest(pattern) != digest(candidate["count_pattern"])
+                or candidate["pigments"] != [j-1 for j in pattern["cover"]["selected"]]):
+            raise ValueError("Count conjunction changed its closure, minimal columns or omission evidence")
+        expected = count_pattern_expression(pattern, connectivity, count_subject=domain is not None, membership=membership)
+        detail = dict(selected=pattern["cover"]["selected"])
 
     def expression(node):
         if node == dict(kind="Param", index=0):
             return 0
         return [ops[node["operator"]]["descriptor"], *map(expression, node["args"])]
 
-    expected = count_pattern_expression(pattern, connectivity, count_subject=domain is not None, membership=membership)
     if digest(expression(root)) != digest(expected) or candidate["program"] != term_text(root, ["$0"]):
-        raise ValueError("Count conjunction changed the compiled columns or grouping domain")
+        raise ValueError("Count guard changed the compiled columns or grouping domain")
     uses = []
     for eid, query, binding in relation_calls.get(ref, ()):
         if binding.get("certificate") != packet["certificate_sha256"]:
             continue
         if any(events[r["event_ref"]]["sequence"] >= events[eid]["sequence"] for r in cert["comparison"]):
-            raise ValueError("Count conjunction used a future observation")
-        _, verdict = read(events[eid]["before_ref"], binding)
+            raise ValueError("Count guard used a future observation")
+        measured, verdict = read(events[eid]["before_ref"], binding)
         if verdict != binding["truth"]:
-            raise ValueError("Count conjunction differs on the actual pre-action role")
-        uses.append(dict(event=eid, query=query, truth=verdict))
-    return dict(definition=ref, selected=pattern["cover"]["selected"], uses=uses)
+            raise ValueError("Count guard differs on the actual pre-action role")
+        uses.append(dict(event=eid, query=query, truth=verdict, **({"measured": measured} if cardinality else {})))
+    return dict(definition=ref, **detail, uses=uses)
 
 
 def factor_evidence(public,events,used,relation_calls):
@@ -404,6 +468,9 @@ def factor_evidence(public,events,used,relation_calls):
     for path in (public/"publication"/"constructed").glob("*.json"):
         blob=load(path)
         cert=blob.get("certificate",{})
+        if any(role_count_candidate(c) and sum(v["connectivity"] == c["connectivity"]
+                for v in cert.get("incidence_views", ())) != 1 for c in cert.get("candidates", ())):
+            raise ValueError("Role cardinality needs a unique measured incidence view")
         if "incidence_views" not in cert:
             continue
         if digest(cert)!=path.stem or blob["certificate_sha256"]!=path.stem:
@@ -411,11 +478,13 @@ def factor_evidence(public,events,used,relation_calls):
         for rec in cert["incidence_views"]:
             view=rec["view"]
             truths=raw_factor_view(public,events,rec,cache)
-            witnessed, count_patterns = [], []
+            witnessed, count_patterns, role_counts = [], [], []
             for candidate in cert["candidates"]:
                 if candidate["connectivity"]!=rec["connectivity"]:
                     continue
-                if "count_pattern" in candidate or "count_conjunction" in candidate["generators"]:
+                if role_count_candidate(candidate):
+                    role_counts.append(checked_count_conjunction(public,blob,rec,candidate,events,relation_calls,cache))
+                elif "count_pattern" in candidate or "count_conjunction" in candidate["generators"]:
                     count_patterns.append(checked_count_conjunction(public,blob,rec,candidate,events,relation_calls,cache))
                 if "incidence_closure" not in candidate["generators"]:
                     continue
@@ -444,6 +513,7 @@ def factor_evidence(public,events,used,relation_calls):
             views.append({"certificate":path.stem,"connectivity":rec["connectivity"],"truths":sorted(truths),
                 "objects":len(view["objects"]),"rectangles":len(view["factors"]),"used":witnessed,
                 **({"count_conjunctions": count_patterns} if count_patterns else {}),
+                **({"role_cardinalities": role_counts} if role_counts else {}),
                 **({"composed_guards":combined} if combined else {})})
     from tests.bench.v14_policy_evidence import activation_refs, guard_value
     sequence={e:r["sequence"] for e,r in events.items()}

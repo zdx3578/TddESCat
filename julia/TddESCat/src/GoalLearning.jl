@@ -331,13 +331,19 @@ function effect_preparation_offers(candidates,pending,decision,obs,before_ref,re
     return offers
 end
 
+function public_preparation_definition(level,source_level,actions,action,condition,reads)
+    # Hash the condition as the public reader sees it. The live predicate
+    # retains its Symbol tags, including the phase of joint outputs.
+    public_condition = parse_json(JSON.json(condition))
+    return semantic_hash([level,source_level,sort(actions),action,public_condition,sort(reads)])
+end
+
 function public_preparations(agenda,obs,learned,domain;access=nothing,capabilities=nothing)
     goals = PublicPreparation[]
     isnothing(capabilities) || effect_preparations!(capabilities,agenda,obs)
     function remember(action,condition,refs;model=nothing,source_level=obs.levels_completed)
         reads = unique(collect(String,refs))
-        scope = semantic_hash([obs.levels_completed,source_level,sort(obs.available_actions),action,
-            merge(condition,(kind=string(condition.kind),)),sort(reads)])
+        scope = public_preparation_definition(obs.levels_completed,source_level,obs.available_actions,action,condition,reads)
         push!(goals,PublicPreparation(scope,obs.levels_completed,sort(obs.available_actions),action,condition,reads,model,source_level))
     end
     if !isnothing(learned) && !isnothing(domain)

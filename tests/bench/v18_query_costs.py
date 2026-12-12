@@ -1,4 +1,5 @@
 """Independent physical accounts, separate from semantic eligibility and action adoption."""
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from functools import lru_cache
 import json
@@ -190,7 +191,46 @@ def count_key_transition(current, prior):
     return "reused", collision
 
 
-def checked_count_key_search(detail, body, cutoff, original, seen, sequence, outputs):
+class CountKeyHistory:
+    """Recover the last visible lossless key at each lookup, including overlapping calls."""
+
+    def __init__(self):
+        self.publications = [0]
+        self.active = {}
+        self.changes = defaultdict(list)
+
+    def publish(self, ordinal, publication_start_ns, stop_ns):
+        require(natural(ordinal) and ordinal == len(self.publications) and natural(publication_start_ns) and
+                natural(stop_ns) and max(stop_ns,self.publications[-1]) <= publication_start_ns,
+                "Query publication time precedes completion or an earlier publication")
+        self.publications.append(publication_start_ns)
+
+    def check(self, family, previous, previous_ordinal, issued_after, lookup_ns, start_ns, stop_ns):
+        require(natural(issued_after) and issued_after+1 < len(self.publications) and natural(lookup_ns) and
+                start_ns <= lookup_ns <= stop_ns and
+                self.publications[issued_after] <= lookup_ns <= self.publications[issued_after+1],
+                "Count key lookup is outside generation or its publication prefix")
+        changes = self.changes.get(family,())
+        index = bisect_right(changes,issued_after,key=lambda change: change[0])
+        latest = changes[index-1] if index and changes[index-1][1] is not None else (None,None)
+        require((previous_ordinal is None or natural(previous_ordinal)) and (previous_ordinal,previous) == latest,
+                "Count key source is not the latest available publication at lookup")
+
+    def remember(self, family, operation):
+        ordinal = len(self.publications)-1
+        # Refresh on publication, never on read. Keep an eviction marker so
+        # an in-flight call can still identify the entry it actually read.
+        if family in self.active:
+            del self.active[family]
+        elif len(self.active) >= 32:
+            oldest = next(iter(self.active))
+            del self.active[oldest]
+            self.changes[oldest].append((ordinal,None))
+        self.active[family] = ordinal
+        self.changes[family].append((ordinal,operation))
+
+
+def checked_count_key_search(detail, body, cutoff, original, seen, sequence, outputs, *, history=None, sample=None):
     search = detail["key_search"]
     current = count_key_material(body,cutoff)
     previous = search["previous"]
@@ -201,9 +241,18 @@ def checked_count_key_search(detail, body, cutoff, original, seen, sequence, out
         require(sequence[earlier] < sequence[cutoff], "Count template did not come from an earlier frame")
         prior = count_key_material(old,earlier)
     status, collision = count_key_transition(current,prior)
-    require(type(search["version"]) is int and search == dict(version=1,family=current["family"],
-            pattern=current["pattern"],previous=previous,status=status),
+    expected = dict(version=1,family=current["family"],pattern=current["pattern"],previous=previous,status=status)
+    if history is not None:
+        start = sample["start_ns"] + sample["phases"][0]["ns"]
+        stop = start + sample["phases"][1]["ns"]
+        expected.update(version=2,previous_ordinal=search.get("previous_ordinal"),
+                        issued_after=search.get("issued_after"),lookup_ns=search.get("lookup_ns"))
+        history.check(current["family"],previous,expected["previous_ordinal"],expected["issued_after"],
+                      expected["lookup_ns"],start,stop)
+    require(type(search["version"]) is int and search == expected,
             "Incorrect count key transfer status, family or incidence pattern")
+    if history is not None and current["derivation"]["status"] == "lossless":
+        history.remember(current["family"],detail["operation"])
     return dict(operation=detail["operation"],cutoff=cutoff,previous=previous,previous_cutoff=earlier,status=status,
                 family=current["family"],pattern=current["pattern"],method=current["method"],collision=collision,
                 previous_consumed=previous is not None and ("count_distinct",earlier,previous) in outputs,
@@ -420,6 +469,9 @@ def checked_query_costs(public, refs, original, actions, sequence, outputs):
         plans = defaultdict(lambda: dict(calls=0, total=Counter()))
         trials, windows, lanes = defaultdict(set), defaultdict(list), defaultdict(list)
         seen_counts, key_searches = set(), []
+        key_version = summary.get("count_key_version",1)
+        require(type(key_version) is int and key_version in (1,2), "Unknown count key ledger version")
+        history = CountKeyHistory() if key_version == 2 else None
         all_records, first_gap = [], None
         for ordinal in range(1,len(calls)+1):
             ref, kind = calls[ordinal]
@@ -428,6 +480,10 @@ def checked_query_costs(public, refs, original, actions, sequence, outputs):
             sample, detail = packet["sample"], packet["detail"]
             require(packet["version"]==1 and packet["generation"]==generation and packet["ordinal"]==ordinal,
                     "Changed physical query position")
+            if history is not None:
+                history.publish(packet["ordinal"],packet.get("publication_start_ns"),sample["stop_ns"])
+            else:
+                require("publication_start_ns" not in packet, "Mixed count key ledger versions")
             family = None
             require("key_search" not in detail or kind == "count_distinct", "Count template used by another operator")
             if kind == "literal_batch":
@@ -446,7 +502,8 @@ def checked_query_costs(public, refs, original, actions, sequence, outputs):
                 if kind == "count_distinct":
                     lane, work, comparison, gap = count_cost(detail, body, sample, original, cutoff)
                     if "key_search" in detail:
-                        search = checked_count_key_search(detail,body,cutoff,original,seen_counts,sequence,outputs)
+                        search = checked_count_key_search(detail,body,cutoff,original,seen_counts,sequence,outputs,
+                                                          history=history,sample=sample)
                         key_searches.append(search)
                         work["key_search_"+search["status"]] += 1
                         seen_counts.add(operation)

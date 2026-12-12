@@ -481,7 +481,14 @@ def policy_conflict_counts(actions):
         if not checked:
             continue
         for key in ("problems", "testable", "offered", "selected", "resolved", "revised"):
-            counts[key] += int(checked.get(key, 0))
+            count = int(checked.get(key, 0))
+            if key in ("resolved", "revised"):
+                pending = count if checked.get("open_selected") else 0
+            else:
+                pending = int(checked.get("open_" + key, 0))
+            if pending:
+                counts["open_" + key] += pending
+            counts[key] += count - (0 if key == "problems" else pending)
         reread.extend(dict(source=ref, event=row["event"]) for ref in checked["reread"])
     return dict(counts, reread=reread)
 
@@ -816,7 +823,11 @@ def public_window_summary(report):
                          f'后续独立支持 {search["observed"].get("supported",0)}，'
                          f'反例 {search["observed"].get("refuted",0)}。')
         conflicts = w.get("policy_conflicts") or {}
-        if conflicts.get("problems") or conflicts.get("reread"):
+        if conflicts.get("open_problems") or conflicts.get("open_selected"):
+            lines.append(f'  未闭合规划中的局部区别 {conflicts.get("open_problems",0)}，'
+                         f'提案 {conflicts.get("open_offered",0)}，派发 {conflicts.get("open_selected",0)}，'
+                         f'判明 {conflicts.get("open_resolved",0)}，新增修订 {conflicts.get("open_revised",0)}。')
+        if conflicts.get("problems") or conflicts.get("reread") or conflicts.get("selected"):
             lines.append(f'  共同策略冲突 {conflicts["problems"]}，可直接区别 {conflicts["testable"]}，'
                          f'提案 {conflicts["offered"]}，派发 {conflicts["selected"]}，'
                          f'判明 {conflicts["resolved"]}，新增修订 {conflicts["revised"]}，'

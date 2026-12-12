@@ -365,10 +365,17 @@ class CapabilityEvidence:
             self.mark("pre_progress", outcome, source=parent, goal=experiment["selected"], offers=len(experiment["offered"]))
             if experiment["selected"] is not None:
                 self.preparations[self.last] = outcome
-        if probes["problems"] or probes["selected"]:
-            status = ("revised" if probes.get("revised") else "resolved" if probes.get("resolved") else
-                      "unread" if probes["selected"] else "not_selected" if probes["offered"] else "no_offer")
-            self.mark("policy_conflict", status, problems=probes["problems"], testable=probes["testable"])
+        for key, prefix in (("policy_conflict", ""), ("open_policy_contrast", "open_")):
+            problems = probes.get(prefix + "problems", 0)
+            adopted = probes.get("open_selected", False) == bool(prefix) and probes["selected"]
+            offered = probes.get("open_offered", 0)
+            if not prefix:
+                offered = probes["offered"] - offered
+            if problems or adopted:
+                status = ("revised" if adopted and probes.get("revised") else
+                          "resolved" if adopted and probes.get("resolved") else
+                          "unread" if adopted else "not_selected" if offered else "no_offer")
+                self.mark(key, status, problems=problems, testable=problems if prefix else probes["testable"])
         for proof in probes.get("same_answer", ()):
             self.mark("same_answer_conflict", "selected" if proof["selected"] else "not_selected", **proof)
         for source in probes["reread"]:
@@ -390,11 +397,13 @@ class CapabilityEvidence:
             visible_continuation=[ref for ref, p in self.joint.items() if p["qualified"] and not p["consumer"]],
             preparation_followup=sorted({ref for ref, status in self.preparations.items() if status == "effect_prepared"}
                                          - {r["source"] for r in self.reads["pre_progress"]}),
-            conflict_review=sorted({r["event"] for r in self.reads["policy_conflict"] if r["status"] == "revised"}
+            conflict_review=sorted({r["event"] for key in ("policy_conflict", "open_policy_contrast")
+                                    for r in self.reads[key] if r["status"] == "revised"}
                                    - {r["source"] for r in self.reads["successor_review"]}))
         topics = {}
         contracts = dict(opportunity_service="action_comparison", grant_reuse="scoped_control_ranking", visible_continuation="public_goal_plan",
                          pre_progress="effect_preparation", policy_conflict="policy_conflict_refinement",
+                         open_policy_contrast="policy_conflict_refinement",
                          same_answer_conflict="policy_conflict_refinement", successor_review="policy_conflict_refinement",
                          history_projection="history_projection", ordered_comparison="ordered_control",
                          definition_read="construction_use_audit", recursive_guard_read="guard_method_search",

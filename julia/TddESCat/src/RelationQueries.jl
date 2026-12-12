@@ -1149,6 +1149,14 @@ function count_key_family(query,layout,input,domain)
         query.term,query.range,layout,headers])
 end
 
+function count_key_lookup(costs,family)
+    # A concurrent search may finish and publish before this one. Record the
+    # prefix observed under the publication lock, not the eventual call order.
+    return lock(costs.lock) do
+        (;previous=get(costs.key_plans,family,nothing),issued_after=costs.calls,lookup_ns=time_ns())
+    end
+end
+
 function frame_count_search(input,domain,layout,query,costs)
     groups,distinct=layout["groups"],layout["distinct"]
     width,n=length(input.columns),length(input.rows)
@@ -1157,14 +1165,17 @@ function frame_count_search(input,domain,layout,query,costs)
     isempty(omitted) && return nothing
     family=count_key_family(query,layout,input,domain)
     isnothing(family) && return nothing
-    old=lock(()->get(costs.key_plans,family,nothing),costs.lock)
+    point=count_key_lookup(costs,family)
+    old=point.previous
     frame=input.scope.frame_ref
     # Repeated reads on the same frame are handled by the exact instance.
     !isnothing(old) && old.frame==frame && return nothing
     rows=sort!(collect(keys(input.rows));by=canonical_bytes)
     result=count_key_search(rows,width,groups,distinct,omitted,old)
     previous=isnothing(old) ? nothing : old.operation
-    metadata=(;version=1,family,result.pattern,previous,result.status)
+    previous_ordinal=isnothing(old) ? nothing : old.ordinal
+    metadata=(;version=2,family,result.pattern,previous,previous_ordinal,result.status,
+        point.issued_after,point.lookup_ns)
     return (;metadata,frame,result.derivation)
 end
 
@@ -1173,9 +1184,10 @@ function remember_count_search!(costs,search,operation)
     (;family,pattern)=search.metadata
     lock(costs.lock) do
         if !haskey(costs.key_plans,family) && length(costs.key_plans)>=COUNT_SUPPORT_PLAN_LIMIT
-            delete!(costs.key_plans,first(keys(costs.key_plans)))
+            oldest=argmin(k->(costs.key_plans[k].ordinal,k),keys(costs.key_plans))
+            delete!(costs.key_plans,oldest)
         end
-        costs.key_plans[family]=(;search.frame,pattern,operation,search.derivation)
+        costs.key_plans[family]=(;search.frame,pattern,operation,ordinal=costs.calls,search.derivation)
     end
 end
 

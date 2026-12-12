@@ -729,7 +729,8 @@ def checked_projected_sources(decision, event, prior, receipt, *, partition_visi
     proofs = dict(decision["task_arbitration"].get("planning_proofs", {}))
     for row in decision.get("abstract_query_obligations") or ():
         gap = row["gap"]
-        if gap["reason"] == "common_policy_conflict" and "refinement" in gap["query"]:
+        if gap["reason"] == "open_policy_contrast" or (
+                gap["reason"] == "common_policy_conflict" and "refinement" in gap["query"]):
             proof = gap["query"]["proof"]
             proofs[semantic_digest(proof)] = proof
     workloads = {}
@@ -789,13 +790,13 @@ def checked_projected_sources(decision, event, prior, receipt, *, partition_visi
                     projected_sources=sum(len(v) for v in ranking.values() if v), proofs=workloads)
 
 
-def prepared_policy_probes(proof):
+def prepared_policy_probes(proof, *, allow_open=False):
     """Rebuild the complete future contrast set on public observation cells."""
     from tests.bench.check_real_public import projection_guarantees
 
     successor, ranks, missing, stopped = projection_guarantees(proof)
     root = frozenset(proof["belief"])
-    if missing or stopped or root in ranks:
+    if (missing and not allow_open) or stopped or root in ranks:
         return []
     enabled = {r["state"]: set(map(tuple, r["actions"])) for r in proof["enabled"]}
     transitions = {(r["state"], tuple(r["action"])): r["successors"] for r in proof["transitions"]}
@@ -808,6 +809,8 @@ def prepared_policy_probes(proof):
         for command in set.intersection(*(enabled[s] for s in cell)):
             branches = successor(cell, command)[0]
             if not branches:
+                if allow_open:
+                    continue
                 return []
             for child in branches.values():
                 if child not in seen:
@@ -829,6 +832,43 @@ def prepared_policy_probes(proof):
                           for a, x, left in cases if left in passing for b, y, right in cases if right not in passing)
     return sorted(probes, key=lambda p: (p["preparation_rank"], p["rank"], repr(tuple(p["action"])),
                                          p["state"], p["other"], p["targets"], p["belief"]))
+
+
+def pending_policy_contrasts(proof):
+    """Rank a complete command's public branches while other commands remain open."""
+    from tests.bench.check_real_public import projection_guarantees
+
+    successor, ranks, missing, stopped = projection_guarantees(proof)
+    root = frozenset(proof["belief"])
+    if not root or not missing or stopped or root in ranks or proof["max_work"] is not None:
+        return [], []
+    enabled = {row["state"]: set(map(tuple, row["actions"])) for row in proof["enabled"]}
+    targets = {(row["state"], tuple(row["action"])): row["successors"] for row in proof["transitions"]}
+    labels = {row["state"]: row["labels"] for row in proof["observations"]}
+    direct = []
+    for action in set.intersection(*(enabled[s] for s in root)):
+        branches, _ = successor(root, action)
+        if not branches:
+            continue
+        known = {}
+        for state in root:
+            destinations = targets[state, action]
+            if len(destinations) == 1 and len(labels[destinations[0]]) == 1:
+                label = labels[destinations[0]][0]
+                known[state] = ranks.get(branches[label])
+        direct.extend(dict(state=s, other=t, action=list(action), rank=rank, pending=True)
+                      for s, rank in known.items() if rank is not None
+                      for t, other in known.items() if other is None)
+    direct.sort(key=lambda p: (p["rank"], repr(tuple(p["action"])), p["state"], p["other"]))
+    return direct, [dict(p, pending=True) for p in prepared_policy_probes(proof, allow_open=True)]
+
+
+def checked_open_policy_contrast(query):
+    direct, prepared = pending_policy_contrasts(query["proof"])
+    if (not (direct or prepared) or set(query) != {"proof", "status", "probes", "prepared"}
+            or query["status"] != "incomplete"
+            or semantic_digest([direct, prepared]) != semantic_digest([query["probes"], query["prepared"]])):
+        raise ValueError("Open policy experiment changed its complete command, public branches or uncertainty")
 
 
 def checked_policy_refinement(query):
@@ -1044,22 +1084,26 @@ def checked_conflict_experiments(decision, obligations, required):
     problems = {}
     for row in obligations or ():
         gap = row["gap"]
-        if gap["reason"] != "common_policy_conflict":
+        partial = gap["reason"] == "open_policy_contrast"
+        if not partial and gap["reason"] != "common_policy_conflict":
             continue
         q = gap["query"]
-        if not required and "refinement" not in q:
+        if not partial and not required and "refinement" not in q:
             continue
         proof = q["proof"]
-        if ("refinement" not in q or required == 2 and "prepared" not in q
-                or "projected_inputs" not in proof or gap["state"] != q["conflict"]["core"][0]
-                or len(row["reads"]) != len(q["refinement"]["columns"])
-                or not set(row["reads"]) <= proof["versions"].keys()):
+        if partial:
+            if required != 3 or gap["state"] != min(proof["belief"]):
+                raise ValueError("An open policy experiment requires the correct predecessor and protocol")
+        elif ("refinement" not in q or required >= 2 and "prepared" not in q
+              or gap["state"] != q["conflict"]["core"][0] or len(row["reads"]) != len(q["refinement"]["columns"])):
+            raise ValueError("Policy conflict missing its frozen refinement")
+        if ("projected_inputs" not in proof or not set(row["reads"]) <= proof["versions"].keys()):
             raise ValueError("Policy conflict missing its frozen view")
         # Factored roots are copies of the same public input. No learned
         # predicate on that view may distinguish a hidden rule identity.
         roots = set(proof["belief"])
         views = proof["projected_inputs"]["views"]
-        if (any(len(set(c)) != 1 or None in c for c in q["refinement"]["columns"])
+        if (not partial and any(len(set(c)) != 1 or None in c for c in q["refinement"]["columns"])
                 or len({semantic_digest(v["history"]) for v in views if v["id"] in roots}) != 1):
             raise ValueError("Hidden rule read as a public distinction")
         # A union alone would allow copying a convenient root or losing
@@ -1141,6 +1185,10 @@ def checked_conflict_experiments(decision, obligations, required):
             refs = rules | {e for b in binding["receipts"] if b["rule"] in rules for e in b["reads"]}
             refs.update(r for r in effect["reads"] if r.startswith("projection-refutation:"))
             v = views[state]
+            if selected.get("pending") and "targets" not in selected:
+                original, = (b for b in inputs["bindings"] if b["state"] == 1 and b["action"] == selected["action"])
+                if any(e["rule"] in rules and e["target"] not in targets for e in original["edges"]):
+                    raise ValueError("A single outcome cannot refute a rule with several visible successors")
             if (not rules or any(b["rule"] in rules and b["target"] not in targets for b in binding["edges"])
                     or row["state"] != state or not row["complete"] or row["reads"] != sorted(refs)
                     or row["versions"] != {r:proof["versions"][r] for r in refs}
@@ -1149,13 +1197,20 @@ def checked_conflict_experiments(decision, obligations, required):
                     or [row[k] for k in ("before","source_shape","source_actions","history")]
                     != [v[k] for k in ("frame","shape","actions","history")]):
                 raise ValueError("Experiment mixed the successors of different hypotheses")
-    result = dict(problems=len(problems), testable=sum(bool(q["probes"] or q.get("prepared")) for q in problems.values()),
+    partials = {k for k, q in problems.items() if q.get("status") == "incomplete"}
+    result = dict(problems=len(problems)-len(partials),
+                  testable=sum(bool(q["probes"] or q.get("prepared")) for k, q in problems.items() if k not in partials),
                   offered=len(offered), selected=selected is not None)
+    if partials or any(p["policy_conflict_probe"].get("pending") for p, _ in offered.values()):
+        result.update(open_problems=len(partials), open_selected=bool(selected and selected.get("pending")),
+                      open_offered=sum(bool(p["policy_conflict_probe"].get("pending")) for p, _ in offered.values()))
     if problems:
         from scripts.v18_capability_evidence import same_answer_conflict
 
         witnesses = []
         for (goal, problem), query in problems.items():
+            if (goal, problem) in partials:
+                continue
             witness = same_answer_conflict(query)
             if witness:
                 dispatched = selected is not None and selected["problem"] == problem and contract["subject"][0] == goal
@@ -1169,6 +1224,8 @@ def checked_future_abstraction(gap, prior):
     """Check the comparison path in the frozen planning model."""
     if gap.get("reason") == "common_policy_conflict":
         return checked_policy_conflict(gap["query"])
+    if gap.get("reason") == "open_policy_contrast":
+        return checked_open_policy_contrast(gap["query"])
     future = gap["query"].get("future")
     if future is None:
         return
@@ -11973,7 +12030,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             projection_version and carrier_version != 2):
         raise ValueError("Unknown history projection protocol")
     refinement_version=closure_session.get("policy_conflict_refinement_version",0)
-    if type(refinement_version) is not int or refinement_version not in (0,1,2):
+    if type(refinement_version) is not int or refinement_version not in (0,1,2,3):
         raise ValueError("Unsupported policy conflict refinement")
     projected_separators=set()
     projected_learning_history=[]
@@ -12136,7 +12193,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 raise ValueError("Receipt settlement changed the frozen abstraction queries")
             if query_obligations is not None and any(
                     row["before_ref"]!=event["before_ref"] or row["gap"]["action"] is not None or
-                    row["gap"]["reason"] not in ("query_disagreement", "no_public_distinguishing_command", "common_policy_conflict")
+                    row["gap"]["reason"] not in ("query_disagreement", "no_public_distinguishing_command", "common_policy_conflict", "open_policy_contrast")
                     for row in query_obligations):
                 raise ValueError("An unresolved abstraction query claimed a dispatch or another prefix")
             for row in query_obligations or ():
@@ -12297,7 +12354,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     arbitration.get("coverage_service_version",0)!=coverage_service_version):
                 raise ValueError("Ordinary dispatch changed its comparison or control collection contract")
             probe_audit=checked_conflict_experiments(decision,query_obligations,refinement_version)
-            if public_goal_plan_version == 2 and not raw_dispatch and (arbitration.get("planning_proofs") or probe_audit["problems"]):
+            if public_goal_plan_version == 2 and not raw_dispatch and (arbitration.get("planning_proofs") or probe_audit["problems"] or probe_audit.get("open_problems")):
                 wall_times[-1]["checked_projection"] = checked_projected_sources(
                     decision, event, prior, receipt,
                     partition_visits=frontier_visits if receipt_successor_version>=3 else None)
@@ -12669,7 +12726,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     window_rows[ref]["history_projection_reads"] = history_projection_reads[-len(history_transfers):]
                 if ref in forecasts:
                     window_rows[ref]["binary_forecasts"] = forecasts[ref]
-                if probe_audit["problems"] or probe_audit["reread"]:
+                if probe_audit["problems"] or probe_audit.get("open_problems") or probe_audit["selected"] or probe_audit["reread"]:
                     window_rows[ref]["policy_conflicts"]=probe_audit
                 if effect_preparation:
                     window_rows[ref]["effect_preparation"] = effect_preparation
