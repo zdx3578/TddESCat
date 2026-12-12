@@ -828,7 +828,9 @@ def public_action_window_report(public, audit_game):
                 confirmed_ordinary=len(snapshot["confirmed_actions"]), confirmed_resets=snapshot["confirmed_resets"],
                 independent_audit=None if audit is None else dict(
                     ordinary=audit["ordinary_actions"], startup=audit["startup"], state=audit["state"],
-                    win=audit["WIN"], resumptions=audit["resumed_ledgers"]),
+                    win=audit["WIN"], resumptions=audit["resumed_ledgers"],
+                    **({"settled_without_dispatch": audit["settled_without_dispatch"]}
+                       if "settled_without_dispatch" in audit else {})),
                 computation_processes=measured)
     from scripts.v14_public_diagnosis_audit import audit_recorded_ingestion_failure, compare_runtime_diagnosis
 

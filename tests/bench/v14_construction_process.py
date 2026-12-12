@@ -598,9 +598,10 @@ def check_guard_clause_family(frontier, falsifiers, negative_events):
         raise ValueError("Guard clauses changed the complete family of original minimal conditions")
 
 
-def checked_guard_omissions(packet,candidate,omissions,receipt):
-    """Drop each side on its own original negative and replay the remaining public operand."""
-    from tests.bench.v16_relation_evidence import guard_registry,guard_operand_rows
+def checked_guard_omissions(packet,candidate,omissions,receipt,*,cover=None,transfer=None,width=0):
+    """Independently re-read each omitted role from the original predecessors."""
+    from tests.bench.v16_relation_evidence import guard_registry, guard_operand_rows
+    from tests.bench.v18_guard_repair import checked_repair_columns, condition_arms, private_omissions
     cert=packet["certificate"]
     ops,defs=guard_registry(packet,candidate["entry"])
     root=candidate["entry"]["definition"]["body"]
@@ -609,10 +610,14 @@ def checked_guard_omissions(packet,candidate,omissions,receipt):
     domain=cert.get("count_domain")
     connectivity=candidate["connectivity"]
     view=next(v for v in cert["incidence_views"] if v["connectivity"]==connectivity)
-    witnesses=[None,None]
+    arms=condition_arms(root,width) if width else ()
+    positive,negative=[],[]
+    origins,parent,colors,pairs,conditions={},{},{},{},{}
     for index,(row,binding) in enumerate(zip(cert["comparison"],view["operands"],strict=True),1):
-        if row["verdict"]!="disproven":
+        if row["verdict"]!="disproven" and not (cover is not None and row["verdict"]=="proven"):
             continue
+        (positive if row["verdict"]=="proven" else negative).append(index)
+        origins[index]=row["event_ref"]
         event,_=receipt(row["event_ref"])
         prior,raw=receipt(row["before_ref"])
         if (binding["event"]!=row["event_ref"] or binding["before"]!=row["before_ref"]
@@ -624,14 +629,23 @@ def checked_guard_omissions(packet,candidate,omissions,receipt):
         subject,tables=component_relations(frame,groups,connectivity,binding,domain)
         if subject is None:
             continue
-        values=[(subject,) in guard_operand_rows(arg,[None],ops,defs,tables) for arg in root["args"]]
-        for omitted in range(2):
-            if witnesses[omitted] is None and not values[omitted] and values[1-omitted]:
-                witnesses[omitted]=index
-    if None in witnesses or len({cert["comparison"][i-1]["event_ref"] for i in witnesses})!=2:
-        witnesses=None
-    if digest(omissions)!=digest(witnesses):
+        def answer(arg):
+            return (subject,) in guard_operand_rows(arg,[None],ops,defs,tables)
+        left,right=map(answer,root["args"])
+        if cover is not None:
+            neighbors={b for a,b in tables[f"adjacent-{connectivity}"] if a==subject}
+            parent[index]=left
+            colors[index]={pigment for role,pigment in tables[f"color-{connectivity}"] if role in neighbors}
+        if row["verdict"]=="disproven":
+            pairs[index]=[left,right]
+            if width:
+                conditions[index]=[left,*map(answer,arms[1:])]
+    if digest(omissions)!=digest(private_omissions(pairs,2,origins)):
         raise ValueError("Dropping the guard arm did not restore its observed false positive")
+    if cover is not None:
+        checked_repair_columns(root,ops,connectivity,cover,positive,negative,parent,colors,origins)
+    if width and digest(transfer["condition_omissions"])!=digest(private_omissions(conditions,width+1,origins)):
+        raise ValueError("A transferred repair lost a private omission or counted a repeated witness")
 
 
 def guard_reader(public,events,*,source=None):

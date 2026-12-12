@@ -1428,6 +1428,7 @@ end
 
 const GUARD_METHOD_LANGUAGE=("published-guard-methods",:guard)
 const GUARD_SEARCH_HISTORY=("observed-guard-search",:guard)
+const GUARD_REPAIR_COVER=Base.ScopedValues.ScopedValue(false)
 
 function guard_transfer_credit(transfer,prior,lineage,sequence)
     return transfer["status"]=="witnessed" && !any(r->r.status=="refuted" && r.method in lineage &&
@@ -1963,7 +1964,8 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
                     [relation_truth(program,signature,ctx,connectivity;library=vocabulary) for ctx in contexts]
                 end
                 if haskey(method,"repair") && proposal["outcome"]=="supported"
-                    proposal["repair_transfer"]=guard_repair_transfer(wire,signature,vocabulary,connectivity,contexts,examples)
+                    proposal["repair_transfer"]=guard_repair_transfer(wire,signature,vocabulary,connectivity,contexts,examples;
+                        width=guard_repair_width(method))
                 end
                 use=guard_application(proposal,port,trace,method["reads"])
                 entry=relation_definition(program,signature,vocabulary)
@@ -2128,13 +2130,102 @@ function guard_transfer_witnesses(left,right,negative,origin)
     return Dict("version"=>1,"status"=>isnothing(pair) ? "unproven" : "witnessed","omissions"=>pair)
 end
 
-function guard_repair_transfer(wire,signature,library,connectivity,contexts,examples)
+"""Find a minimal repair while retaining a private counterexample for the
+failed parent itself. A colour can constrain the call only if it was read on
+the whole labelled domain. Single-colour repairs stay in the original lane."""
+function guard_repair_cover(primary,counts,positive,negative,origin=identity)
+    isempty(positive) && return nothing
+    length(negative)>=3 || return nothing
+    all(i->primary[i]==proven,positive) || return nothing
+    all(i->primary[i] in (proven,disproven),negative) || return nothing
+    all(i->!isnothing(counts[i]),Iterators.flatten((positive,negative))) || return nothing
+    missed=[i for i in negative if primary[i]==proven]
+    length(missed)>=2 || return nothing
+    columns=[c for c in 0:15 if all(i->counts[i][c+1]>0,positive) &&
+        any(i->iszero(counts[i][c+1]),missed)]
+    length(columns)>=2 || return nothing
+    for omit_parent in negative
+        primary[omit_parent]==disproven || continue
+        available=filter(c->counts[omit_parent][c+1]>0,columns)
+        length(available)>=2 || continue
+        any(c->all(i->iszero(counts[i][c+1]),missed),available) && continue
+        clauses=[[j for (j,c) in pairs(available) if iszero(counts[i][c+1])] for i in missed]
+        cover=minimal_distinction_cover(clauses;sources=missed)
+        cover.status==:covered && length(cover.selected)>=2 || continue
+        # Preserve the first root deletion observed by the old two-arm verifier.
+        selected=available[cover.selected]
+        first_parent=findfirst(i->primary[i]==disproven && all(c->counts[i][c+1]>0,selected),negative)
+        negative[first_parent]==omit_parent || continue
+        origin(omit_parent)!=origin(first(missed)) &&
+            allunique(origin(i) for i in [omit_parent;getproperty.(cover.deletion,:source)]) || continue
+        return (;version=1,columns=available,negative=missed,omit_parent,cover=merge(cover,(status="covered",)))
+    end
+    return nothing
+end
+
+function repair_condition_query!(signature,connectivity,pigments)
+    terms=(relation_condition!(signature,connectivity,c) for c in pigments)
+    return foldl((left,right)->relation_join!(signature,left,right;shared=[(0,0)],output=[0]),terms)
+end
+
+function guard_repair_clause!(signature,connectivity,left,counts,positive,negative,examples)
+    use=get(left,:method_use,nothing)
+    isnothing(use) && return nothing
+    parent=use["generation"]
+    parent["kind"]=="first_generation" && parent["order"]==parent["first"] || return nothing
+    proof=guard_repair_cover(left.answers,counts,positive,negative,i->examples[i].sample.event_id)
+    isnothing(proof) && return nothing
+    pigments=proof.columns[proof.cover.selected]
+    query=repair_condition_query!(signature,connectivity,pigments)
+    answers=[isnothing(row) ? unknown_truth : all(c->row[c+1]>0,pigments) ? proven : disproven for row in counts]
+    return (;query,answers,operand=nothing,repair_cover=proof)
+end
+
+"""Replay the parent and every added condition separately at the transfer site.
+Neither the old deletion rows nor an unobserved operand can serve as evidence."""
+function guard_condition_omissions(answers,negative,origin)
+    length(answers)>=3 && length(negative)>=length(answers) || return nothing
+    witnesses=Int[]
+    for j in eachindex(answers)
+        row=findfirst(eachindex(negative)) do i
+            answers[j][i]==disproven && all(k->k==j || answers[k][i]==proven,eachindex(answers))
+        end
+        isnothing(row) && return nothing
+        push!(witnesses,negative[row])
+    end
+    return allunique(origin(i) for i in witnesses) ? witnesses : nothing
+end
+
+function guard_condition_transfer(root,columns,negative,origin)
+    witnesses=guard_condition_omissions(columns,negative,origin)
+    status=isnothing(witnesses) || isnothing(root["omissions"]) ? "unproven" : "witnessed"
+    return Dict{String,Any}("version"=>2,"status"=>status,"omissions"=>root["omissions"],
+        "condition_omissions"=>witnesses)
+end
+
+function guard_repair_transfer(wire,signature,library,connectivity,contexts,examples;width=0)
     negative=findall(e->e.verdict==disproven,examples)
-    answers=map(wire["args"]) do arg
+    function read_arm(arg)
         program=wire_text(instantiate_wire(arg,[wire_slot(0)]))
         [relation_truth(program,signature,contexts[i],connectivity;library).verdict for i in negative]
     end
-    return guard_transfer_witnesses(answers...,negative,i->examples[i].sample.event_id)
+    answers=map(read_arm,wire["args"])
+    origin(i)=examples[i].sample.event_id
+    root=guard_transfer_witnesses(answers...,negative,origin)
+    iszero(width) && return root
+    # Only the outer conjunctions of the right branch belong to this
+    # procedure. Never flatten a join inside a parent or a learned leaf.
+    right=wire["args"][2]
+    leaves=Any[]
+    for _ in 2:width
+        right["kind"]=="Call" && right["operator"]==wire["operator"] && length(right["args"])==2 ||
+            error("Guard repair changed its condition join")
+        push!(leaves,right["args"][2])
+        right=right["args"][1]
+    end
+    push!(leaves,right)
+    columns=[answers[1],map(read_arm,reverse!(leaves))...]
+    return guard_condition_transfer(root,columns,negative,origin)
 end
 
 function compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,examples,port;method_clauses=(),generation=nothing)
@@ -2165,8 +2256,12 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
             query = relation_condition!(signature,connectivity,c)
             push!(clauses,(;query,answers,operand=nothing))
         end
-        for i in 1:published, j in i+1:length(clauses)
-            left,right = clauses[i],clauses[j]
+        ordinary=((i,j) for i in 1:published for j in i+1:length(clauses))
+        extra=GUARD_REPAIR_COVER[] ? ((i,0) for i in 1:published if hasproperty(clauses[i],:method_use)) : ()
+        for (i,j) in Iterators.flatten((ordinary,extra))
+            left=clauses[i]
+            right=iszero(j) ? guard_repair_clause!(signature,connectivity,left,counts,positive,negative,examples) : clauses[j]
+            isnothing(right) && continue
             all(k->left.answers[k]==disproven || right.answers[k]==disproven,negative) || continue
             parents = filter(!isnothing,[left.operand,right.operand])
             methods=[get(clause,:method_use,nothing) for clause in (left,right)]
@@ -2186,6 +2281,7 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
             generated_by[term]=Set([isempty(method_parents) ? "published_relation_join" : "typed_construction_method"])
             proposal=propose_guard!(generation,term,connectivity,
                 isempty(method_parents) ? "published_relation_join" : "method_composition";parents=method_parents)
+            iszero(j) && (proposal["repair_cover"]=right.repair_cover)
             judged=judge_guard!(generation,proposal,examples,[positive;negative]) do
                 [relation_truth(term,signature,ctx,connectivity;library=entries) for ctx in contexts]
             end

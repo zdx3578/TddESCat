@@ -484,7 +484,55 @@ def checked_projected_inputs(proof, enabled, menus, transitions, root):
             raise ValueError("Joint roots do not cover their original alternatives")
 
 
-def projection_guarantees(proof, *, prepare_comparison=False, workload=None):
+def checked_projection_prefix(inputs, enabled, transitions, root, goal, *, prefix_version=None, remaining=None,
+                              prepare_comparison=False):
+    """Recover earliest concrete distances, including edges in open scopes.
+
+    Interpretation roots are aliases of concrete state 1. They do not
+    consume a command. A goal reached at the horizon needs no more expansion.
+    """
+    if prefix_version is not None:
+        if type(prefix_version) is not int or prefix_version not in (0, 1):
+            raise ValueError("Unsupported projection prefix contract")
+        if prefix_version and (type(remaining) is not int or not 1 < remaining <= 2**63-1):
+            raise ValueError("Missing budget for projected preparation")
+        bounded = bool(prefix_version and remaining != 2**63-1)
+        if bounded != ("prefix" in inputs):
+            raise ValueError("Projection prefix differs from the session budget contract")
+    if "prefix" not in inputs:
+        return
+    prefix = inputs["prefix"]
+    if (not isinstance(prefix, dict) or set(prefix) != {"version", "remaining", "reserved", "depth", "boundary", "terminal"}
+            or any(type(prefix[k]) is not int for k in ("version", "remaining", "reserved", "depth"))
+            or prefix["version"] != 1 or prefix["reserved"] != 1
+            or not 1 < prefix["remaining"] < 2**63-1 or prefix["depth"] != prefix["remaining"]-1
+            or remaining is not None and prefix["remaining"] != remaining
+            or any(not isinstance(prefix[k], list) or any(type(i) is not int for i in prefix[k])
+                   for k in ("boundary", "terminal"))):
+        raise ValueError("Projected prefix changed the remaining actions or consumer reserve")
+    # Contrast probes retarget the already checked graph to a nonterminal
+    # belief. Its original terminal set determines where expansion stopped.
+    terminal = set(prefix["terminal"])
+    if (sorted(terminal) != prefix["terminal"] or not terminal <= enabled.keys()
+            or not prepare_comparison and terminal != goal):
+        raise ValueError("Projected prefix changed its terminal states")
+    distance = dict.fromkeys({1, *root}, 0)
+    pending = list(distance)
+    for state in pending:
+        for action in enabled[state]:
+            for child in transitions.get((state, action), {}).get("successors", ()):
+                if child not in distance:
+                    distance[child] = distance[state]+1
+                    pending.append(child)
+    depth = prefix["depth"]
+    boundary = {state for state, steps in distance.items() if steps == depth and state not in terminal}
+    if (distance.keys() != enabled.keys() or max(distance.values()) > depth
+            or sorted(boundary) != prefix["boundary"] or not boundary <= set(inputs["frontier"])
+            or any(enabled[s] for s in boundary | terminal) or terminal.intersection(inputs["frontier"])):
+        raise ValueError("Projected horizon dropped an open branch or expanded beyond the dispatch budget")
+
+
+def projection_guarantees(proof, *, prepare_comparison=False, workload=None, prefix_version=None, remaining=None):
     enabled = {row["state"]: set(map(tuple, row["actions"])) for row in proof["enabled"]}
     menus = {row["state"]: row["labels"] for row in proof["observations"]}
     transitions = {(row["state"], tuple(row["action"])): row for row in proof["transitions"]}
@@ -500,6 +548,8 @@ def projection_guarantees(proof, *, prepare_comparison=False, workload=None):
 
     if "projected_inputs" in proof:
         checked_projected_inputs(proof, enabled, menus, transitions, root)
+    checked_projection_prefix(proof.get("projected_inputs", {}), enabled, transitions, root, goal,
+                              prefix_version=prefix_version, remaining=remaining, prepare_comparison=prepare_comparison)
 
     def successors(belief, action):
         branches, reads = {}, set()

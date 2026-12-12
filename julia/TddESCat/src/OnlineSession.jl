@@ -1528,9 +1528,12 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     revalidate_output_head=get(session_contract,"typed_output_revalidation_version",0)>=2
     numeric_guard_version=get(session_contract,"numeric_guard_cover_version",0)
     numeric_guard_version===0 || numeric_guard_version===1 || error("Unsupported numerical guard cover version")
+    repair_cover_version=get(session_contract,"guard_repair_cover_version",0)
+    repair_cover_version===0 || repair_cover_version===1 || error("Unsupported guard repair cover version")
     definition_memo=EffectDefinitionMemo()
     return Base.ScopedValues.with(OPERATION_RECEIPTS=>capture,REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head,
                                   NUMERIC_GUARD_COVER=>(numeric_guard_version==1),
+                                  GUARD_REPAIR_COVER=>(repair_cover_version==1),
                                   EFFECT_DEFINITION_MEMO=>definition_memo) do
         with_library_writer(rec.store) do
             run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)
@@ -1624,6 +1627,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     preservation_feedback_version in (0,1) || error("Unknown preservation feedback version")
     action_comparison_version=get(session_contract,"action_comparison_version",0)
     action_comparison=relation_tasks && action_comparison_version in (1,2,3)
+    projected_prefix_version=get(session_contract,"projected_prefix_version",0)
+    projected_prefix_version===0 || projected_prefix_version===1 || error("Unknown projected prefix contract")
     scalar_work_version=get(session_contract,"scalar_work_version",0)
     scalar_work_version===0 || scalar_work_version===1 || error("Unknown scalar work contract")
     compact_version=get(session_contract,"joint_distinction_version",0)
@@ -1827,7 +1832,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         isnothing(condition_view) || (condition_view = merge(condition_view,(;competition,source=guard_source)))
         program_binding_history=(store=rec.store,cutoff=rec.next_sequence,memo=Dict{String,Any}(),
             role_index=Ref{Union{Nothing,Dict{String,Vector{String}}}}(nothing))
-        decision = merge(decision,(;condition_view,program_binding_history,projected_effect_evidence))
+        decision = merge(decision,(;condition_view,program_binding_history,projected_effect_evidence,projected_prefix_version))
         click_sites=click_evidence && 6 in obs.available_actions ?
             click_binding_view(last(knowledge.receipt.frames),decision.enclosure) : nothing
         click_scene = object_probes ? intervention_scene(last(obs.frames),decision.groups) : NamedTuple[]

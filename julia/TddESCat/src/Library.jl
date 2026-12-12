@@ -708,8 +708,8 @@ function guard_certificate_reader(directory)
     end
 end
 
-function guard_omission_events(comparisons,position,pair)
-    pair isa AbstractVector && length(pair)==2 || error("A guard repair needs two omissions")
+function guard_omission_events(comparisons,position,pair;width=2)
+    pair isa AbstractVector && length(pair)==width || error("A guard repair needs one omission per argument")
     events=String[]
     for index in pair
         strict_integer(index) && checkbounds(Bool,comparisons,index) || error("Invalid guard omission")
@@ -719,6 +719,42 @@ function guard_omission_events(comparisons,position,pair)
         push!(events,c["event_ref"])
     end
     return events
+end
+
+"""Rebuild the extra conditions from the frozen role incidence and original
+comparison indices. The public auditor separately rereads both arms on pixels."""
+function verify_guard_repair_cover(certificate,candidate,position,row)
+    proof=row["repair_cover"]
+    proof["version"]===1 && length(row["parents"])==1 || error("Invalid guard repair cover")
+    comparisons=certificate["comparison"]
+    connectivity=candidate["connectivity"]
+    view=only(r["view"] for r in certificate["incidence_views"] if r["connectivity"]==connectivity)
+    view["objects"]==collect(eachindex(comparisons)) && view["attributes"]==collect(0:15) &&
+        length(view["rows"])==length(comparisons) || error("Guard repair changed its observed domain")
+    positive=findall(r->r["verdict"]=="proven",comparisons)
+    negative=findall(r->r["verdict"]=="disproven",comparisons)
+    counts=map(view["rows"]) do text
+        length(text)==16 && all(c->c in ('0','1'),text) ? [Int(c=='1') for c in text] : nothing
+    end
+    missed=Set(proof["negative"])
+    primary=[i in missed || i in positive ? proven : disproven for i in eachindex(comparisons)]
+    rebuilt=guard_repair_cover(primary,counts,positive,negative,i->comparisons[i]["event_ref"])
+    !isnothing(rebuilt) && canonical_bytes(rebuilt)==canonical_bytes(proof) &&
+        row["omissions"]==[rebuilt.omit_parent,first(rebuilt.negative)] ||
+        error("Guard repair changed its first counterexample or minimal extra conditions")
+    selected=rebuilt.columns[rebuilt.cover.selected]
+    positions=[rebuilt.omit_parent;getproperty.(rebuilt.cover.deletion,:source)]
+    allunique(guard_omission_events(comparisons,position,positions;width=length(selected)+1)) ||
+        error("Guard repair repeated a condition witness")
+    signature=Dict{String,Any}("sorts"=>Any[],"operators"=>Any[])
+    right=repair_condition_query!(signature,connectivity,selected)
+    wire=candidate["entry"]["definition"]["body"]
+    trace=row["trace"]
+    trace["args"][1]["kind"]=="ApplyMethod" && trace["args"][2]==wire["args"][2] &&
+        wire["operator"]==right.term.name &&
+        render_term(right.term)==wire_text(instantiate_wire(wire["args"][2],[wire_slot(0)])) ||
+        error("Guard repair changed its parent, role join, or learned condition order")
+    return proof
 end
 
 """Identify a first-generated parent repaired by a necessary two-input join.
@@ -763,7 +799,12 @@ function guard_repair_source(certificate,candidate,position)
             parent["counterexample"]["observed"]=="proven" ||
             error("Guard repair did not remedy a first-generated parent's failure")
     end
-    return Dict("scope"=>scope,"port"=>use["port"],"order"=>order,"parents"=>row["parents"],"omissions"=>events)
+    repair=Dict{String,Any}("scope"=>scope,"port"=>use["port"],"order"=>order,
+        "parents"=>row["parents"],"omissions"=>events)
+    if haskey(row,"repair_cover")
+        repair["repair_cover"]=verify_guard_repair_cover(certificate,candidate,position,row)
+    end
+    return repair
 end
 
 function guard_method_source(row,guard_reader)
@@ -833,9 +874,20 @@ end
 # source identifiers in any selected definition and its two invocations.
 const MINIMUM_CONSTRUCTION_METHOD_LENGTH=3*(length("method_")+64)+length("rel_")+3*64
 
+guard_source_width(source) = haskey(source,"repair_cover") ? length(source["repair_cover"]["cover"]["selected"]) : 0
+
+function guard_repair_width(method)
+    a,b=method["repair"]["sources"]
+    width=guard_source_width(a)
+    width==guard_source_width(b) && (width==0 || 2<=width<=16) ||
+        error("Guard repair changed the arity of its learned conditions")
+    return width
+end
+
 function paired_guard_repair(left,right)
     a,b=get(left,:repair,nothing),get(right,:repair,nothing)
     (isnothing(a) || isnothing(b) || a["port"]!=b["port"] || a["scope"]==b["scope"]) && return nothing
+    guard_source_width(a)==guard_source_width(b) || return nothing
     return Dict{String,Any}("version"=>1,"sources"=>[a,b])
 end
 
@@ -865,12 +917,22 @@ function verify_guard_repair_use(source,ids,methods)
     proposal=generation["proposals"][origin["order"]]
     transfer=origin["repair_transfer"]
     pair=transfer["omissions"]
+    width=guard_repair_width(methods[use["term"]["method"]])
+    conditions=get(transfer,"condition_omissions",nothing)
+    version=width==0 ? 1 : 2
+    witnessed=!isnothing(pair) && (width==0 || !isnothing(conditions))
     proposal["outcome"]=="supported" && proposal["trace"]==use["term"] && proposal["kind"]=="first_generation" &&
         proposal["order"]==proposal["first"]==origin["first"]==origin["order"] &&
-        proposal["repair_transfer"]==transfer && transfer["version"]===1 &&
-        transfer["status"]==(isnothing(pair) ? "unproven" : "witnessed") &&
+        proposal["repair_transfer"]==transfer && transfer["version"]===version &&
+        haskey(transfer,"condition_omissions")==(!iszero(width)) &&
+        transfer["status"]==(witnessed ? "witnessed" : "unproven") &&
         (isnothing(pair) || allunique(guard_omission_events(source.comparisons,source.position,pair))) ||
         error("Guard transfer lost its independent omission witnesses")
+    if !isnothing(conditions)
+        allunique(guard_omission_events(source.comparisons,source.position,conditions;width=width+1)) &&
+            (isnothing(pair) || first(conditions)==first(pair)) ||
+            error("Guard transfer lost a condition omission witness")
+    end
 end
 
 function learn_construction_method(left,lport,right,rport,registry,methods)

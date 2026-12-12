@@ -504,9 +504,10 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
             can_plan=any(it->projected_alternatives(knowledge,it,obs,prefix;state_history).complete,decision.ranked)
         end
         can_plan || continue
+        prefix_depth=preparation_depth(decision,remaining)
         result = search_observed_goal(knowledge,obs,history,goal,width,coordinates,something(plan_command,goal.definition);
             meters,state_history,history_agenda=agenda,effect_evidence=get(decision,:projected_effect_evidence,(;)),
-            require_goal_action=!isnothing(plan_command),root_decision=decision,
+            require_goal_action=!isnothing(plan_command),root_decision=decision,prefix_depth,
             joint_goal_plans=joint_goal_plans && compare_actions,
             open_contrasts=open_contrasts && compare_actions && !isnothing(query_obligations))
         if !isnothing(query_obligations)
@@ -531,7 +532,7 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         actions=[action_key(it.action) for it in decision.ranked]
         compared=root_action_consequences(projection.model,projection.roots,projection.goals,actions;
             before_ref,goal_ref=goal.definition,max_work=projection.work+length(actions)+1,
-            projected_inputs=projection_inputs(projection))
+            projected_inputs=projection_inputs(projection;prefix_depth))
         isnothing(compared) && continue
         present=Set(action_key(offers[i].item.action) for i in first_offer:length(offers)
             if haskey(offers[i].note,"goal_plan"))

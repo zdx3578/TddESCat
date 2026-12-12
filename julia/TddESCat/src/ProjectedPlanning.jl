@@ -600,15 +600,27 @@ function projected_roots!(states,enabled,effects,edges,census,versions)
     return roots
 end
 
+"""Each ordinary preparation still needs to dispatch its final consumer."""
+function preparation_depth(decision,remaining)
+    version=get(decision,:projected_prefix_version,0)
+    version===0 || version===1 || error("Unknown projection prefix contract")
+    (version==0 || remaining==typemax(Int)) && return nothing
+    remaining>1 || throw(ArgumentError("A preparation needs a consumer dispatch"))
+    return remaining-1
+end
+
 function project_goal_model(knowledge,obs,history,goal,history_width,max_action_coordinates;
                             meters=(),state_history=nothing,history_agenda=nothing,effect_evidence=(;),
-                            require_goal_action=false,root_decision=nothing,joint_goal_plans=false)
+                            require_goal_action=false,root_decision=nothing,joint_goal_plans=false,prefix_depth=nothing)
     joint_goal = if joint_goal_plans && require_goal_action && goal isa PublicPreparation &&
             goal.condition.kind==:joint_effect_values && get(goal.condition,:phase,nothing)==:final
         parse_json(JSON.json(goal_query_record(goal)))
     end
     initial = ProjectedState(last(obs.frames),sort(obs.available_actions),copy(history))
     states = [initial]
+    # States are enqueued once, after exact content and history matching.
+    # FIFO thus gives the earliest possible dispatch, even for a cyclic graph.
+    depths=Int[0]
     histories=Union{Nothing,NamedTuple}[state_history]
     ids = Dict{Tuple,Vector{Int}}((state_key(initial),planning_history_version(state_history))=>[1])
     model_versions = Dict(rule.rule.id=>active_id(rule) for rule in knowledge.active)
@@ -635,6 +647,10 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
             enabled[index] = Set{ConcreteAction}()
         elseif planning_history_open(current_history)
             push!(gaps,(state=index,action=nothing,reason="unproved_public_history_successor",definition=current_history.definition))
+        elseif !isnothing(prefix_depth) && depths[index]>=prefix_depth
+            # Keep every incoming branch, including this node's observation.
+            # The frontier below makes a nonterminal boundary explicitly open.
+            enabled[index] = Set{ConcreteAction}()
         else
             push!(expanded,index)
             view = (frames=[state.frame],available_actions=state.actions,levels_completed=obs.levels_completed,game_id=hasproperty(obs,:game_id) ? obs.game_id : nothing)
@@ -702,6 +718,7 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
                     end
                     target = if isnothing(position)
                         push!(states,after)
+                        push!(depths,depths[index]+1)
                         push!(histories,successor.state_history)
                         push!(bucket,length(states))
                         length(states)
@@ -726,12 +743,16 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
     observations=Dict(i=>Set([semantic_hash(observable_successor(s.frame,s.actions))]) for (i,s) in pairs(states))
     model = PlanningModel(Set(1:length(states)),enabled,effects,observations,model_versions)
     for state in setdiff(model.states,union(expanded,goals,setdiff(roots,[1])))
-        push!(gaps,(;state,action=nothing,reason="unexpanded_task_frontier"))
+        gap=(;state,action=nothing,reason="unexpanded_task_frontier")
+        if depths[state]==prefix_depth
+            gap=merge(gap,(;prefix_depth))
+        end
+        push!(gaps,gap)
     end
     return GoalProjection(model,states,edges,roots,census,goals,gaps,work,obs.levels_completed)
 end
 
-function projection_inputs(projection;effect_route=false)
+function projection_inputs(projection;effect_route=false,prefix_depth=nothing)
     frontier=sort!(unique([g.state for g in projection.gaps if g.reason in
         ("unexpanded_task_frontier","unmodeled_click_domain","unproved_public_history_successor")]))
     views=[(;id,observable_successor(s.frame,s.actions)...,s.history) for (id,s) in pairs(projection.states)]
@@ -750,7 +771,14 @@ function projection_inputs(projection;effect_route=false)
         end
         push!(bindings,(;state,action,read...,edges))
     end
-    return isnothing(joint_goal) ? (;frontier,views,bindings) : (;frontier,views,bindings,joint_goal)
+    inputs=isnothing(joint_goal) ? (;frontier,views,bindings) : (;frontier,views,bindings,joint_goal)
+    isnothing(prefix_depth) && return inputs
+    boundary=sort!([g.state for g in projection.gaps if get(g,:prefix_depth,nothing)==prefix_depth])
+    # Subsequent contrast probes target intermediate beliefs of this same
+    # graph. Keep the original terminal set for their horizon checks.
+    prefix=(;version=1,remaining=prefix_depth+1,reserved=1,depth=prefix_depth,boundary,
+        terminal=sort!(collect(projection.goals)))
+    return merge(inputs,(;prefix))
 end
 
 # Project witnessed component correspondences, preserving every candidate for
@@ -784,10 +812,11 @@ end
 
 function search_observed_goal(knowledge,obs,history,goal,history_width,max_action_coordinates,command;
                               meters=(),state_history=nothing,history_agenda=nothing,effect_evidence=(;),
-                              require_goal_action=false,root_decision=nothing,open_contrasts=false,joint_goal_plans=false)
+                              require_goal_action=false,root_decision=nothing,open_contrasts=false,joint_goal_plans=false,
+                              prefix_depth=nothing)
     projection = project_goal_model(knowledge,obs,last(history,min(history_width,length(history))),
         goal,history_width,max_action_coordinates;meters,state_history,history_agenda,effect_evidence,require_goal_action,
-        root_decision,joint_goal_plans)
+        root_decision,joint_goal_plans,prefix_depth)
     role_maps = Dict{String,NamedTuple}()
     for (i,state) in enumerate(projection.states)
         label = only(projection.model.observations[i])
@@ -823,7 +852,7 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
         if conflict.status in (:conflict,:needs_operation)
             roots=projection.roots
             proof=merge(planning_wire(projection.model,roots,projection.goals,nothing),
-                (;projected_inputs=projection_inputs(projection)))
+                (;projected_inputs=projection_inputs(projection;prefix_depth)))
             refinement=policy_read_refinement(projection.model,roots,projection.goals,learned.queries;initial=conflict)
             probes=policy_conflict_probes(projection.model,refinement)
             prepared=prepared_policy_probes(projection.model,roots,projection.goals)
@@ -842,7 +871,7 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
         probes=pending_policy_contrasts(projection.model,projection.roots,projection.goals;frontier)
         if !isempty(probes.probes) || !isempty(probes.prepared)
             proof=merge(planning_wire(projection.model,projection.roots,projection.goals,nothing),
-                (;projected_inputs=projection_inputs(projection)))
+                (;projected_inputs=projection_inputs(projection;prefix_depth)))
             query=(;status="incomplete",proof,probes...)
             push!(projection.gaps,(;state=minimum(projection.roots),action=nothing,reason="open_policy_contrast",query))
         end
@@ -1117,11 +1146,17 @@ end
 # Before the first advance the experiment asks whether the witnessed input
 # of B can be reached again. A shared route only establishes that input.
 # No predicted port or successful branch grants control or proves A necessary.
-function effect_route_denial(root,goals,remaining)
+function effect_route_denial(root,goals,remaining;prefix_depth=nothing)
     isempty(root.branches) && return "incomplete_root"
     length(root.branches)>1 || return "unsplit_root"
     any(b->issubset(b.belief,goals),root.branches) || return "missing_demonstration"
-    isnothing(root.guaranteed) && return "no_common_route"
+    if isnothing(root.guaranteed)
+        if !isnothing(prefix_depth)
+            root.status==:work_limit && return "work_limit"
+            root.status==:incomplete && return "incomplete_route"
+        end
+        return "no_common_route"
+    end
     root.guaranteed<remaining || return "insufficient_budget" # reserve B
     return nothing
 end
@@ -1163,16 +1198,18 @@ function plan_effect_route(routes,goal,decision,obs,before_ref,remaining)
     # advancement offer or training a control qualification from its result.
     target=PublicPreparation(goal.definition,obs.levels_completed,sort(obs.available_actions),
         c.consumer,(;kind=:observed_context,context=c.prepared),goal.reads,nothing)
+    prefix_depth=preparation_depth(decision,remaining)
     projection=project_goal_model(knowledge,obs,last(history,min(width,length(history))),target,width,coordinates;
         meters,state_history=get(decision,:state_history,nothing),history_agenda=agenda,
-        effect_evidence=get(decision,:projected_effect_evidence,(;)),require_goal_action=true,root_decision=decision)
+        effect_evidence=get(decision,:projected_effect_evidence,(;)),require_goal_action=true,root_decision=decision,
+        prefix_depth)
     root_width=length(get(projection.model.enabled,1,()))
     compared=root_action_consequences(projection.model,projection.roots,projection.goals,[action];
         before_ref,goal_ref=goal.definition,max_work=projection.work+root_width+1,
-        projected_inputs=projection_inputs(projection;effect_route=true))
+        projected_inputs=projection_inputs(projection;effect_route=true,prefix_depth))
     proof=compared.domain.projection
     routes.proofs[proof]=compared.proof
-    denial=effect_route_denial(compared.results[action],projection.goals,remaining)
+    denial=effect_route_denial(compared.results[action],projection.goals,remaining;prefix_depth)
     isnothing(denial) || return reject_effect_route!(routes,goal,nothing,proof,denial)
     node=compared.policies[action]
     index=index_observed_policy(projection,node,root_command)

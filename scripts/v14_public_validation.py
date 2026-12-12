@@ -742,7 +742,8 @@ def checked_receipt_successor(witness, action, dispatch, receipt, visits, *, liv
     return before, after
 
 
-def checked_projected_sources(decision, event, prior, receipt, *, partition_visits=None, joint_outputs=None):
+def checked_projected_sources(decision, event, prior, receipt, *, partition_visits=None, joint_outputs=None,
+                              prefix_version=0):
     """Check the projection against the uncompressed ranking and original public transitions."""
     from tests.bench.check_real_public import projection_guarantees
     from tests.bench.v14_computation_process import action_key
@@ -761,7 +762,8 @@ def checked_projected_sources(decision, event, prior, receipt, *, partition_visi
         if digest != semantic_digest(proof) or "projected_inputs" not in proof:
             raise ValueError("Goal projection lost its frozen candidates")
         work = workloads[digest] = {}
-        projection_guarantees(proof, workload=work)
+        projection_guarantees(proof, workload=work, prefix_version=prefix_version,
+                              remaining=decision["task_arbitration"].get("remaining_actions"))
         from scripts.v18_joint_goal import checked_joint_goal
         checked_joint_goal(proof, event, prior, receipt, partition_visits, joint_outputs)
         inputs = proof["projected_inputs"]
@@ -6084,7 +6086,7 @@ def construction_training_at_dispatch(read_original, read_dispatch):
 
 
 def checked_guard_method_uses(decision, check, prediction, event, prior, earlier, frozen, read_guard,
-                              *, generation_version=None, search=None, groups=None, search_version=None):
+                              *, generation_version=None, search=None, groups=None, search_version=None, repair_version=0):
     from tests.bench.v14_construction_process import components
     from tests.bench.v14_numeric_process import construction_method_references
     from tests.bench.v16_relation_evidence import guard_method_replay
@@ -6128,6 +6130,9 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
                 history = packet["certificate"]["guard_generation"]
                 origin = use["generation"]
                 transfer = origin.get("repair_transfer")
+                if not repair_version and ((transfer or {}).get("version") == 2 or
+                        "repair_cover" in history["proposals"][origin["order"]-1]):
+                    raise ValueError("Multi-condition repair was absent from this session contract")
                 joint = origin.get("joint_binding")
                 credit = ((transfer is None or transfer["status"] == "witnessed")
                           and (joint is None or joint["kind"] != "recheck"))
@@ -7742,7 +7747,9 @@ def check_ledger(decision, check, event, prior, response, preceding_pending, *, 
     return pending
 
 
-def confirmed_resumptions(public, ledger_events, obligations, paths):
+def confirmed_resumptions(public, ledger_events, obligations, paths, *, head=None, settlements=None):
+    from scripts.v18_resume_settlement import checked_settlement, settlement_launch
+
     def blob(ref):
         if not isinstance(ref,str) or len(ref)!=64 or any(c not in "0123456789abcdef" for c in ref):
             raise ValueError("Invalid resumption blob reference")
@@ -7755,7 +7762,10 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
         receipt=json.loads(marker.read_bytes())
         watermark=receipt["watermark"]
         first=next((r for r in obligations if r["before"]==watermark),None)
-        if watermark not in ledger_events or not first:
+        # A close-only recovery has no subsequent intervention. Never count
+        # that separate observation as an ordinary continuation for P46.
+        if watermark not in ledger_events or first is None and (
+                settlements is None or not paths or watermark != paths[-1].stem):
             continue
         token=receipt.get("resume_id","")
         if len(token)!=32 or any(c not in "0123456789abcdef" for c in token):
@@ -7763,13 +7773,21 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
         origin=public.parent/"private/online-resumes"/(token+".json")
         if not origin.is_file():
             continue
+        launch = None
+        if first is None:
+            launch = settlement_launch(public, head, token, watermark, receipt)
+            if launch is None:
+                continue
+            if settlements or marker.stem != receipt["command"]:
+                raise ValueError("Duplicate or misnamed close-only recovery")
+        expected_command = first["command"] if first is not None else marker.stem
         native=json.loads(origin.read_bytes())
         proof=receipt["transport"]
         if (origin.is_symlink() or origin.stat().st_mode & 0o077 or native["resume_id"]!=token or
                 native["interrupted"]!=receipt["supervision"] or native["supervisor"]!=receipt["supervisor"] or
                 native["native_access_sha256"]!=sha256_file(public/"native-access.json") or
                 native["interrupted"]["state"] not in ("RUNNING","FAILED") or
-                (native["last_command"] or "")>=first["command"]):
+                (native["last_command"] or "")>=expected_command):
             raise ValueError("The coordinator did not attest this interrupted native session")
         manifest=blob(receipt["cognitive_manifest"])
         before=[]
@@ -7791,7 +7809,7 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                 score["card_id"]!=proof["card_id"] or actual!=plays or proof["plays"]!=plays or
                 proof["actions"]!=len(before) or proof["ordinary"]!=sum(bool(e["action"]["id"]) for e,_ in before) or
                 manifest["event"]!=watermark or manifest["response"]!=cut["response_blob"] or manifest["sequence"]!=cut["sequence"] or
-                receipt["pending"]!=ledger_events[watermark] or receipt["command"]!=first["command"]):
+                receipt["pending"]!=ledger_events[watermark] or receipt["command"]!=expected_command):
             raise ValueError("Restored ledger, scorecard and next confirmed command disagree")
         if not native.get("cognitive_before") or "confirmed_before" not in native:
             continue
@@ -7804,6 +7822,8 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
         original=[dict(sequence=e["sequence"],event=e["event_id"],command=e["command_ref"],response=e["response_blob"],
                        descriptor_sha256=source_descriptors[e["event_id"]]) for e,_ in before]
         reprocessed=[e["event_id"] for e,_ in before[prior_index+1:]]
+        if first is None and (reprocessed or not (earlier.get("cognitive_progress") or {}).get("open")):
+            continue
         phase = earlier.get("changes", {}).get("phase")
         continued = [watermark] if phase in ("source_semantics","event_fit","cognitive_failure","cognitive_timeout") else []
         source = earlier.get("source_watermarks")
@@ -7913,9 +7933,15 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                 continued!=receipt.get("continued_interventions",[]) or
                 (phase in ("source_semantics","event_fit","cognitive_failure","cognitive_timeout")
                  and (reprocessed or earlier["event"]!=watermark)) or
-                not any(t["kind"] in ("action","reset") and t["completion"]=="confirmed" and
-                        t["command_id"]==first["command"] for t in opens)):
+                first is not None and not any(t["kind"] in ("action","reset") and t["completion"]=="confirmed" and
+                                              t["command_id"]==expected_command for t in opens)):
             raise ValueError("Pre-interruption receipts or exactly-once tail settlement changed")
+        if first is None:
+            evidence = checked_settlement(public, head, launch, receipt, native, before, earlier, manifest,
+                                          continued, plays)
+            if evidence is not None:
+                settlements.append(evidence)
+            continue
         result.append(dict(watermark=watermark,next_confirmed=first["event"],command=first["command"],
                            resume_id=token,pending=receipt["pending"],manifest=receipt["cognitive_manifest"],
                            original_manifest=native["cognitive_before"],reprocessed=reprocessed,
@@ -12046,6 +12072,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     from scripts.v18_scalar_work import checked_scalar_work
     from scripts.v18_numeric_cover import checked_numeric_covers
     from scripts.v18_numeric_consumers import declared_scalar_inputs, measured_consumers
+    prefix_version = closure_session.get("projected_prefix_version", 0)
+    repair_version = closure_session.get("guard_repair_cover_version", 0)
+    if any(type(v) is not int or v not in (0, 1) for v in (prefix_version, repair_version)):
+        raise ValueError("Unsupported projection horizon or guard repair contract")
     scalar_version = closure_session.get("scalar_work_version", 0)
     guard_cover_version = closure_session.get("numeric_guard_cover_version", 0)
     if (any(type(v) is not int or v not in (0, 1) for v in (scalar_version, guard_cover_version))
@@ -12559,7 +12589,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     arbitration.get("planning_proofs") or probe_audit["problems"] or probe_audit.get("open_problems")):
                 wall_times[-1]["checked_projection"] = checked_projected_sources(
                     decision, event, prior, receipt,
-                    partition_visits=frontier_visits if receipt_successor_version>=3 else None, joint_outputs=joint_outputs)
+                    partition_visits=frontier_visits if receipt_successor_version>=3 else None,
+                    joint_outputs=joint_outputs, prefix_version=prefix_version)
             if public_goal_plan_version == 3 and not (bind_public_goals and not raw_dispatch):
                 from scripts.v14_control_qualification import checked_joint_goal_trace
                 checked_joint_goal_trace(decision, event)
@@ -12755,7 +12786,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     frozen_construction_proof(event),guard_method_certificate,
                     generation_version=closure_session.get("guard_method_generation_version"),
                     search=guard_search if closure_session.get("guard_method_search_version") in (1,2,3) else None,
-                    search_version=closure_session.get("guard_method_search_version"),
+                    search_version=closure_session.get("guard_method_search_version"), repair_version=repair_version,
                     groups=control_groups)
             guard_search["prefix"][ref] = event["sequence"]
             guard_method_uses.extend(guard_uses)
@@ -13089,7 +13120,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     [(r["event"],r["verdict"]) for r in closure_verdicts]):
                 raise ValueError("Current action verdicts differ from the original confirmation ledger")
         p46 = p46 and closure_counts["N"]==len(obligations) and all(r["independent"] for r in closure_verdicts)
-    resumed = confirmed_resumptions(public,ledger_events,obligations,paths)
+    settlements = []
+    resume_head = head["manifest"] if closure_tracked and p46 and not remaining else None
+    resumed = confirmed_resumptions(public, ledger_events, obligations, paths, head=resume_head, settlements=settlements)
     sequence_phase = (checked_sequence_phase_dependencies(sequence_phase_corpus,sequence_phase_confirmations)
                       if sequence_phase_version and sequence_phase_corpus else None)
     pending_readers = {} if open_readers is None else {"pending_open_query_readers": [
@@ -13149,6 +13182,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
         **({"numeric_guards": guard_readings} if guard_cover_version else {}),
         "revision_followups":followups, "P24_confirmed_revisions":p24, "P24_scope_withdrawals":withdrawals, "P45_confirmed_revisions": p45, "P46_current_ledger": p46,
         "independently_closed_interventions":p46 and all(r["verdict"] in ("L","R") for r in closure_verdicts),
+        **({"settled_without_dispatch": settlements} if settlements else {}),
         "P46_unverified_questions":unverified_questions, "resumed_ledgers": resumed, "obligation_ledger": obligations, "assessed_queries": verified_predictions, "dispatch_sources": dict(sources), "progress": levels,
         "click_binding_coverage": dict(confirmed=dict(click_confirmations),
             unique_scoped_coordinates={k:len(v) for k,v in sorted(click_coordinates.items())},
@@ -13253,6 +13287,7 @@ def audit(root, args):
     revisions = {g:v["P45_confirmed_revisions"] for g,v in certified.items() if v["P45_confirmed_revisions"]}
     from tests.bench.v14_acceptance_verdicts import campaign_core
     resumed = {g:v["resumed_ledgers"] for g,v in certified.items() if v["resumed_ledgers"]}
+    settlements = {g:v["settled_without_dispatch"] for g,v in certified.items() if v.get("settled_without_dispatch")}
     verdicts = campaign_core(games,required=catalog,failures=failures,blocked=blocked,pending=pending,
                             identity_ok=identity_ok,stable=stable,sealing=running)
     # Never pool cases across launches or silently fill in gaps from the
@@ -13274,6 +13309,7 @@ def audit(root, args):
                "fixed_current_build": identity_ok and (running or stable or bool(blocked)), "final_build_verified":stable,
                "pending_games":pending,"blocked_games":blocked,"awaiting_campaign_seal":running,"cross_level_revision_witnesses":revisions,"resumed_ledgers":resumed,
                "ledger_scope":"confirmed obligations and explicit remaining questions; causal closure graded separately",
+               **({"settled_without_dispatch": settlements} if settlements else {}),
                "campaign_manifest": metadata, "games": games, "unverified": failures})
     return STATUS_EXIT[aggregate_status(verdicts.values())]
 
@@ -13315,6 +13351,8 @@ def checked_capture(directory):
         "source_unchanged": identity["solver_sources"] == result["solver_sources_at_end"], "cost": cost,
         "numeric_revisions": audited.get("numeric_revisions"),
         **({"numeric_guards": audited["numeric_guards"]} if "numeric_guards" in audited else {}),
+        **({"settled_without_dispatch": audited["settled_without_dispatch"]}
+           if "settled_without_dispatch" in audited else {}),
         "actual_actions": audited["ordinary_actions"], "observed_progress": audited["progress"], "WIN": audited["WIN"],
         "dispatch_sources": audited["dispatch_sources"], "cross_level_revisions": audited["P45_confirmed_revisions"],
         "obligation_ledger": audited["P46_current_ledger"], "coverage": audited["action_parameter_reach"]}

@@ -278,7 +278,9 @@ class CapabilityEvidence:
                           first_for_purpose=reading["purpose_event"], stage=reading["stage"])
             if transfer is not None:
                 self.mark("recursive_guard_read", status, **origin, omissions=transfer["omissions"],
-                          withdrawn_by=use.get("retired_by", []))
+                          withdrawn_by=use.get("retired_by", []),
+                          **({"condition_omissions": transfer["condition_omissions"]}
+                             if transfer["version"] == 2 else {}))
             hit = use.get("first_guard_read")
             if hit and hit["changed"]:
                 condition = hit.get("transfer")

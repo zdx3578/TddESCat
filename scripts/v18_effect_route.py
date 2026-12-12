@@ -70,7 +70,7 @@ def route_plan(proof, condition, remaining):
             or "joint_goal" in inputs or proof["goal"] != sorted(targets, key=str)
             or type(proof["max_work"]) is not int or proof["max_work"] != work + len(menus[1]) + 1):
         raise ValueError("Experimental route changed its observed preparation, origin or work limit")
-    successors, ranks, _, _ = projection_guarantees(proof)
+    successors, ranks, missing, interrupted = projection_guarantees(proof, remaining=remaining)
     branches = successors(root, action)[0]
     if not branches:
         return "incomplete_root", []
@@ -79,6 +79,8 @@ def route_plan(proof, condition, remaining):
     if not any(child <= targets for child in branches.values()):
         return "missing_demonstration", []
     if any(child not in ranks for child in branches.values()):
+        if "prefix" in inputs and (interrupted or missing):
+            return ("work_limit" if interrupted else "incomplete_route"), []
         return "no_common_route", []
     rank = 1 + max(ranks[child] for child in branches.values())
     if rank >= remaining:  # the final experimental command still needs one dispatch
