@@ -31,7 +31,11 @@ impl Diagram {
             // Without a batch, keep the existing conditioned contraction.
             // The two values partition the domain even for signed weights.
             Function::Canonical(_, _) if requested.len() < 2 => {
-                let total = self.weighted_count(weights, None);
+                let total = if weights.is_empty() {
+                    Q::from_integer(self.natural_count().clone())
+                } else {
+                    self.weighted_count(weights, None)
+                };
                 let mut literals = Masses::new();
                 if let Some(&bit) = requested.first() {
                     let negative = self.weighted_count(weights, Some((bit, false)));
@@ -48,6 +52,9 @@ impl Diagram {
             || output.literals.values().any(|[a, b]| a + b != output.total)
         {
             return Err("literal masses do not partition the weighted model count");
+        }
+        if weights.is_empty() {
+            self.record_natural_count(&output.total)?;
         }
         Ok(output)
     }

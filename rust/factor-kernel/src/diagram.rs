@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use atddc::atdd::canonical::{Pivot, canonicalize};
@@ -12,6 +13,7 @@ use num_traits::{One, Zero};
 use serde::{Deserialize, Serialize};
 
 mod literals;
+mod natural;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -100,6 +102,7 @@ pub struct Diagram {
     layout: Layout,
     tree: Option<Vtree>,
     function: Function,
+    cardinality: OnceCell<BigInt>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -151,14 +154,21 @@ pub struct LiteralCounts {
 }
 
 impl Diagram {
-    pub fn compile(layout: Layout, formula: Formula) -> Result<Self> {
-        let tree = layout.tree()?;
-        let function = compile(&formula, tree.as_ref())?;
-        Ok(Self {
+    // Only cloning an identical diagram may carry over its cardinality.
+    // Every algebraic operation and import goes through this constructor.
+    fn new(layout: Layout, tree: Option<Vtree>, function: Function) -> Self {
+        Self {
             layout,
             tree,
             function,
-        })
+            cardinality: OnceCell::new(),
+        }
+    }
+
+    pub fn compile(layout: Layout, formula: Formula) -> Result<Self> {
+        let tree = layout.tree()?;
+        let function = compile(&formula, tree.as_ref())?;
+        Ok(Self::new(layout, tree, function))
     }
 
     pub fn variables(&self) -> &[usize] {
@@ -170,18 +180,6 @@ impl Diagram {
 
     fn nonzero(&self) -> bool {
         !matches!(self.function, Function::Constant(false))
-    }
-
-    pub fn count(&self) -> String {
-        match &self.function {
-            Function::Constant(false) => "0".into(),
-            Function::Constant(true) => (BigInt::one() << self.variables().len()).to_string(),
-            Function::Canonical(data, _) => {
-                let count = data.model_count(self.tree.as_ref().unwrap());
-                debug_assert!(count.denom().is_one() && count.numer() >= &BigInt::zero());
-                count.numer().to_string()
-            }
-        }
     }
 
     fn weighted_count(&self, weights: &BTreeMap<usize, [Q; 2]>, fixed: Option<(usize, bool)>) -> Q {
@@ -331,18 +329,12 @@ impl Diagram {
             operation,
             self.tree.as_ref(),
         )?;
-        Ok(Self {
-            function,
-            ..self.clone()
-        })
+        Ok(Self::new(self.layout.clone(), self.tree.clone(), function))
     }
 
     pub fn negate(&self) -> Result<Self> {
         let function = negate(&self.function, self.tree.as_ref())?;
-        Ok(Self {
-            function,
-            ..self.clone()
-        })
+        Ok(Self::new(self.layout.clone(), self.tree.clone(), function))
     }
 
     pub fn forget_or_condition(&self, bit: usize, condition: Option<bool>) -> Result<Self> {
@@ -373,11 +365,7 @@ impl Diagram {
                 }
             }
         };
-        Ok(Self {
-            layout,
-            tree: new_tree,
-            function,
-        })
+        Ok(Self::new(layout, new_tree, function))
     }
 
     pub fn equal(&self, other: &Self) -> Result<bool> {
@@ -432,11 +420,7 @@ impl Diagram {
                 Function::Canonical(result.atdd, result.pivots)
             }
         };
-        Ok(Self {
-            layout,
-            tree,
-            function,
-        })
+        Ok(Self::new(layout, tree, function))
     }
 }
 
@@ -685,10 +669,6 @@ impl Diagram {
                 function
             }
         };
-        Ok(Self {
-            layout: artifact.layout,
-            tree,
-            function,
-        })
+        Ok(Self::new(artifact.layout, tree, function))
     }
 }
