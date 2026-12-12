@@ -28,6 +28,25 @@ def installed_source(official, game):
                 toolkit=official["toolkit"], engine=official["engine"])
 
 
+def strategy_digest(profile):
+    """Compare the deployed policy, ignoring only launch-local addresses.
+
+    attempt_profile has already checked the exact case, budget and deployment
+    paths. Binary and policy file contents stay bound to each launch build.
+    """
+    normalized = dict(profile)
+    for section, keys in (("environment", ("base_url",)), ("learning", ("engine", "policy_file")),
+                          ("compute", ("solver_python", "circuit_python", "factor_kernel"))):
+        normalized[section] = dict(profile[section])
+        for key in keys:
+            value = normalized[section][key]
+            if not isinstance(value, str) or not value or (section != "environment" and not Path(value).is_absolute()):
+                raise ValueError("Expected a deployed address for " + key)
+            del normalized[section][key]
+    payload = json.dumps(normalized, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return sha256(payload.encode()).hexdigest()
+
+
 def attempt_profile(case, public, game, limit, remaining):
     check_profile(public / "agent.toml", game, ordinary_limit=remaining)
     original = read_public_file(case, "agent.toml")[0]
@@ -230,7 +249,9 @@ def prefix_workload(measurements, refs):
     for k in ("durable_receipt_to_receipt_seconds", "decision_seconds",
               "confirmed_to_decision_seconds", "transport_round_trip_seconds"):
         values = [r[k] for r in rows if r.get(k) is not None]
-        times[k] = dict(observations=len(values), total=sum(values) if values else None,
+        complete = bool(rows) and len(values) == len(rows)
+        times[k] = dict(observations=len(values), missing=len(rows) - len(values),
+                        observed_sum=sum(values) if values else None, total=sum(values) if complete else None,
                         maximum=max(values, default=None))
     graphs = [r["checked_projection"] for r in rows if r.get("checked_projection")]
     proofs = [p for g in graphs for p in g["proofs"].values()]
@@ -271,13 +292,19 @@ def compare_traces(arms):
     templates = [arm["summary"]["build"]["agent_template"] for arm in arms.values()]
     same_template = (isinstance(templates[0], str) and re.fullmatch(r"[0-9a-f]{64}", templates[0]) is not None
                      and templates[0] == templates[1])
+    strategies = [arm["summary"]["effective_strategy_sha256"] for arm in arms.values()]
+    policies = [arm["summary"]["build"].get("launch_build", {}).get("policy_sha256") for arm in arms.values()]
+    same_strategy = (strategies[0] == strategies[1] and policies[0] == policies[1]
+                     and isinstance(policies[0], str) and re.fullmatch(r"[0-9a-f]{64}", policies[0]) is not None)
     same_budget = origins[0]["remaining_budget"] == origins[1]["remaining_budget"]
     return dict(shared=shared, stop=reason, verified_bounded_launches=verified,
                 disjoint_sessions=independent, same_agent_template=same_template,
-                same_remaining_budget=same_budget,
+                same_remaining_budget=same_budget, same_effective_strategy=same_strategy,
+                shared_ordinary_actions=work["baseline"]["ordinary"],
                 shared_prefix_readings=readings, shared_prefix_workload=work, first_unpaired=boundary,
                 differing_fields=([k for k, v in first[shared][1].items() if second[shared][1][k] != v]
                                   if reason == "observation" else []),
                 first_command_difference=shared + 1 if reason == "command" and shared else None,
-                scope=prefix_scope(shared, verified, independent, same_budget, same_template),
+                scope=prefix_scope(work["baseline"]["ordinary"], verified, independent, same_budget,
+                                   same_template and same_strategy),
                 counterfactual_outcomes="unobserved")

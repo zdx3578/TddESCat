@@ -38,6 +38,38 @@ class PrefixTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 selected_public(root, identity, dict(game_id=game, **invalid))
 
+    def test_strategy_compares_policy_parameters_after_deployment(self):
+        import tomllib
+        from copy import deepcopy
+        from scripts.v18_public_pair import strategy_digest
+
+        config = Path(__file__).resolve().parents[2] / "config/v14_public25.toml"
+        source = tomllib.loads(config.read_text())
+        with self.assertRaises(ValueError):
+            strategy_digest(source)
+        deployed = deepcopy(source)
+        for section, fields in (("learning", ("engine", "policy_file")), ("compute", source["compute"])):
+            for field in fields:
+                deployed[section][field] = str((config.parent / source[section][field]).resolve())
+        before = deepcopy(deployed)
+        expected = strategy_digest(deployed)
+        self.assertEqual(deployed, before)
+        deployed["environment"]["base_url"] += "1"
+        deployed["learning"]["engine"] += ".next"
+        self.assertEqual(strategy_digest(deployed), expected)
+        for group, knob in (("search", "history_lengths"), ("planning", "autonomous"),
+                            ("learning", "batch_confirmed_events"), ("execution", "one_inflight_per_guid")):
+            other = deepcopy(deployed)
+            del other[group][knob]
+            self.assertNotEqual(strategy_digest(other), expected)
+
+    def test_incomplete_timer_reports_only_an_observed_sum(self):
+        from scripts.v18_public_pair import prefix_workload
+        rows = [dict(event=i, decision_seconds=value) for i, value in enumerate((0.5, None, 4.0))]
+        times = prefix_workload(rows, {0, 1})["times"]["decision_seconds"]
+        self.assertEqual((times["observations"], times["missing"], times["observed_sum"]), (1, 1, 0.5))
+        self.assertIsNone(times["total"])
+
     def test_first_unequal_letter_cuts_both_words(self):
         symbols = tuple(product(range(2), repeat=2))
         words = [w for n in range(4) for w in product(symbols, repeat=n)]

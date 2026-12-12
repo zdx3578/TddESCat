@@ -129,11 +129,24 @@ def run_diagnostic(root, args, suite, out):
     cfg.write_text("\n".join(lines) + "\n")
     identity["case_sha256"] = sha256_file(cfg)
     write_json(out / "identity.json", identity)
-    result = evaluate_game(case, args.game, runtime)
+    try:
+        result = evaluate_game(case, args.game, runtime)
+    except Exception as exc:
+        # Preserve the exception and whatever the supervisor actually published.
+        # Never infer zero charges or a completed launch from a failed evaluation.
+        try:
+            write_diagnostic_report(out, dict(environment_run=None, budget_completed_or_won=False,
+                independent_verification=None, P44="single-game diagnostic",
+                v18_origin=dict(status="unverified", stage="evaluate_game",
+                                error=type(exc).__name__, detail=str(exc))))
+        except OSError as error:
+            exc.add_note(f"Could not persist diagnostic failure: {error}")
+        raise
     public = case / result.get("selected_attempt", "") / "public"
     try:
-        actual = audit_game(public, args.game) if (public / "events").is_dir() else {"error": "no_confirmed_trace"}
-    except (OSError, KeyError, AssertionError, ValueError) as exc:
+        actual = (audit_game(public, args.game, measure_costs=result.get("verified") is True)
+                  if (public / "events").is_dir() else {"error": "no_confirmed_trace"})
+    except (OSError, KeyError, IndexError, AssertionError, RuntimeError, TypeError, ValueError) as exc:
         actual = {"error": type(exc).__name__, "detail": str(exc)}
     try:
         ending = learning_build_identity(root, runtime, compute_paths=paths)
@@ -145,6 +158,8 @@ def run_diagnostic(root, args, suite, out):
     actions = actual.get("ordinary_actions", 0)
     report = dict(environment_run=result, independent_verification=actual, solver_sources_at_end=source_at_end,
                   ending_build=ending, P44="single-game diagnostic", v18_origin=dict(status="no_checked_actions"))
+    if "error" in actual:
+        report["v18_origin"] = dict(status="unverified", stage="audit_game", **actual)
     if actions:
         try:
             report["effective_template_match"] = (sha256_file(template) == identity["agent_template"]
@@ -13128,45 +13143,53 @@ def audit(root, args):
     return STATUS_EXIT[aggregate_status(verdicts.values())]
 
 
+def checked_capture(directory):
+    """Reopen the selected original attempt and replay every charged command."""
+    from scripts.v18_public_pair import bounded_origin, observed_trace, selected_public, strategy_digest
+
+    root = directory.resolve()
+    identity = json.loads(read_public_file(root, "identity.json")[0])
+    result = read_diagnostic_report(root)
+    env = result["environment_run"]
+    if not isinstance(env, dict):
+        raise ValueError("The original diagnostic has no completed environment run")
+    public = selected_public(root, identity, env)
+    audited = audit_game(public, identity["game"], measure_costs=True)
+    origin = bounded_origin(root, identity, result, audited)
+    if origin["status"] == "verified_bounded_launch" and (
+            result.get("v18_origin") != origin or result.get("budget_completed_or_won") is not True):
+        raise ValueError("Current launch evidence differs from the bounded capture")
+    material = observed_trace(public, audited)
+    strategy = strategy_digest(tomllib.loads(read_public_file(public, "agent.toml")[0].decode()))
+    usage = {}
+    usage_file = public / "solver-usage.txt"
+    for line in (read_public_file(public, "solver-usage.txt")[0].decode().splitlines() if usage_file.is_file() else ()):
+        line = line.strip()
+        for key, name in (("User time (seconds)", "cpu_user_seconds"), ("System time (seconds)", "cpu_system_seconds"),
+                          ("Maximum resident set size (kbytes)", "peak_rss_kib")):
+            if line.startswith(key + ":"):
+                usage[name] = float(line.split(":", 1)[1])
+    cost = {"cold_capture_through_close_seconds": env["capture_seconds"], "solver_usage": usage,
+            "physical_evidence": audited["physical_evidence"],
+            "stored_public_bytes": sum(f.stat().st_size for f in public.rglob("*") if f.is_file()),
+            "cold_supervisor_start": audited["startup"], "per_action_seconds": audited["per_action"],
+            "action_phase_seconds": {k: {"total": sum(v), "median": statistics.median(v), "observations": len(v)}
+                                     for k, v in audited["timing_seconds"].items()}}
+    summary = {"game_id": audited["game_id"], "build": identity, "effective_strategy_sha256": strategy, "origin": origin,
+        "capability_evidence": audited["capability_evidence"], "distinction_uses": audited["distinction_uses"],
+        "source_unchanged": identity["solver_sources"] == result["solver_sources_at_end"], "cost": cost,
+        "actual_actions": audited["ordinary_actions"], "observed_progress": audited["progress"], "WIN": audited["WIN"],
+        "dispatch_sources": audited["dispatch_sources"], "cross_level_revisions": audited["P45_confirmed_revisions"],
+        "obligation_ledger": audited["P46_current_ledger"], "coverage": audited["action_parameter_reach"]}
+
+    return dict(public=public, trace=material, receipts=audited["receipt_hashes"], summary=summary)
+
+
 def compare(args):
-    from scripts.v18_public_pair import bounded_origin, compare_traces, observed_trace, selected_public
+    from scripts.v18_public_pair import compare_traces
     from scripts.v18_replay_binding import bound_replay
 
-    def arm(directory):
-        root = directory.resolve()
-        identity = json.loads((root / "identity.json").read_bytes())
-        result = read_diagnostic_report(root)
-        env = result["environment_run"]
-        public = selected_public(root, identity, env)
-        audited = audit_game(public, identity["game"], measure_costs=True)
-        origin = bounded_origin(root, identity, result, audited)
-        if origin["status"] == "verified_bounded_launch" and result.get("v18_origin") != origin:
-            raise ValueError("Current launch evidence differs from the bounded capture")
-        material = observed_trace(public, audited)
-        usage = {}
-        usage_file = public / "solver-usage.txt"
-        for line in (usage_file.read_text().splitlines() if usage_file.is_file() else ()):
-            line = line.strip()
-            for key, name in (("User time (seconds)", "cpu_user_seconds"), ("System time (seconds)", "cpu_system_seconds"),
-                              ("Maximum resident set size (kbytes)", "peak_rss_kib")):
-                if line.startswith(key + ":"):
-                    usage[name] = float(line.split(":", 1)[1])
-        cost = {"cold_capture_through_close_seconds": env["capture_seconds"], "solver_usage": usage,
-                "physical_evidence": audited["physical_evidence"],
-                "stored_public_bytes": sum(f.stat().st_size for f in public.rglob("*") if f.is_file()),
-                "cold_supervisor_start": audited["startup"], "per_action_seconds": audited["per_action"],
-                "action_phase_seconds": {k: {"total": sum(v), "median": statistics.median(v), "observations": len(v)}
-                                         for k, v in audited["timing_seconds"].items()}}
-        summary = {"game_id": audited["game_id"], "build": identity, "origin": origin,
-            "capability_evidence": audited["capability_evidence"], "distinction_uses": audited["distinction_uses"],
-            "source_unchanged": identity["solver_sources"] == result["solver_sources_at_end"], "cost": cost,
-            "actual_actions": audited["ordinary_actions"], "observed_progress": audited["progress"], "WIN": audited["WIN"],
-            "dispatch_sources": audited["dispatch_sources"], "cross_level_revisions": audited["P45_confirmed_revisions"],
-            "obligation_ledger": audited["P46_current_ledger"], "coverage": audited["action_parameter_reach"]}
-
-        return dict(public=public, trace=material, receipts=audited["receipt_hashes"], summary=summary)
-
-    arms = {k: arm(getattr(args, k)) for k in ("baseline", "candidate")}
+    arms = {k: checked_capture(getattr(args, k)) for k in ("baseline", "candidate")}
     baseline, candidate = (arms[k]["summary"] for k in ("baseline", "candidate"))
     a, b = baseline["build"], candidate["build"]
     if a["game"] != b["game"] or a["ordinary_action_budget"] != b["ordinary_action_budget"]:
@@ -13232,14 +13255,24 @@ def main():
     record.add_argument("--audit-dir", required=True, type=Path)
     record.add_argument("--claim", required=True)
     record.add_argument("--evidence", required=True, type=Path)
+    verify = sub.add_parser("verify-diagnostic", help="Reopen a completed bounded capture including physical evidence")
+    verify.add_argument("--capture", type=Path, required=True)
+    verify.add_argument("--output", type=Path, required=True)
     pair = sub.add_parser("compare")
     pair.add_argument("--baseline", type=Path, required=True)
     pair.add_argument("--candidate", type=Path, required=True)
     pair.add_argument("--replay", type=Path)
     pair.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    if args.operation == "compare":
-        return compare(args)
+    if args.operation in ("verify-diagnostic", "compare"):
+        captures = (args.capture,) if args.operation == "verify-diagnostic" else (args.baseline, args.candidate)
+        if any(args.output.resolve().is_relative_to(c.resolve()) for c in captures):
+            parser.error("Write the independent report outside the original captures")
+        if args.operation == "compare":
+            return compare(args)
+        summary = checked_capture(args.capture)["summary"]
+        write_json(args.output, summary)
+        return 0 if summary["origin"]["status"] == "verified_bounded_launch" else 1
     if args.operation == "windows":
         from scripts.v14_public_windows import public_action_window_report, public_window_summary
         from tddesc_tools.codex_feedback import project_window_report
