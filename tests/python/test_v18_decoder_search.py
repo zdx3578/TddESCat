@@ -30,11 +30,16 @@ class DecoderSearch(TestCase):
         current = derived_count_keys(rows, 4, [0], [1, 2], search_decoders=True)
         self.assertNotIn("decoder_family", legacy)
         self.assertEqual((legacy["encoded"], current["encoded"]), (24, 16))
-        from tests.bench.v18_query_costs import decoder_work
+        from tests.bench.v18_query_costs import decoder_choice, decoder_work
+        self.assertIsNone(decoder_choice(legacy))
         self.assertFalse(decoder_work(legacy, False))
         work = decoder_work(current, False)
         self.assertEqual((work["decoder_candidates"], work["decoder_collisions"]), (3, 2))
-        self.assertEqual(work["decoder_adopted_smaller"], 1)
+        self.assertEqual(work["decoder_selected_smaller"], 1)
+        self.assertNotIn("decoder_adopted_smaller", work)
+        selected = decoder_choice(current)
+        self.assertEqual((selected["seed"]["cells"], selected["cells"]), (24, 16))
+        self.assertEqual((selected["order"], selected["columns"]), ([1, 2, 0], [1, 2]))
         repeated = decoder_work(current, True)
         self.assertEqual((repeated["decoder_candidates"], repeated["decoder_collisions"]), (0, 0))
         self.assertEqual(repeated["decoder_reuses"], 1)
@@ -46,6 +51,18 @@ class DecoderSearch(TestCase):
             a, b = [rows[i-1] for i in row["source"]]
             self.assertNotEqual(a[-1], b[-1])
             self.assertEqual([c for c in key if a[c] != b[c]], [order[row["column"]-1]])
+
+    def test_smaller_dictionary_may_still_lose_to_the_full_relation(self):
+        from tests.bench.v14_program_process import derived_count_keys
+        from tests.bench.v18_query_costs import decoder_choice
+
+        # The first two rows force a separate index on column 2.
+        rows = [(0, 0, 0, 0), (0, 0, 1, 0), (1, 1, 0, 1), (2, 0, 0, 0), (3, 1, 0, 1)]
+        current = derived_count_keys(rows, 4, [0], [1], search_decoders=True)
+        choice = decoder_choice(current)
+        self.assertEqual((choice["seed"]["cells"], choice["cells"]), (12, 6))
+        self.assertEqual(current["status"], "not_smaller")
+        self.assertFalse(choice["selected_smaller"])
 
     def test_multi_column_seed_is_not_retested(self):
         rows = [(0, 0, 0, 0), (0, 1, 1, 1), (1, 0, 1, 1), (1, 1, 0, 0)]
@@ -120,3 +137,57 @@ class DecoderSearch(TestCase):
             self.assertEqual(len(attempted), len(set(attempted)))
             self.assertEqual(set(attempted) & legal.keys(), minimal)
             self.assertEqual(family["status"], "complete")
+
+
+class DecoderUseArithmetic(TestCase):
+    def test_absent_measurement_is_not_an_empty_measured_domain(self):
+        from scripts.v18_capability_evidence import DistinctionUses
+        from tests.bench.v14_program_process import Evidence
+
+        evidence = Evidence()
+        def summary(version):
+            report = DistinctionUses(version).report(evidence)
+            return report["domains"]["computation"]["smaller_decoder"]
+
+        self.assertIsNone(summary(1))
+        evidence.decoder_choices = {}
+        self.assertIsNone(summary(0))
+        self.assertEqual(summary(1)["selected_operations"], 0)
+
+    def test_distinct_operations_and_both_ends_of_each_reuse(self):
+        from scripts.v18_capability_evidence import decoder_usage
+
+        a, b, c = keys = [(i, i + 10, 1) for i in range(3)]
+        choices = {key: dict(choice=(8, 6), sources={prior}) for key, prior in zip(keys, [None, a, b])}
+        for levels in product(range(3), repeat=3):
+            read = [k for k, n in zip(keys, levels) if n >= 1]
+            adopted = [k for k, n in zip(keys, levels) if n == 2]
+            summary, links = decoder_usage(choices, read * 3, adopted * 2)
+            self.assertEqual(links, {b: a, c: b})
+            self.assertEqual(summary["selected_operations"], 3)
+            self.assertEqual(summary["read_operations"], len(read))
+            self.assertEqual(summary["adopted_operations"], len(adopted))
+            self.assertEqual(summary["verified_transfers"], 2)
+            for name, threshold in (("read_again", 1), ("adopted_again", 2)):
+                expected = sum(min(x, y) >= threshold for x, y in zip(levels, levels[1:]))
+                self.assertEqual(summary[name], expected)
+
+    def test_incomplete_or_ambiguous_origins_do_not_prove_reuse(self):
+        from scripts.v18_capability_evidence import decoder_usage
+
+        self.assertEqual(decoder_usage(None, [], []), (None, {}))
+        a, b, c = keys = [(i, i + 10, 1) for i in range(3)]
+        choices = {a: dict(choice=1, sources=set()), b: dict(choice=1, sources={None, a}),
+                   c: dict(choice=1, sources={a, b})}
+        summary, links = decoder_usage(choices, keys, keys)
+        self.assertEqual(links, {})
+        self.assertEqual(summary["ambiguous_origins"], 2)
+        self.assertEqual(summary["unmeasured_operations"], 1)
+        self.assertEqual(summary["adopted_again"], 0)
+        with self.assertRaises(ValueError):
+            decoder_usage(choices, [b], [a])
+        with self.assertRaises(ValueError):
+            decoder_usage(choices, [(*a[:2], 2)], [])
+        for bad in ((0, 20, 1), (2, 21, 2)):
+            with self.assertRaises(ValueError):
+                decoder_usage({a: choices[a], bad: dict(choice=1, sources={a})}, [], [])

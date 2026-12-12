@@ -72,3 +72,31 @@ end
     @test T.receipt_partition_current(initial,latest,latest)
     @test !T.receipt_partition_current(initial,latest,latest;exact_sources=true)
 end
+
+@testset "普通准备在构图前按完整命令绑定续步和目标" begin
+    # A finite command menu only. Two distinct points share one action id.
+    T=TddESCat
+    point(x,y)=Dict("id"=>6,"x"=>x,"y"=>y)
+    goal(id,a)=(;definition=id,outcome_action=a)
+    a,b,c=point(0,0),point(18,23),point(18,24)
+    ordinary=Dict("id"=>2)
+    calls=T.ConcreteAction[]
+    function evaluate_command(action)
+        push!(calls,T.action_key(action))
+        return (;action,rank=(1,0))
+    end
+    decision=(;ranked=NamedTuple[(;action=a,rank=(2,0)),(;action=ordinary,rank=(1,0))],evaluate_action=evaluate_command)
+    goals=[goal("z",b),goal("a",b),goal("a",b),goal("k",ordinary),
+        goal("outside",point(64,0)),goal("excluded",Dict("id"=>1)),goal("missing",Dict("id"=>6))]
+    rows=T.bind_public_goal_menu!(decision,goals,[2,6],c,3)
+    @test rows==[(;action=ordinary,goals=["k"],continuation=nothing),
+        (;action=b,goals=["a","z"],continuation=nothing),(;action=c,goals=String[],continuation=3)]
+    @test calls==[(6,18,23),(6,18,24)]
+    @test [r.action for r in decision.ranked]==[ordinary,b,c,a]
+    @test all(r->!hasproperty(r,:control_use),decision.ranked)
+    common=T.bind_public_goal_menu!(decision,goals,[2,6],b,3)
+    @test length(common)==2 && common[2]==(;action=b,goals=["a","z"],continuation=3)
+    @test T.bind_public_goal_commands!(decision,goals,nothing,[2,6],nothing)==rows[1:2]
+    @test isempty(T.bind_public_goal_menu!(decision,(),[2],c,3))
+    @test length(calls)==2
+end

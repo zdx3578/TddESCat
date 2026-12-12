@@ -360,8 +360,56 @@ function settle_public_goal_plan!(cursor,note,goal,use,answer,observation;state_
     return (;link,cursor=next,preparation=goal)
 end
 
+"""Bind exact witnessed commands before any autonomous goal projection.
+The shortlist can choose a different representative point on the same
+object. Adding a candidate does not transfer the prior command's grant."""
+function bind_public_goal_commands!(decision,goals,pending,available,before_ref)
+    continuation=nothing
+    expected=nothing
+    if hasproperty(pending,:link)
+        link=pending.link
+        link.event==before_ref || error("Goal binding lost its preceding receipt")
+        if link.status==:supported && link.feedback in ("supported","achieved")
+            expected=isnothing(pending.cursor) ? pending.preparation.outcome_action :
+                concrete_action(pending.cursor.node.action)
+            (link.feedback=="achieved")==isnothing(pending.cursor) &&
+                link.goal==pending.preparation.definition && link.next_action==expected ||
+                error("Goal binding differs from its confirmed branch")
+            continuation=(;link.root_command,previous=before_ref,link.goal)
+        end
+    end
+    return bind_public_goal_menu!(decision,goals,available,expected,continuation)
+end
+
+function bind_public_goal_menu!(decision,goals,available,expected,continuation)
+    requests=Dict{ConcreteAction,Vector{String}}()
+    menu=(actions=available,)
+    legal(a)=!isnothing(a) && legal_projected_experiment(menu,action_key(a)) && concrete_action(action_key(a))==a
+    for goal in goals
+        legal(goal.outcome_action) || continue
+        push!(get!(Vector{String},requests,action_key(goal.outcome_action)),goal.definition)
+    end
+    request=legal(expected) ? action_key(expected) : nothing
+    isnothing(request) || get!(Vector{String},requests,request)
+    rows=NamedTuple[]
+    for key in sort!(collect(keys(requests)))
+        action=concrete_action(key)
+        bind_effect_command!(decision,action)
+        push!(rows,(;action,goals=sort!(unique!(requests[key])),continuation=key==request ? continuation : nothing))
+    end
+    return rows
+end
+
+function current_public_goal_facts(goal,knowledge,obs,history,state_history,before_ref)
+    if goal.condition.kind==:joint_effect_values
+        rows=isnothing(before_ref) ? () : get(knowledge.access.output_events,before_ref,())
+        return (preparation=confirmed_output_membership(goal.condition.rows,rows),)
+    end
+    return projected_goal_relations(goal,(;frame=last(obs.frames),history,obs.available_actions,state_history))
+end
+
 function resume_public_goal(pending,agenda,knowledge,obs,history,decision,coordinates,meters,remaining;
-                            before_ref,observable_successors)
+                            before_ref,observable_successors,explain=false)
     hasproperty(pending,:link) || return (offer=nothing,reason=nothing)
     pending.link.event==before_ref || error("Public goal continuation lost its confirming receipt")
     pending.link.status==:supported || return (offer=nothing,reason=string(pending.link.status))
@@ -370,6 +418,11 @@ function resume_public_goal(pending,agenda,knowledge,obs,history,decision,coordi
     if isnothing(pending.cursor)
         pending.link.feedback=="achieved" && pending.link.next_action==goal.outcome_action ||
             return (offer=nothing,reason="goal_action_unavailable")
+        if explain
+            facts=current_public_goal_facts(goal,knowledge,obs,history,get(decision,:state_history,nothing),before_ref)
+            facts.preparation==proven || return (offer=nothing,reason="goal_action_unavailable",
+                change=(event=before_ref,preparation=string(facts.preparation)))
+        end
         offers=public_goal_offers((goal,),agenda,knowledge,obs,history,decision,coordinates,meters,1;
             before_ref,observable_successors)
         selected=findfirst(o->o.note["operation"]=="apply_public_goal_producer" &&
@@ -382,17 +435,29 @@ function resume_public_goal(pending,agenda,knowledge,obs,history,decision,coordi
     end
     pending.link.feedback=="supported" && pending.link.next_action==concrete_action(pending.cursor.node.action) ||
         return (offer=nothing,reason="goal_suffix_unavailable")
-    checked=live_goal_step(pending.cursor,knowledge,decision,obs;require_successor=true)
-    isnothing(checked.item) && return (offer=nothing,reason=checked.reason)
+    if explain
+        rank=projected_rank(pending.cursor.node)
+        rank<remaining || return (offer=nothing,reason="goal_suffix_unavailable",change=(;rank,remaining))
+    end
+    checked=live_goal_step(pending.cursor,knowledge,decision,obs;require_successor=true,explain)
+    if isnothing(checked.item)
+        rejected=(offer=nothing,reason=checked.reason)
+        change=get(checked,:change,get(checked,:effect_change,get(checked,:receipt_change,nothing)))
+        return explain && !isnothing(change) ? merge(rejected,(;change)) : rejected
+    end
     offer=planned_public_goal_offer(goal,pending.cursor,checked.item,remaining;record_steps=true,previous=before_ref)
-    return (;offer,reason=isnothing(offer) ? "goal_suffix_unavailable" : "offer_next_step")
+    resumed=(;offer,reason=isnothing(offer) ? "goal_suffix_unavailable" : "offer_next_step")
+    return explain && !isnothing(offer) ? merge(resumed,(;checked.live)) : resumed
 end
 
-function public_goal_recheck(pending,reason,choice,before_ref)
+function public_goal_recheck(pending,reason,choice,before_ref;review=nothing)
     hasproperty(pending,:link) || return nothing
     pending.link.event==before_ref || error("Public goal recheck changed its input receipt")
-    return (;pending.link,reason,selected=(;choice.source,choice.question,choice.action,choice.control,
+    record=(;pending.link,reason,selected=(;choice.source,choice.question,choice.action,choice.control,
         qualification=get(choice,:control_use,nothing)))
+    hasproperty(review,:change) && return merge(record,(;review.change))
+    hasproperty(review,:live) && return merge(record,(;review.live))
+    return record
 end
 
 """Offer producers of a witnessed public preparation and the legal command that consumes it."""
@@ -405,11 +470,7 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
     for goal in goals
         first_offer=length(offers)+1
         state_history=get(decision,:state_history,nothing)
-        facts = projected_goal_relations(goal,(;frame=last(obs.frames),history,obs.available_actions,state_history))
-        if goal.condition.kind==:joint_effect_values
-            rows=isnothing(before_ref) ? () : get(knowledge.access.output_events,before_ref,())
-            facts=(preparation=confirmed_output_membership(goal.condition.rows,rows),)
-        end
+        facts=current_public_goal_facts(goal,knowledge,obs,history,state_history,before_ref)
         if all(==(proven),facts)
             index = findfirst(it->it.action == goal.outcome_action,decision.ranked)
             isnothing(index) && continue

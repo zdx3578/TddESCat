@@ -7063,7 +7063,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               output_proofs=None, output_observations=None, joint_certificate=None, output_learning=None,
                               control_use=None, control_uses=None, frontier_preparations=None, projected_distinctions=None,
                               role_bindings=None, residual_omission_readings=None, typed_control_validations=None,
-                              check_at=None, history_transfers=None, history_groups=None, ordered_controls=None):
+                              check_at=None, history_transfers=None, history_groups=None, ordered_controls=None,
+                              numeric_votes=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -7401,6 +7402,10 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             votes = {ref: facts[ref]["status"] for ref in set(c["queries"]) & facts.keys()}
             if question_effects is not None:
                 votes.update({ref: question_effects[ref] for ref in set(c["queries"]) & question_effects.keys()})
+            if numeric_votes and c["reason"] == "distinguish_effect_definitions":
+                for ref in set(c["queries"]) & numeric_votes.keys():
+                    if votes.setdefault(ref, numeric_votes[ref]) != numeric_votes[ref]:
+                        raise ValueError("Numerical experiment and control disagree on the same query")
             for ref, status in votes.items():
                 by_channel[declarations[ref]["channel"]].add(status)
             if any({"supported", "refuted"} <= v for v in by_channel.values()):
@@ -12002,6 +12007,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
     capabilities = CapabilityEvidence(closure_session)
     distinctions = DistinctionUses(closure_session.get("distinction_cover_version", 0))
+    from scripts.v18_revision_readings import NumericRevisions, checked_services, direct_experiments
+    numeric_revisions = NumericRevisions() if closure_session.get("distinction_cover_version") else None
     cost_version = closure_session.get("query_cost_version", 0)
     if type(cost_version) is not int or cost_version not in (0, 1):
         raise ValueError("Unsupported public query cost contract")
@@ -12037,6 +12044,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     joint_outputs = {} if public_goal_plan_version == 3 else None
     if type(public_goal_plan_version) is not int or public_goal_plan_version not in (0,1,2,3):
         raise ValueError("Unsupported public goal plan contract")
+    public_goal_binding_version = closure_session.get("public_goal_binding_version", 0)
+    if type(public_goal_binding_version) is not int or public_goal_binding_version not in (0, 1):
+        raise ValueError("Unsupported public goal binding contract")
+    selected_goal_graph = None
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
     typed_control_validation_version=closure_session.get("typed_control_validation_version",0)
     if type(typed_control_validation_version) is not int or typed_control_validation_version not in (0,1,2):
@@ -12230,6 +12241,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     effect_preparations = (EffectPreparationAudit(tomllib.loads((public/"agent.toml").read_text()),
                                                    version=closure_session.get("effect_preparation_version",1))
                            if new_comparison_version == 3 and not closure_session["frozen"] else None)
+    bind_public_goals = (public_goal_binding_version == 1 and public_goal_plan_version == 3
+                         and effect_preparations is not None and effect_preparations.enabled)
     for path in paths:
         raw = path.read_bytes()
         event = json.loads(raw)
@@ -12252,6 +12265,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
         if not action["id"] and frontier_coverage is not None:
             frontier_coverage.previous=None
         if not action["id"]:
+            selected_goal_graph = None
             if effect_preparations is not None:
                 effect_preparations.reset()
             before_control_outputs=[]
@@ -12377,7 +12391,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 raise ValueError("Unversioned experimental route")
             preparation_before=(preparation_history_version(prior,frontier_coverage,frontier_scopes)
                                 if (projected_preparation or projected_candidates or projected_review or route_claim
-                                    or route_arb.get("effect_route_rejections")) else None)
+                                    or route_arb.get("effect_route_rejections")
+                                    or bind_public_goals and decision.get("public_goal_recheck")) else None)
             preparation_census=(preparation_receipt_reader(frontier_visits,receipt,event["sequence"],
                 frontier_coverage,frontier_scopes)
                 if projected_distinction_version>=7 and (projected_preparation or projected_candidates) else None)
@@ -12489,7 +12504,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 wall_times[-1]["checked_projection"] = checked_projected_sources(
                     decision, event, prior, receipt,
                     partition_visits=frontier_visits if receipt_successor_version>=3 else None, joint_outputs=joint_outputs)
-            if public_goal_plan_version == 3:
+            if public_goal_plan_version == 3 and not (bind_public_goals and not raw_dispatch):
                 from scripts.v14_control_qualification import checked_joint_goal_trace
                 checked_joint_goal_trace(decision, event)
             if public_goal_plan_version >= 2 and "goal_plan" in (decision.get("policy") or {}):
@@ -12521,6 +12536,27 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 effect_preparation = effect_preparations.consume(event, prior, response, decision, prediction, check,
                     raw_dispatch, control_grants, frontier_coverage, frontier_scopes, history_scope,
                     route_evidence=route_evidence)
+            # Revalidate before this action's effect readings can update the typed ledger.
+            goal_recheck = None
+            if public_goal_plan_version:
+                from scripts.v14_control_qualification import checked_goal_recheck
+
+                prior_event = previous[0]
+                prior_decision = decision_at(event["before_ref"]) if prior_event["action"]["id"] else {}
+                prior_check = (effect_check_at(event["before_ref"])
+                               if (prior_decision.get("policy") or {}).get("goal_plan") else {})
+                goal_recheck=checked_goal_recheck(decision,prediction,event,prior_event,prior_decision,prior_check)
+            if bind_public_goals and not raw_dispatch:
+                from scripts.v14_control_qualification import checked_public_goal_bindings
+
+                selected_goal_graph = checked_public_goal_bindings(
+                    decision, prediction, event, prior, prior_decision.get("policy") or {}, goal_recheck, selected_goal_graph,
+                    evidence=route_evidence, coverage=frontier_coverage, scope=history_scope, outputs=joint_outputs)
+            elif ("public_goal_bindings" in decision
+                  or any(k in (goal_recheck or {}) for k in ("live", "change"))):
+                raise ValueError("Goal command binding outside the ordinary autonomous session")
+            else:
+                selected_goal_graph = None
             support_queries = (checked_support_relations(decision,prediction,event,prior,earlier,receipt,
                                                          verified_support_relations,confirmed_support,decision_at=decision_at,require_image=image_version==1)
                                if closure_session.get("cognitive_closure_version",0) >= 17 else set())
@@ -12602,6 +12638,22 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                                         if q.get("numeric_scope") and effect_impact_audit.watched_query(q,current))
             facts = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
+            numerical_reading = None
+            numeric_votes = {}
+            if numeric_revisions is not None:
+                probes = direct_experiments(decision, prediction, event, declared_by_ref)
+                direct = {r for _, refs in probes.values() for r in refs}
+                def check_revision_ports(required):
+                    if not required and not direct:
+                        return ()
+                    ports = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
+                                           previous[0]["action"]["id"], set(), requested=required | direct)
+                    for port in ports:
+                        if port["ref"] in direct:
+                            numeric_votes[port["ref"]] = port["status"]
+                    return ports
+                numerical_reading = numeric_revisions.observe(
+                    event, declared_by_ref, check.get("revisions", ()), requested, uses, check_revision_ports, semantic_digest)
             verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
             if joint_outputs is not None:
                 from scripts.v18_joint_goal import joint_sources
@@ -12662,15 +12714,6 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             scoped_control = None
             scoped_controls = None
             ranked_control = None
-            goal_recheck = None
-            if public_goal_plan_version:
-                from scripts.v14_control_qualification import checked_goal_recheck
-
-                prior_event = previous[0]
-                prior_decision = decision_at(event["before_ref"]) if prior_event["action"]["id"] else {}
-                prior_check = (effect_check_at(event["before_ref"])
-                               if (prior_decision.get("policy") or {}).get("goal_plan") else {})
-                goal_recheck=checked_goal_recheck(decision,prediction,event,prior_event,prior_decision,prior_check)
             if scoped_control_ranking:
                 from scripts.v14_control_qualification import checked_control_ranking
                 ranked_control=checked_control_ranking(decision,check,prediction,event,prior,
@@ -12760,7 +12803,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     projected_distinctions=projected_distinctions,role_bindings=role_bindings,
                     residual_omission_readings=residual_omission_readings,typed_control_validations=typed_control_validations,
                     check_at=effect_check_at,history_transfers=history_transfers,history_groups=control_groups,
-                    ordered_controls=(history_scope,visits) if ordered_version else None)
+                    ordered_controls=(history_scope,visits) if ordered_version else None, numeric_votes=numeric_votes)
+                if numerical_reading is not None:
+                    numerical_reading["services"] = checked_services(
+                        numeric_revisions.later, declared_by_ref, probes, verified_questions)
                 for question,experiment in history_transfers.items():
                     if question not in verified_questions:
                         raise ValueError("Sparse history experiment lost its own public settlement")
@@ -12897,6 +12943,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     window_rows[ref]["policy_conflicts"]=probe_audit
                 if effect_preparation:
                     window_rows[ref]["effect_preparation"] = effect_preparation
+                if numerical_reading is not None:
+                    window_rows[ref]["numeric_revisions"] = numerical_reading
                 if closure_tracked and "learning_effects" in closed:
                     window_rows[ref]["learning_effects"] = closed["learning_effects"]
                     window_rows[ref]["reuse_verified"] = bool(closed["learning_effects"]["reused"] and closed["independent"])
@@ -13012,6 +13060,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
         "cognitive_closure":dict(counts=dict(closure_counts),fixed_cut=action_closure_totals(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),
         "confirmed_resets": reset_count, "observed_public_contexts": len(available),
+        **({"numeric_revisions": numeric_revisions.records} if numeric_revisions is not None else {}),
         "revision_followups":followups, "P24_confirmed_revisions":p24, "P24_scope_withdrawals":withdrawals, "P45_confirmed_revisions": p45, "P46_current_ledger": p46,
         "independently_closed_interventions":p46 and all(r["verdict"] in ("L","R") for r in closure_verdicts),
         "P46_unverified_questions":unverified_questions, "resumed_ledgers": resumed, "obligation_ledger": obligations, "assessed_queries": verified_predictions, "dispatch_sources": dict(sources), "progress": levels,
@@ -13178,6 +13227,7 @@ def checked_capture(directory):
     summary = {"game_id": audited["game_id"], "build": identity, "effective_strategy_sha256": strategy, "origin": origin,
         "capability_evidence": audited["capability_evidence"], "distinction_uses": audited["distinction_uses"],
         "source_unchanged": identity["solver_sources"] == result["solver_sources_at_end"], "cost": cost,
+        "numeric_revisions": audited.get("numeric_revisions"),
         "actual_actions": audited["ordinary_actions"], "observed_progress": audited["progress"], "WIN": audited["WIN"],
         "dispatch_sources": audited["dispatch_sources"], "cross_level_revisions": audited["P45_confirmed_revisions"],
         "obligation_ledger": audited["P46_current_ledger"], "coverage": audited["action_parameter_reach"]}

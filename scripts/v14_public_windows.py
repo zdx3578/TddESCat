@@ -403,6 +403,23 @@ def control_group_outcomes(controls):
     return results
 
 
+def numerical_followups(actions):
+    """Attribute the read only to the window containing its actual confirmation."""
+    records = [(a.get("audit") or {}).get("numeric_revisions") for a in actions]
+    rows = [r for row in records if row for r in row["readings"]]
+    if not rows:
+        return {}
+    total = {field: sum(row[field] for row in rows) for field in ("queries", "supported", "refuted", "unread")}
+    total.update(origins=sorted({row["origin"] for row in rows}),
+                 definitions=len({(row["definition"], row["semantics"]) for row in rows}),
+                 selected_queries=sum(len(row["selected_queries"]) for row in rows),
+                 action_inputs=sum(len(row["action_inputs"]) for row in rows))
+    services = [s for row in records if row for s in row.get("services", ())]
+    total.update(accompanying=len([s for s in services if not s["selected"]]),
+                 accompanying_distinguished=sum(not s["selected"] and bool(s["opposing_pairs"]) for s in services))
+    return {"numeric_followups": total}
+
+
 def learning_effect_counts(actions):
     # The full audit can settle an action later. Do not backfill the original
     # as-of verdict or credit a later adoption to the proposal that led to it.
@@ -718,6 +735,7 @@ def group_action_windows(snapshot, audit, status, *, physical=(), termination=No
             **({"action_object_stability": stability} if stability is not None else {}),
             as_of=latest, termination=terminal, later_adjudications=followups,
             audited_learning=learning_effect_counts(rows), experimental_uses=experimental_use_counts(rows),
+            **numerical_followups(rows),
             policy_conflicts=policy_conflict_counts(rows),
             obligations=question_flow(rows, seen_questions), history=history_events, action_coverage=action_coverage(rows),
             cumulative=dict(ordinary_steps=last["step"], residual_queries=len(residual_ids),
@@ -914,6 +932,13 @@ def public_window_summary(report):
         learning = w.get("audited_learning")
         if learning is not None:
             lines.append("  " + learning_effect_summary(learning))
+        if reads := w.get("numeric_followups"):
+            lines.append(f'  后续检验 {reads["definitions"]} 个修订定义，涉及 {reads["queries"]} 条数值查询，'
+                         f'支持 {reads["supported"]}、反驳 {reads["refuted"]}、未判明 {reads["unread"]}，'
+                         f'主实验引用 {reads["selected_queries"]} 条，行动输入 {reads["action_inputs"]} 条。')
+            if reads["accompanying"]:
+                lines.append(f'  同一命令另有 {reads["accompanying"]} 个伴随问题，'
+                             f'其中 {reads["accompanying_distinguished"]} 个在同一通道上区分了修订后的预测。')
         lines.append("  " + "  ".join(f'{COLORS[f["color"]]} {labels[k]}' for k, f in w["claims"].items()
                                       if k in labels))
         example = w["deepest"]

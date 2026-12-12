@@ -290,25 +290,27 @@ function effect_preparations!(candidates,agenda,obs)
     end
 end
 
+function append_live_projection_reads!(refs,live)
+    # A newly refuted competitor can leave the accepted outcomes unchanged.
+    for row in live.outcomes
+        append!(refs,row.support_reads)
+        append!(refs,row.review_reads)
+        witness=row.receipt_successor
+        isnothing(witness) && continue
+        for group in get(witness,:partition,(witness,)), source in group.sources
+            push!(refs,source.before,source.event)
+        end
+    end
+    append!(refs,(row.event for row in live.census.refuted))
+    return refs
+end
+
 function effect_preparation_reads(capability)
     reads=capability.goal.reads
     if hasproperty(capability,:route)
         route=capability.route
         refs=projected_support_reads!([reads;route.confirmed],route.steps)
-        if hasproperty(capability,:live)
-            # A newly refuted competitor can leave the accepted outcomes
-            # unchanged. Preserve its disproof beside the frozen policy.
-            for row in capability.live.outcomes
-                append!(refs,row.support_reads)
-                append!(refs,row.review_reads)
-                witness=row.receipt_successor
-                isnothing(witness) && continue
-                for group in get(witness,:partition,(witness,)), source in group.sources
-                    push!(refs,source.before,source.event)
-                end
-            end
-            append!(refs,(row.event for row in capability.live.census.refuted))
-        end
+        hasproperty(capability,:live) && append_live_projection_reads!(refs,capability.live)
         return unique!(refs)
     end
     return isnothing(capability.previous) ? reads : unique([reads;capability.previous])

@@ -214,7 +214,7 @@ def checked_joint_policy_edges(steps, proof, successors):
         if len(edges) != len(rows):
             raise ValueError("Joint goal policy dropped or duplicated a projected binding")
         for row, (state, edge) in zip(rows, edges, strict=True):
-            target, rule, evidence = edge["target"], edge["rule"], edge["joint_goal"]
+            target, rule, evidence = edge["target"], edge["rule"], edge.get("joint_goal")
             visible = {k: views[target][k] for k in ("frame", "shape", "actions")}
             label = semantic_digest(visible)
             next_belief = sorted(branches[label])
@@ -228,15 +228,17 @@ def checked_joint_policy_edges(steps, proof, successors):
                     or successor["history_version"] != proof["versions"].get(f"public-history-state-{target}")
                     or any(p["definition_version"] != proof["versions"][rule] for p in row.get("control_proofs", ()))
                     or semantic_digest(row.get("joint_goal")) != semantic_digest(evidence)
-                    or row.get("receipt_successor") != evidence["witness"]):
+                    or (evidence is not None) != ("joint_goal" in inputs)
+                    or evidence is not None and row.get("receipt_successor") != evidence["witness"]):
                 raise ValueError("Joint goal step differs from its original edge, witness or observation")
-            if (successor["prepares"] is not terminal or evidence["terminal"] is not terminal
-                    or terminal and (not evidence["eligible"] or successor["next_action"] != inputs["joint_goal"]["goal_action"])):
+            if (successor["prepares"] is not terminal or evidence is not None and (
+                    evidence["terminal"] is not terminal or terminal and (
+                        not evidence["eligible"] or successor["next_action"] != inputs["joint_goal"]["goal_action"]))):
                 raise ValueError("Joint goal step changed the terminal preparation or goal action")
 
 
-def checked_joint_goal_trace(decision, event):
-    """Bind a V3 joint goal to its selected graph at the original dispatch."""
+def checked_joint_goal_trace(decision, event, *, all_goals=False):
+    """Bind the selected goal to its original graph. Older V3 sessions only require joint goals."""
     from scripts.v14_public_validation import semantic_digest
     from tests.bench.check_real_public import checked_root_consequence
 
@@ -245,7 +247,8 @@ def checked_joint_goal_trace(decision, event):
         return
     goal = note.get("goal")
     preparation = goal.get("preparation") if isinstance(goal, dict) else None
-    if not isinstance(preparation, dict) or preparation.get("kind") != "joint_effect_values":
+    joint = isinstance(preparation, dict) and preparation.get("kind") == "joint_effect_values"
+    if not joint and not all_goals:
         return
     plan = note["goal_plan"]
     if plan["previous"] is not None:
@@ -263,7 +266,7 @@ def checked_joint_goal_trace(decision, event):
             or note["operation"] != "regress_public_goal" or choice["source"] != "public_goal"
             or choice["action"] != event["action"] or choice["subject"] != [goal["definition"], note["operation"], action]
             or domain["before_ref"] != event["before_ref"] or domain["goal_ref"] != goal["definition"]
-            or semantic_digest(proof["projected_inputs"].get("joint_goal")) != semantic_digest(goal)
+            or semantic_digest(proof["projected_inputs"].get("joint_goal")) != semantic_digest(goal if joint else None)
             or root["action"] != action or steps[0]["action"] != action
             or steps[0]["belief"] != sorted(proof["belief"]) or note["projected_state"] != steps[0]["before"]
             or semantic_digest(steps) != note["projected_steps_sha256"]):
@@ -272,6 +275,7 @@ def checked_joint_goal_trace(decision, event):
     checked_root_consequence(root, arb, cache)
     checked_public_branches(steps, goal["goal_action"], goal["level"], plan["rank"])
     checked_joint_policy_edges(steps, proof, cache[ref][0])
+    return proof
 
 
 def checked_goal_plan_step(note, projection, action, prior, event, ports=()):
@@ -496,6 +500,243 @@ def checked_goal_recheck(decision, prediction, event, previous, previous_decisio
                 or not prepares and (feedback!="achieved" or policy["operation"]!="apply_public_goal_producer")):
             raise ValueError("Actual public goal continuation changed its frozen suffix")
     return row
+
+
+def goal_binding_rows(goals, link, available):
+    """Group legal complete commands, retaining every distinct reader of the command."""
+    from scripts.v18_effect_route import concrete
+    from tests.bench.v14_policy_evidence import projected_command_legal
+
+    def command(action):
+        key = tuple(action_key(action))
+        if (all(type(i) is int for i in key) and concrete(key) == action
+                and projected_command_legal(dict(actions=available), key)):
+            return key
+
+    requests = {}
+    for goal in goals:
+        key = command(goal["goal_action"])
+        if key is not None:
+            requests.setdefault(key, set()).add(goal["definition"])
+    resumed = continuation = None
+    if link and link["status"] == "supported" and link["feedback"] in ("supported", "achieved"):
+        resumed = command(link["next_action"])
+        if resumed is None:
+            raise ValueError("Confirmed preparation lost its legal next command")
+        requests.setdefault(resumed, set())
+        continuation = dict(root_command=link["root_command"], previous=link["event"], goal=link["goal"])
+    return [dict(action=concrete(k), goals=sorted(requests[k]), continuation=continuation if k == resumed else None)
+            for k in sorted(requests)]
+
+
+def checked_goal_menu(decision, rows):
+    from scripts.v14_public_validation import semantic_digest
+
+    if semantic_digest(rows) != semantic_digest(decision.get("public_goal_bindings")):
+        raise ValueError("Goal bindings differ from their producers or confirmed branch")
+    if not rows:
+        return
+    required = {tuple(action_key(r["action"])) for r in rows}
+    counts = Counter(tuple(action_key(c["action"])) for c in decision["candidates"])
+    if any(counts[k] != 1 for k in required):
+        raise ValueError("Missing or duplicated complete public goal command in the ranking")
+    for proof in decision["task_arbitration"]["planning_proofs"].values():
+        root = next(set(map(tuple, r["actions"])) for r in proof["enabled"] if r["state"] == 1)
+        if not root and 1 in proof["projected_inputs"]["frontier"] and "public-history-state-1" in proof["versions"]:
+            continue  # No public history successor could be established.
+        if not required <= root:
+            raise ValueError("Projection omitted a goal command that had already been ranked")
+
+
+def checked_public_goal_sources(decision, event, prior, receipt):
+    from scripts.v14_public_validation import semantic_digest
+
+    producers = decision.get("goal_producers")
+    if producers is None:
+        return {}
+    menu = sorted(prior["available_actions"])
+    goals = {}
+    if producers["before_ref"] != event["before_ref"]:
+        raise ValueError("Goal producers refer to a different public input")
+    for goal in producers["goals"]:
+        reads, action = goal["reads"], goal["goal_action"]
+        condition = goal["preparation"]
+        definition = semantic_digest([prior["levels_completed"], goal["source_level"], menu,
+                                      action, condition, sorted(reads)])
+        if (goal["relation"] != "public_advancement" or goal["outcome_query"] != "level_increased_or_win"
+                or goal["level"] != prior["levels_completed"] or definition != goal["definition"]
+                or definition in goals or not reads or len(set(reads)) != len(reads)
+                or any(receipt(ref)[0]["sequence"] >= event["sequence"] for ref in reads)):
+            raise ValueError("Goal changed its definition, menu or original evidence")
+        goals[definition] = goal
+        if condition["kind"] == "admissible_contact":
+            if action["id"] == 6:
+                raise ValueError("A learned contact cannot supply an unobserved click")
+            continue
+        # Outcome relations cite their source after the producer. Rectangles
+        # append the advancing intervention to the original endpoint reads.
+        if len(reads) < 2:
+            raise ValueError("The goal lacks both preparation and advancement evidence")
+        source = reads[-1] if condition["kind"] == "solid_rectangle" else reads[1]
+        trial, after = receipt(source)
+        _, before = receipt(trial["before_ref"])
+        if (trial["action"] != action or trial["completion"] != "confirmed"
+                or before["game_id"] != prior["game_id"] or before["levels_completed"] != goal["source_level"]
+                or sorted(before["available_actions"]) != menu or action["id"] not in menu
+                or not (after["state"] == "WIN" or after["levels_completed"] > before["levels_completed"])
+                or condition["kind"] == "observed_context" and (
+                    reads != [trial["before_ref"], source] or response_context(before) != condition["context"])):
+            raise ValueError("Goal command is not the original advancement intervention")
+    return goals
+
+
+def goal_counterexamples(event, prior, action, coverage, scope, receipt):
+    """Only prior trials of this complete command in the same pre-action history count."""
+    if coverage is None:
+        raise ValueError("Goal continuation lost its ordinary visit history")
+    current = event["event_id"]
+    def history(ref):
+        return coverage.suffix(coverage.rows[ref][0], scope)[0]
+
+    context = response_context(prior)
+    live = history(current)
+    failed = []
+    for ref in coverage.contexts.get(context, ()):
+        if ref == current or coverage.rows[ref][1] != action_key(action) or history(ref) != live:
+            continue
+        trial, result = receipt(ref)
+        if trial["sequence"] >= event["sequence"]:
+            raise ValueError("Goal continuation used a future trial")
+        if result["state"] != "WIN" and result["levels_completed"] <= prior["levels_completed"]:
+            failed.append(ref)
+    return failed
+
+
+def checked_goal_terminal(row, preparation, failed, rejected):
+    """An available, achieved endpoint must produce a ticket or a witnessed qualification failure."""
+    if "live" in row:
+        raise ValueError("Endpoint cannot report a new projecting step")
+    if preparation != PROVEN:
+        if (row["reason"] != "goal_action_unavailable"
+                or row.get("change") != dict(event=row["link"]["event"], preparation=preparation)):
+            raise ValueError("Endpoint changed its preparation reading")
+        return
+    if row["reason"] != "offer_goal_action" or "change" in row:
+        raise ValueError("A proven endpoint was silently skipped")
+    # A qualified action can still be blocked by the role/resource request
+    # independently checked in checked_goal_rejections.
+    if (failed and not rejected or any(r["reason"] != (
+            "missing_qualification" if failed else "missing_control_proof") for r in rejected)):
+        raise ValueError("Endpoint rejection does not match the same-context counterexamples")
+
+
+def changed_goal_receipt(steps, event, visits, receipt):
+    """A joint terminal must also be rechecked on an additional source of the same outcome."""
+    from scripts.v18_effect_route import changed_receipt
+    from tests.bench.v14_policy_evidence import observable_successor, projected_public_history
+
+    for step in steps:
+        difference = changed_receipt([step], event, visits, receipt)
+        if difference:
+            return difference
+        witness = step.get("receipt_successor")
+        if not witness or not (step.get("joint_goal") or {}).get("terminal"):
+            continue
+        sources, target = [], []
+        for ref in visits.get(witness["context"], ()):
+            trial, after = receipt(ref)
+            if trial["sequence"] >= event["sequence"] or trial["action"] != witness["action"]:
+                continue
+            before = trial["before_ref"]
+            _, origin = receipt(before)
+            if (origin["game_id"] != witness["game"] or observable_successor(origin)["frame"] != witness["before"]
+                    or projected_public_history(before, len(witness["history"]), receipt) != witness["history"]):
+                continue
+            sources.append(dict(before=before, event=ref))
+            visible = observable_successor(after)
+            if all(step["successor"][k] == v for k, v in visible.items()):
+                target.append(sources[-1])
+        if target != witness["sources"]:
+            return dict(state=step["before"], action=step["action"], witness=witness, current=sources or None)
+    return None
+
+
+def checked_bound_suffix(row, steps, proof, remaining, decision, event, prediction, evidence):
+    from scripts.v18_effect_route import checked_live_route, route_reads
+
+    reason, rank = row["reason"], steps[0]["rank"]
+    if rank >= remaining:
+        if (reason != "goal_suffix_unavailable" or "live" in row
+                or row.get("change") != dict(rank=rank, remaining=remaining)):
+            raise ValueError("Public suffix lost its reserved final goal command")
+        return
+    offered = reason == "offer_next_step"
+    if (not offered and reason not in ("public_history_changed", "projected_receipt_successor_changed",
+                                       "dependency_changed", "projected_effect_qualification_changed",
+                                       "live_successor_unproved", "frame_patch_changed")
+            or ("live" in row) != offered or ("change" in row) == offered
+            or not isinstance(row.get("live" if offered else "change"), dict)):
+        raise ValueError("Missing or misplaced live proof for the public goal continuation")
+    # Reuse the projection verifier on the exact confirmed subtree. The
+    # continuation's own history is the predecessor, not a new demonstration.
+    cap = dict(goal=dict(reads=[]), route=dict(steps=steps, confirmed=[row["link"]["event"]]))
+    if offered:
+        cap["live"] = row["live"]
+        if not set(route_reads(cap)) <= set(prediction["event_reads"]):
+            raise ValueError("Public continuation lost the live or previously projected supporting reads")
+    elif reason == "projected_receipt_successor_changed":
+        if row["change"] != changed_goal_receipt(steps, event, evidence["visits"], evidence["receipt"]):
+            raise ValueError("Rejected public continuation has no changed successor evidence")
+        return
+    ranking = {tuple(action_key(c["action"])): c["projected_sources"] for c in decision["candidates"]}
+    checked_live_route(cap, proof, {} if offered else row, ranking, event, prediction, **evidence)
+
+
+def checked_public_goal_bindings(decision, prediction, event, prior, parent, row, graph,
+                                 *, evidence, coverage, scope, outputs):
+    """Retain only the original graph of the selected preparation until its last live consumer."""
+    from tests.bench.v14_policy_evidence import observable_successor
+
+    receipt = evidence["receipt"]
+    goals = checked_public_goal_sources(decision, event, prior, receipt)
+    link = row["link"] if row else None
+    rows = goal_binding_rows(goals.values(), link, prior["available_actions"])
+    checked_goal_menu(decision, rows)
+    arb = decision["task_arbitration"]
+    if (any(p["root_consequence"]["domain"]["goal_ref"] not in goals for p in arb["candidates"]
+            if p["source"] == "public_goal" and p.get("root_consequence"))
+            or any(r["goal"] not in goals for r in arb["goal_rejections"] if r["continuation"]["previous"] is None)):
+        raise ValueError("Public projection lost the goal whose outcome command it was preparing")
+    if link:
+        reason = link["status"] if link["status"] != "supported" else link["feedback"]
+        if link["status"] != "supported" or link["feedback"] not in ("supported", "achieved"):
+            if row["reason"] != reason or "change" in row or "live" in row:
+                raise ValueError("Non-confirmation incorrectly activated a public goal binding")
+        elif not graph:
+            raise ValueError("Confirmed public goal lost its original projection")
+        elif link["feedback"] == "achieved":
+            # The current input is read from all actual output values. This
+            # differs from qualifying a future joint terminal, which also
+            # requires every witnessed port to have independent support.
+            typed = [observation for observation, _, _ in outputs.get(link["event"], ())]
+            preparation = preparation_value(parent["goal"]["preparation"], prior,
+                                            receipt(link["event"])[0]["action"], typed=typed)
+            failed = goal_counterexamples(event, prior, link["next_action"], coverage, scope, receipt)
+            rejected = [r for r in arb["goal_rejections"] if r["continuation"]["previous"] is not None]
+            checked_goal_terminal(row, preparation, failed, rejected)
+        else:
+            observed = dict(observable_successor(prior), level=prior["levels_completed"])
+            branch = confirmed_goal_branch(parent["steps"], parent["goal_plan"]["rank"], observed)
+            suffix = policy_suffix(parent["steps"], branch["next_belief"], branch["next_command"])
+            checked_bound_suffix(row, suffix, graph, arb["remaining_actions"], decision, event, prediction, evidence)
+    policy = decision.get("policy") or {}
+    if "goal_plan" not in policy:
+        return None
+    if policy["goal_plan"]["previous"] is not None:
+        return graph  # checked_goal_recheck already matched the complete selected suffix.
+    if goals.get(policy["goal"]["definition"]) != policy["goal"]:
+        raise ValueError("Selected public preparation does not match its frozen goal producer")
+    return checked_joint_goal_trace(decision, event, all_goals=True)
 
 
 def history_evidence(h, raw, ref, receipt):

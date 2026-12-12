@@ -296,21 +296,33 @@ def summarize_count_keys(records, sequence):
                 **examples)
 
 
-def decoder_work(derivation, reused):
-    """Count actual scans separately from adoption of a previously checked key."""
+def decoder_choice(derivation):
+    """Expose the verified key and the order used for its one-based deletion proof."""
     family = derivation.get("decoder_family")
     if not family:
-        return {}
-    seed, trials = family["seed"], family["trials"]
+        return None
+    seed, order = family["seed"], family["order"]
     layout = derivation["layout"]
     entries = derivation["entries"]
     cells = entries * (1 + len(layout["determinant"]) + len(layout["residual"]))
-    require(cells <= seed["cells"], "Decoder search increased its retained dictionary")
+    require(cells <= seed["cells"] and [order[i-1] for i in derivation["decoder"]["selected"]] == layout["determinant"],
+            "Decoder search increased its dictionary or changed its proof order")
+    return dict(order=order, seed=seed, columns=layout["determinant"], entries=entries, cells=cells,
+                selected_smaller=cells < seed["cells"] and derivation["status"] == "lossless")
+
+
+def decoder_work(derivation, reused):
+    """Physical selection alone cannot establish use by a confirmed decision."""
+    choice = decoder_choice(derivation)
+    if choice is None:
+        return {}
+    family = derivation["decoder_family"]
+    seed, trials, cells = choice["seed"], family["trials"], choice["cells"]
     return dict(decoder_reuses=int(reused), decoder_candidates=0 if reused else len(trials),
                 decoder_collisions=0 if reused else sum(t["collision"] is not None for t in trials),
                 decoder_limited=int(family["status"] == "work_limit"),
                 decoder_smaller=int(cells < seed["cells"]),
-                decoder_adopted_smaller=int(cells < seed["cells"] and derivation["status"] == "lossless"),
+                decoder_selected_smaller=int(choice["selected_smaller"]),
                 decoder_seed_cells=seed["cells"], decoder_candidate_cells=cells)
 
 
@@ -438,7 +450,7 @@ def summarize(records):
                 paired_difference_ns=reference-candidate if pairs and wall==inclusive else None)
 
 
-def checked_query_costs(public, refs, original, actions, sequence, outputs):
+def checked_query_costs(public, refs, original, actions, sequence, outputs, *, decoder_choices=None):
     """Reconcile every generation against the published rolling commitment.
 
     Windows use the actual confirmed action index of a before_ref. An interrupted
@@ -520,12 +532,21 @@ def checked_query_costs(public, refs, original, actions, sequence, outputs):
                 require(prefix == cutoff, "Physical query paid for a different public prefix")
                 if kind == "count_distinct":
                     lane, work, comparison, gap = count_cost(detail, body, sample, original, cutoff)
+                    source = None
                     if "key_search" in detail:
                         search = checked_count_key_search(detail,body,cutoff,original,seen_counts,sequence,outputs,
                                                           history=history,sample=sample)
                         key_searches.append(search)
                         work["key_search_"+search["status"]] += 1
                         seen_counts.add(operation)
+                        if history is not None and search["status"] == "reused":
+                            source = (search["previous_cutoff"], search["previous"], search["method"])
+                    if decoder_choices and "count_update" in body:
+                        key = (cutoff, operation, body["count_method"]["program"]["ref"])
+                        if key in decoder_choices:
+                            # Multiple physical calls may produce one immutable operation.
+                            # Keep non-transfer paths as well, even for a repeated address.
+                            decoder_choices[key]["sources"].add(source)
                     if detail["trial"] is not None:
                         family = "count_"+lane
                 else:

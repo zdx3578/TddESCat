@@ -488,6 +488,56 @@ def dispatch_statuses(readings):
             if len(values) == 1 and values <= {"supported", "refuted"}}
 
 
+def decoder_usage(choices, reads, adoptions):
+    """Count distinct (prefix, operation, method) triples, never reading ports or calls."""
+    if choices is None:
+        return None, {}
+    read, adopted = set(reads), set(adoptions)
+    if not adopted <= read <= choices.keys():
+        raise ValueError("A smaller decoder use lost its confirmed reader or selected operation")
+    predecessors = {}
+    ambiguous = unmeasured = 0
+    for key, selected in choices.items():
+        origins = selected["sources"]
+        if not origins:
+            unmeasured += 1
+        elif len(origins) > 1:
+            ambiguous += 1
+        elif None not in origins:
+            # Only a checked, earlier-frame key transfer supplies a source.
+            # The same program on a later frame alone establishes no reuse.
+            previous, = origins
+            if (previous not in choices or previous[0] == key[0] or previous[2] != key[2]
+                    or choices[previous]["choice"] != selected["choice"]):
+                raise ValueError("Decoder transfer changed its source, method or dictionary choice")
+            predecessors[key] = previous
+    return dict(selected_operations=len(choices), read_operations=len(read), adopted_operations=len(adopted),
+                verified_transfers=len(predecessors),
+                read_again=sum(k in read and v in read for k, v in predecessors.items()),
+                adopted_again=sum(k in adopted and v in adopted for k, v in predecessors.items()),
+                ambiguous_origins=ambiguous, unmeasured_operations=unmeasured), predecessors
+
+
+def _decoder_consumers(choices, rows):
+    if choices is None:
+        return None
+    readers = defaultdict(list)
+    for row in rows:
+        choice = row.get("decoder_choice")
+        if choice and choice["selected_smaller"]:
+            key = (row["before"], row["operation"], row["method"])
+            if key not in choices or choices[key]["choice"] != choice:
+                raise ValueError("The decoder reader differs from its checked operation")
+            readers[key].append(row)
+    adopted = {k for k, ports in readers.items() if any(r["adopted"] for r in ports)}
+    summary, predecessors = decoder_usage(choices, readers, adopted)
+    for key, previous in predecessors.items():
+        for row in readers.get(key, ()):
+            row["decoder_previous"] = dict(before=previous[0], operation=previous[1], method=previous[2],
+                                           read=previous in readers, adopted=previous in adopted)
+    return summary
+
+
 class DistinctionUses:
     """Join already independently reconstructed domain proofs with their actual readers."""
 
@@ -589,5 +639,9 @@ class DistinctionUses:
                      "read" if rows else "no_verified_use")
             domains[domain] = dict(state=state, interventions=len({r["event"] for r in rows}),
                                    derivations=len({r["proof"] for r in rows}), readings=rows)
+            if domain == "computation":
+                # Apply original or scoped dispatch qualification before counting adoption.
+                choices = getattr(accounting, "decoder_choices", None) if self.version else None
+                domains[domain]["smaller_decoder"] = _decoder_consumers(choices, rows)
         return dict(version=self.version, domains=domains, scope="verified_readers_only",
                     observed_in_all_domains=all(d["state"] == "read" for d in domains.values()))

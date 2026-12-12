@@ -81,6 +81,7 @@ class Evidence:
         self.join_updates = Counter()
         self.join_consumers = []
         self.distinction_uses = []
+        self.decoder_choices = None
         self.literal_batches = Counter()
         self.query_actions = {}
         self.query_outputs = set()
@@ -1550,10 +1551,13 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
             # and candidates rejected by the size test contribute no use.
             if (update.get("count_synthesis_version") in (1,2) and derived["status"] == "lossless"
                     and method["state"] == "keyed_witnesses"):
+                from tests.bench.v18_query_costs import decoder_choice
+
                 for stage in ("identity","decoder"):
                     cover = derived[stage]
                     if cover["status"] == "covered" and cover["requirements"] and cover["deletion"]:
-                        distinctions[read,stage] = (method["program"]["ref"],cover)
+                        choice = decoder_choice(derived) if dependency == 2 and stage == "decoder" else None
+                        distinctions[read,stage] = (method["program"]["ref"],cover,choice)
         return read
 
     for query in decision.get("effect_declarations", ()):
@@ -1656,11 +1660,12 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
         read_counts.update(links)
         if ref in adopted and settled.get(ref) == "supported":
             adopted_counts.update(links)
-    for (read,stage),(method,cover) in distinctions.items():
+    for (read,stage),(method,cover,choice) in distinctions.items():
         consumer,address = read
         on_distinction(dict(event=event["event_id"],before=before,domain="computation",consumer=consumer,
                             question=address[0],reader=list(address[1:-1]),operation=address[-1],method=method,
-                            adopted=read in adopted_counts,cover=cover,stage=stage))
+                            adopted=read in adopted_counts,cover=cover,stage=stage,
+                            **({"decoder_choice": choice} if choice else {})))
     if (join_reads or folds) and on_joins is not None:
         totals, deliveries = join_consumption(join_reads,adopted,settled)
         if folds:
@@ -2178,8 +2183,11 @@ def guard_search_accounting(public, totals, info, readable):
 
 
 def operation_evidence(public,state,sequence,*,original_sources=None,costs_only=False):
+    from tests.bench.v18_query_costs import checked_query_costs, decoder_choice
+
     rows, order_versions = [],defaultdict(list)
     dependency = count_dependency_version(public)
+    state.decoder_choices = {} if dependency == 2 else None
     # Mandatory count dependencies can outnumber diagnostic samples. Keep a
     # compact index and reload only the two sides of an actual transition.
     count_snapshots, count_changes = {}, []
@@ -2267,6 +2275,11 @@ def operation_evidence(public,state,sequence,*,original_sources=None,costs_only=
                     if readable and output["transition"] is not None:
                         output_changes.append(path.stem)
                 if readable:
+                    if state.decoder_choices is not None:
+                        choice = decoder_choice(update["derivation"])
+                        if choice and choice["selected_smaller"]:
+                            method = info["count_method"]["program"]["ref"]
+                            state.decoder_choices[cutoff, path.stem, method] = dict(choice=choice, sources=set())
                     count_snapshots.setdefault(update["snapshot"], path.stem)
                     if update["change"] is None:
                         state.count_updates[checked_count_changes(update,info["backend"],{})]+=1
@@ -2380,8 +2393,8 @@ def operation_evidence(public,state,sequence,*,original_sources=None,costs_only=
         previous = output["transition"]["operation"]
         outputs = {previous:output_at(previous)} if previous in count_outputs else {}
         state.count_updates[checked_count_output_change(output,outputs,operation_refs)]+=1
-    from tests.bench.v18_query_costs import checked_query_costs
-    state.query_costs = checked_query_costs(public,costs,original,state.query_actions,sequence,state.query_outputs)
+    state.query_costs = checked_query_costs(public,costs,original,state.query_actions,sequence,state.query_outputs,
+                                           decoder_choices=state.decoder_choices)
     compute_transactions(rows,state,sequence)
     for versions in order_versions.values():
         ordered=sorted(versions,key=lambda r:r[0])

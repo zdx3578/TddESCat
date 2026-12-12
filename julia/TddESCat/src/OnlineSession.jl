@@ -1614,6 +1614,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     preservation_feedback_version in (0,1) || error("Unknown preservation feedback version")
     action_comparison_version=get(session_contract,"action_comparison_version",0)
     action_comparison=relation_tasks && action_comparison_version in (1,2,3)
+    public_goal_binding_version=get(session_contract,"public_goal_binding_version",0)
+    public_goal_binding_version===0 || public_goal_binding_version===1 || error("Unknown public goal binding version")
+    bind_public_goals=action_comparison && action_comparison_version==3 && public_goal_plan_version==3 &&
+        public_goal_binding_version==1 && !frozen && !composing
     effect_route_planning=action_comparison && action_comparison_version==3 && !frozen && !composing &&
         get(session_contract,"effect_preparation_version",0)==3
     action_domain_version=relation_tasks ? get(session_contract,"action_domain_coverage_version",0) : 0
@@ -1865,6 +1869,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         shared_goals = relation_tasks ?
             public_preparations(relations,obs,learned_goal,contact_domain;access=knowledge.access,
                 capabilities=action_comparison_version==3 && !composing ? capabilities : nothing) : PublicPreparation[]
+        public_goal_bindings=if bind_public_goals
+            bind_public_goal_commands!(decision,shared_goals,goal_pending,obs.available_actions,rec.before_ref)
+        end
         remaining = remaining_public_actions(rec)
         effect_routes=if effect_route_planning
             (;knowledge,agenda=relations,history,coordinates,meters,root_command=command_id(rec.next_sequence),
@@ -1873,7 +1880,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         effect_offers=effect_preparation_offers(capabilities,goal_pending,decision,obs,rec.before_ref,remaining;
             routes=effect_routes)
         resumed_goal=resume_public_goal(goal_pending,relations,knowledge,obs,history,decision,coordinates,meters,remaining;
-            before_ref=rec.before_ref,observable_successors)
+            before_ref=rec.before_ref,observable_successors,explain=bind_public_goals)
         query_obligations=NamedTuple[]
         goal_offers = public_goal_offers(shared_goals,relations,knowledge,obs,history,decision,
             coordinates,meters,remaining;before_ref=rec.before_ref,observable_successors,receipt_census,
@@ -2516,6 +2523,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             decision_record["online_startup"]=startup_measurement
         end
         isempty(reviews) || (decision_record["projected_successor_reviews"]=reviews)
+        isnothing(public_goal_bindings) || (decision_record["public_goal_bindings"]=public_goal_bindings)
         isempty(query_obligations) || (decision_record["abstract_query_obligations"]=unique(query_obligations))
         if relation_tasks
             decision_record["context_coverage"] = frozen_context_coverage(exploration_frontier,relations,obs)
@@ -2606,6 +2614,12 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                     "binding"=>[],"action"=>item.action,"guard_truth"=>"unknown","query_scope"=>String[],
                     "predicted_values"=>Dict{String,Any}(),"event_reads"=>unique([rec.before_ref;plan_reads]),
                     "enumeration_complete"=>false,"assumptions"=>["open_public_question"]))
+            end
+            if hasproperty(resumed_goal,:live)
+                # A continuation was evaluated during arbitration even when
+                # another owner ultimately dispatched a different command.
+                reviewed=projected_support_reads!(prediction.payload["event_reads"],resumed_goal.offer.note["steps"])
+                unique!(append_live_projection_reads!(reviewed,resumed_goal.live))
             end
             for key in ("circuit_prediction","history_prediction")
                 haskey(decision_record,key) || continue
@@ -2704,7 +2718,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             decision_record["effect_comparison"] = merge(comparison_task,(;baseline=arbitration.without_comparison.action))
         end
         isnothing(policy_note) || (decision_record["policy"] = policy_note)
-        goal_recheck=public_goal_recheck(goal_pending,resumed_goal.reason,selected,rec.before_ref)
+        goal_recheck=public_goal_recheck(goal_pending,resumed_goal.reason,selected,rec.before_ref;review=resumed_goal)
         isnothing(goal_recheck) || (decision_record["public_goal_recheck"]=goal_recheck)
         isnothing(task) || (decision_record["relation_task"] = task)
         if relation_tasks
