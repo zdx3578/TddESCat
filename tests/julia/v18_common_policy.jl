@@ -74,3 +74,48 @@ end
     cancelled=T.goal_invalidation!(cursor,"condition")
     @test all(i->T.plan_ref("pending_action","root",i) in cancelled["invalidated"],union(roots,[2,3]))
 end
+
+@testset "区别一组冲突后重算所有信息分组" begin
+    T=TddESCat
+    scope(dest)=T.SuccessorScope(Set([dest]),T.proven,true,Set{String}())
+    enabled=Dict(i=>Set([i]) for i in 1:4)
+    enabled[5]=Set{Int}()
+    edges=Dict((i,i)=>scope(5) for i in 1:4)
+    labels=Dict(i=>Set([i==5 ? 1 : 0]) for i in 1:5)
+    model=T.PlanningModel(Set(1:5),enabled,edges,labels,Dict{String,String}())
+    queries=[Dict(i=>i>2 for i in 1:4),Dict(i=>iseven(i) for i in 1:4),Dict(3=>false,4=>true)]
+    split=T.policy_read_refinement(model,Set(1:4),Set([5]),queries)
+    @test split.status==:separated && split.readable==[1,2]
+    @test [r.selected for r in split.rounds]==[Int[],[2],[1,2]]
+    @test length(split.groups)==4 && length(split.cover.deletion)==2
+    @test all(g->g.result.action==only(g.members) && g.result.rank==1,split.groups)
+    @test isempty(T.policy_conflict_probes(model,split))
+    still=T.policy_read_refinement(model,Set(1:4),Set([5]),queries[2:3])
+    @test still.status==:unseparated && isempty(T.policy_conflict_probes(model,still))
+end
+
+@testset "主动区别必须在整个信念上具有完整可见后继" begin
+    T=TddESCat
+    enabled=Dict(1=>Set([1,2]),2=>Set([1,2]),3=>Set{Int}(),4=>Set{Int}())
+    scope(dest;closed=true)=T.SuccessorScope(Set([dest]),T.proven,closed,Set{String}())
+    edges=Dict((i,j)=>scope(i==j ? 3 : 4) for i in 1:2 for j in 1:2)
+    labels=Dict(i=>Set([i<=2 ? 0 : i]) for i in 1:4)
+    model=T.PlanningModel(Set(1:4),enabled,edges,labels,Dict{String,String}())
+    refine(;kwargs...)=T.policy_read_refinement(model,Set([1,2]),Set([3]),();kwargs...)
+    split=refine()
+    @test split.status==:unseparated
+    @test T.policy_conflict_probes(model,split)==[(;state=i,other=3-i,action=j,guaranteed=1,disjoint=true)
+        for j in 1:2 for i in 1:2]
+    edges[(2,1)]=T.SuccessorScope(Set([3,4]),T.proven,true,Set{String}())
+    probes=T.policy_conflict_probes(model,refine())
+    @test first(probes).action==2 && first(probes).guaranteed==1
+    @test last(probes).action==1 && last(probes).guaranteed==0 && !last(probes).disjoint
+    edges[(2,1)]=scope(4)
+    @test refine(;max_work=1).status==:work_limit
+    labels[4]=Set([3])
+    @test isempty(T.policy_conflict_probes(model,refine()))
+    labels[4]=Set([4])
+    edges[(2,1)]=scope(4;closed=false)
+    @test refine().status==:incomplete
+    @test isempty(T.policy_conflict_probes(model,refine()))
+end

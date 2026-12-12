@@ -284,6 +284,22 @@ def residual_omission_witnesses(samples, rows, *, scope="observed_residual_parti
     return dict(scope=scope,omissions=omissions)
 
 
+def checked_partition_interface(rewrite, memberships):
+    """Derive all incidences from measured rows, up to a renaming of vertices."""
+    graph = rewrite["graph"]
+    events, classes, output, reader = (graph[k] for k in ("events", "classes", "output", "reader"))
+    vertices = [*events, *classes, output, reader]
+    if (type(rewrite["version"]) is not int or rewrite["version"] != 1 or len(classes) < 2
+            or len(events) != len(memberships) or set(memberships) != set(range(1, len(classes)+1))
+            or any(type(v) is not int for v in vertices) or sorted(vertices) != list(range(1,len(vertices)+1))):
+        raise ValueError("Residual rewrite changed its event, class or output interface")
+    edges = [[v,classes[c-1]] for v,c in zip(events,memberships,strict=True)]
+    edges.extend([c,output] for c in classes)
+    edges.append([output,reader])
+    if digest(graph["edges"]) != digest(sorted(edges)):
+        raise ValueError("Residual rewrite changed a reader or measured case")
+
+
 def verified_residual_partition(expression, samples, proof, *, parent=None, forecasts=None, joint=None):
     from scripts.v14_public_validation import QUANTITY_OUTPUT_ATOMS, role_pair_order
     from tests.bench.v16_relation_evidence import guard_operand_rows, guard_registry
@@ -429,6 +445,9 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
                       for v, r in sorted(cases.items())]
     if (not 1 < len(cases) < len(samples) or len(set(cases.values())) < 2 or proof["cases"] != expected_cases):
         raise ValueError("Residual classes do not follow from the original typed outputs")
+    if "rewrite" in proof:
+        classes = {values:i for i,values in enumerate(sorted(cases),1)}
+        checked_partition_interface(proof["rewrite"], [classes[r[2]] for r in rows])
     scope = proof.get("minimality",{}).get("scope","observed_residual_partition/v1")
     minimality = residual_omission_witnesses(samples,rows,scope=scope)
     if "minimality" in proof and digest(proof["minimality"]) != digest(minimality):
@@ -568,12 +587,15 @@ def verified_typed_source(public, proof, events, ref, *, output_proofs=None, joi
     samples=proof["samples"]
     expression=proof["structure"]
     proof_version=proof["version"]
-    if (type(proof_version) is not int or proof_version not in (1,2) or semantic_digest(samples)!=proof["evidence_ref"] or
+    if (type(proof_version) is not int or proof_version not in (1,2,3) or semantic_digest(samples)!=proof["evidence_ref"] or
             expression["definition"]["stable_id"]!=ref or [s["event"] for s in samples]!=events):
         raise ValueError("Typed construction changed its measured comparison domain")
     partition = proof.get("input_partition")
-    if proof_version == 2 and (not isinstance(partition,dict) or "minimality" not in partition):
+    if proof_version in (2,3) and (not isinstance(partition,dict) or "minimality" not in partition):
         raise ValueError("Typed source evidence lacks its required residual omission witnesses")
+    if ((proof_version == 3) != ("rewrite" in (partition or {}))
+            or proof_version == 3 and partition["minimality"].get("scope") != "observed_residual_partition/v2"):
+        raise ValueError("Typed source evidence lost its graph rewrite")
     entry = expression["definition"]
     body = entry["definition"]["body"]
     ops, defs = guard_registry(

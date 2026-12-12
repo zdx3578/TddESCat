@@ -552,7 +552,8 @@ def checked_abstraction_comparisons(note, event, prior, receipt, refutations=Non
             if witness["sequence"] >= event["sequence"]:
                 raise ValueError("Distinction read a future prediction source")
             sources.add(ref)
-            if not witness["before_ref"]:
+            if not witness["before_ref"] or ("policy_conflict_probe" in note and
+                    row["versions"].get(witness["before_ref"]) != witness["before_ref"]):
                 continue
             _, before = receipt(witness["before_ref"])
             action = witness["action"]
@@ -593,9 +594,9 @@ def checked_observable_distinction(note, found, event, prior, response, receipt,
             raise ValueError("Distinction settled outside its public scene")
         return False, False
     left, right = note["comparisons"]
-    frozen_history = left["source_history_version"]
-    matched = (comparison_input_matches(left, event["before_ref"], prior, receipt)
-               and (frozen_history is None or before_version == frozen_history))
+    inputs = (left, right) if "policy_conflict_probe" in note else (left,)
+    matched = all(comparison_input_matches(c, event["before_ref"], prior, receipt)
+                  and c["source_history_version"] in (None, before_version) for c in inputs)
     successor = observable_successor(response) if response["state"] == "NOT_FINISHED" else None
     key = None if successor is None else successor_key(successor)
     verdicts = [("unknown" if not matched or key is None or row["domain"] != "proven"
@@ -607,6 +608,8 @@ def checked_observable_distinction(note, found, event, prior, response, receipt,
         command=note["command"], history=left["history"], comparisons=note["comparisons"], verdicts=verdicts,
         status="resolved" if resolved else "open", successor=successor,
         separator=abstraction_separator(left, right) if resolved and verdicts[0] == "compatible" else None)
+    if "policy_conflict_probe" in note:
+        expected["policy_conflict_probe"] = note["policy_conflict_probe"]
     if found != expected:
         raise ValueError("Distinction verdict disagrees with the public successor and legal actions")
     return resolved, matched
@@ -804,11 +807,14 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
     def checked_observable():
         found = check.get("abstraction_feedback")
         resolved, _ = checked_observable_distinction(note,found,event,prior,response,receipt,before_version)
-        if found is not None and found["verdicts"][0]=="counterexample" and found["successor"] is not None:
-            source = note["comparisons"][0]
-            register([dict(frame=source["before"],shape=source["source_shape"],actions=source["source_actions"],
+        if found is not None and found["successor"] is not None:
+            scopes = [dict(frame=source["before"],shape=source["source_shape"],actions=source["source_actions"],
                            history=source["history"],history_version=source["source_history_version"],
-                           versions=source["versions"],successors=source["successors"])])
+                           versions=source["versions"],successors=source["successors"])
+                      for i,source in enumerate(note["comparisons"]) if found["verdicts"][i]=="counterexample"
+                      and (i == 0 or "policy_conflict_probe" in note and len(source["successors"]) == 1)]
+            if scopes:
+                register(scopes)
         return resolved
 
     use = [note["goal"]["definition"], note["operation"], command]

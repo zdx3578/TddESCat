@@ -391,6 +391,20 @@ def experimental_use_counts(actions):
                 guard_uses={k: len(v) for k, v in uses.items()})
 
 
+def policy_conflict_counts(actions):
+    """Count later exclusions only at their actual read, including across windows."""
+    counts = Counter()
+    reread = []
+    for row in actions:
+        checked = (row.get("audit") or {}).get("policy_conflicts")
+        if not checked:
+            continue
+        for key in ("problems", "testable", "offered", "selected", "resolved", "revised"):
+            counts[key] += int(checked.get(key, 0))
+        reread.extend(dict(source=ref, event=row["event"]) for ref in checked["reread"])
+    return dict(counts, reread=reread)
+
+
 def termination_state(snapshot, status):
     actions = snapshot["confirmed_actions"]
     resets = snapshot["confirmed_resets"]
@@ -573,6 +587,7 @@ def group_action_windows(snapshot, audit, status, *, physical=(), termination=No
             start=first["step"], end=last["step"], complete=len(rows) == WINDOW_SIZE, actions=rows, resets=scoped_resets,
             as_of=latest, termination=terminal, later_adjudications=followups,
             audited_learning=learning_effect_counts(rows), experimental_uses=experimental_use_counts(rows),
+            policy_conflicts=policy_conflict_counts(rows),
             obligations=question_flow(rows, seen_questions), history=history_events, action_coverage=action_coverage(rows),
             cumulative=dict(ordinary_steps=last["step"], residual_queries=len(residual_ids),
                             definitions_read=len(verified_definitions), pending_identities_seen=len(seen_questions)),
@@ -582,7 +597,7 @@ def group_action_windows(snapshot, audit, status, *, physical=(), termination=No
                              whole_window_cost=None)))
         before_sequence = after_sequence
     return dict(windows=windows, termination=termination, audited_learning=learning_effect_counts(actions),
-                experimental_uses=experimental_use_counts(actions),
+                experimental_uses=experimental_use_counts(actions), policy_conflicts=policy_conflict_counts(actions),
                 action_coverage=action_coverage(actions), source_groups_by_scope=control_group_outcomes(
                     c for row in actions for c in (row.get("audit") or {}).get("controls", ())))
 
@@ -662,6 +677,12 @@ def public_window_summary(report):
                          f'不符 {counts.get("effect_mismatch",0)}，跨边界 {counts.get("effect_boundary",0)}。')
         if uses.get("guard_uses"):
             lines.append('  守卫方法实际读取 ' + '，'.join(f'{k} {v}' for k,v in sorted(uses["guard_uses"].items())))
+        conflicts = w.get("policy_conflicts") or {}
+        if conflicts.get("problems") or conflicts.get("reread"):
+            lines.append(f'  共同策略冲突 {conflicts["problems"]}，可直接区别 {conflicts["testable"]}，'
+                         f'提案 {conflicts["offered"]}，派发 {conflicts["selected"]}，'
+                         f'判明 {conflicts["resolved"]}，新增修订 {conflicts["revised"]}，'
+                         f'后续排除时读取反例 {len(conflicts["reread"])} 次。')
         learning = w.get("audited_learning")
         if learning is not None:
             events = learning["events"]

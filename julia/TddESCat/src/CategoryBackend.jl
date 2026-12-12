@@ -1,4 +1,5 @@
 import Catlab
+import AlgebraicRewriting
 
 const SUPPORT_CATEGORY = Catlab.ACSetCategory(Catlab.CSetCat(Catlab.Graph()))
 
@@ -117,4 +118,96 @@ end
 function check_schema_map(map)
     return (natural=Catlab.is_natural(map; cat=SUPPORT_CATEGORY),
         failures=Catlab.naturality_failures(map; cat=SUPPORT_CATEGORY))
+end
+
+# Pushouts of graphs are computed pointwise. For injections, the two images
+# must cover the apex and intersect exactly on the common interface.
+function check_partition_pushout(i,j,f,g)
+    cat=SUPPORT_CATEGORY
+    source=Catlab.dom[cat]
+    target=Catlab.codom[cat]
+    source(i)==source(j) && target(i)==source(f) && target(j)==source(g) &&
+        target(f)==target(g) || error("Partition rewrite changed a graph boundary")
+    for map in (i,j,f,g)
+        Catlab.is_natural(map;cat) || error("Partition rewrite changed edge incidence")
+    end
+    for sort in (:V,:E)
+        for map in (i,j,f,g)
+            allunique(map[sort](x) for x in Catlab.parts(source(map),sort)) ||
+                error("Partition rewrite identified two distinct parts")
+        end
+        interface=Catlab.parts(source(i),sort)
+        all(x->f[sort](i[sort](x))==g[sort](j[sort](x)),interface) ||
+            error("Partition rewrite changed its interface")
+        shared=Set(f[sort](i[sort](x)) for x in interface)
+        a=Set(f[sort](x) for x in Catlab.parts(source(f),sort))
+        b=Set(g[sort](x) for x in Catlab.parts(source(g),sort))
+        intersect(a,b)==shared && union(a,b)==Set(Catlab.parts(target(f),sort)) ||
+            error("Partition rewrite lost or merged graph parts")
+    end
+    return target(f)
+end
+
+"""Split one shared class by a witnessed partition, preserving the event
+vertices, the public output and its external reader in both DPO squares."""
+function partition_interface_rewrite(memberships::Vector{Int})
+    n=length(memberships)
+    k=length(unique(memberships))
+    k>=2 && all(c->1<=c<=k,memberships) ||
+        throw(ArgumentError("Expected at least two nonempty classes numbered from one"))
+    cat=SUPPORT_CATEGORY
+    port=n+1
+    interface=Catlab.Graph(port)
+    left=Catlab.Graph(port+1)
+    host=Catlab.Graph(port+2)
+    right=Catlab.Graph(port+k)
+    for i in eachindex(memberships)
+        Catlab.add_edge!(left,i,port+1)
+        Catlab.add_edge!(host,i,port+1)
+        Catlab.add_edge!(right,i,port+memberships[i])
+    end
+    Catlab.add_edge!(left,port+1,port)
+    Catlab.add_edge!(host,port+1,port)
+    Catlab.add_edge!(host,port,port+2)
+    for c in 1:k
+        Catlab.add_edge!(right,port+c,port)
+    end
+    l=Catlab.ACSetTransformation(interface,left;V=collect(1:port),E=Int[],cat)
+    r=Catlab.ACSetTransformation(interface,right;V=collect(1:port),E=Int[],cat)
+    m=Catlab.ACSetTransformation(left,host;V=collect(1:port+1),E=collect(1:port),cat)
+    rule=AlgebraicRewriting.Rule(l,r;cat,monic=true)
+    maps=AlgebraicRewriting.rewrite_match_maps(rule,m;cat,check=true)
+    ik,kg,rh,kh=maps[:ik],maps[:kg],maps[:rh],maps[:kh]
+    check_partition_pushout(l,ik,m,kg)
+    result=check_partition_pushout(r,ik,rh,kh)
+
+    # The complement can renumber preserved parts. Read the outside vertex
+    # through K -> G and K -> H instead of assuming any particular ordering.
+    context=Catlab.dom[cat](kg)
+    outside=only(v for v in Catlab.parts(context,:V) if kg[:V](v)==port+2)
+    reader=kh[:V](outside)
+    events=Int[kh[:V](ik[:V](v)) for v in 1:n]
+    output=kh[:V](ik[:V](port))
+    classes=Int[rh[:V](port+c) for c in 1:k]
+    edges=sort!(Tuple{Int,Int}[(result[e,:src],result[e,:tgt]) for e in Catlab.parts(result,:E)])
+    expected=[(events[i],classes[c]) for (i,c) in enumerate(memberships)]
+    append!(expected,((v,output) for v in classes))
+    push!(expected,(output,reader))
+    edges==sort!(expected) || error("Partition rewrite changed a binding or an external edge")
+    return (;events,output,reader,classes,edges)
+end
+
+
+"""Recheck the result by incidence on restore, without repeating DPO search."""
+function verify_partition_interface(graph,memberships)
+    events,classes,output,reader,edges=(graph[k] for k in ("events","classes","output","reader","edges"))
+    vertices=[events;classes;output;reader]
+    length(events)==length(memberships) && length(classes)>=2 &&
+        Set(memberships)==Set(eachindex(classes)) && all(strict_integer,vertices) &&
+        sort!(vertices)==collect(1:length(vertices)) || error("Residual interface changed its vertex partition")
+    expected=[(events[i],classes[c]) for (i,c) in enumerate(memberships)]
+    append!(expected,((c,output) for c in classes))
+    push!(expected,(output,reader))
+    canonical_bytes(edges)==canonical_bytes(sort!(expected)) || error("Residual rewrite changed a port or binding")
+    return true
 end

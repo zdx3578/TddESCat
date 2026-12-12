@@ -40,6 +40,45 @@ class CommonPolicyTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             checked_policy_conflict(self.query)
 
+    def test_information_cells_require_complete_coverage_and_a_restored_policy(self):
+        groups = [dict(signature=[], members=[1, 2], result=self.query["conflict"])]
+        cells = [dict(signature=[i == 1], members=[i], result=dict(status="solved", rank=2, action=[1]))
+                 for i in (2, 1)]
+        ref = dict(version=1, status="separated", roots=[1, 2], columns=self.query["columns"], readable=[1],
+                   rounds=[dict(selected=[], groups=groups), dict(selected=[1], groups=cells)],
+                   groups=cells, cover=self.query["conflict"]["cover"])
+        q = dict(self.query, refinement=ref, probes=[])
+        checked_policy_conflict(q)
+        for alteration in (dict(groups=cells[:1]), dict(readable=[]), dict(rounds=ref["rounds"][:1]),
+                           dict(cover=minimal_distinction_cover([], []))):
+            with self.assertRaises(ValueError):
+                checked_policy_conflict(dict(q, refinement=dict(ref, **alteration)))
+        cells[0]["result"]["action"] = [2]
+        with self.assertRaises(ValueError):
+            checked_policy_conflict(q)
+
+    def test_overlap_keeps_a_branch_on_which_no_core_is_cut(self):
+        proof = dict(self.proof, goal=[3],
+            enabled=[dict(state=i, actions=[[1], [2]] if i < 3 else []) for i in range(1, 6)],
+            observations=[dict(state=i, labels=[label]) for i, label in enumerate("aabcd", 1)],
+            transitions=[dict(state=i, action=[j], successors=children, reads=[], domain="proven",
+                              complete=True, failed=False)
+                         for i,j,children in ((1,1,[3]), (2,1,[3,4]), (1,2,[4]), (2,2,[3]))])
+        core = [1, 2]
+        cover = minimal_distinction_cover([[]], [core])
+        failure = dict(status="conflict", core=core, cover=cover, deletion=[
+            dict(state=i, other=[3-i], action=[3-i], rank=1) for i in core])
+        groups = [dict(signature=[], members=core, result=failure)]
+        ref = dict(version=1, status="unseparated", roots=core, columns=[], readable=[], groups=groups,
+                   rounds=[dict(selected=[], groups=groups)], cover=cover)
+        probes = [dict(state=i, other=3-i, action=[2], guaranteed=1, disjoint=True) for i in core]
+        probes.append(dict(state=1, other=2, action=[1], guaranteed=0, disjoint=False))
+        q = dict(proof=proof, conflict=failure, refinement=ref, columns=[], probes=probes)
+        checked_policy_conflict(q)
+        for broken in (probes[:-1], probes[::-1], [*probes[:-1], dict(probes[-1], guaranteed=1)]):
+            with self.assertRaises(ValueError):
+                checked_policy_conflict(dict(q, probes=broken))
+
     def test_revisited_belief_does_not_replay_the_first_command(self):
         from scripts.v14_control_qualification import checked_public_branches, policy_suffix
         from scripts.v14_public_validation import semantic_digest

@@ -573,7 +573,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
         refutation=control_refutation(control_index,scoped)
         bound_item=linked ? (;g.item.action,chosen=get(g.item,:chosen,nothing)) : g.item
-        if isnothing(refutation) && isnothing(scope) && !hasproperty(g,:capability)
+        probing=haskey(g.note,"policy_conflict_probe")
+        if isnothing(refutation) && isnothing(scope) && !hasproperty(g,:capability) && !probing
             alternatives=get(g.item,:projected_choices,())
             prepared=if linked && !isempty(alternatives)
                 all(r->prepare_use(:public_goal,(;g.item.action,chosen=r.choice),use,identity),alternatives)
@@ -594,6 +595,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             control,contrast=validation || g.note["status"] == "experimental",measure=isnothing(root) ? nothing : root.domain)
         bind_control_use(scoped,refutation;item=g.item,origin=g.note)
         hasproperty(g,:capability) && (proposals[end]=merge(last(proposals),(;g.capability)))
+        probing && (proposals[end]=merge(last(proposals),(policy_conflict_probe=g.note["policy_conflict_probe"],)))
         if !isnothing(root)
             proposals[end]=merge(last(proposals),(;root_consequence=root))
             planning_proofs[root.domain.projection]=g.root_proof

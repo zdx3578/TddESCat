@@ -240,6 +240,79 @@ function common_policy_conflict(model,belief,goal,queries;max_work=nothing)
     return (;status=:conflict,core,deletion,cover)
 end
 
+"""Recheck every nonempty information cell. A column that splits one
+minimal conflict need not restore a policy on the rest of the belief.
+Use only predicates readable across the whole input. The result describes
+the cost of information, never authority to branch on a hidden state."""
+function policy_read_refinement(model,belief,goal,queries;max_work=nothing,initial=nothing)
+    roots=sort!(collect(belief);by=repr)
+    columns=[[get(q,s,nothing) for s in roots] for q in queries]
+    readable=findall(col->all(x->x isa Bool,col),columns)
+    clauses=BitSet[]
+    cores=NamedTuple[]
+    selected=Int[]
+    rounds=NamedTuple[]
+    groups=NamedTuple[]
+    answer(status)=(;version=1,status,roots,columns,readable,rounds,groups,
+        cover=minimal_distinction_cover(clauses;sources=[c.core for c in cores]))
+    isempty(roots) && return answer(:empty_belief)
+    while true
+        cells=Dict{Tuple,Vector{eltype(roots)}}()
+        for (i,state) in enumerate(roots)
+            key=Tuple(columns[j][i] for j in selected)
+            push!(get!(() -> eltype(roots)[],cells,key),state)
+        end
+        groups=NamedTuple[]
+        failed=NamedTuple[]
+        for signature in sort!(collect(keys(cells)))
+            members=cells[signature]
+            result=isempty(rounds) && !isnothing(initial) ? initial :
+                common_policy_conflict(model,Set(members),goal,queries;max_work)
+            push!(groups,(;signature,members,result))
+            result.status==:conflict && push!(failed,result)
+        end
+        push!(rounds,(;selected,groups))
+        stop=findfirst(g->g.result.status ∉ (:solved,:conflict),groups)
+        isnothing(stop) || return answer(groups[stop].result.status)
+        isempty(failed) && return answer(isempty(selected) ? :common_policy : :separated)
+        for result in failed
+            # A previously hit core cannot be monochromatic under this cover.
+            any(c->c.core==result.core,cores) && error("Policy refinement repeated an already separated conflict")
+            push!(cores,result)
+            push!(clauses,intersect(BitSet(readable),BitSet(only(result.cover.requirements).columns)))
+        end
+        cover=minimal_distinction_cover(clauses;sources=[c.core for c in cores])
+        cover.status==:covered || return answer(:unseparated)
+        selected=cover.selected
+    end
+end
+
+"""A direct observable test must be legal and fully interpretable at
+every root. Put the falsifiable side first for the existing refutation
+reader. Retain overlaps, including observations that settle neither side."""
+function policy_conflict_probes(model,refinement)
+    probes=NamedTuple[]
+    refinement.status==:unseparated || return probes
+    cores=[g.result.core for g in refinement.groups if g.result.status==:conflict]
+    for action in sort!(collect(common_actions(model,refinement.roots));by=repr)
+        view=observable_successors(model,refinement.roots,action)
+        view.complete || continue
+        labels=Dict(s=>Set(keys(observable_successors(model,[s],action).branches)) for s in refinement.roots)
+        # A core is cut on a branch if at least one of its members is
+        # incompatible with that observation. No probability prior is assumed.
+        guaranteed=minimum(count(c->any(s->o ∉ labels[s],c),cores) for o in keys(view.branches))
+        for core in cores
+            for left in core, right in core
+                left==right && continue
+                length(labels[left])==1 && !issubset(labels[right],labels[left]) || continue
+                push!(probes,(;state=left,other=right,action,guaranteed,
+                    disjoint=isdisjoint(labels[left],labels[right])))
+            end
+        end
+    end
+    return sort!(unique(probes);by=p->(-p.guaranteed,!p.disjoint,repr(p.action),repr(p.state),repr(p.other)))
+end
+
 function planning_wire(model::PlanningModel{S,A,O},belief,goal,max_work) where {S,A,O}
     states=sort!(collect(model.states);by=repr)
     return (;states,max_work,goal=sort!(collect(goal);by=repr),belief=sort!(collect(belief);by=repr),

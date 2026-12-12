@@ -444,7 +444,8 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
             end
         end
         witness = abstraction_experiment(result.projection,decision,goal;
-            knowledge,obs,remaining,observable_successors,receipt_census)
+            knowledge,obs,remaining,observable_successors,receipt_census,
+            conflict_probes=compare_actions && !isnothing(query_obligations))
         isnothing(witness) || push!(offers,witness)
         if !isnothing(result.cursor)
             live=live_goal_step(result.cursor,knowledge,decision,obs;require_successor=!isnothing(plan_command))

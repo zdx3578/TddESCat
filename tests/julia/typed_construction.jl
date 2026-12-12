@@ -791,7 +791,7 @@ end
                 e["typed_evidence"]["question"]==q
         end
         proof=only(published)
-        @test proof["typed_evidence"]["version"]==2
+        @test proof["typed_evidence"]["version"]==3
         @test proof["typed_evidence"]["input_partition"]["minimality"]==T.parse_json(T.JSON.json(split.minimality))
         adoption=only(r for r in results if r.definition==proof["stable_id"] && r.question==q)
         @test length(adoption.evidence.supported)==4
@@ -1756,13 +1756,17 @@ end
         earlier_library=current
         record=only(e for e in current.evidence if get(get(e,"typed_evidence",Dict()),"question",nothing)==key &&
             get(get(e["typed_evidence"],"input_partition",Dict()),"version",nothing)==2)
-        @test record["typed_evidence"]["version"]==2
+        @test record["typed_evidence"]["version"]==3
         @test record["typed_evidence"]["input_partition"]["minimality"]==T.parse_json(T.JSON.json(part.minimality))
         function verify_replacement(other)
             rows=[e===record ? other : e for e in current.evidence]
             T.verify_constructed_sources(rows,current.signature,current.snapshot.entries)
         end
         old_record=deepcopy(record)
+        delete!(old_record["typed_evidence"]["input_partition"],"rewrite")
+        @test_throws ErrorException verify_replacement(old_record)
+        old_record["typed_evidence"]["version"]=2
+        @test verify_replacement(old_record)
         delete!(old_record["typed_evidence"]["input_partition"],"minimality")
         @test_throws ErrorException verify_replacement(old_record)
         old_record["typed_evidence"]["version"]=1

@@ -413,7 +413,7 @@ residual_proof_sources(samples) = [(event=s["event"],rows=Tuple.(s["rows"]),expe
         command=s["command"],previous_action=s["previous_action"],interface_rows=s["interface_rows"],
         numeric_scope=get(s,"numeric_scope",nothing)) for s in samples]
 
-function verified_residual_partition(sources,attributes,residuals,partition)
+function verified_residual_partition(sources,attributes,residuals,partition;rewrite=nothing)
     possible=[parse_json(JSON.json(a.attribute)) for a in attributes]
     declared=partition["version"]==1 ? [partition["attribute"]] : partition["attributes"]
     selected=[findfirst(==(a),possible) for a in declared]
@@ -425,6 +425,20 @@ function verified_residual_partition(sources,attributes,residuals,partition)
     isnothing(conflict) || error("A residual partition has conflicting classes")
     measured=measured_residual_partition(sources,attributes,fine,residuals,columns,cells)
     isnothing(measured) && error("A residual partition is redundant or has no shared measured correction")
+    if !isnothing(rewrite) || haskey(partition,"rewrite")
+        # Cases are ordered by the measured input tuples, independently of
+        # graph vertex addresses. The i-th boundary vertex reads sample i.
+        cases=Dict(c.values=>i for (i,c) in enumerate(measured.cases))
+        memberships=Int[cases[Tuple(row[j] for j in columns)] for row in fine]
+        if !isnothing(rewrite)
+            rewrite[]=(;version=1,graph=partition_interface_rewrite(memberships))
+        end
+        if haskey(partition,"rewrite")
+            proof=partition["rewrite"]
+            proof["version"]===1 || error("Unknown residual rewrite")
+            verify_partition_interface(proof["graph"],memberships)
+        end
+    end
     return measured
 end
 
@@ -481,30 +495,30 @@ function verified_before_residual_relations(image,ids,family,samples)
     return measured
 end
 
-function verify_base_residual_partition(image,family,partition,samples;before=())
+function verify_base_residual_partition(image,family,partition,samples;before=(),rewrite=nothing)
     sources=residual_proof_sources(samples)
     all(s->length(s.rows)==1,sources) || error("A role residual requires unambiguous source bindings")
     columns=output_columns(family)
     (;base,residuals)=base_output_residuals(family,columns,sources)
     attributes=residual_source_attributes(sources,columns;before)
-    measured=verified_residual_partition(sources,attributes,residuals,partition)
+    measured=verified_residual_partition(sources,attributes,residuals,partition;rewrite)
     rebuilt=residual_output_image(base,columns,measured;catalog=image)
     return verify_residual_image(image,partition,rebuilt)
 end
 
-function verify_parent_residual_partition(image,parent,partition,samples,forecasts;before=())
+function verify_parent_residual_partition(image,parent,partition,samples,forecasts;before=(),rewrite=nothing)
     registry,_=registry_from(image.signature,image.library)
     output=query_columns(image.signature,registry[parent]["output"])
     sources=residual_proof_sources(samples)
     attributes=residual_source_attributes(sources,output;parent,forecasts,before)
     residuals=[output_row_residual(output,forecasts[s.event],s.expected) for s in sources]
-    measured=verified_residual_partition(sources,attributes,residuals,partition)
+    measured=verified_residual_partition(sources,attributes,residuals,partition;rewrite)
     probe=merge(image,(;program=wire_text(wire_call(parent,[wire_slot(0)])),prediction_probe=parent))
     rebuilt=residual_output_image(probe,output,measured)
     return verify_residual_image(image,partition,rebuilt)
 end
 
-function verify_joint_residual_partition(image,parents,partition,samples,readings;before=())
+function verify_joint_residual_partition(image,parents,partition,samples,readings;before=(),rewrite=nothing)
     baseline=findfirst(==(partition["baseline"]),parents)
     isnothing(baseline) && error("A joint residual must retain its original baseline")
     registry,_=registry_from(image.signature,image.library)
@@ -519,7 +533,7 @@ function verify_joint_residual_partition(image,parents,partition,samples,reading
         parse_json(JSON.json(a.attribute)) in partition["attributes"]]
     (;attributes,residuals)=joint_residual_inputs(headers,parents,inputs,getproperty.(sources,:expected),baseline;
         before=selected)
-    measured=verified_residual_partition(sources,attributes,residuals,partition)
+    measured=verified_residual_partition(sources,attributes,residuals,partition;rewrite)
     operands=[(term=registered_pattern(arg),sort=sort) for (arg,sort) in zip(body["args"][1:length(parents)],sorts)]
     rebuilt=joint_residual_image(image.signature,image.library,operands,output,headers,parents,baseline,measured)
     return verify_residual_image(image,partition,rebuilt)
@@ -607,7 +621,9 @@ function verify_constructed_sources(rows,signature,entries;methods=(),guard_read
             parents=output_prediction_parents(def["body"],registry,defs)
             partition=get(proof,"input_partition",nothing)
             version=proof["version"]
-            (version===1 || version===2 && !isnothing(partition) && haskey(partition,"minimality")) ||
+            (version===1 || (version===2 || version===3) && !isnothing(partition) && haskey(partition,"minimality")) &&
+                (version===3)==(!isnothing(partition) && haskey(partition,"rewrite")) &&
+                (version!==3 || get(partition["minimality"],"scope",nothing)=="observed_residual_partition/v2") ||
                 error("Typed source evidence lacks its required residual omission witnesses")
             measured_before=!isnothing(partition) && partition["version"] in (6,7)
             layout=registry[def["body"]["operator"]]["descriptor"]["layout"]

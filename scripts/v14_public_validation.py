@@ -651,7 +651,13 @@ def checked_projected_sources(decision, event, prior, receipt):
     from tests.bench.v14_policy_evidence import projected_state_observed
 
     ranking = {tuple(action_key(row["action"])): row["projected_sources"] for row in decision["candidates"]}
-    for digest, proof in decision["task_arbitration"].get("planning_proofs", {}).items():
+    proofs = dict(decision["task_arbitration"].get("planning_proofs", {}))
+    for row in decision.get("abstract_query_obligations") or ():
+        gap = row["gap"]
+        if gap["reason"] == "common_policy_conflict" and "refinement" in gap["query"]:
+            proof = gap["query"]["proof"]
+            proofs[semantic_digest(proof)] = proof
+    for digest, proof in proofs.items():
         if digest != semantic_digest(proof) or "projected_inputs" not in proof:
             raise ValueError("Goal projection lost its frozen candidates")
         projection_guarantees(proof)
@@ -689,9 +695,130 @@ def checked_projected_sources(decision, event, prior, receipt):
                     raise ValueError("Projected successor has no earlier matching public receipt")
 
 
+def checked_policy_refinement(query):
+    """Re-solve every information cell. Only the original belief is a frozen projection."""
+    from tests.bench.check_real_public import projection_guarantees
+
+    proof, ref = query["proof"], query["refinement"]
+    roots, columns = sorted(proof["belief"], key=str), ref["columns"]
+    if (not roots or len(set(roots)) != len(roots) or ref["version"] != 1 or ref["roots"] != roots
+            or any(len(c) != len(roots) or any(v is not None and type(v) is not bool for v in c) for c in columns)):
+        raise ValueError("Invalid policy refinement domain")
+    successor, ranks, missing, stopped = projection_guarantees(proof)
+    if missing or stopped or frozenset(roots) in ranks:
+        raise ValueError("Unproved initial policy failure")
+    wire = {k: v for k, v in proof.items() if k != "projected_inputs"}
+    position = {s: i for i, s in enumerate(roots)}
+    readable = [j for j, c in enumerate(columns, 1) if None not in c]
+    if ref["readable"] != readable:
+        raise ValueError("Unobserved column used as a distinction")
+
+    def restriction(core):
+        return [[c[position[s]] for s in core] for c in columns]
+
+    def inspect(group):
+        future, ranks, missing, interrupted = projection_guarantees(dict(wire, belief=group))
+        rank = ranks.get(frozenset(group))
+        return (("solved" if rank is not None else "work_limit" if interrupted else
+                 "incomplete" if missing else "conflict"), rank, ranks, future)
+
+    def verify(group, result):
+        status, rank, ranks, future = inspect(group)
+        if status == "solved":
+            if result["status"] != status or result["rank"] != rank:
+                raise ValueError("The policy rank of a refined cell changed")
+            if rank == 0:
+                if result["action"] is not None:
+                    raise ValueError("A reached cell claimed a command")
+            else:
+                branches, _ = future(group, tuple(result["action"]))
+                if not branches or any(ranks.get(child, rank) >= rank for child in branches.values()):
+                    raise ValueError("Unsolved observable branch in a refined cell")
+            return
+        core = list(group)
+        if status == "conflict":
+            for state in group:
+                if len(core) == 1:
+                    break
+                rest = [s for s in core if s != state]
+                outcome = inspect(rest)[0]
+                if outcome == "conflict":
+                    core = rest
+                elif outcome != "solved":
+                    status = outcome
+                    break
+        if status != "conflict":
+            if result != dict(status=status):
+                raise ValueError("Unfinished search used as a distinction")
+            return
+        if result["core"] != core:
+            raise ValueError("Conflict reduction changed its source cell")
+        checked_policy_conflict(dict(proof=dict(wire, belief=group), conflict=result, columns=restriction(core)))
+
+    selected, clauses, sources = [], [], []
+    outcome = None
+    for step in ref["rounds"]:
+        if outcome is not None or step["selected"] != selected:
+            raise ValueError("Invalid refinement progression")
+        cells = {}
+        for i, state in enumerate(roots):
+            cells.setdefault(tuple(columns[j-1][i] for j in selected), []).append(state)
+        if len(step["groups"]) != len(cells):
+            raise ValueError("Incomplete partition of the original belief")
+        failures = []
+        for signature, group in zip(sorted(cells), step["groups"], strict=True):
+            if group["signature"] != list(signature) or group["members"] != cells[signature]:
+                raise ValueError("Refined policy cell changed its evidence")
+            result = group["result"]
+            verify(group["members"], result)
+            if result["status"] == "conflict":
+                failures.append(result)
+            elif result["status"] != "solved" and outcome is None:
+                outcome = result["status"]
+        if outcome is not None:
+            continue
+        if not failures:
+            outcome = "separated" if selected else "common_policy"
+            continue
+        for failure in failures:
+            core = failure["core"]
+            if core in sources:
+                raise ValueError("Repeated policy conflict")
+            sources.append(core)
+            clauses.append([j for j, c in enumerate(restriction(core), 1) if j in readable and len(set(c)) > 1])
+        selected = minimal_distinction_cover(clauses, sources)["selected"]
+        if not selected:
+            outcome = "unseparated"
+    if (not outcome or ref["status"] != outcome or ref["groups"] != ref["rounds"][-1]["groups"]
+            or query["conflict"] != ref["rounds"][0]["groups"][0]["result"]
+            or query["columns"] != restriction(query["conflict"]["core"])
+            or ref["cover"] != minimal_distinction_cover(clauses, sources)):
+        raise ValueError("Incorrect refinement stopping condition or deletion witness")
+    probes = []
+    if outcome == "unseparated":
+        enabled = {r["state"]: set(map(tuple, r["actions"])) for r in proof["enabled"]}
+        actions = sorted(set.intersection(*(enabled[s] for s in roots)), key=repr)
+        cores = [g["result"]["core"] for g in ref["groups"] if g["result"]["status"] == "conflict"]
+        for action in actions:
+            branches = successor(roots, action)[0]
+            if not branches:
+                continue
+            labels = {s: set(successor([s], action)[0]) for s in roots}
+            guaranteed = min(sum(not all(o in labels[s] for s in c) for c in cores) for o in branches)
+            probes.extend(dict(state=a, other=b, action=list(action), guaranteed=guaranteed,
+                               disjoint=labels[a].isdisjoint(labels[b])) for core in cores for a in core for b in core
+                          if len(labels[a]) == 1 and labels[b] - labels[a])
+        probes.sort(key=lambda p: (-p["guaranteed"], not p["disjoint"], repr(tuple(p["action"])),
+                                   str(p["state"]), str(p["other"])))
+    if query["probes"] != probes:
+        raise ValueError("Distinction experiment lacks complete public alternatives")
+
+
 def checked_policy_conflict(query):
     from tests.bench.check_real_public import projection_guarantees
 
+    if "refinement" in query:
+        return checked_policy_refinement(query)
     proof, witness = query["proof"], query["conflict"]
     core = witness["core"]
     if not core or len(set(core)) != len(core) or not set(core) <= set(proof["belief"]):
@@ -716,11 +843,109 @@ def checked_policy_conflict(query):
             future, _ = successor(subset, tuple(row["action"]))
             if not future or any(ranks.get(child, row["rank"]) >= row["rank"] for child in future.values()):
                 raise ValueError("Deletion witness does not restore a common policy")
-    if any(len(col) != len(core) or any(type(v) is not bool for v in col) for col in query["columns"]):
+    if any(len(col) != len(core) or any(v is not None and type(v) is not bool for v in col) for col in query["columns"]):
         raise ValueError("Incomplete columns in a policy conflict")
-    varying = [i for i, values in enumerate(query["columns"], 1) if len(set(values)) > 1]
+    varying = [i for i, values in enumerate(query["columns"], 1) if None not in values and len(set(values)) > 1]
     if minimal_distinction_cover([varying], [core]) != witness["cover"]:
         raise ValueError("Policy conflict lost its minimal column witnesses")
+
+
+def checked_conflict_experiments(decision, obligations, required):
+    """Tie each offered and dispatched probe to its actual root conflict and retained sources."""
+    from tests.bench.v14_computation_process import action_key
+
+    problems = {}
+    for row in obligations or ():
+        gap = row["gap"]
+        if gap["reason"] != "common_policy_conflict":
+            continue
+        q = gap["query"]
+        if not required and "refinement" not in q:
+            continue
+        proof = q["proof"]
+        if ("refinement" not in q or "projected_inputs" not in proof or gap["state"] != q["conflict"]["core"][0]
+                or len(row["reads"]) != len(q["refinement"]["columns"])
+                or not set(row["reads"]) <= proof["versions"].keys()):
+            raise ValueError("Policy conflict missing its frozen view")
+        # Factored roots are copies of the same public input. No learned
+        # predicate on that view may distinguish a hidden rule identity.
+        roots = set(proof["belief"])
+        views = proof["projected_inputs"]["views"]
+        if (any(len(set(c)) != 1 or None in c for c in q["refinement"]["columns"])
+                or len({semantic_digest(v["history"]) for v in views if v["id"] in roots}) != 1):
+            raise ValueError("Hidden rule read as a public distinction")
+        # A union alone would allow copying a convenient root or losing
+        # a rival. Each root fixes exactly one edge of one original action.
+        bindings = {(b["state"], tuple(b["action"])): b for b in proof["projected_inputs"]["bindings"]}
+        transitions = {(r["state"], tuple(r["action"])): r for r in proof["transitions"]}
+        original = {a:b for (s,a),b in bindings.items() if s == 1}
+        split = [(a, edge) for a, b in sorted(original.items())
+                 if transitions[1,a]["complete"] and len(b["edges"]) > 1 for edge in b["edges"]]
+        if len(roots) != len(split) or 1 in roots:
+            raise ValueError("Policy conflict altered the root factorization")
+        for state, (action, edge) in zip(sorted(roots), split, strict=True):
+            for a, b in original.items():
+                step = transitions[1,a]
+                bound = bindings.get((state, a))
+                fixed = a == action
+                if (bound is None or bound.get("binding") != (edge["rule"] if fixed else None)
+                        or bound["edges"] != ([edge] if fixed else b["edges"])
+                        or transitions[state, a] != dict(step, state=state,
+                            successors=[edge["target"]] if fixed else step["successors"])):
+                    raise ValueError("A conflict root changed a competing command or successor")
+        problems[row["goal"],semantic_digest(q)] = q
+    candidates = (decision.get("task_arbitration") or {}).get("candidates", ())
+    offered = {}
+    for p in candidates:
+        if "policy_conflict_probe" not in p:
+            continue
+        marker = dict(p["policy_conflict_probe"])
+        key = p["subject"][0],marker.pop("problem")
+        q = problems.get(key)
+        mark = p.get("projected_distinction") or {}
+        if (not q or marker not in q["probes"] or p["source"] != "public_goal" or p["control"] or not p["contrast"]
+                or p["subject"] != [key[0],"test_control_abstraction",marker["action"]]
+                or action_key(p["action"]) != marker["action"] or mark.get("phase") != "intervention"
+                or mark["digest"] is not None or p["question"] != semantic_digest(["public_goal",
+                    [p["subject"],mark["question"],"intervention",None,None]])):
+            raise ValueError("Policy experiment escaped its original conflict or claimed control")
+        offered[p["question"]] = p, q
+    contracts = [c for c in decision.get("question_contracts", ()) if c.get("policy_conflict_probe")]
+    note = decision.get("policy") or {}
+    selected = note.get("policy_conflict_probe")
+    if selected is None:
+        if contracts or any(c["question"] in offered for c in decision.get("question_contracts", ())):
+            raise ValueError("Policy experiment lost its service ticket")
+    else:
+        if len(contracts) != 1 or contracts[0]["question"] not in offered:
+            raise ValueError("Policy experiment was not offered and frozen")
+        contract = contracts[0]
+        p, q = offered[contract["question"]]
+        if (selected != p["policy_conflict_probe"] or selected != contract["policy_conflict_probe"]
+                or not p["ready"] or note["status"] != "experimental" or note["operation"] != "test_control_abstraction"
+                or note["command"] != selected["action"] or note["command"] != action_key(decision["action"])
+                or note["witness_state"] != selected["state"] or note["competing_state"] != selected["other"]):
+            raise ValueError("Experiment changed its command or pair")
+        proof = q["proof"]
+        inputs = proof["projected_inputs"]
+        views = {row["id"]: row for row in inputs["views"]}
+        for state, row in zip((selected["state"], selected["other"]), note["comparisons"], strict=True):
+            binding, = (b for b in inputs["bindings"] if b["state"] == state and b["action"] == selected["action"])
+            effect, = (e for e in proof["transitions"] if e["state"] == state and e["action"] == selected["action"])
+            labels = {semantic_digest({k:views[t][k] for k in ("frame","shape","actions")}) for t in effect["successors"]}
+            rules = {b["rule"] for b in binding["edges"]}
+            refs = rules | {e for b in binding["receipts"] if b["rule"] in rules for e in b["reads"]}
+            refs.update(r for r in effect["reads"] if r.startswith("projection-refutation:"))
+            v = views[state]
+            if (row["state"] != state or not row["complete"] or row["reads"] != sorted(refs)
+                    or row["versions"] != {r:proof["versions"][r] for r in refs}
+                    or labels != {semantic_digest(c) for c in row["successors"]}
+                    or row["source_history_version"] != proof["versions"].get(f"public-history-state-{state}")
+                    or [row[k] for k in ("before","source_shape","source_actions","history")]
+                    != [v[k] for k in ("frame","shape","actions","history")]):
+                raise ValueError("Experiment mixed the successors of different hypotheses")
+    return dict(problems=len(problems), testable=sum(bool(q["probes"]) for q in problems.values()),
+                offered=len(offered), selected=selected is not None)
 
 
 def checked_future_abstraction(gap, prior):
@@ -1791,7 +2016,7 @@ def checked_residual_omissions(query, frozen, row, event, prior, response, cache
             query.get("holds") is True and event["before_ref"] not in training):
         definition = query["expression"]["definition"]["stable_id"]
         proof = proofs(definition, origin["evidence"], origin["question"])
-        if proof["version"] == 2 or proof.get("input_partition") is not None:
+        if proof["version"] in (2,3) or proof.get("input_partition") is not None:
             validate_proof(definition, origin["evidence"], origin["question"])
             expected = residual_omission_comparison(query, proof, prior, cache, numeric_scope, receipt)
     if query.get("residual_omissions") != expected or frozen.get("residual_omissions") != expected:
@@ -10957,6 +11182,10 @@ def audit_game(public, game, *, window_snapshot=None):
     projected_continuations=[]
     projected_refutations={} if review_projected_successors else None
     projected_successor_reviews=[]
+    probe_refutations=set()
+    refinement_version=closure_session.get("policy_conflict_refinement_version",0)
+    if type(refinement_version) is not int or refinement_version not in (0,1):
+        raise ValueError("Unsupported policy conflict refinement")
     projected_separators=set()
     projected_learning_history=[]
     final_progress = None
@@ -11236,7 +11465,8 @@ def audit_game(public, game, *, window_snapshot=None):
                     arbitration.get("control_use_collection_version",0)!=new_control_version or
                     arbitration.get("coverage_service_version",0)!=coverage_service_version):
                 raise ValueError("Ordinary dispatch changed its comparison or control collection contract")
-            if public_goal_plan_version == 2 and not raw_dispatch and arbitration.get("planning_proofs"):
+            probe_audit=checked_conflict_experiments(decision,query_obligations,refinement_version == 1)
+            if public_goal_plan_version == 2 and not raw_dispatch and (arbitration.get("planning_proofs") or probe_audit["problems"]):
                 checked_projected_sources(decision, event, prior, receipt)
             if public_goal_plan_version == 2 and "goal_plan" in (decision.get("policy") or {}):
                 if "rank" not in decision["policy"]["goal_plan"]:
@@ -11401,6 +11631,7 @@ def audit_game(public, game, *, window_snapshot=None):
             if resume_projected_distinctions:
                 projected_continuations.extend(checked_projected_continuations(decision,event,prior,receipt,
                     prepared_experiments,preparation_before,receipt_census=preparation_census))
+            reviews=()
             if review_projected_successors:
                 reviews=checked_projected_successor_reviews(decision,prediction,event,prior,receipt,
                     projected_refutations,preparation_before)
@@ -11415,6 +11646,15 @@ def audit_game(public, game, *, window_snapshot=None):
             projected_learning=checked_projected_receipt_learning(decision,check,event,projected_distinctions,
                 projected_refutations,projected_separators) if learn_projected_changes else ()
             projected_learning_history.extend(projected_learning)
+            probe_audit["reread"]=sorted({o["event"] for r in reviews for o in r["outcomes"]
+                                          if o["event"] in probe_refutations})
+            if probe_audit["selected"]:
+                if not projected_distinctions:
+                    raise ValueError("Selected conflict experiment was never checked")
+                probe_audit["resolved"]=any(v[0]=="resolved" for v in projected_distinctions.values())
+                probe_audit["revised"]=bool(projected_learning)
+                if ref in (projected_refutations or {}):
+                    probe_refutations.add(ref)
             if projected_distinctions and not check.get("question_settlement"):
                 raise ValueError("A prepared distinction lost its question settlement")
             if role_bindings and not check.get("question_settlement"):
@@ -11559,6 +11799,8 @@ def audit_game(public, game, *, window_snapshot=None):
                     construction_sources, construction_consumers, retired_controls,
                     scoped_controls, scoped_control, role_bindings, goal_recheck,
                     None if preceding_pending is None else sorted(preceding_pending), construction_coverage)
+                if probe_audit["problems"] or probe_audit["reread"]:
+                    window_rows[ref]["policy_conflicts"]=probe_audit
                 if effect_preparation:
                     window_rows[ref]["effect_preparation"] = effect_preparation
                 if closure_tracked and "learning_effects" in closed:

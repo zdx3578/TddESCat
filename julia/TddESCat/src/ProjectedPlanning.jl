@@ -710,8 +710,11 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
         conflict=common_policy_conflict(projection.model,projection.roots,projection.goals,learned.queries)
         if conflict.status in (:conflict,:needs_operation)
             roots=projection.roots
-            proof=planning_wire(projection.model,roots,projection.goals,nothing)
-            query=(;conflict,proof,columns=[[q[id] for id in conflict.core] for q in learned.queries])
+            proof=merge(planning_wire(projection.model,roots,projection.goals,nothing),
+                (;projected_inputs=projection_inputs(projection)))
+            refinement=policy_read_refinement(projection.model,roots,projection.goals,learned.queries;initial=conflict)
+            probes=policy_conflict_probes(projection.model,refinement)
+            query=(;conflict,proof,columns=[[q[id] for id in conflict.core] for q in learned.queries],refinement,probes)
             push!(projection.gaps,(;state=first(conflict.core),action=nothing,reason="common_policy_conflict",query))
         else
             status="incomplete"
@@ -1129,7 +1132,7 @@ candidate at the current dispatch point. No cursor is consumed during preview.
 """
 function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=nothing,
                                 reachability=NamedTuple[],remaining=nothing,observable_successors=false,
-                                receipt_census=nothing)
+                                receipt_census=nothing,conflict_probes=false)
     game=isnothing(obs) ? nothing : obs.game_id
     for gap in projection.gaps
         gap.reason=="joint_interface_recheck" && gap.issue.reason==:contradictory_pixel_writes || continue
@@ -1153,17 +1156,43 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         offer=abstraction_experiment_offer(projection,decision,gap.state,note,reachability;remaining,receipt_census,game)
         isnothing(offer) || return offer
     end
-    witnesses = filter(g->g.reason=="abstract_intervention_disagreement",projection.gaps)
-    sort!(witnesses;by=g->(g.state!=1,g.state,repr(g.action)))
+    witnesses=NamedTuple[]
+    if observable_successors && conflict_probes
+        for gap in projection.gaps
+            gap.reason=="common_policy_conflict" && !isempty(gap.query.probes) || continue
+            problem=semantic_hash(parse_json(JSON.json(gap.query)))
+            for probe in gap.query.probes
+                push!(witnesses,(;probe...,problem))
+            end
+        end
+    end
+    ordinary=filter(g->g.reason=="abstract_intervention_disagreement",projection.gaps)
+    append!(witnesses,sort!(ordinary;by=g->(g.state!=1,g.state,repr(g.action))))
     for witness in witnesses
         states = (witness.state,witness.other)
+        immediate=hasproperty(witness,:problem)
+        # Both factored roots represent the actual public input. Their ids
+        # distinguish hypotheses, not locations to navigate to.
+        target=immediate ? 1 : witness.state
         comparisons = [begin
             scope = transition_view(projection.model,s,witness.action)
             source=experiment_state(projection,s)
+            dependencies=scope.dependencies
+            if immediate
+                # Never attribute the union of all possible successors to a
+                # narrowed binding. Carry only sources of the retained edges.
+                key=(s,witness.action)
+                rules=Set(e.rule for e in projection.edges[key])
+                dependencies=copy(rules)
+                for r in projection.census[key].receipts
+                    r.rule in rules && union!(dependencies,r.reads)
+                end
+                union!(dependencies,filter(r->startswith(r,PROJECTED_REFUTATION_PREFIX),scope.dependencies))
+            end
             row=Dict{String,Any}("state"=>s,"before"=>source.frame,"history"=>source.history,
                 "public_roles"=>projected_roles(projection.states[s].frame).roles,"domain"=>string(scope.domain),
-                "versions"=>Dict(ref=>projection.model.versions[ref] for ref in scope.dependencies),
-                "complete"=>scope.complete,"reads"=>sort!(collect(scope.dependencies)))
+                "versions"=>Dict(ref=>projection.model.versions[ref] for ref in dependencies),
+                "complete"=>scope.complete,"reads"=>sort!(collect(dependencies)))
             if observable_successors
                 row["source_shape"]=source.shape
                 row["source_actions"]=source.actions
@@ -1198,12 +1227,16 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
             continue
         end
         note=Dict{String,Any}("operation"=>"test_control_abstraction","status"=>"experimental","goal"=>obligation,
-                "phase"=>witness.state==1 ? "intervention" : "preparation","event_reads"=>unique(events),
+                "phase"=>target==1 ? "intervention" : "preparation","event_reads"=>unique(events),
                 "definition_reads"=>reads,"question"=>question,
                 "witness_state"=>witness.state,"competing_state"=>witness.other,"command"=>witness.action,
                 "comparisons"=>comparisons)
         observable_successors && (note["observable_successor_version"]=1)
-        offer=abstraction_experiment_offer(projection,decision,witness.state,note,reachability;remaining,receipt_census,game)
+        if immediate
+            note["policy_conflict_probe"]=(;witness.problem,witness.state,witness.other,witness.action,
+                witness.guaranteed,witness.disjoint)
+        end
+        offer=abstraction_experiment_offer(projection,decision,target,note,reachability;remaining,receipt_census,game)
         isnothing(offer) || return offer
     end
     return nothing
@@ -1541,7 +1574,8 @@ function observe_abstraction_trial!(memory, note, command, event, before, after,
         public_before = frame_key(last(before.frames))
         context = collect(source["history"])
         matched=if modern
-            comparison_source_matches(source,last(before.frames),before.available_actions,history,before_history)
+            inputs=haskey(note,"policy_conflict_probe") ? comparisons : (source,)
+            all(c->comparison_source_matches(c,last(before.frames),before.available_actions,history,before_history),inputs)
         else
             public_before==source["before"] && last(history,min(length(history),length(context)))==context
         end
@@ -1563,6 +1597,7 @@ function observe_abstraction_trial!(memory, note, command, event, before, after,
             "history"=>context,"comparisons"=>deepcopy(comparisons),"verdicts"=>verdicts,
             "status"=>resolved ? "resolved" : "open","separator"=>separator)
         modern && (evidence["successor"]=successor)
+        haskey(note,"policy_conflict_probe") && (evidence["policy_conflict_probe"]=note["policy_conflict_probe"])
         evidence
     end
     return record
@@ -1596,11 +1631,19 @@ function abstraction_queries(memory,obs,states)
     return (;queries,reads)
 end
 
+function direct_refutation_cases(row)
+    comparisons=row["comparisons"]
+    # Only a probe on two factored roots verifies BOTH contexts against
+    # the same public input. Never cross-attribute rules in a union.
+    return [c for (i,c) in pairs(comparisons) if row["verdicts"][i]=="counterexample" &&
+        (i==1 || haskey(row,"policy_conflict_probe") && length(c["successors"])==1)]
+end
+
 function verified_projection_counterexample(row)
     if get(row,"phase",nothing)=="preparation"
         return row["status"]=="refuted" && get(row["result"],"boundary",nothing) in ("continuous","level_boundary")
     end
-    return !isnothing(get(row,"successor",nothing)) && first(row["verdicts"])=="counterexample"
+    return !isnothing(get(row,"successor",nothing)) && !isempty(direct_refutation_cases(row))
 end
 
 function projection_refutation_input(row)
@@ -1639,10 +1682,9 @@ function projection_refutation(memory,row)
         end
         action=result["action"]
     else
-        source=first(row["comparisons"])
         scopes=[(;frame=source["before"],shape=source["source_shape"],actions=source["source_actions"],
             history=source["history"],history_version=source["source_history_version"],
-            versions=source["versions"],successors=source["successors"])]
+            versions=source["versions"],successors=source["successors"]) for source in direct_refutation_cases(row)]
         action=concrete_action(Tuple(row["command"]))
     end
     return (;game=row["game"],level=row["level"],action,scopes)
@@ -1743,18 +1785,18 @@ function disproved_projection(memory,obs,state,action,rule,version,frame;next_ac
             continue
         end
         get(row,"operation",nothing)=="test_joint_interface" && continue
-        first(row["verdicts"])=="counterexample" || continue
         action==Tuple(row["command"]) || continue
-        source = first(row["comparisons"])
-        get(source["versions"],rule,nothing) == version || continue
-        if haskey(source,"successors")
-            isnothing(next_actions) && continue
-            comparison_source_matches(source,state.frame,state.actions,state.history,state_history) || continue
-            successor_key(observable_successor(frame,next_actions)) in comparison_outcomes(source) && return event
-        else
-            past = row["history"]
-            frame_key(state.frame) == row["before"] && last(state.history,min(length(state.history),length(past)))==past &&
-                frame_key(frame) in source["frames"] && return event
+        for source in direct_refutation_cases(row)
+            get(source["versions"],rule,nothing) == version || continue
+            if haskey(source,"successors")
+                isnothing(next_actions) && continue
+                comparison_source_matches(source,state.frame,state.actions,state.history,state_history) || continue
+                successor_key(observable_successor(frame,next_actions)) in comparison_outcomes(source) && return event
+            else
+                past = row["history"]
+                frame_key(state.frame) == row["before"] && last(state.history,min(length(state.history),length(past)))==past &&
+                    frame_key(frame) in source["frames"] && return event
+            end
         end
     end
     return nothing
