@@ -804,12 +804,106 @@ def construction_method_references(wire):
     return {ref for child in wire.get("args", ()) for ref in construction_method_references(child)}
 
 
+def checked_guard_generation(generation, comparisons, candidates=None):
+    """Reconstruct first producers before attributing a method to a guard."""
+    if (type(generation["version"]) is not int or generation["version"] != 1
+            or type(generation["port"]) is not int or generation["port"] < 1):
+        raise ValueError("Unknown guard generation contract or port")
+    proposals = generation["proposals"]
+    available = set(generation["available"])
+    first, accepted, outcomes = {}, {}, Counter()
+    for order, row in enumerate(proposals, 1):
+        kind, program, outcome = row["kind"], row["program"], row["outcome"]
+        prior = first.setdefault(program, order)
+        reuse = kind in ("definition_compression", "equivalent_source")
+        if (not re.fullmatch(r"[a-f0-9]{64}", program) or type(row["order"]) is not int
+                or type(row["first"]) is not int or (row["order"], row["first"]) != (order, prior)
+                or row["connectivity"] not in (4, 8)
+                or kind not in ("ordinary", "first_generation", "method_composition",
+                                "definition_compression", "equivalent_source", "published_relation_join")
+                or reuse != (prior != order) or reuse != (outcome == "reused")
+                or outcome not in ("reused", "supported", "counterexample", "unknown", "unreadable", "evaluation_error")):
+            raise ValueError("Guard proposal changed its first producer or repeated an evaluation")
+        if kind == "method_composition":
+            parents = row.get("parents", ())
+            if not parents or any(type(p) is not int or not 0 < p < order
+                                  or proposals[p-1]["kind"] != "first_generation"
+                                  or proposals[p-1]["outcome"] != "counterexample" for p in parents):
+                raise ValueError("Guard join omitted the failed method terms that supplied its clauses")
+        if reuse or kind == "first_generation" or "trace" in row:
+            methods = construction_method_references(row["trace"])
+            if not methods or not methods <= available:
+                raise ValueError("Guard generation used an unavailable method")
+        for reason in ("counterexample", "unknown"):
+            if reason not in row:
+                if reason == outcome:
+                    raise ValueError("Failed guard proposal lacks its source comparison")
+                continue
+            failed = row[reason]
+            index = failed["index"]
+            if type(index) is not int or not 0 < index <= len(comparisons):
+                raise ValueError("Guard failure escaped the frozen example set")
+            source = comparisons[index-1]
+            actual, expected = failed["observed"], source["verdict"]
+            if (expected not in ("proven", "disproven") or actual == expected
+                    or actual not in ("proven", "disproven", "unknown_truth")
+                    or (reason == "unknown") != (actual == "unknown_truth")
+                    or outcome not in (reason, "counterexample")
+                    or "dag" in source and failed["witness"] is not None and failed["witness"] not in source["dag"]):
+                raise ValueError("Guard failure changed the observed source or treated unknown as false")
+        if outcome == "supported":
+            accepted[program] = row
+        outcomes[outcome] += 1
+    if candidates is None:
+        return outcomes
+    if set(accepted) != {sha256(c["program"].encode()).hexdigest() for c in candidates}:
+        raise ValueError("Guard publication changed the successfully evaluated programs")
+    for candidate in candidates:
+        program = sha256(candidate["program"].encode()).hexdigest()
+        original = accepted[program]
+        generators = set(candidate["generators"])
+        use = candidate.get("construction_method")
+        if (original["connectivity"] != candidate["connectivity"]
+                or original["kind"] == "ordinary" and original["generator"] not in generators
+                or ("typed_construction_method" in generators) != (use is not None)):
+            raise ValueError("Guard generation changed its source or connectivity")
+        if use is None:
+            continue
+        attribution = use.get("generation") or {}
+        order = attribution.get("order")
+        if type(order) is not int or not 0 < order <= len(proposals):
+            raise ValueError("Guard method lost its proposal order")
+        row = proposals[order-1]
+        body = candidate["entry"]["definition"]["body"]
+        if (row["program"] != program or row.get("trace") != use["term"]
+                or use["port"] != generation["port"] or term_text(body, ["$0"]) != candidate["program"]
+                or attribution != dict(version=1, kind=row["kind"], order=order, first=first[program])
+                or (original["kind"] == "ordinary") != bool(generators - {"typed_construction_method"})
+                or original["kind"] != "ordinary" and order != first[program]):
+            raise ValueError("Guard application changed its original generation or bound expression")
+        if row["kind"] == "definition_compression":
+            def size(wire):
+                return len(json.dumps(wire, ensure_ascii=False, separators=(",", ":")).encode())
+            if size(use["term"]) >= size(body):
+                raise ValueError("A guard rewrite did not shorten its original definition")
+        if row["kind"] == "method_composition":
+            parents = [proposals[p-1]["trace"] for p in row["parents"]]
+            if parents != [arg for arg in use["term"]["args"] if construction_method_references(arg)]:
+                raise ValueError("Composed guard changed the traces of its method operands")
+    return outcomes
+
+
 def guard_method_packet(public, ref):
     if not re.fullmatch(r"[0-9a-f]{64}", ref):
         raise ValueError("Invalid guard certificate identity")
     packet = load(public / "publication/constructed" / (ref + ".json"))
     if packet["certificate_sha256"] != ref or digest(packet["certificate"]) != ref:
         raise ValueError("Construction method changed its guard certificate")
+    cert = packet["certificate"]
+    if "guard_generation" in cert:
+        checked_guard_generation(cert["guard_generation"], cert["comparison"], cert["candidates"])
+    elif any("generation" in c.get("construction_method", {}) for c in cert["candidates"]):
+        raise ValueError("Guard method generation lost its original proposal history")
     return packet
 
 

@@ -230,6 +230,8 @@ function goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spati
         end
         isnothing(primitive) && return nothing
         trace = projected_trace(primitive)
+        # A linear program cannot claim an arbitrary path through a branch.
+        length(trace)==projected_rank(primitive.node) || return nothing
         targets = Dict((state_key(primitive.projection.states[step["after"]]),
                 get(primitive.projection.model.versions,planning_history_dependency(step["after"]),nothing))=>(index,trace[index+1:end])
             for (index,step) in enumerate(trace[1:end-1]))
@@ -310,11 +312,18 @@ ProjectedEdge(target,rule,expected,proofs=NamedTuple[]) = ProjectedEdge(target,r
 struct GoalProjection
     model::PlanningModel{Int,ConcreteAction,String}
     states::Vector{ProjectedState}
-    edges::Dict{Tuple{Int,ConcreteAction},ProjectedEdge}
+    edges::Dict{Tuple{Int,ConcreteAction},Vector{ProjectedEdge}}
+    roots::Set{Int}
+    census::Dict{Tuple{Int,ConcreteAction},NamedTuple}
     goals::Set{Int}
     gaps::Vector{NamedTuple}
     work::Int
     level::Int
+end
+
+function GoalProjection(model,states,edges,goals,gaps,work,level)
+    grouped=Dict(k=>v isa ProjectedEdge ? ProjectedEdge[v] : v for (k,v) in edges)
+    return GoalProjection(model,states,grouped,Set([1]),Dict(),goals,gaps,work,level)
 end
 
 struct GoalCursor
@@ -328,30 +337,59 @@ end
 
 plan_ref(kind, root, state) = "$kind:$root:$state"
 
+# A forced first command can revisit the same information set with a
+# different continuation. The scalar cursor.state is only a display id.
+projected_belief(node)=sort!(collect(node.belief))
+projected_node_key(node)=(node.belief,node.action)
+
+function projected_nodes(node)
+    pending=[node]
+    seen=Set{Tuple{Set{Int},ConcreteAction}}()
+    ordered=typeof(node)[]
+    for current in pending
+        (isnothing(current.action) || projected_node_key(current) in seen) && continue
+        push!(seen,projected_node_key(current))
+        push!(ordered,current)
+        for label in sort!(collect(keys(current.branches)))
+            push!(pending,current.branches[label])
+        end
+    end
+    return ordered
+end
+
+function projected_rank(node,seen=Dict{Tuple{Set{Int},ConcreteAction},Int}())
+    isnothing(node.action) && return 0
+    return get!(seen,projected_node_key(node)) do
+        1 + maximum(child->projected_rank(child,seen),values(node.branches))
+    end
+end
+
+function projected_rows(projection,node)
+    return ((;state,edge,node) for state in projected_belief(node) for edge in projection.edges[(state,node.action)])
+end
+
 function index_observed_policy(projection, node, root)
     index = DependencyIndex()
-    state = 1
-    prior = nothing
-    while !isnothing(node.action)
+    for current in projected_nodes(node), row in projected_rows(projection,current)
+        state,edge=row.state,row.edge
         binding = plan_ref("binding",root,state)
         relation = plan_ref("relation",root,state)
         condition = plan_ref("condition",root,state)
-        if !isnothing(prior)
-            track_reads!(index,binding,[prior])
-        end
-        edge = projection.edges[(state,node.action)]
         track_reads!(index,relation,[binding,edge.rule])
         track_reads!(index,condition,[relation])
-        prior = track_reads!(index,plan_ref("pending_action",root,state),[condition])
-        state = edge.target
-        node = only(values(node.branches))
+        pending=track_reads!(index,plan_ref("pending_action",root,state),[condition])
+        child=current.branches[only(projection.model.observations[edge.target])]
+        isnothing(child.action) && continue
+        for successor in child.belief
+            track_reads!(index,plan_ref("binding",root,successor),[pending])
+        end
     end
     return index
 end
 
 function goal_invalidation!(cursor::GoalCursor, kind)
-    origin = plan_ref(kind,cursor.root_command,cursor.state)
-    return Dict("origin"=>origin,"invalidated"=>invalidate_dependents!(cursor.index,[origin]),
+    origins = [plan_ref(kind,cursor.root_command,id) for id in projected_belief(cursor.node)]
+    return Dict("origin"=>first(origins),"origins"=>origins,"invalidated"=>invalidate_dependents!(cursor.index,origins),
         "retained_definitions"=>cursor.definitions)
 end
 
@@ -400,9 +438,80 @@ function planning_history_version(cell)
     return semantic_hash(isnothing(binding) ? (cell.definition,nothing) : binding)
 end
 
+"""Check whole joint bindings before reducing the action to a prediction.
+A forecast must be accounted for by one entire binding. Values from different
+sources may not be spliced together to close an unresolved forecast."""
+function projected_alternatives(knowledge,item,obs,history;state_history=nothing)
+    memory=knowledge.projections
+    state=ProjectedState(last(obs.frames),sort(obs.available_actions),history)
+    command=action_key(item.action)
+    choices=get(item,:effect_sources,())
+    alternatives=NamedTuple[]
+    unresolved=String[]
+    refuted=NamedTuple[]
+    conflicts=NamedTuple[]
+    for choice in choices
+        rule=choice.model.rule.id
+        contract=projected_contract(memory,choice,state.frame,history;
+            action=item.action,public_input=obs,conflicts)
+        if !projection_allowed(contract;require_actions=true)
+            push!(unresolved,rule)
+            continue
+        end
+        event=disproved_projection(memory,obs,state,command,rule,contract.mechanism,contract.frame;
+            next_actions=contract.coverage.next_actions,state_history,verified=get(item,:review_successors,false))
+        if !isnothing(event)
+            push!(refuted,(;rule,contract.mechanism,event))
+            continue
+        end
+        push!(alternatives,(;choice,contract))
+    end
+    for forecast in get(item,:forecasts,())
+        claims=filter(q->q.guard!="disproven",forecast.claims)
+        isempty(claims) && continue
+        any(choices) do c
+            all(q->!isnothing(q.holds) && haskey(c.expected,q.channel) &&
+                (q.holds===false || isequal(q.value,c.expected[q.channel])),claims)
+        end || push!(unresolved,forecast.choice.model.id)
+    end
+    census=(;candidates=[(;rule=c.model.rule.id,mechanism=active_id(c.model),c.expected,
+            bindings=program_input.(c.fragments)) for c in choices],
+        unresolved=sort!(unique!(unresolved)),refuted)
+    return (;alternatives,census,conflicts,complete=!isempty(alternatives) && isempty(unresolved))
+end
+
+# Factor the current information set by witnessed bindings. A root fixes only
+# the command witnessed by that binding. All other commands retain their
+# entire successor relations. No invented cross-command pairing, and no
+# commitment to the most favourable mechanism on a later revisit.
+function projected_roots!(states,enabled,effects,edges,census,versions)
+    available=get(enabled,1,Set{ConcreteAction}())
+    split=sort!([a for a in available if length(get(edges,(1,a),()))>1 && effects[(1,a)].complete])
+    isempty(split) && return Set([1])
+    roots=Set{Int}()
+    for action in split, edge in edges[(1,action)]
+        push!(states,first(states))
+        id=length(states)
+        push!(roots,id)
+        enabled[id]=copy(available)
+        version=get(versions,planning_history_dependency(1),nothing)
+        isnothing(version) || (versions[planning_history_dependency(id)]=version)
+        for a in available
+            source=(1,a)
+            haskey(effects,source) || continue
+            scope=effects[source]
+            effects[(id,a)]=a==action ? SuccessorScope(Set([edge.target]),scope.domain,scope.complete,scope.dependencies) : scope
+            census[(id,a)]=merge(census[source],(;binding=a==action ? edge.rule : nothing))
+            haskey(edges,source) || continue
+            edges[(id,a)]=a==action ? ProjectedEdge[edge] : edges[source]
+        end
+    end
+    return roots
+end
+
 function project_goal_model(knowledge,obs,history,goal,history_width,max_action_coordinates;
                             meters=(),state_history=nothing,history_agenda=nothing,effect_evidence=(;),
-                            require_goal_action=false)
+                            require_goal_action=false,root_decision=nothing)
     initial = ProjectedState(last(obs.frames),sort(obs.available_actions),copy(history))
     states = [initial]
     histories=Union{Nothing,NamedTuple}[state_history]
@@ -410,7 +519,8 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
     model_versions = Dict(rule.rule.id=>active_id(rule) for rule in knowledge.active)
     enabled = Dict{Int,Set{ConcreteAction}}()
     effects = Dict{Tuple{Int,ConcreteAction},SuccessorScope{Int}}()
-    edges = Dict{Tuple{Int,ConcreteAction},ProjectedEdge}()
+    edges = Dict{Tuple{Int,ConcreteAction},Vector{ProjectedEdge}}()
+    census = Dict{Tuple{Int,ConcreteAction},NamedTuple}()
     goals = Set{Int}()
     gaps = NamedTuple[]
     work = 0
@@ -428,14 +538,14 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
         if achieved
             push!(goals,index)
             enabled[index] = Set{ConcreteAction}()
-            break
         elseif planning_history_open(current_history)
             push!(gaps,(state=index,action=nothing,reason="unproved_public_history_successor",definition=current_history.definition))
         else
             push!(expanded,index)
             view = (frames=[state.frame],available_actions=state.actions,levels_completed=obs.levels_completed,game_id=hasproperty(obs,:game_id) ? obs.game_id : nothing)
-            decision = ranked_public_actions(knowledge,view,state.history,Dict{ConcreteAction,Int}(),
-                max_action_coordinates;composing=true,meters,state_history=current_history,effect_evidence...)
+            decision = index==1 && !isnothing(root_decision) ? root_decision :
+                ranked_public_actions(knowledge,view,state.history,Dict{ConcreteAction,Int}(),
+                    max_action_coordinates;composing=true,meters,state_history=current_history,effect_evidence...)
             enabled[index] = Set(action_key(item.action) for item in decision.ranked)
             if 6 in state.actions && decision.click_count < 4096
                 push!(gaps,(state=index,action=nothing,reason="unmodeled_click_domain"))
@@ -443,90 +553,88 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
             for item in decision.ranked
                 action = action_key(item.action)
                 work += 1
-                choice = item.chosen
-                predicted = item.projection
-                contract=item.projection_contract
-                for issue in get(item,:projection_conflicts,())
+                evaluated=projected_alternatives(knowledge,item,view,state.history;state_history=current_history)
+                key_action=(index,action)
+                for issue in evaluated.conflicts
                     push!(gaps,(;state=index,action,reason="joint_interface_recheck",issue))
                 end
-                if isnothing(predicted) || !projection_allowed(contract;require_actions=true)
-                    review=item.successor_review
-                    if isnothing(review)
-                        reason = isnothing(choice) ? item.reason : "unproved_frame_projection"
-                        push!(gaps,(state=index,action,reason))
+                if !evaluated.complete
+                    reason=isempty(evaluated.census.refuted) ?
+                        (isempty(evaluated.census.candidates) ? item.reason : "unproved_frame_projection") :
+                        "refuted_abstract_prediction"
+                    push!(gaps,(;state=index,action,reason,evaluated.census))
+                end
+                isempty(evaluated.census.candidates) && continue
+                receipts=[(;c.contract.rule,reads=sort!(unique(c.contract.coverage.reads))) for c in evaluated.alternatives]
+                census[key_action]=merge(evaluated.census,(;receipts))
+                refs=Set{String}()
+                for row in evaluated.census.refuted
+                    ref=projected_refutation_dependency(row.event)
+                    version=projected_refutation_version(knowledge.projections,row.event)
+                    if isnothing(version)
+                        ref=version=row.event
+                    end
+                    model_versions[ref]=version
+                    push!(refs,ref)
+                end
+                targets=Set{Int}()
+                for alternative in evaluated.alternatives
+                    choice,contract=alternative.choice,alternative.contract
+                    predicted,rule=contract.frame,contract.rule
+                    advanced = [state.history;action[1]]
+                    next_history = last(advanced,min(history_width,length(advanced)))
+                    successor=projected_program_state(contract,view,next_history;
+                        action=item.action,state_history=current_history,history_agenda)
+                    after = ProjectedState(predicted,successor.available_actions,next_history)
+                    key = state_key(after)
+                    bucket = get!(Vector{Int},ids,(key,planning_history_version(successor.state_history)))
+                    position = findfirst(id->states[id].frame==after.frame && states[id].actions==after.actions &&
+                        states[id].history==after.history,bucket)
+                    if !isempty(bucket)
+                        record_operation!("planning","state_content",length(after.frame)÷16) do
+                            wire_state(v)=(;size=size(v.frame),pixels=bytes2hex(vec(v.frame)),v.actions,v.history)
+                            (;digest=first(key),query=wire_state(after),candidates=wire_state.(states[bucket]),
+                                position,training=choice.model.rule.training_event)
+                        end
+                    end
+                    target = if isnothing(position)
+                        push!(states,after)
+                        push!(histories,successor.state_history)
+                        push!(bucket,length(states))
+                        length(states)
                     else
-                        push!(gaps,(state=index,action,reason="refuted_abstract_prediction",review))
+                        bucket[position]
                     end
-                    continue
+                    edge=ProjectedEdge(target,rule,choice.expected,projected_effect_proofs(choice),
+                        get(contract,:receipt_successor,nothing))
+                    push!(get!(Vector{ProjectedEdge},edges,key_action),edge)
+                    push!(targets,target)
+                    union!(refs,projected_edge_dependencies!(model_versions,knowledge.projections,rule,contract))
                 end
-                rule = choice.model.rule.id
-                failed = !get(effect_evidence,:review_successors,false) ?
-                    disproved_projection(knowledge.projections,obs,state,action,rule,model_versions[rule],predicted;
-                        next_actions=contract.coverage.next_actions,state_history=current_history) : nothing
-                if !isnothing(failed)
-                    model_versions[failed] = failed
-                    effects[(index,action)] = SuccessorScope(Set{Int}(),unknown_truth,false,Set([rule,failed]))
-                    push!(gaps,(state=index,action,reason="refuted_abstract_prediction",event=failed))
-                    continue
-                end
-                advanced = [state.history;action[1]]
-                next_history = last(advanced,min(history_width,length(advanced)))
-                successor=projected_program_state(contract,view,next_history;
-                    action=item.action,state_history=current_history,history_agenda)
-                after = ProjectedState(predicted,successor.available_actions,next_history)
-                key = state_key(after)
-                bucket = get!(Vector{Int},ids,(key,planning_history_version(successor.state_history)))
-                position = findfirst(id->states[id].frame==after.frame && states[id].actions==after.actions &&
-                    states[id].history==after.history,bucket)
-                if !isempty(bucket)
-                    record_operation!("planning","state_content",length(after.frame)÷16) do
-                        wire_state(v)=(;size=size(v.frame),pixels=bytes2hex(vec(v.frame)),v.actions,v.history)
-                        (;digest=first(key),query=wire_state(after),candidates=wire_state.(states[bucket]),
-                            position,training=choice.model.rule.training_event)
-                    end
-                end
-                target = if isnothing(position)
-                    push!(states,after)
-                    push!(histories,successor.state_history)
-                    push!(bucket,length(states))
-                    length(states)
-                else
-                    bucket[position]
-                end
-                edges[(index,action)] = ProjectedEdge(target,rule,choice.expected,projected_effect_proofs(choice),
-                    get(contract,:receipt_successor,nothing))
-                refs=projected_edge_dependencies!(model_versions,knowledge.projections,rule,contract)
-                effects[(index,action)] = SuccessorScope(Set([target]),proven,contract.coverage.frame_complete &&
-                    contract.coverage.action_complete,refs)
+                effects[key_action]=SuccessorScope(targets,isempty(targets) ? unknown_truth : proven,evaluated.complete,refs)
             end
         end
         index += 1
     end
-    # Equal digest and pixel count can describe different two-dimensional views.
-    # Keep the original observation token for ordinary frames and distinguish
-    # an actual content collision without splitting histories of the same image.
-    observations=Dict{Int,Set{String}}()
-    exemplars=Dict{String,Vector{Int}}()
-    for (i,state) in enumerate(states)
-        digest=frame_key(state.frame)
-        bucket=get!(Vector{Int},exemplars,digest)
-        hit=findfirst(other->states[other].frame==state.frame,bucket)
-        if isnothing(hit)
-            push!(bucket,i)
-            label=length(bucket)==1 ? digest : string(digest,"/",length(bucket))
-        else
-            label=only(observations[bucket[hit]])
-            label=first(split(label,"/history-";limit=2))
-        end
-        version=planning_history_version(histories[i])
-        isnothing(version) || (label=string(label,"/history-",version))
-        observations[i]=Set([label])
-    end
+    # Internal role, history and mechanism identities are not observations.
+    # Only publicly distinguishable frames and legal menus split a branch.
+    roots=projected_roots!(states,enabled,effects,edges,census,model_versions)
+    observations=Dict(i=>Set([semantic_hash(observable_successor(s.frame,s.actions))]) for (i,s) in pairs(states))
     model = PlanningModel(Set(1:length(states)),enabled,effects,observations,model_versions)
-    for state in setdiff(model.states,union(expanded,goals))
+    for state in setdiff(model.states,union(expanded,goals,setdiff(roots,[1])))
         push!(gaps,(;state,action=nothing,reason="unexpanded_task_frontier"))
     end
-    return GoalProjection(model,states,edges,goals,gaps,work,obs.levels_completed)
+    return GoalProjection(model,states,edges,roots,census,goals,gaps,work,obs.levels_completed)
+end
+
+function projection_inputs(projection)
+    frontier=sort!(unique([g.state for g in projection.gaps if g.reason in
+        ("unexpanded_task_frontier","unmodeled_click_domain","unproved_public_history_successor")]))
+    views=[(;id,observable_successor(s.frame,s.actions)...,s.history) for (id,s) in pairs(projection.states)]
+    bindings=[(;state,action,read...,edges=[(;edge.rule,edge.expected,edge.target)
+        for edge in get(projection.edges,(state,action),())])
+        for ((state,action),read) in sort!(collect(projection.census);by=first)]
+    return (;frontier,views,bindings)
 end
 
 # Project witnessed component correspondences, preserving every candidate for
@@ -560,28 +668,26 @@ end
 
 function search_observed_goal(knowledge,obs,history,goal,history_width,max_action_coordinates,command;
                               meters=(),state_history=nothing,history_agenda=nothing,effect_evidence=(;),
-                              require_goal_action=false)
+                              require_goal_action=false,root_decision=nothing)
     projection = project_goal_model(knowledge,obs,last(history,min(history_width,length(history))),
-        goal,history_width,max_action_coordinates;meters,state_history,history_agenda,effect_evidence,require_goal_action)
+        goal,history_width,max_action_coordinates;meters,state_history,history_agenda,effect_evidence,require_goal_action,root_decision)
     role_maps = Dict{String,NamedTuple}()
     for (i,state) in enumerate(projection.states)
         label = only(projection.model.observations[i])
         get!(role_maps,label) do
-            roles=projected_roles(state.frame)
-            version=get(projection.model.versions,planning_history_dependency(i),nothing)
-            isnothing(version) ? roles : merge(roles,(observation=semantic_hash([roles.observation,version]),))
+            projected_roles(state.frame)
         end
     end
     learned = abstraction_queries(knowledge.projections,obs,projection.states)
     for event in learned.reads
         projection.model.versions[event] = semantic_hash(knowledge.projections.abstraction_trials[event])
     end
-    solved = solve_policy(projection.model,Set([1]),projection.goals;
+    solved = solve_policy(projection.model,projection.roots,projection.goals;
         on_revision=w->record_projection_abstraction_gap!(projection,role_maps,w),
         observation=o->role_maps[o].observation,queries=learned.queries,query_reads=learned.reads)
     cursor = nothing
     certified = isnothing(solved.policy) || isnothing(solved.policy.action) ||
-        finite_policy_certificate(projection.model,solved.policy,Set([1]),projection.goals)
+        finite_policy_certificate(projection.model,solved.policy,projection.roots,projection.goals)
     if !certified
         push!(projection.gaps,(state=1,action=solved.policy.action,reason="unproved_sequential_interface"))
     end
@@ -589,18 +695,29 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
         index = index_observed_policy(projection,solved.policy,command)
         refs = Set(ref for model in knowledge.active for ref in model.rule.references
             if haskey(solved.policy.dependencies,model.rule.id))
-        cursor = GoalCursor(projection,solved.policy,command,1,index,sort!(collect(refs)))
+        cursor = GoalCursor(projection,solved.policy,command,minimum(projection.roots),index,sort!(collect(refs)))
     end
-    unresolved=any(g->g.reason!="query_disagreement",projection.gaps)
+    unresolved=any(g->g.reason in ("unexpanded_task_frontier","unmodeled_click_domain",
+        "unproved_public_history_successor","unproved_sequential_interface"),projection.gaps)
     status = !certified || isnothing(solved.policy) && unresolved ? "incomplete" : solved.status
+    if status=="no_policy_in_scope" && length(projection.roots)>1
+        conflict=common_policy_conflict(projection.model,projection.roots,projection.goals,learned.queries)
+        if conflict.status in (:conflict,:needs_operation)
+            roots=projection.roots
+            proof=planning_wire(projection.model,roots,projection.goals,nothing)
+            query=(;conflict,proof,columns=[[q[id] for id in conflict.core] for q in learned.queries])
+            push!(projection.gaps,(;state=first(conflict.core),action=nothing,reason="common_policy_conflict",query))
+        else
+            status="incomplete"
+        end
+    end
     return (;cursor,projection,status,search_work=solved.work,role_maps,learned=learned.reads,
         abstraction=get(solved,:abstraction,nothing))
 end
 
 function projected_qualification_change(cursor::GoalCursor,feedback,sequences)
-    state,node=cursor.state,cursor.node
-    while !isnothing(node.action)
-        edge=cursor.projection.edges[(state,node.action)]
+    for node in projected_nodes(cursor.node), projected in projected_rows(cursor.projection,node)
+        state,edge=projected.state,projected.edge
         for proof in edge.control_proofs
             row=get(feedback,(proof.definition,proof.qualification),nothing)
             current=effect_control_support(row)
@@ -611,17 +728,15 @@ function projected_qualification_change(cursor::GoalCursor,feedback,sequences)
                     withdrawal=effect_qualification_withdrawal(feedback,proof.definition,proof.qualification))
             end
         end
-        state,node=edge.target,only(values(node.branches))
     end
     return nothing
 end
 
 function recheck_receipt_successors(cursor::GoalCursor,obs,read_successor)
-    state,node=cursor.state,cursor.node
     p=cursor.projection
     evidence=Set{String}()
-    while !isnothing(node.action)
-        edge=p.edges[(state,node.action)]
+    for node in projected_nodes(cursor.node), row in projected_rows(p,node)
+        state,edge=row.state,row.edge
         witness=edge.receipt_successor
         if !isnothing(witness)
             before=p.states[state]
@@ -633,26 +748,29 @@ function recheck_receipt_successors(cursor::GoalCursor,obs,read_successor)
                 return (;evidence,change=(;state,action=node.action,witness,
                     current=isnothing(latest) ? nothing : latest.sources))
             end
-            for row in witness.sources
-                push!(evidence,row.before,row.event)
+            for source in witness.sources
+                push!(evidence,source.before,source.event)
             end
         end
-        state,node=edge.target,only(values(node.branches))
     end
     return (;evidence,change=nothing)
 end
 
 function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_successor=false)
     p = cursor.projection
-    state = p.states[cursor.state]
-    plan_ref("pending_action",cursor.root_command,cursor.state) ∉ cursor.index.invalid ||
-        return (reason="invalidated_suffix",item=nothing)
-    state.frame == last(obs.frames) && state.actions == sort(obs.available_actions) &&
-        obs.levels_completed == p.level ||
-        return (reason="public_observation_changed",item=nothing)
-    version=get(p.model.versions,planning_history_dependency(cursor.state),nothing)
-    isnothing(version) || version==planning_history_version(get(decision,:state_history,nothing)) ||
-        return (reason="public_history_changed",item=nothing)
+    node=cursor.node
+    revalidate_policy(p.model,node,node.belief)=="ready" || return (reason="invalidated_suffix",item=nothing)
+    for id in node.belief
+        state=p.states[id]
+        plan_ref("pending_action",cursor.root_command,id) ∉ cursor.index.invalid ||
+            return (reason="invalidated_suffix",item=nothing)
+        state.frame == last(obs.frames) && state.actions == sort(obs.available_actions) &&
+            obs.levels_completed == p.level ||
+            return (reason="public_observation_changed",item=nothing)
+        version=get(p.model.versions,planning_history_dependency(id),nothing)
+        isnothing(version) || version==planning_history_version(get(decision,:state_history,nothing)) ||
+            return (reason="public_history_changed",item=nothing)
+    end
     active = Dict(item.rule.id=>active_id(item) for item in knowledge.active)
     evidence=Set(ref for scope in values(knowledge.projections.scopes) for trial in scope.trials
         for ref in (trial.before_ref,trial.event))
@@ -677,90 +795,128 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_suc
     sequences=get(effect_evidence,:sequence_by_event,nothing)
     effect_change=projected_qualification_change(cursor,knowledge.query_feedback,sequences)
     isnothing(effect_change) || return (reason="projected_effect_qualification_changed",item=nothing,effect_change)
-    edge = p.edges[(cursor.state,cursor.node.action)]
-    selected = findfirst(decision.ranked) do item
-        action_key(item.action) == cursor.node.action && !isnothing(item.chosen) &&
-            item.chosen.model.rule.id == edge.rule && item.chosen.expected == edge.expected
-    end
+    selected=findfirst(it->action_key(it.action)==node.action,decision.ranked)
     isnothing(selected) && return (reason="live_binding_unproved",item=nothing)
-    chosen = decision.ranked[selected]
-    projected = chosen.projection
-    if isnothing(projected) && (require_successor || !isnothing(edge.receipt_successor))
-        contract=live_distinction_projection(knowledge,chosen,obs,state.history)
-        projection_allowed(contract;require_actions=true) || return (reason="live_successor_unproved",item=nothing)
-        projected=contract.frame
-        chosen=merge(chosen,(;projection=projected,projection_contract=contract))
+    item=decision.ranked[selected]
+    history=p.states[cursor.state].history
+    current=projected_alternatives(knowledge,item,obs,history;state_history=get(decision,:state_history,nothing))
+    current.complete || return (reason="live_successor_unproved",item=nothing)
+    # Equality in both directions. A newly admitted rival is as important as
+    # the disappearance of a previously relied-on proof.
+    rows=collect(projected_rows(p,node))
+    function matches(row,c)
+        edge=row.edge
+        after=p.states[edge.target]
+        return edge.rule==c.contract.rule && edge.expected==c.choice.expected &&
+            c.contract.frame==after.frame && c.contract.coverage.next_actions==after.actions &&
+            projected_effect_proofs(c.choice)==edge.control_proofs
     end
-    projected == p.states[edge.target].frame || return (reason="frame_patch_changed",item=nothing)
-    if require_successor
-        contract=chosen.projection_contract
-        projection_allowed(contract;require_actions=true) && contract.rule==edge.rule &&
-            contract.coverage.next_actions==p.states[edge.target].actions || return (reason="live_successor_unproved",item=nothing)
+    branches=current.alternatives
+    all(r->any(c->matches(r,c),branches),rows) && all(c->any(r->matches(r,c),rows),branches) ||
+        return (reason="frame_patch_changed",item=nothing)
+    chosen=if length(branches)==1
+        c=only(branches)
+        merge(item,(;chosen=c.choice,projection=c.contract.frame,projection_contract=c.contract,projection_probe=nothing))
+    else
+        # There is no single forecast to declare or to apply as a patch.
+        merge(item,(;chosen=nothing,projection=nothing,projection_contract=nothing,
+            projection_probe=nothing,projected_choices=branches))
     end
     return (reason="ready",item=chosen)
 end
 
 function projected_receipt_goal(cursor,item)
     isnothing(cursor) && return nothing
-    edge=cursor.projection.edges[(cursor.state,cursor.node.action)]
+    rows=collect(projected_rows(cursor.projection,cursor.node))
+    length(rows)==1 && !isnothing(only(rows).edge.receipt_successor) || return nothing
     projection=get(item,:projection_contract,nothing)
-    isnothing(edge.receipt_successor) && return nothing
     hasproperty(projection,:receipt_successor) && projection_allowed(projection;require_actions=true) || return nothing
     return (;cursor.root_command,cursor.state,contract=projection.id,version=projection.version)
 end
 
-function confirm_goal_step(cursor::GoalCursor, obs, assessment;state_history=nothing)
-    p = cursor.projection
-    edge = p.edges[(cursor.state,cursor.node.action)]
-    after = p.states[edge.target]
-    needed = keys(edge.expected)
-    if !any(key->get(assessment.assessments,key,"unknown") == "refuted",needed) &&
-            any(key->get(assessment.assessments,key,"unknown") != "supported",needed)
-        return (status="suspended_unobserved_query",next=nothing,invalidation=nothing)
+function confirm_goal_step(cursor::GoalCursor, obs, assessment;state_history=nothing,
+                           alternatives=(),effects=nothing,boundary=nothing,groups=nothing,qualified=false)
+    p,node=cursor.projection,cursor.node
+    invalid(status,kind)=(;status,next=nothing,invalidation=goal_invalidation!(cursor,kind))
+    unread=(status="suspended_unobserved_query",next=nothing,invalidation=nothing)
+    obs.state=="GAME_OVER" && return invalid("withdrawn_public_transition","condition")
+    rows=collect(projected_rows(p,node))
+    frames=filter(r->p.states[r.edge.target].frame==last(obs.frames),rows)
+    isempty(frames) && return invalid("withdrawn_after_feedback","relation")
+    matching=filter(frames) do r
+        t=r.edge.target
+        obs.state=="WIN" ? t in p.goals : obs.levels_completed==p.level && p.states[t].actions==sort(obs.available_actions)
     end
-    if any(key->get(assessment.assessments,key,"unknown") == "refuted",needed) || last(obs.frames) != after.frame
-        binding_conflict = any(startswith(query,"selection-") && result == "refuted"
-            for (query,result) in assessment.assessments)
-        return (status="withdrawn_after_feedback",next=nothing,
-            invalidation=goal_invalidation!(cursor,binding_conflict ? "binding" : "relation"))
+    isempty(matching) && return invalid("withdrawn_public_transition","condition")
+    labels=Set(only(p.model.observations[r.edge.target]) for r in matching)
+    length(labels)==1 || return unread
+    label=only(labels)
+    belief=Set(r.edge.target for r in matching)
+    child=get(node.branches,label,nothing)
+    !isnothing(child) && child.belief==belief || return invalid("withdrawn_public_transition","condition")
+    for r in matching
+        edge=r.edge
+        history=get(p.model.versions,planning_history_dependency(edge.target),nothing)
+        if !isnothing(history)
+            isnothing(qualified_history_read(state_history)) && return unread
+            history==planning_history_version(state_history) || return invalid("withdrawn_public_history","condition")
+        end
+        # Learned goals already checked every applicable port of this
+        # visible branch against this dispatch in evaluate_control_use.
+        qualified && continue
+        observed=assessment
+        if !isempty(alternatives)
+            found=findfirst(c->c.contract.rule==edge.rule && c.choice.expected==edge.expected &&
+                c.contract.frame==last(obs.frames),alternatives)
+            isnothing(found) && return unread
+            choice=alternatives[found].choice
+            observed=measure_joint((model=choice.model.rule,fragments=choice.fragments),last(obs.frames);
+                effects,groups,boundary)
+        end
+        statuses=[get(observed.assessments,key,"unknown") for key in keys(edge.expected)]
+        if "refuted" in statuses
+            binding=any(startswith(query,"selection-") && result=="refuted" for (query,result) in observed.assessments)
+            return invalid("withdrawn_after_feedback",binding ? "binding" : "relation")
+        end
+        all(==("supported"),statuses) || return unread
     end
-    if obs.state == "GAME_OVER" || (obs.state == "WIN" && edge.target ∉ p.goals) ||
-        (obs.state != "WIN" && (sort(obs.available_actions) != after.actions || obs.levels_completed != p.level))
-        return (status="withdrawn_public_transition",next=nothing,
-            invalidation=goal_invalidation!(cursor,"condition"))
-    end
-    history=get(p.model.versions,planning_history_dependency(edge.target),nothing)
-    if !isnothing(history) && history!=planning_history_version(state_history)
-        return (status="withdrawn_public_history",next=nothing,invalidation=goal_invalidation!(cursor,"condition"))
-    end
-    live = continue_policy(p.model,cursor.node,only(p.model.observations[edge.target]),Set([edge.target]))
+    live = continue_policy(p.model,node,label,belief)
     live.status == "ready" || return (status=live.status,next=nothing,
         invalidation=live.status == "achieved" ? nothing : goal_invalidation!(cursor,"condition"))
     return (status="supported",invalidation=nothing,
-        next=GoalCursor(p,live.policy,cursor.root_command,edge.target,cursor.index,cursor.definitions))
+        next=GoalCursor(p,live.policy,cursor.root_command,minimum(belief),
+            index_observed_policy(p,live.policy,cursor.root_command),cursor.definitions))
 end
 
 function projected_trace(cursor::GoalCursor;goal_action=nothing)
     trace = []
     p = cursor.projection
-    id = cursor.state
-    node = cursor.node
-    while !isnothing(node.action)
-        action = node.action
-        edge = p.edges[(id,action)]
-        step=Dict("before"=>id,"after"=>edge.target,"action"=>action,"rule"=>edge.rule,"expected"=>edge.expected)
-        isempty(edge.control_proofs) || (step["control_proofs"]=edge.control_proofs)
-        isnothing(edge.receipt_successor) || (step["receipt_successor"]=edge.receipt_successor)
-        id = edge.target
-        node = only(values(node.branches))
-        if !isnothing(goal_action)
-            successor=p.states[id]
-            prepares=isnothing(node.action)
-            next_action=prepares ? goal_action : concrete_action(node.action)
-            step["successor"]=(;frame=frame_key(successor.frame),shape=size(successor.frame),actions=successor.actions,
-                p.level,history_version=get(p.model.versions,planning_history_dependency(id),nothing),next_action,prepares)
+    ranks=Dict{Tuple{Set{Int},ConcreteAction},Int}()
+    for node in projected_nodes(cursor.node)
+        belief=projected_belief(node)
+        for row in projected_rows(p,node)
+            edge,id=row.edge,row.state
+            action=node.action
+            label=only(p.model.observations[edge.target])
+            child=node.branches[label]
+            step=Dict{String,Any}("before"=>id,"after"=>edge.target,"action"=>action,"rule"=>edge.rule,
+                "expected"=>edge.expected,"belief"=>belief,"label"=>label,
+                "next_belief"=>projected_belief(child),"next_command"=>child.action,"rank"=>projected_rank(node,ranks))
+            if haskey(p.census,(id,action))
+                sources=p.census[(id,action)].receipts
+                step["support_reads"]=sort!(unique([ref for r in sources if r.rule==edge.rule for ref in r.reads]))
+            end
+            isempty(edge.control_proofs) || (step["control_proofs"]=edge.control_proofs)
+            isnothing(edge.receipt_successor) || (step["receipt_successor"]=edge.receipt_successor)
+            if !isnothing(goal_action)
+                successor=p.states[edge.target]
+                prepares=isnothing(child.action)
+                next_action=prepares ? goal_action : concrete_action(child.action)
+                step["successor"]=(;frame=frame_key(successor.frame),shape=size(successor.frame),actions=successor.actions,
+                    p.level,history_version=get(p.model.versions,planning_history_dependency(edge.target),nothing),next_action,prepares)
+            end
+            push!(trace,step)
         end
-        push!(trace,step)
     end
     return trace
 end
@@ -785,7 +941,7 @@ function public_projection_record(result)
     view=get(result,:abstraction,nothing)
     mapping=isnothing(view) ? nothing : public_mapping_record(view,get(result,:role_maps,Dict()),get(result,:learned,String[]))
     return Dict("status"=>result.status,"scope"=>"observed_frame_patches","abstraction"=>mapping,
-        "projection_work"=>p.work,"search_work"=>result.search_work,"gaps"=>p.gaps,
+        "roots"=>sort!(collect(p.roots)),"projected_inputs"=>projection_inputs(p),"projection_work"=>p.work,"search_work"=>result.search_work,"gaps"=>p.gaps,
         "expanded_states"=>sort!(collect(setdiff(keys(p.model.enabled),p.goals))),
         "frontier_states"=>sort!(collect(setdiff(p.model.states,keys(p.model.enabled)))),
         "states"=>[Dict("id"=>i,"frame_sha256"=>frame_key(state.frame),
@@ -794,7 +950,7 @@ function public_projection_record(result)
         "edges"=>[Dict("before"=>index,"action"=>action,"after"=>edge.target,
             "rule"=>edge.rule,"expected"=>edge.expected,
             "reads"=>sort!(collect(transition_view(p.model,index,action).dependencies)))
-            for ((index,action),edge) in sort!(collect(p.edges);by=first)],
+            for ((index,action),rows) in sort!(collect(p.edges);by=first) for edge in rows],
         "steps"=>isnothing(result.cursor) ? [] : projected_trace(result.cursor),
         "readers"=>isnothing(result.cursor) ? Dict() :
             Dict(key=>sort!(collect(value)) for (key,value) in result.cursor.index.readers))
@@ -837,11 +993,12 @@ end
 
 function experiment_reachability(projection,target;depth=nothing,receipt_census=nothing,game=nothing)
     model=projection.model
+    target==1 && return (;status="achieved",proof=nothing)
     goal=Set([target])
     census_cache=Dict{Tuple{Int,ConcreteAction},Union{Nothing,Vector{NamedTuple}}}()
-    route=solve_policy(model,Set([1]),goal;abstract=false,depth)
+    route=solve_policy(model,projection.roots,goal;abstract=false,depth)
     while !isnothing(route.policy)
-        finite_policy_certificate(model,route.policy,Set([1]),goal) ||
+        finite_policy_certificate(model,route.policy,projection.roots,goal) ||
             return (;status="uncertified_policy",proof=nothing)
         proof=isnothing(route.policy.action) ? nothing : experiment_policy_record(projection,route.policy,target)
         (isnothing(proof) || isnothing(receipt_census)) && return (;route.status,proof)
@@ -867,13 +1024,13 @@ function experiment_reachability(projection,target;depth=nothing,receipt_census=
         effects=copy(model.effects)
         foreach(key->delete!(effects,key),rejected)
         model=PlanningModel(model.states,model.enabled,effects,model.observations,model.versions)
-        route=solve_policy(model,Set([1]),goal;abstract=false,depth)
+        route=solve_policy(model,projection.roots,goal;abstract=false,depth)
     end
     route.status=="no_policy_in_scope" || return (;route.status,proof=nothing)
     # A failure of the common-policy search may still permit an existential
     # route. A truncated public action census cannot establish unreachability.
-    visited=Set([1])
-    queue=[1]
+    visited=copy(projection.roots)
+    queue=sort!(collect(visited))
     closed=true
     for s in queue
         s==target && return (;status="no_guaranteed_policy",proof=nothing)
@@ -1270,6 +1427,7 @@ function choose_observed_goal_step(rec,knowledge,goal,history,decision,pending,m
         note["parent_command"] = pending.root_command
         if !isnothing(checked.item)
             note["operation"] = "revalidate_goal_suffix"
+            note["steps"] = projected_trace(pending)
             return (item=merge(checked.item,(reason="revalidated_goal_policy",)),cursor=pending,note)
         end
         note["withdrawn_suffix"] = checked.reason
@@ -1281,7 +1439,7 @@ function choose_observed_goal_step(rec,knowledge,goal,history,decision,pending,m
     id = command_id(rec.next_sequence)
     result = search_observed_goal(knowledge,rec.observation,history,goal,history_width,max_action_coordinates,id;
         meters,state_history=get(decision,:state_history,nothing),history_agenda,
-        effect_evidence=get(decision,:projected_effect_evidence,(;)))
+        effect_evidence=get(decision,:projected_effect_evidence,(;)),root_decision=decision)
     proof = public_projection_record(result)
     proof["before_ref"] = rec.before_ref
     proof["goal"] = goal_query_record(goal)

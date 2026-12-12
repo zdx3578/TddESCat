@@ -377,6 +377,54 @@ def checked_joint_distinction(records, original):
     return dict(certificate, status="compared", branches=branches, unread_models=census, conditional=conditional, guaranteed=0)
 
 
+def checked_projected_inputs(proof, enabled, menus, transitions, root):
+    """Rebuild visible labels and the retained joint bindings per legal command."""
+    from scripts.v14_public_validation import semantic_digest
+
+    inputs = proof["projected_inputs"]
+    views = {v["id"]: v for v in inputs["views"]}
+    bindings = {(r["state"], tuple(r["action"])): r for r in inputs["bindings"]}
+    if (views.keys() != enabled.keys() or len(views) != len(inputs["views"])
+            or bindings.keys() != transitions.keys() or len(bindings) != len(inputs["bindings"])
+            or not root or not set(inputs["frontier"]) <= enabled.keys()):
+        raise ValueError("Inconsistent projected input census")
+    for state, view in views.items():
+        label = semantic_digest({k: view[k] for k in ("frame", "shape", "actions")})
+        if menus[state] != [label] or state in root and menus[state] != menus[1]:
+            raise ValueError("Policy selected a hidden interpretation as an observation")
+        for aid, x, y in enabled[state]:
+            if aid not in view["actions"] or not (0 <= x < 64 and 0 <= y < 64 if aid == 6 else x == y == -1):
+                raise ValueError("Policy command escaped its public menu")
+    for key, row in bindings.items():
+        retained = {e["rule"] for e in row["edges"]}
+        candidates = {c["rule"]: c for c in row["candidates"]}
+        denied = {c["rule"] for c in row["refuted"]}
+        transition = transitions[key]
+        scope = set(candidates) - denied
+        if row.get("binding") is not None:
+            if key[0] not in root or row["binding"] not in scope:
+                raise ValueError("Unwitnessed interpretation in a joint root")
+            scope = {row["binding"]}
+        if (not retained <= scope or not denied <= candidates.keys()
+                or set(transition["successors"]) != {e["target"] for e in row["edges"]}
+                or transition["complete"] and (not retained or row["unresolved"] or retained != scope)
+                or any(e["expected"] != candidates[e["rule"]]["expected"] for e in row["edges"])
+                or any(proof["versions"].get(rule) != candidates[rule]["mechanism"] for rule in retained)):
+            raise ValueError("Closed projection dropped a candidate, read or successor")
+    if any(enabled[s] != enabled[1] for s in root):
+        raise ValueError("Joint roots changed the available commands")
+    for action in enabled[1]:
+        canonical = bindings.get((1, action), {})
+        union = set()
+        for state in root:
+            observed = bindings.get((state, action), {})
+            if any(canonical.get(k) != observed.get(k) for k in ("candidates", "unresolved", "refuted", "receipts")):
+                raise ValueError("A root changed its original candidates")
+            union.update(semantic_digest(e) for e in observed.get("edges", ()))
+        if union != {semantic_digest(e) for e in canonical.get("edges", ())}:
+            raise ValueError("Joint roots do not cover their original alternatives")
+
+
 def projection_guarantees(proof):
     enabled = {row["state"]: set(map(tuple, row["actions"])) for row in proof["enabled"]}
     menus = {row["state"]: row["labels"] for row in proof["observations"]}
@@ -390,6 +438,9 @@ def projection_guarantees(proof):
         if (state not in states or action not in enabled[state] or not set(row["successors"]) <= states
                 or not set(row["reads"]) <= proof["versions"].keys()):
             raise ValueError("Projected successor or read escaped the frozen domain")
+
+    if "projected_inputs" in proof:
+        checked_projected_inputs(proof, enabled, menus, transitions, root)
 
     def successors(belief, action):
         branches, reads = {}, set()
@@ -407,7 +458,8 @@ def projection_guarantees(proof):
         return {k: frozenset(v) for k, v in branches.items()}, reads
 
     pending, seen, graph, ranks = [root], {root}, {}, {}
-    missing, interrupted, work = False, False, 0
+    missing = bool(proof.get("projected_inputs", {}).get("frontier"))
+    interrupted, work = False, 0
     # The projection is built over finite concrete states. Ranks are least
     # fixed-point layers over observation beliefs, with no early root exit.
     for belief in pending:
@@ -474,6 +526,61 @@ def checked_root_consequence(root, arbitration, cache):
     return root
 
 
+def checked_opportunities(offers, groups, ready, arbitration):
+    from scripts.v14_public_validation import minimal_distinction_cover
+
+    before = arbitration["comparison_before"]
+    remaining = arbitration["remaining_actions"]
+    if type(remaining) is not int or remaining < 1:
+        raise ValueError("Invalid remaining action budget")
+    duties, cache = {}, {}
+    history = set(arbitration["history_continuations"])
+    branches = set(arbitration["branch_continuations"])
+    for p in offers:
+        q = p["question"]
+        if q not in ready:
+            continue
+        if "receipt_goal" in p:
+            duties["0:receipt:" + q] = {q}
+        elif "goal_continuation" in p:
+            duties["1:goal:" + q] = {q}
+        elif q in history:
+            duties["2:history:" + q] = {q}
+        elif q in branches:
+            duties["3:branch:" + q] = {q}
+        if "root_consequence" not in p:
+            continue
+        root = checked_root_consequence(p["root_consequence"], arbitration, cache)
+        a = p["action"]
+        if (root["domain"]["before_ref"] != before or root["domain"]["goal_ref"] != p["subject"][0]
+                or root["action"] != [a["id"], a.get("x", -1), a.get("y", -1)]):
+            raise ValueError("A continuation changed its goal, predecessor or command")
+        if p["control"] and root["guaranteed"] is not None and root["guaranteed"] < remaining:
+            duties.setdefault("4:policy:" + root["domain"]["goal_ref"], set()).add(q)
+    if not duties:
+        return None
+    labels = sorted(duties)
+    missing = {}
+    for i, leader in enumerate(offers, 1):
+        if leader["question"] not in ready:
+            continue
+        a = leader["action"]
+        group = groups[a["id"], a.get("x", -1), a.get("y", -1)]
+        tickets = planning_service(group, leader, ready)
+        served = {p["question"] for p in group if p["question"] in ready and
+                  ("receipt_goal" not in p and p["question"] not in history or p["question"] == leader["question"]) and
+                  ("planning_service" not in p or p["question"] in tickets)}
+        missing[i] = {j for j, d in enumerate(labels, 1) if served.isdisjoint(duties[d])}
+    eligible = [i for i, omitted in missing.items() if not omitted]
+    conflict = None
+    if not eligible:
+        conflict = minimal_distinction_cover(missing.values(), missing.keys())
+        eligible = list(missing)
+        for j in range(1, len(labels) + 1):
+            eligible = [i for i in eligible if j not in missing[i]] or eligible
+    return dict(duties=labels, eligible=eligible, conflict=conflict)
+
+
 def checked_comparison_rows(groups, leaders, ready, arbitration):
     from tests.bench.v14_computation_process import literal_prediction_cases
 
@@ -494,7 +601,23 @@ def checked_comparison_rows(groups, leaders, ready, arbitration):
             if tuple(goal["action"]) != key or goal["domain"]["goal_ref"] != lead["subject"][0]:
                 raise ValueError("Projected action was compared against another goal")
             goal = checked_root_consequence(goal, arbitration, cache)
-        rows.append(dict(action=list(key), question=lead["question"], science=science, goal=goal))
+        row = dict(action=list(key), question=lead["question"], science=science, goal=goal)
+        if arbitration["action_comparison_version"] == 3:
+            tickets = planning_service(groups[key], lead, ready)
+            consequences, roots = [], []
+            for p in groups[key]:
+                if "root_consequence" not in p:
+                    continue
+                root = checked_root_consequence(p["root_consequence"], arbitration, cache)
+                if (tuple(root["action"]) != key or root["domain"]["goal_ref"] != p["subject"][0]
+                        or root["domain"]["before_ref"] != arbitration["comparison_before"]):
+                    raise ValueError("Accompanying preparation lost its command or source")
+                served = p["question"] in ready and p["question"] in tickets
+                consequences.append(dict(question=p["question"], root_consequence=root, serviceable=served))
+                if served and root not in roots:
+                    roots.append(root)
+            row.update(consequences=consequences, goal=roots[0] if len(roots) == 1 else None)
+        rows.append(row)
     return rows
 
 
@@ -527,16 +650,22 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
         action = p["action"]
         key = (action["id"], action.get("x", -1), action.get("y", -1))
         groups.setdefault(key, []).append(p)
+    protected = arbitration and arbitration.get("action_comparison_version") == 3
+    constraints = checked_opportunities(offers, groups, ready, arbitration) if protected else None
+    admissible = [offers[i-1] for i in constraints["eligible"]] if constraints else offers
     selection = set(priority) & ready or ready
+    if not any(p["question"] in selection for p in admissible):
+        selection = ready
     coverage = {p["comparison_scope"] for p in offers if p["question"] in selection
-                and p["unvisited"] and p["unit"] == "public_coverage"} if arbitration and arbitration.get("coverage_start") else set()
-    scopes = sorted(coverage or {p["comparison_scope"] for p in offers if p["question"] in selection})
+                and p["unvisited"] and p["unit"] == "public_coverage"} if arbitration and arbitration.get("coverage_start") and not constraints else set()
+    scopes = sorted(coverage or {p["comparison_scope"] for p in admissible if p["question"] in selection})
     if not scopes:
         raise ValueError("No available comparison domain")
     scope = scopes[index % len(scopes)]
     leaders, counts = {}, {}
+    admitted = {id(p) for p in admissible}
     for key, group in groups.items():
-        eligible = [p for p in group if p["question"] in selection and p["comparison_scope"] == scope
+        eligible = [p for p in group if id(p) in admitted and p["question"] in selection and p["comparison_scope"] == scope
                     and (not coverage or p["unvisited"] and p["unit"] == "public_coverage")]
         if not eligible:
             continue
@@ -547,10 +676,10 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                            (candidates is None or "planning_service" not in p or p["question"] in candidates)})
     keys = sorted(leaders)
     scores = [offer_merit(leaders[k]) for k in keys]
-    comparison = arbitration and arbitration.get("action_comparison_version") in (1, 2)
+    comparison = arbitration and arbitration.get("action_comparison_version") in (1, 2, 3)
     if comparison:
         rows = checked_comparison_rows(groups, leaders, ready, arbitration)
-        unit, scores = comparison_scores(rows, scores, tradeoffs=arbitration["action_comparison_version"] == 2)
+        unit, scores = comparison_scores(rows, scores, tradeoffs=arbitration["action_comparison_version"] >= 2)
     order = sorted(range(len(keys)), key=lambda i: (-scores[i], -counts[keys[i]], keys[i]))
     winner = keys[order[0]]
     if comparison and check_report:
@@ -560,6 +689,8 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
         expected = dict(scope=scope, scopes=scopes, unit=unit, rows=rows,
                         unknown=[r["action"] for r in rows if r["goal"] is None and r["science"] is None],
                         winner=list(winner), reason=reason)
+        if protected:
+            expected.update(opportunities=constraints)
         if arbitration.get("comparison") != expected:
             raise ValueError("Joint action report differs from the original offers")
     return leaders[winner], scope, counts
@@ -575,13 +706,32 @@ def frozen_public_experiment(decision, descriptor, before, check, *, exploration
         return None
     ready, served = set(arbitration["ready"]), set(arbitration["served"])
     offered_questions = {p["question"] for p in candidates}
+    companion = arbitration.get("phase_companion")
+    readers = set()
+    if companion is not None:
+        from scripts.v14_public_validation import checked_phase_companion
+        contracts = {c["question"]: c for c in decision["question_contracts"]}
+        try:
+            checked_phase_companion(arbitration, contracts, descriptor, None, required=True)
+        except (ValueError, KeyError):
+            return None
+        readers.add(companion["question"])
+        offered_questions.update(readers)
+    if "shared_role_controls" in arbitration:
+        roles = {p["question"] for p in candidates if p["ready"] and p["action"] == action and
+                 "role_binding_probe" in p and p.get("control_use", {}).get("mode") == "adopt"}
+        if sorted(roles) != arbitration["shared_role_controls"]:
+            return None
+        readers.update(roles)
+    if not readers <= served:
+        return None
     if len(ready) != len(arbitration["ready"]) or not ready <= offered_questions or ready & set(arbitration["blocked"]):
         return None
     if not all(isinstance(q, str) and len(q) == 64 and all(c in "0123456789abcdef" for c in q)
                for q in offered_questions):
         return None
     eligible = [p for p in candidates if p["question"] in ready and p.get("ready",True)]
-    ids = {p["question"] for p in eligible if p["action"] == action}
+    ids = {p["question"] for p in eligible if p["action"] == action} | readers
     if not (choice["question"] in served <= ids and descriptor["completion"] == "confirmed"
             and action["id"] in before["available_actions"] and action == check["action"]):
         return None
@@ -617,7 +767,7 @@ def frozen_public_experiment(decision, descriptor, before, check, *, exploration
                 domain=p["comparison_domain"]
                 if domain["unit"]!=p["unit"] or typed_digest(domain)!=p["comparison_scope"]:
                     return None
-        selection = set(priority) & ranked or ranked
+        selection = ranked if arbitration.get("action_comparison_version") == 3 else set(priority) & ranked or ranked
         if (choice["comparison_scope"] != scope or winner["action"] != action or choice["question"] not in selection
                 or (compatible or arbitration.get("scientific_questions")) and winner != choice):
             return None

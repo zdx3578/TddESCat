@@ -371,6 +371,26 @@ def learning_effect_counts(actions):
     return dict(confirmed=len(actions), primary=dict(primary), events=dict(events))
 
 
+def experimental_use_counts(actions):
+    offers = selections = 0
+    outcomes = Counter()
+    uses = defaultdict(set)
+    for row in actions:
+        audit = row.get("audit") or {}
+        experiment = audit.get("effect_preparation")
+        if experiment:
+            offers += len(experiment["offered"])
+            if experiment["selected"] is not None:
+                selections += 1
+                outcomes[experiment["outcome"]] += 1
+        for use in audit.get("guard_method_uses", ()):
+            generation = use.get("generation")
+            if generation:
+                uses[generation["kind"]].add((row["event"], use["query"], use["definition"]))
+    return dict(offered=offers, selected=selections, unselected=offers-selections, outcomes=dict(outcomes),
+                guard_uses={k: len(v) for k, v in uses.items()})
+
+
 def termination_state(snapshot, status):
     actions = snapshot["confirmed_actions"]
     resets = snapshot["confirmed_resets"]
@@ -552,7 +572,7 @@ def group_action_windows(snapshot, audit, status, *, physical=(), termination=No
         windows.append(dict(
             start=first["step"], end=last["step"], complete=len(rows) == WINDOW_SIZE, actions=rows, resets=scoped_resets,
             as_of=latest, termination=terminal, later_adjudications=followups,
-            audited_learning=learning_effect_counts(rows),
+            audited_learning=learning_effect_counts(rows), experimental_uses=experimental_use_counts(rows),
             obligations=question_flow(rows, seen_questions), history=history_events, action_coverage=action_coverage(rows),
             cumulative=dict(ordinary_steps=last["step"], residual_queries=len(residual_ids),
                             definitions_read=len(verified_definitions), pending_identities_seen=len(seen_questions)),
@@ -562,6 +582,7 @@ def group_action_windows(snapshot, audit, status, *, physical=(), termination=No
                              whole_window_cost=None)))
         before_sequence = after_sequence
     return dict(windows=windows, termination=termination, audited_learning=learning_effect_counts(actions),
+                experimental_uses=experimental_use_counts(actions),
                 action_coverage=action_coverage(actions), source_groups_by_scope=control_group_outcomes(
                     c for row in actions for c in (row.get("audit") or {}).get("controls", ())))
 
@@ -633,6 +654,14 @@ def public_window_summary(report):
     for w in report["windows"]:
         tail = "" if w["complete"] else "（不足五步）"
         lines.append(f'普通第 {w["start"]}–{w["end"]} 步{tail}')
+        uses = w.get("experimental_uses") or {}
+        if uses.get("offered"):
+            counts = uses["outcomes"]
+            lines.append(f'  首次进展前准备实验采用 {uses["selected"]}/{uses["offered"]}，'
+                         f'准备吻合 {counts.get("effect_prepared",0)}，效果重现 {counts.get("effect_repeated",0)}，'
+                         f'不符 {counts.get("effect_mismatch",0)}，跨边界 {counts.get("effect_boundary",0)}。')
+        if uses.get("guard_uses"):
+            lines.append('  守卫方法实际读取 ' + '，'.join(f'{k} {v}' for k,v in sorted(uses["guard_uses"].items())))
         learning = w.get("audited_learning")
         if learning is not None:
             events = learning["events"]

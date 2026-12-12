@@ -200,7 +200,7 @@ Base.getindex(claims::FrozenReceiptClaims,index::Int) = claims.rows[index]
 
 """The original decision carries the full declaration. Retain the fields read by receipt settlement."""
 function receipt_action_item(item;contracts=())
-    fields = (:state_history,:program_choice,:program_ports,:program_probe,
+    fields = (:state_history,:projected_choices,:program_choice,:program_ports,:program_probe,
               :program_application,:program_interface,:program_command,:program_numeric_probe)
     kept = (;(name=>getproperty(item,name) for name in fields if hasproperty(item,name))...)
     operands = IdDict{Any,String}()
@@ -252,6 +252,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     entry,obs,event = before,before.observation,resulting.event
     if hasproperty(goal_pending,:link)
         goal_pending.link.event==event["before_ref"] || error("Pending public goal lost its original receipt")
+        goal_pending=nothing
+    elseif hasproperty(goal_pending,:capability)
+        goal_pending.event==event["before_ref"] || error("Effect preparation outlived its receipt")
         goal_pending=nothing
     end
     learned_preparation=get(ticket,:learned_preparation,nothing)
@@ -576,6 +579,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     typed_observations=[c.typed_observation for c in query_checks if hasproperty(c,:typed_observation)]
     settle_public_goal!(policy_note,item.action,obs,resulting.observation,sample.event_id;state_history=resulting_history,typed_observations)
+    if get(something(policy_note,Dict()),"operation",nothing)=="prepare_observed_effect" &&
+            policy_note["public_goal_feedback"].query_status==:effect_prepared
+        query=policy_note["goal"]
+        capability=(definition=query["definition"],condition=query["condition"],reads=query["reads"])
+        goal_pending=(;capability,event=sample.event_id)
+    end
     if !isnothing(policy_note) && get(policy_note,"operation",nothing) == "observe_program_binding"
         settle_program_binding_observation!(policy_note,program_frontier,obs,effects,item.action,query_checks;store)
     end
@@ -797,7 +806,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         end
     end
     if !isnothing(goal_cursor) && isnothing(learned_preparation)
-        feedback = confirm_goal_step(goal_cursor,resulting.observation,assessment;state_history=resulting_history)
+        feedback = confirm_goal_step(goal_cursor,resulting.observation,assessment;state_history=resulting_history,
+            alternatives=get(item,:projected_choices,()),effects,boundary,groups=after_groups)
         policy_note["feedback"] = feedback.status
         if !isnothing(feedback.invalidation)
             feedback.invalidation["event_ref"] = sample.event_id
@@ -1321,11 +1331,40 @@ function dispatch_proofs(backends,obs,before_ref,factor_role_memo)
     return check
 end
 
+function interleaving_blocked(state,before,obs,remaining)
+    # The isolated probe has no branch proof. Keep every live cursor for
+    # revalidation by the ordinary arbiter after the outstanding fit.
+    any(!isnothing,(state.goal_pending,state.contact_pending,state.continuation,state.program_cursor,
+        state.pending_policy,state.relation_policy_cursor,state.confirmations.pending)) && return true
+    !isnothing(state.exploration_frontier) && !isnothing(state.exploration_frontier.route) && return true
+    !isnothing(state.relations.preparing) && return true
+    !isnothing(state.relations.restart) && return true
+    !isnothing(state.visual) && !isnothing(state.visual.continuation) && return true
+    any(r->r.reason==:awaiting_next_input,values(state.service.pending)) && return true
+    context=relation_context(obs)
+    # Rechecking prerequisites of a grant needs the ordinary control reader.
+    # Even a possibly stale grant in this scene must go through that reader.
+    any(values(state.knowledge.dependencies.owners)) do entry
+        r=entry.origin
+        get(r,:kind,nothing)==:control_qualification && !isnothing(r.grant) &&
+            isnothing(r.withdrawal) && get(r,:scene,context)==context
+    end && return true
+    if remaining>1
+        opportunities=NamedTuple[]
+        effect_preparations!(opportunities,state.relations,obs)
+        isempty(opportunities) || return true
+    end
+    trial=get(state.knowledge.projections.abstraction_trials,before,nothing)
+    return !isnothing(trial) && get(trial,"phase",nothing)=="preparation" && trial["status"]=="confirmed"
+end
+
 function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false,compatible_service_votes=false,
                                   action_domain_version=0,action_object_contract_version=0,visual_preparation_version=0,
                                   receipt_endpoint_reuse_version=0)
     isempty(state.intervention_closure.unfinished) && return nothing
     obs=entry.observation
+    remaining=remaining_public_actions(rec)
+    interleaving_blocked(state,entry.event["event_id"],obs,remaining) && return nothing
     obs.state=="NOT_FINISHED" && !isempty(obs.available_actions) || return nothing
     started=time_ns()
     view=public_action_candidates(obs,coordinates)
@@ -1353,7 +1392,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         "decision_seconds"=>(finished-started)/1e9,"confirmed_to_decision_seconds"=>(finished-ready_at)/1e9,
         "timing_seconds"=>(observation=(finished-started)/1e9,),
         "task_arbitration"=>(;ar.choice,ar.baseline,ar.candidates,ar.round,ar.ready,ar.served,ar.blocked,
-            ar.endpoint_blocked,ar.retired_controls,ar.service_index),
+            ar.endpoint_blocked,ar.retired_controls,ar.service_index,remaining_actions=remaining),
         "question_contracts"=>contracts,"pending_before"=>sort!(collect(keys(state.service.pending))),
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
     action_domain_version==1 && (record["action_domain_coverage_version"]=1)
@@ -1383,7 +1422,8 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         confirmation=state.confirmations.pending,
         comparison_context=relation_context(obs),decision=(;view.groups,ranked=[(;action)]),
         arbitration=(;receipt.choice,ar.round,ar.ready,ar.served,ar.blocked,ar.endpoint_blocked,contracts),
-        cognitive_independence,action_object_contract_version,visual_preparation_version)
+        cognitive_independence,action_object_contract_version,visual_preparation_version,
+        dispatch_scope=(;before,command=action_key(action),remaining,grants=()))
     return (;ticket,prediction)
 end
 
@@ -1421,6 +1461,20 @@ end
 function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;
                                     frozen,commit)
     action=ticket.item.action
+    if hasproperty(ticket,:dispatch_scope)
+        gate=ticket.dispatch_scope
+        gate.before==rec.before_ref==entry.event["event_id"] && gate.command==action_key(action) &&
+            gate.remaining==remaining_public_actions(rec) && action["id"] in rec.observation.available_actions ||
+            error("Frozen action opportunity no longer matches its public prefix")
+        for (scope,grant) in gate.grants
+            live=active_control_grant(state.knowledge.dependencies,scope)
+            !isnothing(live) && live.id==grant || error("Control grant was withdrawn before dispatch")
+        end
+    end
+    if !isnothing(get(ticket,:cognitive_independence,nothing))
+        interleaving_blocked(state,entry.event["event_id"],entry.observation,remaining_public_actions(rec)) &&
+            error("An isolated action would interrupt a continuation")
+    end
     check_served_contracts(ticket.arbitration.served,ticket.arbitration.contracts,action,entry.event["event_id"])
     (;command,resulting,elapsed)=dispatch_recorded_action!(rec,entry.event["event_id"],action;
         prediction,decision_sha256=ticket.decision_sha256)
@@ -1512,7 +1566,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     projected_receipt_successor_version=get(session_contract,"projected_receipt_successor_version",0)
     read_projected_receipts=qualify_projected_effects && projected_receipt_successor_version in (1,2)
     adopt_projected_receipts=read_projected_receipts && projected_receipt_successor_version==2
-    learned_goal_plans=qualify_projected_effects && get(session_contract,"public_goal_plan_version",0)==1
+    learned_goal_plans=qualify_projected_effects && get(session_contract,"public_goal_plan_version",0)==2
     compare_parent_predictions=!isnothing(prediction_training) && get(session_contract,"parent_prediction_comparison_version",0)==1
     residual_omission_version=get(session_contract,"residual_omission_contract",0)
     residual_omissions=typed_control_sources && residual_omission_version in (1,2,3,4)
@@ -1527,7 +1581,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     complete_effect_choices=effect_choice_version>=2
     compatible_service_votes=get(session_contract,"service_vote_version",0)==1
     action_comparison_version=get(session_contract,"action_comparison_version",0)
-    action_comparison=relation_tasks && action_comparison_version in (1,2)
+    action_comparison=relation_tasks && action_comparison_version in (1,2,3)
     action_domain_version=relation_tasks ? get(session_contract,"action_domain_coverage_version",0) : 0
     coverage_service_version=relation_tasks ? get(session_contract,"coverage_service_version",0) : 0
     control_collection_version=relation_tasks ? get(session_contract,"control_use_collection_version",0) : 0
@@ -1594,6 +1648,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         checkpoint(entry)
     end
     ready_at = time_ns()
+    withdrawn_before_dispatch=NamedTuple[]
     while public_budget_available(rec) && !rec.frozen
         if !isempty(intervention_closure.unfinished)
             state=current_state()
@@ -1763,9 +1818,12 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         contact_domain = if relation_goals && !isnothing(spatial)
             contact_goal_domain(visual,spatial,obs)
         end
+        capabilities=NamedTuple[]
         shared_goals = relation_tasks ?
-            public_preparations(relations,obs,learned_goal,contact_domain;access=knowledge.access) : PublicPreparation[]
+            public_preparations(relations,obs,learned_goal,contact_domain;access=knowledge.access,
+                capabilities=action_comparison_version==3 && !composing ? capabilities : nothing) : PublicPreparation[]
         remaining = remaining_public_actions(rec)
+        effect_offers=effect_preparation_offers(capabilities,goal_pending,decision,obs,rec.before_ref,remaining)
         resumed_goal=resume_public_goal(goal_pending,relations,knowledge,obs,history,decision,coordinates,meters,remaining;
             before_ref=rec.before_ref,observable_successors)
         query_obligations=NamedTuple[]
@@ -1774,6 +1832,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             plan_command=learned_goal_plans ? command_id(rec.next_sequence) : nothing,compare_actions=action_comparison,
             query_obligations=frozen ? nothing : query_obligations)
         isnothing(resumed_goal.offer) || pushfirst!(goal_offers,resumed_goal.offer)
+        append!(goal_offers,effect_offers)
         if composing && !isnothing(get(selection,:distinction,nothing))
             push!(goal_offers,selection.distinction)
         end
@@ -2060,7 +2119,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             control_index=scoped_control_ranking ? knowledge.dependencies : nothing,
             literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing,
             receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing,
-            compatible_service_votes,receipt_frontier_routes,action_comparison,action_tradeoffs=action_comparison_version==2,
+            compatible_service_votes,receipt_frontier_routes,action_comparison,action_tradeoffs=action_comparison_version>=2,
+            protect_opportunities=action_comparison && action_comparison_version==3,remaining_actions=remaining,
             control_collection,construction_offers,window_history,coverage_service=coverage_service_version==1 && !frozen)
         arbitration = attach_phase_response(arbitration,phase_reader)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
@@ -2164,6 +2224,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 haskey(knowledge.projections.abstraction_trials,event) && push!(plan_reads,event)
             end
             trace=isnothing(learned_preparation) ? projected_trace(goal_cursor) : policy_note["steps"]
+            for step in trace
+                append!(plan_reads,get(step,"support_reads",()))
+            end
             if !isnothing(policy_note)
                 policy_note["projected_state"]=goal_cursor.state
                 policy_note["projected_steps_sha256"]=semantic_hash(trace)
@@ -2250,6 +2313,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                     end
                 end
                 if !isnothing(program_forecast.continuation)
+                    for step in program_forecast.continuation
+                        append!(plan_reads,get(step,"support_reads",()))
+                    end
                     rules = Set(step["rule"] for step in program_forecast.continuation)
                     for model in knowledge.active
                         model.rule.id in rules && append!(plan_reads,recovery_reads(rec,model))
@@ -2345,7 +2411,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             end
         end
         id = command_id(rec.next_sequence)
-        plan = selected.source == :repeat_confirmation || !isnothing(comparison) || composing || required_endpoint || program_selected ||
+        plan = selected.source == :repeat_confirmation || !isnothing(comparison) || composing || required_endpoint || program_selected || goal_selected ||
             !isnothing(arbitration.control_use) || !isnothing(projected_distinction_marker(policy_note)) ||
             isnothing(config.planning) || isnothing(item.follow) ? nothing :
             propose_condition_plan(item,id)
@@ -2367,6 +2433,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             "confirmed_to_decision_seconds"=>(finished_decision-ready_at)/1e9,
             "timing_seconds"=>timing_seconds,
             "candidates"=>[Dict("action"=>x.action,"reason"=>x.reason,"rank"=>x.rank,
+                "projected_sources"=>[(;rule=c.model.rule.id,mechanism=active_id(c.model),c.expected,
+                    bindings=program_input.(c.fragments)) for c in get(x,:effect_sources,())],
                 "relation_reads"=>x.relation_reads,"projection_conflicts"=>x.projection_conflicts) for x in decision.ranked],
             "coordinate_domain"=>Dict("visible_candidates"=>decision.click_count,
                 "protocol_points"=>6 in obs.available_actions ? 4096 : 0,
@@ -2589,7 +2657,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             end
             if action_comparison
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
-                    (;action_comparison_version,comparison=arbitration.action_comparison_report,arbitration.planning_proofs))
+                    (;action_comparison_version,comparison=arbitration.action_comparison_report,arbitration.planning_proofs,
+                        comparison_before=rec.before_ref,remaining_actions=remaining,arbitration.goal_rejections))
             end
             if coverage_service_version==1 && !frozen
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
@@ -2679,14 +2748,33 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         isnothing(diagnosis_request) || (decision_record["window_construction_request"]=diagnosis_request)
         action_object_contract_version>=5 && (decision_record["action_object_contract_version"]=action_object_contract_version)
         receipt_endpoint_reuse_version!=0 && (decision_record["receipt_endpoint_reuse_version"]=receipt_endpoint_reuse_version)
+        # The isolated probe path above has its own independent dispatch.
+        # Never publish an ordinary decision built before a pending fit.
+        state = current_state()
+        if !isempty(intervention_closure.unfinished)
+            resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
+            continue
+        end
+        concerns=union(Set(arbitration.ranking_ready),arbitration.served)
+        grants=sort!(unique([(p.control_use.scope,p.control_use.grant) for p in arbitration.candidates
+            if p.ready && p.question in concerns && hasproperty(p,:control_use) && p.control_use.mode==:adopt]))
+        changed=false
+        for (scope,grant) in grants
+            live=active_control_grant(knowledge.dependencies,scope)
+            !isnothing(live) && live.id==grant && continue
+            stale=(;before=rec.before_ref,scope,grant)
+            stale in withdrawn_before_dispatch && error("Arbitration regenerated a withdrawn qualification")
+            push!(withdrawn_before_dispatch,stale)
+            changed=true
+        end
+        changed && continue
+        isempty(withdrawn_before_dispatch) || (decision_record["withdrawn_before_dispatch"]=copy(withdrawn_before_dispatch))
+        empty!(withdrawn_before_dispatch)
         decision_digest = write_public_decision(rec.store,id * ".json",decision_record)
         stored_prediction=compact_effect_prediction(prediction,get(decision_record,"effect_declarations",()),decision_digest;claim_keys)
-        state = current_state()
         receipt = receipt_dispatch_inputs(decision_record,decision_digest,rec.before_ref,prediction,arbitration.choice)
-        cognitive_independence=independent_action_scope(entry,intervention_closure,decision_record,receipt,arbitration.choice,contracts)
-        if isnothing(cognitive_independence) && !isempty(intervention_closure.unfinished)
-            resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
-        end
+        cognitive_independence=nothing
+        dispatch_scope=(;before=rec.before_ref,command=action_key(item.action),remaining,grants)
         decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked],state_history=live_history)
         service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,
             arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_bindings,
@@ -2704,7 +2792,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             history_protocol_learning=get(session_contract,"history_protocol_learning_version",0),
             effect_read_grouping=get(session_contract,"effect_read_grouping_version",0)==1,
             decision=decision_input,action_object_contract_version,visual_preparation_version,
-            arbitration=service_ticket,cognitive_independence)
+            arbitration=service_ticket,cognitive_independence,dispatch_scope)
         checkpoint(entry,ticket)
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,stored_prediction,config,responses,backends;
             frozen,commit=commit_intervention)

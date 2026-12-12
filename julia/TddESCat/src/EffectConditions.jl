@@ -200,6 +200,9 @@ function effect_guard_predictions(atoms,fragments,frame,history;transients=nothi
                 if !isnothing(application)
                     row=merge(row,(methods=sort!(construction_method_calls(application["term"])),
                         method_reads=application["reads"]))
+                    if haskey(application,"generation")
+                        row=merge(row,(method_generation=application["generation"],))
+                    end
                 end
                 hasproperty(answers[id],:count_reads) && (row=merge(row,(count_reads=answers[id].count_reads,)))
                 return binding isa CountRelationBinding ? merge(row,(count_domain=binding.instance,members=binding.members)) : row

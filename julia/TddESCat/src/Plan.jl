@@ -198,17 +198,66 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
     return (;status,policy=nothing,work)
 end
 
-function root_action_consequences(model::PlanningModel{S,A,O},belief,goal,actions;before_ref,goal_ref,max_work=nothing) where {S,A,O}
-    isempty(belief) && return nothing
-    graph=solve_policy(model,belief,goal;root_frontier=true,max_work)
-    common=common_actions(model,belief)
+"""Reduce a proven common-policy failure, not merely disagreement on the first command.
+On an open model, interruption or missing successor remains unresolved. Re-solve
+each deletion over the final core to keep checkable, minimal witnesses."""
+function common_policy_conflict(model,belief,goal,queries;max_work=nothing)
+    isempty(belief) && return (;status=:empty_belief)
+    function inspect(group)
+        scan=solve_policy(model,group,goal;abstract=false,max_work,root_frontier=true)
+        node=get(scan.nodes,1,nothing)
+        if !isnothing(node)
+            finite_policy_certificate(model,node,group,goal) || return (;status=:uncertified)
+            return (;status=:solved,rank=scan.ranks[1],action=node.action)
+        end
+        return (;status=scan.interrupted ? :work_limit : scan.missing ? :incomplete : :conflict)
+    end
+    initial=inspect(belief)
+    initial.status==:conflict || return initial
+    core=sort!(collect(belief);by=repr)
+    for state in copy(core)
+        length(core)==1 && break
+        others=setdiff(core,[state])
+        answer=inspect(others)
+        answer.status==:solved && continue
+        answer.status==:conflict || return answer
+        core=others
+    end
+    length(core)==1 && return (;status=:needs_operation,core)
+    deletion=NamedTuple[]
+    for state in core
+        other=setdiff(core,[state])
+        answer=inspect(other)
+        answer.status==:solved || return answer
+        push!(deletion,(;state,other,answer.action,answer.rank))
+    end
+    varying=Int[]
+    for (i,query) in enumerate(queries)
+        values=[get(query,s,nothing) for s in core]
+        !any(unresolved_mapping_value,values) && !allequal(values) && push!(varying,i)
+    end
+    cover=minimal_distinction_cover([varying];sources=[core])
+    return (;status=:conflict,core,deletion,cover)
+end
+
+function planning_wire(model::PlanningModel{S,A,O},belief,goal,max_work) where {S,A,O}
     states=sort!(collect(model.states);by=repr)
-    wire=(;states,max_work,goal=sort!(collect(goal);by=repr),belief=sort!(collect(belief);by=repr),
+    return (;states,max_work,goal=sort!(collect(goal);by=repr),belief=sort!(collect(belief);by=repr),
         observations=[(;state,labels=sort!(collect(get(model.observations,state,Set{O}()));by=repr)) for state in states],
         enabled=[(;state,actions=sort!(collect(get(model.enabled,state,Set{A}()));by=repr)) for state in states],
         transitions=[(;state,action,successors=sort!(collect(t.states);by=repr),domain=string(t.domain),t.complete,t.failed,
             reads=sort!(collect(t.dependencies))) for (state,action) in sort!(collect(keys(model.effects));by=repr)
             for t in (model.effects[(state,action)],)],versions=model.versions)
+end
+
+function root_action_consequences(model::PlanningModel{S,A,O},belief,goal,actions;
+                                  before_ref,goal_ref,max_work=nothing,projected_inputs=nothing) where {S,A,O}
+    isempty(belief) && return nothing
+    graph=solve_policy(model,belief,goal;root_frontier=true,max_work)
+    common=common_actions(model,belief)
+    wire=planning_wire(model,belief,goal,max_work)
+    isnothing(projected_inputs) || (wire=merge(wire,(;projected_inputs)))
+    incomplete=graph.missing || !isnothing(projected_inputs) && !isempty(projected_inputs.frontier)
     domain=(;before_ref,goal_ref,wire.belief,wire.goal,projection=semantic_hash(wire))
     policies=Dict{A,PolicyNode{S,A,O}}()
     results=Dict{A,NamedTuple}()
@@ -238,9 +287,9 @@ function root_action_consequences(model::PlanningModel{S,A,O},belief,goal,action
                     node=PolicyNode{S,A,O}(Set{S}(belief),action,children,reads)
                     policies[action]=node
                     cost=1+maximum(b.guaranteed for b in branches)
-                    status=graph.interrupted || graph.missing ? :guaranteed_bound : :minimal_guarantee
+                    status=graph.interrupted || incomplete ? :guaranteed_bound : :minimal_guarantee
                 else
-                    status=graph.interrupted ? :work_limit : graph.missing ? :incomplete : :no_policy_in_scope
+                    status=graph.interrupted ? :work_limit : incomplete ? :incomplete : :no_policy_in_scope
                 end
             end
         end

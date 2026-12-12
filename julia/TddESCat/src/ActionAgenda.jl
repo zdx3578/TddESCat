@@ -146,26 +146,97 @@ function comparable_action_scores(rows; tradeoffs=false)
     return nothing
 end
 
+"""Compute which leaders can actually serve every live continuation.
+
+The rows are *serviceable tickets*, not just the actions appearing in the menu.
+For example, a linked plan cannot piggyback on a different planning ticket.
+Columns represent obligations. Alternative proven first steps of the same
+goal share a column. A cover of the missing columns is an irreducible conflict
+only in this frozen offer set, never a proof of global unreachability.
+"""
+function continuation_opportunities(offers,grouped,ready,inputs)
+    labels=Dict{String,Vector{String}}()
+    for p in offers
+        p.question in ready || continue
+        q=p.question
+        required=String[]
+        if hasproperty(p,:receipt_goal)
+            push!(required,"0:receipt:"*q)
+        elseif hasproperty(p,:goal_continuation)
+            push!(required,"1:goal:"*q)
+        elseif q in inputs.history
+            push!(required,"2:history:"*q)
+        elseif q in inputs.branches
+            push!(required,"3:branch:"*q)
+        end
+        root=get(p,:root_consequence,nothing)
+        if !isnothing(root)
+            root.domain.before_ref==inputs.before_ref && root.action==action_key(p.action) &&
+                root.domain.goal_ref==first(p.subject) || error("Root consequence has a different decision scope")
+            if p.control && !isnothing(root.guaranteed) && root.guaranteed< inputs.remaining
+                push!(required,"4:policy:"*root.domain.goal_ref)
+            end
+        end
+        for label in required
+            push!(get!(Vector{String},labels,label),q)
+        end
+    end
+    isempty(labels) && return nothing
+    duties=sort!(collect(keys(labels)))
+    missing=BitSet[]
+    leaders=Int[]
+    for (i,p) in enumerate(offers)
+        p.question in ready || continue
+        group=grouped[action_key(p.action)]
+        plan=planning_service(group,p,ready)
+        served=Set(t.question for t in group if t.question in ready &&
+            (!(hasproperty(t,:receipt_goal) || t.question in inputs.history) || t.question==p.question) &&
+            (!hasproperty(t,:planning_service) || t.question in plan.questions))
+        push!(leaders,i)
+        push!(missing,BitSet(j for (j,d) in enumerate(duties) if isdisjoint(labels[d],served)))
+    end
+    feasible=findall(isempty,missing)
+    conflict=nothing
+    if isempty(feasible)
+        conflict=minimal_distinction_cover(missing;sources=leaders)
+        # Keep confirmed goal and history continuations ahead of new plans.
+        # Never represent a partial service decision as a joint guarantee.
+        feasible=collect(eachindex(leaders))
+        for j in eachindex(duties)
+            kept=filter(i->j ∉ missing[i],feasible)
+            isempty(kept) || (feasible=kept)
+        end
+    end
+    return (;duties,eligible=leaders[feasible],conflict)
+end
+
 function select_action_group(offers,ready_questions,service_ready,service_index,comparison_inputs)
     grouped=Dict{PublicActionKey,Vector{NamedTuple}}()
     for p in offers
         push!(get!(Vector{NamedTuple},grouped,action_key(p.action)),p)
     end
-    scopes=sort!(unique(p.comparison_scope for p in offers if p.question in ready_questions))
-    coverage_scopes=get(comparison_inputs,:coverage_start,false) ?
+    opportunities=get(comparison_inputs,:protect,false) ?
+        continuation_opportunities(offers,grouped,service_ready,comparison_inputs) : nothing
+    admissible=isnothing(opportunities) ? offers : offers[opportunities.eligible]
+    priority=any(p->p.question in ready_questions,admissible) ? ready_questions : service_ready
+    scopes=sort!(unique(p.comparison_scope for p in admissible if p.question in priority))
+    coverage_scopes=isnothing(opportunities) && get(comparison_inputs,:coverage_start,false) ?
         sort!(unique(p.comparison_scope for p in offers if p.question in ready_questions && unexplored_command_offer(p))) : String[]
     cover=!isempty(coverage_scopes)
     cover && (scopes=coverage_scopes)
     scope=scopes[mod1(service_index+1,length(scopes))]
-    eligible(p)=p.question in ready_questions && p.comparison_scope==scope && (!cover || unexplored_command_offer(p))
+    eligible(p)=p.question in priority && p.comparison_scope==scope && (!cover || unexplored_command_offer(p))
     leaders=Dict{PublicActionKey,NamedTuple}()
     counts=Dict{PublicActionKey,Int}()
-    for (key,group) in grouped
-        choices=filter(eligible,group)
-        isempty(choices) && continue
-        leader=argmax(offer_choice_rank,choices)
-        leaders[key]=leader
-        counts[key]=service_vote_count(group,leader,ready_questions,service_ready;compatible=comparison_inputs.compatible)
+    for p in admissible
+        eligible(p) || continue
+        key=action_key(p.action)
+        if !haskey(leaders,key) || offer_choice_rank(p)>offer_choice_rank(leaders[key])
+            leaders[key]=p
+        end
+    end
+    for (key,leader) in leaders
+        counts[key]=service_vote_count(grouped[key],leader,priority,service_ready;compatible=comparison_inputs.compatible)
     end
     keys_in_order=sort!(collect(keys(leaders)))
     scores=[offer_merit(leaders[k]) for k in keys_in_order]
@@ -175,7 +246,16 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             leader=leaders[key]
             science=action_joint_comparison(grouped[key],leader,service_ready,comparison_inputs)
             goal=get(leader,:root_consequence,nothing)
-            (;action=key,question=leader.question,science,goal)
+            row=(;action=key,question=leader.question,science,goal)
+            if get(comparison_inputs,:protect,false)
+                plan=planning_service(grouped[key],leader,service_ready)
+                consequences=[(;p.question,p.root_consequence,
+                    serviceable=p.question in service_ready && p.question in plan.questions)
+                    for p in grouped[key] if hasproperty(p,:root_consequence)]
+                roots=unique([r.root_consequence for r in consequences if r.serviceable])
+                row=merge(row,(;consequences,goal=length(roots)==1 ? only(roots) : nothing))
+            end
+            row
         end
         measured=comparable_action_scores(rows;tradeoffs=get(comparison_inputs,:tradeoffs,false))
         if !isnothing(measured)
@@ -186,6 +266,7 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
         unit=isnothing(measured) ? :fair_service : measured.unit
         # The final order uses the complete command, including coordinates.
         comparison=(;scope,scopes,unit,rows,unknown=[r.action for r in rows if isnothing(r.goal) && isnothing(r.science)])
+        get(comparison_inputs,:protect,false) && (comparison=merge(comparison,(;opportunities)))
     end
     order=sortperm(eachindex(keys_in_order);by=i->(-scores[i],-counts[keys_in_order[i]],keys_in_order[i]))
     winner=keys_in_order[first(order)]
@@ -262,6 +343,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           literal_worker=nothing,literal_available=nothing,receipt_goal=nothing,
                           projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
                           action_comparison=false,action_tradeoffs=false,control_collection=false,
+                          protect_opportunities=false,remaining_actions=typemax(Int),
                           construction_offers=(),window_history=nothing,coverage_service=false)
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
@@ -472,6 +554,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
         tickets[ticket_key(last(proposals))] = p
     end
+    goal_rejections=NamedTuple[]
     for g in goal_offers
         purpose = g.note["goal"]["definition"]
         use = (purpose,g.note["operation"],action_key(g.item.action))
@@ -482,10 +565,27 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         isnothing(distinction) || (identity=(use,distinction.question,distinction.phase,distinction.digest,distinction.node))
         scoped=get(g,:control_use,nothing)
         linked=haskey(g.note,"goal_plan") || haskey(g.note,"prepared_goal")
-        linked && isnothing(scoped) && continue
+        continuation=get(g.note,"prepared_goal",get(g.note,"goal_plan",nothing))
+        if linked && isnothing(scoped)
+            push!(goal_rejections,(;continuation,goal=purpose,g.item.action,operation=g.note["operation"],
+                reason=:missing_qualification,question=nothing))
+            continue
+        end
         refutation=control_refutation(control_index,scoped)
         bound_item=linked ? (;g.item.action,chosen=get(g.item,:chosen,nothing)) : g.item
-        isnothing(refutation) && isnothing(scope) && !prepare_use(:public_goal,bound_item,use,identity) && continue
+        if isnothing(refutation) && isnothing(scope) && !hasproperty(g,:capability)
+            alternatives=get(g.item,:projected_choices,())
+            prepared=if linked && !isempty(alternatives)
+                all(r->prepare_use(:public_goal,(;g.item.action,chosen=r.choice),use,identity),alternatives)
+            else
+                prepare_use(:public_goal,bound_item,use,identity)
+            end
+            if !prepared
+                linked && push!(goal_rejections,(;continuation,goal=purpose,g.item.action,operation=g.note["operation"],
+                    reason=:missing_control_proof,question=service_question_key(:public_goal,identity)))
+                continue
+            end
+        end
         control=qualify_control_uses ? !isnothing(scoped) && !isnothing(scoped.grant) : g.note["status"]=="ready"
         validation=!isnothing(scoped) && isnothing(scoped.grant)
         isnothing(scoped) || (identity=(identity,scoped.scope))
@@ -493,11 +593,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         add(:public_goal,g.item.action,g.item.reason,use;identity,
             control,contrast=validation || g.note["status"] == "experimental",measure=isnothing(root) ? nothing : root.domain)
         bind_control_use(scoped,refutation;item=g.item,origin=g.note)
+        hasproperty(g,:capability) && (proposals[end]=merge(last(proposals),(;g.capability)))
         if !isnothing(root)
             proposals[end]=merge(last(proposals),(;root_consequence=root))
             planning_proofs[root.domain.projection]=g.root_proof
         end
-        continuation=get(g.note,"prepared_goal",get(g.note,"goal_plan",nothing))
         if !isnothing(continuation) && !isnothing(continuation.previous)
             proposals[end]=merge(last(proposals),(goal_continuation=continuation,))
         end
@@ -742,7 +842,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     history_continuations=Set(p.question for p in available if continues_history(p))
     visual_continuations=Set(p.question for p in available if hasproperty(p,:visual_continuation))
     function continues_branch(p)
+        protect_opportunities && hasproperty(p,:receipt_goal) && return true
         p.question in visual_continuations && return true
+        hasproperty(p,:capability) && !isnothing(p.capability.previous) && return true
         hasproperty(p,:goal_continuation) && return true
         projected=get(p,:projected_distinction,nothing)
         if !isnothing(projected_predecessor) && !isnothing(projected) &&
@@ -756,6 +858,13 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     branch_continuations=Set(p.question for p in available if continues_branch(p))
     round_ready = fresh ? questions : union(active,resumed,history_continuations,branch_continuations)
+    if protect_opportunities
+        for p in available
+            root=get(p,:root_consequence,nothing)
+            p.control && !isnothing(root) && !isnothing(root.guaranteed) && root.guaranteed<remaining_actions &&
+                push!(round_ready,p.question)
+        end
+    end
     committed_control=any(p->p.question in round_ready && (p.control || p.source==:repeat_confirmation),available)
     history_starts=isempty(history_continuations) && !committed_control ?
         Set(p.question for p in available if starts_history(p)) : Set{String}()
@@ -780,7 +889,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         any(p->p.question in round_ready && unexplored_command_offer(p),available)
     comparison_inputs=(;enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
-        coverage_start)
+        coverage_start,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
+        remaining=remaining_actions)
     ranked_group=select_action_group(available,selection,round_ready,service_index,comparison_inputs)
     history_review=nothing
     history_wait=nothing
@@ -933,7 +1043,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         for p in group
         if p.question in served && hasproperty(p,:scientific_question) && haskey(scientific_tests,p.scientific_question))
     return (;choice,baseline,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,frontier_routes,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
-        goal_offer=lookup(goal_ticket),output_distinctions,round=service.number+fresh,
+        goal_offer=lookup(goal_ticket),goal_rejections,output_distinctions,round=service.number+fresh,
         ready=sort!(collect(ready)),ranking_ready=compatible_service_votes || !isempty(retired_controls) ?
             sort!(collect(round_ready)) : String[],compatible_service_votes,service_vote_counts=counts,
         history_continuations=sort!(collect(history_continuations)),

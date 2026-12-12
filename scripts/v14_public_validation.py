@@ -644,8 +644,89 @@ def checked_receipt_successor(witness, action, dispatch, receipt, visits, *, liv
     return before, after
 
 
+def checked_projected_sources(decision, event, prior, receipt):
+    """Check the projection against the uncompressed ranking and original public transitions."""
+    from tests.bench.check_real_public import projection_guarantees
+    from tests.bench.v14_computation_process import action_key
+    from tests.bench.v14_policy_evidence import projected_state_observed
+
+    ranking = {tuple(action_key(row["action"])): row["projected_sources"] for row in decision["candidates"]}
+    for digest, proof in decision["task_arbitration"].get("planning_proofs", {}).items():
+        if digest != semantic_digest(proof) or "projected_inputs" not in proof:
+            raise ValueError("Goal projection lost its frozen candidates")
+        projection_guarantees(proof)
+        inputs = proof["projected_inputs"]
+        views = {row["id"]: row for row in inputs["views"]}
+        if any(not projected_state_observed(views[state], event["before_ref"], prior, receipt)
+               for state in proof["belief"]):
+            raise ValueError("Joint policy roots do not match the original prefix")
+        original = {tuple(row["action"]): row["candidates"] for row in inputs["bindings"] if row["state"] == 1}
+        considered = {tuple(a) for r in proof["enabled"] if r["state"] == 1 for a in r["actions"]}
+        if original != {k: v for k, v in ranking.items() if v and k in considered}:
+            raise ValueError("Goal projection changed the original effect bindings")
+        for row in inputs["bindings"]:
+            if row["state"] in proof["belief"] and row["state"] != 1:
+                continue  # The factorized roots reference the same witnessed bindings.
+            sources = {r["rule"]: r["reads"] for r in row["receipts"]}
+            for edge in row["edges"]:
+                refs = sources[edge["rule"]]
+                witnessed = False
+                for ref in refs:
+                    sample, after = receipt(ref)
+                    if sample["sequence"] >= event["sequence"]:
+                        raise ValueError("Goal projection read a future transition")
+                    before_ref = sample["before_ref"]
+                    if before_ref not in refs or action_key(sample["action"]) != row["action"]:
+                        continue
+                    _, before = receipt(before_ref)
+                    if (sample["completion"] == "confirmed" and before["game_id"] == prior["game_id"]
+                            and before["levels_completed"] == prior["levels_completed"]
+                            and transition_condition_continuous(sample, before, after) and after["state"] == "NOT_FINISHED"
+                            and projected_state_observed(views[row["state"]], before_ref, before, receipt)
+                            and projected_state_observed(views[edge["target"]], ref, after, receipt)):
+                        witnessed = True
+                if not witnessed:
+                    raise ValueError("Projected successor has no earlier matching public receipt")
+
+
+def checked_policy_conflict(query):
+    from tests.bench.check_real_public import projection_guarantees
+
+    proof, witness = query["proof"], query["conflict"]
+    core = witness["core"]
+    if not core or len(set(core)) != len(core) or not set(core) <= set(proof["belief"]):
+        raise ValueError("Policy conflict escaped its original root")
+    _, ranks, missing, interrupted = projection_guarantees(dict(proof, belief=core))
+    if missing or interrupted or frozenset(core) in ranks:
+        raise ValueError("A solvable or unfinished policy was reported as a conflict")
+    if len(core) == 1:
+        if witness["status"] != "needs_operation":
+            raise ValueError("A single infeasible state cannot be separated")
+        return
+    if witness["status"] != "conflict" or len(witness["deletion"]) != len(core):
+        raise ValueError("Missing deletion witnesses for a policy conflict")
+    for state, row in zip(core, witness["deletion"], strict=True):
+        subset = [s for s in core if s != state]
+        if row["state"] != state or row["other"] != subset:
+            raise ValueError("Different states removed from a policy conflict")
+        successor, ranks, _, _ = projection_guarantees(dict(proof, belief=subset))
+        if ranks.get(frozenset(subset)) != row["rank"]:
+            raise ValueError("A claimed minimal conflict still fails after deletion")
+        if row["rank"]:
+            future, _ = successor(subset, tuple(row["action"]))
+            if not future or any(ranks.get(child, row["rank"]) >= row["rank"] for child in future.values()):
+                raise ValueError("Deletion witness does not restore a common policy")
+    if any(len(col) != len(core) or any(type(v) is not bool for v in col) for col in query["columns"]):
+        raise ValueError("Incomplete columns in a policy conflict")
+    varying = [i for i, values in enumerate(query["columns"], 1) if len(set(values)) > 1]
+    if minimal_distinction_cover([varying], [core]) != witness["cover"]:
+        raise ValueError("Policy conflict lost its minimal column witnesses")
+
+
 def checked_future_abstraction(gap, prior):
     """Check the comparison path in the frozen planning model."""
+    if gap.get("reason") == "common_policy_conflict":
+        return checked_policy_conflict(gap["query"])
     future = gap["query"].get("future")
     if future is None:
         return
@@ -706,6 +787,8 @@ def checked_projected_effect_steps(steps, prediction, event, ledger, decision_at
         ports = {}
         joint_widths = set()
         values = step.get("queries", step.get("expected", {}))
+        if not set(step.get("support_reads", ())) <= reads:
+            raise ValueError("Policy omitted a projected branch receipt")
         witness = step.get("receipt_successor")
         for proof in step.get("control_proofs", ()):
             held = proof["control_validation"]
@@ -796,7 +879,7 @@ def checked_projected_effect_controls(public, decision, prediction, event, ledge
             raise ValueError("The selected receipt goal lost its frozen policy step")
         return
     steps = policy.get("steps")
-    if steps is None:
+    if steps is None or policy["operation"] == "revalidate_goal_suffix":
         command = (policy.get("parent_command") if policy["operation"] == "revalidate_goal_suffix"
                    else event["command_ref"])
         if not isinstance(command, str) or not re.fullmatch(r"c[0-9]+", command):
@@ -805,14 +888,23 @@ def checked_projected_effect_controls(public, decision, prediction, event, ledge
         if policy["operation"] != "revalidate_goal_suffix" and policy.get("artifact") != str(artifact):
             raise ValueError("Projected goal refers to a different plan")
         steps = json.loads(read_public_file(public, artifact)[0])["steps"]
-        start = next((i for i, step in enumerate(steps) if step["before"] == policy["projected_state"]), len(steps))
-        steps = steps[start:]
+        if "steps" in policy:
+            from scripts.v14_control_qualification import policy_suffix
+            chosen = policy["steps"][0]
+            steps = policy_suffix(steps, chosen["belief"], chosen["action"])
+            if steps != policy["steps"]:
+                raise ValueError("Observed goal changed the certified branch")
+        else:
+            start = next((i for i, step in enumerate(steps) if step["before"] == policy["projected_state"]), len(steps))
+            steps = steps[start:]
     if (not steps or steps[0]["before"] != policy["projected_state"]
             or semantic_digest(steps) != policy["projected_steps_sha256"]):
         raise ValueError("Projected goal changed its frozen continuation")
     checked_projected_effect_steps(steps, prediction, event, ledger, decision_at, include_head=include_head,
                                    receipt_checker=receipt_checker)
     head = steps[0].get("receipt_successor")
+    if "rank" in steps[0] and sum(r["rank"] == steps[0]["rank"] for r in steps) != 1:
+        head = None  # No individual outcome is an adopted singleton receipt goal.
     uses_goal = (choice.get("source") == "base" and choice.get("reason") in
                  ("observed_goal_policy", "revalidated_goal_policy") and head is not None)
     if goal_use is not None or receipt_goal_outcome is not None and uses_goal:
@@ -5235,11 +5327,14 @@ def construction_training_at_dispatch(read_original, read_dispatch):
     return lookup
 
 
-def checked_guard_method_uses(decision, check, prediction, event, prior, earlier, frozen, read_guard):
+def checked_guard_method_uses(decision, check, prediction, event, prior, earlier, frozen, read_guard,
+                              *, generation_version=None):
     from tests.bench.v14_construction_process import components
     from tests.bench.v14_numeric_process import construction_method_references
     from tests.bench.v16_relation_evidence import guard_method_replay
 
+    if generation_version is not None and (type(generation_version) is not int or generation_version != 1):
+        raise ValueError("Unknown ordinary guard method generation version")
     effects = {c["query_ref"]: c["status"] for c in check.get("effect_query_checks", ())}
     adopted = {e.get("query_ref") for e in decision.get("adopted_proofs", ())}
     accompanying = {ref for c in decision.get("question_contracts", ()) for ref in c["queries"]}
@@ -5248,11 +5343,13 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
         for read in q.get("relation_reads", ()):
             definition, certificate = read["definition"], read["certificate"]
             use = None if frozen is None else frozen.guard_method(definition, certificate)
-            if use is None and "methods" not in read:
+            if use is None and not {"methods", "method_reads", "method_generation"}.intersection(read):
                 continue
             if (use is None or read["port"] != use["port"]
                     or read.get("methods") != sorted(construction_method_references(use["term"]))
                     or read.get("method_reads") != use["reads"]
+                    or read.get("method_generation") != use.get("generation")
+                    or generation_version == 1 and "generation" not in use
                     or not set(use["reads"]) <= set(q["reads"]) & set(prediction["event_reads"]) & earlier
                     or q["before_ref"] != event["before_ref"] or q["action"] != event["action"]
                     or prediction["predicted_values"]["claim-" + q["query_ref"]]["relation_reads"] != q["relation_reads"]):
@@ -5267,9 +5364,18 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
                 raise ValueError("Applied guard method differs from the original bound predecessor")
             purpose = ("control" if q["query_ref"] in adopted else
                        "accompanying" if q["query_ref"] in accompanying else "prediction")
-            answers.append(dict(event=event["event_id"], query=q["query_ref"], definition=definition,
-                                certificate=certificate, methods=read["methods"], truth=truth,
-                                purpose=purpose, outcome=effects.get(q["query_ref"])))
+            result = dict(event=event["event_id"], query=q["query_ref"], definition=definition,
+                          certificate=certificate, methods=read["methods"], truth=truth,
+                          purpose=purpose, outcome=effects.get(q["query_ref"]))
+            if "generation" in use:
+                history = packet["certificate"]["guard_generation"]
+                origin = use["generation"]
+                proposals = history["proposals"]
+                first = proposals[origin["first"]-1]
+                result["generation"] = dict(origin, scope=history["scope"], first_kind=first["kind"],
+                    first_generator=first.get("generator"), evaluations_through_first=sum(
+                        p["outcome"] in ("supported", "counterexample", "unknown") for p in proposals[:origin["first"]]))
+            answers.append(result)
     return answers
 
 
@@ -6207,6 +6313,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                     not any(q["query_ref"] in c["queries"] for q in program_refutation["queries"])):
                 raise ValueError("Program question lacks an original adopted counterexample")
             expected=("resolved","required_step_output_refuted")
+        elif c.get("capability"):
+            outcome = checked_effect_experiment_outcome(c["capability"], event, prior, response)
+            expected = ("pending" if outcome == "effect_boundary" else "resolved", outcome)
         elif c.get("preparation_probe"):
             from tests.bench.v14_preimage_evidence import checked_preparation
             expected = checked_preparation(c, check, event, prior, response, declarations, facts, question_effects or {}, receipt)
@@ -6482,7 +6591,7 @@ def checked_scientific_questions(arbitration, event, prior, cutoff=None, relatio
                 raise ValueError("Unqualified literal question entered arbitration")
         elif p.get("literal_count") is not None:
             raise ValueError("Literal score has no frozen evaluation registry")
-        cases=literal_prediction_cases(record) if arbitration.get("action_comparison_version") in (1,2) and legal else None
+        cases=literal_prediction_cases(record) if arbitration.get("action_comparison_version") in (1,2,3) and legal else None
         if cases and len(cases)>=2:
             domain=dict(unit="excluded_models",target=scientific_comparison_domain(record,cases))
         if p["comparison_domain"] != domain or p["comparison_scope"] != digest(domain):
@@ -6545,6 +6654,8 @@ def checked_service_votes(arbitration, event, prior, *, required=False):
                 or action["id"] == 6 and any(type(action.get(k)) is not int or not 0 <= action[k] < 64 for k in ("x", "y"))
                 or domain["unit"] != p["unit"] or digest(domain) != p["comparison_scope"]):
             raise ValueError("Serviceable question offered an illegal command or comparison domain")
+    if arbitration.get("action_comparison_version") == 3 and arbitration["comparison_before"] != event["before_ref"]:
+        raise ValueError("Comparison belongs to a different predecessor")
     choice, _, counts = frozen_offer_ranking(offers, set(ranked), arbitration["service_index"],
         priority=frozen_history_priority(arbitration), compatible=True, arbitration=arbitration, check_report=True)
     if choice != arbitration["choice"] or choice["action"] != event["action"]:
@@ -10463,6 +10574,160 @@ def checked_sequence_phase_dependencies(corpus, confirmations):
     return len(expected)
 
 
+def checked_effect_experiment_outcome(capability, event, prior, response):
+    preparing = capability["previous"] is None
+    condition = capability["goal"]["condition"]
+    expected = condition["prepared" if preparing else "expected"]
+    if (event["action"] != condition["producer" if preparing else "consumer"] or
+            response_context(prior) != condition["origin" if preparing else "prepared"]):
+        raise ValueError("Effect experiment changed its original context or complete command")
+    if response["state"] != "NOT_FINISHED" or response["levels_completed"] != prior["levels_completed"]:
+        return "effect_boundary"
+    if response_context(response) != expected:
+        return "effect_mismatch"
+    return "effect_prepared" if preparing else "effect_repeated"
+
+
+class EffectPreparationAudit:
+    """Independent prefix index. Admit a pair only after observing its second receipt."""
+
+    def __init__(self, config):
+        self.enabled = "goal" not in config.get("planning", {})
+        self.execution = config["execution"]
+        self.commands = self.ordinary = 0
+        self.clear()
+
+    def clear(self):
+        self.last = {}
+        self.patterns = set()
+        self.available = {}
+        self.pending = self.predecessor = None
+
+    def reset(self):
+        self.commands += 1
+        self.clear()
+
+    def remaining(self):
+        commands = self.execution["max_public_commands"]
+        actions = self.execution.get("max_ordinary_actions")
+        return min(2**63 - 1 if commands == "unlimited" else commands - self.commands,
+                   2**63 - 1 if actions is None else actions - self.ordinary)
+
+    def observe(self, event, prior, response, origin):
+        from tests.bench.v14_computation_process import action_key
+        self.commands += 1
+        self.ordinary += 1
+        if not self.enabled or prior["levels_completed"] or response["levels_completed"] or response["state"] != "NOT_FINISHED":
+            self.clear()
+            return
+        action = event["action"]
+        key = tuple(action_key(action))
+        after = response_context(response)
+        first = self.predecessor
+        self.available.get(origin, {}).pop(key, None)
+        if first and first["origin"] != origin != after and first["event"] == event["before_ref"]:
+            context = first["origin"]
+            producer = tuple(action_key(first["action"]))
+            baseline = None
+            if action["id"] in first["menu"]:
+                baseline = first["prior"] if producer == key else self.last.get((context, key))
+            pattern = context, producer, key, origin, after
+            if (pattern not in self.patterns and
+                    (action["id"] not in first["menu"] or baseline and baseline["after"] == context)):
+                self.patterns.add(pattern)
+                condition = dict(producer=first["action"], consumer=action, origin=context, prepared=origin,
+                                 expected=after, baseline=baseline["event"] if baseline else None,
+                                 first=first["event"], second=event["event_id"])
+                reads = [first["before"], first["event"], event["event_id"]]
+                if baseline:
+                    reads.extend([baseline["before"], baseline["event"]])
+                definition = semantic_digest(["public-effect-preparation-v1", condition])
+                self.available.setdefault(context, {})[tuple(action_key(first["action"]))] = dict(
+                    definition=definition, condition=condition, reads=list(dict.fromkeys(reads)))
+        row = dict(before=event["before_ref"], event=event["event_id"], after=after)
+        self.predecessor = dict(row, action=action, origin=origin, prior=self.last.get((origin, key)),
+                                menu=prior["available_actions"])
+        self.last[origin, key] = row
+
+    def consume(self, event, prior, response, decision, prediction, check, raw, grants):
+        from tests.bench.v14_computation_process import action_key
+        arb = decision.get("task_arbitration") or {}
+        origin = response_context(prior)
+        remaining = self.remaining()
+        if arb.get("remaining_actions") != remaining:
+            raise ValueError("Action opportunity budget differs from confirmed public commands")
+        if raw and (remaining > 1 and self.available.get(origin) or any(
+                row.get("grant") and not row["withdrawn"] and row["definition"]["context"].get("scene") == origin
+                for row in grants.values())):
+            raise ValueError("Isolated dispatch bypassed a known opportunity in the same scene")
+        for rejected in decision.get("withdrawn_before_dispatch", ()):
+            old = grants.get(rejected["scope"]) or {}
+            if (rejected["before"] != event["before_ref"] or (old.get("grant") or {}).get("id") != rejected["grant"]
+                    or not old.get("withdrawn")):
+                raise ValueError("Dispatch discarded a grant without a verified withdrawal")
+        expected = {}
+        if self.pending:
+            if raw or self.pending["previous"] != event["before_ref"] or self.pending["goal"]["condition"]["prepared"] != origin:
+                raise ValueError("A prepared effect was interrupted or detached from its prefix")
+            expected[self.pending["goal"]["definition"]] = self.pending
+        self.pending = None
+        if not raw and remaining > 1:
+            for goal in self.available.get(origin, {}).values():
+                expected[goal["definition"]] = dict(goal=goal, previous=None)
+        seen = {}
+        for p in arb.get("candidates", ()):
+            cap = p.get("capability")
+            if cap is None:
+                if p.get("reason") in ("test_prepared_effect", "prepare_observed_effect"):
+                    raise ValueError("Unbound effect preparation")
+                continue
+            definition = cap["goal"]["definition"]
+            preparing = cap["previous"] is None
+            op = "prepare_observed_effect" if preparing else "test_prepared_effect"
+            action = cap["goal"]["condition"]["producer" if preparing else "consumer"]
+            subject = [definition, op, action_key(action)]
+            if (expected.get(definition) != cap or p["action"] != action or p["subject"] != subject or
+                    p["question"] != semantic_digest(["public_goal", subject]) or
+                    p.get("planning_service") != dict(linked=False, binding=False) or
+                    p["reason"] != op or p["source"] != "public_goal" or p["ready"] is not True or
+                    p["control"] is not False or "control_use" in p or action["id"] not in prior["available_actions"] or
+                    p["question"] in seen or (not preparing and p["question"] not in arb["branch_continuations"])):
+                raise ValueError("Prepared effect is unsupported by the original prefix or acquired control")
+            seen[p["question"]] = p
+        if len(seen) != len(expected) or {p["subject"][0] for p in seen.values()} != expected.keys():
+            raise ValueError("A pre-progress experimental opportunity was omitted or duplicated")
+        selected = [c for c in decision.get("question_contracts", ()) if "capability" in c or c["question"] in seen]
+        policy = decision.get("policy") or {}
+        goal = policy.get("goal")
+        if len(selected) > 1 or bool(selected) != (isinstance(goal, dict) and goal.get("relation") == "experimental_effect"):
+            raise ValueError("Effect experiment has a different planning ticket")
+        result = dict(offered=sorted(expected), selected=None, outcome=None)
+        if selected:
+            c = selected[0]
+            p = seen[c["question"]]
+            cap = p["capability"]
+            goal = cap["goal"]
+            reads = list(dict.fromkeys(goal["reads"] + ([cap["previous"]] if cap["previous"] else [])))
+            note = dict(operation=p["reason"], status="experimental", goal=dict(relation="experimental_effect", **goal),
+                        event_reads=reads, prepared_by=cap["previous"])
+            if (any(c.get(k) != p[k] for k in ("capability", "subject", "action", "source", "reason")) or
+                    "control_use" in c or any(policy.get(k) != v for k, v in note.items()) or
+                    not set(reads) <= set(prediction["event_reads"])):
+                raise ValueError("Effect preparation lost its action, scope or read dependencies")
+            status = checked_effect_experiment_outcome(cap, event, prior, response)
+            feedback = dict(scope=goal["definition"], event=event["event_id"], action=event["action"],
+                            query_status=status, terminal=response["state"], window="this_receipt",
+                            observed_advance=response["state"] == "WIN" or response["levels_completed"] > prior["levels_completed"])
+            checked = check.get("policy") or {}
+            if checked.get("public_goal_feedback") != feedback or any(checked.get(k) != v for k, v in note.items()):
+                raise ValueError("Effect experiment feedback does not match its public observation")
+            if status == "effect_prepared":
+                self.pending = dict(goal=goal, previous=event["event_id"])
+            result.update(selected=goal["definition"], outcome=status, previous=cap["previous"], reads=reads)
+        self.observe(event, prior, response, origin)
+        return result if expected else None
+
+
 def audit_game(public, game, *, window_snapshot=None):
     from tests.bench.v14_computation_process import (
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
@@ -10566,7 +10831,7 @@ def audit_game(public, game, *, window_snapshot=None):
     if type(receipt_successor_version) is not int or receipt_successor_version not in (0,1,2):
         raise ValueError("Unsupported projected receipt successor version")
     public_goal_plan_version=closure_session.get("public_goal_plan_version",0)
-    if type(public_goal_plan_version) is not int or public_goal_plan_version not in (0,1):
+    if type(public_goal_plan_version) is not int or public_goal_plan_version not in (0,1,2):
         raise ValueError("Unsupported public goal plan contract")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
     typed_control_validation_version=closure_session.get("typed_control_validation_version",0)
@@ -10659,7 +10924,7 @@ def audit_game(public, game, *, window_snapshot=None):
     new_comparison_version=closure_session.get("action_comparison_version",0)
     coverage_service_version=closure_session.get("coverage_service_version",0)
     if (type(new_control_version) is not int or new_control_version not in (0,1,2) or
-            type(new_comparison_version) is not int or new_comparison_version not in (0,1,2) or
+            type(new_comparison_version) is not int or new_comparison_version not in (0,1,2,3) or
             type(coverage_service_version) is not int or coverage_service_version not in (0,1)):
         raise ValueError("Unsupported ordinary comparison or control collection version")
     prepared_experiments={}
@@ -10733,6 +10998,8 @@ def audit_game(public, game, *, window_snapshot=None):
     circuits=circuit_question_verifier(public,receipt,include_learning=circuit_learning)
     circuit_answer,check_circuit_learning=circuits if circuit_learning else (circuits,None)
     history_answer=history_question_verifier(public,receipt)
+    effect_preparations = (EffectPreparationAudit(tomllib.loads((public/"agent.toml").read_text()))
+                           if new_comparison_version == 3 and not closure_session["frozen"] else None)
     for path in paths:
         raw = path.read_bytes()
         event = json.loads(raw)
@@ -10755,6 +11022,8 @@ def audit_game(public, game, *, window_snapshot=None):
         if not action["id"] and frontier_coverage is not None:
             frontier_coverage.previous=None
         if not action["id"]:
+            if effect_preparations is not None:
+                effect_preparations.reset()
             before_control_outputs=[]
             previous_visual_preparation=None
         assert sent["completion"] == "confirmed" and sent["event_id"] == ref and sent["sequence"] == event["sequence"]
@@ -10814,7 +11083,7 @@ def audit_game(public, game, *, window_snapshot=None):
                 raise ValueError("Receipt settlement changed the frozen abstraction queries")
             if query_obligations is not None and any(
                     row["before_ref"]!=event["before_ref"] or row["gap"]["action"] is not None or
-                    row["gap"]["reason"] not in ("query_disagreement", "no_public_distinguishing_command")
+                    row["gap"]["reason"] not in ("query_disagreement", "no_public_distinguishing_command", "common_policy_conflict")
                     for row in query_obligations):
                 raise ValueError("An unresolved abstraction query claimed a dispatch or another prefix")
             for row in query_obligations or ():
@@ -10926,6 +11195,8 @@ def audit_game(public, game, *, window_snapshot=None):
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
             raw_dispatch="verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions",())
+            effect_preparation = (effect_preparations.consume(event, prior, response, decision, prediction, check, raw_dispatch, control_grants)
+                                  if effect_preparations is not None else None)
             if visual_preparation_version and not closure_session.get("frozen",False):
                 frontier_experiments=visual_preparation_version>=2
                 continued=checked_visual_continuations(decision,event,previous[0],prior,previous_visual_preparation,
@@ -10939,6 +11210,11 @@ def audit_game(public, game, *, window_snapshot=None):
                     arbitration.get("control_use_collection_version",0)!=new_control_version or
                     arbitration.get("coverage_service_version",0)!=coverage_service_version):
                 raise ValueError("Ordinary dispatch changed its comparison or control collection contract")
+            if public_goal_plan_version == 2 and not raw_dispatch and arbitration.get("planning_proofs"):
+                checked_projected_sources(decision, event, prior, receipt)
+            if public_goal_plan_version == 2 and "goal_plan" in (decision.get("policy") or {}):
+                if "rank" not in decision["policy"]["goal_plan"]:
+                    raise ValueError("The selected goal lacks a complete policy rank")
             if projected_qualification_version and typed_control_sources:
                 receipt_checker = None
                 if receipt_successor_version:
@@ -11044,9 +11320,13 @@ def audit_game(public, game, *, window_snapshot=None):
                 frozen_proofs=frozen_construction_proof(event) if lineage or method_consumers_possible else None,
                 coverage=construction_coverage)
             construction_uses.extend(construction_consumers)
-            guard_reads = any(q.get("relation_reads") for q in decision.get("effect_declarations", ()))
-            guard_uses = checked_guard_method_uses(decision,check,prediction,event,prior,earlier,
-                frozen_construction_proof(event),guard_method_certificate) if guard_reads and read_output_proof.has_guard_methods() else []
+            guard_reads = [r for q in decision.get("effect_declarations", ()) for r in q.get("relation_reads", ())]
+            guard_uses = []
+            if guard_reads and (read_output_proof.has_guard_methods() or any("methods" in r or "method_generation" in r
+                                                                            for r in guard_reads)):
+                guard_uses = checked_guard_method_uses(decision,check,prediction,event,prior,earlier,
+                    frozen_construction_proof(event),guard_method_certificate,
+                    generation_version=closure_session.get("guard_method_generation_version"))
             guard_method_uses.extend(guard_uses)
             checked_condition_comparison(decision,event,prior,receipt,preceding_control=preceding_control,
                                          decision_at=effect_decision_at,prediction=prediction)
@@ -11250,6 +11530,8 @@ def audit_game(public, game, *, window_snapshot=None):
                     construction_sources, construction_consumers, retired_controls,
                     scoped_controls, scoped_control, role_bindings, goal_recheck,
                     None if preceding_pending is None else sorted(preceding_pending), construction_coverage)
+                if effect_preparation:
+                    window_rows[ref]["effect_preparation"] = effect_preparation
                 if closure_tracked and "learning_effects" in closed:
                     window_rows[ref]["learning_effects"] = closed["learning_effects"]
                     window_rows[ref]["reuse_verified"] = bool(closed["learning_effects"]["reused"] and closed["independent"])

@@ -51,6 +51,14 @@ end
 control_goal_operation(op)=op in ("apply_public_goal_producer","regress_public_goal","regress_public_endpoint","observe_goal_preimage")
 
 function projected_goal_use_matches(item,successor)
+    if hasproperty(successor,:branches)
+        choices=get(item,:projected_choices,())
+        length(choices)==length(successor.branches) || return false
+        return all(zip(choices,successor.branches)) do (choice,branch)
+            choice.contract.rule==branch.rule && choice.contract.mechanism==branch.mechanism &&
+                projected_goal_use_matches((;projection_contract=choice.contract),branch.successor)
+        end
+    end
     projection=get(item,:projection_contract,nothing)
     return projection_allowed(projection;require_actions=true) &&
         size(projection.frame)==successor.shape && frame_key(projection.frame)==successor.frame &&
@@ -70,6 +78,39 @@ function goal_control_use(index,offer,obs;state_history=nothing,typed_observatio
     ready=isnothing(preparations) ? read_preparation() : get!(read_preparation,preparations,response_digest(preparation))
     training=String[note["event_reads"]...]
     target=(;goal=g["definition"],operation=op,preparation,goal_action=g["goal_action"])
+    # A common plan declares the disjunction of its visible branches.
+    # Bind every required port now, but only judge those for the public
+    # successor actually observed. Other outcomes are not counterexamples.
+    if haskey(note,"goal_plan") && hasproperty(offer.item,:projected_choices)
+        op=="regress_public_goal" && ready==disproven || return nothing
+        branches=NamedTuple[]
+        ports=NamedTuple[]
+        head=filter(s->s["rank"]==note["goal_plan"].rank,note["steps"])
+        for row in offer.item.projected_choices
+            choice,projection=row.choice,row.contract
+            queries=required_effect_queries(choice,eachindex(choice.fragments),action)
+            length(queries)==length(choice.fragments) && !isempty(queries) &&
+                all(q->q.holds===true && q.guard=="proven" && q.window==:final,queries) || return nothing
+            candidates=filter(s->s["action"]==action_key(action) && s["rule"]==projection.rule &&
+                s["expected"]==choice.expected && s["successor"].level==obs.levels_completed &&
+                projected_goal_use_matches((;projection_contract=projection),s["successor"]),head)
+            isempty(candidates) && return nothing
+            unique_successors=unique([s["successor"] for s in candidates])
+            length(unique_successors)==1 || return nothing
+            append!(training,[projection.training;projection.reads;projection.coverage.reads])
+            start=length(ports)+1
+            for q in queries
+                append!(training,q.reads)
+                push!(ports,(;kind=:effect,q.port,q.definition,q.definition_version,q.semantic_digest,q.channel,q.qualification,
+                    q.operand,q.value))
+            end
+            push!(branches,(;projection.rule,projection.mechanism,successor=only(unique_successors),indices=collect(start:length(ports))))
+        end
+        isempty(branches) && return nothing
+        target=merge(target,(;successor=(;branches)))
+        definition=(owner=:public_goal,context=isnothing(context) ? control_use_context(obs,state_history) : context,action,target,ports)
+        return proposed_control_use(index,definition,training)
+    end
     ports=if op=="apply_public_goal_producer"
         ready==proven && action==g["goal_action"] || return nothing
         ()
@@ -202,6 +243,23 @@ function control_goal_result(target,before,after;state_history,typed_observation
     truth=access.readable ? public_preparation_truth(target.preparation,after;state_history,typed_observations) : unknown_truth
     if hasproperty(target,:successor)
         expected=target.successor
+        if hasproperty(expected,:branches)
+            selected=filter(expected.branches) do branch
+                goal=branch.successor
+                goal.frame==frame_key(last(after.frames)) && goal.shape==size(last(after.frames)) &&
+                    goal.actions==sort(after.available_actions) && goal.level==after.levels_completed
+            end
+            if isempty(selected)
+                status=boundary.reason in (:continuous,:level_boundary) ? :refuted : :unread
+                return (;status,preparation=truth,successor=nothing,indices=Int[],next_action=nothing,prepares=false)
+            end
+            goals=unique([b.successor for b in selected])
+            length(goals)==1 || return (;status=:unread,preparation=truth,successor=nothing,
+                indices=Int[],next_action=nothing,prepares=false)
+            step=only(goals)
+            result=control_goal_result(merge(target,(;successor=step)),before,after;state_history,typed_observations)
+            return merge(result,(;indices=sort!(unique!([i for b in selected for i in b.indices])),step.next_action,step.prepares))
+        end
         boundary.reason in (:continuous,:level_boundary) ||
             return (;status=:unread,preparation=truth,successor=nothing)
         frame=last(after.frames)
@@ -293,7 +351,16 @@ function evaluate_control_use(use,before,after,event,prior_sequence,confirmation
     else
         control_goal_result(d.target,before,after;state_history,typed_observations)
     end
-    ports=control_port_results(use.ports,effects,endpoints,ref;strict_joint_receipt)
+    ports=if hasproperty(get(d.target,:successor,nothing),:branches)
+        readings=NamedTuple[]
+        for branch in d.target.successor.branches
+            issubset(branch.indices,result.indices) || continue
+            append!(readings,control_port_results(use.ports[branch.indices],effects,endpoints,ref;strict_joint_receipt))
+        end
+        readings
+    else
+        control_port_results(use.ports,effects,endpoints,ref;strict_joint_receipt)
+    end
     statuses=[result.status;[p.status for p in ports]]
     status=:refuted in statuses ? :refuted : all(==(:supported),statuses) ? :supported : :unread
     origin=confirmation_group(confirmation_groups,ref)
@@ -310,7 +377,8 @@ function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=
         material=(;scope=use.scope,event=ref,before=use.before_ref,sequence=event["sequence"],group=evidence.group,
             response=event["response_blob"],proof=response_digest(evidence))
         admitted=(;material...,id=response_digest(material))
-        owner=(kind=:control_qualification,grant=admitted,withdrawal=nothing)
+        owner=(kind=:control_qualification,grant=admitted,withdrawal=nothing,
+            scene=get(get(d,:context,(;)),:scene,nothing))
         isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases)))
         refs=[ref;training;[p.definition_version for p in d.ports if p.kind==:effect];
             [p.version for p in d.ports if p.kind==:endpoint]]

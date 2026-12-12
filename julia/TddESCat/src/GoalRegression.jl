@@ -131,7 +131,7 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
             meters,state_history=after.state_history,history_agenda,effect_evidence)
         isnothing(remaining.cursor) && return false
         trace = projected_trace(remaining.cursor)
-        index + length(trace) <= limit || return false
+        length(trace)==projected_rank(remaining.cursor.node) && index + length(trace) <= limit || return false
         tail = trace
         reads = isnothing(producer) ? after.coverage.reads : union(after.coverage.reads,producer.reads)
         certificate = (;body=GOAL_REGRESSION_BODY,initial,missing,established=fulfilled,actual=facts,
@@ -314,12 +314,16 @@ end
 
 function planned_public_goal_offer(goal,cursor,item,remaining;record_steps=false,previous=nothing)
     steps=projected_trace(cursor;goal_action=record_steps ? goal.outcome_action : nothing)
-    length(steps)<remaining || return nothing
+    projected_rank(cursor.node)<remaining || return nothing
     note = Dict{String,Any}("operation"=>"regress_public_goal","status"=>"ready","goal"=>goal_query_record(goal),
         "steps"=>steps,"event_reads"=>goal.reads)
     if record_steps
         all(s->s["successor"].next_action["id"] in s["successor"].actions,steps) || return nothing
-        note["goal_plan"]=(;cursor.root_command,previous)
+        note["goal_plan"]=(;cursor.root_command,previous,rank=projected_rank(cursor.node))
+        if hasproperty(item,:projected_choices)
+            before=cursor.projection.states[cursor.state].frame
+            note["projected_choices"]=[projection_record(r.contract,before) for r in item.projected_choices]
+        end
         isnothing(previous) || (note["event_reads"]=unique([goal.reads;previous]))
     end
     return (item=merge(item,(reason="regress_public_goal",)),note,cursor,preparation=goal)
@@ -328,8 +332,7 @@ end
 function settle_public_goal_plan!(cursor,note,goal,use,answer,observation;state_history=nothing)
     next=nothing
     if answer.status==:supported
-        verified=(assessments=Dict(p.channel=>"supported" for p in use.definition.ports),)
-        result=confirm_goal_step(cursor,observation,verified;state_history)
+        result=confirm_goal_step(cursor,observation,nothing;state_history,qualified=true)
         feedback,invalidation,next=result.status,result.invalidation,result.next
     elseif answer.status==:refuted
         feedback="withdrawn_public_goal_step"
@@ -343,8 +346,13 @@ function settle_public_goal_plan!(cursor,note,goal,use,answer,observation;state_
         invalidation["event_ref"]=answer.event
         note["invalidation"]=invalidation
     end
-    link=(;answer.event,cursor.root_command,cursor.state,goal=goal.definition,answer.scope,answer.status,feedback,
-        use.definition.target.successor.next_action)
+    expected=use.definition.target.successor
+    next_action=if hasproperty(expected,:branches)
+        answer.status==:supported ? answer.result.next_action : nothing
+    else
+        expected.next_action
+    end
+    link=(;answer.event,cursor.root_command,cursor.state,goal=goal.definition,answer.scope,answer.status,feedback,next_action)
     return (;link,cursor=next,preparation=goal)
 end
 
@@ -423,16 +431,15 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         direct && !compare_actions && continue
         if isnothing(can_plan)
             prefix=last(history,min(length(history),width))
-            can_plan=any(it->projection_allowed(live_distinction_projection(knowledge,it,obs,prefix);
-                require_actions=true),decision.ranked)
+            can_plan=any(it->projected_alternatives(knowledge,it,obs,prefix;state_history).complete,decision.ranked)
         end
         can_plan || continue
         result = search_observed_goal(knowledge,obs,history,goal,width,coordinates,something(plan_command,goal.definition);
             meters,state_history,history_agenda=agenda,effect_evidence=get(decision,:projected_effect_evidence,(;)),
-            require_goal_action=!isnothing(plan_command))
+            require_goal_action=!isnothing(plan_command),root_decision=decision)
         if !isnothing(query_obligations)
             for gap in result.projection.gaps
-                gap.reason in ("query_disagreement","no_public_distinguishing_command") || continue
+                gap.reason in ("query_disagreement","no_public_distinguishing_command","common_policy_conflict") || continue
                 push!(query_obligations,(;before_ref,goal=goal.definition,gap,reads=result.learned))
             end
         end
@@ -449,11 +456,12 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         compare_actions || continue
         projection=result.projection
         actions=[action_key(it.action) for it in decision.ranked]
-        compared=root_action_consequences(projection.model,Set([1]),projection.goals,actions;
-            before_ref,goal_ref=goal.definition,max_work=projection.work+length(actions)+1)
+        compared=root_action_consequences(projection.model,projection.roots,projection.goals,actions;
+            before_ref,goal_ref=goal.definition,max_work=projection.work+length(actions)+1,
+            projected_inputs=projection_inputs(projection))
         isnothing(compared) && continue
         present=Set(action_key(offers[i].item.action) for i in first_offer:length(offers)
-            if control_goal_operation(offers[i].note["operation"]))
+            if haskey(offers[i].note,"goal_plan"))
         for action in sort!(collect(keys(compared.policies)))
             action in present && continue
             node=compared.policies[action]
@@ -461,7 +469,7 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
             index=index_observed_policy(projection,node,command)
             refs=sort!(unique([ref for model in knowledge.active if haskey(node.dependencies,model.rule.id)
                 for ref in model.rule.references]))
-            cursor=GoalCursor(projection,node,command,1,index,refs)
+            cursor=GoalCursor(projection,node,command,minimum(projection.roots),index,refs)
             live=live_goal_step(cursor,knowledge,decision,obs;require_successor=!isnothing(plan_command))
             isnothing(live.item) && continue
             offer=planned_public_goal_offer(goal,cursor,live.item,remaining;record_steps=!isnothing(plan_command))

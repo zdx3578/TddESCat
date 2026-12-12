@@ -74,12 +74,13 @@ end
             @test query["ref"]==link.node
         end
         ordinary_sample=T.operation_sample_name("CountDistinct",:ordinary)
-        @test capture.counts[("relations",ordinary_sample)]==2
+        @test get(capture.counts,("relations",ordinary_sample),0)==0
         capture.counts[("relations",ordinary_sample)]=T.OPERATION_RECEIPT_SAMPLE_LIMIT
         later=Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
             T.evaluate_output_image(relation,rows,nothing,nothing,"frame")
         end
-        @test later.value==predicted.value && !hasproperty(later,:count_reads)
+        @test later.value==predicted.value && only(later.count_reads)==output_link
+        @test capture.counts[("relations",ordinary_sample)]==T.OPERATION_RECEIPT_SAMPLE_LIMIT
     end
     @test !hasproperty(T.evaluate_output_image(relation,rows,nothing,nothing,"frame"),:count_reads)
 end
@@ -185,7 +186,8 @@ end
         for (i,(rows,groups)) in enumerate(stages)]
     counts_expected=[Set([(g...,1),(h...,0)]),Set([(g...,1),(h...,0)]),Set([(g...,1)]),
         Set([(p...,0),(g...,1)]),Set([(p...,0),(g...,1)]),Set([(p...,0),(g...,0)])]
-    grouped=nothing
+    previous_state=nothing
+    changes=NamedTuple[]
     compiled=nothing
     capture_count_support() do directory
         store=T.RunStore(directory)
@@ -203,6 +205,11 @@ end
             @test node["request"]["ref"]==readback.request && node["ref"]==readback.node
             @test node["request"]["purpose"]=="observation" && node["request"]["scope"][2]=="frame"
             @test node["request"]["cutoff"]==5
+            again=NamedTuple[]
+            cached=Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
+                check_count(evaluation,signature,query;direct=isodd(i),count_reads=again)
+            end
+            @test T.same_relation(actual,cached) && only(again)==readback
             @test length(T.frozen_count_reads(count_reads,"frame",T.render_term(query.counted.term)))==1
             @test isempty(T.frozen_count_reads(count_reads,"foreign-frame",T.render_term(query.counted.term)))
             @test Set(keys(actual.rows))==counts_expected[i]
@@ -213,16 +220,27 @@ end
             @test current.completion.domain==inputs.domain.completion_ref
             @test current.contract.omitted==(3,)
             @test current.contract.method.state==:row_witnesses
+            @test operation["count_update"]["count_dependency_version"]==1
+            @test current.instance==node["ref"]==operation["count_update"]["instance"]
             isnothing(compiled) && (compiled=current.plan)
             @test current.plan===compiled
             @test operation["count_update"]["evidence_version"]==4
             @test isnothing(operation["count_update"]["output_transition"])
             @test operation["count_update"]["state_digest"]==T.count_support_digest(current)
             @test operation["count_method"]["program"]["ref"]==compiled.program.ref
-            @test operation["count_method"]["executed"]==(i==1 ? "initial" : "step")
+            @test operation["count_method"]["executed"]=="initial"
             @test compiled.program.initial.body.operator=="retain_row_witnesses"
-            isnothing(grouped) && (grouped=current.grouped)
-            @test current.grouped===grouped
+            if !isnothing(previous_state)
+                @test current.grouped !== previous_state.grouped
+                @test current.instance != previous_state.instance
+                # Test the pure update body against a full rebuild without
+                # granting a predecessor to a different logical request.
+                scratch=(rows=copy(previous_state.rows),grouped=copy(previous_state.grouped))
+                push!(changes,compiled.advance((scratch,inputs.input,inputs.domain)))
+                @test T.count_support_digest(scratch)==T.count_support_digest(current)
+            end
+            previous_state=current
+            grouped=current.grouped
             if i<6
                 @test length(grouped[g][(4,)])==[3,2,1,1,1][i]
             else
@@ -232,18 +250,16 @@ end
         records=[T.read_json(path) for path in readdir(joinpath(directory,"learning","operations");join=true)]
         results=[r["body"] for r in records if r["operation"]=="CountDistinct"]
         @test length(results)==6
-        @test count(r->r["backend"]=="grouped_row_support",results)==5
+        @test all(r->r["backend"]=="finite",results)
         @test all(r["count_update"]["cutoff"]==5 && r["count_update"]["purpose"]=="observation" &&
             r["output"]["completion_valid"] for r in results)
-        captured=Set(r["count_update"]["snapshot"] for r in results)
-        @test all(isnothing(r["count_update"]["change"]) || r["count_update"]["before_snapshot"] in captured for r in results)
-        @test any(results) do r
-            edit=r["count_update"]["change"]
-            !isnothing(edit) && edit["inserted"]==edit["removed"]==1 && edit["appeared"]==edit["disappeared"]==0
+        @test length(Set(r["count_update"]["instance"] for r in results))==6
+        @test all(isnothing(r["count_update"]["change"]) && isnothing(r["count_update"]["before_snapshot"]) for r in results)
+        @test any(changes) do edit
+            edit.inserted==edit.removed==1 && edit.appeared==edit.disappeared==0
         end
-        @test any(results) do r
-            edit=r["count_update"]["change"]
-            !isnothing(edit) && edit["removed"]==edit["disappeared"]==1 && edit["inserted"]==0
+        @test any(changes) do edit
+            edit.removed==edit.disappeared==1 && edit.inserted==0
         end
         cert=first(results)["count_update"]["certificate"]
         @test cert["bound"]==3
@@ -329,6 +345,8 @@ end
         Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
             count_reads=NamedTuple[]
             original=check_count(evaluation,signature,query;direct=true,count_reads)
+            original_state=evaluation.count_workspace[:count_distinct]
+            old_digest=T.count_support_digest(original_state)
             old_rows=copy(original.rows)
             old_link=only(count_reads)
             old_path=joinpath(directory,"learning","operations",old_link.operation*".json")
@@ -344,6 +362,9 @@ end
             new_path=joinpath(directory,"learning","operations",new_link.operation*".json")
             new_update=T.read_json(new_path)["body"]["count_update"]
             @test new_update["before_snapshot"]==old_update["snapshot"]
+            @test new_update["instance"]==old_update["instance"]==new_link.node
+            @test new_update["change"]["replacements"]==2
+            @test T.count_support_digest(original_state)==old_digest
             transition=new_update["output_transition"]
             @test transition["operation"]==T.content_hash(read(old_path))
             @test transition["before"]==old_update["output_snapshot"]
@@ -364,6 +385,7 @@ end
             @test ranged_link.node!=new_link.node
             ranged_update=T.read_json(joinpath(directory,"learning","operations",ranged_link.operation*".json"))["body"]["count_update"]
             @test ranged_update["evidence_version"]==3 && !haskey(ranged_update,"output_transition")
+            @test isnothing(ranged_update["before_snapshot"]) && isnothing(ranged_update["change"])
         end
     end
 end
@@ -454,6 +476,7 @@ end
     capture_count_support(;subdirectory="injective") do directory
         store=T.RunStore(directory)
         capture=T.OperationReceipts((;store,before_ref="frame"),ReentrantLock(),Dict(),Set())
+        previous=nothing
         for (query,expected) in ((before,Set([(g...,2),(h...,0)])),(after,Set([(g...,1),(h...,1)])))
             result=Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
                 check_count(evaluation,signature,query;direct=query===before)
@@ -464,6 +487,14 @@ end
             @test state.rows===nothing && state.contract.method.state==:projected_witnesses
             @test state.contract.method.inverse==(2,4,1,3)
             @test Dict(T.count_source_rows(state))==inputs.input.rows
+            if !isnothing(previous)
+                scratch=(;rows=nothing,grouped=copy(previous.grouped))
+                @test previous.plan.advance((scratch,inputs.input,inputs.domain))==
+                    (;inserted=1,removed=1,replacements=1,appeared=1,disappeared=1,inspected=4)
+                @test T.count_support_digest(scratch)==T.count_support_digest(state)
+                @test state.instance!=previous.instance
+            end
+            previous=state
             method=state.plan.program
             @test method.initial.body.operator=="keep_projected_witnesses"
             @test method.step.body.args[2].args[1].operator=="read_projected_witnesses"
@@ -482,8 +513,7 @@ end
         counts=[r["body"] for r in artifacts if r["operation"]=="CountDistinct"]
         @test length(counts)==2
         @test all(r["count_method"]["state"]=="projected_witnesses" for r in counts)
-        @test only(r["count_update"]["change"] for r in counts if r["backend"]=="grouped_row_support")==
-            Dict("inserted"=>1,"removed"=>1,"replacements"=>1,"appeared"=>1,"disappeared"=>1,"inspected"=>4)
+        @test all(isnothing(r["count_update"]["change"]) && r["backend"]=="finite" for r in counts)
         missing=only(r["body"] for r in artifacts if r["operation"]=="CountDistinctUnresolved")
         @test missing["count_method"]["missing"]==["input"]
         @test missing["output"]["completion_ref"]===nothing

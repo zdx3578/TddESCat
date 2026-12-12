@@ -404,17 +404,33 @@ const OPERATION_RECEIPT_SAMPLE_LIMIT = 6
 operation_sample_name(operation,scope) = isnothing(scope) ? operation : string(operation,"/",scope)
 
 function record_operation!(contents,family,operation,work;limit=OPERATION_RECEIPT_SAMPLE_LIMIT,identified=false,
-                           reference=nothing,sample_scope=nothing)
+                           reference=nothing,sample_scope=nothing,required=false)
     capture = OPERATION_RECEIPTS[]
     isnothing(capture) && return
     lock(capture.lock) do
         sample = operation_sample_name(operation,sample_scope)
         key = (family,sample)
         count = get(capture.counts,key,0)
-        !identified && count>limit && return
+        !required && !identified && count>limit && return
         cutoff = capture.recorder.before_ref
         isnothing(cutoff) && return
         directory = store_path(capture.recorder.store,"learning","operations")
+        if required
+            # Keep the complete content-addressed operation, even for large
+            # operands. Never grow the process-wide diagnostic identity set
+            # with every prediction. The file path provides deduplication.
+            isnothing(reference) && error("A required operation needs a consuming reference")
+            raw=JSON.json(Vector{UInt8},(;family,operation,cutoff,body=contents()))
+            ref=content_hash(raw)
+            path=joinpath(directory,ref * ".json")
+            if isfile(path)
+                content_hash_file(path)==ref || error("Stored operation lost its content address")
+            else
+                atomic_write(path,raw)
+            end
+            reference[]=ref
+            return
+        end
         if !identified && count==limit
             capture.counts[key]=count+1
             skipped=joinpath(directory,content_hash(family * "/" * sample) * "-sampled.json")

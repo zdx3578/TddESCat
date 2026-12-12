@@ -125,11 +125,7 @@ end
 function count_read_buffer(signature,before)
     capture=OPERATION_RECEIPTS[]
     (isnothing(capture) || before!=capture.recorder.before_ref) && return nothing
-    sample=operation_sample_name("CountDistinct",:ordinary)
-    available=lock(capture.lock) do
-        get(capture.counts,("relations",sample),0)<OPERATION_RECEIPT_SAMPLE_LIMIT
-    end
-    available || return nothing
+    # Dependencies of a live consumer are not optional diagnostic samples.
     uses_count=any(signature["operators"]) do op
         descriptor=get(op,"descriptor",nothing)
         !isnothing(descriptor) && descriptor["kind"]=="CountDistinct"
@@ -1425,7 +1421,69 @@ function shortest_guard_method_trace(wire,available,methods,registry,result)
     return best
 end
 
-function guard_method_terms!(candidates,clauses,generated_by,signature,library,language,contexts,examples,port,groups)
+# Only proposals in one frozen port fit are comparable. A later spelling may
+# share that evaluation but can never replace the first producer.
+function guard_generation(groups,scope,port)
+    isempty(groups) && return nothing
+    available=sort!(unique(String[m["id"] for g in groups for m in g.active]))
+    return (;scope,port,available,proposals=Dict{String,Any}[],first=Dict{String,Int}())
+end
+
+function propose_guard!(generation,program,connectivity,kind;trace=nothing,generator=nothing,parents=Int[])
+    isnothing(generation) && return nothing
+    order=length(generation.proposals)+1
+    origin=get!(generation.first,program,order)
+    proposal=Dict{String,Any}("program"=>content_hash(program),"connectivity"=>connectivity,
+        "kind"=>kind,"first"=>origin,"order"=>order)
+    isnothing(generator) || (proposal["generator"]=generator)
+    isnothing(trace) || (proposal["trace"]=trace)
+    isempty(parents) || (proposal["parents"]=parents)
+    push!(generation.proposals,proposal)
+    return proposal
+end
+
+function guard_generation_record(generation)
+    return Dict("version"=>1,"scope"=>generation.scope,"port"=>generation.port,
+        "available"=>generation.available,"proposals"=>generation.proposals)
+end
+
+function record_unpublished_guard!(generation,examples)
+    isnothing(generation) && return
+    record_operation!("guard_generation","unpublished",length(generation.proposals)+length(examples)) do
+        (;generation=guard_generation_record(generation),
+          comparisons=[(;event_ref=e.sample.event_id,before_ref=e.sample.before_id,verdict=string(e.verdict)) for e in examples])
+    end
+end
+
+function guard_application(proposal,port,trace,reads)
+    source=Dict("version"=>1,"kind"=>proposal["kind"],"order"=>proposal["order"],"first"=>proposal["first"])
+    return Dict("port"=>port,"term"=>trace,"reads"=>reads,"generation"=>source)
+end
+
+function judge_guard!(evaluate,generation,proposal,examples,labelled)
+    isnothing(proposal) && return evaluate()
+    judged=try
+        evaluate()
+    catch err
+        proposal["outcome"]="evaluation_error"
+        proposal["error_type"]=string(typeof(err))
+        record_unpublished_guard!(generation,examples)
+        rethrow()
+    end
+    # A known contrary reading refutes this candidate even when another
+    # binding is unreadable. Keep both witnesses when both occurred.
+    unknown=findfirst(i->judged[i].verdict==unknown_truth,labelled)
+    contrary=findfirst(i->judged[i].verdict!=unknown_truth && judged[i].verdict!=examples[i].verdict,labelled)
+    for (reason,index) in (("unknown",unknown),("counterexample",contrary))
+        isnothing(index) && continue
+        i=labelled[index]
+        proposal[reason]=Dict("index"=>i,"observed"=>string(judged[i].verdict),"witness"=>judged[i].witness)
+    end
+    proposal["outcome"]=!isnothing(contrary) ? "counterexample" : !isnothing(unknown) ? "unknown" : "supported"
+    return judged
+end
+
+function guard_method_terms!(candidates,clauses,generated_by,signature,library,language,contexts,examples,port,groups,generation)
     isempty(groups) && return library
     labelled=findall(e->e.verdict!=unknown_truth,examples)
     result=query_sort!(signature,[BEFORE_ROLE_COLUMN])
@@ -1465,7 +1523,9 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
             expanded==body || error("Guard method changed the original observed query")
             before_guard_method_wire(expanded,signature,registry,definitions;atoms) || continue
             reads=sort!(unique!([read for id in construction_method_calls(trace) for read in methods[id]["reads"]]))
-            use=Dict("port"=>port,"term"=>trace,"reads"=>reads)
+            proposal=propose_guard!(generation,candidate.term,connectivity,"definition_compression";trace)
+            proposal["outcome"]="reused"
+            use=guard_application(proposal,port,trace,reads)
             candidates[i]=merge(candidate,(;method_use=use))
             push!(generated_by[candidate.term],"typed_construction_method")
         end
@@ -1479,21 +1539,27 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
             function apply_binding(bound)
                 trace=construction_method_call(method["id"],collect(bound))
                 wire=expand_construction_calls(trace,methods,registry,header)
-                before_guard_method_wire(wire,signature,registry,definitions;atoms) || return false
                 program=wire_text(instantiate_wire(wire,[wire_slot(0)]))
-                use=Dict("port"=>port,"term"=>trace,"reads"=>method["reads"])
+                before_guard_method_wire(wire,signature,registry,definitions;atoms) || return false
                 if haskey(generated_by,program)
+                    proposal=propose_guard!(generation,program,connectivity,"equivalent_source";trace)
+                    proposal["outcome"]="reused"
                     position=get(positions,program,nothing)
                     if !isnothing(position) && !hasproperty(candidates[position],:method_use)
                         # The executed method constructed exactly the proved expression.
                         # Keep its original witness and include the callable used to produce it.
+                        use=guard_application(proposal,port,trace,method["reads"])
                         candidates[position]=merge(candidates[position],(;method_use=use))
                         push!(generated_by[program],"typed_construction_method")
                     end
                     return !isnothing(position)
                 end
+                proposal=propose_guard!(generation,program,connectivity,"first_generation";trace)
+                use=guard_application(proposal,port,trace,method["reads"])
                 generated_by[program]=Set(["typed_construction_method"])
-                judged=[relation_truth(program,signature,ctx,connectivity;library=vocabulary) for ctx in contexts]
+                judged=judge_guard!(generation,proposal,examples,labelled) do
+                    [relation_truth(program,signature,ctx,connectivity;library=vocabulary) for ctx in contexts]
+                end
                 entry=relation_definition(program,signature,vocabulary)
                 if !all(i->judged[i].verdict==examples[i].verdict,labelled)
                     if all(i->judged[i].verdict==proven || examples[i].verdict!=proven,labelled)
@@ -1564,7 +1630,7 @@ function published_guard_operands(knowledge)
     return result
 end
 
-function compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,examples,port;method_clauses=())
+function compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,examples,port;method_clauses=(),generation=nothing)
     positive = findall(e->e.verdict==proven,examples)
     negative = findall(e->e.verdict==disproven,examples)
     domain = first(examples).binding isa CountRelationBinding ? first(examples).binding.instance : nothing
@@ -1606,7 +1672,14 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
             query = relation_join!(signature,left.query,right.query;shared=[(0,0)],output=[0])
             term = render_term(query.term)
             haskey(generated_by,term) && continue
-            judged = [relation_truth(term,signature,ctx,connectivity;library=entries) for ctx in contexts]
+            methods=[get(clause,:method_use,nothing) for clause in (left,right)]
+            method_parents=Int[use["generation"]["order"] for use in methods if !isnothing(use)]
+            generated_by[term]=Set([isempty(method_parents) ? "published_relation_join" : "typed_construction_method"])
+            proposal=propose_guard!(generation,term,connectivity,
+                isempty(method_parents) ? "published_relation_join" : "method_composition";parents=method_parents)
+            judged=judge_guard!(generation,proposal,examples,[positive;negative]) do
+                [relation_truth(term,signature,ctx,connectivity;library=entries) for ctx in contexts]
+            end
             all(k->judged[k].verdict==examples[k].verdict,[positive;negative]) || continue
             entry = relation_definition(term,signature,entries)
             composition = Dict("port"=>port,"definitions"=>[p.ref for p in parents],
@@ -1618,15 +1691,14 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
             if !isempty(parents)
                 candidate=merge(candidate,(;composition))
             end
-            methods=[get(clause,:method_use,nothing) for clause in (left,right)]
             if any(!isnothing,methods)
                 wire=entry["definition"]["body"]
                 args=[isnothing(use) ? wire["args"][i] : use["term"] for (i,use) in enumerate(methods)]
                 trace=wire_call(wire["operator"],args)
                 reads=sort!(unique!([ref for use in methods if !isnothing(use) for ref in use["reads"]]))
-                candidate=merge(candidate,(method_use=Dict("port"=>port,"term"=>trace,"reads"=>reads),))
+                proposal["trace"]=trace
+                candidate=merge(candidate,(method_use=guard_application(proposal,port,trace,reads),))
             end
-            generated_by[term]=Set([hasproperty(candidate,:method_use) ? "typed_construction_method" : "published_relation_join"])
             push!(candidates,candidate)
             append!(library,entries)
         end
@@ -1635,7 +1707,7 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
 end
 
 function construct_relation(examples;index=AssociationIndex(),registered=false,operands=(),port=1,methods=nothing,
-                            local_sources=nothing,published_only=false)
+                            local_sources=nothing,published_only=false,guard_scope=nothing)
     isempty(examples) && return nothing
     recalled = if isnothing(local_sources)
         registered || foreach(example->index_association!(index,example),examples)
@@ -1648,6 +1720,7 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
     end
     any(entry->entry.verdict == proven,recalled) || return nothing
     method_groups=eligible_guard_methods(methods,recalled)
+    generation=guard_generation(method_groups,guard_scope,port)
     published_only && isempty(method_groups) && return nothing
     contexts = [observed_relation_context(example.sample.before,example.binding,example.sample.before_id)
         for example in recalled]
@@ -1668,12 +1741,18 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
             push!(generated_by[term],generator)
             return
         end
+        proposal=propose_guard!(generation,term,connectivity,"ordinary";generator)
         generated_by[term] = Set([generator])
-        all(observed->isnothing(observed.subjects[connectivity]),contexts) && return
+        if all(observed->isnothing(observed.subjects[connectivity]),contexts)
+            isnothing(proposal) || (proposal["outcome"]="unreadable")
+            return
+        end
         # Candidate generation owns this signature. It will next add operators
         # only after every source and the accepted definition have been read.
         compiled=prepare_relation_query(term,signature;slots=["SceneBefore"])
-        judged = [relation_truth(compiled,observed,connectivity) for observed in contexts]
+        judged=judge_guard!(generation,proposal,recalled,labelled) do
+            [relation_truth(compiled,observed,connectivity) for observed in contexts]
+        end
         all(i->judged[i].verdict==recalled[i].verdict,labelled) || return
         entry = relation_definition(compiled)
         push!(candidates,(;term,entry,connectivity,pigment,judged,neighbor_count,depth,membership))
@@ -1753,12 +1832,15 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
     end
     method_clauses=NamedTuple[]
     library=guard_method_terms!(candidates,method_clauses,generated_by,signature,Dict{String,Any}[],methods,contexts,recalled,port,
-        method_groups)
+        method_groups,generation)
     if !isempty(operands) || !isempty(method_clauses)
-        combined=compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,recalled,port;method_clauses)
+        combined=compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,recalled,port;method_clauses,generation)
         library=unique(e->e["stable_id"],[library;combined])
     end
-    isempty(candidates) && return nothing
+    if isempty(candidates)
+        record_unpublished_guard!(generation,recalled)
+        return nothing
+    end
     certificate = Dict("kind"=>"constructed-query",
         "closed_intensions"=>closures,"incidence_views"=>factorizations,
         "recalled_events"=>unique([event.sample.event_id for event in recalled]),
@@ -1787,6 +1869,7 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
             certificate
         end for candidate in candidates])
     count_subject && (certificate["count_domain"] = first(recalled).binding.instance)
+    isnothing(generation) || (certificate["guard_generation"]=guard_generation_record(generation))
     return RelationPredicate([candidate.entry["stable_id"] for candidate in candidates],
         [candidate.term for candidate in candidates],signature,certificate,semantic_hash(certificate),
         library,[entry["stable_id"] for entry in library])
@@ -1859,8 +1942,9 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
     observed = guard_context(frame,binding,source)
     return Dict(map(zip(predicate.candidates,predicate.programs,predicate.certificate["candidates"])) do item
         ref,program,record = item
+        capture=source isa GuardQueryFrame ? count_read_buffer(predicate.signature,source.event) : nothing
+        capture_key=isnothing(capture) ? nothing : count_capture_key()
         function direct(read_set=nothing)
-            capture=source isa GuardQueryFrame ? count_read_buffer(predicate.signature,source.event) : nothing
             answer=relation_truth(program,predicate.signature,observed,record["connectivity"];
                 library=predicate.library,read_set,count_reads=capture)
             (isnothing(capture) || answer.verdict==unknown_truth) && return answer
@@ -1874,6 +1958,7 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
         # identical examples. Each grounded result stays in its own public frame.
         key = (ref,predicate.certificate_sha,program,Tuple(predicate.macro_refs))
         old = get(observed.predictions,key,nothing)
+        !isnothing(old) && get(old,:count_capture,nothing)!=capture_key && (old=nothing)
         check = isnothing(old) ? nothing : @timed begin
             all(read->relation_read_current(read,observed.context;preserve_proof=true),values(old.reads)) &&
                 (isnothing(old.answer.witness) || isempty(observed.context.withdrawn) ||
@@ -1892,7 +1977,7 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
         saved = @timed begin
             reads = empty(observed.context.reads)
             answer = direct(reads)
-            (;answer,reads)
+            (;answer,reads,count_capture=capture_key)
         end
         observed.predictions[key] = merge(saved.value,(;setup_ns=compression_ns(saved),setup_allocated=saved.bytes))
         return ref=>saved.value.answer

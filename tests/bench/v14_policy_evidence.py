@@ -586,7 +586,9 @@ def checked_experiment_policy(proof, note, event, prior, receipt, refutations=No
         raise ValueError("Unknown preparation receipt contract")
     if (proof["scope"] != "declared_projected_model" or proof["level"] != prior["levels_completed"]
             or len(states) != len(proof["states"]) or list(nodes) != list(range(1, len(proof["nodes"]) + 1))
-            or root != 1 or nodes[root]["belief"] != [1] or nodes[root]["rank"] <= 0
+            or root != 1 or not nodes[root]["belief"] or nodes[root]["rank"] <= 0
+            or any(not projected_state_observed(states[s], event["before_ref"], prior, receipt)
+                   for s in nodes[root]["belief"])
             or states[target]["frame"] != comparison["before"] or states[target]["history"] != comparison["history"]
             or not projected_command_legal(states[target], note["command"])):
         raise ValueError("Distinction policy lost the original target, input or public command")
@@ -933,7 +935,9 @@ def check_task_mapping(plan, before, sequence, cutoff):
         verify(mapping["role_refinements"][root["observation"]]["observation"]==
                semantic_digest([[len(frame),len(frame[0])],readings]),
                "Projected role observation differs from the original pixels")
-    physical={(e["before"],tuple(e["action"])):e for e in plan["edges"]}
+    physical=defaultdict(list)
+    for edge in plan["edges"]:
+        physical[edge["before"],tuple(edge["action"])].append(edge)
     high={r["class"]:r for r in mapping["quotient"]}
     verify(set(alpha.values())==set(high),"Abstract quotient contains unrepresented states")
     evidence=set()
@@ -951,14 +955,15 @@ def check_task_mapping(plan, before, sequence, cutoff):
             verify(actions and actions<=enabled[s],"Abstract action lacks an available refinement")
             lifted.update(actions)
             for a in actions:
-                edge=physical[s,a]
-                verify(edge["after"] in scope and {alpha[edge["after"]]}==set(k["targets"]),
+                edges=physical[s,a]
+                verify(edges and all(e["after"] in scope for e in edges)
+                       and {alpha[e["after"]] for e in edges}==set(k["targets"]),
                        "Intervention successor image differs from the recorded quotient")
-                # Each concrete edge has both a model and confirmed event dependencies.
-                reads={x for x in edge.get("reads",()) if x in sequence and sequence[x]<=sequence[cutoff]}
-                if not reads:
-                    return None
-                evidence.update(reads)
+                for edge in edges:
+                    reads={x for x in edge.get("reads",()) if x in sequence and sequence[x]<=sequence[cutoff]}
+                    if not reads:
+                        return None
+                    evidence.update(reads)
         verify(lifted==enabled[s] and not any(a[0] not in row["actions"] for a in lifted),
                "Abstract action coverage lost a concrete refinement")
     return {"states":len(scope),"classes":len(high),"outside":len(domain["outside"]),
@@ -1000,12 +1005,14 @@ def inspect_plans(public, sequence, state, refutations=None):
                 steps=plan["steps"]
                 if steps and note.get("operation")=="freeze_observed_goal_policy" and note["status"]=="ready":
                     cmd=[action["id"],action.get("x",-1),action.get("y",-1)]
-                    if steps[0]["action"]==cmd and steps[0]["before"]==1:
+                    if steps[0]["action"]==cmd and steps[0]["before"] in plan.get("roots", [1]):
                         state.record("I14","guarded_plan",point)
                         snapshots={s["id"]:s for s in plan["states"]}
-                        target=snapshots[steps[0]["after"]]
+                        targets=[snapshots[s["after"]] for s in steps if s["before"] in plan.get("roots", [1])]
                         feedback=result.get("policy") or {}
-                        if feedback.get("feedback") in ("supported","achieved") and target["frame_sha256"]==frame_digest(after["frame"][-1]):
+                        if feedback.get("feedback") in ("supported","achieved") and any(
+                                t["frame_sha256"]==frame_digest(after["frame"][-1])
+                                and t["actions"]==sorted(after["available_actions"]) for t in targets):
                             state.record("I14","rebound",point);state.record("I14","confirmed_steps",point)
         row=result.get("abstraction_feedback") or {}
         if note.get("operation")!="test_control_abstraction" or note.get("phase")!="intervention" or not row:

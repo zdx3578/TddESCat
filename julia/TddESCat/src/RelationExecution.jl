@@ -264,7 +264,9 @@ function advance_relation_execution!(run,evaluation,limit;count_reads=nothing)
         reads=Dict{Tuple{String,Tuple},RelationRead}()
         foreach(child->merge!(reads,run.node_reads[child]),node.inputs)
         cached=get(evaluation.expressions,node.cachekey,nothing)
+        requested=node.kind=="CountDistinct" && !isnothing(count_reads)
         reusable=isnothing(run.frontier) && !isnothing(cached) && cached.reads==reads &&
+            (!requested || get(cached,:count_request,nothing)==(run.identity,count_capture_key())) &&
             (isempty(evaluation.withdrawn) || same_relation(live_relation_table(evaluation,cached.table),cached.table))
         if reusable
             ledger=COMPRESSION_RUN[]
@@ -275,6 +277,7 @@ function advance_relation_execution!(run,evaluation,limit;count_reads=nothing)
             end
             push!(run.tables,cached.table)
             push!(run.node_reads,reads)
+            requested && (run.nodes[run.position]=merge(node,(;cached.count_reads)))
             run.position+=1
             run.reused+=1
             continue
@@ -308,8 +311,9 @@ function advance_relation_execution!(run,evaluation,limit;count_reads=nothing)
             end
             run.frontier=nothing
         elseif node.kind=="CountDistinct"
+            links=requested ? NamedTuple[] : nothing
             t=apply_relation_operator(evaluation,node.kind,args,node.layout;purpose=run.purpose,
-                count_query=get(node,:count_query,nothing),count_reads)
+                count_query=node.count_query,count_reads=links)
         else
             t=apply_relation_operator(evaluation,node.kind,args,node.layout;purpose=run.purpose)
         end
@@ -320,12 +324,24 @@ function advance_relation_execution!(run,evaluation,limit;count_reads=nothing)
         if node.kind!="Atom"
             origin=(kind=:relation_expression,key=node.cachekey,scope=scope_identity(evaluation.scope))
             register_relation_consumer!(evaluation,"slice/"*last(node.cachekey),origin,result,reads)
-            evaluation.expressions[node.cachekey]=(;table=result,reads)
+            entry=(;table=result,reads)
+            if requested
+                entry=merge(entry,(count_request=(run.identity,count_capture_key()),count_reads=Tuple(links)))
+                run.nodes[run.position]=merge(node,(;entry.count_reads))
+            end
+            evaluation.expressions[node.cachekey]=entry
         end
 
         run.position+=1
     end
     done=run.position>length(run.nodes)
+    # A suspended or invalidated request has not delivered a value. Release
+    # only the dependencies of the completed execution, including cache hits.
+    if done && !isnothing(count_reads)
+        for node in run.nodes
+            hasproperty(node,:count_reads) && append!(count_reads,node.count_reads)
+        end
+    end
     return (;status=done ? :completed : :incomplete,table=done ? last(run.tables) : nothing,work)
 end
 

@@ -269,6 +269,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:residual_omission_probe) && (record=merge(record,(;p.residual_omission_probe)))
         hasproperty(p,:prepared_residual_omission) && (record=merge(record,(;p.prepared_residual_omission)))
         hasproperty(p,:preparation_probe) && (record=merge(record,(;p.preparation_probe)))
+        hasproperty(p,:capability) && (record=merge(record,(;p.capability)))
         hasproperty(p,:projected_distinction) && (record=merge(record,(;p.projected_distinction)))
         if hasproperty(p,:frontier_preparation)
             frontier_preparation_action(p.frontier_preparation)==item.action ||
@@ -619,7 +620,10 @@ function question_result(contract,checks,observations;event=nothing)
         g = hasproperty(contract,:program_binding) && !isnothing(readings) ?
             get(readings,contract.question,nothing) : observations.goal
         if !isnothing(g) && get(g,:scope,nothing)==first(contract.subject)
-            if contract.reason=="observe_program_binding"
+            if hasproperty(contract,:capability)
+                g.event==event && g.action==contract.action || error("Unrelated effect experiment receipt")
+                return g.query_status==:effect_boundary ? (:pending,g.query_status) : (:resolved,g.query_status)
+            elseif contract.reason=="observe_program_binding"
                 g.query_status==:command_role_observed && g.before==contract.before_ref &&
                     g.action==contract.action && g.event==event && return (:resolved,:command_role_observed)
             elseif contract.reason=="observe_goal_preimage" && g.query_status in (:preparation_absent,:preparation_observed) && g.action==contract.action && g.event==event

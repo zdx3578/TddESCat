@@ -103,8 +103,87 @@ end
 PublicPreparation(id,level,actions,action,condition,reads,domain) =
     PublicPreparation(id,level,actions,action,condition,reads,domain,level)
 
-function public_preparations(agenda,obs,learned,domain;access=nothing)
+"""Find an experimental precondition of a previously observed *use*.
+
+The same full command was unavailable or left the final public context
+unchanged before preparation. An adjacent pair subsequently enabled an
+observable change. Replaying that order is a test, not causal attribution.
+"""
+function effect_preparations!(candidates,agenda,obs)
+    obs.levels_completed==0 && obs.state=="NOT_FINISHED" || return
+    current=relation_context(obs)
+    seen=Set{Tuple}()
+    for i in agenda.start+1:length(agenda.samples)
+        use=agenda.samples[i]
+        use.preceding==i-1 && use.state=="NOT_FINISHED" && !use.advanced &&
+            use.level==0 && use.context!=use.next_context || continue
+        producer=agenda.samples[i-1]
+        producer.context==current && producer.next_context==use.context!=current &&
+            producer.attempt==use.attempt==agenda.attempt && producer.state=="NOT_FINISHED" &&
+            !producer.advanced && relation_ref(producer)==use.effects.before_id || continue
+        a,b=producer.effects.action,use.effects.action
+        # No repeated proposal from a spent demonstration, even if a later
+        # attempt at the producer failed or the follower was not selected.
+        control=nothing
+        if b["id"] in producer.available
+            indices=get(agenda.visits,(current,action_key(b)),Int[])
+            j=findlast(k->agenda.start<=k<i-1,indices)
+            isnothing(j) && continue
+            baseline=agenda.samples[indices[j]]
+            baseline.next_context==current && baseline.state=="NOT_FINISHED" && !baseline.advanced || continue
+            control=relation_ref(baseline)
+        end
+        # A successful repeat is evidence about this pair. It must not turn
+        # into a permanently renewable continuation on a two-state cycle.
+        pattern=(action_key(a),action_key(b),use.context,use.next_context)
+        pattern in seen && continue
+        push!(seen,pattern)
+        last(get(agenda.visits,(current,action_key(a)),[0]))==i-1 || continue
+        condition=(;producer=a,consumer=b,origin=current,prepared=use.context,
+            expected=use.next_context,baseline=control,first=relation_ref(producer),second=relation_ref(use))
+        definition=semantic_hash(["public-effect-preparation-v1",condition])
+        refs=unique([relation_refs(producer);relation_refs(use)])
+        isnothing(control) || append!(refs,relation_refs(baseline))
+        push!(candidates,(;definition,condition,reads=unique(refs)))
+    end
+end
+
+function effect_preparation_offers(candidates,pending,decision,obs,before_ref,remaining)
+    offers=NamedTuple[]
+    function offer(goal,previous)
+        preparing=isnothing(previous)
+        action=preparing ? goal.condition.producer : goal.condition.consumer
+        action["id"] in obs.available_actions || return
+        idx=findfirst(it->it.action==action,decision.ranked)
+        if isnothing(idx)
+            push!(decision.ranked,decision.evaluate_action(action))
+            sort!(decision.ranked;by=it->it.rank,alg=Base.Sort.MergeSort)
+            idx=findfirst(it->it.action==action,decision.ranked)
+        end
+        operation=preparing ? "prepare_observed_effect" : "test_prepared_effect"
+        reads=preparing ? goal.reads : unique([goal.reads;previous])
+        query=Dict{String,Any}("relation"=>"experimental_effect","definition"=>goal.definition,
+            "condition"=>goal.condition,"reads"=>goal.reads)
+        note=Dict{String,Any}("operation"=>operation,"status"=>"experimental","goal"=>query,
+            "event_reads"=>reads,"prepared_by"=>previous)
+        push!(offers,(;item=merge(decision.ranked[idx],(;reason=operation)),note,cursor=nothing,
+            capability=(;goal,previous)))
+    end
+    if hasproperty(pending,:capability)
+        pending.event==before_ref || error("Effect preparation lost its original predecessor")
+        relation_context(obs)==pending.capability.condition.prepared && offer(pending.capability,before_ref)
+    end
+    if remaining>1
+        for candidate in candidates
+            offer(candidate,nothing)
+        end
+    end
+    return offers
+end
+
+function public_preparations(agenda,obs,learned,domain;access=nothing,capabilities=nothing)
     goals = PublicPreparation[]
+    isnothing(capabilities) || effect_preparations!(capabilities,agenda,obs)
     function remember(action,condition,refs;model=nothing,source_level=obs.levels_completed)
         reads = unique(collect(String,refs))
         scope = semantic_hash([obs.levels_completed,source_level,sort(obs.available_actions),action,
@@ -523,6 +602,21 @@ end
 function settle_public_goal!(note,action,previous,next,event;state_history=nothing,typed_observations=())
     isnothing(note) && return
     goal = get(note,"goal",nothing)
+    if goal isa AbstractDict && get(goal,"relation",nothing)=="experimental_effect"
+        condition=goal["condition"]
+        preparing=note["operation"]=="prepare_observed_effect"
+        action==(preparing ? condition.producer : condition.consumer) &&
+            relation_context(previous)==(preparing ? condition.origin : condition.prepared) ||
+            error("Effect experiment substituted its frozen input or command")
+        expected=preparing ? condition.prepared : condition.expected
+        continuous=next.state=="NOT_FINISHED" && next.levels_completed==previous.levels_completed
+        status=!continuous ? :effect_boundary : relation_context(next)!=expected ? :effect_mismatch :
+            preparing ? :effect_prepared : :effect_repeated
+        note["public_goal_feedback"]=(;scope=goal["definition"],event,action,query_status=status,
+            observed_advance=next.state=="WIN" || next.levels_completed>previous.levels_completed,
+            terminal=next.state,window=:this_receipt)
+        return
+    end
     goal isa AbstractDict && get(goal,"relation",nothing) == "public_advancement" || return
     executed = get(note,"operation",nothing)
     query = goal["preparation"]

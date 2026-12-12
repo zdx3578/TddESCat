@@ -262,7 +262,7 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
             operands = published_only ? () : published_guard_operands(knowledge)
             isnothing(index) && (index=AssociationIndex())
             query = construct_relation(examples;index,registered=association && !isnothing(knowledge),
-                operands,port=slot,methods,local_sources,published_only)
+                operands,port=slot,methods,local_sources,published_only,guard_scope=rule.id)
             isnothing(query) && continue
             all(i->evaluate_relation_predicate(query,rows[i].before,chosen[i].roles[slot].relation_binding,
                 rows[i].before_id) == chosen[i].verdict,indices) || continue

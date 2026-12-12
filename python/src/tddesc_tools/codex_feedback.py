@@ -115,12 +115,20 @@ def original_opportunity(report, issue, repair, stage, window_id, event):
 def verify_original_review(report, issue, repair, stage, window_id, event):
     """A requester-supplied report plus its digest is not an independent verdict."""
     submitted = original_opportunity(report, issue, repair, stage, window_id, event)
+    from scripts.check_v13_process import check_profile
+    from scripts.v14_public_diagnosis_audit import history_review_event
+    from scripts.v14_public_prefix import read_public_file
     from scripts.v14_public_validation import audit_game
     from scripts.v14_public_windows import public_action_window_report
+    from .isolation import validate_public_access
 
     public = Path(report["public"])
     if not public.is_absolute():
         raise ValueError("Original review needs an absolute public evidence directory")
+    # Window reports also cover diagnostics and archived copies. Apply the
+    # native admission and unrestricted campaign checks before closing a repair.
+    validate_public_access(json.loads(read_public_file(public, "native-access.json")[0]), public=public)
+    check_profile(public / "agent.toml", history_review_event(public, event)["version_refs"]["game"])
     audited = public_action_window_report(public, audit_game)
     actual = original_opportunity(audited, issue, repair, stage, window_id, event)
     if identity(actual) != identity(submitted):
@@ -354,7 +362,9 @@ class FeedbackLedger:
                 original_result = evidence["evidence"]
                 window_id = original_result.get("window")
                 event = original_result.get("event")
-                if not window_id or not event or original_result.get("qualification") is not True:
+                if (not isinstance(window_id, str) or not re.fullmatch(r"[0-9a-f]{64}", window_id)
+                        or not isinstance(event, str) or not re.fullmatch(r"e-[a-f0-9]{16}-c[0-9]{9,}", event)
+                        or original_result.get("qualification") is not True):
                     raise ValueError("Original review needs the confirmed event and qualified window")
                 for source in db.execute("SELECT body FROM occurrences WHERE issue=?", (row["id"],)):
                     occurrence = json.loads(source[0])

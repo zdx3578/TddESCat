@@ -1,0 +1,41 @@
+from hashlib import sha256
+import unittest
+
+from tests.bench.v14_numeric_process import checked_guard_generation
+
+
+class GuardGenerationTests(unittest.TestCase):
+    def test_rewriting_an_existing_expression_does_not_change_its_origin(self):
+        # Check syntax provenance only. No public event or command is constructed.
+        term = dict(kind="ApplyMethod", method="parity", operators=["even"])
+        body = dict(kind="Call", operator="even", args=[dict(kind="Param", index=0)])
+        program = "(even $0)"
+        key = sha256(program.encode()).hexdigest()
+        ordinary = dict(program=key, kind="ordinary", order=1, first=1, generator="predicate",
+                        connectivity=4, outcome="supported")
+        rewrite = dict(program=key, kind="equivalent_source", order=2, first=1, trace=term,
+                       connectivity=4, outcome="reused")
+        history = dict(version=1, port=1, available=["parity"], proposals=[ordinary, rewrite])
+        source = dict(version=1, order=2, first=1, kind="equivalent_source")
+        candidate = dict(program=program, connectivity=4, generators=["predicate", "typed_construction_method"],
+                         entry=dict(definition=dict(body=body)),
+                         construction_method=dict(term=term, generation=source, port=1))
+        self.assertEqual(checked_guard_generation(history, [], [candidate]), dict(supported=1, reused=1))
+        source.update(kind="first_generation", first=2)
+        with self.assertRaisesRegex(ValueError, "original generation"):
+            checked_guard_generation(history, [], [candidate])
+        rewrite.update(kind="first_generation", outcome="supported", first=2)
+        with self.assertRaisesRegex(ValueError, "first producer"):
+            checked_guard_generation(history, [], [candidate])
+
+    def test_unknown_does_not_refute_a_predicate(self):
+        term = dict(kind="ApplyMethod", method="parity", operators=["partial"])
+        proposal = dict(program=sha256(b"(partial $0)").hexdigest(), kind="first_generation",
+                        order=1, first=1, trace=term, connectivity=4, outcome="unknown",
+                        unknown=dict(index=1, observed="unknown_truth", witness=None))
+        history = dict(version=1, port=1, available=["parity"], proposals=[proposal])
+        labels = [dict(verdict="proven")]
+        self.assertEqual(checked_guard_generation(history, labels, []), dict(unknown=1))
+        proposal.update(outcome="counterexample", counterexample=proposal.pop("unknown"))
+        with self.assertRaisesRegex(ValueError, "unknown as false"):
+            checked_guard_generation(history, labels, [])

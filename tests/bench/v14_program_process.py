@@ -1,5 +1,6 @@
 """Recompute scoped relation, program and construction claims on original SDK receipts."""
 from collections import Counter, defaultdict
+from functools import lru_cache
 from fractions import Fraction
 from hashlib import sha256
 from itertools import product
@@ -11,7 +12,8 @@ from pathlib import Path
 from scripts.v14_public_prefix import read_public_decision_and_prediction, read_public_file
 from scripts.check_v13_process import check_command_binding, public_response
 from scripts.v14_public_validation import (
-    checked_program_interface_confirmation, checked_query_contracts, checked_question_outcomes, semantic_digest,
+    checked_program_interface_confirmation, checked_query_contracts, checked_question_outcomes,
+    minimal_distinction_cover, semantic_digest,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.check_real_public import (
@@ -352,6 +354,7 @@ def finite_relation(info, op, state, ref):
         state.record("I03","distinct_count",ref)
 
 
+@lru_cache(maxsize=3)
 def count_support_model(bound):
     states = list(product(range(3), repeat=bound))
     labels = [(kind, i, proof) for i in range(1, bound+1) for kind, proof in
@@ -382,6 +385,27 @@ def count_support_model(bound):
     return states, labels, query, step, refined
 
 
+def count_candidates(query):
+    return {"projection_exists":any, "group_support_count":lambda s:sum(value != 0 for value in s),
+            "projected_witnesses":query, "row_witnesses":tuple}
+
+
+@lru_cache(maxsize=3)
+def count_necessity(bound):
+    states, _, query, _, stable = count_support_model(bound)
+    candidates = count_candidates(query)
+    clauses, sources = [], []
+    for i, left in enumerate(states):
+        for right in states[i+1:]:
+            if stable[left] == stable[right]:
+                continue
+            sources.append([list(left), list(right)])
+            clauses.append([j for j, view in enumerate(candidates.values(), 1) if view(left) != view(right)])
+    cover = minimal_distinction_cover(clauses, sources)
+    return dict(status=cover["status"], selected=cover["selected"], deletion=cover["deletion"],
+                requirements=len(clauses), digest=semantic_digest(cover["requirements"]))
+
+
 def checked_count_method(info):
     update, method, layout = info["count_update"], info["count_method"], info["layout"]
     certificate, omitted = update["certificate"], update["omitted"]
@@ -406,8 +430,7 @@ def checked_count_method(info):
             formula = formula["continuation"]
         verify((formula["kind"], formula["label"], formula["left"], formula["right"]) ==
                ("output", "delete_one", -1, 0), "Grouped count changed the distinguishing final deletion")
-    candidates = {"projection_exists":any, "group_support_count":lambda s:sum(value != 0 for value in s),
-                  "projected_witnesses":query, "row_witnesses":tuple}
+    candidates = count_candidates(query)
     verify([record["candidate"] for record in certificate["candidates"]] == list(candidates),
            "Grouped count lost a proposed relation summary")
 
@@ -448,6 +471,11 @@ def checked_count_method(info):
             verify(a in stable and b in stable and key(summary(a)) == key(summary(b)) == key(distinction["summary"]) and
                    distinguishes(a, b, distinction["formula"]), "Grouped count supplied an invalid future distinction")
     selected = qualified[0] if qualified else None
+    if update.get("count_dependency_version") == 1:
+        necessity = count_necessity(bound)
+        verify(key(certificate.get("necessity")) == key(necessity) and necessity["status"] == "covered" and
+               necessity["selected"] == [list(candidates).index(selected) + 1],
+               "Grouped count lost its minimal cover or private distinction")
     verify(selected == certificate["selected"] == method["state"] and method["status"] == "selected" and
            method["initialize"] == "group_live_rows" and method["update"] == "change_effective_rows" and
            method["changes"] == ["insert", "delete", "replace_proof"] and
@@ -520,10 +548,33 @@ def checked_count_unresolved(info):
                "Grouped count did not identify its unresolved method obligation")
 
 
-def checked_count_snapshot(info):
+def count_dependency_version(public):
+    try:
+        data, _ = read_public_file(public, "learning/session.json")
+    except FileNotFoundError:
+        return 0
+    version = json.loads(data).get("count_dependency_version", 0)
+    verify(type(version) is int and version in (0, 1), "Unsupported count dependency contract")
+    return version
+
+
+def checked_count_snapshot(info, *, required_version=0):
     update, layout, scope = info["count_update"], info["layout"], info["scope"]
     source_order = update["source_sequence"]
     version = update["evidence_version"]
+    dependency = update.get("count_dependency_version", 0)
+    verify(type(dependency) is int and dependency in (0,1) and dependency >= required_version,
+           "Grouped count changed its dependency contract")
+    instance = None
+    prefix = ["count-distinct-input-v1"]
+    if dependency:
+        instance = update["instance"]
+        verify(version >= 3 and instance == (info.get("count_query") or {}).get("ref") and
+               (instance is not None or update["change"] is None),
+               "Grouped count borrowed a state from another logical request")
+        if instance is not None:
+            checked_count_request(info)
+        prefix = ["count-distinct-input-v2", instance]
     verify(type(version) is int and version in (1,2,3,4) and
            type(update["cutoff"]) is int and update["purpose"] in ("observation", "prediction") and
            [ref for ref, _ in source_order] == sorted(set(info["sources"])) and
@@ -596,10 +647,10 @@ def checked_count_snapshot(info):
     referenced = {ref for table in [*inputs, output]
                   for refs in [table["completion_sources"], *(r["sources"] for r in table["rows"])] for ref in refs}
     verify(referenced == set(info["sources"]) and
-           update["snapshot"] == semantic_digest(["count-distinct-input-v1", scope, update["cutoff"],
+           update["snapshot"] == semantic_digest([*prefix, scope, update["cutoff"],
                                                   update["purpose"], layout, inputs]),
            "Grouped count changed its sealed operand snapshot or read sources")
-    contract = (scope, update["cutoff"], update["purpose"], layout, headers, [t["role"] for t in inputs])
+    contract = (dependency, instance, scope, update["cutoff"], update["purpose"], layout, headers, [t["role"] for t in inputs])
     return dict(contract=contract, rows={r:p["witness"] for r,p in input_rows.items()},
                 values={(g,v) for g,classes in grouped.items() for v in classes}, completion=update["completion"])
 
@@ -627,6 +678,8 @@ def checked_count_changes(update, backend, snapshots):
                     appeared=len(current["values"]-prior["values"]), disappeared=len(prior["values"]-current["values"]),
                     inspected=len(old)+len(new))
     verify(change == expected, "Grouped count confused a row edit, proof replacement or support zero crossing")
+    if update.get("count_dependency_version") and prior_ref == update["snapshot"]:
+        return "verified_unchanged"
     return "recomputed"
 
 
@@ -709,36 +762,105 @@ def checked_count_read(link, info, before, purpose, program, signature, operator
            "Frozen count read does not belong to this original typed consumer")
 
 
+def required_count_terms(entry, operators, definitions):
+    """Expand only used definitions, preserving the consumer's bound scene slot."""
+    from tests.bench.v16_relation_evidence import term_text
+
+    def expand(node, params):
+        if node["kind"] == "Param":
+            return params[node["index"]]
+        name = node["operator"]
+        args = [expand(arg, params) for arg in node["args"]]
+        if name in definitions:
+            return expand(definitions[name]["body"], args)
+        return dict(kind="Call", operator=name, args=args)
+
+    terms = {}
+    if any((op.get("descriptor") or {}).get("kind") == "CountDistinct" for op in operators.values()):
+        pending = [expand(entry["definition"]["body"], [dict(kind="Param", index=0)])]
+        while pending:
+            node = pending.pop()
+            if node["kind"] == "Call":
+                if operators[node["operator"]]["descriptor"]["kind"] == "CountDistinct":
+                    terms[term_text(node, ["$0"])] = node["args"]
+                pending.extend(node["args"])
+    return terms
+
+
+def checked_count_operands(terms, links, operation, operators, definitions, tables):
+    from tests.bench.v14_numeric_process import unpack_term
+    from tests.bench.v16_relation_evidence import guard_operand_rows
+
+    found = set()
+    for link in links:
+        info = operation(link)
+        term = unpack_term(info["count_query"]["term"], definitions)
+        verify(term in terms, "CountDistinct read is outside the executed definition")
+        found.add(term)
+        for expr, operand in zip(terms[term], info["inputs"], strict=True):
+            replay = guard_operand_rows(expr, [None], operators, definitions, tables)
+            verify(set(replay) == {tuple(row["values"]) for row in operand["rows"]},
+                   "CountDistinct substituted another operand under an unchanged consumer")
+    verify(found == terms.keys(), "CountDistinct consumer is missing a required read")
+
+
+def count_guard_tables(grouping, tables, domain):
+    # The independent flood fill visits arbitrary components first. Recreate
+    # the public row-major component names before comparing the typed rows.
+    parts = grouping[1]
+    order = sorted(range(len(parts)), key=lambda i:min((y, x) for x, y in parts[i][1]))
+    names = {index:f"role-{rank}" for rank, index in enumerate(order, 1)}
+    names[len(parts)] = "count-domain-" + domain if domain is not None else f"role-{len(parts)+1}"
+    return {name:{tuple(value if i == 1 and name.startswith("color-") else names[value]
+                        for i, value in enumerate(row)) for row in rows} for name, rows in tables.items()}
+
+
 def checked_count_consumers(public, decision, check, prediction, event, prior):
     from scripts.v14_public_validation import open_effect_registry, read_open_effect_value, typed_output_read_scopes
     from tests.bench.v14_construction_process import components
-    from tests.bench.v16_relation_evidence import guard_method_replay, guard_registry
+    from tests.bench.v16_relation_evidence import component_relations, guard_method_replay, guard_registry
 
-    operations, guards = {}, {}
+    guards = {}
+    dependency = count_dependency_version(public)
     read_counts, adopted_counts = set(), set()
     adopted = {proof["query_ref"] for proof in decision.get("adopted_proofs", ()) if proof.get("kind") == "effect"}
     settled = {row["query_ref"]:row["status"] for row in check.get("effect_query_checks", ())}
     before = event["before_ref"]
     values = prediction.get("predicted_values", {})
 
+    @lru_cache(maxsize=4)
+    def original(ref):
+        raw, _ = read_public_file(public, Path("learning/operations")/(ref+".json"))
+        packet = json.loads(raw)
+        verify(sha256(raw).hexdigest() == ref and packet["family"] == "relations" and
+               packet["operation"] == "CountDistinct" and packet["cutoff"] == before and "body" in packet,
+               "Frozen count read lost its original operation receipt")
+        info = packet["body"]
+        checked_count_snapshot(info, required_version=dependency)
+        return info
+
     def operation(link):
         ref = link["operation"]
-        if ref not in operations:
-            verify(isinstance(ref,str) and re.fullmatch(r"[a-f0-9]{64}",ref), "Invalid original count operation reference")
-            raw, _ = read_public_file(public, Path("learning/operations")/(ref+".json"))
-            packet = json.loads(raw)
-            verify(sha256(raw).hexdigest() == ref and packet["family"] == "relations" and
-                   packet["operation"] == "CountDistinct" and packet["cutoff"] == before and "body" in packet,
-                   "Frozen count read lost its original operation receipt")
-            info = packet["body"]
-            checked_count_snapshot(info)
-            operations[ref] = info
-        return operations[ref]
+        verify(isinstance(ref,str) and re.fullmatch(r"[a-f0-9]{64}",ref), "Invalid original count operation reference")
+        return original(ref)
+
+    def uses_count(signature):
+        return any((op.get("descriptor") or {}).get("kind") == "CountDistinct" for op in signature["operators"])
 
     for query in decision.get("effect_declarations", ()):
         output = query.get("output_count_reads", ())
         relations = query.get("relation_reads") or ()
-        guard_rows = [row for row in relations if isinstance(row, dict) and row.get("count_reads")]
+        guard_rows = [row for row in relations if isinstance(row, dict) and
+                      (row.get("count_reads") or dependency and row.get("truth") in ("proven", "disproven"))]
+        expression = query.get("expression") or {}
+        plan_head = (query.get("output_reads") or [{}])[0]
+        expected = {}
+        cache = {"previous_action":prior.get("action_input", {}).get("id")}
+        if (dependency and query.get("holds") is True and query.get("joint_prediction") is None and
+                isinstance(expression, dict) and expression.get("kind") == "typed_before_rows" and
+                expression["definition"]["stable_id"] == plan_head.get("definition") and uses_count(expression["signature"])):
+            expected = required_count_terms(expression["definition"], *open_effect_registry(expression, cache))
+        verify(not expected or output, "Typed output omitted all its CountDistinct reads")
         if not output and not guard_rows:
             continue
         ref = query["query_ref"]
@@ -748,8 +870,6 @@ def checked_count_consumers(public, decision, check, prediction, event, prior):
                "CountDistinct read changed between the forecast and dispatch")
         links = []
         if output:
-            expression = query["expression"]
-            cache = {"previous_action":prior.get("action_input", {}).get("id")}
             numeric = query.get("numeric_scope")
             verify(query["holds"] is True and query.get("joint_prediction") is None and
                    query["value"] == read_open_effect_value(expression,query["operand"],prior["frame"][-1],cache,
@@ -759,12 +879,14 @@ def checked_count_consumers(public, decision, check, prediction, event, prior):
             verify(query["output_reads"] == forecast.get("output_reads") == plan,
                    "CountDistinct output lost its original frozen read plan")
             operators, definitions = open_effect_registry(expression,cache)
+            if dependency:
+                checked_count_operands(expected, output, operation, operators, definitions, cache["selected_relation_tables"])
             for link in output:
                 verify({k:link[k] for k in ("definition","scope")} == plan[0],
                        "CountDistinct output changed the actual definition reader")
                 checked_count_read(link,operation(link),before,"prediction",expression["row_program"],
                                    expression["signature"],operators,definitions)
-                links.append(("output",link["operation"]))
+                links.append(("output",(ref,link["definition"],link["scope"],link["operation"])))
         for row in guard_rows:
             certificate = row["certificate"]
             if certificate not in guards:
@@ -775,15 +897,34 @@ def checked_count_consumers(public, decision, check, prediction, event, prior):
                        "CountDistinct guard certificate changed")
                 guards[certificate] = packet
             packet = guards[certificate]
+            if not row.get("count_reads") and not uses_count(packet["signature"]):
+                continue
             candidate = next((item for item in packet["certificate"]["candidates"] if item["entry"]["stable_id"] == row["definition"]), None)
-            verify(candidate is not None and row["truth"] in ("proven","disproven") and
+            verify(candidate is not None, "CountDistinct guard definition is not in its published certificate")
+            operators, definitions = guard_registry(packet,candidate["entry"])
+            if dependency:
+                terms = required_count_terms(candidate["entry"], operators, definitions)
+                if not terms and not row.get("count_reads"):
+                    continue
+                connectivity = candidate["connectivity"]
+                domain = packet["certificate"].get("count_domain")
+                frame = prior["frame"][-1]
+                grouping = components(frame, domain is None and connectivity == 8)
+                subject, tables = component_relations(frame, grouping, connectivity, row, domain)
+                verify(subject is not None, "CountDistinct guard has no readable subject")
+                bound = count_guard_tables(grouping, tables, domain)
+                checked_count_operands(terms, row.get("count_reads", ()), operation, operators, definitions, bound)
+                view = ("color-support-" + semantic_digest(sorted(row["support"])) if domain is None else
+                        "count-domain-" + semantic_digest([domain, sorted((sorted(m) for m in row["members"]), key=key)]))
+                verify(all(operation(link)["scope"] == ["visible-frame",before,"components-exact",view,"before"]
+                           for link in row["count_reads"]), "CountDistinct guard changed its bound role")
+            verify(row["truth"] in ("proven","disproven") and
                    guard_method_replay(packet,candidate,prior["frame"][-1],row,components) == row["truth"],
                    "CountDistinct guard lost its original bound query")
-            operators, definitions = guard_registry(packet,candidate["entry"])
             for link in row["count_reads"]:
                 checked_count_read(link,operation(link),before,"observation",candidate["program"],
                                    packet["signature"],operators,definitions)
-                links.append(("guard",link["operation"]))
+                links.append(("guard",(ref,row["definition"],certificate,row.get("port"),link["operation"])))
         read_counts.update(links)
         if ref in adopted and settled.get(ref) == "supported":
             adopted_counts.update(links)
@@ -1161,8 +1302,22 @@ def transition(info,state,ref):
 
 def operation_evidence(public,state,sequence):
     rows, order_versions = [],defaultdict(list)
+    dependency = count_dependency_version(public)
+    # Mandatory count dependencies can outnumber diagnostic samples. Keep a
+    # compact index and reload only the two sides of an actual transition.
     count_snapshots, count_changes = {}, []
-    count_outputs, operation_refs = {}, set()
+    count_outputs, output_changes, operation_refs = set(), [], set()
+
+    def original(ref):
+        raw, _ = read_public_file(public, Path("learning/operations")/(ref+".json"))
+        verify(sha256(raw).hexdigest() == ref, "Count dependency changed during verification")
+        packet = json.loads(raw)
+        return packet["body"], packet["cutoff"]
+
+    def output_at(ref):
+        body, cutoff = original(ref)
+        return dict(checked_count_output(body), capture_cutoff=cutoff,
+                    readable=public_read_set(body["sources"], cutoff, sequence))
     for path in sorted((public/"learning"/"operations").glob("*.json")):
         raw=path.read_bytes(); item=json.loads(raw)
         if item.get("status") in ("omitted_size","sample_limit"):
@@ -1176,6 +1331,13 @@ def operation_evidence(public,state,sequence):
         family,op=item["family"],item["operation"]
         if family=="compute":
             rows.append((identity,item))
+        elif family=="guard_generation" and op=="unpublished":
+            from tests.bench.v14_numeric_process import checked_guard_generation
+            comparisons=info["comparisons"]
+            outcomes=checked_guard_generation(info["generation"],comparisons)
+            if public_read_set([r[k] for r in comparisons for k in ("before_ref","event_ref")],cutoff,sequence):
+                verify(not outcomes["supported"] or outcomes["evaluation_error"],
+                       "Unpublished guard search discarded a supported candidate")
         elif family=="relations":
             readable=public_read_set(info["sources"],cutoff,sequence)
             if op in ("CountDistinct","CountDistinctUnresolved") and "count_query" in info:
@@ -1185,14 +1347,18 @@ def operation_evidence(public,state,sequence):
                 state.count_updates["unresolved"]+=1
             elif op=="CountDistinct" and "completion_ref" in info["output"]:
                 update=info["count_update"]
-                snapshot=checked_count_snapshot(info)
+                checked_count_snapshot(info, required_version=dependency)
                 if update["evidence_version"] == 4:
                     output = checked_count_output(info)
-                    count_outputs[path.stem] = dict(output, capture_cutoff=cutoff, readable=readable)
+                    count_outputs.add(path.stem)
+                    if readable and output["transition"] is not None:
+                        output_changes.append(path.stem)
                 if readable:
-                    verify(count_snapshots.setdefault(update["snapshot"],snapshot)==snapshot,
-                           "Grouped count changed an earlier operand snapshot")
-                    count_changes.append((update,info["backend"]))
+                    count_snapshots.setdefault(update["snapshot"], path.stem)
+                    if update["change"] is None:
+                        state.count_updates[checked_count_changes(update,info["backend"],{})]+=1
+                    else:
+                        count_changes.append(path.stem)
                 else:
                     state.count_updates["pending_public_sources"]+=1
             if readable:
@@ -1283,11 +1449,20 @@ def operation_evidence(public,state,sequence):
                 (sequence[cutoff],event,checkpoint,ranked,identity))
         elif family=="transitions" and public_read_set(info["dependencies"],cutoff,sequence):
             transition(info,state,identity)
-    for update,backend in count_changes:
-        state.count_updates[checked_count_changes(update,backend,count_snapshots)]+=1
-    for output in count_outputs.values():
-        if output["readable"] and output["transition"] is not None:
-            state.count_updates[checked_count_output_change(output,count_outputs,operation_refs)]+=1
+    for ref in count_changes:
+        body, _ = original(ref)
+        update = body["count_update"]
+        snapshots = {update["snapshot"]:checked_count_snapshot(body, required_version=dependency)}
+        previous = update["before_snapshot"]
+        if previous in count_snapshots:
+            prior, _ = original(count_snapshots[previous])
+            snapshots[previous] = checked_count_snapshot(prior, required_version=dependency)
+        state.count_updates[checked_count_changes(update,body["backend"],snapshots)]+=1
+    for ref in output_changes:
+        output = output_at(ref)
+        previous = output["transition"]["operation"]
+        outputs = {previous:output_at(previous)} if previous in count_outputs else {}
+        state.count_updates[checked_count_output_change(output,outputs,operation_refs)]+=1
     compute_transactions(rows,state,sequence)
     for versions in order_versions.values():
         ordered=sorted(versions,key=lambda r:r[0])
@@ -1540,6 +1715,16 @@ class Fairness:
         expected.update(priority)
         continued=set(projected_continuations)
         for p in offers:
+            if arb.get("action_comparison_version")==3 and "receipt_goal" in p:
+                verify(p==arb["baseline"] and p["source"]=="base" and p["control"] and p.get("model_outputs"),
+                       "A receipt-backed continuation lost its controlling baseline")
+                continued.add(p["question"])
+            capability=p.get("capability")
+            if capability and capability["previous"] is not None:
+                verify(capability["previous"]==event["before_ref"] and p["source"]=="public_goal" and
+                       p["reason"]=="test_prepared_effect" and p["action"]==capability["goal"]["condition"]["consumer"],
+                       "A prepared experiment lost its confirmed predecessor or command")
+                continued.add(p["question"])
             learned=p.get("goal_continuation")
             if learned is not None:
                 original=(decision.get("public_goal_recheck") or {}).get("link", {})
@@ -1562,6 +1747,10 @@ class Fairness:
             continued.add(p["question"])
         verify(continued==set(arb.get("branch_continuations",())), "A verified branch continuation lost its service slot")
         expected.update(continued)
+        if arb.get("action_comparison_version")==3:
+            expected.update(p["question"] for p in offers if p["control"] and
+                            (p.get("root_consequence") or {}).get("guaranteed") is not None and
+                            p["root_consequence"]["guaranteed"] < arb["remaining_actions"])
         aliases=[p for p in offers if "scientific_question" in p]
         def vote_domain(p):
             return p["scientific_question"], p["comparison_scope"], offer_merit(p)

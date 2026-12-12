@@ -3684,7 +3684,7 @@ def verified_output_distinction_order(decision,event,prediction,blob,cache,value
     ready=[p for p in task["candidates"] if p["ready"]]
     compatible=task.get("service_vote_version")==1
     ranked=set(task["ranking_ready"] if compatible else task["ready"])
-    pick=select_frozen_offer(ready,ranked,task["service_index"],priority=frozen_history_priority(task),compatible=compatible)
+    pick=select_frozen_offer(ready,ranked,task["service_index"],priority=frozen_history_priority(task),compatible=compatible,arbitration=task)
     insist(pick==choice,"Output distinction did not win the original public comparison")
     return {"event":event["event_id"],"domain":comparison_scope,"rows":len(offered),"action":event["action"],
             "numerical_alternatives":len({r["information"] for r in offered}),"output_distinction":True}

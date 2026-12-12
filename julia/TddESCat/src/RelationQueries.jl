@@ -491,6 +491,12 @@ function finite_relation_result(evaluation, kind, header, rows, tables;
         domain_complete,all(table->table.witnesses_complete,tables),completion,role)
 end
 
+function count_capture_key()
+    capture=OPERATION_RECEIPTS[]
+    isnothing(capture) && return nothing
+    return (content_hash(capture.recorder.store.public_dir),capture.recorder.before_ref)
+end
+
 function record_relation_operation!(evaluation,operation,tables,layout,result,backend;
                                     join=nothing,execution=nothing,count_update=nothing,count_receipt=nothing,
                                     count_method=nothing,count_state=nothing,count_query=nothing,count_reads=nothing,
@@ -510,7 +516,8 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
     end
     sample_scope=requested && evaluation.scope.frame_ref==OPERATION_RECEIPTS[].recorder.before_ref ?
         :ordinary : nothing
-    record_operation!("relations",operation,work;identified=!isnothing(window_review),reference,sample_scope) do
+    record_operation!("relations",operation,work;identified=!isnothing(window_review),reference,sample_scope,
+            required=sample_scope==:ordinary) do
         cutoff=OPERATION_RECEIPTS[].recorder.before_ref
         if !isnothing(join)
             sample_join_delivery!(join.request,backend,cutoff,length(join.pairs),"exact-relation-join";window_review)
@@ -545,11 +552,12 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
         isnothing(count_method) || (info=merge(info,(;count_method)))
         isnothing(count_query) || (info=merge(info,(;count_query)))
         if !isnothing(count_update)
-            snapshot=semantic_hash(["count-distinct-input-v1",info.scope,count_update.cutoff,count_update.purpose,layout,inputs])
+            instance=isnothing(count_query) ? nothing : count_query.ref
+            snapshot=semantic_hash(["count-distinct-input-v2",instance,info.scope,count_update.cutoff,count_update.purpose,layout,inputs])
             source_sequence=[[ref,evaluation.sequence_by_event[ref]] for ref in info.sources]
             count_receipt[]=snapshot
             state_digest=count_support_digest(count_state)
-            update=merge(count_update,(;evidence_version=3,snapshot,source_sequence,state_digest))
+            update=merge(count_update,(;evidence_version=3,count_dependency_version=1,instance,snapshot,source_sequence,state_digest))
             if !isnothing(count_output) && output.closed && output.witnesses_complete &&
                     output.completion_valid && all(row->row.valid,output.rows) &&
                     (isempty(evaluation.withdrawn) || same_relation(live_relation_table(evaluation,result),result))
@@ -722,9 +730,25 @@ function learn_count_support(bound)
         end
         return (;candidate,status=stable.complete && factor.sufficient ? :sufficient : :unresolved,distinction=nothing)
     end
-    selected=findfirst(r->r.status==:sufficient,reviews)
+    # Every pair separated by the stable future partition is an obligation.
+    # Only a single sufficient summary can use this compiler's one-state ABI.
+    pairs_to_split=Tuple[]
+    clauses=BitSet[]
+    ordered=sort(states)
+    for (i,a) in pairs(ordered), b in @view ordered[i+1:end]
+        stable.partition[a]==stable.partition[b] && continue
+        push!(pairs_to_split,(a,b))
+        push!(clauses,BitSet(j for (j,(_,summary)) in pairs(candidates) if summary(a)!=summary(b)))
+    end
+    cover=minimal_distinction_cover(clauses;sources=pairs_to_split)
+    selected=cover.status==:covered && length(cover.selected)==1 ? only(cover.selected) : nothing
+    !isnothing(selected) && reviews[selected].status!=:sufficient && (selected=nothing)
+    # Rebuild the finite family from bound instead of writing all pairs in
+    # every operation receipt. Keep the original private witness for each term.
+    necessity=(;cover.status,cover.selected,cover.deletion,requirements=length(cover.requirements),
+        digest=semantic_hash(cover.requirements))
     return (;bound,states=length(states),labels=length(labels),complete=stable.complete,
-        distinction=count_deletion_distinction(bound),candidates=reviews,
+        distinction=count_deletion_distinction(bound),candidates=reviews,necessity,
         selected=isnothing(selected) ? nothing : reviews[selected].candidate)
 end
 
@@ -795,6 +819,17 @@ function apply_count_support_edits!(state,edits,domain,groups,distinct)
     disappeared=0
     removed=0
     replacements=0
+    # Copy only affected buckets. Other proof vectors are immutable in this
+    # batch and can stay shared with the last successfully published state.
+    touched=Set{Tuple}()
+    for edit in Iterators.flatten((inserted,changes))
+        key=count_projection(first(edit),groups)
+        key in touched && continue
+        push!(touched,key)
+        if haskey(grouped,key)
+            grouped[key]=Dict(value=>copy(proofs) for (value,proofs) in grouped[key])
+        end
+    end
     # One batch exposes only its net change. Installing new rows first leaves
     # the same projected value present when its last source row is replaced.
     for (row,ref) in inserted
@@ -938,20 +973,29 @@ function exact_count_distinct(evaluation,input,domain,layout;
     header = distinct_count_columns(input.columns,domain.columns,groups,distinct)
     all(table->scope_identity(table.scope) == scope_identity(evaluation.scope),(input,domain)) ||
         error("Cannot count across different relation scopes")
-    workspace=evaluation.count_workspace
-    prior=isnothing(purpose) ? nothing : pop!(workspace,:count_distinct,nothing)
+    workspace=isnothing(COMPRESSION_TRIAL[]) ? evaluation.count_workspace : copy(evaluation.count_workspace)
+    instance=isnothing(count_query) ? nothing : count_query.ref
+    prior=isnothing(purpose) ? nothing : get(workspace,:count_distinct,nothing)
     if isnothing(input.completion_ref) || isnothing(domain.completion_ref)
         incomplete=RelationTable(header,evaluation.scope,Dict(),false,false,false,nothing,relation_result_role((input,domain)))
         isnothing(purpose) && return incomplete
+        delete!(workspace,:count_distinct)
         missing=Tuple(name for (name,t) in (("input",input),("domain",domain)) if isnothing(t.completion_ref))
         count_method=(;status=:unresolved,reason=:missing_completion,missing,cutoff=evaluation.cutoff,purpose=String(purpose))
         return record_relation_operation!(evaluation,"CountDistinctUnresolved",[input,domain],layout,incomplete,"finite";count_method,count_query)
     end
     contract=count_support_contract(input,domain,groups,distinct,purpose)
-    reusable=!isnothing(prior) && !isnothing(contract) && prior.contract.key==contract.key
+    # The last slot is a bounded accelerator, never the identity of a query.
+    # Switching logical requests cold-starts facts, while code stays shared.
+    reusable=!isnothing(prior) && !isnothing(contract) && !isnothing(instance) &&
+        prior.instance==instance && prior.contract.key==contract.key &&
+        (isnothing(count_reads) || (prior.capture==count_capture_key() &&
+            !isnothing(prior.receipt) && !isnothing(prior.receipt[])))
     plan=reusable ? prior.plan : isnothing(contract) ? nothing : count_support_plan(contract)
-    change=reusable ? plan.advance((prior,input,domain)) : nothing
-    count_state=isnothing(plan) ? nothing : isnothing(change) ? plan.init((input,domain)) : prior
+    # A failed update must leave the old, sealed state intact.
+    staged=reusable ? (;rows=isnothing(prior.rows) ? nothing : copy(prior.rows),grouped=copy(prior.grouped)) : nothing
+    change=reusable ? plan.advance((staged,input,domain)) : nothing
+    count_state=isnothing(plan) ? nothing : isnothing(change) ? plan.init((input,domain)) : staged
     grouped=isnothing(count_state) ? complete_count_support(input,domain,groups,distinct) : count_state.grouped
     rows = Dict{Tuple,Vector{String}}()
     for (key,ref) in domain.rows
@@ -988,6 +1032,7 @@ function exact_count_distinct(evaluation,input,domain,layout;
             count_output=(;previous,operation=Ref{Union{Nothing,String}}(nothing),snapshot=Ref{Union{Nothing,String}}(nothing))
         end
     elseif !isnothing(purpose)
+        delete!(workspace,:count_distinct)
         count_method=(;status=:unresolved,reason=:state_certificate,cutoff=evaluation.cutoff,purpose=String(purpose))
     end
     backend=isnothing(change) ? "finite" : "grouped_row_support"
@@ -1005,7 +1050,8 @@ function exact_count_distinct(evaluation,input,domain,layout;
             before=isnothing(change) ? nothing : prior.token
             count_step[]=(;before,token,table=result,method=plan.program.ref)
         end
-        workspace[:count_distinct]=(;contract,plan,count_state.rows,grouped,completion,receipt=count_receipt,origin,token)
+        workspace[:count_distinct]=(;instance,capture=count_capture_key(),contract,plan,count_state.rows,grouped,
+            completion,receipt=count_receipt,origin,token)
     end
     return result
 end
@@ -1409,13 +1455,12 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
     (;signature,slots,registry,definitions,wire,sort)=compiled
     request=Ref{Union{Nothing,NamedTuple}}(nothing)
     projection=Ref{Union{Nothing,NamedTuple}}(nothing)
-    function count_node(node,header,operator)
-        isnothing(OPERATION_RECEIPTS[]) && return nothing
+    function count_request()
         if isnothing(request[])
             range=ntuple(_->nothing,length(query_columns(signature,sort)))
             request[]=relation_request(evaluation,slots,purpose,wire_text(wire),range)
         end
-        return relation_count_node(request[],node,ntuple(_->nothing,length(header)),operator)
+        return request[]
     end
     memo = evaluation.expressions
     # Type checking verifies each operator and library ID against its meaning.
@@ -1430,13 +1475,19 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
         head=node["operator"]
         return !haskey(definitions,head) && registry[head]["descriptor"]["kind"]=="Atom"
     end
-    function evaluate(node,parent=nothing;read_counts=true)
+    function evaluate(node,parent=nothing;read_counts=true,receipts=count_reads)
         get(node,"kind",nothing) == "Call" || error("Expected relation operator")
         if is_atom(node)
             return apply(node,parent)
         end
         key = (identity,wire_text(node))
         previous = get(memo,key,nothing)
+        # A materialized value with no matching proof of the requested
+        # count inputs must be evaluated again before it can be frozen.
+        if !isnothing(previous) && !isnothing(receipts) &&
+                get(previous,:count_request,nothing)!=(count_request().ref,count_capture_key())
+            previous=nothing
+        end
         check = isnothing(previous) ? nothing : @timed begin
             all(read->relation_read_current(read,evaluation;preserve_proof=true),values(previous.reads)) &&
                 (isempty(evaluation.withdrawn) || same_relation(live_relation_table(evaluation,previous.table),previous.table))
@@ -1447,11 +1498,17 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             # The materialized table points into this very evaluation's proof
             # DAG. Reads include witnessed absences and incomplete domains.
             equivalent(a,b)=scope_identity(a.scope)==scope_identity(b.scope) && same_relation(a,b)
-            chosen = compression_choice(:relation,content_hash(last(key)),deps,()->apply(node,parent;read_counts=false),
+            direct_receipts=isnothing(receipts) ? nothing : NamedTuple[]
+            direct()=apply(node,parent;read_counts=false,receipts=direct_receipts,
+                count_purpose=isnothing(receipts) ? nothing : purpose)
+            chosen = compression_choice(:relation,content_hash(last(key)),deps,direct,
                 ()->copy_relation_table(previous.table),equivalent;consumer="finite-relation-query",
                 setup_ns=previous.setup_ns,setup_allocated=previous.setup_allocated,setup_token=string(objectid(previous.table.rows)),
                 lookup_ns=compression_ns(check),lookup_allocated=check.bytes)
             record!(previous.reads,parent)
+            if !isnothing(receipts)
+                append!(receipts,chosen.alternate ? previous.count_reads : direct_receipts)
+            end
             return chosen.value
         end
         reads = empty(evaluation.reads)
@@ -1468,12 +1525,18 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
                     plan=Ref{Union{Nothing,NamedTuple}}(nothing),count_read=Ref(false),applied=Ref(false))
             end
         end
-        table = apply(node,reads;count_purpose=purpose,read_counts)
+        start=isnothing(receipts) ? 0 : length(receipts)
+        table = apply(node,reads;count_purpose=purpose,read_counts,receipts)
         staged = @timed (;table=copy_relation_table(table),reads)
         scope=scope_identity(evaluation.scope)
         register_relation_consumer!(evaluation,semantic_hash(["relation-expression",scope,key]),
             (;kind=:relation_expression,key,scope),table,reads)
-        memo[key] = merge(staged.value,(;setup_ns=compression_ns(staged),setup_allocated=staged.bytes))
+        cached=merge(staged.value,(;setup_ns=compression_ns(staged),setup_allocated=staged.bytes))
+        if !isnothing(receipts)
+            cached=merge(cached,(count_request=(count_request().ref,count_capture_key()),
+                count_reads=Tuple(unique(receipts[start+1:end]))))
+        end
+        memo[key]=cached
         pending=projection[]
         if node === wire && !isnothing(pending) && pending.count_read[] && whole_count_projection(table)
             tracked=pending.count[]
@@ -1515,13 +1578,13 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
         pending.applied[]=true
         return record_relation_operation!(evaluation,"Project",[source],layout,step.table,"count_projection_delta")
     end
-    function apply(node,reads;range=nothing,count_purpose=nothing,read_counts=true)
+    function apply(node,reads;range=nothing,count_purpose=nothing,read_counts=true,receipts=count_reads)
         node["kind"] == "Call" || error("Expected relation operator")
         name = node["operator"]
         if haskey(definitions,name)
             body=instantiate_wire(definitions[name]["body"],node["args"])
             chain=JOIN_DEFINITION_CONTEXT[]
-            return Base.ScopedValues.with(() -> evaluate(body,reads;read_counts),JOIN_DEFINITION_CONTEXT=>(chain...,name))
+            return Base.ScopedValues.with(() -> evaluate(body,reads;read_counts,receipts),JOIN_DEFINITION_CONTEXT=>(chain...,name))
         end
         op = registry[name]
         operation = op["descriptor"]["kind"]
@@ -1549,7 +1612,7 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
                 pattern=only(relation_input_ranges(operation,layout,ntuple(_->nothing,length(header)),[input_header]))
                 [apply(child,reads;range=pattern)]
             else
-                [evaluate(child,reads;read_counts) for child in node["args"]]
+                [evaluate(child,reads;read_counts,receipts) for child in node["args"]]
             end
             pending=read_counts && !isnothing(count_purpose) ? projection[] : nothing
             table = if operation == "ExpectedRows"
@@ -1568,10 +1631,10 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
                 members=isnothing(reads) ? values(evaluation.reads) : values(reads)
                 exact_relation_join(evaluation,args...,layout;reads=members,attribute_columns=columns)
             elseif operation == "CountDistinct"
-                query=count_node(node,header,op)
+                query=relation_count_node(count_request(),node,ntuple(_->nothing,length(header)),op)
                 count_step=!isnothing(pending) && node === pending.shape.count_node ? pending.count : nothing
                 apply_relation_operator(evaluation,operation,args,layout;purpose=count_purpose,count_query=query,
-                    count_reads=read_counts ? count_reads : nothing,count_step)
+                    count_reads=receipts,count_step)
             else
                 updated=if !isnothing(pending) && node === pending.shape.select_node
                     advance_count_selection(pending,only(args),layout)
