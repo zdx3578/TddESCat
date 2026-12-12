@@ -414,6 +414,42 @@ def check_guard_clause_family(frontier, falsifiers, negative_events):
         raise ValueError("Guard clauses changed the complete family of original minimal conditions")
 
 
+def checked_guard_omissions(packet,candidate,omissions,receipt):
+    """Drop each side on its own original negative and replay the remaining public operand."""
+    from tests.bench.v16_relation_evidence import guard_registry,guard_operand_rows
+    cert=packet["certificate"]
+    ops,defs=guard_registry(packet,candidate["entry"])
+    root=candidate["entry"]["definition"]["body"]
+    if ops[root["operator"]]["descriptor"]!={"kind":"Join","layout":{"shared":[[0,0]],"output":[0],"distinct":[]}}:
+        raise ValueError("A guard repair changed the role or phase of its join")
+    domain=cert.get("count_domain")
+    connectivity=candidate["connectivity"]
+    view=next(v for v in cert["incidence_views"] if v["connectivity"]==connectivity)
+    witnesses=[None,None]
+    for index,(row,binding) in enumerate(zip(cert["comparison"],view["operands"],strict=True),1):
+        if row["verdict"]!="disproven":
+            continue
+        event,_=receipt(row["event_ref"])
+        prior,raw=receipt(row["before_ref"])
+        if (binding["event"]!=row["event_ref"] or binding["before"]!=row["before_ref"]
+                or event["completion"]!="confirmed" or event["before_ref"]!=binding["before"]
+                or prior["sequence"]>=event["sequence"]):
+            raise ValueError("A guard omission changed its original predecessor or role")
+        frame=raw["frame"][-1]
+        groups=components(frame,domain is None and connectivity==8)
+        subject,tables=component_relations(frame,groups,connectivity,binding,domain)
+        if subject is None:
+            continue
+        values=[(subject,) in guard_operand_rows(arg,[None],ops,defs,tables) for arg in root["args"]]
+        for omitted in range(2):
+            if witnesses[omitted] is None and not values[omitted] and values[1-omitted]:
+                witnesses[omitted]=index
+    if None in witnesses or len({cert["comparison"][i-1]["event_ref"] for i in witnesses})!=2:
+        witnesses=None
+    if digest(omissions)!=digest(witnesses):
+        raise ValueError("Dropping the guard arm did not restore its observed false positive")
+
+
 def guard_reader(public,events,*,source=None):
     from scripts.v14_public_validation import (read_open_effect_value, transition_condition_effect, transition_condition_history,
         transition_condition_scene, transition_condition_truth)

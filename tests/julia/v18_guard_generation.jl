@@ -1,5 +1,73 @@
 using Test, TddESCat
 
+@testset "父谓词的独立反例约束后代生成" begin
+    # Pure predicates on integers. No public receipt, trial or game state.
+    G=TddESCat
+    numbers=collect(-8:8)
+    port=Dict("inputs"=>["Integer"],"output"=>"Set")
+    registry=Dict{String,Any}(name=>port for name in ("even","odd","third","positive"))
+    registry["intersect"]=Dict("inputs"=>["Set","Set"],"output"=>"Set","descriptor"=>Dict("kind"=>"Join"))
+    parameter=G.wire_parameter(0)
+    parent=Dict{String,Any}("id"=>"select","header"=>"guard_integer","parameters"=>[port],
+        "reads"=>["integer-domain"],"questions"=>["selection"],"body"=>G.wire_call(1,[parameter]))
+    methods=Dict("select"=>parent)
+    positive=G.wire_call("positive",[parameter])
+    truth(v)=v ? G.proven : G.disproven
+    function derivation(predicate,name)
+        primary=predicate.(numbers)
+        secondary=numbers .> 0
+        negative=findall(.!(primary .& secondary))
+        omitted=G.guard_join_omissions(truth.(primary),truth.(secondary),negative)
+        @test all(i->primary[i]!=secondary[i],omitted)
+        trace=G.wire_call("intersect",[G.construction_method_call("select",[name]),positive])
+        wire=G.expand_construction_calls(trace,methods,registry,parent["header"])
+        repair=Dict("port"=>1,"scope"=>name,"omissions"=>numbers[omitted])
+        return (;ref=name,question=name,header=parent["header"],reads=[name],wires=[wire],traces=[trace],
+            lengths=[ncodeunits(G.canonical_bytes(trace))],params=["Integer"],repair)
+    end
+    left,right=derivation(iseven,"even"),derivation(isodd,"odd")
+    @test isnothing(G.guard_join_omissions([G.unknown_truth,G.proven],[G.proven,G.disproven],[1,2]))
+    learn(other)=G.learn_construction_method(left,1,other,1,registry,methods)
+    @test isnothing(learn(merge(right,(reads=left.reads,))))
+    @test isnothing(learn(merge(right,(repair=nothing,))))
+    @test isnothing(learn(merge(right,(repair=left.repair,))))
+    rule=learn(right)
+    @test rule.saved<0 && rule.method["repair"]["sources"]==[left.repair,right.repair]
+    child=rule.method
+    methods[child["id"]]=child
+    new_term=G.construction_method_call(child["id"],["third"])
+    @test G.expand_construction_calls(new_term,methods,registry,parent["header"])==
+        G.wire_call("intersect",[G.wire_call("third",[parameter]),positive])
+    primary=map(x->iszero(x%3),numbers)
+    secondary=numbers .> 0
+    negative=findall(.!(primary .& secondary))
+    transfer(origin)=G.guard_transfer_witnesses(truth.(primary[negative]),truth.(secondary[negative]),negative,origin)
+    @test transfer(identity)["status"]=="witnessed"
+    @test numbers[transfer(identity)["omissions"]]==[1,-6]
+    @test transfer(_->0)["status"]=="unproven"
+    @test isnothing(G.guard_transfer_witnesses([G.proven],[G.disproven],[3],identity)["omissions"])
+    @test issubset(["integer-domain","even","odd"],child["reads"])
+    @test G.independent_guard_repair([child["id"]],methods,"third",1)
+    @test !G.independent_guard_repair([child["id"]],methods,"third",2)
+    @test !G.independent_guard_repair([child["id"]],methods,"odd",1)
+    nested=Dict("id"=>"nested","body"=>G.wire_call("intersect",[new_term,positive]))
+    methods["nested"]=nested
+    @test G.guard_repair_dependencies(nested,methods)==sort([child["id"],"nested"])
+    language=(;methods=collect(values(methods)))
+    groups=[(;active=language.methods)]
+    fresh,policy=G.applicable_guard_repairs(groups,language,"third",1,nothing)
+    @test length(only(fresh).active)==3 && isempty(policy.failures)
+    generation=G.guard_generation(fresh,"third",1;repairs=policy)
+    proposal=G.propose_guard!(generation,"(intersect (third x) (positive x))",4,"first_generation";trace=new_term)
+    proposal["repair_transfer"]=transfer(identity)
+    @test G.guard_application(proposal,1,new_term,child["reads"])["generation"]["repair_transfer"]==transfer(identity)
+    # A contrary predicate result also disqualifies the enclosing method.
+    contrary=(;status="refuted",method=child["id"],sequence=1,query="divisibility")
+    failures=(;records=[contrary],sequence=1,cutoff="integers")
+    remaining,policy=G.applicable_guard_repairs(groups,language,"third",1,failures)
+    @test only(only(remaining).active)==parent && policy.failures==[contrary]
+end
+
 @testset "守卫方法的首创归因与三值反例" begin
     # Pure Boolean predicates over integers. No game, dispatch or receipt.
     G=TddESCat

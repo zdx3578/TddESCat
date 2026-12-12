@@ -708,6 +708,64 @@ function guard_certificate_reader(directory)
     end
 end
 
+function guard_omission_events(comparisons,position,pair)
+    pair isa AbstractVector && length(pair)==2 || error("A guard repair needs two omissions")
+    events=String[]
+    for index in pair
+        strict_integer(index) && checkbounds(Bool,comparisons,index) || error("Invalid guard omission")
+        c=comparisons[index]
+        c["verdict"]=="disproven" && !isnothing(c["witnesses"][position]) ||
+            error("A guard repair did not exclude its original negative")
+        push!(events,c["event_ref"])
+    end
+    return events
+end
+
+"""Identify a first-generated parent repaired by a necessary two-input join.
+
+Older traces, aliases and post-hoc compression may justify syntax savings,
+but cannot supply an observed repair. The two omitted arguments must expose
+different false positives on the actual comparison domain.
+"""
+function guard_repair_source(certificate,candidate,position)
+    use=get(candidate,"construction_method",nothing)
+    isnothing(use) && return nothing
+    origin=get(use,"generation",nothing)
+    isnothing(origin) && return nothing
+    origin["kind"]=="method_composition" || return nothing
+    history=certificate["guard_generation"]
+    order=origin["order"]
+    proposals=history["proposals"]
+    row=proposals[order]
+    haskey(row,"omissions") || return nothing
+    scope=history["scope"]
+    scope isa String || return nothing
+    trace=use["term"]
+    wire=candidate["entry"]["definition"]["body"]
+    row["kind"]=="method_composition" && row["outcome"]=="supported" &&
+        row["order"]==row["first"]==origin["first"]==order &&
+        row["trace"]==trace && row["program"]==content_hash(candidate["program"]) &&
+        trace["kind"]=="Call" && trace["operator"]==wire["operator"] &&
+        length(trace["args"])==length(wire["args"])==length(row["omissions"])==2 &&
+        history["port"]==use["port"] || error("Guard repair lost its actual composition")
+    events=guard_omission_events(certificate["comparison"],position,row["omissions"])
+    allunique(events) || return nothing
+    slots=findall(a->a["kind"]=="ApplyMethod",trace["args"])
+    !isempty(slots) && length(slots)==length(row["parents"]) || error("Guard repair lost its parent calls")
+    for (slot,prior) in zip(slots,row["parents"])
+        strict_integer(prior) && 0<prior<order || error("Guard parent followed its repair")
+        parent=proposals[prior]
+        original=wire_text(instantiate_wire(wire["args"][slot],[wire_slot(0)]))
+        parent["kind"]=="first_generation" && parent["order"]==parent["first"]==prior &&
+            parent["outcome"]=="counterexample" && parent["trace"]==trace["args"][slot] &&
+            parent["program"]==content_hash(original) && parent["connectivity"]==row["connectivity"] &&
+            parent["counterexample"]["index"]==row["omissions"][3-slot] &&
+            parent["counterexample"]["observed"]=="proven" ||
+            error("Guard repair did not remedy a first-generated parent's failure")
+    end
+    return Dict("scope"=>scope,"port"=>use["port"],"order"=>order,"parents"=>row["parents"],"omissions"=>events)
+end
+
 function guard_method_source(row,guard_reader)
     cert=get(row,"guard_certificate",nothing)
     (isnothing(guard_reader) || isnothing(cert)) && return nothing
@@ -739,7 +797,10 @@ function guard_method_source(row,guard_reader)
     reads=sort!(unique!([r[k] for ref in refs for r in guard_reader(ref)["certificate"]["comparison"]
         for k in ("event_ref","before_ref")]))
     ref=guard_method_source_identity(row)
-    return (;ref,question=cert,header,reads,wires,traces,roots,params,
+    repair=guard_repair_source(certificate,candidate,position)
+    generation=get(certificate,"guard_generation",nothing)
+    return (;ref,question=cert,header,reads,wires,traces,roots,params,repair,generation,
+        position,comparisons=certificate["comparison"],
         lengths=[ncodeunits(canonical_bytes(only(traces)))],guard_use=use)
 end
 
@@ -772,15 +833,56 @@ end
 # source identifiers in any selected definition and its two invocations.
 const MINIMUM_CONSTRUCTION_METHOD_LENGTH=3*(length("method_")+64)+length("rel_")+3*64
 
+function paired_guard_repair(left,right)
+    a,b=get(left,:repair,nothing),get(right,:repair,nothing)
+    (isnothing(a) || isnothing(b) || a["port"]!=b["port"] || a["scope"]==b["scope"]) && return nothing
+    return Dict{String,Any}("version"=>1,"sources"=>[a,b])
+end
+
+function verify_guard_repair_use(source,ids,methods)
+    generation=source.generation
+    for id in ids
+        lineage=guard_repair_dependencies(methods[id],methods)
+        isempty(lineage) && continue
+        policy=generation["repairs"]
+        policy["version"]===1 && policy["lineage"][id]==lineage && id in generation["available"] &&
+            generation["port"]==source.guard_use["port"] &&
+            independent_guard_repair(lineage,methods,generation["scope"],generation["port"]) &&
+            all(r->r["method"] ∉ lineage,policy["failures"]) ||
+            error("Guard repair has a withdrawn or ineligible ancestor")
+    end
+    use=source.guard_use
+    origin=get(use,"generation",Dict())
+    direct=get(origin,"kind",nothing)=="first_generation" && use["term"]["kind"]=="ApplyMethod" &&
+        haskey(methods[use["term"]["method"]],"repair")
+    direct==haskey(origin,"repair_transfer") || error("Guard changed its original repair attribution")
+    direct || return
+    proposal=generation["proposals"][origin["order"]]
+    transfer=origin["repair_transfer"]
+    pair=transfer["omissions"]
+    proposal["outcome"]=="supported" && proposal["trace"]==use["term"] && proposal["kind"]=="first_generation" &&
+        proposal["order"]==proposal["first"]==origin["first"]==origin["order"] &&
+        proposal["repair_transfer"]==transfer && transfer["version"]===1 &&
+        transfer["status"]==(isnothing(pair) ? "unproven" : "witnessed") &&
+        (isnothing(pair) || allunique(guard_omission_events(source.comparisons,source.position,pair))) ||
+        error("Guard transfer lost its independent omission witnesses")
+end
+
 function learn_construction_method(left,lport,right,rport,registry,methods)
     before=left.lengths[lport]+right.lengths[rport]
-    before>MINIMUM_CONSTRUCTION_METHOD_LENGTH || return nothing
+    repair=paired_guard_repair(left,right)
+    !isnothing(repair) || before>MINIMUM_CONSTRUCTION_METHOD_LENGTH || return nothing
     left.header==right.header && left.question!=right.question && isempty(intersect(left.reads,right.reads)) || return nothing
     l,r=left.traces[lport],right.traces[rport]
     candidate=anti_unify_construction_calls(l,r,registry,methods)
     isnothing(candidate) && return nothing
     parameters,body=candidate.parameters,candidate.body
     parents=construction_method_calls(body)
+    if !isnothing(repair)
+        # A direct call through another name does not change the procedure.
+        !isempty(parents) && body["kind"]=="Call" && body["operator"] isa String &&
+            registry[body["operator"]]["descriptor"]["kind"]=="Join" || return nothing
+    end
     reads=sort!(unique!([left.reads;right.reads;[r for id in parents for r in methods[id]["reads"]]]))
     questions=sort!(unique!([left.question;right.question;[q for id in parents for q in methods[id]["questions"]]]))
     result=wire_sort(left.wires[lport],registry;params=left.params)
@@ -790,6 +892,7 @@ function learn_construction_method(left,lport,right,rport,registry,methods)
     method=Dict{String,Any}("id"=>id,"header"=>left.header,"parameters"=>parameters,"body"=>body,"result"=>result,
         "sources"=>sources,"reads"=>reads,"questions"=>questions)
     startswith(left.header,"guard_") && (method["bindings"]=[candidate.lvalues,candidate.rvalues])
+    isnothing(repair) || (method["repair"]=repair)
     for (source,port,operators) in ((left,lport,candidate.lvalues),(right,rport,candidate.rvalues))
         expand_construction_calls(body,methods,registry,source.header,operators)==source.wires[port] || return nothing
     end
@@ -797,7 +900,9 @@ function learn_construction_method(left,lport,right,rport,registry,methods)
     # This compares description length over this pair, not online run time.
     after=ncodeunits(canonical_bytes(method))+sum(ops->ncodeunits(canonical_bytes(construction_method_call(id,ops))),
         (candidate.lvalues,candidate.rvalues))
-    return after<before ? (;method,saved=before-after) : nothing
+    # The signed difference is only for ordering proposals. A witnessed repair
+    # can enter the ordinary generator even when it made the encoding longer.
+    return after<before || !isnothing(repair) ? (;method,saved=before-after) : nothing
 end
 
 function verify_construction_methods(rows,signature,registry,definitions,methods;guard_reader=nothing)
@@ -844,6 +949,7 @@ function verify_construction_methods(rows,signature,registry,definitions,methods
                 expected_scalar_dependencies([expanded],source.params,registry,definitions)
             else
                 isempty(ids) && error("Guard proof lacks its method call")
+                verify_guard_repair_use(source,ids,revealed)
                 reads=sort!(unique!([r for id in ids for r in revealed[id]["reads"]]))
                 source.guard_use["reads"]==reads || error("Guard method changed its source dependencies")
                 before_guard_method_wire(expanded,signature,registry,definitions) ||
@@ -895,6 +1001,9 @@ function extend_construction_methods(old,rows,first_new,signature,entries;guard_
                 (peer.ref,lport) in claimed && continue
                 candidate=learn_construction_method(peer,lport,source,rport,registry,known)
                 isnothing(candidate) && continue
+                # A direct rebinding of a method adds no new procedure. Old
+                # compressed definitions still expand during library recovery.
+                candidate.method["body"]["kind"]=="ApplyMethod" && continue
                 haskey(known,candidate.method["id"]) && continue
                 prior=get(best,rport,nothing)
                 if isnothing(prior) || candidate.saved>prior.saved

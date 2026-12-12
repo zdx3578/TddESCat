@@ -877,7 +877,30 @@ def guard_search_comparison(schedule, proposals):
     return dict(original=original, applied=applied, delta=delta, evaluated=len(outcomes))
 
 
+def checked_guard_withdrawals(generation, *, evidence=None, prefix=None):
+    policy = generation.get("repairs")
+    if policy is None:
+        return
+    lineage, failures, sequence = policy["lineage"], policy["failures"], policy["sequence"]
+    if (type(policy["version"]) is not int or policy["version"] != 1 or type(sequence) is not int or sequence < 0
+            or not lineage or any(k not in ids or ids != sorted(set(ids)) for k, ids in lineage.items())
+            or (sequence == 0) != (policy["cutoff"] is None)):
+        raise ValueError("Guard repair changed its binding scope or lineage")
+
+    def eligible(row):
+        return row["method"] in lineage and row["status"] == "refuted" and 0 < row["sequence"] <= sequence
+
+    if evidence is not None:
+        expected = sorted(filter(eligible, evidence), key=lambda r: (r["sequence"], r["query"]))
+        if (sequence and prefix.get(policy["cutoff"]) != sequence) or expected != failures:
+            raise ValueError("Guard repair omitted earlier counterexamples")
+    retired = {r["method"] for r in failures}
+    if not all(map(eligible, failures)) or any(retired.intersection(lineage.get(k, ())) for k in generation["available"]):
+        raise ValueError("Guard repair used a withdrawn ancestor")
+
+
 def checked_guard_search(generation, comparisons, *, evidence=None, prefix=None):
+    checked_guard_withdrawals(generation, evidence=evidence, prefix=prefix)
     search = generation["search"]
     if type(search["version"]) is not int or search["version"] not in (1,2):
         raise ValueError("Unknown guard binding preference")
@@ -1002,9 +1025,21 @@ def checked_guard_generation(generation, comparisons, candidates=None):
             raise ValueError("Guard method lost its proposal order")
         row = proposals[order-1]
         body = candidate["entry"]["definition"]["body"]
+        expected_origin = dict(version=1, kind=row["kind"], order=order, first=first[program])
+        if "repair_transfer" in row:
+            transfer = row["repair_transfer"]
+            pair = transfer["omissions"]
+            if (row["kind"] != "first_generation" or type(transfer["version"]) is not int
+                    or transfer["version"] != 1 or transfer["status"] != ("unproven" if pair is None else "witnessed")
+                    or pair is not None and (not isinstance(pair, list) or len(pair) != 2
+                        or any(type(i) is not int or not 0 < i <= len(comparisons)
+                               or comparisons[i-1]["verdict"] != "disproven" for i in pair)
+                        or len({comparisons[i-1]["event_ref"] for i in pair}) != 2)):
+                raise ValueError("Guard transfer changed its original omission witnesses")
+            expected_origin["repair_transfer"] = transfer
         if (row["program"] != program or row.get("trace") != use["term"]
                 or use["port"] != generation["port"] or term_text(body, ["$0"]) != candidate["program"]
-                or attribution != dict(version=1, kind=row["kind"], order=order, first=first[program])
+                or attribution != expected_origin
                 or (original["kind"] == "ordinary") != bool(generators - {"typed_construction_method"})
                 or original["kind"] != "ordinary" and order != first[program]):
             raise ValueError("Guard application changed its original generation or bound expression")
@@ -1034,6 +1069,87 @@ def guard_method_packet(public, ref):
     return packet
 
 
+def guard_repair_source(packet, candidate, position, receipt):
+    """Recover an actual false positive and both missing-arm counterexamples."""
+    use = candidate.get("construction_method", {})
+    origin = use.get("generation", {})
+    if origin.get("kind") != "method_composition":
+        return None
+    cert = packet["certificate"]
+    generation = cert["guard_generation"]
+    order = origin["order"]
+    proposal = generation["proposals"][order-1]
+    if "omissions" not in proposal or not isinstance(generation["scope"], str):
+        return None
+    wire = candidate["entry"]["definition"]["body"]
+    trace = use["term"]
+    omissions = proposal["omissions"]
+    if (proposal["kind"] != "method_composition" or proposal["outcome"] != "supported"
+            or proposal["first"] != order or proposal["trace"] != trace or trace["kind"] != "Call"
+            or len(wire["args"]) != 2 or len(trace["args"]) != 2 or len(omissions) != 2
+            or trace["operator"] != wire["operator"] or use["port"] != generation["port"]):
+        raise ValueError("Guard repair lost its original first composition")
+    slots = [i for i,arg in enumerate(trace["args"]) if arg["kind"] == "ApplyMethod"]
+    if not slots:
+        raise ValueError("Guard repair lacks an applied parent")
+    for slot, prior in zip(slots, proposal["parents"], strict=True):
+        parent = generation["proposals"][prior-1]
+        original = term_text(wire["args"][slot], ["$0"])
+        if (not 0 < prior < order or parent["first"] != prior or parent["kind"] != "first_generation"
+                or parent["outcome"] != "counterexample" or parent["trace"] != trace["args"][slot]
+                or parent["program"] != sha256(original.encode()).hexdigest()
+                or parent["connectivity"] != proposal["connectivity"]
+                or parent["counterexample"]["index"] != omissions[1-slot]
+                or parent["counterexample"]["observed"] != "proven"):
+            raise ValueError("Guard repair parent did not generate the original false positive")
+    events = []
+    for index in omissions:
+        if type(index) is not int or not 1 <= index <= len(cert["comparison"]):
+            raise ValueError("Guard omission lies outside the original comparison")
+        c = cert["comparison"][index-1]
+        if c["verdict"] != "disproven" or c["witnesses"][position] is None:
+            raise ValueError("Guard correction did not exclude a measured negative")
+        events.append(c["event_ref"])
+    if len(set(events)) != 2:
+        return None
+    if receipt is not None:
+        from tests.bench.v14_construction_process import checked_guard_omissions
+        checked_guard_omissions(packet, candidate, omissions, receipt)
+    return dict(port=use["port"], scope=generation["scope"], order=order,
+                parents=proposal["parents"], omissions=events)
+
+
+def guard_repair_dependencies(ref, methods):
+    relevant = set()
+    pending = [ref]
+    while pending:
+        current = pending.pop()
+        if current in relevant:
+            continue
+        relevant.add(current)
+        pending.extend(construction_method_references(methods[current]["body"]))
+    repairs = {key for key in relevant if "repair" in methods[key]}
+    while True:
+        dependents = {k for k in relevant-repairs if construction_method_references(methods[k]["body"]) & repairs}
+        if not dependents:
+            return sorted(repairs)
+        repairs.update(dependents)
+
+
+def verify_guard_repair_use(generation, refs, methods):
+    for ref in refs:
+        lineage = guard_repair_dependencies(ref, methods)
+        if not lineage:
+            continue
+        policy = generation.get("repairs") or {}
+        if (ref not in generation["available"] or not isinstance(generation["scope"], str)
+                or policy.get("lineage", {}).get(ref) != lineage
+                or any(r["method"] in lineage for r in policy["failures"])
+                or any(s["port"] != generation["port"] or s["scope"] == generation["scope"]
+                       for key in lineage for s in methods[key].get("repair", {}).get("sources", ()))):
+            raise ValueError("Guard repair used a withdrawn or nonindependent ancestor")
+
+
 def guard_method_source(row, defs, read_guard, receipt):
     cert = row.get("guard_certificate")
     if cert is None or read_guard is None:
@@ -1059,6 +1175,9 @@ def guard_method_source(row, defs, read_guard, receipt):
 
         verify_guard_method_examples(packet, candidate, compared.values(), receipt)
     use = candidate.get("construction_method")
+    if receipt is not None and use and "repair_transfer" in use.get("generation", {}):
+        from tests.bench.v14_construction_process import checked_guard_omissions
+        checked_guard_omissions(packet, candidate, use["generation"]["repair_transfer"]["omissions"], receipt)
     ports = row["ports"]
     if (use != row.get("guard_method_application") or use and any(p != use["port"] for p in ports)
             or "composition" in candidate and any(p != candidate["composition"]["port"] for p in ports)):
@@ -1070,7 +1189,9 @@ def guard_method_source(row, defs, read_guard, receipt):
     reads = {row[k] for ref in refs for row in read_guard(ref)["certificate"]["comparison"]
              for k in ("event_ref", "before_ref")}
     row_ref = digest([row["stable_id"], cert, row["events"], ports])
-    source = dict(header=header, question=cert, reads=reads, wires=[definition["body"]], results=[result])
+    source = dict(header=header, question=cert, reads=reads, wires=[definition["body"]], results=[result],
+                  generation=certificate.get("guard_generation"),
+                  repair=guard_repair_source(packet, candidate, index, receipt))
     return row_ref, source, [dict(use, root=1)] if use else []
 
 
@@ -1200,6 +1321,13 @@ def verify_construction_methods(record, defs, *, read_guard=None, receipt=None):
                 raise ValueError("Construction method used its own sources or changed the actual query")
             if header.startswith("guard_") and use["reads"] != sorted({r for ref in deps for r in revealed[ref]["reads"]}):
                 raise ValueError("Guard method changed its source dependencies")
+            if header.startswith("guard_"):
+                verify_guard_repair_use(source["generation"], deps, revealed)
+                origin = use.get("generation", {})
+                direct = (origin.get("kind") == "first_generation" and use["term"]["kind"] == "ApplyMethod"
+                          and "repair" in revealed[use["term"]["method"]])
+                if direct != ("repair_transfer" in origin):
+                    raise ValueError("Guard method changed the transfer credit of its first producer")
             traces[root] = use["term"]
             replaced.add(root)
         sources[row_ref] = dict(source, traces=traces)
@@ -1230,12 +1358,21 @@ def verify_construction_methods(record, defs, *, read_guard=None, receipt=None):
                 required_reads.update(source["reads"])
                 questions.add(source["question"])
             substitutions = list(zip(*bound))
+            a, b = (sample.get("repair") for sample in samples)
+            repair = a and b and a["port"] == b["port"] and a["scope"] != b["scope"]
+            if repair:
+                if (not parents or body["kind"] != "Call" or not isinstance(body["operator"],str)
+                        or operators[body["operator"]]["descriptor"]["kind"] != "Join"
+                        or digest(method.get("repair")) != digest(dict(version=1,sources=[a,b]))):
+                    raise ValueError("Guard repair lost the independent failed parent applications")
+            elif "repair" in method:
+                raise ValueError("A compressed expression alone does not establish a repair")
             encoded = length(method) + sum(length(dict(kind="ApplyMethod", method=identity, operators=values))
                                            for values in bound)
             if (any(a == b for a, b in substitutions) or len(set(substitutions)) != len(params)
                     or method["reads"] != sorted(required_reads) or method["questions"] != sorted(questions)
                     or header.startswith("guard_") and method.get("bindings") != bound
-                    or encoded >= sum(map(length, refits))):
+                    or not repair and encoded >= sum(map(length, refits))):
                 raise ValueError("Construction method changed its shared bindings, evidence, or cost")
             revealed[identity] = method
     if pending:

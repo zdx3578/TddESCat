@@ -5707,6 +5707,8 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
             if "generation" in use:
                 history = packet["certificate"]["guard_generation"]
                 origin = use["generation"]
+                transfer = origin.get("repair_transfer")
+                credit = transfer is None or transfer["status"] == "witnessed"
                 if search is not None:
                     from tests.bench.v14_numeric_process import checked_guard_search
                     schedules = checked_guard_search(history, packet["certificate"]["comparison"], **search)
@@ -5718,7 +5720,7 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
                             raise ValueError("Guard binding changed its original scope or operators")
                         for block in schedules:
                             comparison = block.get("comparison")
-                            if (not comparison or comparison["applied"] is None
+                            if (not credit or not comparison or comparison["applied"] is None
                                     or origin["order"] not in block["attempted"]):
                                 continue
                             index = comparison["applied"]["index"]
@@ -5735,6 +5737,7 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
                                 and q["semantics"] == "sufficient" and q["port"] == read["port"]
                                 and isinstance(source["scope"], str)
                                 and (status == "refuted" or status == "supported" and outcome["independent"]
+                                     and credit
                                      and outcome["joint_status"] == "established" and q["reads"]
                                      and outside_confirmation_sources(groups, event["event_id"], q["reads"]))):
                             record = dict(**source, method=read["methods"][0], port=read["port"],

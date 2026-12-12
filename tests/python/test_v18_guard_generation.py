@@ -5,6 +5,56 @@ from tests.bench.v14_numeric_process import checked_guard_generation
 
 
 class GuardGenerationTests(unittest.TestCase):
+    def test_missing_omission_cannot_claim_transfer(self):
+        def predicate(name):
+            return dict(kind="Call", operator=name, args=[dict(kind="Param", index=0)])
+        body = dict(kind="Call", operator="intersect", args=[predicate("third"), predicate("positive")])
+        term = dict(kind="ApplyMethod", method="refined", operators=["third"])
+        program = "(intersect (third $0) (positive $0))"
+        transfer = dict(version=1, status="unproven", omissions=None)
+        proposal = dict(kind="first_generation", order=1, first=1, repair_transfer=transfer)
+        application = dict(term=term, port=1, generation=dict(proposal, version=1))
+        candidate = dict(program=program, connectivity=4, generators=["typed_construction_method"],
+                         entry=dict(definition=dict(body=body)), construction_method=application)
+        proposal.update(program=sha256(program.encode()).hexdigest(), trace=term, connectivity=4, outcome="supported")
+        history = dict(version=1, port=1, available=["refined"], proposals=[proposal])
+        self.assertEqual(checked_guard_generation(history, [], [candidate]), dict(supported=1))
+        transfer["status"] = "witnessed"
+        with self.assertRaisesRegex(ValueError, "omission witnesses"):
+            checked_guard_generation(history, [], [candidate])
+
+    def test_repair_lineage_excludes_training_scopes_and_withdrawn_descendants(self):
+        from tests.bench.v14_numeric_process import (
+            checked_guard_withdrawals, guard_repair_dependencies, verify_guard_repair_use,
+        )
+
+        def call(name):
+            return dict(kind="ApplyMethod", method=name, operators=["even"])
+
+        operand = dict(kind="Param", index=0)
+        methods = {"parent":dict(body=operand), "child":dict(
+            body=dict(kind="Call", args=[call("parent"), operand]),
+            repair=dict(version=1, sources=[dict(port=1, scope=s) for s in ("even", "odd")])),
+            "nested":dict(body=dict(kind="Call", args=[call("child"), operand]))}
+        lineage = {ref: guard_repair_dependencies(ref, methods) for ref in ("child", "nested")}
+        self.assertEqual(lineage, {"child":["child"], "nested":["child", "nested"]})
+        policy = dict(version=1, cutoff="integers", sequence=1, lineage=lineage, failures=[])
+        generation = dict(scope="third", port=1, repairs=policy, available=["parent","child","nested"])
+        verify_guard_repair_use(generation, ["nested"], methods)
+        for change in (dict(scope="even"), dict(port=2)):
+            with self.assertRaisesRegex(ValueError, "nonindependent"):
+                verify_guard_repair_use(dict(generation, **change), ["nested"], methods)
+        contrary = dict(method="child", sequence=1, query="divisibility", status="refuted")
+        with self.assertRaisesRegex(ValueError, "omitted"):
+            checked_guard_withdrawals(generation, evidence=[contrary], prefix={"integers":1})
+        policy["failures"].append(contrary)
+        with self.assertRaisesRegex(ValueError, "withdrawn"):
+            checked_guard_withdrawals(generation)
+        generation["available"] = ["parent"]
+        checked_guard_withdrawals(generation, evidence=[contrary], prefix={"integers":1})
+        with self.assertRaisesRegex(ValueError, "withdrawn"):
+            verify_guard_repair_use(generation, ["nested"], methods)
+
     def test_rewriting_an_existing_expression_does_not_change_its_origin(self):
         # Check syntax provenance only. No public event or command is constructed.
         term = dict(kind="ApplyMethod", method="parity", operators=["even"])

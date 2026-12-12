@@ -1374,6 +1374,8 @@ function observe_guard_search!(records,q,row,sequence,groups)
         length(r.methods)==1 && r.method_origin.scope isa String || return
     row.status in (:supported,:refuted) || return
     if row.status==:supported
+        transfer=hasproperty(r,:method_generation) ? get(r.method_generation,"repair_transfer",nothing) : nothing
+        isnothing(transfer) || transfer["status"]=="witnessed" || return
         row.independent && row.joint_status==:established && !isempty(q.reads) &&
             outside_confirmation_sources(groups,row.event,q.reads) || return
     end
@@ -1491,6 +1493,57 @@ function eligible_guard_methods(language,examples)
     return guards
 end
 
+"""Collect the repair rules the proposed term actually expands through."""
+function guard_repair_dependencies(method,methods)
+    relevant=Dict{String,Bool}()
+    function visit(id)
+        haskey(relevant,id) && return relevant[id]
+        current=methods[id]
+        depends=haskey(current,"repair")
+        for parent in construction_method_calls(current["body"])
+            depends |= visit(parent)
+        end
+        return relevant[id]=depends
+    end
+    visit(method["id"])
+    return sort!([id for (id,depends) in relevant if depends])
+end
+
+function independent_guard_repair(ids,methods,scope,port)
+    return scope isa String && all(id->!haskey(methods[id],"repair") || all(s->s["port"]==port && s["scope"]!=scope,
+        methods[id]["repair"]["sources"]),ids)
+end
+
+# Stop proposing a refuted procedure and every method that depends on it.
+# Existing definitions and the original comparisons stay in the immutable library.
+function applicable_guard_repairs(groups,language,scope,port,history)
+    isempty(groups) && return groups,nothing
+    methods=Dict(m["id"]=>m for m in language.methods)
+    lineage=Dict{String,Vector{String}}()
+    for group in groups, method in group.active
+        ids=guard_repair_dependencies(method,methods)
+        isempty(ids) || (lineage[method["id"]]=ids)
+    end
+    isempty(lineage) && return groups,nothing
+    cutoff,sequence=isnothing(history) ? (nothing,0) : (history.cutoff,history.sequence)
+    failures=isnothing(history) ? NamedTuple[] : filter(history.records) do r
+        haskey(lineage,r.method) && r.status=="refuted" && 0<r.sequence<=sequence
+    end
+    sort!(failures;by=r->(r.sequence,r.query))
+    retired=Set(r.method for r in failures)
+    permitted=NamedTuple[]
+    for group in groups
+        active=filter(group.active) do method
+            id=method["id"]
+            !haskey(lineage,id) || (id ∉ retired && isdisjoint(lineage[id],retired) &&
+                independent_guard_repair(lineage[id],methods,scope,port))
+        end
+        isempty(active) || push!(permitted,merge(group,(;active)))
+    end
+    policy=(;version=1,cutoff,sequence,lineage,failures)
+    return permitted,policy
+end
+
 function shortest_guard_method_trace(wire,available,methods,registry,result)
     wire["kind"]=="Call" || return wire
     args=wire["args"]
@@ -1514,10 +1567,10 @@ end
 
 # Only proposals in one frozen port fit are comparable. A later spelling may
 # share that evaluation but can never replace the first producer.
-function guard_generation(groups,scope,port;history=nothing)
-    isempty(groups) && return nothing
+function guard_generation(groups,scope,port;history=nothing,repairs=nothing)
+    isempty(groups) && isnothing(repairs) && return nothing
     available=sort!(unique(String[m["id"] for g in groups for m in g.active]))
-    return (;scope,port,available,history,schedules=NamedTuple[],proposals=Dict{String,Any}[],first=Dict{String,Int}())
+    return (;scope,port,available,history,repairs,schedules=NamedTuple[],proposals=Dict{String,Any}[],first=Dict{String,Int}())
 end
 
 function propose_guard!(generation,program,connectivity,kind;trace=nothing,generator=nothing,parents=Int[])
@@ -1536,9 +1589,11 @@ end
 function guard_generation_record(generation)
     schedules=[merge(s,(;support=guard_binding_support(s.default,s.sources,generation.scope),
         comparison=guard_search_comparison(s,generation.proposals))) for s in generation.schedules]
-    return Dict("version"=>1,"scope"=>generation.scope,"port"=>generation.port,
+    result=Dict{String,Any}("version"=>1,"scope"=>generation.scope,"port"=>generation.port,
         "available"=>generation.available,"proposals"=>generation.proposals,
         "search"=>Dict("version"=>2,"schedules"=>schedules))
+    isnothing(generation.repairs) || (result["repairs"]=generation.repairs)
+    return result
 end
 
 function record_unpublished_guard!(generation,examples)
@@ -1551,6 +1606,7 @@ end
 
 function guard_application(proposal,port,trace,reads)
     source=Dict("version"=>1,"kind"=>proposal["kind"],"order"=>proposal["order"],"first"=>proposal["first"])
+    haskey(proposal,"repair_transfer") && (source["repair_transfer"]=proposal["repair_transfer"])
     return Dict("port"=>port,"term"=>trace,"reads"=>reads,"generation"=>source)
 end
 
@@ -1649,11 +1705,14 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
                     return !isnothing(position)
                 end
                 proposal=propose_guard!(generation,program,connectivity,"first_generation";trace)
-                use=guard_application(proposal,port,trace,method["reads"])
                 generated_by[program]=Set(["typed_construction_method"])
                 judged=judge_guard!(generation,proposal,examples,labelled) do
                     [relation_truth(program,signature,ctx,connectivity;library=vocabulary) for ctx in contexts]
                 end
+                if haskey(method,"repair") && proposal["outcome"]=="supported"
+                    proposal["repair_transfer"]=guard_repair_transfer(wire,signature,vocabulary,connectivity,contexts,examples)
+                end
+                use=guard_application(proposal,port,trace,method["reads"])
                 entry=relation_definition(program,signature,vocabulary)
                 if !all(i->judged[i].verdict==examples[i].verdict,labelled)
                     if all(i->judged[i].verdict==proven || examples[i].verdict!=proven,labelled)
@@ -1724,11 +1783,41 @@ function published_guard_operands(knowledge)
             def["parameter_sorts"]==["SceneBefore"] || continue
             query_columns(p.signature,def["result_sort"])==[BEFORE_ROLE_COLUMN] || continue
             push!(seen,key)
-            push!(result,(;ref,connectivity=key[2],domain,certificate,entries,signature=p.signature,
+            reads=unique([r[k] for r in p.certificate["comparison"] for k in ("event_ref","before_ref")])
+            push!(result,(;ref,connectivity=key[2],domain,certificate,entries,signature=p.signature,reads,
                 sort=def["result_sort"]))
         end
     end
     return result
+end
+
+function guard_join_omissions(left,right,negative)
+    # Dropping each arm has to restore a verified false positive. An unknown
+    # member cannot supply the contrary reading for either deletion.
+    function witness(a,b)
+        i=findfirst(k->a[k]==disproven && b[k]==proven,negative)
+        return isnothing(i) ? nothing : negative[i]
+    end
+    a,b=witness(left,right),witness(right,left)
+    return isnothing(a) || isnothing(b) ? nothing : [a,b]
+end
+
+function guard_transfer_witnesses(left,right,negative,origin)
+    local_pair=guard_join_omissions(left,right,eachindex(negative))
+    pair=isnothing(local_pair) ? nothing : negative[local_pair]
+    if !isnothing(pair) && !allunique(origin(i) for i in pair)
+        pair=nothing
+    end
+    return Dict("version"=>1,"status"=>isnothing(pair) ? "unproven" : "witnessed","omissions"=>pair)
+end
+
+function guard_repair_transfer(wire,signature,library,connectivity,contexts,examples)
+    negative=findall(e->e.verdict==disproven,examples)
+    answers=map(wire["args"]) do arg
+        program=wire_text(instantiate_wire(arg,[wire_slot(0)]))
+        [relation_truth(program,signature,contexts[i],connectivity;library).verdict for i in negative]
+    end
+    return guard_transfer_witnesses(answers...,negative,i->examples[i].sample.event_id)
 end
 
 function compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,examples,port;method_clauses=(),generation=nothing)
@@ -1763,6 +1852,9 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
             left,right = clauses[i],clauses[j]
             all(k->left.answers[k]==disproven || right.answers[k]==disproven,negative) || continue
             parents = filter(!isnothing,[left.operand,right.operand])
+            methods=[get(clause,:method_use,nothing) for clause in (left,right)]
+            any(!isdisjoint(get(p,:reads,()),use["reads"]) for p in parents for use in methods
+                if !isnothing(use)) && continue
             for parent in parents
                 merge_semantic_signature!(signature,parent.signature)
             end
@@ -1773,7 +1865,6 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
             query = relation_join!(signature,left.query,right.query;shared=[(0,0)],output=[0])
             term = render_term(query.term)
             haskey(generated_by,term) && continue
-            methods=[get(clause,:method_use,nothing) for clause in (left,right)]
             method_parents=Int[use["generation"]["order"] for use in methods if !isnothing(use)]
             generated_by[term]=Set([isempty(method_parents) ? "published_relation_join" : "typed_construction_method"])
             proposal=propose_guard!(generation,term,connectivity,
@@ -1798,6 +1889,10 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
                 trace=wire_call(wire["operator"],args)
                 reads=sort!(unique!([ref for use in methods if !isnothing(use) for ref in use["reads"]]))
                 proposal["trace"]=trace
+                # Omitting each arm restores a distinct measured false positive.
+                # Keep the indices into the original comparison, not just the join.
+                omissions=guard_join_omissions(left.answers,right.answers,negative)
+                isnothing(omissions) || (proposal["omissions"]=omissions)
                 candidate=merge(candidate,(method_use=guard_application(proposal,port,trace,reads),))
             end
             push!(candidates,candidate)
@@ -1821,8 +1916,12 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
     end
     any(entry->entry.verdict == proven,recalled) || return nothing
     method_groups=eligible_guard_methods(methods,recalled)
-    generation=guard_generation(method_groups,guard_scope,port;history=search_history)
-    published_only && isempty(method_groups) && return nothing
+    method_groups,repairs=applicable_guard_repairs(method_groups,methods,guard_scope,port,search_history)
+    generation=guard_generation(method_groups,guard_scope,port;history=search_history,repairs)
+    if published_only && isempty(method_groups)
+        record_unpublished_guard!(generation,recalled)
+        return nothing
+    end
     contexts = [observed_relation_context(example.sample.before,example.binding,example.sample.before_id)
         for example in recalled]
     signature = Dict{String,Any}("schema_version"=>3,"signature_id"=>"observed-guard-v1",
