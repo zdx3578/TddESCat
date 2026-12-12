@@ -289,6 +289,115 @@ def checked_policy_determinacy(public,sequence,cutoff,layout,*,training=None,rej
         raise ValueError("Unexplained guard rejection")
 
 
+def count_guard_pattern(counts, positive, negative):
+    """Reconstruct exact count closure and a necessity witness per selected column."""
+    from scripts.v14_public_validation import minimal_distinction_cover
+
+    if not positive or len(negative) < 2 or any(counts[i] is None for i in positive + negative):
+        return None
+    anchor = counts[positive[0]]
+    intent = [j+1 for j, value in enumerate(anchor) if all(counts[i][j] == value for i in positive)]
+    extent = [i+1 for i, row in enumerate(counts) if row is not None and all(row[j-1] == anchor[j-1] for j in intent)]
+    known = set(extent)
+    possible = [i+1 for i, row in enumerate(counts) if row is None or i+1 in known]
+    clauses = [[j for j in intent if counts[i][j-1] != anchor[j-1]] for i in negative]
+    cover = minimal_distinction_cover(clauses, [i+1 for i in negative])
+    if len(cover["selected"]) < 2:
+        return None
+    return dict(version=1, anchor=anchor, concept=dict(intent=intent, extent=extent, possible=possible), cover=cover)
+
+
+def count_pattern_expression(pattern, connectivity, *, count_subject, membership):
+    def op(kind, *args, **layout):
+        return [dict(kind=kind, layout=layout), *args]
+
+    def atom(name):
+        return op("Atom", 0, name=f"{name}-{connectivity}", phase="before")
+
+    colors, edges = atom("color"), atom("member" if membership else "adjacent")
+    scope = atom("count-domain") if count_subject else op("Project", colors, columns=[0])
+    if count_subject and not membership:
+        edges = op("Join", edges, scope, shared=[[0, 0]], output=[0, 1], distinct=[])
+    expected = None
+    for j in pattern["cover"]["selected"]:
+        selected = op("SelectEqual", colors, left=1, value=j-1)
+        joined = op("Join", edges, selected, shared=[[1, 0]], output=[0, 1, 3], distinct=[])
+        size = op("CountDistinct", joined, scope, groups=[0], distinct=[1])
+        clause = op("Project", op("SelectEqual", size, left=1, value=pattern["anchor"][j-1]), columns=[0])
+        expected = clause if expected is None else op("Join", expected, clause, shared=[[0, 0]], output=[0], distinct=[])
+    return expected
+
+
+def checked_count_conjunction(public, packet, rec, candidate, events, relation_calls, cache):
+    from tests.bench.v14_numeric_process import term_text
+    from tests.bench.v16_relation_evidence import guard_registry, guard_operand_rows
+
+    cert = packet["certificate"]
+    domain = cert.get("count_domain")
+    membership = candidate.get("relation") == "domain_membership"
+    connectivity = rec["connectivity"]
+    if (membership and (domain is None or connectivity != 4) or candidate["path_length"] != 1
+            or "count_conjunction" not in candidate["generators"]):
+        raise ValueError("Count conjunction changed the role or generator of its measured conditions")
+    ops, definitions = guard_registry(packet, candidate["entry"])
+    root = candidate["entry"]["definition"]["body"]
+    graph = ("member-" if membership else "adjacent-") + str(connectivity)
+    color = f"color-{connectivity}"
+    ref = candidate["entry"]["stable_id"]
+
+    def read(before, binding):
+        key = before, 4 if domain is not None else connectivity
+        if key not in cache:
+            frame = public_response(public, events[before])["frame"][-1]
+            cache[key] = frame, components(frame, key[1] == 8)
+        frame, groups = cache[key]
+        subject, tables = component_relations(frame, groups, connectivity, binding, domain)
+        if subject is None:
+            return None, "unknown_truth"
+        roles = {r for source, r in tables[graph] if source == subject}
+        counts = Counter(p for role, p in tables[color] if role in roles)
+        result = (subject,) in guard_operand_rows(root, [None], ops, definitions, tables)
+        return [counts[p] for p in range(16)], "proven" if result else "disproven"
+
+    positive, negative, counts = [], [], []
+    for i, (comparison, binding) in enumerate(zip(cert["comparison"], rec["operands"], strict=True)):
+        origin, before = comparison["event_ref"], comparison["before_ref"]
+        if (origin != binding["event"] or before != binding["before"] or events[origin]["before_ref"] != before
+                or events[origin]["completion"] != "confirmed" or events[before]["sequence"] >= events[origin]["sequence"]):
+            raise ValueError("Count conjunction lost the measured role of its original comparisons")
+        row, verdict = read(before, binding)
+        counts.append(row)
+        if comparison["verdict"] == "unknown_truth":
+            continue
+        if comparison["verdict"] != verdict:
+            raise ValueError("Count conjunction differs from a measured source")
+        (positive if verdict == "proven" else negative).append(i)
+    pattern = count_guard_pattern(counts, positive, negative)
+    if (pattern is None or digest(pattern) != digest(candidate["count_pattern"])
+            or candidate["pigments"] != [j-1 for j in pattern["cover"]["selected"]]):
+        raise ValueError("Count conjunction changed its closure, minimal columns or omission evidence")
+
+    def expression(node):
+        if node == dict(kind="Param", index=0):
+            return 0
+        return [ops[node["operator"]]["descriptor"], *map(expression, node["args"])]
+
+    expected = count_pattern_expression(pattern, connectivity, count_subject=domain is not None, membership=membership)
+    if digest(expression(root)) != digest(expected) or candidate["program"] != term_text(root, ["$0"]):
+        raise ValueError("Count conjunction changed the compiled columns or grouping domain")
+    uses = []
+    for eid, query, binding in relation_calls.get(ref, ()):
+        if binding.get("certificate") != packet["certificate_sha256"]:
+            continue
+        if any(events[r["event_ref"]]["sequence"] >= events[eid]["sequence"] for r in cert["comparison"]):
+            raise ValueError("Count conjunction used a future observation")
+        _, verdict = read(events[eid]["before_ref"], binding)
+        if verdict != binding["truth"]:
+            raise ValueError("Count conjunction differs on the actual pre-action role")
+        uses.append(dict(event=eid, query=query, truth=verdict))
+    return dict(definition=ref, selected=pattern["cover"]["selected"], uses=uses)
+
+
 def factor_evidence(public,events,used,relation_calls):
     views=[]
     cache={}
@@ -302,9 +411,13 @@ def factor_evidence(public,events,used,relation_calls):
         for rec in cert["incidence_views"]:
             view=rec["view"]
             truths=raw_factor_view(public,events,rec,cache)
-            witnessed=[]
+            witnessed, count_patterns = [], []
             for candidate in cert["candidates"]:
-                if "incidence_closure" not in candidate["generators"] or candidate["connectivity"]!=rec["connectivity"]:
+                if candidate["connectivity"]!=rec["connectivity"]:
+                    continue
+                if "count_pattern" in candidate or "count_conjunction" in candidate["generators"]:
+                    count_patterns.append(checked_count_conjunction(public,blob,rec,candidate,events,relation_calls,cache))
+                if "incidence_closure" not in candidate["generators"]:
                     continue
                 definition=candidate["entry"]["stable_id"]
                 intent=candidate["pigments"]
@@ -330,6 +443,7 @@ def factor_evidence(public,events,used,relation_calls):
             combined = composed_guard_evidence(public,blob,rec,events,relation_calls,cache,components)
             views.append({"certificate":path.stem,"connectivity":rec["connectivity"],"truths":sorted(truths),
                 "objects":len(view["objects"]),"rectangles":len(view["factors"]),"used":witnessed,
+                **({"count_conjunctions": count_patterns} if count_patterns else {}),
                 **({"composed_guards":combined} if combined else {})})
     from tests.bench.v14_policy_evidence import activation_refs, guard_value
     sequence={e:r["sequence"] for e,r in events.items()}

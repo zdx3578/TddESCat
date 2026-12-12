@@ -103,7 +103,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "effect_read_grouping_version"=>1,
                 "phase_response_contract_version"=>2,"action_object_contract_version"=>6,
                 "receipt_endpoint_reuse_version"=>1,
-                "count_dependency_version"=>1,
+                "count_dependency_version"=>1,"query_cost_version"=>1,
                 "sequence_phase_dependency_version"=>1,"visual_preparation_version"=>2,
                 "open_query_rechecks_version"=>2,"frontier_preparation_version"=>2,"projected_distinction_version"=>7,
                 "action_comparison_version"=>3,"control_use_collection_version"=>2,"history_protocol_learning_version"=>2,

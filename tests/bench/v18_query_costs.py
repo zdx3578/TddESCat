@@ -1,0 +1,376 @@
+"""Independent physical accounts, separate from semantic eligibility and action adoption."""
+from collections import Counter, defaultdict
+from functools import lru_cache
+import json
+import re
+
+from scripts.v14_public_validation import semantic_digest
+from scripts.v14_public_prefix import read_public_decision, read_public_file
+from tests.bench.v14_computation_process import checked_literal_model_evaluation, digest
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def natural(n):
+    return type(n) is int and n >= 0
+
+
+def paired(n):
+    return natural(n) and n > 0 and n & (n - 1) == 0
+
+
+def duration_union(intervals):
+    """Measure the union of active intervals of one monotonic clock."""
+    end = total = 0
+    for start, stop in sorted(intervals):
+        require(natural(start) and natural(stop) and start <= stop, "Malformed physical interval")
+        total += max(0, stop - max(end, start))
+        end = max(end, stop)
+    return total
+
+
+def phases(sample, names):
+    rows = sample["phases"]
+    require([p["name"] for p in rows] == names and
+            all(natural(p[field]) for p in rows for field in ("ns", "allocated")) and
+            all(natural(sample[k]) for k in ("start_ns", "stop_ns", "wall_ns", "allocated", "process_peak_bytes")) and
+            sample["stop_ns"] - sample["start_ns"] == sample["wall_ns"] == sum(p["ns"] for p in rows) and
+            sample["allocated"] == sum(p["allocated"] for p in rows),
+            "Physical phases changed their order, overlapped or omitted charged work")
+    return {p["name"]: p["ns"] for p in rows}
+
+
+def literal_bindings(arbitration, cutoff):
+    """Derive the output and all five wire digests from the actual voted comparison."""
+    bindings = {}
+    for key, result in (arbitration.get("literal_comparisons") or {}).items():
+        record = arbitration["scientific_questions"][key]
+        required = checked_literal_model_evaluation(record)
+        require(digest(record) == key and record["before_ref"] == cutoff and required is not None and
+                {k:v for k,v in result.items() if k not in ("backend", "computation")} == required,
+                "Literal cost lost the frozen hypotheses or an obligatory count")
+        expected = []
+        proof = result["computation"]
+        if result["backend"] == "factor_kernel":
+            compiled = proof["compiled"]
+            handles = [row["handle"] for row in compiled]
+            batch = dict(value=handles[0], target=handles[1], semiring="natural_count",
+                         bits=[x["bit"] for x in required["literals"]], weights=[])
+            for row, value in zip(compiled, required["compile_inputs"], strict=True):
+                expected.append(("compile_bool", value, digest(row["handle"]), row["scope"]))
+            expected.append(("count_literals", digest(batch), digest(required["values"]), proof["scope"]))
+            expected.extend(("release", digest(dict(value=h)), digest(True), None) for h in handles)
+        else:
+            require(result["backend"] == "finite_rows" and proof is None, "Unknown literal cost route")
+        bindings[cutoff, key, digest(result)] = (expected, digest(required["values"]),
+                                                 len(required["domain"]["census"]), len(required["literals"]))
+    return bindings
+
+
+def literal_cost(detail, cutoff, sample, bindings, workers, transactions):
+    times = phases(sample, ["generate", "worker", "finite", "verify_and_score", "seal"])
+    worker, calls = detail["worker"], detail["calls"]
+    require((worker is None) == (not calls) and detail["backend"] in ("finite_rows", "factor_kernel") and
+            all(natural(c["elapsed_ns"]) for c in calls) and sum(c["elapsed_ns"] for c in calls) <= times["worker"],
+            "Bridge time exceeds the measured factor request")
+    work = Counter(bridge_ns=sum(c["elapsed_ns"] for c in calls))
+    if worker is not None:
+        origin = {k:v for k,v in worker.items() if k != "peak_bytes"}
+        require(natural(worker["startup_ns"]) and natural(worker["startup_allocated"]) and
+                all(re.fullmatch("[0-9a-f]{64}",worker[k]) for k in ("pin","config_digest")) and
+                (worker["peak_bytes"] is None or natural(worker["peak_bytes"])) and
+                workers.setdefault(worker["generation"], origin) == origin,
+                "Inconsistent startup or process memory for a factor generation")
+        if worker["peak_bytes"] is not None:
+            work["worker_peak_bytes"] = worker["peak_bytes"]
+        last = 0
+        for call in calls:
+            scope = call["scope"]
+            serial = scope["request_id"]
+            require(scope["protocol"] == "compute/v2" and scope["snapshot"] == detail["request"] and
+                    call["execution_status"] in ("completed","incomplete","unsupported","invalid_input","failed","invalidated"),
+                    "A literal batch read another request")
+            if serial is None:
+                require(call["execution_status"] in ("invalidated","unsupported"), "Missing compute serial")
+                continue
+            identity = (worker["generation"], serial)
+            require(natural(serial) and serial > last and identity not in transactions and
+                    scope["evidence_cutoff"] == cutoff and scope["backend_pin"] == worker["pin"] and
+                    scope["config_digest"] == worker["config_digest"], "Reused factor transaction or foreign generation")
+            transactions.add(identity)
+            last = serial
+            work[scope["operation"]+"_ns"] += call["elapsed_ns"]
+    computed = detail["backend"] == "factor_kernel"
+    matched = paired(detail["trial"])
+    require((detail["reference"] is not None) == matched and
+            (not matched or detail["reference"] == detail["values"]) and
+            (computed or detail["trial"] is None), "Missing or spurious full literal comparison")
+    if computed:
+        require([c["scope"]["operation"] for c in calls] ==
+                ["compile_bool","compile_bool","count_literals","release","release"] and
+                all(c["execution_status"] == "completed" for c in calls[:3]),
+                "A delivered factor batch omitted compilation, evaluation or cleanup")
+    elif calls:
+        failed = next((idx for idx,c in enumerate(calls) if c["execution_status"] != "completed"), None)
+        require(failed in (0,1,2) and [c["scope"]["operation"] for c in calls] ==
+                ["compile_bool","compile_bool","count_literals"][:failed+1]+["release"]*failed,
+                "A fallback dropped failed work or falsely replaced a completed batch")
+    binding = bindings.get((cutoff, detail["request"], detail["output"]))
+    if binding is None:
+        return "unbound", work, None, "no_confirmed_vote"
+    expected, values, models, bits = binding
+    require(detail["values"] == values and bool(expected) == computed, "Literal cost has a different output")
+    work.update(models=models, required_bits=bits, required_measurements=2*bits+1)
+    if not computed:
+        return "fallback", work, None, "finite_only"
+    complete = True
+    for call, (op, inp, out, frozen) in zip(calls, expected, strict=True):
+        scope = call["scope"]
+        if op == "release" and call["execution_status"] != "completed":
+            complete = False
+            continue
+        require(scope["operation"] == op and scope["input_digest"] == inp and call["result"] == out and
+                (frozen is None or frozen == scope), "Factor call did not serve the frozen compilation handles")
+    comparison = (times["finite"], times["worker"]) if matched and complete else None
+    return ("first" if detail["trial"] == 1 else "continued"), work, comparison, (
+        None if comparison else "not_paired" if complete else "cleanup_incomplete")
+
+
+def count_cost(detail, body, sample, original, cutoff):
+    from tests.bench.v14_program_process import three_join_output_digest
+    method = body["count_method"]
+    update = body.get("count_update")
+    require(body["scope"][1] == cutoff and body["count_query"]["ref"] and
+            all(type(detail[k]) is bool for k in ("compiled","reusable")) and
+            not (detail["compiled"] and detail["reusable"]), "Foreign count scope or contradictory plan costs")
+    operand, domain = body["inputs"]
+    n, groups = len(operand["rows"]), len(domain["rows"])
+    work = Counter(input_rows=n, domain_rows=groups, output_rows=len(body["output"]["rows"]),
+                   output_proofs=len(body["output"]["rows"]) + int(body["output"]["completion_ref"] is not None))
+    if method.get("reason") == "missing_completion":
+        phases(sample, ["read", "publication", "seal"])
+        require(update is None and detail["trial"] is None and detail["reference"] is None and
+                not detail["compiled"] and not detail["reusable"], "Unread count claimed a speed comparison")
+        return "unread", work, None, "missing_completion"
+    names = ["read","generate","plan","stage"] + (["acquire_delta"] if detail["reusable"] else [])
+    names += ["update","verify_update","initialize","materialize"]
+    eligible = update is not None and n + groups <= 4096
+    require((detail["trial"] is not None) == eligible, "Count trial exceeded its bounded comparison domain")
+    matched = paired(detail["trial"])
+    if matched:
+        names += ["isolation","reference","compare"]
+    times = phases(sample, names + ["publication","maintenance","seal"])
+    require(detail["reference"] == (three_join_output_digest(body["output"]) if matched else None),
+            "Full count reference and delivered witness material differ")
+    if update is None:
+        return "fallback", work, None, "state_certificate"
+    work["compiled"] = int(detail["compiled"])
+    change = update["change"]
+    if change is None:
+        lane = "initial"
+        work.update(support_full_scans=1, support_rows_read=n, affected_groups=groups)
+    else:
+        lane = "update"
+        require(detail["reusable"] and update["before_operation"], "Count delta lacks a reusable predecessor")
+        old, prefix = original(update["before_operation"], kinds=("CountDistinct",))
+        require(prefix == cutoff and old["count_update"]["snapshot"] == update["before_snapshot"],
+                "Timed count updates used a foreign predecessor")
+        left, right = ({tuple(row["values"]):row["witness"] for row in table["rows"]}
+                       for table in (old["inputs"][0], operand))
+        changed = {tuple(row[i] for i in body["layout"]["groups"]) for row in left.keys() | right.keys()
+                   if left.get(row) != right.get(row)}
+        work.update(support_full_scans=2, support_rows_read=change["inspected"], affected_groups=len(changed),
+                    proof_replacements=change["replacements"])
+    if not matched:
+        return lane, work, None, "not_paired" if eligible else "reference_size_limit"
+    work.update(reference_full_scans=1, reference_rows_read=n)
+    # Same count result and proofs. Exclude the reference and its private
+    # scratch setup, include the candidate's synthesis, verification and upkeep.
+    candidate = sample["wall_ns"] - times["reference"] - times["isolation"] - times["read"]
+    return lane, work, (times["reference"], candidate), None
+
+
+def join_cost(detail, body, sample, generation, plans):
+    times = phases(sample, ["prepare","acquire","choice","publication","seal"])
+    fragment, charges = body["fragment"], detail["charges"]
+    delivery = fragment["delivery"]
+    key = (fragment["scope"], semantic_digest(fragment["dependencies"]))
+    account = plans[key]
+    require(generation == fragment["generation"] and all(natural(n) for n in charges.values()) and
+            charges["lookup_ns"] <= times["prepare"] and
+            sum(charges[k+"_ns"] for k in ("direct","alternative","verification","record","reuse")) <= times["choice"],
+            "Three-input trial charged nested work twice or changed its process")
+    require(delivery["ordinal"] == account["calls"] + 1 and
+            (charges["reuse_ns"] == charges["reuse_allocated"] == 0 if delivery["paired"] else
+             all(charges[k+u] == 0 for k in ("direct","alternative","verification","record")
+                 for u in ("_ns","_allocated"))), "Unpaired three-input request claimed both costs")
+    account["calls"] += 1
+    account["total"].update(charges)
+    work = Counter(input_rows=sum(len(t["rows"]) for t in body["inputs"]), output_rows=len(body["output"]["rows"]),
+                   output_proofs=len(body["output"]["rows"])+1, **charges)
+    lane = "first" if delivery["ordinal"] == 1 else "continued"
+    if not delivery["paired"]:
+        return lane, work, None, "not_paired"
+    operands = delivery["operands"]
+    if operands["direct"]["sha256"] != operands["alternative"]["sha256"]:
+        return lane, work, None, "different_output"
+    return lane, work, (charges["direct_ns"], sample["wall_ns"] - charges["direct_ns"]), None
+
+
+def summarize(records):
+    intervals = [(p["start_ns"],p["stop_ns"]) for p, *_ in records]
+    wall = duration_union(intervals)
+    inclusive = sum(p["wall_ns"] for p, *_ in records)
+    work, stages, gaps = Counter(), Counter(), Counter()
+    pairs = []
+    for sample, data, comparison, gap in records:
+        stages.update({p["name"]:p["ns"] for p in sample["phases"]})
+        work.update({k:v for k,v in data.items() if k != "worker_peak_bytes"})
+        if comparison is not None:
+            pairs.append(comparison)
+        if gap:
+            gaps[gap] += 1
+    # No extrapolation to unpaired requests, no claim about the total run.
+    reference = sum(r for r,_ in pairs)
+    candidate = sum(c for _,c in pairs)
+    return dict(calls=len(records), active_ns=wall, overlapping_ns=inclusive-wall,
+                inclusive_phases_ns=dict(stages), process_peak_bytes=max(p["process_peak_bytes"] for p,*_ in records),
+                worker_peak_bytes=max((w["worker_peak_bytes"] for _,w,*_ in records if "worker_peak_bytes" in w), default=None),
+                process_allocated_inclusive=sum(p["allocated"] for p,*_ in records),
+                work=dict(work), unpaired=dict(gaps), paired_calls=len(pairs),
+                paired_reference_ns=reference, paired_candidate_ns=candidate,
+                paired_difference_ns=reference-candidate if pairs and wall==inclusive else None)
+
+
+def checked_query_costs(public, refs, original, actions, sequence, outputs):
+    """Reconcile every generation against the published rolling commitment.
+
+    Windows use the actual confirmed action index of a before_ref. An interrupted
+    request without a confirmed decision remains visible in its own bucket.
+    """
+    base = public / "learning"
+    from tests.bench.v14_program_process import public_read_set
+
+    try:
+        raw, _ = read_public_file(public, "learning/session.json")
+        version = json.loads(raw).get("query_cost_version", 0)
+    except FileNotFoundError:
+        version = 0
+    require(natural(version) and version <= 1, "Unsupported query cost version")
+    if not version and not refs:
+        return None
+    outstanding = set(outputs)
+
+    @lru_cache(maxsize=4)
+    def bindings(cutoff):
+        if cutoff not in actions:
+            return {}
+        decision = read_public_decision(public, actions[cutoff][1]+".json")
+        require(decision["before_ref"] == cutoff, "A factor batch switched its decision prefix")
+        return literal_bindings(decision["task_arbitration"], cutoff)
+
+    reports = []
+    workers, transactions = {}, set()
+    for path in sorted((base/"compression").glob("*.json")):
+        data = json.loads(path.read_bytes())
+        summary = data.get("query_costs")
+        if summary is None:
+            continue
+        receipt = base/"compression-publication"/path.name
+        if not receipt.is_file():
+            continue
+        published = json.loads(receipt.read_bytes())
+        generation = summary["generation"]
+        calls = refs.pop(generation, {})
+        require(semantic_digest(data) == path.stem == published["id"] and published["stored_bytes"] == path.stat().st_size and
+                natural(published["elapsed_ns"]) and natural(published["allocated"]) and
+                summary["version"] == 1 and calls and natural(summary["calls"]) and
+                len(calls) == summary["calls"] and sorted(calls) == list(range(1,len(calls)+1)) and
+                all(natural(summary[k]) for k in ("publication_ns", "publication_allocated")),
+                "Published query cost ledger lost a generation or an ordinary call")
+        root = semantic_digest(["query-cost/v1", generation])
+        plans = defaultdict(lambda: dict(calls=0, total=Counter()))
+        trials, windows, lanes = defaultdict(set), defaultdict(list), defaultdict(list)
+        all_records, first_gap = [], None
+        for ordinal in range(1,len(calls)+1):
+            ref, kind = calls[ordinal]
+            root = semantic_digest([root,ref])
+            packet, cutoff = original(ref)
+            sample, detail = packet["sample"], packet["detail"]
+            require(packet["version"]==1 and packet["generation"]==generation and packet["ordinal"]==ordinal,
+                    "Changed physical query position")
+            family = None
+            if kind == "literal_batch":
+                lane, work, comparison, gap = literal_cost(detail, cutoff, sample, bindings(cutoff), workers, transactions)
+                target = (kind,cutoff,detail["request"],detail["output"])
+                if detail["backend"] == "factor_kernel":
+                    family = "literal_batch"
+            else:
+                operation = detail["operation"]
+                target = (kind,cutoff,operation)
+                require(isinstance(operation,str) and re.fullmatch("[0-9a-f]{64}",operation),
+                        "Invalid physical operation address")
+                kinds = ("CountDistinct","CountDistinctUnresolved") if kind=="count_distinct" else ("JoinFragment",)
+                body, prefix = original(operation, kinds=kinds)
+                require(prefix == cutoff, "Physical query paid for a different public prefix")
+                if kind == "count_distinct":
+                    lane, work, comparison, gap = count_cost(detail, body, sample, original, cutoff)
+                    if detail["trial"] is not None:
+                        family = "count_"+lane
+                else:
+                    require(kind == "three_join", "Unknown ordinary physical query")
+                    lane, work, comparison, gap = join_cost(detail, body, sample, generation, plans)
+                if not public_read_set(body["sources"], cutoff, sequence):
+                    comparison, gap = None, "unread_source"
+            if target in outputs:
+                work["consumer_matches"] += 1
+                outstanding.discard(target)
+            elif kind == "count_distinct" and comparison is not None:
+                comparison, gap = None, "no_confirmed_count_read"
+            if family is not None:
+                n = detail["trial"]
+                require(natural(n) and n>0 and n not in trials[family], "Repeated physical trial")
+                trials[family].add(n)
+            index = actions.get(cutoff,(None,None))[0]
+            if not index:
+                comparison, gap = None, "no_confirmed_action"
+            if gap and first_gap is None:
+                first_gap = dict(cutoff=cutoff, operation=ref, reason=gap)
+            record = sample, work, comparison, gap
+            all_records.append(record)
+            lanes[kind+"/"+lane].append(record)
+            windows[0 if not index else 1+(index-1)//5*5].append(record)
+        require(root == summary["root"] and summary["trials"]=={k:len(v) for k,v in trials.items()} and
+                all(max(v)==len(v) for v in trials.values()), "Broken ordinary cost chain or skipped trial")
+        for row in data["decisions"]:
+            if row["consumer"] != "three-relation-join/v2":
+                continue
+            account = plans.pop((row["scope"],row["dependency"]),None)
+            require(account is not None and account["calls"]==row["uses"] and
+                    dict(account["total"])==row["total"] and generation==data["exact_joins"]["generation"],
+                    "Three-input charges differ from cumulative physical decisions")
+        require(not plans, "Unpublished three-input payment")
+        # Keep family units separate. In particular, a count support scan is
+        # not a literal measurement and a bridge duration is not extra work.
+        results = []
+        for start, window in sorted(windows.items()):
+            measurements = summarize(window)
+            for key in ("paired_difference_ns", "paired_reference_ns", "paired_candidate_ns"):
+                del measurements[key]
+            results.append(dict(first_action=start or None,last_action=min(start+4,len(actions)) if start else None,
+                                **measurements))
+        reports.append(dict(**summary,first_gap=first_gap,windows=results,shared_publication=published,
+                            active_ns=duration_union([(p["start_ns"],p["stop_ns"]) for p,*_ in all_records]),
+                            lanes={name:summarize(rows) for name,rows in sorted(lanes.items())}))
+    # A memoized direct arm can be executed only inside a compression trial.
+    # Do not impute an ordinary cost to that read. Unpublished generations
+    # (e.g. interrupted runs) cannot support a cost qualification either.
+    if version and not refs:
+        require(all(row[0]=="count_distinct" for row in outstanding),
+                "Missing a delivered literal or three-input physical measurement")
+    return dict(scope="ordinary_operator_calls", generations=reports, worker_startups=list(workers.values()),
+                unpriced_outputs=dict(Counter(row[0] for row in outstanding)),
+                unpublished_calls=sum(map(len,refs.values())), run_net_ns=None)

@@ -507,7 +507,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
     isnothing(join) || (work+=length(join.pairs))
     window_review=isnothing(join) ? nothing : get(join,:window_review,nothing)
     requested=operation=="CountDistinct" && !isnothing(count_query) && !isnothing(count_update) && !isnothing(count_reads)
-    unread=operation=="CountDistinctUnresolved" && !isnothing(count_query) && !isnothing(count_reads)
+    unread=!isnothing(count_method) && count_method.status==:unresolved && !isnothing(count_query) && !isnothing(count_reads)
     reference=if !isnothing(count_output)
         count_output.operation
     elseif !isnothing(fragment)
@@ -746,7 +746,7 @@ function three_join_output_digest(value)
         value.witnesses_complete,value.completion_ref)))
 end
 
-function execute_three_join(evaluation,tables,layout,prepared,request,term,shape)
+function execute_three_join(evaluation,tables,layout,prepared,request,term,shape,meter)
     ledger=COMPRESSION_RUN[]
     plan=prepared.value
     key=(:relation,plan.scope,semantic_hash(plan.dependencies))
@@ -756,11 +756,12 @@ function execute_three_join(evaluation,tables,layout,prepared,request,term,shape
         get!(ReentrantLock,ledger.owners,key)
     end
     return lock(owner) do
-        deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,request,term,shape)
+        query_mark!(meter,:acquire)
+        deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,request,term,shape,meter)
     end
 end
 
-function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,request,term,shape)
+function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,request,term,shape,meter)
     plan=prepared.value
     inner,outer=layout.inner,layout.outer
     generation=ledger.exact_joins.generation
@@ -809,6 +810,7 @@ function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,reques
         end
         return nothing
     end
+    query_mark!(meter,:choice)
     env=choice.alternate ? alternate[] : source[]
     if env!==evaluation
         for (ref,proof) in env.witnesses
@@ -837,6 +839,10 @@ function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,reques
     lock(ledger.lock) do
         ledger.choices[key]=merge(decision,(;delivery_root))
     end
+    query_mark!(meter,:publication)
+    before=isnothing(prior) ? EMPTY_COMPRESSION_COSTS : prior.total
+    charges=(;(k=>v-before[k] for (k,v) in pairs(decision.total))...)
+    publish_query_cost!(meter,"three_join",(;operation=fragment_ref[],charges))
     return result
 end
 
@@ -1131,6 +1137,8 @@ function count_projected_rows(grouped,inverse)
     return (count_unproject(group,value,inverse)=>only(refs) for (group,classes) in grouped for (value,refs) in classes)
 end
 
+const COUNT_EDIT_METER=Base.ScopedValues.ScopedValue{Union{Nothing,QueryMeter}}(nothing)
+
 function count_input_edits(previous,input)
     changes=Tuple{Tuple,String,Union{Nothing,String}}[]
     inserted=Pair{Tuple,String}[]
@@ -1144,6 +1152,7 @@ function count_input_edits(previous,input)
     for (row,ref) in input.rows
         previous.contains(row) || push!(inserted,row=>ref)
     end
+    query_mark!(COUNT_EDIT_METER[],:acquire_delta)
     return (;changes,inserted,inspected)
 end
 
@@ -1295,7 +1304,7 @@ function compile_count_support(key)
     return (;program,init,advance)
 end
 
-function count_support_plan(contract)
+function count_support_plan(contract;compiled=nothing)
     _,columns,domain,groups,distinct,_,_=contract.key
     key=(columns,domain,groups,distinct,contract.method.state,contract.method.inverse,get(contract.method,:encoding,nothing))
     # Only the checked wire and its code are shared here. Rows and witnesses
@@ -1305,6 +1314,7 @@ function count_support_plan(contract)
         previous=get(plans,key,nothing)
         isnothing(previous) || return previous
         plan=compile_count_support(key)
+        isnothing(compiled) || (compiled[]=true)
         length(plans)>=COUNT_SUPPORT_PLAN_LIMIT && delete!(plans,first(keys(plans)))
         plans[key]=plan
         return plan
@@ -1394,8 +1404,43 @@ function count_instance_history(last,instance,capture)
     return history
 end
 
+function materialize_count(evaluation,input,domain,layout,header,grouped)
+    rows = Dict{Tuple,Vector{String}}()
+    for (key,ref) in domain.rows
+        classes = get(grouped,key,nothing)
+        count = isnothing(classes) ? 0 : length(classes)
+        parents = String[ref,input.completion_ref]
+        if !isnothing(classes)
+            for (value,witnesses) in classes
+                related = relation_witness!(evaluation,"distinct_member",witnesses;detail=[key,value])
+                push!(parents,related)
+            end
+        end
+        proof = relation_witness!(evaluation,"distinct_count",parents;detail=[key,count])
+        rows[(key...,count)] = [proof]
+    end
+    return finite_relation_result(evaluation,"count_distinct",header,rows,[input,domain];detail=layout)
+end
+
+"""The full reference builds the same proof rows and completion from the
+same operands. Isolate its proof writes from the selected evaluation."""
+function count_reference(evaluation,input,domain,layout,header,meter)
+    env=RelationEvaluation(evaluation.scope,evaluation.sequence_by_event,evaluation.cutoff;
+        slot=evaluation.slot,role_slots=evaluation.role_slots)
+    for t in (input,domain),ref in Iterators.flatten((values(t.rows),(t.completion_ref,)))
+        env.witnesses[ref]=evaluation.witnesses[ref]
+    end
+    query_mark!(meter,:isolation)
+    grouped=complete_count_support(input,domain,layout["groups"],layout["distinct"])
+    result=materialize_count(env,input,domain,layout,header,grouped)
+    query_mark!(meter,:reference)
+    return result
+end
+
 function exact_count_distinct(evaluation,input,domain,layout;
                               purpose=nothing,count_query=nothing,count_reads=nothing,count_step=nothing)
+    meter=isnothing(purpose) || isnothing(count_query) || isnothing(count_reads) ? nothing :
+        ordinary_query_meter(evaluation.scope.frame_ref)
     groups, distinct = layout["groups"],layout["distinct"]
     header = distinct_count_columns(input.columns,domain.columns,groups,distinct)
     all(table->scope_identity(table.scope) == scope_identity(evaluation.scope),(input,domain)) ||
@@ -1415,24 +1460,45 @@ function exact_count_distinct(evaluation,input,domain,layout;
         missing=Tuple(name for (name,t) in (("input",input),("domain",domain)) if !whole_count_projection(t))
         count_method=(;status=:unresolved,reason=:missing_completion,missing,cutoff=evaluation.cutoff,purpose=String(purpose),
             count_synthesis_version=1)
-        return record_relation_operation!(evaluation,"CountDistinctUnresolved",[input,domain],layout,incomplete,"finite";
-            count_method,count_query,count_reads)
+        count_output=isnothing(meter) ? nothing : (operation=Ref{Union{Nothing,String}}(nothing),)
+        query_mark!(meter,:read)
+        result=record_relation_operation!(evaluation,"CountDistinctUnresolved",[input,domain],layout,incomplete,"finite";
+            count_method,count_query,count_reads,count_output)
+        if !isnothing(meter)
+            query_mark!(meter,:publication)
+            publish_query_cost!(meter,"count_distinct",(;operation=count_output.operation[],compiled=false,
+                reusable=false,trial=nothing,reference=nothing))
+        end
+        return result
     end
+    query_mark!(meter,:read)
     contract=count_support_contract(input,domain,groups,distinct,purpose)
+    query_mark!(meter,:generate)
     # The last slot is a bounded accelerator, never the identity of a query.
     # Switching logical requests cold-starts facts, while code stays shared.
     reusable=!isnothing(prior) && !isnothing(contract) && !isnothing(instance) &&
         prior.instance==instance && prior.contract.key==contract.key && prior.contract.method==contract.method &&
         (isnothing(count_reads) || (prior.capture==count_capture_key() &&
             !isnothing(prior.operation) && !isnothing(prior.receipt) && !isnothing(prior.receipt[])))
-    plan=reusable ? prior.plan : isnothing(contract) ? nothing : count_support_plan(contract)
+    compiled=isnothing(meter) ? nothing : Ref(false)
+    plan=reusable ? prior.plan : isnothing(contract) ? nothing : count_support_plan(contract;compiled)
+    query_mark!(meter,:plan)
     # A failed update must leave the old, sealed state intact.
     staged=reusable ? (;rows=isnothing(prior.rows) ? nothing : copy(prior.rows),grouped=copy(prior.grouped)) : nothing
     reusable && hasproperty(prior,:decoder) && (staged=merge(staged,(;decoder=copy(prior.decoder))))
-    change=reusable ? plan.advance((staged,input,domain)) : nothing
+    query_mark!(meter,:stage)
+    change=if !reusable
+        nothing
+    elseif isnothing(meter)
+        plan.advance((staged,input,domain))
+    else
+        Base.ScopedValues.with(()->plan.advance((staged,input,domain)),COUNT_EDIT_METER=>meter)
+    end
+    query_mark!(meter,:update)
     if !isnothing(change) && !count_state_valid(staged,input,contract)
         change=nothing
     end
+    query_mark!(meter,:verify_update)
     count_state=isnothing(plan) ? nothing : isnothing(change) ? plan.init((input,domain)) : staged
     if !isnothing(plan) && isnothing(change) && !count_state_valid(count_state,input,contract)
         # The complete relation is still authoritative. Never issue a
@@ -1440,21 +1506,20 @@ function exact_count_distinct(evaluation,input,domain,layout;
         contract=count_state=nothing
     end
     grouped=isnothing(count_state) ? complete_count_support(input,domain,groups,distinct) : count_state.grouped
-    rows = Dict{Tuple,Vector{String}}()
-    for (key,ref) in domain.rows
-        classes = get(grouped,key,nothing)
-        count = isnothing(classes) ? 0 : length(classes)
-        parents = String[ref,input.completion_ref]
-        if !isnothing(classes)
-            for (value,witnesses) in classes
-                related = relation_witness!(evaluation,"distinct_member",witnesses;detail=[key,value])
-                push!(parents,related)
-            end
-        end
-        proof = relation_witness!(evaluation,"distinct_count",parents;detail=[key,count])
-        rows[(key...,count)] = [proof]
+    query_mark!(meter,:initialize)
+    table=materialize_count(evaluation,input,domain,layout,header,grouped)
+    query_mark!(meter,:materialize)
+    reference=nothing
+    trial=if !isnothing(meter) && !isnothing(contract) && length(input.rows)+length(domain.rows)<=4096
+        next_query_trial!(COMPRESSION_RUN[].query_costs,isnothing(change) ? :count_initial : :count_update)
     end
-    table = finite_relation_result(evaluation,"count_distinct",header,rows,[input,domain];detail=layout)
+    if !isnothing(trial) && ispow2(trial)
+        full=count_reference(evaluation,input,domain,layout,header,meter)
+        same_relation(full,table) && scope_identity(full.scope)==scope_identity(table.scope) ||
+            error("Count support changed the original result or a required proof")
+        reference=three_join_output_digest(full)
+        query_mark!(meter,:compare)
+    end
     count_update=nothing
     count_receipt=nothing
     count_method=nothing
@@ -1479,10 +1544,12 @@ function exact_count_distinct(evaluation,input,domain,layout;
     elseif !isnothing(purpose)
         delete!(workspace,:count_distinct)
         count_method=(;status=:unresolved,reason=:state_certificate,cutoff=evaluation.cutoff,purpose=String(purpose))
+        isnothing(meter) || (count_output=(operation=Ref{Union{Nothing,String}}(nothing),))
     end
     backend=isnothing(change) ? "finite" : "grouped_row_support"
     result=record_relation_operation!(evaluation,"CountDistinct",[input,domain],layout,table,backend;
         count_update,count_receipt,count_method,count_state,count_query,count_reads,count_output)
+    query_mark!(meter,:publication)
     if !isnothing(contract)
         origin=if !isnothing(count_output) && !isnothing(count_output.operation[]) && !isnothing(count_output.snapshot[])
             (;node=count_query.ref,operation=count_output.operation[],snapshot=count_output.snapshot[],
@@ -1510,6 +1577,11 @@ function exact_count_distinct(evaluation,input,domain,layout;
         history=count_instance_history(last_state,instance,capture)
         workspace[:count_distinct]=(;instance,capture,contract,plan,count_state...,history,operation,
             row_count=length(input.rows)+length(domain.rows),completion,receipt=count_receipt,origin,token)
+    end
+    if !isnothing(meter)
+        query_mark!(meter,:maintenance)
+        detail=(;operation=count_output.operation[],compiled=compiled[],reusable,trial,reference)
+        publish_query_cost!(meter,"count_distinct",detail)
     end
     return result
 end
@@ -2132,9 +2204,11 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
         layout=(inner=shape.inner,outer=shape.outer)
         inputs=(shape.a,shape.b,shape.c)
         tables=map(arg->evaluate(arg,reads;receipts),inputs)
+        meter=query_meter()
         prepared=@timed prepare_three_join(ledger,evaluation,tables,layout)
         if !isnothing(prepared.value)
-            joint=execute_three_join(evaluation,tables,layout,prepared,current_request(),wire_text(node),shape)
+            query_mark!(meter,:prepare)
+            joint=execute_three_join(evaluation,tables,layout,prepared,current_request(),wire_text(node),shape,meter)
             isnothing(joint) || return joint
         end
         # Preserve ordinary materialization and resumable reads on rejection.

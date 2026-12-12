@@ -11,15 +11,24 @@ mutable struct ComputeWorker
     capabilities::Union{Nothing,Dict{String,Any}}
     pin::String
     config_digest::String
+    generation::String
+    startup_ns::Int
+    startup_allocated::Int
 end
 
 const RATIONAL_FACTOR_WORKER = Base.ScopedValues.ScopedValue{Union{Nothing,ComputeWorker}}(nothing)
+const FACTOR_COST_CALLS = Base.ScopedValues.ScopedValue{Union{Nothing,Vector{NamedTuple}}}(nothing)
 
 function ComputeWorker(command::Cmd;config_digest=bytes2hex(sha256(read(@__FILE__))),shutdown_grace=2.0)
     seconds(shutdown_grace) || throw(ArgumentError("Invalid compute shutdown grace"))
-    pin = strip(read(`$command --identity`,String))
-    occursin(r"^[0-9a-f]{64}$",pin) || error("Invalid compute backend build identity")
-    return ComputeWorker(open(command,"r+"),0,ReentrantLock(),true,ReentrantLock(),Float64(shutdown_grace),nothing,pin,config_digest)
+    startup=@timed begin
+        pin = strip(read(`$command --identity`,String))
+        occursin(r"^[0-9a-f]{64}$",pin) || error("Invalid compute backend build identity")
+        process=open(command,"r+")
+        (;pin,process,generation=string(getpid(),"-",getpid(process),"-",time_ns()))
+    end
+    return ComputeWorker(startup.value.process,0,ReentrantLock(),true,ReentrantLock(),Float64(shutdown_grace),
+        nothing,startup.value.pin,config_digest,startup.value.generation,compression_ns(startup),startup.bytes)
 end
 
 function compute_wire(io,value)
@@ -103,10 +112,23 @@ function bounded_wire_size(value)
     return n
 end
 
+function worker_peak_bytes(worker)
+    Sys.islinux() && process_running(worker.process) || return nothing
+    try
+        status=read("/proc/$(getpid(worker.process))/status",String)
+        peak=match(r"(?m)^VmHWM:\s+(\d+) kB$",status)
+        return isnothing(peak) ? nothing : parse(Int,peak.captures[1])*1024
+    catch e
+        e isa Base.IOError || e isa SystemError || rethrow()
+        return nothing
+    end
+end
+
 function compute_request!(worker::ComputeWorker, snapshot::String, operation::String, payload=nothing;evidence_cutoff=snapshot)
     sampled=!isnothing(OPERATION_RECEIPTS[])
     stage=PHYSICAL_STAGE[]
-    started=sampled || !isnothing(stage) ? time_ns() : UInt64(0)
+    calls=FACTOR_COST_CALLS[]
+    started=sampled || !isnothing(stage) || !isnothing(calls) ? time_ns() : UInt64(0)
     response = lock(worker.lock) do
         scope = compute_scope(snapshot,operation,nothing)
         worker.available || return unavailable_computation("invalidated",scope,"worker generation is closed")
@@ -143,24 +165,19 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
         end
     end
     isnothing(stage) || (stage.bridge+=Int(time_ns()-started))
+    if !isnothing(calls)
+        elapsed_ns=Int(time_ns()-started)
+        push!(calls,(;scope=response.requested_scope,response.execution_status,elapsed_ns,
+            result=compute_has_value(response) ? compute_digest(response.value) : nothing))
+    end
     if sampled
         elapsed_ns=time_ns()-started
         # The live adapter still returns the exact original response. The
         # recorder samples completed and failed transactions separately.
         work = () -> bounded_wire_size((payload,response.value))
         record_operation!("compute",operation * "-" * response.execution_status,work) do
-            peak_bytes = if Sys.islinux() && process_running(worker.process)
-                try
-                    status=read("/proc/$(getpid(worker.process))/status",String)
-                    peak=match(r"(?m)^VmHWM:\s+(\d+) kB$",status)
-                    isnothing(peak) ? nothing : parse(Int,peak.captures[1])*1024
-                catch e
-                    e isa Base.IOError || e isa SystemError || rethrow()
-                    nothing
-                end
-            end
             (;operation,input=isnothing(payload) ? Dict{String,Any}() : payload,response,backend=worker.pin,
-                elapsed_ns,worker_peak_bytes=peak_bytes)
+                elapsed_ns,worker_peak_bytes=worker_peak_bytes(worker))
         end
     end
     return response
@@ -190,7 +207,10 @@ function Base.close(worker::ComputeWorker)
 end
 
 function declare_compute_backend!(worker,entry,expected,required)
-    capabilities = require_compute_value(compute_request!(worker,"bootstrap","capabilities"))
+    probe=@timed require_compute_value(compute_request!(worker,"bootstrap","capabilities"))
+    worker.startup_ns+=compression_ns(probe)
+    worker.startup_allocated+=probe.bytes
+    capabilities=probe.value
     operations = get(capabilities,"operations",nothing)
     capabilities["backend"] == expected && nonempty_string(get(capabilities,"version",nothing)) &&
         operations isa AbstractVector && all(nonempty_string,operations) && allunique(operations) ||

@@ -173,15 +173,32 @@ function scored_bound_literal(row,model_count)
 end
 
 function bound_literal_comparison(record,worker)
+    meter=ordinary_query_meter(record.before_ref)
     plan=bound_literal_plan(record)
     isnothing(plan) && return nothing
     id=response_digest(record)
-    queried=isnothing(worker) || !worker.available || !isnothing(worker.capabilities) &&
-        "count_literals" ∉ worker.capabilities["operations"] ? nothing :
-        factor_literal_counts!(worker,id,plan.layout,plan.formula,plan.target,getproperty.(plan.literals,:bit);
+    query()=factor_literal_counts!(worker,id,plan.layout,plan.formula,plan.target,getproperty.(plan.literals,:bit);
             evidence_cutoff=record.before_ref)
+    calls=isnothing(meter) ? nothing : NamedTuple[]
+    query_mark!(meter,:generate)
+    queried=if isnothing(worker) || !worker.available || !isnothing(worker.capabilities) &&
+            "count_literals" ∉ worker.capabilities["operations"]
+        nothing
+    elseif isnothing(meter)
+        query()
+    else
+        Base.ScopedValues.with(query,FACTOR_COST_CALLS=>calls)
+    end
     computed=!isnothing(queried) && compute_has_value(queried)
-    values=computed ? queried.value : count_bound_literal_rows(plan)
+    # Price the complete positive and negative partitions for the same bits.
+    # A failed worker is charged and the finite evaluator still serves the request.
+    trial=computed && !isnothing(meter) ? next_query_trial!(COMPRESSION_RUN[].query_costs,:literal_batch) : nothing
+    query_mark!(meter,:worker)
+    reference=!computed || (!isnothing(trial) && ispow2(trial)) ? count_bound_literal_rows(plan) : nothing
+    query_mark!(meter,:finite)
+    values=computed ? queried.value : reference
+    computed && !isnothing(reference) && values!=reference &&
+        error("Literal backend changed a frozen model count")
     count=length(plan.rows)
     values["semiring"]=="natural_count" && values["unconditional"]==parse_json(JSON.json(count_measure(count,1))) &&
         [row["bit"] for row in values["literals"]]==getproperty.(plan.literals,:bit) ||
@@ -189,8 +206,18 @@ function bound_literal_comparison(record,worker)
     scores=[scored_bound_literal(row,count) for row in values["literals"]]
     best=argmax(scores)
     compile_inputs=[response_digest((;layout=plan.layout,formula)) for formula in (plan.formula,plan.target)]
-    return (;plan.domain,layout=plan.layout,formula=response_digest(plan.formula),target=response_digest(plan.target),
+    result=(;plan.domain,layout=plan.layout,formula=response_digest(plan.formula),target=response_digest(plan.target),
         compile_inputs,semantics="one_per_frozen_model",literals=plan.literals,values,bit=plan.literals[best].bit,
         separation=scores[best],backend=computed ? "factor_kernel" : "finite_rows",
         computation=computed ? (scope=queried.requested_scope,compiled=queried.compiled) : nothing)
+    if !isnothing(meter)
+        query_mark!(meter,:verify_and_score)
+        origin=isempty(calls) ? nothing : (;worker.generation,worker.startup_ns,worker.startup_allocated,
+            worker.pin,worker.config_digest,peak_bytes=worker_peak_bytes(worker))
+        detail=(;request=id,output=response_digest(result),values=compute_digest(values),trial,
+            reference=computed && !isnothing(reference) ? compute_digest(reference) : nothing,
+            result.backend,calls,worker=origin)
+        publish_query_cost!(meter,"literal_batch",detail)
+    end
+    return result
 end

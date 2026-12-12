@@ -1239,6 +1239,32 @@ function conjoined_relation_condition!(signature,connectivity,pigments)
     return reduce((left,right)->relation_join!(signature,left,right;shared=[(0,0)],output=[0]),clauses)
 end
 
+"""Close the exact count descriptions shared by the positives.
+
+Only the seed's measured values can be in its intent. An unread row remains
+possible and cannot witness either a distinction or its necessity.
+"""
+function count_guard_pattern(counts,positive,negative)
+    (isempty(positive) || length(negative)<2 || any(i->isnothing(counts[i]),[positive;negative])) && return nothing
+    anchor=counts[first(positive)]
+    incidence=Dict((i,j)=>(isnothing(row) ? unknown_truth : row[j]==anchor[j] ? proven : disproven)
+        for (i,row) in enumerate(counts) for j in eachindex(anchor))
+    view=relational_factors(eachindex(counts),eachindex(anchor),incidence,[positive])
+    isempty(view.concepts) && return nothing
+    concept=only(view.concepts)
+    length(concept.intent)>1 || return nothing
+    clauses=[[j for j in concept.intent if incidence[i,j]==disproven] for i in negative]
+    cover=minimal_distinction_cover(clauses;sources=negative)
+    cover.status==:covered && length(cover.selected)>1 || return nothing
+    return (;version=1,anchor,concept,cover=merge(cover,(status=string(cover.status),)))
+end
+
+function count_conjunction!(signature,connectivity,pattern;membership,count_subject)
+    clauses=[relation_condition!(signature,connectivity,j-1;neighbor_count=pattern.anchor[j],membership,count_subject)
+        for j in pattern.cover.selected]
+    return foldl((left,right)->relation_join!(signature,left,right;shared=[(0,0)],output=[0]),clauses)
+end
+
 """Compose a witnessed binary edge with itself and then with a unary property.
 Each join projects away its intermediate role. The new predicate can therefore
 be applied to an arbitrary bound subject in another public frame.
@@ -2001,8 +2027,9 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
     factorizations=NamedTuple[]
     labelled=findall(e->e.verdict!=unknown_truth,recalled)
     count_subject = first(recalled).binding isa CountRelationBinding
-    function test_candidate(connectivity,pigment;generator,neighbor_count=nothing,depth=1,membership=false)
-        query = depth > 1 ? path_condition!(signature,connectivity,pigment,depth) : pigment isa Tuple ? conjoined_relation_condition!(signature,connectivity,pigment) :
+    function test_candidate(connectivity,pigment;generator,neighbor_count=nothing,depth=1,membership=false,pattern=nothing)
+        query = !isnothing(pattern) ? count_conjunction!(signature,connectivity,pattern;membership,count_subject) :
+            depth > 1 ? path_condition!(signature,connectivity,pigment,depth) : pigment isa Tuple ? conjoined_relation_condition!(signature,connectivity,pigment) :
             relation_condition!(signature,connectivity,pigment;neighbor_count,membership,count_subject)
         published_only && return
         term = render_term(query.term)
@@ -2024,7 +2051,7 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         end
         all(i->judged[i].verdict==recalled[i].verdict,labelled) || return
         entry = relation_definition(compiled)
-        push!(candidates,(;term,entry,connectivity,pigment,judged,neighbor_count,depth,membership))
+        push!(candidates,(;term,entry,connectivity,pigment,judged,neighbor_count,depth,membership,pattern))
     end
     for connectivity in (4,8)
         counts = [observed_neighbor_counts(ctx,connectivity) for ctx in contexts]
@@ -2070,6 +2097,10 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         for pigments in pigment_conjunctions(counts[labelled],recalled[labelled])
             length(pigments)>1 && test_candidate(connectivity,pigments;generator="minimal_conjunction")
         end
+        if !published_only
+            pattern=count_guard_pattern(counts,positive,negative)
+            isnothing(pattern) || test_candidate(connectivity,nothing;generator="count_conjunction",pattern)
+        end
     end
     if count_subject
         values = [observed_neighbor_counts(ctx,4;membership=true) for ctx in contexts]
@@ -2081,6 +2112,10 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
                 all(i->values[i][pigment+1]==n,positive) && all(i->values[i][pigment+1]!=n,negative) || continue
                 n == 0 && isempty(negative) && continue
                 test_candidate(4,pigment;neighbor_count=n,generator="count_domain_members",membership=true)
+            end
+            if !published_only
+                pattern=count_guard_pattern(values,positive,negative)
+                isnothing(pattern) || test_candidate(4,nothing;generator="count_conjunction",pattern,membership=true)
             end
         end
     end
@@ -2126,6 +2161,9 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
             end
             if hasproperty(candidate,:composition)
                 certificate["composition"] = candidate.composition
+            elseif !isnothing(get(candidate,:pattern,nothing))
+                certificate["count_pattern"] = candidate.pattern
+                certificate["pigments"] = candidate.pattern.cover.selected .- 1
             elseif hasproperty(candidate,:pigment) && (!hasproperty(candidate,:method_use) || !isnothing(candidate.pigment))
                 if candidate.pigment isa Tuple
                     certificate["pigments"] = collect(candidate.pigment)

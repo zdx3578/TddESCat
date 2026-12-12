@@ -1,5 +1,28 @@
 using Test, TddESCat
 
+@testset "计数描述的闭包、删项反例与未读行" begin
+    G=TddESCat
+    counts=[[1,2,0,1],[1,2,0,2],[2,2,0,3],[1,3,0,1],[1,2,1,1],nothing]
+    pattern=G.count_guard_pattern(counts,[1,2],[3,4,5])
+    @test pattern.concept==(extent=[1,2],intent=[1,2,3],possible=[1,2,6])
+    @test pattern.cover.selected==[1,2,3]
+    @test pattern.cover.deletion==[(;column=j,source=j+2) for j in 1:3]
+    @test isnothing(G.count_guard_pattern(counts,[1,2],[3,6]))
+    @test isnothing(G.count_guard_pattern(counts,[1,6],[3,4]))
+    @test isnothing(G.count_guard_pattern(counts,[1,2],[3,4,1]))
+    @test isnothing(G.count_guard_pattern(counts,[1,2],[3,3]))
+    for (membership,count_subject) in ((false,false),(false,true),(true,true))
+        signature=Dict{String,Any}("sorts"=>Any[],"operators"=>Any[])
+        q=G.count_conjunction!(signature,4,pattern;membership,count_subject)
+        @test G.query_columns(signature,q.sort)==[G.BEFORE_ROLE_COLUMN]
+        descriptors=Dict(o["symbol"]=>o["descriptor"] for o in signature["operators"])
+        @test descriptors[q.term.name]["layout"]["shared"]==[(0,0)]
+        atoms=Set(d["layout"]["name"] for d in values(descriptors) if d["kind"]=="Atom")
+        @test (membership ? "member-4" : "adjacent-4") in atoms
+        @test ("count-domain-4" in atoms)==count_subject
+    end
+end
+
 @testset "有序的多参数联合替换与可续位置" begin
     G=TddESCat
     options=[["a","b","c"] for _ in 1:3]

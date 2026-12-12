@@ -78,6 +78,9 @@ class Evidence:
         self.omitted = Counter()
         self.program_dimensions = defaultdict(set)
         self.count_updates = Counter()
+        self.query_actions = {}
+        self.query_outputs = set()
+        self.query_costs = None
 
     def record(self, key, dimension, evidence):
         if dimension not in REQUIRED[key]:
@@ -107,6 +110,8 @@ class Evidence:
         if self.count_updates:
             passed, details = result["I03"]
             result["I03"] = passed, dict(details,count_updates=dict(self.count_updates))
+        if self.query_costs is not None:
+            result["I03"][1]["query_costs"] = self.query_costs
         return result
 
 
@@ -1739,11 +1744,15 @@ def operation_evidence(public,state,sequence,*,original_sources=None):
     # compact index and reload only the two sides of an actual transition.
     count_snapshots, count_changes = {}, []
     count_outputs, output_changes, operation_refs = set(), [], set()
+    costs = defaultdict(dict)
 
-    def original(ref):
+    def original(ref, *, kinds=None):
         raw, _ = read_public_file(public, Path("learning/operations")/(ref+".json"))
         verify(sha256(raw).hexdigest() == ref, "Count dependency changed during verification")
         packet = json.loads(raw)
+        if kinds:
+            verify(packet["family"] == "relations" and packet["operation"] in kinds and ref in operation_refs,
+                   "A physical charge targeted another kind of relation")
         return packet["body"], packet["cutoff"]
 
     def output_at(ref):
@@ -1761,7 +1770,13 @@ def operation_evidence(public,state,sequence,*,original_sources=None):
         verify(cutoff in sequence,"Production operation refers to a missing public prefix")
         identity={"cutoff":cutoff,"operation_sha256":path.stem}
         family,op=item["family"],item["operation"]
-        if family=="compute":
+        if family=="query_cost":
+            ordinal = info["ordinal"]
+            generation = costs[info["generation"]]
+            verify(type(ordinal) is int and ordinal > 0 and ordinal not in generation,
+                   "Query cost ledger duplicated a request")
+            generation[ordinal] = path.stem, op
+        elif family=="compute":
             rows.append((identity,item))
         elif family=="policy_determinacy":
             from tests.bench.v14_construction_process import checked_policy_determinacy
@@ -1783,6 +1798,8 @@ def operation_evidence(public,state,sequence,*,original_sources=None):
             if op=="JoinFragment":
                 verify(readable, "Three-input join used unread public sources")
                 checked_three_join(info, cutoff)
+                if info["fragment"]["version"] == "exact-row-triples/v2":
+                    state.query_outputs.add(("three_join",cutoff,path.stem))
                 state.record("P10","join",identity)
                 continue
             if op in ("CountDistinct","CountDistinctUnresolved") and "count_query" in info:
@@ -1910,6 +1927,8 @@ def operation_evidence(public,state,sequence,*,original_sources=None):
         previous = output["transition"]["operation"]
         outputs = {previous:output_at(previous)} if previous in count_outputs else {}
         state.count_updates[checked_count_output_change(output,outputs,operation_refs)]+=1
+    from tests.bench.v18_query_costs import checked_query_costs
+    state.query_costs = checked_query_costs(public,costs,original,state.query_actions,sequence,state.query_outputs)
     compute_transactions(rows,state,sequence)
     for versions in order_versions.values():
         ordered=sorted(versions,key=lambda r:r[0])
@@ -1922,6 +1941,7 @@ def operation_evidence(public,state,sequence,*,original_sources=None):
 
 def original_decision(public,state,event,prior,response,seen,dec,check,pred,report):
     identity=event["event_id"]
+    state.query_actions[event["before_ref"]] = (len(state.query_actions)+1,event["command_ref"])
     action=event["action"]
     point={"event":identity,"before":event["before_ref"],"command":event["command_ref"]}
     req=read(public/"commands"/(event["command_ref"]+".json"))
@@ -1950,8 +1970,9 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
     facts, adopted=checked_query_contracts(dec,check,pred,event,prior,response,set(seen))
     if dec.get("effect_declarations"):
         count_reads, count_adoptions = checked_count_consumers(public,dec,check,pred,event,prior)
-        for reader, _ in count_reads:
+        for reader, read_ in count_reads:
             state.count_updates["ordinary_"+reader+"_read"]+=1
+            state.query_outputs.add(("count_distinct",event["before_ref"],read_[-1]))
         if count_adoptions:
             state.count_updates["adopted_read"]+=len(count_adoptions)
     declarations={q.get("query_ref"):q for q in dec.get("effect_declarations",()) if q.get("query_ref")}
@@ -2005,6 +2026,10 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
                 if remaining and remaining<=changed and not remaining&claimed:
                     state.record("P19","residual",point)
     arb=dec.get("task_arbitration") or {}
+    if arb.get("literal_comparisons"):
+        from tests.bench.v14_computation_process import digest as wire_digest
+        for vote, counted in arb["literal_comparisons"].items():
+            state.query_outputs.add(("literal_batch",event["before_ref"],vote,wire_digest(counted)))
     choice=arb.get("choice",{})
     settled=check.get("question_settlement") or {}
     contracts={q["question"]:q for q in dec.get("question_contracts",())}
@@ -2652,6 +2677,8 @@ def grade_recorded_operations(directory,originals):
     report={"sources":list(map(str,originals)),"captures":captures,"observed":dict(result.counts),"omitted":result.omitted}
     if result.count_updates:
         report["count_updates"]=dict(result.count_updates)
+    if result.query_costs is not None:
+        report["query_costs"]=result.query_costs
     return report
 
 

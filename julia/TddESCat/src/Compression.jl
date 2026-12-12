@@ -20,6 +20,18 @@ const EMPTY_JOIN_ACCOUNT=(requests=0,attempts=0,deliveries=0,failures=0,pairs=0,
     fragments=0,cache_hits=0,invalidations=0,wall_ns=0,allocated=0,exclusive_ns=0,bridge_ns=0,nested_ns=0,
     lock_wait_ns=0,identity_ns=0,identity_allocated=0)
 
+# Costs must never enter the identities of a semantic result or a voted
+# proposal. Commit the ordinary call sequence separately, including repeats.
+mutable struct QueryCosts
+    lock::ReentrantLock
+    trials::Dict{Symbol,Int}
+    calls::Int
+    root::String
+    publication_ns::Int
+    publication_allocated::Int
+end
+QueryCosts()=QueryCosts(ReentrantLock(),Dict(),0,"",0,0)
+
 """Physical choices share the run transaction. The source and all epistemic
 qualifications remain owned by their ordinary producers, including after restart."""
 mutable struct CompressionDecisions
@@ -31,12 +43,93 @@ mutable struct CompressionDecisions
     maintenance::Dict{Tuple{Symbol,String},Int}
     preparations::Set{String}
     exact_joins::ExactJoinMeasurements
+    query_costs::QueryCosts
     lock::ReentrantLock
 end
 
 const COMPRESSION_RUN = Base.ScopedValues.ScopedValue{Union{Nothing,CompressionDecisions}}(nothing)
 const MEASURE_COMPRESSION = Base.ScopedValues.ScopedValue(true)
 const COMPRESSION_TRIAL = Base.ScopedValues.ScopedValue{Union{Nothing,Symbol}}(nothing)
+
+mutable struct QueryMeter
+    start_ns::UInt64
+    mark_ns::UInt64
+    bytes::Base.RefValue{Int64}
+    phases::Vector{NamedTuple}
+end
+
+function query_meter()
+    bytes=Ref{Int64}(0)
+    phases=NamedTuple[]
+    Base.gc_bytes(bytes)
+    start=time_ns()
+    return QueryMeter(start,start,bytes,phases)
+end
+
+function ordinary_query_meter(cutoff)
+    capture=OPERATION_RECEIPTS[]
+    (isnothing(capture) || isnothing(cutoff) || capture.recorder.before_ref!=cutoff ||
+        isnothing(COMPRESSION_RUN[]) || !isnothing(COMPRESSION_TRIAL[])) && return nothing
+    return query_meter()
+end
+
+# Use consecutive monotonic boundaries. In particular, a bridge duration
+# inside a worker call or a nested Galley call is a breakdown, not a charge.
+function query_mark!(meter,name)
+    isnothing(meter) && return
+    mark=time_ns()
+    before=meter.bytes[]
+    Base.gc_bytes(meter.bytes)
+    push!(meter.phases,(;name,ns=Int(mark-meter.mark_ns),allocated=max(0,meter.bytes[]-before)))
+    meter.mark_ns=mark
+end
+
+function query_sample(meter)
+    return (;start_ns=meter.start_ns,stop_ns=meter.mark_ns,wall_ns=Int(meter.mark_ns-meter.start_ns),
+        allocated=sum(p->p.allocated,meter.phases;init=0),process_peak_bytes=Sys.maxrss(),meter.phases)
+end
+
+# Each execution family gets its own first call and then powers of two.
+# Track a constant number of counters, not every public request identifier.
+function next_query_trial!(costs,kind)
+    return lock(costs.lock) do
+        costs.trials[kind]=get(costs.trials,kind,0)+1
+    end
+end
+
+function publish_query_cost!(meter,kind,detail)
+    ledger=COMPRESSION_RUN[]
+    costs=ledger.query_costs
+    generation=ledger.exact_joins.generation
+    query_mark!(meter,:seal)
+    sample=query_sample(meter)
+    lock(costs.lock) do
+        publication=@timed begin
+            reference=Ref{Union{Nothing,String}}(nothing)
+            ordinal=costs.calls+1
+            record_operation!("query_cost",kind,1;required=true,reference) do
+                (;version=1,generation,ordinal,sample,detail)
+            end
+            isnothing(reference[]) && error("Query cost lost its capture prefix")
+            prior=ordinal==1 ? semantic_hash(["query-cost/v1",generation]) : costs.root
+            costs.root=semantic_hash([prior,reference[]])
+            costs.calls=ordinal
+        end
+        costs.publication_ns+=compression_ns(publication)
+        costs.publication_allocated+=publication.bytes
+    end
+    return nothing
+end
+
+function query_cost_snapshot(ledger)
+    costs=ledger.query_costs
+    return lock(costs.lock) do
+        costs.calls==0 && return nothing
+        (;version=1,ledger.exact_joins.generation,trials=Dict(String(k)=>n for (k,n) in costs.trials),
+            costs.calls,costs.root,costs.publication_ns,
+            costs.publication_allocated)
+    end
+end
 
 function charge_join!(ledger,workload,backend,lane;charges...)
     lock(ledger.lock) do
@@ -167,7 +260,7 @@ end
 
 function with_compression_run(f,store)
     (!MEASURE_COMPRESSION[] || !isnothing(COMPRESSION_RUN[])) && return f(store)
-    ledger = CompressionDecisions(store,Dict(),Dict(),Dict(),Dict(),Dict(),Set(),ExactJoinMeasurements(),ReentrantLock())
+    ledger = CompressionDecisions(store,Dict(),Dict(),Dict(),Dict(),Dict(),Set(),ExactJoinMeasurements(),QueryCosts(),ReentrantLock())
     return Base.ScopedValues.with(COMPRESSION_RUN=>ledger) do
         try
             f(store)
@@ -177,12 +270,14 @@ function with_compression_run(f,store)
                     join_inputs=join_snapshot_inputs(ledger.exact_joins))
             end
             exact_joins=join_measurement_snapshot(snapshot.join_inputs)
-            if !isempty(snapshot.decisions) || !isnothing(exact_joins)
+            query_costs=query_cost_snapshot(ledger)
+            if !isempty(snapshot.decisions) || !isnothing(exact_joins) || !isnothing(query_costs)
                 directory=store_path(store,"learning","compression")
                 publication=@timed begin
                     sort!(snapshot.decisions;by=row->(row.kind,row.consumer,row.scope,row.dependency))
                     record=(;schema_version=1,snapshot.decisions,snapshot.monitoring)
                     isnothing(exact_joins) || (record=merge(record,(;exact_joins)))
+                    isnothing(query_costs) || (record=merge(record,(;query_costs)))
                     id=semantic_hash(record)
                     path=joinpath(directory,id*".json")
                     isfile(path) || atomic_json(path,record)

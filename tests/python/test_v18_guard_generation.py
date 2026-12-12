@@ -5,6 +5,17 @@ from tests.bench.v14_numeric_process import checked_guard_generation
 
 
 class GuardGenerationTests(unittest.TestCase):
+    def test_exact_count_pattern_requires_each_distinct_column(self):
+        from tests.bench.v14_construction_process import count_guard_pattern
+
+        counts = [[1, 2, 0, 1], [1, 2, 0, 2], [2, 2, 0, 3], [1, 3, 0, 1], [1, 2, 1, 1], None]
+        result = count_guard_pattern(counts, [0, 1], [2, 3, 4])
+        self.assertEqual(result["concept"], dict(intent=[1, 2, 3], extent=[1, 2], possible=[1, 2, 6]))
+        self.assertEqual(result["cover"]["selected"], [1, 2, 3])
+        self.assertEqual(result["cover"]["deletion"], [dict(column=i, source=i+2) for i in (1, 2, 3)])
+        for positive, negative in (([0, 1], [2, 5]), ([0, 5], [2, 3]), ([0, 1], [2, 3, 0]), ([0, 1], [2, 2])):
+            self.assertIsNone(count_guard_pattern(counts, positive, negative))
+
     def test_missing_omission_cannot_claim_transfer(self):
         def predicate(name):
             return dict(kind="Call", operator=name, args=[dict(kind="Param", index=0)])
