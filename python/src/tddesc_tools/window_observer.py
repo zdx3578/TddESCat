@@ -198,7 +198,7 @@ class PublicWindowObserver:
                 if not has_contract and not final:
                     return
                 launch = json.loads(read_public_file(self.public,session)[0]) if has_contract else {}
-                self.enabled = launch.get("self_diagnosis_version") in (1, 2) or not has_contract and final
+                self.enabled = launch.get("self_diagnosis_version") in (1, 2, 3) or not has_contract and final
                 if self.enabled:
                     config = tomllib.loads(read_public_file(self.public,"agent.toml")[0].decode())
                     self.game = config["environment"]["game_id"]

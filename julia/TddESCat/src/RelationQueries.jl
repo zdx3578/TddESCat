@@ -500,26 +500,27 @@ end
 function record_relation_operation!(evaluation,operation,tables,layout,result,backend;
                                     join=nothing,fragment=nothing,fragment_ref=nothing,execution=nothing,count_update=nothing,count_receipt=nothing,
                                     count_method=nothing,count_state=nothing,count_query=nothing,count_reads=nothing,
-                                    count_output=nothing)
+                                    count_output=nothing,count_delta=nothing)
     isnothing(OPERATION_RECEIPTS[]) && return result
     operation=="Join" && !isnothing(COMPRESSION_TRIAL[]) && return result
     work = sum(t->length(t.rows),tables) + length(result.rows)
     isnothing(join) || (work+=length(join.pairs))
     window_review=isnothing(join) ? nothing : get(join,:window_review,nothing)
     requested=operation=="CountDistinct" && !isnothing(count_query) && !isnothing(count_update) && !isnothing(count_reads)
+    unread=operation=="CountDistinctUnresolved" && !isnothing(count_query) && !isnothing(count_reads)
     reference=if !isnothing(count_output)
         count_output.operation
     elseif !isnothing(fragment)
         fragment_ref
-    elseif requested
+    elseif requested || unread || !isnothing(count_delta)
         Ref{Union{Nothing,String}}(nothing)
     else
         nothing
     end
-    sample_scope=requested && evaluation.scope.frame_ref==OPERATION_RECEIPTS[].recorder.before_ref ?
+    sample_scope=(requested || unread) && evaluation.scope.frame_ref==OPERATION_RECEIPTS[].recorder.before_ref ?
         :ordinary : nothing
     record_operation!("relations",operation,work;identified=!isnothing(window_review),reference,sample_scope,
-            required=sample_scope==:ordinary || !isnothing(fragment)) do
+            required=sample_scope==:ordinary || !isnothing(fragment) || !isnothing(count_delta)) do
         cutoff=OPERATION_RECEIPTS[].recorder.before_ref
         if !isnothing(join)
             sample_join_delivery!(join.request,backend,cutoff,length(join.pairs),"exact-relation-join";window_review)
@@ -528,7 +529,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
         end
         sources = Set{String}()
         memo = Dict{String,NamedTuple}()
-        count_evidence=!isnothing(count_update) || !isnothing(count_method)
+        count_evidence=!isnothing(count_update) || !isnothing(count_method) || !isnothing(count_delta)
         with_proofs=!isnothing(join) || count_evidence || !isnothing(fragment)
         function wire(t)
             rows = map(sort!(collect(t.rows);by=x->repr(first(x)))) do (row,ref)
@@ -553,6 +554,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
         isnothing(fragment) || (info=merge(info,(;fragment)))
         isnothing(execution) || (info=merge(info,(;execution)))
         isnothing(count_method) || (info=merge(info,(;count_method)))
+        isnothing(count_delta) || (info=merge(info,(;count_delta)))
         isnothing(count_query) || (info=merge(info,(;count_query)))
         if !isnothing(count_update)
             instance=isnothing(count_query) ? nothing : count_query.ref
@@ -962,6 +964,62 @@ function count_support_certificate(bound)
     end
 end
 
+"""Separate colliding rows of a concrete relation using only readable columns.
+For a decoder, pairs need separation only when the omitted values disagree.
+Each new clause is an actual failed lookup under the previous cover."""
+function count_key_cover(rows,fixed,available,target)
+    clauses=BitSet[]
+    sources=Tuple{Int,Int}[]
+    while true
+        proof=minimal_distinction_cover(clauses;sources)
+        proof.status==:unseparated && return nothing
+        selected=Tuple(available[i] for i in proof.selected)
+        key=(fixed...,selected...)
+        seen=Dict{Tuple,Int}()
+        collision=nothing
+        for (i,row) in pairs(rows)
+            j=get!(seen,count_projection(row,key),i)
+            i==j && continue
+            count_projection(rows[j],target)==count_projection(row,target) && continue
+            collision=(j,i)
+            break
+        end
+        isnothing(collision) && return (;selected,proof)
+        length(clauses)<64 || return nothing
+        a,b=collision
+        push!(sources,collision)
+        push!(clauses,BitSet(i for (i,c) in pairs(available) if rows[a][c+1]!=rows[b][c+1]))
+    end
+end
+
+"""Derive a lossless encoding for this exact operand, not a permanent
+functional dependency of its schema. A new input must pass the same search."""
+function count_key_derivation(input,groups,distinct,omitted)
+    n=length(input.rows)
+    width=length(input.columns)
+    (isempty(omitted) || n<2) && return (;status=:no_reduction)
+    (width<=16 && n<=4096 && n*width<=32768) || return (;status=:work_limit)
+    rows=sort!(collect(keys(input.rows));by=canonical_bytes)
+    base=Tuple(unique((groups...,distinct...)))
+    extra=count_key_cover(rows,base,omitted,omitted)
+    isnothing(extra) && return (;status=:work_limit)
+    retained=(base...,extra.selected...)
+    residual=Tuple(i for i in omitted if i ∉ extra.selected)
+    isempty(residual) && return (;status=:all_columns,identity=extra.proof)
+    decoder=count_key_cover(rows,(),retained,residual)
+    isnothing(decoder) && return (;status=:work_limit)
+    entries=length(Set(count_projection(row,decoder.selected) for row in rows))
+    # The grouped relation already contains all base keys and proofs when
+    # there is exactly one source per value. Charge the extra integer count
+    # in each dictionary entry and every separately retained row reference.
+    original=n*(width+1)
+    encoded=(isempty(extra.selected) ? 0 : n*(length(retained)+1))+
+        entries*(length(decoder.selected)+length(residual)+1)
+    layout=(;retained,residual,determinant=decoder.selected,indexed=!isempty(extra.selected))
+    return (;status=encoded<original ? :lossless : :not_smaller,layout,identity=extra.proof,
+        decoder=decoder.proof,entries,original,encoded)
+end
+
 function count_support_contract(input,domain,groups,distinct,purpose)
     isnothing(purpose) && return nothing
     omitted=Tuple(i for i in eachindex(input.columns) if (i-1) ∉ groups && (i-1) ∉ distinct)
@@ -979,11 +1037,17 @@ function count_support_contract(input,domain,groups,distinct,purpose)
         nothing
     end
     !isnothing(inverse) && any(isnothing,inverse) && return nothing
+    omitted=Tuple(i-1 for i in omitted)
+    derivation=count_key_derivation(input,groups,distinct,omitted)
     key=(purpose,Tuple(input.columns),Tuple(domain.columns),Tuple(groups),Tuple(distinct),input.role,domain.role)
     method=(;state=selected,initialize=:group_live_rows,update=:change_effective_rows,
         changes=(:insert,:delete,:replace_proof),required=(:proofs,:input_completion,:domain_completion),
         side_inputs=(:current_operand_rows,:current_group_rows,:current_completion_proofs),inverse)
-    return (;key,omitted=Tuple(i-1 for i in omitted),certificate,method)
+    if derivation.status==:lossless
+        method=merge(method,(;state=:keyed_witnesses,encodes=selected,initialize=:encode_live_rows,
+            update=:change_encoded_rows,encoding=derivation.layout))
+    end
+    return (;key,omitted,certificate,derivation,method)
 end
 
 function count_unproject(group,value,inverse)
@@ -992,8 +1056,75 @@ function count_unproject(group,value,inverse)
 end
 
 function count_source_rows(prior)
+    if prior.contract.method.state==:keyed_witnesses
+        method=prior.contract.method
+        return count_decoded_view(prior,method.encoding,prior.contract.key[4],prior.contract.key[5]).rows
+    end
     isnothing(prior.rows) || return prior.rows
     return count_projected_rows(prior.grouped,prior.contract.method.inverse)
+end
+
+function count_decoder_edit!(decoder,row,encoding,delta)
+    key=count_projection(row,encoding.determinant)
+    value=count_projection(row,encoding.residual)
+    previous,n=get(decoder,key,(value,0))
+    previous==value && n+delta>=0 || return false
+    if n+delta==0
+        delete!(decoder,key)
+    else
+        decoder[key]=(value,n+delta)
+    end
+    return true
+end
+
+function count_decoder(input,encoding)
+    decoder=Dict{Tuple,Tuple{Tuple,Int}}()
+    for row in keys(input.rows)
+        count_decoder_edit!(decoder,row,encoding,1) || error("Conflicting functional dependency in count operand")
+    end
+    return decoder
+end
+
+function count_decoded_view(prior,encoding,groups,distinct)
+    (;retained,residual,determinant,indexed)=encoding
+    inverse=Tuple(findfirst(==(i),(retained...,residual...)) for i in 0:length(retained)+length(residual)-1)
+    positions=Tuple(findfirst(==(i),retained)-1 for i in determinant)
+    function decoded(key)
+        lost,_=prior.decoder[count_projection(key,positions)]
+        return count_unproject(key,lost,inverse)
+    end
+    function contains(row)
+        entry=get(prior.decoder,count_projection(row,determinant),nothing)
+        (isnothing(entry) || first(entry)!=count_projection(row,residual)) && return false
+        indexed && return haskey(prior.rows,count_projection(row,retained))
+        bucket=get(prior.grouped,count_projection(row,groups),nothing)
+        return !isnothing(bucket) && haskey(bucket,count_projection(row,distinct))
+    end
+    base=Tuple(findfirst(==(i),(groups...,distinct...)) for i in retained)
+    keys=indexed ? prior.rows : count_projected_rows(prior.grouped,base)
+    return (;rows=(decoded(key)=>ref for (key,ref) in keys),contains)
+end
+
+function update_count_decoder!(state,edits,encoding)
+    # Retire old keys first. A replacement row can reuse the same key
+    # with a different dependent value, even in a single atomic batch.
+    for (row,old,current) in edits.changes
+        if encoding.indexed
+            key=count_projection(row,encoding.retained)
+            get(state.rows,key,nothing)==old || return nothing
+            isnothing(current) ? delete!(state.rows,key) : (state.rows[key]=current)
+        end
+        isnothing(current) && !count_decoder_edit!(state.decoder,row,encoding,-1) && return nothing
+    end
+    for (row,ref) in edits.inserted
+        count_decoder_edit!(state.decoder,row,encoding,1) || return nothing
+        if encoding.indexed
+            key=count_projection(row,encoding.retained)
+            haskey(state.rows,key) && return nothing
+            state.rows[key]=ref
+        end
+    end
+    return edits
 end
 
 function count_projected_rows(grouped,inverse)
@@ -1086,10 +1217,12 @@ function count_body_evidence(term)
 end
 
 function compile_count_support(key)
-    columns,domain,groups,distinct,selected,inverse=key
+    columns,domain,groups,distinct,selected,inverse,encoding=key
     layout=(;columns,domain,groups,distinct,state=string(selected),inverse)
+    version=isnothing(encoding) ? "count-support-v1" : "count-support-v2"
+    isnothing(encoding) || (layout=merge(layout,(;encoding)))
     relation_sort(cols)="rel_"*semantic_hash((;kind="relation",version="relation-columns-v1",columns=cols))
-    nominal_sort(name)="prog_"*semantic_hash(["count-support-v1",name,layout])
+    nominal_sort(name)="prog_"*semantic_hash([version,name,layout])
     operand,group_domain=relation_sort(columns),relation_sort(domain)
     grouped,state,row_stream,edits,change=nominal_sort.(("groups","state","rows","edits","change"))
     port(inputs,output,execute)=(;inputs,output,execute)
@@ -1102,7 +1235,31 @@ function compile_count_support(key)
     param=wire_parameter
     call(name,args...)=wire_call(name,collect(args))
     groups_body=call("group_live_rows",param(0),param(1))
-    if selected==:projected_witnesses
+    if !isnothing(encoding)
+        decoder=nominal_sort("decoder")
+        validated=nominal_sort("decoded-edits")
+        operators["build_decoder"]=port([operand],decoder,input->count_decoder(input,encoding))
+        dictionary=call("build_decoder",param(0))
+        if encoding.indexed
+            index=nominal_sort("index")
+            operators["index_keys"]=port([operand],index,
+                input->Dict{Tuple,String}(count_projection(row,encoding.retained)=>ref for (row,ref) in input.rows))
+            operators["bind_index"]=port([grouped,decoder,index],state,
+                (grouped,decoder,rows)->(;rows,grouped,decoder))
+            initialize=call("bind_index",groups_body,dictionary,call("index_keys",param(0)))
+        else
+            operators["bind_groups"]=port([grouped,decoder],state,
+                (grouped,decoder)->(;rows=nothing,grouped,decoder))
+            initialize=call("bind_groups",groups_body,dictionary)
+        end
+        operators["decode_keys"]=port([state],row_stream,prior->count_decoded_view(prior,encoding,groups,distinct))
+        previous=call("decode_keys",param(0))
+        edit=encoding.indexed ? "edit_index_and_decoder" : "edit_decoder"
+        operators[edit]=port([state,edits],validated,(prior,changes)->update_count_decoder!(prior,changes,encoding))
+        operators["apply_live_row_edits"]=port([state,validated,group_domain],change,
+            (prior,changes,keys)->isnothing(changes) ? nothing :
+                apply_count_support_edits!((;rows=nothing,prior.grouped),changes,keys,groups,distinct))
+    elseif selected==:projected_witnesses
         operators["keep_projected_witnesses"]=port([grouped],state,groups->(;rows=nothing,grouped=groups))
         function projected(prior)
             function contains(row)
@@ -1122,13 +1279,16 @@ function compile_count_support(key)
         initialize=call("retain_row_witnesses",groups_body,param(0))
         previous=call("read_row_witnesses",param(0))
     end
-    update=call("apply_live_row_edits",param(0),call("compare_live_rows",previous,param(1)),param(2))
+    delta=call("compare_live_rows",previous,param(1))
+    isnothing(encoding) || (delta=call(edit,param(0),delta))
+    update=call("apply_live_row_edits",param(0),delta,param(2))
     ports=Dict(name=>Dict("inputs"=>port.inputs,"output"=>port.output) for (name,port) in operators)
     initial=(;parameters=(operand,group_domain),result=state,body=count_body_evidence(initialize))
     step=(;parameters=(state,operand,group_domain),result=change,body=count_body_evidence(update))
     sealed_ports=(; (Symbol(name)=>(;inputs=Tuple(port["inputs"]),output=port["output"])
         for (name,port) in sort!(collect(ports);by=first))...)
-    material=(;version="count-support-v1",initial,step,ports=sealed_ports)
+    material=(;version,initial,step,ports=sealed_ports)
+    isnothing(encoding) || (material=merge(material,(;encoding)))
     program=merge(material,(;ref=semantic_hash(material)))
     init=compile_count_body(initialize,operators,ports,initial.parameters,initial.result)
     advance=compile_count_body(update,operators,ports,step.parameters,step.result)
@@ -1137,7 +1297,7 @@ end
 
 function count_support_plan(contract)
     _,columns,domain,groups,distinct,_,_=contract.key
-    key=(columns,domain,groups,distinct,contract.method.state,contract.method.inverse)
+    key=(columns,domain,groups,distinct,contract.method.state,contract.method.inverse,get(contract.method,:encoding,nothing))
     # Only the checked wire and its code are shared here. Rows and witnesses
     # stay in the evaluation that owns their cutoff and scope.
     return lock(COUNT_SUPPORT_PLANS.lock) do
@@ -1155,7 +1315,44 @@ function count_support_digest(state)
     classes=sort!([[group,sort!([[value,sort(proofs)] for (value,proofs) in values];by=canonical_bytes)]
         for (group,values) in state.grouped];by=canonical_bytes)
     rows=isnothing(state.rows) ? nothing : sort!([[row,ref] for (row,ref) in state.rows];by=canonical_bytes)
+    if hasproperty(state,:decoder)
+        entries=sort!([[key,value,n] for (key,(value,n)) in state.decoder];by=canonical_bytes)
+        return semantic_hash(["count-support-state-v2",classes,rows,entries])
+    end
     return semantic_hash(["count-support-state-v1",classes,rows])
+end
+
+function count_state_valid(state,input,contract)
+    encoding=get(contract.method,:encoding,nothing)
+    isnothing(encoding) && return true
+    groups,distinct=contract.key[4:5]
+    length(state.decoder)==contract.derivation.entries || return false
+    state.decoder==count_decoder(input,encoding) || return false
+    if !encoding.indexed
+        all(length(refs)==1 for bucket in values(state.grouped) for refs in values(bucket)) || return false
+    end
+    reconstructed=count_decoded_view(state,encoding,groups,distinct)
+    covered=0
+    for (row,ref) in reconstructed.rows
+        get(input.rows,row,nothing)==ref || return false
+        covered+=1
+    end
+    covered==length(input.rows) || return false
+    # The separate index must agree with the effective multiset, including
+    # multiple rows which carry an identical witness.
+    encoding.indexed || return true
+    supports=Dict{Tuple,Int}()
+    for (row,ref) in input.rows
+        key=(count_projection(row,groups),count_projection(row,distinct),ref)
+        supports[key]=get(supports,key,0)+1
+    end
+    for (group,classes) in state.grouped, (value,proofs) in classes, ref in proofs
+        key=(group,value,ref)
+        n=get(supports,key,0)
+        n>0 || return false
+        n==1 ? delete!(supports,key) : (supports[key]=n-1)
+    end
+    return isempty(supports)
 end
 
 function count_output_edits(before,after;ordered=true)
@@ -1203,30 +1400,45 @@ function exact_count_distinct(evaluation,input,domain,layout;
     header = distinct_count_columns(input.columns,domain.columns,groups,distinct)
     all(table->scope_identity(table.scope) == scope_identity(evaluation.scope),(input,domain)) ||
         error("Cannot count across different relation scopes")
+    if !isempty(evaluation.withdrawn)
+        input=live_relation_table(evaluation,input)
+        domain=live_relation_table(evaluation,domain)
+    end
     workspace=isnothing(COMPRESSION_TRIAL[]) ? evaluation.count_workspace : copy(evaluation.count_workspace)
     instance=isnothing(count_query) ? nothing : count_query.ref
     last_state=isnothing(purpose) ? nothing : get(workspace,:count_distinct,nothing)
     prior=isnothing(count_reads) ? last_state : count_predecessor(last_state,instance)
-    if isnothing(input.completion_ref) || isnothing(domain.completion_ref)
+    if !whole_count_projection(input) || !whole_count_projection(domain)
         incomplete=RelationTable(header,evaluation.scope,Dict(),false,false,false,nothing,relation_result_role((input,domain)))
         isnothing(purpose) && return incomplete
         delete!(workspace,:count_distinct)
-        missing=Tuple(name for (name,t) in (("input",input),("domain",domain)) if isnothing(t.completion_ref))
-        count_method=(;status=:unresolved,reason=:missing_completion,missing,cutoff=evaluation.cutoff,purpose=String(purpose))
-        return record_relation_operation!(evaluation,"CountDistinctUnresolved",[input,domain],layout,incomplete,"finite";count_method,count_query)
+        missing=Tuple(name for (name,t) in (("input",input),("domain",domain)) if !whole_count_projection(t))
+        count_method=(;status=:unresolved,reason=:missing_completion,missing,cutoff=evaluation.cutoff,purpose=String(purpose),
+            count_synthesis_version=1)
+        return record_relation_operation!(evaluation,"CountDistinctUnresolved",[input,domain],layout,incomplete,"finite";
+            count_method,count_query,count_reads)
     end
     contract=count_support_contract(input,domain,groups,distinct,purpose)
     # The last slot is a bounded accelerator, never the identity of a query.
     # Switching logical requests cold-starts facts, while code stays shared.
     reusable=!isnothing(prior) && !isnothing(contract) && !isnothing(instance) &&
-        prior.instance==instance && prior.contract.key==contract.key &&
+        prior.instance==instance && prior.contract.key==contract.key && prior.contract.method==contract.method &&
         (isnothing(count_reads) || (prior.capture==count_capture_key() &&
             !isnothing(prior.operation) && !isnothing(prior.receipt) && !isnothing(prior.receipt[])))
     plan=reusable ? prior.plan : isnothing(contract) ? nothing : count_support_plan(contract)
     # A failed update must leave the old, sealed state intact.
     staged=reusable ? (;rows=isnothing(prior.rows) ? nothing : copy(prior.rows),grouped=copy(prior.grouped)) : nothing
+    reusable && hasproperty(prior,:decoder) && (staged=merge(staged,(;decoder=copy(prior.decoder))))
     change=reusable ? plan.advance((staged,input,domain)) : nothing
+    if !isnothing(change) && !count_state_valid(staged,input,contract)
+        change=nothing
+    end
     count_state=isnothing(plan) ? nothing : isnothing(change) ? plan.init((input,domain)) : staged
+    if !isnothing(plan) && isnothing(change) && !count_state_valid(count_state,input,contract)
+        # The complete relation is still authoritative. Never issue a
+        # generated-state certificate for a failed reconstruction.
+        contract=count_state=nothing
+    end
     grouped=isnothing(count_state) ? complete_count_support(input,domain,groups,distinct) : count_state.grouped
     rows = Dict{Tuple,Vector{String}}()
     for (key,ref) in domain.rows
@@ -1254,6 +1466,7 @@ function exact_count_distinct(evaluation,input,domain,layout;
         completion=(;input=input.completion_ref,domain=domain.completion_ref)
         count_receipt=isnothing(OPERATION_RECEIPTS[]) ? nothing : Ref{Union{Nothing,String}}(nothing)
         count_update=(;contract.omitted,contract.certificate,change,before_completion,before_snapshot,before_operation,completion,
+            count_synthesis_version=1,contract.derivation,predecessor_program=isnothing(change) ? nothing : prior.plan.program.ref,
             cutoff=evaluation.cutoff,purpose=String(purpose))
         count_method=(;status=:selected,contract.method...,plan.program,executed=isnothing(change) ? "initial" : "step")
         if !isnothing(count_receipt) && !isnothing(count_query)
@@ -1280,7 +1493,10 @@ function exact_count_distinct(evaluation,input,domain,layout;
         token=isnothing(count_step) ? nothing : Ref(nothing)
         if !isnothing(count_step)
             before=isnothing(change) ? nothing : prior.token
-            count_step[]=(;before,token,table=result,method=plan.program.ref)
+            parent=isnothing(origin) || isnothing(before_operation) || isnothing(count_output.previous) ||
+                count_output.previous.operation!=before_operation ? nothing :
+                (;before=before_operation,current=origin.operation,origin.node)
+            count_step[]=(;before,token,table=result,method=plan.program.ref,parent)
         end
         capture=count_capture_key()
         operation=isnothing(count_output) ? nothing : count_output.operation[]
@@ -1292,7 +1508,7 @@ function exact_count_distinct(evaluation,input,domain,layout;
                 (origin=prior.origin)
         end
         history=count_instance_history(last_state,instance,capture)
-        workspace[:count_distinct]=(;instance,capture,contract,plan,count_state.rows,grouped,history,operation,
+        workspace[:count_distinct]=(;instance,capture,contract,plan,count_state...,history,operation,
             row_count=length(input.rows)+length(domain.rows),completion,receipt=count_receipt,origin,token)
     end
     return result
@@ -1612,9 +1828,10 @@ function prepared_count_projection(compiled)
     count_column=length(columns)-1
     !isempty(columns) && last(columns)==("Integer","timeless") &&
         select_layout["left"]==count_column && isnothing(get(select_layout,"right",nothing)) &&
-        strict_integer(select_layout["value"]) && project_layout["columns"]==collect(0:count_column-1) || return nothing
+        strict_integer(select_layout["value"]) && allunique(project_layout["columns"]) &&
+        all(i->0<=i<count_column,project_layout["columns"]) || return nothing
     return (;select_node,count_node,count_sort=count["output"],select_sort=select["output"],project_sort=project["output"],
-        select_layout,project_layout)
+        select_layout,project_layout,lossy=length(project_layout["columns"])<count_column)
 end
 
 whole_count_projection(table)=table.enumerated && table.domain_complete && table.witnesses_complete &&
@@ -1627,7 +1844,56 @@ function transform_count_edits(edits,keep,project)
     return (;removed,inserted,replaced,edits.completion)
 end
 
+function count_projection_support(source,order)
+    width=length(source.columns)
+    width<=16 && length(source.rows)<=4096 && length(source.rows)*width<=32768 || return nothing
+    lost=Tuple(i for i in 0:width-2 if i ∉ order)
+    key=count_key_cover(sort!(collect(keys(source.rows));by=canonical_bytes),Tuple(order),lost,lost)
+    isnothing(key) && return nothing
+    buckets=Dict{Tuple,Dict{Tuple,String}}()
+    for (row,ref) in source.rows
+        bucket=get!(Dict{Tuple,String},buckets,count_projection(row,order))
+        id=count_projection(row,key.selected)
+        haskey(bucket,id) && return nothing
+        bucket[id]=ref
+    end
+    return (;key,buckets)
+end
+
+"""Resolve all contributors to each edited projected row before applying
+the batch. A new collision invalidates this key and requires fresh grouping."""
+function count_projection_batch(evaluation,support,order,edits)
+    changes=Dict{Tuple,Dict{Tuple,String}}()
+    function bucket(row)
+        visible=count_projection(row,order)
+        rows=get!(changes,visible) do
+            copy(get(Dict{Tuple,String},support.buckets,visible))
+        end
+        return rows,count_projection(row,support.key.selected)
+    end
+    for (row,ref) in edits.removed
+        rows,id=bucket(row)
+        pop!(rows,id,nothing)==ref || return nothing
+    end
+    for (row,old,ref) in edits.replaced
+        rows,id=bucket(row)
+        get(rows,id,nothing)==old || return nothing
+        rows[id]=ref
+    end
+    for (row,ref) in edits.inserted
+        rows,id=bucket(row)
+        haskey(rows,id) && return nothing
+        rows[id]=ref
+    end
+    aggregate(buckets)=emit_relation_rows(evaluation,Dict(row=>collect(values(proofs)) for (row,proofs) in buckets
+        if !isempty(proofs)))
+    before=aggregate((row=>support.buckets[row] for row in keys(changes) if haskey(support.buckets,row)))
+    return count_output_edits((;rows=before,completion_ref=edits.completion.before),
+        (;rows=aggregate(changes),completion_ref=edits.completion.after))
+end
+
 function apply_count_projection_edits(evaluation,kind,layout,header,old,source,edits)
+    isnothing(edits) && return nothing
     whole_count_projection(old) && whole_count_projection(source) && old.columns==header &&
         scope_identity(old.scope)==scope_identity(source.scope)==scope_identity(evaluation.scope) &&
         source.completion_ref==edits.completion.after || return nothing
@@ -1648,11 +1914,12 @@ function apply_count_projection_edits(evaluation,kind,layout,header,old,source,e
     end
     table=finite_relation_result(evaluation,kind,header,rows,[source];detail=layout,witnessed=true)
     table.completion_ref in evaluation.withdrawn && return nothing
+    !isempty(evaluation.withdrawn) && !same_relation(live_relation_table(evaluation,table),table) && return nothing
     completion=(;before,after=table.completion_ref)
     return (;table,edits=merge(edits,(;completion)))
 end
 
-function compile_count_projection(shape,parent_method)
+function compile_count_projection(shape,parent_method;support_keys=nothing)
     (;count_sort,select_sort,project_sort,select_layout,project_layout)=shape
     constant=select_layout["value"]
     order=Tuple(project_layout["columns"])
@@ -1680,9 +1947,22 @@ function compile_count_projection(shape,parent_method)
             wire=(;parameters=Tuple(params),result,body=count_body_evidence(body)))
     end
     select=stage("apply_select_edits","filter_count_edits",select_sort,count_sort,source_edits,selection)
-    project=stage("apply_project_edits","project_selected_edits",project_sort,select_sort,selected_edits,projection)
+    project=if isnothing(support_keys)
+        stage("apply_project_edits","project_selected_edits",project_sort,select_sort,selected_edits,projection)
+    else
+        support=nominal(("projection-support",support_keys))
+        params=[project_sort,select_sort,selected_edits,context,support]
+        operators["aggregate_project_edits"]=port([context,support,selected_edits],projected_edits,
+            (evaluation,buckets,edits)->count_projection_batch(evaluation,buckets,order,edits))
+        ports["aggregate_project_edits"]=Dict("inputs"=>[context,support,selected_edits],"output"=>projected_edits)
+        delta=wire_call("aggregate_project_edits",wire_parameter.([3,4,2]))
+        body=wire_call("apply_project_edits",[wire_parameter(0),wire_parameter(1),delta,wire_parameter(3)])
+        (;execute=compile_count_body(body,operators,ports,params,projection),
+            wire=(;parameters=Tuple(params),result=projection,body=count_body_evidence(body)))
+    end
     material=(;version="count-projection-v1",parent_method,select=select.wire,project=project.wire)
-    return (;select=select.execute,project=project.execute,ref=semantic_hash(material))
+    isnothing(support_keys) || (material=merge(material,(;version="count-projection-v2",support_keys)))
+    return (;select=select.execute,project=project.execute,ref=semantic_hash(material),material)
 end
 
 function evaluate_relation(term, evaluation, signature; slots, library=[],read_set=nothing,purpose=:observation,
@@ -1785,9 +2065,11 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             count=get(memo,(identity,wire_text(pending.shape.count_node)),nothing)
             selected=get(memo,(identity,wire_text(pending.shape.select_node)),nothing)
             if !isnothing(count) && !isnothing(selected) && whole_count_projection(selected.table)
+                support=pending.shape.lossy ?
+                    count_projection_support(selected.table,pending.shape.project_layout["columns"]) : nothing
                 evaluation.count_workspace[:count_projection]=(;key,tracked.token,parent_method=tracked.method,
                     count=count.table,selected=selected.table,projected=staged.value.table,
-                    plan=pending.plan[],applied=pending.applied[])
+                    plan=pending.plan[],applied=pending.applied[],support)
             end
         end
         isnothing(parent) || merge!(parent,reads)
@@ -1805,7 +2087,10 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
         edits=count_output_edits(previous.count,source;ordered=false)
         isempty(edits.removed) && isempty(edits.inserted) && isempty(edits.replaced) &&
             edits.completion.before==edits.completion.after && return nothing
-        plan=isnothing(previous.plan) ? compile_count_projection(pending.shape,tracked.method) : previous.plan
+        pending.shape.lossy && isnothing(previous.support) && return nothing
+        support_keys=pending.shape.lossy ? previous.support.key.selected : nothing
+        plan=isnothing(previous.plan) || get(previous.plan.material,:support_keys,nothing)!=support_keys ?
+            compile_count_projection(pending.shape,tracked.method;support_keys) : previous.plan
         step=plan.select((previous.selected,source,edits,evaluation))
         isnothing(step) && return nothing
         pending.selection[]=step
@@ -1815,10 +2100,15 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
     function advance_count_projection(pending,source,layout)
         selection=pending.selection[]
         !isnothing(selection) && selection.table === source || return nothing
-        step=pending.plan[].project((pending.previous.projected,source,selection.edits,evaluation))
+        plan=pending.plan[]
+        step=plan.project((pending.previous.projected,source,selection.edits,evaluation,pending.previous.support))
         isnothing(step) && return nothing
         pending.applied[]=true
-        return record_relation_operation!(evaluation,"Project",[source],layout,step.table,"count_projection_delta")
+        tracked=pending.count[]
+        count_delta=isnothing(tracked.parent) ? nothing : (;version=1,tracked.parent,
+            predicate=pending.shape.select_layout,program=plan.material,plan.ref,
+            key=pending.shape.lossy ? pending.previous.support.key : nothing)
+        return record_relation_operation!(evaluation,"Project",[source],layout,step.table,"count_projection_delta";count_delta)
     end
     function try_three_join(node,reads,receipts)
         ledger,capture=COMPRESSION_RUN[],OPERATION_RECEIPTS[]

@@ -108,10 +108,10 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "open_query_rechecks_version"=>2,"frontier_preparation_version"=>2,"projected_distinction_version"=>7,
                 "action_comparison_version"=>3,"control_use_collection_version"=>2,"history_protocol_learning_version"=>2,
                 "action_domain_coverage_version"=>1,"coverage_service_version"=>1,
-                "self_diagnosis_version"=>2,"window_history_routing_version"=>2,"construction_use_audit_version"=>1,
+                "self_diagnosis_version"=>3,"window_history_routing_version"=>2,"construction_use_audit_version"=>1,
                 "guard_method_generation_version"=>1,
                 "guard_method_search_version"=>2,
-                "policy_conflict_refinement_version"=>1,
+                "policy_conflict_refinement_version"=>2,
                 "literal_distinction_version"=>1,"service_vote_version"=>1,"role_binding_version"=>3,"click_binding_version"=>1))
         end
         if !isempty(prior.trials)

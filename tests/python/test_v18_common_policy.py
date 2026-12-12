@@ -3,7 +3,7 @@
 from copy import deepcopy
 import unittest
 
-from scripts.v14_public_validation import checked_policy_conflict, minimal_distinction_cover
+from scripts.v14_public_validation import checked_policy_conflict, minimal_distinction_cover, prepared_policy_probes
 from tests.bench.check_real_public import projection_guarantees
 
 
@@ -95,3 +95,40 @@ class CommonPolicyTest(unittest.TestCase):
         steps[1]["label"] = "hidden"
         with self.assertRaises(ValueError):
             checked_public_branches(steps, dict(id=1), 0, 2)
+
+    def test_future_probe_needs_the_whole_pair_after_every_public_answer(self):
+        commands = [[1], [1], [2, 3], [2, 3], [], [], [4], [4]]
+        relation = [(1,1,[3,7]), (2,1,[4,8]), (7,4,[3]), (8,4,[4]),
+                    (3,2,[5]), (4,2,[6]), (3,3,[6]), (4,3,[5])]
+        proof = dict(self.proof, states=list(range(1, 9)),
+            enabled=[dict(state=i, actions=[[a] for a in actions]) for i, actions in enumerate(commands, 1)],
+            observations=[dict(state=i, labels=[label]) for i, label in enumerate("aabbcdee", 1)],
+            transitions=[dict(state=i, action=[a], successors=children, domain="proven", complete=True,
+                              failed=False, reads=[]) for i, a, children in relation])
+        expected = [dict(state=i, other=7-i, action=[i-1], targets=[5, 6], belief=[3, 4], rank=0,
+                         preparation_rank=2) for i in (3, 4)]
+        self.assertEqual(prepared_policy_probes(proof), expected)
+        for index, change in [(3, dict(successors=[3])), (1, dict(successors=[4])),
+                              (2, dict(complete=False)), (5, dict(failed=True))]:
+            altered = deepcopy(proof)
+            altered["transitions"][index].update(change)
+            self.assertEqual(prepared_policy_probes(altered), [])
+        proof["observations"][5]["labels"] = ["c"]
+        self.assertEqual(prepared_policy_probes(proof), [])
+
+    def test_future_binding_contrast_at_a_merged_public_state(self):
+        proof = dict(self.proof, belief=[1], goal=[3], states=[1,2,3,4],
+            enabled=[dict(state=i, actions=[[i]] if i < 3 else []) for i in range(1, 5)],
+            observations=[dict(state=i, labels=[str(i)]) for i in range(1, 5)],
+            transitions=[dict(state=i, action=[i], successors=succ, reads=[], domain="proven",
+                              complete=True, failed=False) for i, succ in enumerate(([2], [3,4]), 1)])
+        probe = dict(state=2, other=2, action=[2], targets=[3,4], belief=[2], rank=0, preparation_rank=1)
+        failure = dict(status="needs_operation", core=[1])
+        groups = [dict(signature=[], members=[1], result=failure)]
+        ref = dict(version=1, status="needs_operation", roots=[1], columns=[], readable=[], groups=groups,
+                   rounds=[dict(selected=[], groups=groups)], cover=minimal_distinction_cover([], []))
+        q = dict(proof=proof, conflict=failure, refinement=ref, columns=[], probes=[], prepared=[probe])
+        checked_policy_conflict(q)
+        for changed in ([], [dict(probe, targets=[4,3])], [dict(probe, rank=1)], [dict(probe, preparation_rank=0)]):
+            with self.assertRaises(ValueError):
+                checked_policy_conflict(dict(q, prepared=changed))

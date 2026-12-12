@@ -119,3 +119,75 @@ end
     @test refine().status==:incomplete
     @test isempty(T.policy_conflict_probes(model,refine()))
 end
+
+@testset "同答的共同准备必须把每个分支送到同一可区别输入" begin
+    T=TddESCat
+    # Pure relation. One public answer reaches the pair immediately, the
+    # other first needs another command. Neither branch reveals a member.
+    scope(xs...;closed=true)=T.SuccessorScope(Set(xs),T.proven,closed,Set{String}())
+    enabled=Dict(i=>Set(i<=2 ? [1] : i<=4 ? [2,3] : i<=6 ? Int[] : [4]) for i in 1:8)
+    effects=Dict((1,1)=>scope(3,7),(2,1)=>scope(4,8),(7,4)=>scope(3),(8,4)=>scope(4),
+        (3,2)=>scope(5),(4,2)=>scope(6),(3,3)=>scope(6),(4,3)=>scope(5))
+    labels=Dict(i=>Set([o]) for (i,o) in enumerate("aabbcdee"))
+    model=T.PlanningModel(Set(1:8),enabled,effects,labels,Dict{String,String}())
+    roots,goal=Set([1,2]),Set([5])
+    initial=T.policy_read_refinement(model,roots,goal,())
+    @test initial.status==:unseparated && isempty(T.policy_conflict_probes(model,initial))
+    future()=T.prepared_policy_probes(model,roots,goal)
+    @test future()==[(;state=i,other=7-i,action=i-1,targets=(5,6),belief=[3,4],rank=0,preparation_rank=2)
+        for i in 3:4]
+    endpoint=Set([3,4])
+    route=T.solve_policy(model,roots,endpoint;abstract=false,prepare_comparison=true)
+    @test T.finite_policy_certificate(model,route.policy,roots,endpoint)
+    @test route.policy.branches['b'].belief==endpoint && route.policy.branches['e'].action==4
+    @test T.solve_policy(model,roots,endpoint;depth=1,prepare_comparison=true).status=="depth_limit"
+    effects[(7,4)]=scope(3;closed=false)
+    @test isempty(future())
+    effects[(7,4)]=scope(3)
+    effects[(8,4)]=scope(3)
+    @test isempty(future())  # A subset of the intended comparison is insufficient.
+    effects[(8,4)]=scope(4)
+    effects[(2,1)]=scope(4)
+    @test isempty(future())  # Different possible answers during the preparation.
+    effects[(2,1)]=scope(4,8)
+    labels[6]=labels[5]
+    @test isempty(future())
+end
+
+@testset "同一未来输入的竞争绑定保留各自实际后继" begin
+    T=TddESCat
+    enabled=Dict(1=>Set([1]),2=>Set([2]),3=>Set{Int}(),4=>Set{Int}())
+    scope(xs...)=T.SuccessorScope(Set(xs),T.proven,true,Set{String}())
+    effects=Dict((1,1)=>scope(2),(2,2)=>scope(3,4))
+    labels=Dict(i=>Set([i]) for i in 1:4)
+    model=T.PlanningModel(Set(1:4),enabled,effects,labels,Dict{String,String}())
+    @test T.prepared_policy_probes(model,Set([1]),Set([3]))==[
+        (;state=2,other=2,action=2,targets=(3,4),belief=[2],rank=0,preparation_rank=1)]
+    @test isempty(T.prepared_policy_probes(model,Set([1]),Set([3,4])))
+    @test isempty(T.prepared_policy_probes(model,Set([1]),Set{Int}()))
+end
+
+@testset "共同准备冻结全部绑定且没有真实回执核对时不准派发" begin
+    # A finite labelled relation, without an observation, recorder or receipt.
+    T=TddESCat
+    a,b=(1,-1,-1),(6,2,3)
+    commands=Dict(1=>Set([a]),2=>Set([b]),3=>Set{T.ConcreteAction}(),4=>Set{T.ConcreteAction}())
+    states=[T.ProjectedState(fill(UInt8(i),1,1),[x[1] for x in commands[i]],Int[]) for i in 1:4]
+    labels=Dict(i=>Set([T.semantic_hash(T.observable_successor(s.frame,s.actions))]) for (i,s) in pairs(states))
+    edge(t)=T.ProjectedEdge(t,"r$t",Dict{String,Any}("q"=>t))
+    edges=Dict((1,a)=>[edge(2)],(2,b)=>[edge(3),edge(4)])
+    census=Dict{Tuple{Int,T.ConcreteAction},NamedTuple}(k=>(;receipts=(),candidates=[(;e.rule,e.expected) for e in es])
+        for (k,es) in edges)
+    effects=Dict(k=>T.SuccessorScope(Set(e.target for e in es),T.proven,true,Set(e.rule for e in es))
+        for (k,es) in edges)
+    model=T.PlanningModel(Set(1:4),commands,effects,labels,Dict("r$i"=>"v$i" for i in 2:4))
+    p=T.GoalProjection(model,states,edges,Set([1]),census,Set([3]),NamedTuple[],0,0)
+    pair=only(T.prepared_policy_probes(model,p.roots,p.goals))
+    policy=T.solve_policy(model,p.roots,Set(pair.belief);prepare_comparison=true).policy
+    proof=T.freeze_prepared_comparison!(T.experiment_policy_record(p,policy,pair.state),p,pair)
+    @test proof["comparison"]["action"]==[6,2,3]
+    @test proof["comparison"]["versions"]==Dict("r3"=>"v3","r4"=>"v4")
+    @test [e["rule"] for e in proof["nodes"][2]["bindings"]]==["r3","r4"]
+    @test [e["versions"] for e in proof["nodes"][2]["bindings"]]==[Dict("r3"=>"v3"),Dict("r4"=>"v4")]
+    @test T.experiment_reachability(p,pair.state;comparison=pair).status=="incomplete"
+end

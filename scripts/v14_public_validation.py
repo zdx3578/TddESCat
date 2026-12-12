@@ -695,6 +695,48 @@ def checked_projected_sources(decision, event, prior, receipt):
                     raise ValueError("Projected successor has no earlier matching public receipt")
 
 
+def prepared_policy_probes(proof):
+    """Rebuild the complete future contrast set on public observation cells."""
+    from tests.bench.check_real_public import projection_guarantees
+
+    successor, ranks, missing, stopped = projection_guarantees(proof)
+    root = frozenset(proof["belief"])
+    if missing or stopped or root in ranks:
+        return []
+    enabled = {r["state"]: set(map(tuple, r["actions"])) for r in proof["enabled"]}
+    transitions = {(r["state"], tuple(r["action"])): r["successors"] for r in proof["transitions"]}
+    labels = {r["state"]: r["labels"] for r in proof["observations"]}
+    pending, seen, probes = [root], {root}, []
+    for cell in pending:
+        if cell <= set(proof["goal"]):
+            continue
+        rank = None
+        for command in set.intersection(*(enabled[s] for s in cell)):
+            branches = successor(cell, command)[0]
+            if not branches:
+                return []
+            for child in branches.values():
+                if child not in seen:
+                    pending.append(child)
+                    seen.add(child)
+            if cell == root or cell in ranks:
+                continue
+            passing = {o for o, child in branches.items() if child in ranks}
+            if not passing or passing == branches.keys():
+                continue
+            if rank is None:
+                route = dict(proof, goal=sorted(cell))
+                rank = projection_guarantees(route, prepare_comparison=True)[1].get(root, 0)
+            if not rank:
+                continue
+            cases = [(s, t, labels[t][0]) for s in cell for t in transitions[s, command] if len(labels[t]) == 1]
+            probes.extend(dict(state=a, other=b, action=list(command), targets=[x, y], belief=sorted(cell),
+                               rank=ranks[branches[left]], preparation_rank=rank)
+                          for a, x, left in cases if left in passing for b, y, right in cases if right not in passing)
+    return sorted(probes, key=lambda p: (p["preparation_rank"], p["rank"], repr(tuple(p["action"])),
+                                         p["state"], p["other"], p["targets"], p["belief"]))
+
+
 def checked_policy_refinement(query):
     """Re-solve every information cell. Only the original belief is a frozen projection."""
     from tests.bench.check_real_public import projection_guarantees
@@ -812,6 +854,8 @@ def checked_policy_refinement(query):
                                    str(p["state"]), str(p["other"])))
     if query["probes"] != probes:
         raise ValueError("Distinction experiment lacks complete public alternatives")
+    if "prepared" in query and query["prepared"] != prepared_policy_probes(proof):
+        raise ValueError("Future distinction changed its reachable scope or continuation ranks")
 
 
 def checked_policy_conflict(query):
@@ -850,6 +894,55 @@ def checked_policy_conflict(query):
         raise ValueError("Policy conflict lost its minimal column witnesses")
 
 
+def checked_comparison_route(proof, route, probe):
+    """Tie every reachable preparation scope back to the original closed relation."""
+    views = {v["id"]: v for v in proof["projected_inputs"]["views"]}
+    bindings = {(b["state"], tuple(b["action"])): b for b in proof["projected_inputs"]["bindings"]}
+    effects = {(e["state"], tuple(e["action"])): e for e in proof["transitions"]}
+    frozen = {s["id"]: s for s in route["states"]}
+    root = route["nodes"][0]
+    if (1 in probe["belief"] or route["receipt_transition_contract"] != 3 or root["belief"] != sorted(proof["belief"])
+            or root["rank"] < probe["preparation_rank"] or route["target"] != probe["state"]):
+        raise ValueError("Prepared comparison changed its root or reachability bound")
+    for s, row in frozen.items():
+        v = views[s]
+        label = semantic_digest({k: v[k] for k in ("frame", "shape", "actions")})
+        if row != dict(v, labels=[label], history_version=proof["versions"].get(f"public-history-state-{s}")):
+            raise ValueError("A preparation selected a hidden state label or changed a history")
+    versions = {}
+    for node in route["nodes"]:
+        terminal = node["action"] is None
+        if terminal and node["belief"] != probe["belief"]:
+            raise ValueError("A preparation lost a competing interpretation")
+        action = tuple(probe["action"] if terminal else node["action"])
+        by_state = {scope["state"]: scope for scope in node["scopes"]}
+        expected = []
+        for state in node["belief"]:
+            effect = effects[state, action]
+            reads = {ref: proof["versions"][ref] for ref in effect["reads"]}
+            if terminal:
+                versions.update(reads)
+            else:
+                scope = by_state[state]
+                answers = {label for s in scope["targets"] for label in frozen[s]["labels"]}
+                if (scope["targets"] != sorted(effect["successors"]) or scope["versions"] != reads
+                        or answers != {b["label"] for b in node["branches"]}):
+                    raise ValueError("Preparation dropped a source, successor or possible answer")
+            binding = bindings[state, action]
+            for edge in binding["edges"]:
+                target = views[edge["target"]]
+                refs = {edge["rule"]} | {r for e in binding["receipts"] if e["rule"] == edge["rule"] for r in e["reads"]}
+                refs.update(r for r in effect["reads"] if r.startswith("projection-refutation:"))
+                expected.append(dict(state=state, rule=edge["rule"], expected=edge["expected"],
+                                     versions={r: reads[r] for r in refs},
+                                     successor={k: target[k] for k in ("frame", "shape", "actions")}))
+        if (node["bindings"] != expected or
+                node["candidates"] != [bindings[s, action]["candidates"] for s in node["belief"]]):
+            raise ValueError("A comparison omitted an executable binding")
+    if route["comparison"] != dict(belief=probe["belief"], action=probe["action"], versions=versions):
+        raise ValueError("Prepared comparison lost the endpoint or its dependencies")
+
+
 def checked_conflict_experiments(decision, obligations, required):
     """Tie each offered and dispatched probe to its actual root conflict and retained sources."""
     from tests.bench.v14_computation_process import action_key
@@ -863,7 +956,8 @@ def checked_conflict_experiments(decision, obligations, required):
         if not required and "refinement" not in q:
             continue
         proof = q["proof"]
-        if ("refinement" not in q or "projected_inputs" not in proof or gap["state"] != q["conflict"]["core"][0]
+        if ("refinement" not in q or required == 2 and "prepared" not in q
+                or "projected_inputs" not in proof or gap["state"] != q["conflict"]["core"][0]
                 or len(row["reads"]) != len(q["refinement"]["columns"])
                 or not set(row["reads"]) <= proof["versions"].keys()):
             raise ValueError("Policy conflict missing its frozen view")
@@ -881,6 +975,9 @@ def checked_conflict_experiments(decision, obligations, required):
         original = {a:b for (s,a),b in bindings.items() if s == 1}
         split = [(a, edge) for a, b in sorted(original.items())
                  if transitions[1,a]["complete"] and len(b["edges"]) > 1 for edge in b["edges"]]
+        if not split and roots == {1} and q.get("prepared"):
+            problems[row["goal"],semantic_digest(q)] = q
+            continue
         if len(roots) != len(split) or 1 in roots:
             raise ValueError("Policy conflict altered the root factorization")
         for state, (action, edge) in zip(sorted(roots), split, strict=True):
@@ -903,13 +1000,21 @@ def checked_conflict_experiments(decision, obligations, required):
         key = p["subject"][0],marker.pop("problem")
         q = problems.get(key)
         mark = p.get("projected_distinction") or {}
-        if (not q or marker not in q["probes"] or p["source"] != "public_goal" or p["control"] or not p["contrast"]
-                or p["subject"] != [key[0],"test_control_abstraction",marker["action"]]
-                or action_key(p["action"]) != marker["action"] or mark.get("phase") != "intervention"
-                or mark["digest"] is not None or p["question"] != semantic_digest(["public_goal",
-                    [p["subject"],mark["question"],"intervention",None,None]])):
+        command = action_key(p["action"])
+        prepared = "targets" in marker
+        continuation = mark.get("previous") is not None
+        if (p["source"] != "public_goal" or p["control"] or not p["contrast"]
+                or p["subject"] != [key[0],"test_control_abstraction",command]
+                or prepared != (mark.get("digest") is not None)
+                or not continuation and (not q or marker not in (q.get("prepared", ()) if prepared else q["probes"]))
+                or prepared and not continuation and (mark["phase"] != "preparation" or mark["node"] != 1)
+                or not prepared and (continuation or command != marker["action"] or mark["phase"] != "intervention")
+                or p["question"] != semantic_digest(["public_goal",
+                    [p["subject"],mark["question"],mark["phase"],mark["digest"],mark["node"]]])):
             raise ValueError("Policy experiment escaped its original conflict or claimed control")
-        offered[p["question"]] = p, q
+        # Continuations are checked against their own earlier confirmed
+        # origin by checked_projected_continuations, never a new conflict.
+        offered[p["question"]] = p, None if continuation else q
     contracts = [c for c in decision.get("question_contracts", ()) if c.get("policy_conflict_probe")]
     note = decision.get("policy") or {}
     selected = note.get("policy_conflict_probe")
@@ -923,28 +1028,34 @@ def checked_conflict_experiments(decision, obligations, required):
         p, q = offered[contract["question"]]
         if (selected != p["policy_conflict_probe"] or selected != contract["policy_conflict_probe"]
                 or not p["ready"] or note["status"] != "experimental" or note["operation"] != "test_control_abstraction"
-                or note["command"] != selected["action"] or note["command"] != action_key(decision["action"])
+                or note["command"] != selected["action"] or p["action"] != decision["action"]
                 or note["witness_state"] != selected["state"] or note["competing_state"] != selected["other"]):
             raise ValueError("Experiment changed its command or pair")
+    if selected is not None and q is not None:
         proof = q["proof"]
+        if "targets" in selected:
+            checked_comparison_route(proof, note["preparation"], selected)
         inputs = proof["projected_inputs"]
         views = {row["id"]: row for row in inputs["views"]}
-        for state, row in zip((selected["state"], selected["other"]), note["comparisons"], strict=True):
+        for i, state in enumerate((selected["state"], selected["other"])):
+            row = note["comparisons"][i]
             binding, = (b for b in inputs["bindings"] if b["state"] == state and b["action"] == selected["action"])
             effect, = (e for e in proof["transitions"] if e["state"] == state and e["action"] == selected["action"])
-            labels = {semantic_digest({k:views[t][k] for k in ("frame","shape","actions")}) for t in effect["successors"]}
-            rules = {b["rule"] for b in binding["edges"]}
+            targets = [selected["targets"][i]] if "targets" in selected else effect["successors"]
+            labels = {semantic_digest({k:views[t][k] for k in ("frame","shape","actions")}) for t in targets}
+            rules = {b["rule"] for b in binding["edges"] if b["target"] in targets}
             refs = rules | {e for b in binding["receipts"] if b["rule"] in rules for e in b["reads"]}
             refs.update(r for r in effect["reads"] if r.startswith("projection-refutation:"))
             v = views[state]
-            if (row["state"] != state or not row["complete"] or row["reads"] != sorted(refs)
+            if (not rules or any(b["rule"] in rules and b["target"] not in targets for b in binding["edges"])
+                    or row["state"] != state or not row["complete"] or row["reads"] != sorted(refs)
                     or row["versions"] != {r:proof["versions"][r] for r in refs}
                     or labels != {semantic_digest(c) for c in row["successors"]}
                     or row["source_history_version"] != proof["versions"].get(f"public-history-state-{state}")
                     or [row[k] for k in ("before","source_shape","source_actions","history")]
                     != [v[k] for k in ("frame","shape","actions","history")]):
                 raise ValueError("Experiment mixed the successors of different hypotheses")
-    return dict(problems=len(problems), testable=sum(bool(q["probes"]) for q in problems.values()),
+    return dict(problems=len(problems), testable=sum(bool(q["probes"] or q.get("prepared")) for q in problems.values()),
                 offered=len(offered), selected=selected is not None)
 
 
@@ -9861,8 +9972,9 @@ def checked_history_protocol_learning(changes, decision, check, event, verified_
 def checked_window_request_feedback(check, proof):
     if "window_request_feedback" not in proof:
         return
-    expected = {"version": 1}
-    for owner in ("construction", "history"):
+    preserve = "window_preservation_feedback" in check
+    expected = {"version": 2 if preserve else 1}
+    for owner in (("construction", "history", "preservation") if preserve else ("construction", "history")):
         row = check.get(f"window_{owner}_feedback")
         if row is not None and (not isinstance(row, dict) or
                                 not all(isinstance(row.get(key), str) for key in ("id", "status"))):
@@ -11198,7 +11310,7 @@ def audit_game(public, game, *, window_snapshot=None):
     projected_successor_reviews=[]
     probe_refutations=set()
     refinement_version=closure_session.get("policy_conflict_refinement_version",0)
-    if type(refinement_version) is not int or refinement_version not in (0,1):
+    if type(refinement_version) is not int or refinement_version not in (0,1,2):
         raise ValueError("Unsupported policy conflict refinement")
     projected_separators=set()
     projected_learning_history=[]
@@ -11479,7 +11591,7 @@ def audit_game(public, game, *, window_snapshot=None):
                     arbitration.get("control_use_collection_version",0)!=new_control_version or
                     arbitration.get("coverage_service_version",0)!=coverage_service_version):
                 raise ValueError("Ordinary dispatch changed its comparison or control collection contract")
-            probe_audit=checked_conflict_experiments(decision,query_obligations,refinement_version == 1)
+            probe_audit=checked_conflict_experiments(decision,query_obligations,refinement_version)
             if public_goal_plan_version == 2 and not raw_dispatch and (arbitration.get("planning_proofs") or probe_audit["problems"]):
                 checked_projected_sources(decision, event, prior, receipt)
             if public_goal_plan_version == 2 and "goal_plan" in (decision.get("policy") or {}):
@@ -11813,6 +11925,18 @@ def audit_game(public, game, *, window_snapshot=None):
                     construction_sources, construction_consumers, retired_controls,
                     scoped_controls, scoped_control, role_bindings, goal_recheck,
                     None if preceding_pending is None else sorted(preceding_pending), construction_coverage)
+                if closure_session.get("self_diagnosis_version") == 3:
+                    window_rows[ref]["role_withdrawals"] = role_control_withdrawals
+                    window_rows[ref]["verified_grants"] = (ranked_control or {}).get("available", [])
+                if (closure_session.get("self_diagnosis_version") == 3 and not closure_session["frozen"]
+                        and (decision.get("task_arbitration") or {}).get("action_comparison_version") == 3):
+                    from scripts.v14_control_qualification import control_context
+                    from tests.bench.v14_computation_process import digest as control_digest
+
+                    state = decision.get("state_definition")
+                    known = state if (state or {}).get("qualification") in ("observed_public_prefix", "witnessed_successor") else None
+                    ctx = control_context(dict(context=dict(history=known)), decision, event, previous[0], prior, receipt)
+                    window_rows[ref]["preservation_context"] = control_digest(ctx)
                 if probe_audit["problems"] or probe_audit["reread"]:
                     window_rows[ref]["policy_conflicts"]=probe_audit
                 if effect_preparation:

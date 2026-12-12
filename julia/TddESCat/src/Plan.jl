@@ -59,13 +59,13 @@ end
 
 """For open transition scopes, `observed_only` searches conditionally over the
 explicitly supplied successors and reports an observed policy, never a guarantee."""
-function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_work=nothing,abstract=true,on_revision=nothing,observation=identity,queries=(),query_reads=String[],observed_only=false,root_frontier=false) where {S,A,O}
+function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_work=nothing,abstract=true,on_revision=nothing,observation=identity,queries=(),query_reads=String[],observed_only=false,root_frontier=false,prepare_comparison=false) where {S,A,O}
     (isnothing(depth) || strict_integer(depth) && depth >= 0) &&
         (isnothing(max_work) || positive_integer(max_work)) || throw(ArgumentError("Invalid policy query limit"))
     issubset(belief,model.states) && issubset(goal,model.states) ||
         throw(ArgumentError("Policy query is outside the model"))
     isempty(belief) && return (status="belief_needs_revision",policy=nothing,work=0)
-    if !root_frontier && !observed_only && abstract && isnothing(max_work)
+    if !prepare_comparison && !root_frontier && !observed_only && abstract && isnothing(max_work)
         query = Dict(s=>(s in goal) for s in model.states)
         features = [(Set(observation(o) for o in get(model.observations,s,Set{O}())),query[s],
             Tuple(get(q,s,nothing) for q in queries)) for s in model.states]
@@ -112,7 +112,7 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
             end
         end
     end
-    if !root_frontier && !observed_only && isnothing(depth) && isnothing(max_work)
+    if !prepare_comparison && !root_frontier && !observed_only && isnothing(depth) && isnothing(max_work)
         determined = policy_from_deterministic_plan(model,belief,goal)
         isnothing(determined) || return determined
     end
@@ -127,7 +127,9 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
     index = 1
     while index <= length(beliefs)
         selected = beliefs[index]
-        reached=issubset(selected,goal)
+        # A comparison needs the whole co-observable input, including
+        # the rival. Reaching a convenient subset would lose the question.
+        reached=prepare_comparison ? selected==goal : issubset(selected,goal)
         reached && push!(goals,index)
         if !reached || root_frontier && index==1
             for action in sort!(collect(common_actions(model,selected));by=repr)
@@ -140,6 +142,12 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
                 if !successor.complete
                     missing = true
                     continue
+                end
+                if prepare_comparison
+                    # Same possible public answers from every live source.
+                    # Different answers can require different continuations.
+                    all(s->keys(observable_successors(model,(s,),action).branches)==keys(successor.branches),
+                        selected) || continue
                 end
                 children = Dict{O,Int}()
                 for label in sort!(collect(keys(successor.branches));by=repr)
@@ -311,6 +319,46 @@ function policy_conflict_probes(model,refinement)
         end
     end
     return sort!(unique(probes);by=p->(-p.guaranteed,!p.disjoint,repr(p.action),repr(p.state),repr(p.other)))
+end
+
+"""Compare complete bindings at a future public decision. Recompute the
+continuation on each *observable branch*, including every interpretation
+that can produce it. A contrast needs both a finite solution and a closed
+failure. Its preparation must preserve the comparison on every route.
+The rank is local to the future branch, never a guarantee at the root."""
+function prepared_policy_probes(model,roots,goal)
+    probes=NamedTuple[]
+    graph=solve_policy(model,roots,goal;abstract=false,root_frontier=true)
+    (graph.missing || graph.interrupted || haskey(graph.nodes,1)) && return probes
+    for i in 2:length(graph.beliefs)
+        haskey(graph.nodes,i) && continue
+        group=graph.beliefs[i]
+        belief=sort!(collect(group))
+        for edge in graph.edges[i]
+            wins=filter(o->haskey(graph.nodes,edge.children[o]),collect(keys(edge.children)))
+            (isempty(wins) || length(wins)==length(edge.children)) && continue
+            # Each projected edge carries a single observable result. A
+            # multi-labelled state cannot stand for an individual prediction.
+            alternatives=[(s,t,only(model.observations[t])) for s in belief
+                for t in transition_view(model,s,edge.action).states if length(model.observations[t])==1]
+            for (state,left,positive) in alternatives, (other,right,negative) in alternatives
+                positive in wins && negative ∉ wins || continue
+                rank=graph.ranks[edge.children[positive]]
+                push!(probes,(;state,other,edge.action,targets=(left,right),belief,rank))
+            end
+        end
+    end
+    routes=Dict{Set{eltype(roots)},Union{Nothing,Int}}()
+    prepared=NamedTuple[]
+    for probe in probes
+        target=Set(probe.belief)
+        preparation_rank=get!(routes,target) do
+            route=solve_policy(model,roots,target;abstract=false,prepare_comparison=true)
+            isnothing(route.policy) ? nothing : route.rank
+        end
+        isnothing(preparation_rank) || push!(prepared,(;probe...,preparation_rank))
+    end
+    return sort!(prepared;by=p->(p.preparation_rank,p.rank,repr(p.action),p.state,p.other,p.targets,p.belief))
 end
 
 function planning_wire(model::PlanningModel{S,A,O},belief,goal,max_work) where {S,A,O}

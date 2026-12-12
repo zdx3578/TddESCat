@@ -66,6 +66,7 @@ function diagnosis_intervention(store,event,state,progress;version=1)
     residuals=[(;id=q["id"],window=q["window"],phase=q["phase"],pixels=length(q["points"]),
         old=q["old"],new=q["new"]) for q in get(relation,"residual_questions",())]
     qualifications=[r for r in get(check,"control_qualifications",()) if get(r,"representative",r["question"])==r["question"]]
+    version>=3 && (result=merge(result,(role_withdrawals=get(check,"role_control_withdrawals",()),)))
     if haskey(check,"abstract_query_obligations")
         result=merge(result,(;abstract_query_obligations=check["abstract_query_obligations"]))
     end
@@ -87,6 +88,137 @@ function diagnosis_intervention(store,event,state,progress;version=1)
         construction_uses=get(relation,"construction_uses",()),
         history_wait=get(check,"window_history_wait",nothing),
         construction_feedback=get(check,"window_construction_feedback",nothing)))
+end
+
+# Generate a second question only from a completed preparation and *other*
+# purposes with their own live control grants. The extra predicate is legal
+# availability of that exact command, never the future validity of its grant.
+function diagnosed_preparation(store,row)
+    controls=something(row.qualifications,())
+    selected=findfirst(r->r["participation"]=="dispatch",controls)
+    isnothing(selected) && return nothing
+    answer=controls[selected]
+    answer["status"]=="supported" && answer["source_outside"] && !answer["scope_conflict"] &&
+        get(answer["result"],"preparation",nothing)=="proven" || return nothing
+    decision=read_json(store_path(store,"decisions",row.command*".json"))
+    a=decision["task_arbitration"]
+    choice=a["choice"]
+    choice["source"]=="public_goal" && choice["question"]==answer["question"] || return nothing
+    use=only(c["control_use"] for c in decision["question_contracts"] if c["question"]==answer["question"])
+    d=use["definition"]
+    goal=d["target"]["goal"]
+    d["owner"]=="public_goal" && use["scope"]==answer["scope"] && d["action"]==row.action ||
+        error("Preparation diagnosis lost its original dispatched purpose")
+    ready=Set(get(a,"ranking_ready",a["ready"]))
+    needs=Dict{String,NamedTuple}()
+    for p in a["candidates"]
+        u=get(p,"control_use",nothing)
+        p["ready"] && p["control"] && p["question"] in ready && !isnothing(u) &&
+            u["mode"]=="adopt" && p["action"]!=row.action || continue
+        p["source"]=="public_goal" && first(p["subject"])==goal && continue
+        needs[p["question"]]=(;question=p["question"],scope=u["scope"],grant=u["grant"],action=p["action"])
+    end
+    after=row.public_observation.after
+    comparable=after["state"]=="NOT_FINISHED" &&
+        after["levels_completed"]==row.public_observation.before["levels_completed"] &&
+        all(p->!isnothing(p.changed),row.public_observation.phases)
+    menu=comparable ? sort(after["available_actions"]) : nothing
+    return (;goal,context=response_digest(d["context"]),needs=[needs[k] for k in sort!(collect(keys(needs)))],
+        row.event,row.action,scope=use["scope"],group=answer["group"],menu)
+end
+
+function preservation_problem(needs,strategies)
+    isempty(strategies) && return (;status="no_success",cover=nothing)
+    isempty(needs) && return (;status="no_other_use",cover=nothing)
+    any(s->isnothing(s.menu),strategies) && return (;status="await_readable_menu",cover=nothing)
+    losses=[[i for (i,r) in enumerate(needs) if r.action["id"] ∉ s.menu] for s in strategies]
+    cover=minimal_distinction_cover(losses;sources=[s.event for s in strategies])
+    return (;status=cover.status==:covered ? "new_requirement" : "reuse_available",cover)
+end
+
+function diagnosis_preservation_requests(store,interventions,window)
+    scopes=Dict{String,Vector{NamedTuple}}()
+    for row in interventions
+        r=diagnosed_preparation(store,row)
+        isnothing(r) && continue
+        cohort=response_digest([r.goal,r.context,r.needs])
+        push!(get!(Vector{NamedTuple},scopes,cohort),r)
+    end
+    problems=NamedTuple[]
+    requests=NamedTuple[]
+    for cohort in sort!(collect(keys(scopes)))
+        rows=scopes[cohort]
+        (;goal,context,needs)=first(rows)
+        strategies=[(;r.event,r.action,r.scope,r.group,r.menu) for r in rows]
+        (;status,cover)=preservation_problem(needs,strategies)
+        problem=(;cohort,goal,context,needs,strategies,status,cover)
+        push!(problems,problem)
+        status=="new_requirement" || continue
+        id=response_digest(["preserve_legal_commands",window,problem])
+        push!(requests,(;id,window,owner="preservation",goal,context,cohort,requirements=needs[cover.selected]))
+    end
+    return (;problems,requests)
+end
+
+# A postcondition may break an exact tie only. A missing branch, a
+# different bound, or an unverified side condition cannot improve rank.
+function missing_legal_requirements(needs,menus,states)
+    isempty(states) && error("A guaranteed goal lost all successor observations")
+    return [k for (k,r) in enumerate(needs) if any(s->r["action"]["id"] ∉ menus[s],states)]
+end
+
+function preserving_root_choice(rows,order,counts,leaders,offers,ready,inputs)
+    requests=get(inputs,:preservation,())
+    isempty(requests) && return nothing
+    i=first(order)
+    baseline=rows[i]
+    root=baseline.goal
+    (isnothing(root) || isnothing(root.guaranteed) || root.guaranteed>=inputs.remaining ||
+        any(r->!isnothing(r.science) || isnothing(r.goal) || r.goal.domain!=root.domain ||
+            isnothing(r.goal.guaranteed),rows)) && return nothing
+    tied=filter(order) do j
+        row=rows[j]
+        p=leaders[row.action]
+        row.goal.guaranteed==root.guaranteed && counts[row.action]==counts[baseline.action] &&
+            p.source==:public_goal && p.control && get(p,:root_consequence,nothing)==row.goal
+    end
+    i in tied || return nothing
+    available=Set((p.question,p.control_use.scope,p.control_use.grant,action_key(p.action)) for p in offers
+        if p.question in ready && p.control && hasproperty(p,:control_use) && p.control_use.mode==:adopt)
+    for request in requests
+        request["goal"]==root.domain.goal_ref || continue
+        needs=request["requirements"]
+        all(r->(r["question"],r["scope"],r["grant"],action_key(r["action"])) in available,needs) || continue
+        proof=inputs.planning_proofs[root.domain.projection]
+        menus=Dict(v.id=>v.actions for v in proof.projected_inputs.views)
+        readings=map(tied) do j
+            row=rows[j]
+            states=sort!(unique!([s for b in row.goal.branches for s in b.belief]))
+            missing=missing_legal_requirements(needs,menus,states)
+            (;row.action,states,missing)
+        end
+        keep=findfirst(r->isempty(r.missing),readings)
+        winner=isnothing(keep) ? baseline.action : readings[keep].action
+        return (;id=request["id"],window=request["window"],baseline=baseline.action,winner,readings,
+            predicted=!isnothing(keep))
+    end
+    return nothing
+end
+
+function preservation_outcome(frozen,results,obs,after)
+    (;review,request)=frozen
+    q=get(results,frozen.question,nothing)
+    isnothing(q) && error("A diagnosed preparation lost its control receipt")
+    boundary=receipt_query_boundary(obs,after)
+    menu=boundary.reason==:continuous && after.state=="NOT_FINISHED" &&
+        all(==(boundary.before_size),boundary.sizes) ? after.available_actions : nothing
+    missing=isnothing(menu) ? nothing :
+        [i for (i,r) in enumerate(request["requirements"]) if r["action"]["id"] ∉ menu]
+    status=q.scope_conflict || q.status==:unread || isnothing(missing) ? "unread" :
+        q.status==:refuted ? "original_refuted" : get(q.result,:preparation,nothing)!=proven ? "preparation_pending" :
+        isempty(missing) ? "preserved" : "lost_availability"
+    return (;review.id,review.window,frozen.question,status,missing,review.predicted,
+        changed=review.baseline!=review.winner,source_outside=q.source_outside)
 end
 
 function diagnosis_construction_requests(state,interventions,window)
@@ -222,6 +354,36 @@ function schedule_window_diagnoses(store,old,proposed,enabled)
         history_traces=Dict(scope=>sort!(collect(traces)) for (scope,traces) in history_traces))
 end
 
+function prune_preservation_requests(schedule,interventions)
+    revoked=Dict{Tuple{String,String},String}()
+    for row in interventions
+        for r in Iterators.flatten((something(row.qualifications,()),get(row,:role_withdrawals,())))
+            change=get(r,"withdrawal",nothing)
+            isnothing(change) || (revoked[(r["scope"],change["grant"])]=row.event)
+        end
+    end
+    kept=Any[]
+    removed=NamedTuple[]
+    seen=Dict{String,String}()
+    for request in schedule.pending_requests
+        if response_field(request,:owner)=="preservation"
+            id=response_field(request,:id)
+            requirements=response_field(request,:requirements)
+            key=response_digest([response_field(request,:goal),response_field(request,:context),requirements])
+            causes=sort!(unique!([revoked[pair] for r in requirements
+                for pair in ((response_field(r,:scope),response_field(r,:grant)),) if haskey(revoked,pair)]))
+            if !isempty(causes) || haskey(seen,key)
+                push!(removed,(;id,causes,retained=isempty(causes) ? seen[key] : nothing))
+                continue
+            end
+            seen[key]=id
+        end
+        push!(kept,request)
+    end
+    retired=sort!(union(schedule.retired_requests,String[r.id for r in removed]))
+    return merge(schedule,(pending_requests=kept,retired_requests=retired)),removed
+end
+
 function finalized_window_request_feedback(store,finished)
     proof=parse_json(String(read_blob(store,finished.proof)))
     proof["event"]==finished.event && proof["verdict"]==finished.verdict ||
@@ -230,10 +392,11 @@ function finalized_window_request_feedback(store,finished)
     blob_path(store,check_seal)
     if haskey(proof,"window_request_feedback")
         summary=proof["window_request_feedback"]
-        proof["stage"]=="event_fit" && proof["necessary_complete"]===true && summary["version"]===1 ||
+        proof["stage"]=="event_fit" && proof["necessary_complete"]===true && summary["version"] in (1,2) ||
             error("Invalid window request feedback proof")
         return (;construction=window_feedback_outcome(summary["construction"]),
-            history=window_feedback_outcome(summary["history"]))
+            history=window_feedback_outcome(summary["history"]),
+            preservation=window_feedback_outcome(get(summary,"preservation",nothing)))
     end
     event=read_json(store_path(store,"events",finished.event*".json"))
     raw=read(store_path(store,"checks",event["command_ref"]*".json"),String)
@@ -247,10 +410,11 @@ function settled_diagnosis_requests(store,progress,old)
     (isnothing(old) || isempty(old["pending_requests"])) && return old
     consumed=NamedTuple[]
     outstanding=Dict(r["id"]=>r for r in old["pending_requests"])
-    if any(r->r["owner"] in ("construction","history"),values(outstanding))
+    if any(r->r["owner"] in ("construction","history","preservation"),values(outstanding))
         for finished in progress.closed
             summary=finalized_window_request_feedback(store,finished)
-            for (owner,feedback) in (("construction",summary.construction),("history",summary.history))
+            for (owner,feedback) in (("construction",summary.construction),("history",summary.history),
+                    ("preservation",get(summary,:preservation,nothing)))
                 isnothing(feedback) && continue
                 id=feedback.id
                 request=pop!(outstanding,id,nothing)
@@ -339,7 +503,7 @@ end
 function next_window_diagnosis(store,event,phase,progress,prior,parent,run,release)
     isnothing(progress) && return nothing
     version=get(run,:diagnosis_version,0)
-    version in (1,2) || return nothing
+    version in (1,2,3) || return nothing
     old=prior===nothing ? nothing : settled_diagnosis_requests(store,progress,get(prior,"self_diagnosis",nothing))
     if !(phase in ("settled","cognitive_timeout","cognitive_failure")) ||
             event["action"]["id"]==0 && progress.counts["N"]>0 && !get(run,:diagnosis_final,false)
@@ -362,12 +526,22 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     identity=content_hash(codeunits(JSON.json([1,game,first_event,last_event])))
     enabled=get(run,:enforce_ordinary_closure,false)
     proposed=NamedTuple[]
+    problems=NamedTuple[]
     if phase=="settled"
+        if version>=3
+            invention=diagnosis_preservation_requests(store,interventions,identity)
+            problems=invention.problems
+            append!(proposed,invention.requests)
+        end
         append!(proposed,diagnosis_construction_requests(run.state,interventions,identity))
         append!(proposed,diagnosis_history_requests(store,get(run.state,:relations,nothing),interventions,identity))
         append!(proposed,exact_join_window_proposals(identity))
     end
     schedule=schedule_window_diagnoses(store,old,proposed,enabled)
+    removed=NamedTuple[]
+    if version>=3 && phase=="settled"
+        schedule,removed=prune_preservation_requests(schedule,interventions)
+    end
     pressure=diagnosis_pressure(interventions)
     record=(;schema_version=version,id=identity,game,first_event,last_event,start_step=isempty(receipts) ? 0 : prior_step+1,
         end_step=n,final,phase,raw_cutoff=event["event_id"],parent,source_sequence=event["sequence"],
@@ -377,6 +551,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
         previous_consumptions=isnothing(old) ? () : get(old,"last_consumptions",()),
         previous_record=isnothing(old) ? nothing : old["record"], revision,
         frozen=!enabled,collection_ns=Int(time_ns()-start_ns))
+    version>=3 && (record=merge(record,(;preservation_problems=problems,preservation_retirements=removed)))
     serialized=JSON.json(Vector{UInt8},record)
     written=time_ns()
     ref=write_blob(store,serialized)

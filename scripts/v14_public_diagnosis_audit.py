@@ -19,7 +19,7 @@ def diagnosis_records(public, snapshot):
     for ref, publication in snapshot["window_evidence"]["diagnoses"].items():
         raw = public_blob(public, ref)
         record = json.loads(raw)
-        if (record["schema_version"] not in (1, 2) or record["parent"] != publication["parent"]
+        if (record["schema_version"] not in (1, 2, 3) or record["parent"] != publication["parent"]
                 or record["raw_cutoff"] != publication["event"] or record["source_sequence"] != publication["sequence"]
                 or record["phase"] != publication["phase"] or len(raw) != publication["bytes"]
                 or record["id"] != window_identity(record["game"],record["first_event"],record["last_event"])):
@@ -58,6 +58,156 @@ def physical_window_delta(current, previous):
     return dict(status="from_process_start" if previous is None else "between_committed_windows",
                 generation=current["generation"], by_lane=counts, unfinished_at_cutoff=current["unfinished"],
                 elapsed_ns=None if previous is None else current["elapsed_ns"]-previous["elapsed_ns"])
+
+
+def preservation_problem(needs, strategies):
+    from scripts.v14_public_validation import minimal_distinction_cover
+
+    if not strategies:
+        return "no_success", None
+    if not needs:
+        return "no_other_use", None
+    if any(r["menu"] is None for r in strategies):
+        return "await_readable_menu", None
+    losses = [[i for i, need in enumerate(needs, 1) if need["action"]["id"] not in r["menu"]] for r in strategies]
+    cover = minimal_distinction_cover(losses, [s["event"] for s in strategies])
+    return ("new_requirement" if cover["status"] == "covered" else "reuse_available"), cover
+
+
+def successor_menu(action):
+    public = action["receipt"]["public"]
+    if (public["after"]["state"] != "NOT_FINISHED"
+            or public["after"]["levels_completed"] != public["before"]["levels_completed"]
+            or any(p["changed"] is None for p in public["phases"])):
+        return None
+    return sorted(public["after"]["available_actions"])
+
+
+def checked_preservation_proposals(actions, body, adjudicated, requests):
+    cohorts = {}
+    unavailable = []
+    for action in actions if body["phase"] == "settled" else ():
+        ref = action["event"]
+        if ref not in adjudicated:
+            continue
+        audit = action.get("audit")
+        if audit is None:
+            unavailable.append(ref)
+            continue
+        arb = audit["arbitration"]
+        choice = arb["choice"] or {}
+        if choice.get("source") != "public_goal":
+            continue
+        for item in audit["controls"]:
+            answer = item["receipt"]
+            if (answer["participation"] != "dispatch" or answer["status"] != "supported"
+                    or answer["scope_conflict"] or not answer["source_outside"]
+                    or answer["result"].get("preparation") != "proven"):
+                continue
+            if not item["verified"] or not arb["ranking_verified"]:
+                unavailable.append(ref)
+            use, = [c["control_use"] for c in audit["before"]["uses"] if c["question"] == choice["question"]]
+            d = use["definition"]
+            goal = d["target"]["goal"]
+            context = digest(d["context"])
+            ready = set(arb["ranking_ready"])
+            needs = {}
+            for p in arb["candidates"]:
+                u = p.get("control_use") or {}
+                if (p["question"] not in ready or not p["ready"] or not p["control"] or u.get("mode") != "adopt"
+                        or p["action"] == choice["action"] or p["source"] == "public_goal" and p["subject"][0] == goal):
+                    continue
+                needs[p["question"]] = dict(question=p["question"], action=p["action"], scope=u["scope"], grant=u["grant"])
+            ordered = [needs[q] for q in sorted(needs)]
+            if not set(needs) <= {p["question"] for p in audit["verified_grants"]}:
+                unavailable.append(ref)
+            key = digest([goal, context, ordered])
+            scope = cohorts.setdefault(key, dict(cohort=key, goal=goal, context=context, needs=ordered, strategies=[]))
+            scope["strategies"].append(dict(event=ref, action=choice["action"], scope=use["scope"],
+                                            group=answer["group"], menu=successor_menu(action)))
+    problems, proposals = [], []
+    for key in sorted(cohorts):
+        row = cohorts[key]
+        status, cover = preservation_problem(row["needs"], row["strategies"])
+        row.update(status=status, cover=cover)
+        problems.append(row)
+        if status == "new_requirement":
+            identity = digest(["preserve_legal_commands", body["id"], row])
+            proposals.append(dict(id=identity, window=body["id"], owner="preservation", goal=row["goal"],
+                                  context=row["context"], cohort=key,
+                                  requirements=[row["needs"][j-1] for j in cover["selected"]]))
+    actual = [r for r in body["proposals"] if r["owner"] == "preservation"]
+    if all(a.get("audit") is not None for a in actions) and (problems != body["preservation_problems"] or proposals != actual):
+        raise ValueError("Preservation diagnosis changed a success, a lost command or its private witness")
+    pending = {k: v for k, v in requests.items() if v["owner"] == "preservation"}
+    if not body["frozen"]:
+        pending.update((r["id"], r) for r in actual)
+    revoked, seen, removed = {}, {}, []
+    for action in actions if body["phase"] == "settled" else ():
+        audit = action.get("audit")
+        if audit is None or action["event"] not in adjudicated:
+            continue
+        for row in [r["receipt"] for r in audit["controls"]] + list(audit["role_withdrawals"]):
+            change = row.get("withdrawal")
+            if change is not None:
+                revoked[row["scope"], change["grant"]] = action["event"]
+    for identity in sorted(pending) if body["phase"] == "settled" else ():
+        req = pending[identity]
+        causes = sorted({revoked[r["scope"], r["grant"]] for r in req["requirements"]
+                         if (r["scope"], r["grant"]) in revoked})
+        key = digest([req["goal"], req["context"], req["requirements"]])
+        if causes or key in seen:
+            removed.append(dict(id=identity, causes=causes, retained=None if causes else seen[key]))
+            del pending[identity]
+        else:
+            seen[key] = identity
+    if unavailable and any(a.get("audit") is None for a in actions):
+        return dict(sources_unverified=sorted(set(unavailable)), verified=None)
+    if (removed != body["preservation_retirements"] or
+            [pending[k] for k in sorted(pending)] != [p for p in body["pending_requests"] if p["owner"] == "preservation"]):
+        raise ValueError("Preservation request admission changed between windows")
+    return dict(sources_unverified=sorted(set(unavailable)), verified=len(proposals) if not unavailable else None, retired=removed)
+
+
+def checked_preservation_consumer(action, requests):
+    audit = action.get("audit")
+    if audit is None:
+        return None
+    arb = audit["arbitration"]
+    review = (arb["comparison"] or {}).get("preservation")
+    frozen = audit["window_preservation"]
+    feedback = audit["window_preservation_feedback"]
+    candidates = [r for k, r in sorted(requests.items()) if r["owner"] == "preservation"
+                  and r["context"] == audit.get("preservation_context")]
+    if candidates != arb["preservation_requests"]:
+        raise ValueError("A preparation changed the pending requests at its public prefix")
+    if candidates and not arb["ranking_verified"]:
+        raise ValueError("An active preservation question lost its frozen policy comparison")
+    if review is None:
+        if frozen is not None or feedback is not None:
+            raise ValueError("A preservation outcome has no original comparison")
+        return None
+    choice = arb["choice"]
+    request = requests.get(review["id"])
+    if (not arb["ranking_verified"] or request is None or request not in candidates
+            or frozen != dict(request=request, review=review, question=choice["question"])):
+        raise ValueError("A later policy did not consume the original preservation question")
+    item, = [r for r in audit["controls"] if r["receipt"]["question"] == choice["question"]]
+    q = item["receipt"]
+    menu = successor_menu(action)
+    missing = None if menu is None else [i for i, r in enumerate(request["requirements"], 1) if r["action"]["id"] not in menu]
+    status = ("unread" if q["scope_conflict"] or q["status"] == "unread" or missing is None else
+              "original_refuted" if q["status"] == "refuted" else
+              "preparation_pending" if q["result"].get("preparation") != "proven" else
+              "lost_availability" if missing else "preserved")
+    expected = dict(id=review["id"], window=review["window"], question=choice["question"], status=status,
+                    missing=missing, predicted=review["predicted"], changed=review["baseline"] != review["winner"],
+                    source_outside=q["source_outside"])
+    if expected != feedback:
+        raise ValueError("A preservation question changed its original joint outcome")
+    external = {p["question"] for p in audit["verified_grants"]}
+    verified = item["verified"] and all(r["question"] in external for r in request["requirements"])
+    return dict(owner="preservation", event=action["event"], step=action["step"], verified=verified, **feedback)
 
 
 def checked_window_consumer(action, requests):
@@ -570,7 +720,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
     version = session.get("self_diagnosis_version", 0)
     if version == 0:
         return dict(status="predates_runtime_diagnosis")
-    if version not in (1, 2):
+    if type(version) is not int or version not in (1, 2, 3):
         raise ValueError("Unknown session diagnosis contract")
     routing=session.get("window_history_routing_version",1)
     if type(routing) is not int or routing not in (1,2):
@@ -648,7 +798,8 @@ def compare_runtime_diagnosis(public, snapshot, report):
             wait=checked_window_history_wait(public,action,requests)
             if wait:
                 scope["waiting"].append(wait)
-            for read in (checked_window_consumer(action,requests),checked_window_history_consumer(public,action,requests)):
+            for read in (checked_window_consumer(action,requests),checked_window_history_consumer(public,action,requests),
+                         checked_preservation_consumer(action,requests) if version>=3 else None):
                 if read:
                     scope["consumers"].append(read)
                     consumed.add(read["id"])
@@ -692,6 +843,8 @@ def compare_runtime_diagnosis(public, snapshot, report):
                 for offer in body["proposals"]:
                     if offer["owner"]=="history":
                         check_history_sources(public,offer,body)
+                if version>=3:
+                    comparison["preservation"] = checked_preservation_proposals(actions,body,adjudicated,requests)
                 checked_history_admissions(body,requests,consumed,history_traces)
                 physical = checked_computation_consumptions(body, requests)
                 scope["consumers"].extend(physical)
@@ -700,7 +853,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     adjudicated=sorted(adjudicated),
                     schema_version=version,
                     missing_interventions=[event for event in events if event not in rows],
-                    phase_observation_mismatches=phase_observation_mismatches(rows, actions) if version==2 else [],
+                    phase_observation_mismatches=phase_observation_mismatches(rows, actions) if version>=2 else [],
                     collection_ns=body["collection_ns"],decisions=body["proposals"], **comparison))
             current = variants[-1][1]["pressure"]["computation"]
             window["computation"]["window_counts"] = physical_window_delta(current,previous)
@@ -708,7 +861,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
             pending = {p["id"]:p for p in variants[-1][1]["pending_requests"]}
             if consumed.intersection(pending):
                 raise ValueError("Window diagnosis reissued a previously consumed request")
-            requests.update(pending)
+            requests = pending
         window["runtime_diagnosis"] = scope
     unknown = [identity for identity, variants in records.items() if variants[-1][1]["end_step"]!=0]
     if unknown:

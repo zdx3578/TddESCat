@@ -425,7 +425,7 @@ def checked_projected_inputs(proof, enabled, menus, transitions, root):
             raise ValueError("Joint roots do not cover their original alternatives")
 
 
-def projection_guarantees(proof):
+def projection_guarantees(proof, *, prepare_comparison=False):
     enabled = {row["state"]: set(map(tuple, row["actions"])) for row in proof["enabled"]}
     menus = {row["state"]: row["labels"] for row in proof["observations"]}
     transitions = {(row["state"], tuple(row["action"])): row for row in proof["transitions"]}
@@ -463,7 +463,7 @@ def projection_guarantees(proof):
     # The projection is built over finite concrete states. Ranks are least
     # fixed-point layers over observation beliefs, with no early root exit.
     for belief in pending:
-        reached = belief <= goal
+        reached = belief == goal if prepare_comparison else belief <= goal
         if reached:
             ranks[belief] = 0
         if reached and belief != root:
@@ -478,6 +478,8 @@ def projection_guarantees(proof):
             branches, _reads = successors(belief, action)
             if not branches:
                 missing = True
+                continue
+            if prepare_comparison and any(successors([s], action)[0].keys() != branches.keys() for s in belief):
                 continue
             complete.append(branches)
             for key in sorted(branches):
@@ -644,6 +646,52 @@ def comparison_scores(rows, scores, *, tradeoffs=False):
     return "fair_service", [0] * len(rows) if any(r["goal"] or r["science"] for r in rows) else scores
 
 
+def checked_preserving_choice(rows, order, counts, leaders, offers, ready, arbitration):
+    requests = arbitration.get("preservation_requests")
+    if not requests:
+        return None
+    first = order[0]
+    baseline = rows[first]
+    root = baseline["goal"]
+    if (root is None or root["guaranteed"] is None or root["guaranteed"] >= arbitration["remaining_actions"]
+            or any(r["science"] is not None or not r["goal"] or r["goal"]["domain"] != root["domain"]
+                   or r["goal"]["guaranteed"] is None for r in rows)):
+        return None
+    tied = []
+    for i in order:
+        row = rows[i]
+        key = tuple(row["action"])
+        p = leaders[key]
+        if (row["goal"]["guaranteed"] == root["guaranteed"] and counts[key] == counts[tuple(baseline["action"])]
+                and p["source"] == "public_goal" and p["control"] and p.get("root_consequence") == row["goal"]):
+            tied.append(row)
+    if baseline not in tied:
+        return None
+    live = {p["question"]: p for p in offers if p["question"] in ready and p["control"]
+            and (p.get("control_use") or {}).get("mode") == "adopt"}
+    for request in requests:
+        if request["goal"] != root["domain"]["goal_ref"]:
+            continue
+        needs = request["requirements"]
+        if not all(r["question"] in live and live[r["question"]]["action"] == r["action"]
+                   and all(live[r["question"]]["control_use"][k] == r[k] for k in ("scope", "grant")) for r in needs):
+            continue
+        proof = arbitration["planning_proofs"][root["domain"]["projection"]]
+        menus = {v["id"]: set(v["actions"]) for v in proof["projected_inputs"]["views"]}
+        readings = []
+        for row in tied:
+            states = sorted({s for b in row["goal"]["branches"] for s in b["belief"]})
+            if not states:
+                raise ValueError("A guaranteed preparation omitted all successor states")
+            common = set.intersection(*(menus[s] for s in states))
+            missing = [i for i, r in enumerate(needs, 1) if r["action"]["id"] not in common]
+            readings.append(dict(action=row["action"], states=states, missing=missing))
+        preserved = [r["action"] for r in readings if not r["missing"]]
+        return dict(id=request["id"], window=request["window"], baseline=baseline["action"],
+                    winner=preserved[0] if preserved else baseline["action"], readings=readings, predicted=bool(preserved))
+    return None
+
+
 def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False, arbitration=None, check_report=False):
     groups = {}
     for p in offers:
@@ -681,9 +729,11 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
         rows = checked_comparison_rows(groups, leaders, ready, arbitration)
         unit, scores = comparison_scores(rows, scores, tradeoffs=arbitration["action_comparison_version"] >= 2)
     order = sorted(range(len(keys)), key=lambda i: (-scores[i], -counts[keys[i]], keys[i]))
-    winner = keys[order[0]]
+    review = checked_preserving_choice(rows, order, counts, leaders, offers, ready, arbitration) if protected else None
+    winner = tuple(review["winner"]) if review else keys[order[0]]
     if comparison and check_report:
-        reason = ("only_in_service_domain" if len(order) == 1 else
+        reason = ("preserve_legal_commands" if winner != keys[order[0]] else
+                  "only_in_service_domain" if len(order) == 1 else
                   "comparison_value" if scores[order[0]] != scores[order[1]] else
                   "distinct_service" if counts[winner] != counts[keys[order[1]]] else "action_key")
         expected = dict(scope=scope, scopes=scopes, unit=unit, rows=rows,
@@ -691,6 +741,8 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                         winner=list(winner), reason=reason)
         if protected:
             expected.update(opportunities=constraints)
+        if review:
+            expected.update(preservation=review)
         if arbitration.get("comparison") != expected:
             raise ValueError("Joint action report differs from the original offers")
     return leaders[winner], scope, counts

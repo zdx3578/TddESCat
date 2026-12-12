@@ -271,7 +271,13 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
     order=sortperm(eachindex(keys_in_order);by=i->(-scores[i],-counts[keys_in_order[i]],keys_in_order[i]))
     winner=keys_in_order[first(order)]
     if !isnothing(comparison)
-        reason=length(order)==1 ? :only_in_service_domain : scores[order[1]]!=scores[order[2]] ?
+        review=preserving_root_choice(rows,order,counts,leaders,offers,service_ready,comparison_inputs)
+        if !isnothing(review)
+            winner=review.winner
+            comparison=merge(comparison,(;preservation=review))
+        end
+        reason=winner!=keys_in_order[first(order)] ? :preserve_legal_commands :
+            length(order)==1 ? :only_in_service_domain : scores[order[1]]!=scores[order[2]] ?
             :comparison_value : counts[winner]!=counts[keys_in_order[order[2]]] ? :distinct_service : :action_key
         comparison=merge(comparison,(;winner,reason))
     end
@@ -344,7 +350,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
                           action_comparison=false,action_tradeoffs=false,control_collection=false,
                           protect_opportunities=false,remaining_actions=typemax(Int),
-                          construction_offers=(),window_history=nothing,coverage_service=false)
+                          construction_offers=(),window_history=nothing,coverage_service=false,preservation=())
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
     scientific_tests = Dict{String,Vector{NamedTuple}}()
@@ -889,7 +895,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     coverage_start=coverage_service && fresh && isempty(priority) && isempty(branch_continuations) &&
         !any(p->p.question in round_ready && p.control,available) &&
         any(p->p.question in round_ready && unexplored_command_offer(p),available)
-    comparison_inputs=(;enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
+    comparison_inputs=(;preservation,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
         coverage_start,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
         remaining=remaining_actions)

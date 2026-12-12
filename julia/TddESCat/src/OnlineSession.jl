@@ -173,7 +173,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
-                 "effect_control_primary", "window_construction_request", "visual_preparation", "construction_use_lineage",
+                 "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage",
                  "action_domain_coverage_version", "abstract_query_obligations", "receipt_endpoint_reuse_version",
                  "action_object_contract_version")
     compact = content isa AbstractString
@@ -1042,6 +1042,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(effect_read_impacts) || (check_record["effect_read_impacts"]=effect_read_impacts)
     isempty(projection_learning) || (check_record["projected_learning"]=projection_learning)
     isnothing(window_construction_feedback) || (check_record["window_construction_feedback"]=window_construction_feedback)
+    preserved=get(decision_record,"window_preservation",nothing)
+    if !isnothing(preserved)
+        check_record["window_preservation_feedback"]=preservation_outcome(preserved,control_answers_by_question,obs,resulting.observation)
+    end
     waiting=get(ticket,:window_history_wait,nothing)
     isnothing(waiting) || (check_record["window_history_wait"]=waiting)
     request=get(ticket,:window_history_request,nothing)
@@ -2103,7 +2107,12 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         end
         receipt_goal=adopt_projected_receipts ? projected_receipt_goal(goal_cursor,item) : nothing
         window_requests=available_window_requests(rec.store,epoch.parent,
-            !frozen && get(session_contract,"self_diagnosis_version",0) in (1,2))
+            !frozen && get(session_contract,"self_diagnosis_version",0) in (1,2,3))
+        preservation=[r for r in window_requests if r["owner"]=="preservation"]
+        if !isempty(preservation)
+            present_context=response_digest(control_use_context(obs,live_history))
+            filter!(r->r["context"]==present_context,preservation)
+        end
         history_routing_version=get(session_contract,"window_history_routing_version",1)
         window_history=relation_tasks ? active_window_history_request(window_requests,relations,obs,context;
             routing_version=history_routing_version) : nothing
@@ -2121,7 +2130,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing,
             compatible_service_votes,receipt_frontier_routes,action_comparison,action_tradeoffs=action_comparison_version>=2,
             protect_opportunities=action_comparison && action_comparison_version==3,remaining_actions=remaining,
-            control_collection,construction_offers,window_history,coverage_service=coverage_service_version==1 && !frozen)
+            control_collection,construction_offers,window_history,preservation,coverage_service=coverage_service_version==1 && !frozen)
         arbitration = attach_phase_response(arbitration,phase_reader)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         prediction_started = time_ns()
@@ -2659,6 +2668,14 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;action_comparison_version,comparison=arbitration.action_comparison_report,arbitration.planning_proofs,
                         comparison_before=rec.before_ref,remaining_actions=remaining,arbitration.goal_rejections))
+            end
+            if action_comparison && !isempty(preservation)
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;preservation_requests=preservation))
+                review=get(arbitration.action_comparison_report,:preservation,nothing)
+                if !isnothing(review)
+                    request=only(r for r in preservation if r["id"]==review.id)
+                    decision_record["window_preservation"]=(;request,review,selected.question)
+                end
             end
             if coverage_service_version==1 && !frozen
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],

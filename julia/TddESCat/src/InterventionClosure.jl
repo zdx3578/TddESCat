@@ -750,9 +750,11 @@ function window_feedback_outcome(feedback)
 end
 
 function summarize_window_request_feedback(check)
-    return (;version=1,
+    summary=(;version=1,
         construction=window_feedback_outcome(get(check,"window_construction_feedback",nothing)),
         history=window_feedback_outcome(get(check,"window_history_feedback",nothing)))
+    preserved=window_feedback_outcome(get(check,"window_preservation_feedback",nothing))
+    return isnothing(preserved) ? summary : merge(summary,(version=2,preservation=preserved))
 end
 
 function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,compact,transitions=nothing,

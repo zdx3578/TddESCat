@@ -706,7 +706,8 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
     unresolved=any(g->g.reason in ("unexpanded_task_frontier","unmodeled_click_domain",
         "unproved_public_history_successor","unproved_sequential_interface"),projection.gaps)
     status = !certified || isnothing(solved.policy) && unresolved ? "incomplete" : solved.status
-    if status=="no_policy_in_scope" && length(projection.roots)>1
+    if status=="no_policy_in_scope" && (length(projection.roots)>1 ||
+            any(t->length(t.states)>1,values(projection.model.effects)))
         conflict=common_policy_conflict(projection.model,projection.roots,projection.goals,learned.queries)
         if conflict.status in (:conflict,:needs_operation)
             roots=projection.roots
@@ -714,8 +715,11 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
                 (;projected_inputs=projection_inputs(projection)))
             refinement=policy_read_refinement(projection.model,roots,projection.goals,learned.queries;initial=conflict)
             probes=policy_conflict_probes(projection.model,refinement)
-            query=(;conflict,proof,columns=[[q[id] for id in conflict.core] for q in learned.queries],refinement,probes)
-            push!(projection.gaps,(;state=first(conflict.core),action=nothing,reason="common_policy_conflict",query))
+            prepared=prepared_policy_probes(projection.model,roots,projection.goals)
+            if length(roots)>1 || !isempty(prepared)
+                query=(;conflict,proof,columns=[[q[id] for id in conflict.core] for q in learned.queries],refinement,probes,prepared)
+                push!(projection.gaps,(;state=first(conflict.core),action=nothing,reason="common_policy_conflict",query))
+            end
         else
             status="incomplete"
         end
@@ -1000,16 +1004,51 @@ function experiment_policy_record(projection,policy,target)
         states=experiment_state.(Ref(projection),sort!(collect(states))),nodes)))
 end
 
-function experiment_reachability(projection,target;depth=nothing,receipt_census=nothing,game=nothing)
+function projected_binding_reads(p,key,rules)
+    dependencies=copy(rules)
+    for r in p.census[key].receipts
+        r.rule in rules && union!(dependencies,r.reads)
+    end
+    union!(dependencies,filter(r->startswith(r,PROJECTED_REFUTATION_PREFIX),p.model.effects[key].dependencies))
+    return dependencies
+end
+
+function freeze_prepared_comparison!(proof,p,probe)
+    versions=Dict{String,String}()
+    for s in probe.belief
+        for ref in transition_view(p.model,s,probe.action).dependencies
+            versions[ref]=p.model.versions[ref]
+        end
+    end
+    # Freeze all alternatives, including those outside the tested pair.
+    # A later visit must still support this exact joint action relation.
+    for node in proof["nodes"]
+        action=isnothing(node["action"]) ? probe.action : Tuple(node["action"])
+        node["candidates"]=[p.census[(s,action)].candidates for s in node["belief"]]
+        node["bindings"]=[(;state=s,edge.rule,edge.expected,
+            versions=Dict(r=>p.model.versions[r] for r in projected_binding_reads(p,(s,action),Set([edge.rule]))),
+            successor=observable_successor(p.states[edge.target].frame,p.states[edge.target].actions))
+            for s in node["belief"] for edge in p.edges[(s,action)]]
+    end
+    proof["comparison"]=(;probe.belief,probe.action,versions)
+    return parse_json(JSON.json(proof))
+end
+
+function experiment_reachability(projection,target;depth=nothing,receipt_census=nothing,game=nothing,comparison=nothing)
     model=projection.model
-    target==1 && return (;status="achieved",proof=nothing)
-    goal=Set([target])
+    prepare_comparison=!isnothing(comparison)
+    target==1 && !prepare_comparison && return (;status="achieved",proof=nothing)
+    goal=prepare_comparison ? Set(comparison.belief) : Set([target])
     census_cache=Dict{Tuple{Int,ConcreteAction},Union{Nothing,Vector{NamedTuple}}}()
-    route=solve_policy(model,projection.roots,goal;abstract=false,depth)
+    route=solve_policy(model,projection.roots,goal;abstract=false,depth,prepare_comparison)
     while !isnothing(route.policy)
         finite_policy_certificate(model,route.policy,projection.roots,goal) ||
             return (;status="uncertified_policy",proof=nothing)
         proof=isnothing(route.policy.action) ? nothing : experiment_policy_record(projection,route.policy,target)
+        if prepare_comparison
+            (isnothing(proof) || isnothing(receipt_census)) && return (;status="incomplete",proof=nothing)
+            proof=freeze_prepared_comparison!(proof,projection,comparison)
+        end
         (isnothing(proof) || isnothing(receipt_census)) && return (;route.status,proof)
         states=Dict(s["id"]=>s for s in proof["states"])
         rejected=Tuple{Int,ConcreteAction}[]
@@ -1033,8 +1072,9 @@ function experiment_reachability(projection,target;depth=nothing,receipt_census=
         effects=copy(model.effects)
         foreach(key->delete!(effects,key),rejected)
         model=PlanningModel(model.states,model.enabled,effects,model.observations,model.versions)
-        route=solve_policy(model,projection.roots,goal;abstract=false,depth)
+        route=solve_policy(model,projection.roots,goal;abstract=false,depth,prepare_comparison)
     end
+    prepare_comparison && return (;route.status,proof=nothing)
     route.status=="no_policy_in_scope" || return (;route.status,proof=nothing)
     # A failure of the common-policy search may still permit an existential
     # route. A truncated public action census cannot establish unreachability.
@@ -1067,7 +1107,7 @@ function legal_projected_experiment(state,command)
 end
 
 function abstraction_experiment_offer(projection,decision,target,note,observations;remaining=nothing,
-                                      receipt_census=nothing,game=nothing)
+                                      receipt_census=nothing,game=nothing,comparison=nothing)
     command=Tuple(note["command"])
     reach=if !legal_projected_experiment(projection.states[target],command)
         (;status="target_action_unavailable",proof=nothing)
@@ -1075,7 +1115,7 @@ function abstraction_experiment_offer(projection,decision,target,note,observatio
         (;status="depth_limit",proof=nothing)
     else
         experiment_reachability(projection,target;depth=isnothing(remaining) ? nothing : remaining-1,
-            receipt_census,game)
+            receipt_census,game,comparison)
     end
     status=reach.status
     if status in ("policy","achieved")
@@ -1101,6 +1141,9 @@ end
 
 function experiment_preparation_reads(proof)
     reads=String[]
+    if haskey(proof,"comparison")
+        append!(reads,projected_receipt_dependencies(proof["comparison"]["versions"]))
+    end
     for node in proof["nodes"], scope in node["scopes"]
         append!(reads,projected_receipt_dependencies(scope["versions"]))
         for source in get(scope,"receipts",())
@@ -1159,10 +1202,17 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
     witnesses=NamedTuple[]
     if observable_successors && conflict_probes
         for gap in projection.gaps
-            gap.reason=="common_policy_conflict" && !isempty(gap.query.probes) || continue
+            gap.reason=="common_policy_conflict" || continue
             problem=semantic_hash(parse_json(JSON.json(gap.query)))
             for probe in gap.query.probes
+                probe.guaranteed==0 && continue
                 push!(witnesses,(;probe...,problem))
+            end
+            for probe in get(gap.query,:prepared,())
+                push!(witnesses,(;probe...,problem))
+            end
+            for probe in gap.query.probes
+                probe.guaranteed==0 && push!(witnesses,(;probe...,problem))
             end
         end
     end
@@ -1170,24 +1220,39 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
     append!(witnesses,sort!(ordinary;by=g->(g.state!=1,g.state,repr(g.action))))
     for witness in witnesses
         states = (witness.state,witness.other)
-        immediate=hasproperty(witness,:problem)
+        conflict=hasproperty(witness,:problem)
+        prepared=conflict && hasproperty(witness,:targets)
+        if prepared
+            # State 1 is the original unfactored decision. A loop back
+            # to that same input cannot establish a future distinction.
+            1 in witness.belief && continue
+            all(s->legal_projected_experiment(projection.states[s],witness.action),witness.belief) || continue
+            # The public prefix must apply to both sides. Never infer a
+            # contrast by comparing different history cells at the endpoint.
+            allsame=[experiment_state(projection,s) for s in witness.belief]
+            allequal([(v.frame,v.shape,v.actions,v.history,v.history_version) for v in allsame]) || continue
+            # A mechanism with multiple possible outcomes cannot be
+            # refuted by comparing just one of its bindings.
+            all(enumerate(states)) do (i,s)
+                edges=projection.edges[(s,witness.action)]
+                rules=Set(e.rule for e in edges if e.target==witness.targets[i])
+                !isempty(rules) && all(e->e.rule ∉ rules || e.target==witness.targets[i],edges)
+            end || continue
+        end
         # Both factored roots represent the actual public input. Their ids
         # distinguish hypotheses, not locations to navigate to.
-        target=immediate ? 1 : witness.state
+        target=conflict && !prepared ? 1 : witness.state
         comparisons = [begin
             scope = transition_view(projection.model,s,witness.action)
             source=experiment_state(projection,s)
             dependencies=scope.dependencies
-            if immediate
+            targets=prepared ? (witness.targets[i],) : scope.states
+            if conflict
                 # Never attribute the union of all possible successors to a
                 # narrowed binding. Carry only sources of the retained edges.
                 key=(s,witness.action)
-                rules=Set(e.rule for e in projection.edges[key])
-                dependencies=copy(rules)
-                for r in projection.census[key].receipts
-                    r.rule in rules && union!(dependencies,r.reads)
-                end
-                union!(dependencies,filter(r->startswith(r,PROJECTED_REFUTATION_PREFIX),scope.dependencies))
+                rules=Set(e.rule for e in projection.edges[key] if e.target in targets)
+                dependencies=projected_binding_reads(projection,key,rules)
             end
             row=Dict{String,Any}("state"=>s,"before"=>source.frame,"history"=>source.history,
                 "public_roles"=>projected_roles(projection.states[s].frame).roles,"domain"=>string(scope.domain),
@@ -1197,13 +1262,13 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
                 row["source_shape"]=source.shape
                 row["source_actions"]=source.actions
                 row["source_history_version"]=source.history_version
-                futures=[observable_successor(projection.states[t].frame,projection.states[t].actions) for t in scope.states]
+                futures=[observable_successor(projection.states[t].frame,projection.states[t].actions) for t in targets]
                 row["successors"]=sort!(unique(futures);by=successor_key)
             else
                 row["frames"]=sort!(unique([frame_key(projection.states[t].frame) for t in scope.states]))
             end
             row
-        end for s in states]
+        end for (i,s) in enumerate(states)]
         obligation = Dict{String,Any}(goal_query_record(goal))
         get!(() -> semantic_hash(obligation),obligation,"definition")
         reads = sort!(unique([ref for row in comparisons for ref in row["reads"]]))
@@ -1227,16 +1292,16 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
             continue
         end
         note=Dict{String,Any}("operation"=>"test_control_abstraction","status"=>"experimental","goal"=>obligation,
-                "phase"=>target==1 ? "intervention" : "preparation","event_reads"=>unique(events),
+                "phase"=>target==1 && !prepared ? "intervention" : "preparation","event_reads"=>unique(events),
                 "definition_reads"=>reads,"question"=>question,
                 "witness_state"=>witness.state,"competing_state"=>witness.other,"command"=>witness.action,
                 "comparisons"=>comparisons)
         observable_successors && (note["observable_successor_version"]=1)
-        if immediate
-            note["policy_conflict_probe"]=(;witness.problem,witness.state,witness.other,witness.action,
-                witness.guaranteed,witness.disjoint)
+        if conflict
+            note["policy_conflict_probe"]=witness
         end
-        offer=abstraction_experiment_offer(projection,decision,target,note,reachability;remaining,receipt_census,game)
+        offer=abstraction_experiment_offer(projection,decision,target,note,reachability;remaining,receipt_census,game,
+            comparison=prepared ? witness : nothing)
         isnothing(offer) || return offer
     end
     return nothing
@@ -1311,6 +1376,8 @@ function settle_experiment_preparation!(memory,note,marker,event,before,after,hi
     inputs=[s for (s,truth) in measured if truth==proven]
     before.levels_completed==proof["level"] && !isempty(inputs) ||
         error("Experiment preparation left its frozen input scope")
+    comparison=haskey(proof,"comparison")
+    comparison && inputs!=node["belief"] && error("Prepared comparison lost a live explanation")
     boundary=receipt_query_boundary(before,after)
     next_history=[history;event["action"]["id"]]
     version=get(proof,"receipt_transition_contract",0)
@@ -1318,7 +1385,8 @@ function settle_experiment_preparation!(memory,note,marker,event,before,after,hi
     known=conditioned ? preparation_targets(node,inputs) : nothing
     possible=conditioned ? preparation_targets(node,[s for (s,truth) in measured if truth!=disproven]) : nothing
     matched=Dict{Int,Set{Int}}()
-    unknown=version>=2 && boundary.reason ∉ (:continuous,:level_boundary)
+    unknown=comparison ? boundary.reason!=:continuous || after.state!="NOT_FINISHED" :
+        version>=2 && boundary.reason ∉ (:continuous,:level_boundary)
     if boundary.reason==:continuous && after.state=="NOT_FINISHED"
         for branch in node["branches"]
             next=branch["next"]
@@ -1327,7 +1395,10 @@ function settle_experiment_preparation!(memory,note,marker,event,before,after,hi
                 truth=experiment_state_match(states[t],after,next_history,after_history)
                 if truth==proven && (!conditioned || t in known)
                     push!(get!(Set{Int},matched,next),t)
-                elseif truth!=disproven
+                elseif truth!=disproven || comparison &&
+                        branch["label"]==semantic_hash(observable_successor(last(after.frames),after.available_actions))
+                    # A public answer that fits while a history read has
+                    # changed is not a refutation of the predicted frame.
                     unknown=true
                 end
             end
@@ -1364,6 +1435,18 @@ function live_distinction_projection(knowledge,item,obs,history)
         review_successors=get(item,:review_successors,false),state_history=get(item,:state_history,nothing)).contract
 end
 
+function prepared_bindings_current(knowledge,item,obs,history,state_history,node)
+    current=projected_alternatives(knowledge,item,obs,history;state_history)
+    current.complete || return false
+    frozen_candidates=semantic_hash(parse_json(JSON.json(current.census.candidates)))
+    all(c->semantic_hash(c)==frozen_candidates,node["candidates"]) || return false
+    frozen=Set(semantic_hash((;rule=row["rule"],expected=row["expected"],successor=row["successor"]))
+        for row in node["bindings"])
+    observed=Set(semantic_hash((;c.contract.rule,c.choice.expected,
+        successor=observable_successor(c.contract.frame,c.contract.coverage.next_actions))) for c in current.alternatives)
+    return !isempty(frozen) && frozen==observed
+end
+
 function abstraction_followup(knowledge,decision,obs,history,before_ref;remaining=nothing,receipt_census=nothing)
     memory=knowledge.projections
     record=get(memory.abstraction_trials,before_ref,nothing)
@@ -1390,6 +1473,12 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
     evaluated=[(s,experiment_state_match(states[s],obs,history,state_history)) for s in scope]
     inputs=Set{Int}(s for (s,truth) in evaluated if truth==proven)
     isempty(inputs) && return nothing
+    comparison=get(proof,"comparison",nothing)
+    if !isnothing(comparison)
+        inputs==Set(node["belief"]) || return nothing
+        preparing || (node["belief"]==comparison["belief"] && Tuple(original["command"])==Tuple(comparison["action"])) ||
+            return nothing
+    end
     active=Dict(a.rule.id=>active_id(a) for a in knowledge.active)
     refutations=Dict{String,Union{Nothing,String}}()
     function valid_versions(versions)
@@ -1409,6 +1498,7 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
     else
         get(active,original["rule"],nothing)==original["version"] || return nothing
     end
+    isnothing(comparison) || valid_versions(comparison["versions"]) || return nothing
     version=get(proof,"receipt_transition_contract",0)
     conditioned=version in (1,2,3)
     version==3 && isnothing(receipt_census) && return nothing
@@ -1444,7 +1534,13 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
     command=Tuple(preparing ? node["action"] : original["command"])
     selected=findfirst(it->action_key(it.action)==command,decision.ranked)
     isnothing(selected) && return nothing
-    if preparing
+    if !isnothing(comparison)
+        # Re-read all alternatives even at the terminal intervention. A
+        # changed menu, withdrawn edge or new rival retires this route.
+        width=maximum(s->length(states[s]["history"]),possible)
+        prefix=last(history,min(width,length(history)))
+        prepared_bindings_current(knowledge,decision.ranked[selected],obs,prefix,state_history,node) || return nothing
+    elseif preparing
         width=maximum(s->length(states[s]["history"]),possible)
         contract=live_distinction_projection(knowledge,decision.ranked[selected],obs,last(history,min(width,length(history))))
         projection_allowed(contract;require_actions=true) || return nothing
@@ -1538,6 +1634,12 @@ function observe_abstraction_trial!(memory, note, command, event, before, after,
             scope=preparation_input_states(memory,note,proof,before_ref)
             target=proof["target"]
             state=only(s for s in proof["states"] if s["id"]==target)
+            if haskey(proof,"comparison")
+                scope==proof["comparison"]["belief"]==proof["nodes"][marker.node]["belief"] &&
+                    Tuple(note["command"])==Tuple(proof["comparison"]["action"]) &&
+                    all(c->comparison_source_matches(c,last(before.frames),before.available_actions,history,before_history),
+                        note["comparisons"]) || error("Prepared comparison lost its original pair")
+            end
             action_key(command)==Tuple(note["command"]) && before.levels_completed==proof["level"] &&
                 target in scope && isnothing(proof["nodes"][marker.node]["action"]) &&
                 experiment_state_match(state,before,history,before_history)==proven ||
@@ -1674,9 +1776,13 @@ function projection_refutation(memory,row)
         isnothing(proof) && return nothing
         node=proof["nodes"][result["node"]]
         states=Dict(s["id"]=>s for s in proof["states"])
-        scopes=map(filter(s->s["state"] in result["inputs"],node["scopes"])) do scope
+        # A refuted joint preparation excludes only the witnessed
+        # (rule, successor) pairs, never their Cartesian product.
+        records=haskey(proof,"comparison") ? node["bindings"] : node["scopes"]
+        scopes=map(filter(s->s["state"] in result["inputs"],records)) do scope
             state=states[scope["state"]]
-            successors=[(;frame=states[i]["frame"],shape=states[i]["shape"],actions=states[i]["actions"]) for i in scope["targets"]]
+            successors=haskey(scope,"successor") ? [scope["successor"]] :
+                [(;frame=states[i]["frame"],shape=states[i]["shape"],actions=states[i]["actions"]) for i in scope["targets"]]
             return (;frame=state["frame"],shape=state["shape"],actions=state["actions"],history=state["history"],
                 history_version=state["history_version"],versions=scope["versions"],successors)
         end

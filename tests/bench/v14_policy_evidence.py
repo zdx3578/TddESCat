@@ -650,6 +650,18 @@ def checked_experiment_policy(proof, note, event, prior, receipt, refutations=No
         raise ValueError("Preparation changed the observable distinction target")
     pending = [root]
     visited, sources, used_states = set(), set(), set()
+    endpoint = proof.get("comparison")
+    required_belief = {target}
+    if endpoint is not None:
+        required_belief = set(endpoint["belief"])
+        if (version != 3 or target not in required_belief or endpoint["action"] != note["command"]
+                or endpoint["belief"] != note["policy_conflict_probe"]["belief"]
+                or any(any(states[s][k] != states[target][k] for k in
+                           ("frame","shape","actions","history","history_version")) for s in required_belief)):
+            raise ValueError("Future comparison requires a single public input for both predictions")
+        sources.update(checked_projection_refutation_reads(endpoint["versions"], states[target], note["command"],
+                                                           event, prior, receipt, refutations))
+        sources.update(key for key, value in endpoint["versions"].items() if key == value)
     while pending:
         index = pending.pop()
         if index in visited:
@@ -659,7 +671,7 @@ def checked_experiment_policy(proof, note, event, prior, receipt, refutations=No
         belief = set(node["belief"])
         used_states.update(belief)
         if node["action"] is None:
-            if belief != {target} or node["rank"] or node["scopes"] or node["branches"]:
+            if belief != required_belief or node["rank"] or node["scopes"] or node["branches"]:
                 raise ValueError("Distinction policy has an unfulfilled leaf")
             continue
         command = node["action"]
@@ -678,8 +690,8 @@ def checked_experiment_policy(proof, note, event, prior, receipt, refutations=No
                 sources.update(confirmed_preparation_reads(receipt_census,prior["game_id"],proof["level"],
                     states[s],command,[states[t] for t in scope["targets"]],frozen=scope["receipts"]))
             supported = set()
-            for ref, version in scope["versions"].items():
-                if ref != version:
+            for ref, dependency_version in scope["versions"].items():
+                if ref != dependency_version:
                     continue
                 witness, after = receipt(ref)
                 if witness["sequence"] >= event["sequence"]:
@@ -755,6 +767,7 @@ def checked_projected_continuations(decision, event, prior, receipt, prepared, b
         identity = [use, expected["question"], phase, expected["digest"], next_node]
         question = candidate["question"]
         if (mark != expected or candidate["source"] != "public_goal" or candidate["subject"] != use
+                or candidate.get("policy_conflict_probe") != original.get("policy_conflict_probe")
                 or question != semantic_digest(["public_goal", identity])
                 or command != [action["id"], action.get("x", -1), action.get("y", -1)]):
             raise ValueError("Projected continuation changed the frozen experiment or successor node")
@@ -764,6 +777,11 @@ def checked_projected_continuations(decision, event, prior, receipt, prepared, b
                 or not observed or not projected_command_legal({"actions": prior["available_actions"]}, command)
                 or not preparing and proof["target"] not in observed):
             raise ValueError("Projected continuation has no legal action in its confirmed state")
+        if "comparison" in proof:
+            live, = (c for c in decision["candidates"] if c["action"] == action)
+            if (observed != node["belief"] or
+                    any(row != live["projected_sources"] for row in node["candidates"])):
+                raise ValueError("Prepared comparison changed its input hypotheses or live binding versions")
         if proof.get("receipt_transition_contract")==3:
             possible=[s for s in inputs if projected_state_observed(states[s],previous,prior,receipt) and
                       (before_version is None or states[s]["history_version"] in (None,before_version))]
@@ -890,6 +908,8 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
     inputs = [s for s, value in readings.items() if value is True]
     if prior["state"] != "NOT_FINISHED" or prior["levels_completed"] != proof["level"] or not inputs:
         raise ValueError("Prepared action escaped its frozen before-state")
+    if "comparison" in proof and inputs != node["belief"]:
+        raise ValueError("Prepared comparison discarded an unread competing input")
     live = transition_condition_continuous(event, prior, response)
     found = check.get("abstraction_feedback")
     frame = response["frame"][-1]
@@ -900,7 +920,8 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
         certain = {t for row in node["scopes"] if row["state"] in inputs for t in row["targets"]}
         matches = defaultdict(set)
         boundary = receipt_boundary(event,prior,response)
-        unknown = version>=2 and boundary not in ("continuous","level_boundary")
+        unknown = ((boundary != "continuous" or response["state"] != "NOT_FINISHED") if "comparison" in proof
+                   else version>=2 and boundary not in ("continuous","level_boundary"))
         if live and response["state"] == "NOT_FINISHED":
             for branch in node["branches"]:
                 next_node = branch["next"]
@@ -910,7 +931,8 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
                     answer = measured(s, event["event_id"], response, after_version)
                     if answer is True and (not conditioned or s in certain):
                         matches[next_node].add(s)
-                    elif answer is not False:
+                    elif answer is not False or ("comparison" in proof and
+                            branch["label"] == semantic_digest(observable_successor(response))):
                         unknown = True
         successor = next(iter(matches)) if len(matches) == 1 and not unknown else None
         status = "confirmed" if successor is not None else "unread" if unknown or matches else "refuted"
@@ -925,10 +947,12 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
         if found != expected:
             raise ValueError("Preparation feedback disagrees with the confirmed public successor")
         if version>=2 and status=="refuted":
+            records = node["bindings"] if "comparison" in proof else node["scopes"]
             register([dict({k:states[row["state"]][k] for k in ("frame","shape","actions","history","history_version")},
                            versions=row["versions"],
-                           successors=[{k:states[t][k] for k in ("frame","shape","actions")} for t in row["targets"]])
-                      for row in node["scopes"] if row["state"] in inputs])
+                           successors=[row["successor"]] if "comparison" in proof else
+                            [{k:states[t][k] for k in ("frame","shape","actions")} for t in row["targets"]])
+                      for row in records if row["state"] in inputs])
         prepared[event["event_id"]] = (proof, states, nodes, refs, original, origin, successor, successor_scope)
         outcome = ("pending" if status == "unread" else "resolved", "experiment_preparation_" + status)
     else:

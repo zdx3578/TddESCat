@@ -584,6 +584,56 @@ def count_necessity(bound):
                 requirements=len(clauses), digest=semantic_digest(cover["requirements"]))
 
 
+def derived_count_keys(rows, width, groups, distinct, *, identity_only=False):
+    """Reconstruct collisions directly from ordered source tuples, independent of the execution state."""
+    base = list(dict.fromkeys([*groups, *distinct]))
+    omitted = [i for i in range(width) if i not in base]
+    n = len(rows)
+    if not identity_only and (not omitted or n < 2):
+        return dict(status="no_reduction")
+    if width > 16 or n > 4096 or n*width > 32768:
+        return dict(status="work_limit")
+    ordered = sorted(rows, key=key)
+
+    def cover_for(fixed, candidates, target):
+        requirements, sources = [], []
+        while len(sources) <= 64:
+            cover = minimal_distinction_cover(requirements, sources)
+            selected = [candidates[i-1] for i in cover["selected"]]
+            partition = {}
+            for i, row in enumerate(ordered):
+                group = tuple(row[c] for c in fixed+selected)
+                j = partition.setdefault(group, i)
+                if any(ordered[j][c] != row[c] for c in target):
+                    requirements.append([k for k,c in enumerate(candidates,1) if ordered[j][c] != row[c]])
+                    sources.append([j+1,i+1])
+                    break
+            else:
+                return selected, cover
+        return None
+
+    first = cover_for(base, omitted, omitted)
+    if first is None:
+        return dict(status="work_limit")
+    extra, identity = first
+    if identity_only:
+        return dict(selected=extra, proof=identity)
+    retained = base + extra
+    residual = [i for i in omitted if i not in extra]
+    if not residual:
+        return dict(status="all_columns", identity=identity)
+    second = cover_for([], retained, residual)
+    if second is None:
+        return dict(status="work_limit")
+    determinant, decoder = second
+    entries = len({tuple(row[c] for c in determinant) for row in rows})
+    original = n*(width+1)
+    encoded = (n*(len(retained)+1) if extra else 0) + entries*(len(determinant)+len(residual)+1)
+    layout = dict(retained=retained, residual=residual, determinant=determinant, indexed=bool(extra))
+    return dict(status="lossless" if encoded<original else "not_smaller", layout=layout, identity=identity,
+                decoder=decoder, entries=entries, original=original, encoded=encoded)
+
+
 def checked_count_method(info):
     update, method, layout = info["count_update"], info["count_method"], info["layout"]
     certificate, omitted = update["certificate"], update["omitted"]
@@ -654,8 +704,23 @@ def checked_count_method(info):
         verify(key(certificate.get("necessity")) == key(necessity) and necessity["status"] == "covered" and
                necessity["selected"] == [list(candidates).index(selected) + 1],
                "Grouped count lost its minimal cover or private distinction")
-    verify(selected == certificate["selected"] == method["state"] and method["status"] == "selected" and
-           method["initialize"] == "group_live_rows" and method["update"] == "change_effective_rows" and
+    synthesized = update.get("count_synthesis_version", 0)
+    verify(type(synthesized) is int and synthesized in (0,1), "Unknown count synthesis version")
+    encoding = None
+    if synthesized:
+        rows = [tuple(row["values"]) for row in info["inputs"][0]["rows"]]
+        derived = derived_count_keys(rows, len(columns), layout["groups"], layout["distinct"])
+        verify(key(derived) == key(update["derivation"]), "Incorrect count collision, decoder, or retained column cost")
+        if derived["status"] == "lossless":
+            encoding = derived["layout"]
+            verify(selected == "row_witnesses" and method["encodes"] == selected and
+                   key(method["encoding"]) == key(encoding), "Count method lost a necessary unprojected column")
+        verify(update["predecessor_program"] == (None if update["change"] is None else method["program"]["ref"]),
+               "Count update changed its predecessor's compiled state layout")
+    verify(selected == certificate["selected"] and method["state"] == ("keyed_witnesses" if encoding else selected)
+           and method["status"] == "selected" and
+           method["initialize"] == ("encode_live_rows" if encoding else "group_live_rows") and
+           method["update"] == ("change_encoded_rows" if encoding else "change_effective_rows") and
            method["changes"] == ["insert", "delete", "replace_proof"] and
            method["required"] == ["proofs", "input_completion", "domain_completion"] and
            method["side_inputs"] == ["current_operand_rows", "current_group_rows", "current_completion_proofs"],
@@ -665,15 +730,18 @@ def checked_count_method(info):
     verify(method["inverse"] == inverse, "Grouped count changed how its projection reconstructs row identity")
     if update["evidence_version"] >= 3:
         domain = info["inputs"][1]["columns"]
-        expected = count_method_program(columns, domain, layout, selected, inverse)
-        verify(method["program"] == expected and
+        expected = count_method_program(columns, domain, layout, method["state"], inverse, encoding)
+        verify(key(method["program"]) == key(expected) and
                method["executed"] == ("initial" if update["change"] is None else "step"),
                "Grouped count executed a different typed support body")
 
 
-def count_method_program(columns, domain, layout, selected, inverse):
+def count_method_program(columns, domain, layout, selected, inverse, encoding=None):
     layout = dict(columns=columns, domain=domain, groups=layout["groups"], distinct=layout["distinct"],
                   state=selected, inverse=inverse)
+    version = "count-support-v2" if encoding else "count-support-v1"
+    if encoding:
+        layout["encoding"] = encoding
 
     def relation_sort(header):
         return "rel_" + semantic_digest(dict(kind="relation", version="relation-columns-v1", columns=header))
@@ -685,10 +753,10 @@ def count_method_program(columns, domain, layout, selected, inverse):
         return dict(kind="Param", index=index)
 
     operand, group_domain = map(relation_sort, (columns, domain))
-    grouped, state, row_stream, edits, change = (
-        "prog_" + semantic_digest(["count-support-v1", name, layout])
-        for name in ("groups", "state", "rows", "edits", "change")
-    )
+    def nominal(name):
+        return "prog_" + semantic_digest([version, name, layout])
+
+    grouped, state, row_stream, edits, change = map(nominal, ("groups", "state", "rows", "edits", "change"))
     ports = {}
 
     def port(name, inputs, output):
@@ -697,17 +765,31 @@ def count_method_program(columns, domain, layout, selected, inverse):
 
     group = port("group_live_rows", [operand, group_domain], grouped)
     compare = port("compare_live_rows", [row_stream, operand], edits)
-    apply = port("apply_live_row_edits", [state, edits, group_domain], change)
-    stream = port("read_" + selected, [state], row_stream)
+    validated = nominal("decoded-edits") if encoding else edits
+    apply = port("apply_live_row_edits", [state, validated, group_domain], change)
+    stream = port("decode_keys" if encoding else "read_" + selected, [state], row_stream)
+    delta = call(compare, call(stream, param(0)), param(1))
     grouped_body = call(group, param(0), param(1))
-    if selected == "projected_witnesses":
+    if encoding:
+        dictionary, index = map(nominal, ("decoder", "index"))
+        decoder = call(port("build_decoder", [operand], dictionary), param(0))
+        if encoding["indexed"]:
+            keys = call(port("index_keys", [operand], index), param(0))
+            init = call(port("bind_index", [grouped, dictionary, index], state), grouped_body, decoder, keys)
+        else:
+            init = call(port("bind_groups", [grouped, dictionary], state), grouped_body, decoder)
+        edit = "edit_index_and_decoder" if encoding["indexed"] else "edit_decoder"
+        delta = call(port(edit, [state, edits], validated), param(0), delta)
+    elif selected == "projected_witnesses":
         init = call(port("keep_projected_witnesses", [grouped], state), grouped_body)
     else:
         init = call(port("retain_row_witnesses", [grouped, operand], state), grouped_body, param(0))
     initial = dict(parameters=[operand, group_domain], result=state, body=init)
     step = dict(parameters=[state, operand, group_domain], result=change,
-                body=call(apply, param(0), call(compare, call(stream, param(0)), param(1)), param(2)))
-    material = dict(version="count-support-v1", initial=initial, step=step, ports=ports)
+                body=call(apply, param(0), delta, param(2)))
+    material = dict(version=version, initial=initial, step=step, ports=ports)
+    if encoding:
+        material["encoding"] = encoding
     return dict(material, ref=semantic_digest(material))
 
 
@@ -716,7 +798,9 @@ def checked_count_unresolved(info):
     verify(method["status"] == "unresolved" and info["backend"] == "finite" and
            method["purpose"] in ("observation", "prediction") and type(method["cutoff"]) is int,
            "Grouped count claimed an unproved method")
-    missing = [name for name, table in zip(("input", "domain"), info["inputs"]) if table["completion_ref"] is None]
+    missing = [name for name, table in zip(("input", "domain"), info["inputs"])
+               if table["completion_ref"] is None or method.get("count_synthesis_version")==1 and
+               not all(table[k] is True for k in ("enumerated","domain_complete","witnesses_complete"))]
     if method["reason"] == "missing_completion":
         verify(missing and method["missing"] == missing and not output["rows"] and
                output["closed"] is False and output["completion_ref"] is None,
@@ -734,6 +818,31 @@ def count_dependency_version(public):
     version = json.loads(data).get("count_dependency_version", 0)
     verify(type(version) is int and version in (0, 1), "Unsupported count dependency contract")
     return version
+
+
+def reconstructed_count_state(rows, classes, encoding):
+    """Recover each original row and proof from a projected support and an inferred finite decoder."""
+    keys, residual, lookup = (encoding[k] for k in ("retained", "residual", "determinant"))
+    index, dictionary = {}, {}
+    for row, ref in rows.items():
+        compact = tuple(row[i] for i in keys)
+        verify(compact not in index, "Count support merged two independent source rows")
+        index[compact] = ref
+        selector = tuple(row[i] for i in lookup)
+        value = tuple(row[i] for i in residual)
+        previous, n = dictionary.get(selector, (value,0))
+        verify(value == previous, "A count decoder is not functional on the original operand")
+        dictionary[selector] = (value,n+1)
+    positions = keys+residual
+    rebuilt = {}
+    for compact, ref in index.items():
+        selector = tuple(compact[keys.index(i)] for i in lookup)
+        expanded = compact + dictionary[selector][0]
+        rebuilt[tuple(expanded[positions.index(i)] for i in range(len(positions)))] = ref
+    verify(rebuilt == rows, "Count projection cannot recover the original support")
+    indexed = sorted(index.items(), key=key) if encoding["indexed"] else None
+    entries = sorted(([selector,value,n] for selector,(value,n) in dictionary.items()), key=key)
+    return semantic_digest(["count-support-state-v2", classes, indexed, entries])
 
 
 def checked_count_snapshot(info, *, required_version=0):
@@ -806,7 +915,12 @@ def checked_count_snapshot(info, *, required_version=0):
                           for group, members in grouped.items()), key=key)
         retained = (sorted(([row, proof["witness"]] for row, proof in input_rows.items()), key=key)
                     if info["count_method"]["state"] == "row_witnesses" else None)
-        verify(update["state_digest"] == semantic_digest(["count-support-state-v1", classes, retained]),
+        if info["count_method"]["state"] == "keyed_witnesses":
+            expected_digest = reconstructed_count_state({r:p["witness"] for r,p in input_rows.items()},
+                                                        classes, info["count_method"]["encoding"])
+        else:
+            expected_digest = semantic_digest(["count-support-state-v1", classes, retained])
+        verify(update["state_digest"] == expected_digest,
                "Grouped count stored a different set of effective row witnesses")
     verify(result_rows.keys() == {g + (len(grouped.get(g, ())),) for g in domain_rows},
            "Grouped count differs from the full live input projection")
@@ -832,6 +946,8 @@ def checked_count_snapshot(info, *, required_version=0):
                                                   update["purpose"], layout, inputs]),
            "Grouped count changed its sealed operand snapshot or read sources")
     contract = (dependency, instance, scope, update["cutoff"], update["purpose"], layout, headers, [t["role"] for t in inputs])
+    if update.get("count_synthesis_version")==1:
+        contract += (info["count_method"]["program"]["ref"],)
     return dict(contract=contract, rows={r:p["witness"] for r,p in input_rows.items()},
                 values={(g,v) for g,classes in grouped.items() for v in classes}, completion=update["completion"])
 
@@ -904,6 +1020,108 @@ def checked_count_output_change(current, outputs, operations):
                     completion=dict(before=previous["completion"], after=current["completion"]))
     verify(key(expected) == key(transition["edits"]), "Count output changed a row, proof replacement, or completion edit")
     return "recomputed_output_transition"
+
+
+def count_projection_program(parent, count_sort, project_sort, constant, order, support_keys):
+    def nominal(name):
+        return "prog_" + semantic_digest(["count-projection-v1", name, count_sort, count_sort,
+                                          project_sort, constant, order])
+
+    def arg(i):
+        return dict(kind="Param", index=i)
+
+    def call(name, *args):
+        return dict(kind="Call", operator=name, args=args)
+
+    scoped = support_keys is not None
+    context = nominal("evaluation")
+    select = dict(parameters=[count_sort,count_sort,nominal("count-edits"),context], result=nominal("selection"),
+                  body=call("apply_select_edits",arg(0),arg(1),call("filter_count_edits",arg(2)),arg(3)))
+    params = [project_sort,count_sort,nominal("selected-edits"),context]
+    if scoped:
+        params.append(nominal(["projection-support",support_keys]))
+        transform = call("aggregate_project_edits",arg(3),arg(4),arg(2))
+    else:
+        transform = call("project_selected_edits",arg(2))
+    project = dict(parameters=params, result=nominal("projection"),
+                   body=call("apply_project_edits",arg(0),arg(1),transform,arg(3)))
+    program = dict(version="count-projection-v2" if scoped else "count-projection-v1",
+                   parent_method=parent, select=select, project=project)
+    if scoped:
+        program["support_keys"] = support_keys
+    return program
+
+
+def checked_count_projection(info, cutoff, original, sequence):
+    delta, order, output = info["count_delta"], info["layout"]["columns"], info["output"]
+    parent = delta["parent"]
+    selected, = info["inputs"]
+    previous, current = parent["before"], parent["current"]
+    verify(delta["version"]==1 and info["backend"]=="count_projection_delta" and previous!=current and
+           all(re.fullmatch("[a-f0-9]{64}", ref) for ref in (previous,current)), "Invalid projected count inputs")
+    results, snapshots, bodies = {}, {}, {}
+    for ref in (previous,current):
+        source, before = original(ref)
+        verify(before==cutoff and source["scope"]==info["scope"] and public_read_set(source["sources"],cutoff,sequence),
+               "Projected count was not available under the original cutoff")
+        bodies[ref] = source
+        snapshots[source["count_update"]["snapshot"]] = checked_count_snapshot(source,required_version=1)
+        results[ref] = dict(checked_count_output(source),capture_cutoff=cutoff,readable=True)
+    body = bodies[current]
+    verify(body["count_update"]["before_operation"]==previous and results[current]["node"]==parent["node"] and
+           results[current]["transition"] and results[current]["transition"]["operation"]==previous,
+           "Projected count lost its actual preceding query")
+    checked_count_changes(body["count_update"],body["backend"],snapshots)
+    checked_count_output_change(results[current],results,set(results))
+    node, request = checked_count_request(body)
+    predicate, scope = delta["predicate"], info["scope"]
+    constant, columns = predicate["value"], body["output"]["columns"]
+    width = len(columns)-1
+    verify(request["purpose"]=="observation" and scope[-1]=="before" and predicate["left"]==width and
+           type(constant) is int and predicate.get("right") is None and len(set(order))==len(order) and
+           all(type(i) is int and 0<=i<width for i in order), "Projected count changed its typed comparison")
+
+    def sort(header):
+        return "rel_"+semantic_digest(dict(kind="relation",version="relation-columns-v1",columns=header))
+
+    def operator(name, layout, result):
+        return "op_"+semantic_digest(["operator-v1",[sort(columns)],result,[0],"relation-operators-v1",
+                                      dict(kind=name,layout=layout)])
+
+    projected = [columns[i] for i in order]
+    filtering = operator("SelectEqual", predicate, sort(columns))
+    projection = operator("Project", info["layout"], sort(projected))
+    verify(node["output"]==sort(columns) and request["program"]==f"({projection} ({filtering} {node['term']}))" and
+           request["range"]==[None]*len(order), "Projected count escaped its whole observed request")
+    before = [row for row in results[previous]["rows"] if row[-1]==constant]
+    proof = derived_count_keys(before,width,order,[],identity_only=True) if len(order)<width else None
+    verify(key(delta["key"])==key(proof), "Projected count concealed a colliding support")
+    method = count_projection_program(body["count_method"]["program"]["ref"],sort(columns),sort(projected),
+                                      constant,order,None if proof is None else proof["selected"])
+    verify(key(method)==key(delta["program"]) and delta["ref"]==semantic_digest(method),
+           "Projection used a different support update program")
+
+    def witness(kind, parents, detail):
+        return "witness-"+semantic_digest(dict(kind=kind,parents=sorted(set(parents)),detail=detail,event_reads=[],scope=scope))
+
+    group = defaultdict(list)
+    rows = [r for r in body["output"]["rows"] if r["values"][-1]==constant]
+    for r in rows:
+        group[tuple(r["values"][i] for i in order)].append(r)
+    expected = {}
+    for values, proofs in group.items():
+        refs = {p["witness"] for p in proofs}
+        ref = next(iter(refs)) if len(refs)==1 else witness("or",refs,None)
+        expected[values] = (ref, sorted({r for p in proofs for r in p["sources"]}))
+    complete = witness("SelectEqual_complete",[results[current]["completion"]],predicate)
+    verify(selected["columns"]==columns and output["columns"]==projected and
+           sorted(rows,key=key)==sorted(selected["rows"],key=key) and selected["completion_ref"]==complete and
+           output["completion_ref"]==witness("Project_complete",[complete],info["layout"]) and
+           all(t["scope"]==scope and t["completion_sources"]==body["output"]["completion_sources"] and
+               all(t[k] is True for k in ("enumerated","domain_complete","witnesses_complete","completion_valid"))
+               for t in (selected,output)) and len(expected)==len(output["rows"]) and
+           {tuple(r["values"]):(r["witness"],r["sources"]) for r in output["rows"] if r["valid"] is True}==expected,
+           "Projected count omitted contributors or retained a withdrawn proof")
 
 
 def checked_count_request(info):
@@ -1558,6 +1776,10 @@ def operation_evidence(public,state,sequence,*,original_sources=None):
                        "Unpublished guard search discarded a supported candidate")
         elif family=="relations":
             readable=public_read_set(info["sources"],cutoff,sequence)
+            if "count_delta" in info:
+                verify(op=="Project" and readable, "Projected count was not an ordinary readable projection")
+                checked_count_projection(info,cutoff,original,sequence)
+                state.count_updates["verified_projection"]+=1
             if op=="JoinFragment":
                 verify(readable, "Three-input join used unread public sources")
                 checked_three_join(info, cutoff)
