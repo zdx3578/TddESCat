@@ -128,7 +128,7 @@ def join_consumption(reads, adopted, statuses):
     return totals, deliveries
 
 
-def guard_program(row, packet, candidate):
+def guard_program(row, packet, candidate, *, version=1):
     """Verify a folded program against the original published definition at the same scene slot."""
     from tests.bench.v16_relation_evidence import guard_registry
 
@@ -138,7 +138,8 @@ def guard_program(row, packet, candidate):
     if frozen is None:
         return program, operators, definitions
     replacement, entries = frozen["program"], frozen["entries"]
-    require(set(frozen) == {"program","entries"} and (row.get("join_reads") or row.get("count_reads"))
+    fields = {"program","entries","publication"} if version == 2 else {"program","entries"}
+    require(set(frozen) == fields and (row.get("join_reads") or row.get("count_reads"))
             and replacement != program and isinstance(entries,list), "Invalid folded guard carrier")
     refs = {e["stable_id"] for e in entries}
     require(len(refs) == len(entries) and all(set(e) == {"stable_id","definition"} for e in entries),
@@ -196,3 +197,70 @@ def guard_program(row, packet, candidate):
     require(used == refs and unpack_term(replacement,active) == unpack_term(program,definitions),
             "Guard fold changed the original expression or its dependency closure")
     return replacement, operators, active
+
+
+def fold_root(bundle, packet, candidate, frozen):
+    """Derive the worker's actual program position from the original comparison order."""
+    from tests.bench.check_relation_input import relation_work_identity
+
+    certificate = packet["certificate"]
+    examples, candidates = certificate["comparison"], certificate["candidates"]
+    width = len(examples)
+    inputs, outputs = bundle["source_programs"], bundle["rewritten_programs"]
+    context = bundle["semantic_context"]
+    base = bundle["initial_library_count"]
+    require(width > 0 and len(inputs) == len(outputs) == len(candidates)*width
+            and len(bundle["slot_context"]) == width and all(
+                s["index"] == i and s["sort"] == "SceneBefore" and s["time_role"] == "before"
+                for i,s in enumerate(bundle["slot_context"]))
+            and type(base) is int and 0 <= base <= len(bundle["library"])
+            and context["intent"] == "relation" and context["consumer"] == "relation-predicate"
+            and context["obligation_refs"] == list(dict.fromkeys(e["event_ref"] for e in examples))
+            and bundle["evidence_snapshot_id"] == relation_work_identity(
+                packet["certificate_sha256"], inputs, width, bundle["library"][:base]),
+            "Folded program is outside the original guard learning job")
+    index = candidates.index(candidate)*width
+    origins = sorted((r for r in bundle["origins"] if not r["expression_path"]),
+                     key=lambda r:r["program_index"])
+    require(len(origins) == len(inputs) and all(
+            row["program_index"] == n and row["event_ref"] == examples[n%width]["event_ref"]
+            and row["slot_bindings_ref"] == row["support_ref"] == examples[n%width]["before_ref"]
+            and row["interpretation_ref"] == "observed-guard-v1" for n,row in enumerate(origins)),
+            "Published fold changed a training observation or role binding")
+    by_ref = {e["stable_id"]:e["definition"] for e in bundle["library"]}
+    require(len(by_ref) == len(bundle["library"]) and outputs[index] == frozen["program"]
+            and all(by_ref.get(e["stable_id"]) == e["definition"] for e in frozen["entries"])
+            and unpack_term(inputs[index],by_ref) == unpack_term(outputs[index],by_ref),
+            "Guard did not use its published rewrite or exact dependencies")
+    return index
+
+
+def fold_reader(public, event):
+    """A later current.json cannot repair a missing publication at dispatch."""
+    from scripts.v14_public_prefix import public_blob
+
+    @lru_cache(maxsize=2)
+    def publication(ref):
+        require(isinstance(ref,str) and re.fullmatch(r"[a-f0-9]{64}",ref), "Invalid guard publication address")
+        raw, _ = read_public_file(public,Path("publication")/(ref+".json"))
+        require(sha256(raw).hexdigest() == ref, "Dispatch guard publication changed")
+        return json.loads(raw)
+
+    @lru_cache(maxsize=1)
+    def head():
+        name = Path("learning/cognitive-journal")/(event["before_ref"]+"-dispatch.json")
+        pointer = json.loads(read_public_file(public,name)[0])
+        epoch = json.loads(public_blob(public,pointer["manifest"]))
+        require(epoch["event"] == event["before_ref"] and epoch["changes"]["phase"] == "dispatch"
+                and epoch["sequence"] < event["sequence"], "Guard fold did not freeze its dispatch epoch")
+        return epoch["knowledge_release"]["library"]["publication"]
+
+    def read(packet, candidate, frozen):
+        ref = frozen["publication"]
+        current = head()
+        bundle = publication(ref)
+        require(ref == current or publication(current)["applied_jobs"].get(bundle["frozen_job_sha256"]) == ref,
+                "Guard used a publication outside the original dispatch chain")
+        return ref, fold_root(bundle, packet, candidate, frozen)
+
+    return read

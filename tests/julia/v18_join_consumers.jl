@@ -41,3 +41,30 @@ using Test, TddESCat
     @test T.same_relation(first,trial)
     @test T.frozen_join_reads(independent,"rows",program)==links
 end
+
+@testset "守卫折叠来源与依赖闭包可从认知存储还原" begin
+    T=TddESCat
+    sig=Dict{String,Any}("schema_version"=>3,"signature_id"=>"observed-guard-v1",
+        "operators"=>Dict{String,Any}[],"sorts"=>Dict{String,Any}[])
+    query=T.relation_condition!(sig,4,1)
+    entry=T.relation_definition(query.term,sig)
+    ref=entry["stable_id"]
+    program=T.render_term(query.term)
+    original=T.RelationPredicate([ref],[program],sig,Dict(),T.semantic_hash([ref]),[],[])
+    folded="("*ref*" \$0)"
+    source=T.semantic_hash([entry,folded])
+    active=T.published_relation_predicate(original,
+        (;programs=[folded],signature=sig,library=[entry],definitions=[ref],publication=source))
+    @test isnothing(original.publication)
+    @test T.predicate_meaning(active)==T.predicate_meaning(original)
+    wire=T.parse_json(T.JSON.json(T.pack_cognition(active)))
+    again=T.unpack_cognition(wire)
+    frozen=T.frozen_guard_program(again,only(again.programs))
+    @test frozen.publication==source
+    @test only(frozen.entries).stable_id==ref
+    @test only(frozen.entries).definition==entry["definition"]
+    @test frozen.program==folded
+    old=only(n for n in wire["nodes"] if n[1]=="struct" && length(n[3])==8)
+    pop!(old[3])
+    @test isnothing(T.unpack_cognition(wire).publication)
+end

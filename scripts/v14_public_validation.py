@@ -11950,7 +11950,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     if type(cost_version) is not int or cost_version not in (0, 1):
         raise ValueError("Unsupported public query cost contract")
     join_version = closure_session.get("join_dependency_version", 0)
-    if type(join_version) is not int or join_version not in (0, 1) or join_version and not cost_version:
+    if type(join_version) is not int or join_version not in (0, 1, 2) or join_version and not cost_version:
         raise ValueError("Unsupported guard join dependency version")
     accounting = Evidence() if cost_version and (measure_costs or join_version) else None
     confirmed_sequences = {}

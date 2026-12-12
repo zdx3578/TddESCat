@@ -120,7 +120,7 @@ end
 function published_relation_predicate(predicate,active)
     isnothing(active) && return predicate
     return RelationPredicate(predicate.candidates,active.programs,active.signature,predicate.certificate,
-        predicate.certificate_sha,active.library,active.definitions)
+        predicate.certificate_sha,active.library,active.definitions,get(active,:publication,nothing))
 end
 
 const RELATION_DEFINITION_INTERFACE=("relation-definition","before")
@@ -259,7 +259,7 @@ function collect_relation_learning!(knowledge,store,prepared,status)
             bundle = released.bundle
             calls = [c for c in bundle["calls"] if c["program_index"] in corpus.roots]
             evidence = (programs=String[bundle["rewritten_programs"][i+1] for i in corpus.roots],
-                signature=published_signature(released),library=released.snapshot.entries,
+                publication=id,signature=published_signature(released),library=released.snapshot.entries,
                 definitions=unique(String[c["definition_ref"] for c in calls]))
             state.attempts[snapshot]=(;result="published",job=basename(job),publication=id)
             # The final worker round can prove exhaustion after its own rewrites.

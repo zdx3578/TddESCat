@@ -6,6 +6,14 @@ import sys
 from pathlib import Path
 
 
+def relation_work_identity(certificate, programs, width, entries):
+    if type(width) is not int or width < 1 or not programs or len(programs) % width:
+        raise ValueError("Relation input lost its comparison width")
+    material = [certificate, programs[::width], sorted(entry["stable_id"] for entry in entries)]
+    encoded = json.dumps(material, separators=(",", ":"), ensure_ascii=False).encode()
+    return "relation-work-" + hashlib.sha256(encoded).hexdigest()
+
+
 def verify_relation_input(job):
     corpus = json.loads((job / "relation-corpus.json").read_bytes())
     directory = job / "input"
@@ -35,9 +43,7 @@ def verify_relation_input(job):
         raise ValueError("Relation roots use different source events")
     events = list(dict.fromkeys(source_refs))
     reads = sorted(entry["stable_id"] for entry in entries)
-    material = [corpus["certificate"], [programs[i] for i in roots], reads]
-    encoded = json.dumps(material, separators=(",", ":"), ensure_ascii=False).encode()
-    identity = "relation-work-" + hashlib.sha256(encoded).hexdigest()
+    identity = relation_work_identity(corpus["certificate"],programs,width,entries)
     if (
         manifest["evidence_snapshot_id"] != identity
         or corpus["interpretation"] != identity

@@ -957,7 +957,8 @@ def count_dependency_version(public, field="count_dependency_version"):
     except FileNotFoundError:
         return 0
     version = json.loads(data).get(field, 0)
-    verify(type(version) is int and version in (0, 1), "Unsupported relation dependency contract")
+    allowed = (0,1,2) if field == "join_dependency_version" else (0,1)
+    verify(type(version) is int and version in allowed, "Unsupported relation dependency contract")
     return version
 
 
@@ -1461,7 +1462,7 @@ def count_guard_tables(grouping, tables, domain):
 
 
 def checked_count_consumers(public, decision, check, prediction, event, prior, *, on_distinction=None, on_joins=None):
-    from tests.bench.v18_join_consumers import checked_guard_joins, guard_program, join_consumption, operation_reader
+    from tests.bench.v18_join_consumers import checked_guard_joins, fold_reader, guard_program, join_consumption, operation_reader
     from scripts.v14_public_validation import QUANTITY_OUTPUT_ATOMS, open_effect_registry, read_open_effect_value, typed_output_read_scopes
     from tests.bench.v14_construction_process import components
     from tests.bench.v16_relation_evidence import component_relations, guard_method_replay
@@ -1470,7 +1471,8 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
     dependency = count_dependency_version(public)
     joins = count_dependency_version(public, "join_dependency_version")
     verify(not joins or dependency, "Join readers need the original guard dependency contract")
-    join_reads = set()
+    join_reads, folds = set(), set()
+    read_fold = fold_reader(public,event) if joins == 2 else None
     read_join = operation_reader(public, event["before_ref"]) if joins else None
     read_counts, adopted_counts = set(), set()
     distinctions = {}
@@ -1603,7 +1605,10 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
                 continue
             candidate = next((item for item in packet["certificate"]["candidates"] if item["entry"]["stable_id"] == row["definition"]), None)
             verify(candidate is not None, "CountDistinct guard definition is not in its published certificate")
-            program, operators, definitions = guard_program(row,packet,candidate)
+            program, operators, definitions = guard_program(row,packet,candidate,version=joins)
+            if read_fold and row.get("guard_program"):
+                publication, position = read_fold(packet,candidate,row["guard_program"])
+                folds.add((ref,certificate,row.get("port"),publication,position))
             if dependency:
                 terms = required_count_terms(candidate["entry"], operators, definitions, packet["signature"])
                 join_terms = required_count_terms(candidate["entry"], operators, definitions, packet["signature"],
@@ -1644,8 +1649,12 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
         on_distinction(dict(event=event["event_id"],before=before,domain="computation",consumer=consumer,
                             question=address[0],reader=list(address[1:-1]),operation=address[-1],method=method,
                             adopted=read in adopted_counts,cover=cover,stage=stage))
-    if join_reads and on_joins is not None:
-        on_joins(*join_consumption(join_reads,adopted,settled))
+    if (join_reads or folds) and on_joins is not None:
+        totals, deliveries = join_consumption(join_reads,adopted,settled)
+        if folds:
+            totals["published_fold_reads"] = len(folds)
+            totals["published_fold_adopted"] = sum(row[0] in adopted for row in folds)
+        on_joins(totals,deliveries)
     return read_counts, adopted_counts
 
 

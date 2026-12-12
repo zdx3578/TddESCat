@@ -94,6 +94,9 @@ class GuardJoinCoverage(unittest.TestCase):
             return guard_program(row,packet,original)[0]
         folded = f"({ref} $0)"
         self.assertEqual(check(folded,[entry]),folded)
+        frozen = dict(program=folded,entries=[entry])
+        with self.assertRaisesRegex(ValueError,"carrier"):
+            guard_program(dict(guard_program=frozen,join_reads=[self.left]),packet,original,version=2)
         revised = dict(entry["definition"],temporary_name="fn_13")
         self.assertEqual(check(folded,[dict(entry,definition=revised)]),folded)
         for change in (dict(temporary_name="lib_13"),dict(body=atom("other")),dict(result_sort="other"),
@@ -104,3 +107,19 @@ class GuardJoinCoverage(unittest.TestCase):
                               (f"({ref} $1)",[entry]),(f"({ref} $0 $0)",[entry])):
             with self.assertRaises(ValueError):
                 check(text, entries)
+
+    def test_work_identity_binds_ordered_roots_and_initial_definitions(self):
+        from tests.bench.check_relation_input import relation_work_identity
+
+        expressions = ["(a $0)", "(a $1)", "(b $0)", "(b $1)"]
+        entries = [dict(stable_id="y"),dict(stable_id="x")]
+        def work(programs, width=2, definitions=entries):
+            return relation_work_identity("c",programs,width,definitions)
+        expected = "relation-work-"+semantic_digest(["c",expressions[::2],["x","y"]])
+        self.assertEqual(work(expressions),expected)
+        self.assertEqual(work(expressions,definitions=entries[::-1]),expected)
+        self.assertNotEqual(work(expressions[2:]+expressions[:2]),expected)
+        self.assertNotEqual(work(expressions,definitions=entries[:1]),expected)
+        for width in (0,True,3):
+            with self.assertRaises(ValueError):
+                work(expressions,width)

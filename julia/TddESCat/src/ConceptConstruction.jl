@@ -1118,7 +1118,11 @@ struct RelationPredicate <: MotionPredicate
     certificate_sha::String
     library::Vector{Dict{String,Any}}
     macro_refs::Vector{String}
+    publication::Union{Nothing,String}
 end
+
+RelationPredicate(candidates,programs,signature,certificate,sha,library,macros) =
+    RelationPredicate(candidates,programs,signature,certificate,sha,library,macros,nothing)
 
 predicate_record(p::RelationPredicate) = Dict("kind"=>"relation_predicate","definition_ids"=>p.candidates,
     "view"=>"color-support","certificate_sha256"=>p.certificate_sha,"search_macros"=>p.macro_refs)
@@ -2477,7 +2481,9 @@ function frozen_guard_program(predicate,program)
     registry,_=registry_from(predicate.signature,predicate.library)
     used=definition_dependencies(decode_program(program,registry),registry)
     entries=dependency_entries(predicate.library,used)
-    return (;program,entries=[(;stable_id=e["stable_id"],definition=e["definition"]) for e in entries])
+    frozen=(;program,entries=[(;stable_id=e["stable_id"],definition=e["definition"]) for e in entries])
+    publication=hasproperty(predicate,:publication) ? predicate.publication : nothing
+    return isnothing(publication) ? frozen : merge(frozen,(;publication))
 end
 
 """Each definition predicts independently even when all currently agree."""
@@ -2509,7 +2515,7 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
         end
         # Different intensions retain separate identities, even when they fit
         # identical examples. Each grounded result stays in its own public frame.
-        key = (ref,predicate.certificate_sha,program,Tuple(predicate.macro_refs))
+        key = (ref,predicate.certificate_sha,program,Tuple(predicate.macro_refs),predicate.publication)
         old = get(observed.predictions,key,nothing)
         !isnothing(old) && get(old,:count_capture,nothing)!=capture_key && (old=nothing)
         check = isnothing(old) ? nothing : @timed begin
