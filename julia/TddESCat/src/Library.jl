@@ -853,6 +853,11 @@ function verify_guard_repair_use(source,ids,methods)
     end
     use=source.guard_use
     origin=get(use,"generation",Dict())
+    if !isempty(origin)
+        proposal=generation["proposals"][origin["order"]]
+        get(proposal,"joint_binding",nothing)==get(origin,"joint_binding",nothing) ||
+            error("Guard application changed its joint replacement position")
+    end
     direct=get(origin,"kind",nothing)=="first_generation" && use["term"]["kind"]=="ApplyMethod" &&
         haskey(methods[use["term"]["method"]],"repair")
     direct==haskey(origin,"repair_transfer") || error("Guard changed its original repair attribution")
@@ -908,7 +913,7 @@ end
 function verify_guard_binding_ports(generation,methods,registry)
     (isnothing(generation) || !haskey(generation,"joint_bindings")) && return
     record=generation["joint_bindings"]
-    record["version"]===1 || error("Unknown joint guard binding version")
+    record["version"]===1 || record["version"]===2 || error("Unknown joint guard binding version")
     for block in record["blocks"]
         id=block["method"]
         method=methods[id]
@@ -928,6 +933,26 @@ function verify_guard_binding_ports(generation,methods,registry)
             position==length(block["attempted"])>0 && position-previous<=work &&
             (block["exhausted"]===true || block["exhausted"]===false && position-previous==work) ||
             error("Joint guard binding frontier changed its position")
+        record["version"]==2 || continue
+        schedules=filter(s->get(s,"joint",false) && s["method"]==id,generation["search"]["schedules"])
+        suffix=previous+1:position
+        order=if isempty(schedules)
+            collect(suffix)
+        else
+            schedule=only(schedules)
+            schedule["attempted"]==block["attempted"][suffix] &&
+                sort(schedule["order"])==collect(1:position-previous) ||
+                error("Joint guard preference escaped its new bindings")
+            previous .+ schedule["order"]
+        end
+        for (i,attempt) in enumerate(block["attempted"])
+            iszero(attempt) && continue
+            proposal=generation["proposals"][attempt]
+            serial=i<=previous ? i : order[i-previous]
+            proposal["trace"]["method"]==id && proposal["joint_binding"]==
+                Dict("kind"=>(i<=previous ? "recheck" : "new"),"position"=>serial) ||
+                error("Joint guard changed an existing binding into a new proposal")
+        end
     end
 end
 

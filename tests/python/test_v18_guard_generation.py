@@ -144,6 +144,36 @@ class BindingOrderTests(unittest.TestCase):
         block["identity"] = digest(["changed"])
         with self.assertRaisesRegex(ValueError, "operator domain"):
             checked_guard_joint_bindings(history)
+        block["identity"] = key
+        history["joint_bindings"]["version"] = 2
+        schedule = dict(method="letters", joint=True, default=joint[2:4], order=[2, 1],
+                        start=boundary+2, attempted=block["attempted"][2:])
+        history["search"]["schedules"].append(schedule)
+        for p, index in zip(proposals[-4:], (1, 2, 4, 3)):
+            p["joint_binding"] = dict(kind="recheck" if index <= 2 else "new", position=index)
+        checked_guard_joint_bindings(history)
+        proposals[-4]["joint_binding"]["kind"] = "new"
+        with self.assertRaisesRegex(ValueError, "recheck"):
+            checked_guard_joint_bindings(history)
+        proposals[-4]["joint_binding"]["kind"] = "recheck"
+        schedule["start"] -= 1
+        with self.assertRaisesRegex(ValueError, "previous binding"):
+            checked_guard_joint_bindings(history)
+
+    def test_first_read_depends_on_scope_and_purpose_not_aliases(self):
+        from tests.bench.v14_numeric_process import guard_read_origin
+
+        seen = {}
+        def read(index, purpose, stage, scope="letters"):
+            return guard_read_origin(seen, scope, 1, "abc", purpose, index, dict(kind=stage))
+        self.assertTrue(read(1, "prediction", "new")["first"])
+        again = read(2, "prediction", "recheck")
+        self.assertEqual(again, dict(first=False, first_for_purpose=False, first_event=1,
+                                     purpose_event=1, stage="recheck"))
+        later = read(3, "control", "recheck")
+        self.assertEqual(later, dict(first=False, first_for_purpose=True, first_event=1,
+                                     purpose_event=3, stage="recheck"))
+        self.assertTrue(read(4, "control", "new", "other")["first"])
 
     def test_distinct_scopes_and_retired_preferences(self):
         from tests.bench.v14_numeric_process import guard_binding_order, guard_binding_support

@@ -1405,7 +1405,9 @@ function observe_guard_search!(records,q,row,sequence,groups;knowledge=nothing)
         length(r.methods)==1 && r.method_origin.scope isa String || return
     row.status in (:supported,:refuted) || return
     if row.status==:supported
-        transfer=hasproperty(r,:method_generation) ? get(r.method_generation,"repair_transfer",nothing) : nothing
+        origin=get(r,:method_generation,Dict())
+        get(get(origin,"joint_binding",Dict()),"kind",nothing)=="recheck" && return
+        transfer=get(origin,"repair_transfer",nothing)
         if !isnothing(transfer)
             language=guard_method_language(knowledge)
             isnothing(language) && return
@@ -1471,13 +1473,16 @@ function guard_search_comparison(schedule,proposals)
     return (;original,applied,delta,evaluated=length(Set(first(v) for v in values(programs))))
 end
 
-function order_guard_bindings!(generation,method,bindings,examples)
-    default=sort!(collect(bindings))
+function order_guard_bindings!(generation,method,bindings,examples;joint=false)
+    # New joint bindings already follow the product order. Only reorder the
+    # fresh part, keeping the previous frontier independent of today's labels.
+    default=joint ? collect(bindings) : sort!(collect(bindings))
     history=generation.history
     (isnothing(history) || length(default)<2 || !(generation.scope isa String)) && return default
+    domain=joint ? Set(bindings) : bindings
     inputs=Set(ref for e in examples for ref in (e.sample.before_id,e.sample.event_id))
     sources=filter(history.records) do r
-        r.method==method && r.port==generation.port && Tuple(r.operators) in bindings && 0<r.sequence<=history.sequence &&
+        r.method==method && r.port==generation.port && Tuple(r.operators) in domain && 0<r.sequence<=history.sequence &&
             (r.status=="refuted" || r.sequence<history.sequence && r.scope!=generation.scope &&
                 r.event ∉ inputs && r.before ∉ inputs && isdisjoint(inputs,r.reads))
     end
@@ -1487,7 +1492,7 @@ function order_guard_bindings!(generation,method,bindings,examples)
     schedule=(;method,default,order,advanced=[i for (j,i) in enumerate(order) if i>j],
         sources,cutoff=history.cutoff,sequence=history.sequence,start=length(generation.proposals)+1,
         attempted=Int[])
-    push!(generation.schedules,schedule)
+    push!(generation.schedules,joint ? merge(schedule,(joint=true,)) : schedule)
     return default[order]
 end
 
@@ -1613,7 +1618,7 @@ function guard_generation(groups,scope,port;history=nothing,repairs=nothing)
         proposals=Dict{String,Any}[],first=Dict{String,Int}())
 end
 
-function propose_guard!(generation,program,connectivity,kind;trace=nothing,generator=nothing,parents=Int[])
+function propose_guard!(generation,program,connectivity,kind;trace=nothing,generator=nothing,parents=Int[],joint_binding=nothing)
     isnothing(generation) && return nothing
     order=length(generation.proposals)+1
     origin=get!(generation.first,program,order)
@@ -1621,6 +1626,7 @@ function propose_guard!(generation,program,connectivity,kind;trace=nothing,gener
         "kind"=>kind,"first"=>origin,"order"=>order)
     isnothing(generator) || (proposal["generator"]=generator)
     isnothing(trace) || (proposal["trace"]=trace)
+    isnothing(joint_binding) || (proposal["joint_binding"]=joint_binding)
     isempty(parents) || (proposal["parents"]=parents)
     push!(generation.proposals,proposal)
     return proposal
@@ -1633,7 +1639,7 @@ function guard_generation_record(generation)
         "available"=>generation.available,"proposals"=>generation.proposals,
         "search"=>Dict("version"=>2,"schedules"=>schedules))
     isnothing(generation.repairs) || (result["repairs"]=generation.repairs)
-    isempty(generation.joints) || (result["joint_bindings"]=Dict("version"=>1,"blocks"=>generation.joints))
+    isempty(generation.joints) || (result["joint_bindings"]=Dict("version"=>2,"blocks"=>generation.joints))
     return result
 end
 
@@ -1648,6 +1654,7 @@ end
 function guard_application(proposal,port,trace,reads)
     source=Dict("version"=>1,"kind"=>proposal["kind"],"order"=>proposal["order"],"first"=>proposal["first"])
     haskey(proposal,"repair_transfer") && (source["repair_transfer"]=proposal["repair_transfer"])
+    haskey(proposal,"joint_binding") && (source["joint_binding"]=proposal["joint_binding"])
     return Dict("port"=>port,"term"=>trace,"reads"=>reads,"generation"=>source)
 end
 
@@ -1758,13 +1765,13 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
                 bound[i]=name
                 all(v->v[1] in v[2],zip(bound,options)) && push!(bindings,Tuple(bound))
             end
-            function apply_binding(bound)
+            function apply_binding(bound,joint_binding)
                 trace=construction_method_call(method["id"],collect(bound))
                 wire=expand_construction_calls(trace,methods,registry,header)
                 program=wire_text(instantiate_wire(wire,[wire_slot(0)]))
                 before_guard_method_wire(wire,signature,registry,definitions;atoms) || return false
                 if haskey(generated_by,program)
-                    proposal=propose_guard!(generation,program,connectivity,"equivalent_source";trace)
+                    proposal=propose_guard!(generation,program,connectivity,"equivalent_source";trace,joint_binding)
                     proposal["outcome"]="reused"
                     position=get(positions,program,nothing)
                     if !isnothing(position) && !hasproperty(candidates[position],:method_use)
@@ -1776,7 +1783,7 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
                     end
                     return !isnothing(position)
                 end
-                proposal=propose_guard!(generation,program,connectivity,"first_generation";trace)
+                proposal=propose_guard!(generation,program,connectivity,"first_generation";trace,joint_binding)
                 generated_by[program]=Set(["typed_construction_method"])
                 judged=judge_guard!(generation,proposal,examples,labelled) do
                     [relation_truth(program,signature,ctx,connectivity;library=vocabulary) for ctx in contexts]
@@ -1806,11 +1813,15 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
             schedule=length(generation.schedules)==prior_schedules ? nothing : last(generation.schedules)
             single_start=length(generation.proposals)+1
             single_attempted=isnothing(schedule) ? Int[] : schedule.attempted
-            function attempt!(attempted,bound)
+            function attempt!(attempted,bound,joint_binding=nothing,extra=nothing)
                 prior=length(generation.proposals)
                 push!(attempted,prior+1)
-                apply_binding(bound)
-                length(generation.proposals)==prior && (attempted[end]=0)
+                isnothing(extra) || push!(extra,prior+1)
+                apply_binding(bound,joint_binding)
+                if length(generation.proposals)==prior
+                    attempted[end]=0
+                    isnothing(extra) || (extra[end]=0)
+                end
             end
             for bound in ordered
                 attempt!(single_attempted,bound)
@@ -1833,8 +1844,17 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
             push!(generation.joints,(;method=id,identity,options,sources=method["bindings"],previous,work,
                 single_start,single_attempted,start=length(generation.proposals)+1,attempted,
                 position=length(frontier.bindings),frontier.exhausted))
-            for bound in frontier.bindings
-                attempt!(attempted,bound)
+            for i in 1:previous
+                attempt!(attempted,frontier.bindings[i],Dict("kind"=>"recheck","position"=>i))
+            end
+            fresh=@view frontier.bindings[previous+1:end]
+            positions_in_product=Dict(b=>i+previous for (i,b) in enumerate(fresh))
+            first_schedule=length(generation.schedules)
+            newly_ordered=order_guard_bindings!(generation,id,fresh,examples;joint=true)
+            extra=first_schedule==length(generation.schedules) ? nothing : last(generation.schedules).attempted
+            for bound in newly_ordered
+                info=Dict("kind"=>"new","position"=>positions_in_product[bound])
+                attempt!(attempted,bound,info,extra)
             end
             if !isnothing(index)
                 lock(index.orders.lock) do

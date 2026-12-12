@@ -843,6 +843,16 @@ def guard_binding_order(default, sources, scope, *, version=1):
     return sorted(range(1, len(default) + 1), key=lambda i: -scores[i-1])
 
 
+def guard_read_origin(seen, scope, port, program, purpose, event, joint):
+    """Resolve the first ordinary read separately from the first read for each purpose."""
+    purposes = seen.setdefault((scope, port, program), {})
+    first, first_for_purpose = not purposes, purpose not in purposes
+    original = purposes.setdefault(purpose, event)
+    stage = "single" if joint is None else "joint" if joint["kind"] == "new" else "recheck"
+    return dict(stage=stage, first=first, first_event=next(iter(purposes.values())),
+                first_for_purpose=first_for_purpose, purpose_event=original)
+
+
 def guard_search_comparison(schedule, proposals):
     """Compare the first fresh successful evaluation on the exact same program set."""
     if len(schedule["attempted"]) != len(schedule["order"]):
@@ -908,11 +918,13 @@ def checked_guard_search(generation, comparisons, *, evidence=None, prefix=None)
     seen = set()
     for schedule in search["schedules"]:
         method, sources, sequence = schedule["method"], schedule["sources"], schedule["sequence"]
+        joint = schedule.get("joint", False)
         default = [tuple(b) for b in schedule["default"]]
-        if (not sources or method not in generation["available"] or method in seen or
-                default != sorted(set(default)) or len(default) < 2 or type(sequence) is not int):
+        if (type(joint) is not bool or not sources or method not in generation["available"]
+                or (method, joint) in seen or not joint and default != sorted(default)
+                or len(default) != len(set(default)) or len(default) < 2 or type(sequence) is not int):
             raise ValueError("Guard search lost its original ordered binding set")
-        seen.add(method)
+        seen.add((method, joint))
 
         def eligible(row):
             return (row["method"] == method and row["port"] == generation["port"]
@@ -957,12 +969,16 @@ def checked_guard_joint_bindings(generation):
     from itertools import islice, product
 
     record = generation.get("joint_bindings")
+    proposals = generation["proposals"]
+    marked = {i for i, p in enumerate(proposals, 1) if "joint_binding" in p}
+    schedules = {(s["method"], s.get("joint", False)): s for s in generation.get("search", {}).get("schedules", ())}
+    joint_schedules = {key for key, joint in schedules if joint}
+    if (marked or joint_schedules) and (not record or record["version"] != 2):
+        raise ValueError("Joint guard order lacks a resumable frontier")
     if record is None:
         return
-    if type(record["version"]) is not int or record["version"] != 1 or not record["blocks"]:
+    if type(record["version"]) is not int or record["version"] not in (1, 2) or not record["blocks"]:
         raise ValueError("Unknown joint guard frontier")
-    proposals = generation["proposals"]
-    schedules = {s["method"]: s for s in generation["search"]["schedules"]}
     seen = set()
     for block in record["blocks"]:
         method, options, sources = block["method"], block["options"], block["sources"]
@@ -984,7 +1000,7 @@ def checked_guard_joint_bindings(generation):
                     if all(op in allowed for op, allowed in zip(bound, options)):
                         singles.add(bound)
         ordered = sorted(singles)
-        schedule = schedules.get(method)
+        schedule = schedules.get((method, False))
         if schedule is not None:
             if (ordered != list(map(tuple, schedule["default"])) or schedule["start"] != block["single_start"]
                     or schedule["attempted"] != block["single_attempted"]):
@@ -996,15 +1012,39 @@ def checked_guard_joint_bindings(generation):
         # Read only as far as the actual proposal record plus one. The product
         # can exceed machine integer limits even for a small finite vocabulary.
         product_order = (row[::-1] for row in product(*reversed(options)) if row[::-1] not in singles)
-        prefix = list(islice(product_order, len(attempted) + 1))
+        joint = schedules.get((method, True))
+        limit = len(attempted)
+        if joint is not None:
+            if (previous > len(attempted) or joint["start"] != block["start"] + sum(bool(i) for i in attempted[:previous])
+                    or joint["attempted"] != attempted[previous:] or previous + len(joint["default"]) != position):
+                raise ValueError("Joint guard preference reopened a previous binding")
+            limit = position
+        prefix = list(islice(product_order, limit + 1))
         if (not attempted or len(attempted) > position
                 or not interrupted and (len(attempted) != position or len(prefix) < position
                     or block["exhausted"] != (len(prefix) == position)
                     or not block["exhausted"] and position != previous + work)):
             raise ValueError("Joint guard misstated the unfinished product")
+        if joint is None:
+            joint_order = list(range(len(attempted)))
+        else:
+            if list(map(tuple, joint["default"])) != prefix[previous:position] or (
+                    sorted(joint["order"]) != list(range(1, position-previous+1))):
+                raise ValueError("Joint guard reordered a different product suffix")
+            joint_order = [*range(previous), *(previous+i-1 for i in joint["order"])][:len(attempted)]
+        if len(prefix) < limit:
+            raise ValueError("Joint guard attempted a binding outside its product")
+        if record["version"] == 2:
+            for i, attempt in zip(joint_order, attempted, strict=True):
+                if attempt == 0:
+                    continue
+                label = dict(kind="recheck" if i < previous else "new", position=i+1)
+                if attempt not in marked or digest(proposals[attempt-1]["joint_binding"]) != digest(label):
+                    raise ValueError("Joint guard promoted a recheck or lost its original position")
+                marked.remove(attempt)
         cursor = block["single_start"]
         for bindings, attempts, start in ((ordered, block["single_attempted"], cursor),
-                                          (prefix[:len(attempted)], attempted, block["start"])):
+                                          ([prefix[i] for i in joint_order], attempted, block["start"])):
             if not 1 <= start == cursor <= len(proposals)+1:
                 raise ValueError("Joint guard changed its proposal boundary")
             for bound, attempt in zip(bindings, attempts, strict=True):
@@ -1021,6 +1061,8 @@ def checked_guard_joint_bindings(generation):
                   and p["trace"].get("method") == method]
         if actual != list(range(block["single_start"], cursor)):
             raise ValueError("Joint guard omitted its original proposals")
+    if marked or joint_schedules - seen:
+        raise ValueError("Joint guard attributed a proposal outside the recovered product")
 
 
 def checked_guard_generation(generation, comparisons, candidates=None):
@@ -1098,6 +1140,8 @@ def checked_guard_generation(generation, comparisons, candidates=None):
         row = proposals[order-1]
         body = candidate["entry"]["definition"]["body"]
         expected_origin = dict(version=1, kind=row["kind"], order=order, first=first[program])
+        if "joint_binding" in row:
+            expected_origin["joint_binding"] = row["joint_binding"]
         if "repair_transfer" in row:
             transfer = row["repair_transfer"]
             pair = transfer["omissions"]

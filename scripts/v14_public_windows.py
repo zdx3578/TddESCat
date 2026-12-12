@@ -426,7 +426,9 @@ def experimental_use_counts(actions):
     offers = selections = 0
     outcomes = Counter()
     uses = defaultdict(set)
-    searches, later = {}, Counter()
+    searches, later = {}, defaultdict(set)
+    purposes = defaultdict(Counter)
+    by_purpose = defaultdict(lambda: defaultdict(set))
     for row in actions:
         audit = row.get("audit") or {}
         experiment = audit.get("effect_preparation")
@@ -436,20 +438,37 @@ def experimental_use_counts(actions):
                 selections += 1
                 outcomes[experiment["outcome"]] += 1
         for use in audit.get("guard_method_uses", ()):
+            reading = use.get("method_read")
+            if reading:
+                counts = purposes[use["purpose"]]
+                counts["first" if reading["first_for_purpose"] else "repeat"] += 1
+                if reading["stage"] == "recheck":
+                    counts["rechecked"] += 1
+                elif reading["first"] and reading["stage"] == "joint":
+                    counts["joint"] += 1
+                if "verdict" in reading:
+                    by_purpose[use["purpose"]][row["event"]].add(reading["verdict"])
             hit = use.get("first_guard_read")
             if hit and hit["changed"]:
-                # One construction may supply several ordinary queries.
-                # Count its ordering once, and the later observations separately.
-                searches[(use["certificate"], hit["method"], hit["start"])] = hit["delta"]
+                # The same term may be reread in another window. Its first
+                # ordinary use is determined over the complete audited prefix.
+                if not reading or reading["first"]:
+                    searches[(use["certificate"], hit["method"], hit["start"])] = hit["delta"]
                 if "later_verdict" in hit:
-                    later[hit["later_verdict"]] += 1
+                    later[row["event"]].add(hit["later_verdict"])
             generation = use.get("generation")
             if generation:
-                uses[generation["kind"]].add((row["event"], use["query"], use["definition"]))
+                kind = "joint_recheck" if reading and reading["stage"] == "recheck" else generation["kind"]
+                uses[kind].add((row["event"], use["query"], use["definition"]))
+    def observed(rows):
+        return dict(Counter(next(iter(values)) if len(values)==1 else "mixed" for values in rows.values()))
+
     order = dict(earlier=sum(d>0 for d in searches.values()), later=sum(d<0 for d in searches.values()),
-                 same=sum(d==0 for d in searches.values()), observed=dict(later))
+                 same=sum(d==0 for d in searches.values()), observed=observed(later))
     return dict(offered=offers, selected=selections, unselected=offers-selections, outcomes=dict(outcomes),
                 first_guard_read=order,
+                **({"guard_reads_by_purpose": {k: dict(v, observed=observed(by_purpose[k]))
+                                               for k, v in purposes.items()}} if purposes else {}),
                 guard_uses={k: len(v) for k, v in uses.items()})
 
 
@@ -741,6 +760,13 @@ def public_window_summary(report):
                          f'不符 {counts.get("effect_mismatch",0)}，跨边界 {counts.get("effect_boundary",0)}。')
         if uses.get("guard_uses"):
             lines.append('  守卫方法实际读取 ' + '，'.join(f'{k} {v}' for k,v in sorted(uses["guard_uses"].items())))
+        for purpose, counts in sorted(uses.get("guard_reads_by_purpose", {}).items()):
+            name = {"control": "行动依据", "accompanying": "伴随判断", "prediction": "预测"}[purpose]
+            observed = counts["observed"]
+            lines.append(f'  {name}守卫首读 {counts.get("first",0)}，复读 {counts.get("repeat",0)}，'
+                         f'其中联合替换旧项复验 {counts.get("rechecked",0)}。'
+                         f'按回执计，独立支持 {observed.get("supported",0)}，'
+                         f'反例 {observed.get("refuted",0)}，同次结论不一 {observed.get("mixed",0)}。')
         search = uses.get("first_guard_read") or {}
         if any(search.get(k) for k in ("earlier","later","same")):
             lines.append(f'  已读取的首个新守卫在同批重排中提前 {search["earlier"]}，'

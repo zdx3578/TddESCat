@@ -43,6 +43,26 @@ end
     @test_throws ErrorException G.restore_guard_bindings!(resumed,checkpoint)
     second_batch=G.guard_joint_prefix(options,singles,resumed[method][2],2)
     @test second_batch.bindings==expected[1:4] && !second_batch.exhausted
+    domain=Dict("inputs"=>["Integer"],"output"=>"Set")
+    registry=Dict(k=>domain for k in options[1])
+    methods=Dict(method=>Dict("id"=>method,"bindings"=>sources,"parameters"=>fill(domain,3)))
+    fit=G.guard_generation([(;active=[methods[method]])],"letters",1)
+    fresh=@view second_batch.bindings[3:end]
+    @test G.order_guard_bindings!(fit,method,fresh,();joint=true)==expected[3:4]
+    for i in (1,2,4,3)
+        trace=G.construction_method_call(method,collect(expected[i]))
+        marker=Dict("position"=>i,"kind"=>i<=2 ? "recheck" : "new")
+        proposal=G.propose_guard!(fit,join(expected[i]),4,"first_generation";trace,joint_binding=marker)
+        @test G.guard_application(proposal,1,trace,[])["generation"]["joint_binding"]==marker
+    end
+    block=Dict("method"=>method,"identity"=>identity,"sources"=>sources,"options"=>options,
+               "previous"=>2,"work"=>2,"position"=>4,"attempted"=>[1,2,3,4],"exhausted"=>false)
+    schedule=Dict("method"=>method,"joint"=>true,"attempted"=>[3,4],"order"=>[2,1])
+    serial=Dict("scope"=>"letters","port"=>1,"available"=>[method],"proposals"=>fit.proposals,
+                "joint_bindings"=>Dict("version"=>2,"blocks"=>[block]),"search"=>Dict("schedules"=>[schedule]))
+    @test isnothing(G.verify_guard_binding_ports(serial,methods,registry))
+    fit.proposals[1]["joint_binding"]["kind"]="new"
+    @test_throws ErrorException G.verify_guard_binding_ports(serial,methods,registry)
     complete=G.guard_joint_prefix(options,singles,4,length(expected))
     @test complete.bindings==expected && complete.exhausted
     @test_throws ErrorException G.guard_joint_prefix(options,singles,length(expected)+1,1)

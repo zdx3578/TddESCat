@@ -5710,10 +5710,13 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
                 history = packet["certificate"]["guard_generation"]
                 origin = use["generation"]
                 transfer = origin.get("repair_transfer")
-                credit = transfer is None or transfer["status"] == "witnessed"
+                joint = origin.get("joint_binding")
+                credit = ((transfer is None or transfer["status"] == "witnessed")
+                          and (joint is None or joint["kind"] != "recheck"))
                 if search is not None:
-                    from tests.bench.v14_numeric_process import checked_guard_search
-                    schedules = checked_guard_search(history, packet["certificate"]["comparison"], **search)
+                    from tests.bench.v14_numeric_process import checked_guard_search, guard_read_origin
+                    schedules = checked_guard_search(history, packet["certificate"]["comparison"],
+                                                     evidence=search["evidence"], prefix=search["prefix"])
                     if transfer is not None:
                         lineage = history["repairs"]["lineage"][use["term"]["method"]]
                         withdrawn = [r["query"] for r in search["evidence"] if r["status"] == "refuted"
@@ -5727,6 +5730,9 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
                         source = dict(scope=history["scope"], operators=use["term"]["operators"])
                         if read.get("method_origin") != source:
                             raise ValueError("Guard binding changed its original scope or operators")
+                        result["method_read"] = guard_read_origin(
+                            search.setdefault("reads", {}), source["scope"], use["port"],
+                            history["proposals"][origin["first"]-1]["program"], purpose, event["event_id"], joint)
                         for block in schedules:
                             comparison = block.get("comparison")
                             if (not credit or not comparison or comparison["applied"] is None
@@ -5746,15 +5752,17 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
                                 and q["semantics"] == "sufficient" and q["port"] == read["port"]
                                 and isinstance(source["scope"], str)
                                 and (status == "refuted" or status == "supported" and outcome["independent"]
-                                     and credit
                                      and outcome["joint_status"] == "established" and q["reads"]
                                      and outside_confirmation_sources(groups, event["event_id"], q["reads"]))):
                             record = dict(**source, method=read["methods"][0], port=read["port"],
                                           certificate=certificate, event=event["event_id"], before=event["before_ref"],
                                           query=q["query_ref"], sequence=event["sequence"], status=status,
                                           reads=sorted(set(q["reads"])))
-                            if record not in search["evidence"]:
+                            # A measured effect can confirm an ordinary reread
+                            # without making it a new discovery or priority.
+                            if (status == "refuted" or credit) and record not in search["evidence"]:
                                 search["evidence"].append(record)
+                            result["method_read"]["verdict"] = status
                             if "first_guard_read" in result:
                                 result["first_guard_read"]["later_verdict"] = status
                 proposals = history["proposals"]
