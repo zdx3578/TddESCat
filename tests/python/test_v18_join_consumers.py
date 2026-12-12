@@ -3,7 +3,7 @@
 import unittest
 
 from tests.bench.v14_program_process import required_count_terms, semantic_digest
-from tests.bench.v18_join_consumers import checked_guard_joins, join_consumption, join_coverage
+from tests.bench.v18_join_consumers import binary_join_work, checked_guard_joins, join_consumption, join_coverage
 
 
 def atom(name):
@@ -16,9 +16,10 @@ def join(a,b):
 
 class GuardJoinCoverage(unittest.TestCase):
     def setUp(self):
-        operators = {k:dict(descriptor=dict(kind="Atom"),output="r") for k in "abc"}
+        operators = self.operators = {k:dict(descriptor=dict(kind="Atom",layout=dict(phase="before",name=k)),
+                                              output="r") for k in "abc"}
         operators["j"] = dict(inputs=["r","r"],output="r",descriptor=dict(kind="Join",
-                               layout=dict(output=[0],shared=[[0,0]])))
+                               layout=dict(output=[0],shared=[[0,0]],distinct=[])))
         signature = dict(sorts=[dict(id="r",descriptor=dict(kind="relation",columns=["x"]))])
         entry = dict(definition=dict(body=join(join(atom("a"),atom("b")),atom("c"))))
         self.terms = required_count_terms(entry,operators,{},signature,kind="Join")
@@ -46,9 +47,18 @@ class GuardJoinCoverage(unittest.TestCase):
 
     def test_unpriced_scope(self):
         reads = [dict(link, kind="unpriced",operation=None) for link in (self.left,self.right)]
+        tables = {k:{(i,) for i in range(1025)} for k in "abc"}
         def validate(view="y",before="x",program=self.outer):
-            checked_guard_joins(reads,self.terms,{},{},{},view,before,program,None)
+            checked_guard_joins(reads,self.terms,self.operators,{},tables,view,before,program,None)
         validate()
+        self.assertEqual(binary_join_work(tables["a"],tables["b"],[]),2*1025*(1025+1))
+        for rows in tables.values():
+            rows.remove((1024,))
+        self.assertEqual(binary_join_work(tables["a"],tables["b"],[(0,0)]),4096)
+        with self.assertRaisesRegex(ValueError,"mandatory operation"):
+            validate()
+        for rows in tables.values():
+            rows.add((1024,))
         for mutation in [dict(view="z"),dict(before="b"),dict(program=self.inner)]:
             with self.assertRaises(ValueError):
                 validate(**mutation)
@@ -75,7 +85,7 @@ class GuardJoinCoverage(unittest.TestCase):
         body = atom(name)
         meanings = digest([digest(material)])
         ref = "lib_"+digest([["SceneBefore"],"r",term_text(body),meanings])
-        entry = dict(stable_id=ref,definition=dict(body=body,parameter_sorts=["SceneBefore"],
+        entry = dict(stable_id=ref,definition=dict(temporary_name="fn_0",body=body,parameter_sorts=["SceneBefore"],
                      result_sort="r",dependencies=[],semantic_digest=meanings))
         packet = dict(signature=dict(operators=[op]))
         original = dict(program=term_text(body,["$0"]),entry=entry)
@@ -84,6 +94,12 @@ class GuardJoinCoverage(unittest.TestCase):
             return guard_program(row,packet,original)[0]
         folded = f"({ref} $0)"
         self.assertEqual(check(folded,[entry]),folded)
+        revised = dict(entry["definition"],temporary_name="fn_13")
+        self.assertEqual(check(folded,[dict(entry,definition=revised)]),folded)
+        for change in (dict(temporary_name="lib_13"),dict(body=atom("other")),dict(result_sort="other"),
+                       dict(dependencies=["parent"]),dict(semantic_digest="other")):
+            with self.assertRaises(ValueError):
+                check(folded,[dict(entry,definition=dict(revised,**change))])
         for text, entries in ((folded,[]),(folded,[entry,entry]),(folded,[dict(entry,definition={})]),
                               (f"({ref} $1)",[entry]),(f"({ref} $0 $0)",[entry])):
             with self.assertRaises(ValueError):

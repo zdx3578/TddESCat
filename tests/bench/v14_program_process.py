@@ -1419,6 +1419,8 @@ def required_count_terms(entry, operators, definitions, signature, *, kind="Coun
                 term = term_text(node, ["$0"])
                 terms.setdefault(term,dict(operands=node["args"],whole=key([None]*len(pattern)),ranges=set()))
                 terms[term]["ranges"].add(key(pattern))
+                if kind == "Join":
+                    terms[term]["layout"] = desc["layout"]
             ranges = count_operand_patterns(desc,[widths[name] for name in op["inputs"]],pattern)
             pending.extend(zip(node["args"],ranges,strict=True))
     return terms

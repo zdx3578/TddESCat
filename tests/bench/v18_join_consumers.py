@@ -70,6 +70,14 @@ def operation_reader(public, before):
     return checked
 
 
+def binary_join_work(left, right, shared):
+    # Count pairs before inequality filters and projection. A materialized
+    # product can be quadratic even if it projects to a single output row.
+    postings = Counter(tuple(row[j] for _,j in shared) for row in right)
+    pairs = sum(postings[tuple(row[i] for i,_ in shared)] for row in left)
+    return len(left) + len(right) + 2*pairs
+
+
 def checked_guard_joins(links, terms, operators, definitions, tables, view, before, program, read):
     from tests.bench.v14_program_process import semantic_digest
 
@@ -78,13 +86,14 @@ def checked_guard_joins(links, terms, operators, definitions, tables, view, befo
     join_coverage(terms, links, request, definitions)
     for link in links:
         kind = link["kind"]
-        if kind == "unpriced":
-            # No evidence for a particular delivery or cost. The guard truth
-            # itself is still recomputed independently from the predecessor.
-            continue
-        info, metadata = read(kind,link["operation"])
         term = unpack_term(link["term"], definitions)
         args = terms[term]["operands"]
+        if kind == "unpriced":
+            left, right = (guard_operand_rows(arg,[None],operators,definitions,tables) for arg in args)
+            require(binary_join_work(left,right,terms[term]["layout"]["shared"]) > 4096,
+                    "A bounded guard join lost its mandatory operation")
+            continue
+        info, metadata = read(kind,link["operation"])
         if kind == "three_join":
             args = [*args[0]["args"],args[1]]
         require(info["scope"] == scope and metadata["request"]["ref"] == request
@@ -136,8 +145,19 @@ def guard_program(row, packet, candidate):
             "Guard fold contains duplicate or unbound definitions")
     bound = dict(packet, definition_library=[*packet.get("definition_library",()), *entries])
     _, active = guard_registry(bound, candidate["entry"])
-    require(all(active[k] == d for k,d in definitions.items()) and
-            all(active[e["stable_id"]] == e["definition"] for e in entries),
+    def meaning(definition):
+        # A construction starts at fn_0. The same typed body may be
+        # discovered again in a later E-Stitch round under another local name.
+        body = dict(definition)
+        if "temporary_name" in body:
+            local = body["temporary_name"]
+            require(isinstance(local,str) and re.fullmatch(r"fn_(?:0|[1-9][0-9]*)",local),
+                    "Invalid temporary guard name")
+            body["temporary_name"] = "fn_0"
+        return json.dumps(body,sort_keys=True,ensure_ascii=False,separators=(",",":"))
+
+    require(all(meaning(active[k]) == meaning(d) for k,d in definitions.items()) and
+            all(meaning(active[e["stable_id"]]) == meaning(e["definition"]) for e in entries),
             "Guard fold replaced an original definition")
 
     used = set()
