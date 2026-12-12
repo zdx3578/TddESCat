@@ -60,6 +60,34 @@ def feedback_dir(directory, public):
 WITNESS_ISSUE = identity(["confirmed_ingestion_witness_identity", "relation_witness!", 1])
 
 
+def check_original_source(source, game, catalog):
+    entry = catalog["games"].get(game)
+    if (not entry or source.get("environment") != "official_offline_http" or source.get("game_id") != game
+            or source.get("catalog_sha256") != catalog["catalog_sha256"]
+            or source.get("game_source_sha256") != entry["source_sha256"]
+            or source.get("metadata_sha256") != entry["metadata_sha256"]):
+        raise ValueError("Original review needs the pinned public release and matching game metadata")
+
+
+def new_build_discovery(row, build):
+    # A finding on the registered repair is a potential refutation. Keep its
+    # claim alive until the independent review checks the actual opportunity.
+    return (build and build != row["build"] and build != row["repair"] and
+            row["status"] in {"committed", "awaiting_original", "passed_original", "dismissed"})
+
+
+def check_source_independence(occurrences, repair, stage, window_id, event):
+    for source in occurrences:
+        # A live or offline audit can have delivered this very failure before
+        # the reviewer acts. It must still pass the independent original audit.
+        if (stage == "original_refuted" and source.get("build") == repair
+                and source["window"] == window_id and source.get("event") == event):
+            continue
+        if (window_id == source["window"] or event == source.get("event")
+                or event.rsplit("-c", 1)[0] == (source.get("event") or "").rsplit("-c", 1)[0]):
+            raise ValueError("Original review reused the source occurrence")
+
+
 def original_opportunity(report, issue, repair, stage, window_id, event):
     """Select one independently checked occurrence of the claimed operation."""
     launch = report.get("supervision", {})
@@ -128,9 +156,16 @@ def verify_original_review(report, issue, repair, stage, window_id, event):
     # Window reports also cover diagnostics and archived copies. Apply the
     # native admission and unrestricted campaign checks before closing a repair.
     validate_public_access(json.loads(read_public_file(public, "native-access.json")[0]), public=public)
-    check_profile(public / "agent.toml", history_review_event(public, event)["version_refs"]["game"])
+    game = history_review_event(public, event)["version_refs"]["game"]
+    check_profile(public / "agent.toml", game)
+    catalog = Path(__file__).resolve().parents[3] / "config/official-public25-sources.json"
+    check_original_source(json.loads(read_public_file(public, "arc-source.json")[0]), game, json.loads(catalog.read_bytes()))
     audited = public_action_window_report(public, audit_game)
     actual = original_opportunity(audited, issue, repair, stage, window_id, event)
+    fixed = ("implementation_commit", "implementation_status", "execution_mode", "learning_build",
+             "solver_source_sha256", "native_access_sha256", "arc_source_sha256", "config_sha256")
+    if any(report["supervision"].get(k) != audited["supervision"][k] for k in fixed):
+        raise ValueError("Review changed the sealed implementation or release")
     if identity(actual) != identity(submitted):
         raise ValueError("Review changed the independently checked operation or outcome")
 
@@ -200,8 +235,7 @@ class FeedbackLedger:
                     db.execute("INSERT INTO issues VALUES(?,1,0,'discovered',?,NULL,NULL,NULL)", (number, build))
                     row = db.execute("SELECT * FROM issues WHERE id=?", (number,)).fetchone()
                     self._history(db, row, "discovered", issue)
-                elif (build and build != row["build"] and row["status"] in
-                      {"committed", "awaiting_original", "passed_original", "dismissed"}):
+                elif new_build_discovery(row, build):
                     if not any(json.loads(r["body"]).get("build") == build for r in db.execute(
                             "SELECT body FROM occurrences WHERE issue=?", (number,))):
                         db.execute("""
@@ -348,8 +382,10 @@ class FeedbackLedger:
             repair = row["repair"]
             if stage == "committed":
                 repair = evidence.get("commit")
-                if (not isinstance(repair, str) or not re.fullmatch(r"[a-f0-9]{40}", repair)
-                        or not evidence["evidence"].get("functions")):
+                functions = evidence["evidence"].get("functions")
+                if (not isinstance(repair, str) or not re.fullmatch(r"[a-f0-9]{40}", repair) or repair == row["build"]
+                        or not isinstance(functions, list) or not functions
+                        or any(not isinstance(name,str) or not name.strip() for name in functions)):
                     raise ValueError("A source repair needs its commit and changed functions")
             if stage in {"independent_review", "original_passed", "original_refuted"}:
                 report_path = evidence["evidence"].get("report")
@@ -366,11 +402,8 @@ class FeedbackLedger:
                         or not isinstance(event, str) or not re.fullmatch(r"e-[a-f0-9]{16}-c[0-9]{9,}", event)
                         or original_result.get("qualification") is not True):
                     raise ValueError("Original review needs the confirmed event and qualified window")
-                for source in db.execute("SELECT body FROM occurrences WHERE issue=?", (row["id"],)):
-                    occurrence = json.loads(source[0])
-                    if (window_id == occurrence["window"] or event == occurrence.get("event")
-                            or event.rsplit("-c", 1)[0] == (occurrence.get("event") or "").rsplit("-c", 1)[0]):
-                        raise ValueError("Original review reused the source occurrence")
+                sources = db.execute("SELECT body FROM occurrences WHERE issue=?", (row["id"],))
+                check_source_independence((json.loads(r[0]) for r in sources), repair, stage, window_id, event)
                 if not reviewed:
                     return json.loads(report_raw), row["id"], repair, stage, window_id, event
             db.execute("UPDATE issues SET status=?,repair=? WHERE id=?", (status, repair, row["id"]))
@@ -401,19 +434,69 @@ def publish_ingestion_failure(ledger, audit, *, consumer=None):
     return None
 
 
+def original_notifications(public, report):
+    """Replay only supervisor files belonging to the audited public prefix."""
+    from scripts.v14_public_prefix import public_blob
+    from .window_observer import WINDOW_SIZE, notice_projection, saved_notice_paths, saved_window_notice
+
+    actions = {a["step"]: a["event"] for w in report["windows"] for a in w["actions"]}
+    resets = {r["event"] for r in report.get("confirmed_resets", ())}
+    publications = {revision["record"]:revision["publication"]["manifest"] for w in report["windows"]
+                    for revision in (w.get("runtime_diagnosis") or {}).get("revisions", ())}
+    saved = []
+    for path in saved_notice_paths(public):
+        notice, original = saved_window_notice(public, path)
+        start, end = original["start_step"], original["end_step"]
+        if end > len(actions):
+            # A running solver may have published more since this snapshot.
+            continue
+        if end == 0:
+            if not resets and report.get("confirmed_ordinary") is None:
+                continue
+            if start != 0 or original["first_event"] != original["last_event"] or (
+                    original["last_event"] is not None and original["last_event"] not in resets):
+                raise ValueError("Unexpected startup notification")
+        elif (start != (end-1)//WINDOW_SIZE*WINDOW_SIZE+1 or actions.get(start) != original["first_event"]
+              or actions.get(end) != original["last_event"] or
+              notice["kind"] == "transport" and end % WINDOW_SIZE):
+            raise ValueError("A supervisor notification escaped the audited action prefix")
+        if notice["kind"] == "committed" and end:
+            manifest = publications.get(notice["record"])
+            if manifest is None:
+                continue
+            observed = notice.get("observation_manifest")
+            if observed is not None:
+                # Before publication tracking, the supervisor could observe
+                # this record at a later head. Verify that exact ancestry.
+                while observed != manifest:
+                    if observed is None:
+                        raise ValueError("A notification lost its original cognitive publication")
+                    head = json.loads(public_blob(public, observed))
+                    if (head.get("self_diagnosis") or {}).get("record") != notice["record"]:
+                        raise ValueError("A notification changed its cognitive publication")
+                    observed = head["parent"]
+        saved.append((end, ("transport","committed","terminal").index(notice["kind"]),
+                      int(bool(original.get("revision"))), notice_projection(public, notice)))
+    return [row[-1] for row in sorted(saved,key=lambda row:row[:3])]
+
+
 def project_window_report(directory, report, *, consumer=None):
     public = Path(report["public"])
     ledger = FeedbackLedger(feedback_dir(Path(directory), public))
     supervision = report.get("supervision", {})
     build = supervision.get("implementation_commit") or supervision.get("solver_source_sha256")
     reproduction = join(["python", "-m", "scripts.v14_public_validation", "windows", "--public", str(public)])
+    for original in original_notifications(public, report):
+        if not ledger.has_notice(original):
+            ledger.publish(original, (), consumer=consumer)
     for window in report["windows"]:
         runtime = window.get("runtime_diagnosis")
         if runtime is None:
             continue
         boundary = dict(id=runtime["id"], public=str(public), stage=runtime["state"],
                         end_step=window["end"], event=window["actions"][-1]["event"])
-        ledger.publish(boundary, (), consumer=consumer)
+        if runtime["state"] not in {"committed", "observed_transport", "observed_terminal"}:
+            ledger.publish(boundary, (), consumer=consumer)
         for revision in runtime["revisions"]:
             findings = window_findings(dict(window, id=runtime["id"]), revision, public=public,
                                        build=build, semantic_version=revision.get("schema_version", 1),

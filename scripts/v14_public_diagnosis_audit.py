@@ -629,6 +629,7 @@ def audit_recorded_ingestion_failure(public, window):
 def native_window_feedback(public, notice, ledger, *, build, consumer):
     """Audit the latest committed window without walking through the run again."""
     from tddesc_tools.codex_feedback import publish_ingestion_failure, window_findings
+    from tddesc_tools.window_observer import notice_projection
     from scripts.v14_public_windows import original_run_status
 
     supervision = original_run_status(public)
@@ -636,8 +637,7 @@ def native_window_feedback(public, notice, ledger, *, build, consumer):
             supervision.get("implementation_commit") or supervision["solver_source_sha256"]):
         raise ValueError("Native feedback changed the launch identity")
     ref = notice.get("record")
-    window = dict(id=notice["id"], public=str(public), stage=notice["kind"], record=ref,
-                  end_step=notice["end_step"], status=notice["status"], recovered=notice["recovered"])
+    window = notice_projection(public, notice)
     if notice["kind"] == "terminal" and notice["status"] == "FAILED":
         sequence = ledger.publish(window, (), consumer=consumer)
         publish_ingestion_failure(ledger, audit_ingestion_failure(public, notice, build=build), consumer=consumer)

@@ -5,7 +5,10 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from tddesc_tools.codex_feedback import FeedbackLedger, WITNESS_ISSUE, original_opportunity
+from tddesc_tools.codex_feedback import (
+    FeedbackLedger, WITNESS_ISSUE, check_original_source, check_source_independence,
+    new_build_discovery, original_opportunity,
+)
 from tddesc_tools.public_run import implementation_identity
 from tddesc_tools.suite import learning_source_digest
 
@@ -31,8 +34,38 @@ class CodexFeedbackTests(unittest.TestCase):
                              (None, "changed_during_build"))
             source.write_text("pass\npass\n")
             self.assertEqual(implementation_identity(root, build), (None, "uncommitted_sources"))
+            git("update-index", "--assume-unchanged", "python/entry.py")
+            self.assertFalse(git("status", "--porcelain"))
+            changed = dict(source_sha256=learning_source_digest(root))
+            self.assertEqual(implementation_identity(root, changed), (None, "uncommitted_sources"))
+            git("update-index", "--no-assume-unchanged", "python/entry.py")
             git("add", "python")
             self.assertEqual(implementation_identity(root, build), (None, "uncommitted_sources"))
+
+    def test_repair_build_requires_independent_confirmation(self):
+        for status in ("committed", "awaiting_original", "passed_original"):
+            version = dict(status=status, build="original", repair="patch")
+            self.assertFalse(new_build_discovery(version, "original"))
+            self.assertFalse(new_build_discovery(version, "patch"))
+            self.assertTrue(new_build_discovery(version, "later"))
+
+    def test_refutation_excludes_only_the_exact_new_finding(self):
+        # Symbolic equality cases only, without a notice, receipt or ledger.
+        repair = dict(build="patch", window="new", event="b-c2")
+        check_source_independence([repair], "patch", "original_refuted", "new", "b-c2")
+        for stage, source in (
+                ("original_passed", repair),
+                ("original_refuted", dict(repair, build="original")),
+                ("original_refuted", dict(repair, event="b-c1")),
+                ("original_refuted", dict(repair, build="original", window="old", event="b-c3"))):
+            with self.assertRaisesRegex(ValueError, "reused"):
+                check_source_independence([source], "patch", stage, "new", "b-c2")
+
+    def test_official_catalog_alone_is_not_a_launch(self):
+        catalog = json.loads((Path(__file__).resolve().parents[2]/"config/official-public25-sources.json").read_bytes())
+        game = next(iter(catalog["games"]))
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            check_original_source(catalog["games"][game], game, catalog)
 
     def test_an_empty_review_never_qualifies_a_repair(self):
         commit = "a" * 40

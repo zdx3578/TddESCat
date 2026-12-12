@@ -9,7 +9,7 @@ import signal
 import subprocess
 import tomllib
 from contextlib import contextmanager
-from hashlib import file_digest, sha256
+from hashlib import file_digest, sha1, sha256
 from pathlib import Path
 from time import monotonic, sleep
 from uuid import uuid4
@@ -24,7 +24,7 @@ from .run import julia_command, runtime_paths
 from .toolchain import REPOSITORY, configured_host_python, run_output_root
 from .storage import record_disk_usage
 from .stitch import build_identity, frozen_search_job, run_worker, verified_search_exit
-from .window_observer import watch_public_windows
+from .window_observer import notice_projection, watch_public_windows
 
 BUILD_INPUTS = (
     "Cargo.lock",
@@ -391,19 +391,37 @@ ORIGIN_SEAL_KEYS = ("implementation_commit", "implementation_status", "native_ac
 
 def implementation_identity(root, build):
     """Only a clean source tree matching the observed build can identify a repair."""
-    from .suite import learning_source_digest
-
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=root, text=True, stderr=subprocess.PIPE).strip()
 
+    roots = ("config", "julia", "python", "protocol", "rust", "scripts", "tests", "third_party",
+             "Cargo.lock", "Cargo.toml", "rust-toolchain.toml")
     try:
         head = git("rev-parse", "--verify", "HEAD")
         if not re.fullmatch(r"[0-9a-f]{40}", head):
             return None, "unavailable_commit"
-        if git("status", "--porcelain=v1", "--untracked-files=normal", "--", "config", "julia", "python",
-               "protocol", "rust", "scripts", "tests", "third_party", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml"):
+        if git("status", "--porcelain=v1", "--untracked-files=normal", "--", *roots):
             return None, "uncommitted_sources"
-        if learning_source_digest(root) != build["source_sha256"] or git("rev-parse", "--verify", "HEAD") != head:
+        # Git status intentionally skips assume-unchanged / skip-worktree
+        # entries. Compare the bytes contributing to the learning digest to
+        # the named commit as well, independently of those index hints.
+        listing = subprocess.check_output(["git", "ls-tree", "-rz", head, "--", *roots], cwd=root,
+                                          stderr=subprocess.PIPE)
+        entries = [line.split(b"\t", 1) for line in listing.split(b"\0") if line]
+        digest = sha256()
+        for metadata, name in sorted(entries, key=lambda row:row[1]):
+            mode, kind, oid = metadata.split()
+            path = root / os.fsdecode(name)
+            if mode not in (b"100644", b"100755") or kind != b"blob" or path.is_symlink() or not path.is_file():
+                return None, "uncommitted_sources"
+            raw = path.read_bytes()
+            blob = sha1(b"blob %d\0" % len(raw), usedforsecurity=False)
+            blob.update(raw)
+            if blob.hexdigest().encode() != oid:
+                return None, "uncommitted_sources"
+            digest.update(name + b"\0")
+            digest.update(sha256(raw).digest())
+        if digest.hexdigest() != build["source_sha256"] or git("rev-parse", "--verify", "HEAD") != head:
             return None, "changed_during_build"
     except (OSError, subprocess.CalledProcessError):
         return None, "unavailable_commit"
@@ -583,6 +601,10 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
         state["codex_feedback"] = "configured"
 
         def feedback(notice):
+            # An earlier terminal is still deliverable after a restart. The
+            # new supervisor state cannot certify the earlier failure.
+            if existing and notice["kind"] == "terminal" and notice["status"] != state["state"]:
+                return ledger.publish(notice_projection(public, notice), (), consumer=consumer)
             return native_window_feedback(public, notice, ledger,
                                           build=state["implementation_commit"] or state["solver_source_sha256"],
                                           consumer=consumer)

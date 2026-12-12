@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import sys
 from threading import Event, Thread
 import tomllib
@@ -17,6 +18,42 @@ def window_identity(game, first_event, last_event):
     return sha256(raw.encode()).hexdigest()
 
 
+def saved_window_notice(public, path):
+    """Read the original supervisor publication, including pre-resume tails."""
+    from scripts.v14_public_prefix import public_blob, read_public_file
+
+    notice = json.loads(read_public_file(public, path.relative_to(public))[0])
+    kind = notice["kind"]
+    if kind == "committed":
+        ref = notice["record"]
+        original = json.loads(public_blob(public, ref))
+        if (any(notice[k] != original[k] for k in ("id","game","start_step","end_step"))
+                or notice["status"] != original["phase"]):
+            raise ValueError("Committed notification changed its diagnosis")
+        name = "committed-"+ref
+    elif kind in ("transport","terminal") and notice["reported_by"] == "native_supervisor":
+        original = notice
+        name = "transport" if kind == "transport" else "terminal-"+notice["status"].lower()
+    else:
+        raise ValueError("Unknown original window notification")
+    identity = window_identity(original["game"], original["first_event"], original["last_event"])
+    if (identity != notice["id"] or path != public/"learning/self-diagnosis"/identity/(name+".json")
+            or type(notice["recovered"]) is not bool
+            or any(type(notice[k]) is not int or notice[k]<0 for k in ("start_step","end_step"))):
+        raise ValueError("Window notification changed its original boundary")
+    return notice, original
+
+
+def saved_notice_paths(public, pattern="*.json"):
+    directory = public/"learning/self-diagnosis"
+    return sorted(p for p in directory.glob("*/"+pattern) if re.fullmatch("[a-f0-9]{64}", p.parent.name))
+
+
+def notice_projection(public, notice):
+    return dict(id=notice["id"], public=str(public), stage=notice["kind"], record=notice.get("record"),
+                end_step=notice["end_step"], status=notice["status"], recovered=notice["recovered"])
+
+
 class PublicWindowObserver:
     def __init__(self, public, write, *, recovered=False, feedback=None):
         self.public = public
@@ -25,6 +62,7 @@ class PublicWindowObserver:
         self.recovered = recovered
         self.feedback = feedback
         self.feedback_pending = {}
+        self.replay_terminals = recovered and feedback is not None
         self.last_feedback_error = None
         self.enabled = None
         self.preceding = None
@@ -42,7 +80,15 @@ class PublicWindowObserver:
             path.parent.mkdir(parents=True, exist_ok=True)
             self.write(path, body)
         if self.feedback is not None:
-            self.feedback_pending[path] = None if exists and body["kind"] != "committed" else body
+            if exists and body["kind"] == "committed":
+                saved, _ = saved_window_notice(self.public, path)
+                # Older observations could point at a later manifest which
+                # retained the same diagnosis. Use the verified publication
+                # for the live check without rewriting that observation.
+                body = dict(saved, observation_manifest=body["observation_manifest"])
+                self.feedback_pending[path] = body
+            else:
+                self.feedback_pending[path] = None if exists else body
         if not exists and body.get("kind") in {"transport", "committed", "terminal"}:
             start, end = body["start_step"], body["end_step"]
             print(f'五步诊断 {body["game"]} 第 {start}–{end} 步 {body["status"]} {path}', flush=True)
@@ -52,20 +98,20 @@ class PublicWindowObserver:
             return
         import sqlite3
 
-        from scripts.v14_public_prefix import read_public_file
-
         for path, body in tuple(self.feedback_pending.items()):
             try:
                 if body is None:
-                    body = json.loads(read_public_file(self.public, path.relative_to(self.public))[0])
+                    body, _ = saved_window_notice(self.public, path)
                 self.feedback(body)
                 del self.feedback_pending[path]
-                self.last_feedback_error = None
             except (OSError, ValueError, KeyError, sqlite3.Error) as error:
                 if str(error) != self.last_feedback_error:
                     print(f"Codex 待办投影尚未写入 {self.public} {error}", file=sys.stderr, flush=True)
                     self.last_feedback_error = str(error)
-                break
+                if isinstance(error, (OSError, sqlite3.Error)):
+                    break
+        if not self.feedback_pending:
+            self.last_feedback_error = None
 
     def ingest_receipts(self):
         from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
@@ -168,7 +214,7 @@ class PublicWindowObserver:
                 records.append((ref,body))
                 ref = body["previous_record"]
         publications = {}
-        if records and self.feedback is not None:
+        if records:
             cursor, commit = head, epoch
             for ref, body in records:
                 while (commit["parent"] != body["parent"] or commit["event"] != body["raw_cutoff"]
@@ -205,6 +251,12 @@ class PublicWindowObserver:
             if self.enabled:
                 self.publish_committed()
                 self.ingest_receipts()
+                if self.replay_terminals:
+                    # The receipt and manifest walks cover complete windows.
+                    # An earlier terminal tail may now be inside a longer window.
+                    for path in saved_notice_paths(self.public, "terminal-*.json"):
+                        self.feedback_pending.setdefault(path, None)
+                    self.replay_terminals = False
                 if final:
                     self.publish_boundary(self.final_state or "supervisor_interrupted",terminal=True)
                 self.deliver_feedback()
