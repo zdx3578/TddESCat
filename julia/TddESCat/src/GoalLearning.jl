@@ -436,6 +436,29 @@ function confirmed_output_membership(target,rows)
     return proven in answers ? proven : !isempty(answers) && all(==(disproven),answers) ? disproven : unknown_truth
 end
 
+"""Read the whole target from one event of a single bound rule.
+
+An absent, ambiguous, or outdated port leaves the entire witness open.
+The query order is the target order, independent of the receipt index.
+"""
+function joint_goal_source_queries(target,rows,binding,before,action)
+    queries=String[]
+    for wanted in target
+        matching=[r for r in rows if r.model==binding.rule && r.interface==wanted.interface &&
+            r.operand==wanted.operand]
+        length(matching)==1 || return String[]
+        r=only(matching)
+        source=get(r,:goal_source,nothing)
+        !isnothing(source) && r.status==:supported && r.value==wanted.value &&
+            source.definition_version==binding.mechanism && source.before_ref==before && source.action==action &&
+            r.port in eachindex(binding.bindings) && binding.bindings[r.port]==r.operand &&
+            haskey(binding.expected,source.channel) && binding.expected[source.channel]==r.value &&
+            r.query isa AbstractString && !isempty(r.query) && r.query ∉ queries || return String[]
+        push!(queries,r.query)
+    end
+    return queries
+end
+
 function public_row_membership(frame,rows;pixels=nothing)
     isempty(rows) && return unknown_truth
     unread=false

@@ -531,6 +531,25 @@ def comparison_input_matches(row, ref, raw, receipt):
                  and row["source_actions"] == observed["actions"]))
 
 
+def checked_comparison_partition(partition, pairs, declared):
+    """Check every original source, then restrict predictions to the bound rules."""
+    observed = {}
+    classes = set()
+    for group in partition:
+        key = successor_key(group)
+        if key in classes or not group["sources"]:
+            raise ValueError("Repeated or unsupported public outcome in a comparison")
+        classes.add(key)
+        for link in group["sources"]:
+            source = link["before"], link["event"]
+            if source in observed:
+                raise ValueError("Repeated public comparison support")
+            observed[source] = key
+    if len(classes) < 2 or observed != pairs or not declared or not declared <= classes:
+        raise ValueError("Comparison changed its complete partition or its source assignments")
+    return {answer for answer in observed.values() if answer in declared}
+
+
 def checked_abstraction_comparisons(note, event, prior, receipt, refutations=None):
     from scripts.v14_public_validation import transition_condition_continuous
     left, right = note["comparisons"]
@@ -554,7 +573,7 @@ def checked_abstraction_comparisons(note, event, prior, receipt, refutations=Non
                    history=row["history"],history_version=row["source_history_version"]) if modern else None
         sources.update(checked_projection_refutation_reads(row["versions"],scope,note["command"],
                                                            event,prior,receipt,refutations))
-        observed = set()
+        observed, pairs = set(), {}
         for ref, version in row["versions"].items():
             if ref != version:
                 continue
@@ -575,9 +594,15 @@ def checked_abstraction_comparisons(note, event, prior, receipt, refutations=Non
                 continue
             if modern:
                 if after["state"] == "NOT_FINISHED":
-                    observed.add(successor_key(observable_successor(after)))
+                    answer = successor_key(observable_successor(after))
+                    observed.add(answer)
+                    pairs[witness["before_ref"], ref] = answer
             else:
                 observed.add(frame_digest(after["frame"][-1]))
+        if "partition" in row:
+            if not modern or "policy_conflict_probe" not in note or not row["complete"]:
+                raise ValueError("Outcome partition outside a complete policy experiment")
+            observed = checked_comparison_partition(row["partition"], pairs, declared)
         if not declared <= observed or modern and row["complete"] and declared != observed:
             raise ValueError("Distinction changed the support of a competing prediction")
     return sources

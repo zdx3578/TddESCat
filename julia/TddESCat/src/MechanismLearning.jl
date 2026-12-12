@@ -605,7 +605,8 @@ end
 function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing,before_frame=nothing,
                                 original_program_outputs=Dict(),sequence=0,joint_output_gains=nothing,dependency_updates=nothing,
                                 learning_changes=nothing,confirmation_groups=nothing,typed_control_gains=nothing,
-                                residual_omission_queries=(),remember_residual_omissions=false,joint_control_receipt=true,track_joint=false)
+                                residual_omission_queries=(),remember_residual_omissions=false,joint_control_receipt=true,track_joint=false,
+                                joint_goal_plans=false)
     checks = NamedTuple[]
     search_evidence=NamedTuple[]
     for group in forecasts
@@ -720,9 +721,18 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                     row=merge(row,(;typed_observation=reading))
                     if learn
                         observed=get!(Vector{NamedTuple},knowledge.access.output_events,effects.event_id)
+                        # Keep the typed observation on the wire unchanged. The
+                        # private index also remembers which original final
+                        # reads can certify a later joint preparation.
+                        reads=get(q,:output_reads,())
+                        if joint_goal_plans && status==:supported && independent && observable &&
+                                joint==:established && phase == -1 && window==:final && q.guard=="proven" &&
+                                !isempty(reads) && first(reads).definition==head
+                            goal_source=(;q.definition_version,q.channel,q.before_ref,q.action)
+                            reading=merge(reading,(;goal_source))
+                        end
                         any(r->(r.model,r.port,r.interface,r.operand,r.value)==
                             (reading.model,reading.port,head,reading.operand,actual),observed) || push!(observed,reading)
-                        reads=get(q,:output_reads,())
                         if status==:refuted && q.semantics==:sufficient && !isempty(reads)
                             first(reads).definition==head || error("A typed counterexample changed its output definition")
                             record_typed_output_refutation!(knowledge.query_feedback,first(reads),effects.event_id,q.query_ref,sequence;

@@ -398,7 +398,7 @@ end
 """Offer producers of a witnessed public preparation and the legal command that consumes it."""
 function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordinates,meters,remaining;
                             before_ref=nothing,observable_successors=false,plan_command=nothing,receipt_census=nothing,
-                            compare_actions=false,query_obligations=nothing,open_contrasts=false)
+                            compare_actions=false,query_obligations=nothing,open_contrasts=false,joint_goal_plans=false)
     offers = NamedTuple[]
     width = goal_history_width(knowledge)
     can_plan=nothing
@@ -446,6 +446,7 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         result = search_observed_goal(knowledge,obs,history,goal,width,coordinates,something(plan_command,goal.definition);
             meters,state_history,history_agenda=agenda,effect_evidence=get(decision,:projected_effect_evidence,(;)),
             require_goal_action=!isnothing(plan_command),root_decision=decision,
+            joint_goal_plans=joint_goal_plans && compare_actions,
             open_contrasts=open_contrasts && compare_actions && !isnothing(query_obligations))
         if !isnothing(query_obligations)
             for gap in result.projection.gaps
@@ -455,7 +456,7 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         end
         witness = abstraction_experiment(result.projection,decision,goal;
             knowledge,obs,remaining,observable_successors,receipt_census,
-            conflict_probes=compare_actions && !isnothing(query_obligations))
+            conflict_probes=compare_actions && !isnothing(query_obligations),partition_probes=open_contrasts)
         isnothing(witness) || push!(offers,witness)
         if !isnothing(result.cursor)
             live=live_goal_step(result.cursor,knowledge,decision,obs;require_successor=!isnothing(plan_command))

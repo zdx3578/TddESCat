@@ -343,6 +343,22 @@ class CapabilityEvidence:
                           action=event["action"], scope=previous["scope"], outcomes=previous["outcomes"],
                           prior_group=previous["group"], group=main["receipt"]["group"] if main else None,
                           adopted=bool(actual and previous["adopted"] and main and main["receipt"].get("grant")))
+        plan = policy.get("goal_plan") or {}
+        goal = policy.get("goal")
+        condition = goal.get("preparation") if isinstance(goal, dict) else None
+        if (self.session.get("public_goal_plan_version") == 3 and plan and isinstance(condition, dict)
+                and condition.get("kind") == "joint_effect_values"):
+            judged = main["receipt"] if main else None
+            checked = bool(judged and main["verified"] and not judged.get("scope_conflict")
+                           and judged.get("participation", "dispatch") == "dispatch")
+            status = judged["status"] if checked else "unverified"
+            if status == "supported" and not judged["source_outside"]:
+                status = "same_source"
+            result = judged["result"] if checked else {}
+            self.mark("joint_goal_plan", status, goal=goal["definition"], root=plan["root_command"],
+                      rank=plan["rank"], resumed=plan["previous"] is not None, action=event["action"],
+                      prepares=result.get("prepares"), observed=result.get("preparation"),
+                      next_action=result.get("next_action"), granted=bool(checked and judged.get("grant")))
         choices = policy.get("projected_choices") or ()
         if not main or len(choices) < 2 or not (policy.get("goal_plan") or {}).get("rank"):
             return
@@ -372,10 +388,13 @@ class CapabilityEvidence:
             if not prefix:
                 offered = probes["offered"] - offered
             if problems or adopted:
-                status = ("revised" if adopted and probes.get("revised") else
+                status = ("preparation_" + probes["preparation"] if adopted and probes.get("preparation") else
+                          "revised" if adopted and probes.get("revised") else
                           "resolved" if adopted and probes.get("resolved") else
                           "unread" if adopted else "not_selected" if offered else "no_offer")
-                self.mark(key, status, problems=problems, testable=problems if prefix else probes["testable"])
+                self.mark(key, status, problems=problems, offered=offered, selected=adopted,
+                          revised=bool(adopted and probes.get("revised")),
+                          testable=None if prefix else probes["testable"])
         for proof in probes.get("same_answer", ()):
             self.mark("same_answer_conflict", "selected" if proof["selected"] else "not_selected", **proof)
         for source in probes["reread"]:
@@ -398,11 +417,12 @@ class CapabilityEvidence:
             preparation_followup=sorted({ref for ref, status in self.preparations.items() if status == "effect_prepared"}
                                          - {r["source"] for r in self.reads["pre_progress"]}),
             conflict_review=sorted({r["event"] for key in ("policy_conflict", "open_policy_contrast")
-                                    for r in self.reads[key] if r["status"] == "revised"}
+                                    for r in self.reads[key] if r.get("revised") or r["status"] == "revised"}
                                    - {r["source"] for r in self.reads["successor_review"]}))
         topics = {}
         contracts = dict(opportunity_service="action_comparison", grant_reuse="scoped_control_ranking", visible_continuation="public_goal_plan",
                          pre_progress="effect_preparation", policy_conflict="policy_conflict_refinement",
+                         joint_goal_plan="public_goal_plan",
                          open_policy_contrast="policy_conflict_refinement",
                          same_answer_conflict="policy_conflict_refinement", successor_review="policy_conflict_refinement",
                          history_projection="history_projection", ordered_comparison="ordered_control",
@@ -415,7 +435,8 @@ class CapabilityEvidence:
             rows = self.reads[key]
             counts = dict(Counter(r["status"] for r in rows))
             version = self.session.get(contract + "_version")
-            state = progress_state(counts, active=bool(version) and not self.session.get("frozen"),
+            minimum = 3 if key in ("joint_goal_plan", "open_policy_contrast") else 1
+            state = progress_state(counts, active=bool(version) and version >= minimum and not self.session.get("frozen"),
                                    waiting=unresolved.get(key), checked=bool(self.events))
             topics[key] = dict(events=len({r["event"] for r in rows}), counts=counts, readings=rows,
                                state=state, contract_version=version)

@@ -189,6 +189,91 @@ def checked_public_branches(steps, command, level, rank):
             raise ValueError("Goal policy rank differs from its worst visible branch")
 
 
+def checked_joint_policy_edges(steps, proof, successors):
+    """Match every selected node to all its original bindings, including coincident edges."""
+    from scripts.v14_public_validation import semantic_digest
+
+    inputs, targets = proof["projected_inputs"], set(proof["goal"])
+    views = {v["id"]: v for v in inputs["views"]}
+    bindings = {(r["state"], tuple(r["action"])): r for r in inputs["bindings"]}
+    nodes = {}
+    for step in steps:
+        nodes.setdefault((tuple(step["belief"]), tuple(step["action"])), []).append(step)
+    for (belief, action), rows in nodes.items():
+        branches, _ = successors(belief, action)
+        if not branches or targets.issuperset(belief):
+            raise ValueError("Joint goal policy expanded a terminal or incomplete information set")
+        # projected_rows walks numeric state order, then the original edge
+        # vector. Several bindings can have the very same visible successor.
+        edges, support_reads = [], {}
+        for state in belief:
+            binding = bindings[state, action]
+            edges.extend((state, edge) for edge in binding["edges"])
+            for support in binding["receipts"]:
+                support_reads.setdefault((state, support["rule"]), set()).update(support["reads"])
+        if len(edges) != len(rows):
+            raise ValueError("Joint goal policy dropped or duplicated a projected binding")
+        for row, (state, edge) in zip(rows, edges, strict=True):
+            target, rule, evidence = edge["target"], edge["rule"], edge["joint_goal"]
+            visible = {k: views[target][k] for k in ("frame", "shape", "actions")}
+            label = semantic_digest(visible)
+            next_belief = sorted(branches[label])
+            terminal = targets.issuperset(next_belief)
+            successor = row["successor"]
+            reads = sorted(support_reads[state, rule])
+            if (row["before"] != state or row["after"] != target or row["rule"] != rule
+                    or semantic_digest(row["expected"]) != semantic_digest(edge["expected"])
+                    or row.get("support_reads") != reads or row["label"] != label
+                    or row["next_belief"] != next_belief or any(successor[k] != v for k, v in visible.items())
+                    or successor["history_version"] != proof["versions"].get(f"public-history-state-{target}")
+                    or any(p["definition_version"] != proof["versions"][rule] for p in row.get("control_proofs", ()))
+                    or semantic_digest(row.get("joint_goal")) != semantic_digest(evidence)
+                    or row.get("receipt_successor") != evidence["witness"]):
+                raise ValueError("Joint goal step differs from its original edge, witness or observation")
+            if (successor["prepares"] is not terminal or evidence["terminal"] is not terminal
+                    or terminal and (not evidence["eligible"] or successor["next_action"] != inputs["joint_goal"]["goal_action"])):
+                raise ValueError("Joint goal step changed the terminal preparation or goal action")
+
+
+def checked_joint_goal_trace(decision, event):
+    """Bind a V3 joint goal to its selected graph at the original dispatch."""
+    from scripts.v14_public_validation import semantic_digest
+    from tests.bench.check_real_public import checked_root_consequence
+
+    note = decision.get("policy") or {}
+    if not isinstance(note, dict) or "goal_plan" not in note:
+        return
+    goal = note.get("goal")
+    preparation = goal.get("preparation") if isinstance(goal, dict) else None
+    if not isinstance(preparation, dict) or preparation.get("kind") != "joint_effect_values":
+        return
+    plan = note["goal_plan"]
+    if plan["previous"] is not None:
+        # checked_goal_recheck requires the exact suffix of the confirmed parent.
+        return
+    arb, steps = decision["task_arbitration"], note["steps"]
+    choice = arb["choice"]
+    root = choice.get("root_consequence") or {}
+    domain = root.get("domain") or {}
+    ref = domain.get("projection")
+    proof = arb.get("planning_proofs", {}).get(ref)
+    action = action_key(event["action"])
+    # planning_wire orders integer ids by repr. projected_belief uses numeric order.
+    if (not proof or not steps or plan["root_command"] != event["command_ref"]
+            or note["operation"] != "regress_public_goal" or choice["source"] != "public_goal"
+            or choice["action"] != event["action"] or choice["subject"] != [goal["definition"], note["operation"], action]
+            or domain["before_ref"] != event["before_ref"] or domain["goal_ref"] != goal["definition"]
+            or semantic_digest(proof["projected_inputs"].get("joint_goal")) != semantic_digest(goal)
+            or root["action"] != action or steps[0]["action"] != action
+            or steps[0]["belief"] != sorted(proof["belief"]) or note["projected_state"] != steps[0]["before"]
+            or semantic_digest(steps) != note["projected_steps_sha256"]):
+        raise ValueError("Selected joint goal lost its original planning graph, goal or command")
+    cache = {}
+    checked_root_consequence(root, arb, cache)
+    checked_public_branches(steps, goal["goal_action"], goal["level"], plan["rank"])
+    checked_joint_policy_edges(steps, proof, cache[ref][0])
+
+
 def checked_goal_plan_step(note, projection, action, prior, event, ports=()):
     from scripts.v14_public_validation import semantic_digest
 

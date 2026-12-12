@@ -489,6 +489,9 @@ def policy_conflict_counts(actions):
             if pending:
                 counts["open_" + key] += pending
             counts[key] += count - (0 if key == "problems" else pending)
+        if checked.get("preparation"):
+            prefix = "open_" if checked.get("open_selected") else ""
+            counts[prefix + "preparation_" + checked["preparation"]] += 1
         reread.extend(dict(source=ref, event=row["event"]) for ref in checked["reread"])
     return dict(counts, reread=reread)
 

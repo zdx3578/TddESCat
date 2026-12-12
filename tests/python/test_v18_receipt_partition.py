@@ -83,3 +83,38 @@ class ReceiptPartitionTest(unittest.TestCase):
             for change in (dict(frame=6), dict(actions=[3]), dict(shape=[2])):
                 with self.assertRaises(ValueError):
                     receipt_partition([*rows, (4, 4, dict(outputs[0], **change))], 4)
+
+
+class PartitionSupportTest(unittest.TestCase):
+    def test_declared_branch_keeps_all_partition_dependencies(self):
+        from tests.bench.v14_policy_evidence import checked_comparison_partition
+
+        def group(label, indices):
+            return dict(frame=label, shape=[1,1], actions=[1], sources=[dict(before=i, event=i+1) for i in indices])
+
+        partition = [group("x", [1, 3]), group("y", [5])]
+        x, y = map(receipt_partition_key, partition)
+        pairs = {(1,2):x, (3,4):x, (5,6):y}
+        for predicted in ({x}, {y}, {x,y}):
+            self.assertEqual(checked_comparison_partition(partition, pairs, predicted), predicted)
+        for changed in (partition[:1], partition + partition, [group("x",[1,5]), group("y",[3])],
+                        [group("x",[1,3]), group("y",[1,5])]):
+            with self.assertRaises(ValueError):
+                checked_comparison_partition(changed, pairs, {x})
+        with self.assertRaises(ValueError):
+            checked_comparison_partition(partition, pairs, {("z",(1,1),(1,))})
+
+    def test_preparation_is_not_a_completed_distinction(self):
+        from scripts.v14_public_validation import probe_settlement
+        for result in ("confirmed", "refuted", "unread"):
+            row = {"q": ("pending" if result == "unread" else "resolved", "experiment_preparation_" + result)}
+            self.assertEqual(probe_settlement("preparation", row), dict(preparation=result, resolved=False))
+            with self.assertRaises(ValueError):
+                probe_settlement("intervention", row)
+        for phase in ("direct", "prepared"):
+            for observed in (False, True):
+                row = {"q": ("resolved" if observed else "pending",
+                             phase + "_distinction_" + ("observed" if observed else "unread"))}
+                self.assertEqual(probe_settlement("intervention", row), dict(resolved=observed))
+                with self.assertRaises(ValueError):
+                    probe_settlement("preparation", row)

@@ -44,3 +44,13 @@ end
         @test T.bound_goal_successors(head,[(2,2,3);bindings[2:end]])===nothing
     end
 end
+
+@testset "根分裂不能把多值规则变为单一结果" begin
+    T=TddESCat
+    edges=[(;rule="a",target=2),(;rule="a",target=3),(;rule="b",target=3)]
+    @test !T.complete_comparison_rules(edges,edges[1:1])
+    @test !T.complete_comparison_rules(edges,edges[[1,3]])
+    @test T.complete_comparison_rules(edges,edges[1:2])
+    @test T.complete_comparison_rules(edges,edges[3:3])
+    @test !T.complete_comparison_rules(edges,empty(edges))
+end

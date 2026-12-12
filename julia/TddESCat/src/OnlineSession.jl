@@ -415,7 +415,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         learn=!frozen,boundary,before_frame=sample.before,original_program_outputs,sequence=event["sequence"],joint_output_gains,
         dependency_updates=effect_updates,learning_changes,confirmation_groups=confirmations.seen,typed_control_gains,
         residual_omission_queries,remember_residual_omissions=get(ticket,:residual_omission_experiments,false),
-        joint_control_receipt=get(ticket,:joint_control_receipt,false))
+        joint_control_receipt=get(ticket,:joint_control_receipt,false),joint_goal_plans=get(ticket,:joint_goal_plans,false))
     typed_control_validations=settle_typed_control_validations(arbitration.contracts,item.forecasts,query_checks,
         knowledge.query_feedback,confirmations.seen,sample.event_id)
     claims = Iterators.flatten(f.claims for f in item.forecasts)
@@ -1577,7 +1577,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     projected_receipt_successor_version=get(session_contract,"projected_receipt_successor_version",0)
     read_projected_receipts=qualify_projected_effects && projected_receipt_successor_version in (1,2,3)
     adopt_projected_receipts=read_projected_receipts && projected_receipt_successor_version>=2
-    learned_goal_plans=qualify_projected_effects && get(session_contract,"public_goal_plan_version",0)==2
+    public_goal_plan_version=get(session_contract,"public_goal_plan_version",0)
+    learned_goal_plans=qualify_projected_effects && public_goal_plan_version in (2,3)
+    joint_goal_plans=learned_goal_plans && public_goal_plan_version==3 && read_projected_receipts
     compare_parent_predictions=!isnothing(prediction_training) && get(session_contract,"parent_prediction_comparison_version",0)==1
     residual_omission_version=get(session_contract,"residual_omission_contract",0)
     residual_omissions=typed_control_sources && residual_omission_version in (1,2,3,4)
@@ -1847,7 +1849,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         goal_offers = public_goal_offers(shared_goals,relations,knowledge,obs,history,decision,
             coordinates,meters,remaining;before_ref=rec.before_ref,observable_successors,receipt_census,
             plan_command=learned_goal_plans ? command_id(rec.next_sequence) : nothing,compare_actions=action_comparison,
-            query_obligations=frozen ? nothing : query_obligations,
+            query_obligations=frozen ? nothing : query_obligations,joint_goal_plans,
             open_contrasts=get(session_contract,"policy_conflict_refinement_version",0)>=3)
         isnothing(resumed_goal.offer) || pushfirst!(goal_offers,resumed_goal.offer)
         append!(goal_offers,effect_offers)
@@ -2835,6 +2837,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             effect_read_grouping=get(session_contract,"effect_read_grouping_version",0)==1,
             decision=decision_input,action_object_contract_version,visual_preparation_version,
             arbitration=service_ticket,cognitive_independence,dispatch_scope)
+        joint_goal_plans && (ticket=merge(ticket,(;joint_goal_plans)))
         checkpoint(entry,ticket)
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,stored_prediction,config,responses,backends;
             frozen,commit=commit_intervention)
