@@ -25,12 +25,13 @@ const EMPTY_JOIN_ACCOUNT=(requests=0,attempts=0,deliveries=0,failures=0,pairs=0,
 mutable struct QueryCosts
     lock::ReentrantLock
     trials::Dict{Symbol,Int}
+    key_plans::Dict{String,NamedTuple}
     calls::Int
     root::String
     publication_ns::Int
     publication_allocated::Int
 end
-QueryCosts()=QueryCosts(ReentrantLock(),Dict(),0,"",0,0)
+QueryCosts()=QueryCosts(ReentrantLock(),Dict(),Dict(),0,"",0,0)
 
 """Physical choices share the run transaction. The source and all epistemic
 qualifications remain owned by their ordinary producers, including after restart."""
@@ -97,7 +98,7 @@ function next_query_trial!(costs,kind)
     end
 end
 
-function publish_query_cost!(meter,kind,detail)
+function publish_query_cost!(meter,kind,detail;count_search=nothing)
     ledger=COMPRESSION_RUN[]
     costs=ledger.query_costs
     generation=ledger.exact_joins.generation
@@ -114,6 +115,9 @@ function publish_query_cost!(meter,kind,detail)
             prior=ordinal==1 ? semantic_hash(["query-cost/v1",generation]) : costs.root
             costs.root=semantic_hash([prior,reference[]])
             costs.calls=ordinal
+            # Publish a transferable encoding only after sealing its original
+            # operation. Charge this maintenance to the same publication.
+            isnothing(count_search) || remember_count_search!(costs,count_search,detail.operation)
         end
         costs.publication_ns+=compression_ns(publication)
         costs.publication_allocated+=publication.bytes

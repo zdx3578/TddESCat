@@ -130,3 +130,14 @@ class SharedDistinctionProofs(TestCase):
         empty = DistinctionUses(1).report(Evidence())
         self.assertFalse(empty["observed_in_all_domains"])
         self.assertTrue(all(r["state"] == "no_verified_use" for r in empty["domains"].values()))
+
+    def test_duplicate_ports_require_unanimous_measurements(self):
+        from scripts.v18_capability_evidence import dispatch_statuses
+
+        for a, b in product(("supported", "refuted", "unread"), repeat=2):
+            rows = [(1, a), (None, a), (1, b), (2, "refuted"), (3, "unread")]
+            expected = {2: "refuted"}
+            if a == b and a != "unread":
+                expected[1] = a
+            self.assertEqual(dispatch_statuses(rows), expected)
+            self.assertEqual(dispatch_statuses(reversed(rows)), expected)

@@ -732,10 +732,12 @@ def checked_projected_sources(decision, event, prior, receipt, *, partition_visi
         if gap["reason"] == "common_policy_conflict" and "refinement" in gap["query"]:
             proof = gap["query"]["proof"]
             proofs[semantic_digest(proof)] = proof
+    workloads = {}
     for digest, proof in proofs.items():
         if digest != semantic_digest(proof) or "projected_inputs" not in proof:
             raise ValueError("Goal projection lost its frozen candidates")
-        projection_guarantees(proof)
+        work = workloads[digest] = {}
+        projection_guarantees(proof, workload=work)
         inputs = proof["projected_inputs"]
         views = {row["id"]: row for row in inputs["views"]}
         if any(not projected_state_observed(views[state], event["before_ref"], prior, receipt)
@@ -782,6 +784,9 @@ def checked_projected_sources(decision, event, prior, receipt, *, partition_visi
                         witnessed = True
                 if not witnessed:
                     raise ValueError("Projected successor has no earlier matching public receipt")
+    if workloads:
+        return dict(ranked_commands=len(ranking), ranked_rows=len(decision["candidates"]),
+                    projected_sources=sum(len(v) for v in ranking.values() if v), proofs=workloads)
 
 
 def prepared_policy_probes(proof):
@@ -12293,8 +12298,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 raise ValueError("Ordinary dispatch changed its comparison or control collection contract")
             probe_audit=checked_conflict_experiments(decision,query_obligations,refinement_version)
             if public_goal_plan_version == 2 and not raw_dispatch and (arbitration.get("planning_proofs") or probe_audit["problems"]):
-                checked_projected_sources(decision, event, prior, receipt,
-                                          partition_visits=frontier_visits if receipt_successor_version>=3 else None)
+                wall_times[-1]["checked_projection"] = checked_projected_sources(
+                    decision, event, prior, receipt,
+                    partition_visits=frontier_visits if receipt_successor_version>=3 else None)
             if public_goal_plan_version == 2 and "goal_plan" in (decision.get("policy") or {}):
                 if "rank" not in decision["policy"]["goal_plan"]:
                     raise ValueError("The selected goal lacks a complete policy rank")
@@ -12633,6 +12639,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 record_query_consumers(public, accounting, event, prior, decision, check, prediction)
             checked_controls = scoped_controls if scoped_controls is not None else (
                 {} if scoped_control is None else {scoped_control["receipt"]["question"]: scoped_control})
+            distinctions.control(event, decision, checked_controls)
             distinctions.history(event, decision, history_input, history_transfers, verified_questions)
             capabilities.observe(event, decision, ranked_control, checked_controls, role_control_withdrawals,
                                  goal_recheck, effect_preparation, probe_audit, history_transfers,

@@ -221,16 +221,47 @@ def prefix_scope(shared, verified, independent, same_budget, same_template):
             else "descriptive_only")
 
 
+def prefix_workload(measurements, refs):
+    """Count frozen graphs per decision. No estimate for absent graphs or missing timers."""
+    rows = [r for r in measurements if r["event"] in refs]
+    if len(rows) != len({r["event"] for r in rows}):
+        raise ValueError("Repeated command in the common observation prefix")
+    times = {}
+    for k in ("durable_receipt_to_receipt_seconds", "decision_seconds",
+              "confirmed_to_decision_seconds", "transport_round_trip_seconds"):
+        values = [r[k] for r in rows if r.get(k) is not None]
+        times[k] = dict(observations=len(values), total=sum(values) if values else None,
+                        maximum=max(values, default=None))
+    graphs = [r["checked_projection"] for r in rows if r.get("checked_projection")]
+    proofs = [p for g in graphs for p in g["proofs"].values()]
+    work = None
+    if proofs:
+        work = {k: sum(p[k] for p in proofs) for k in ("roots", "states", "beliefs", "ranked_beliefs",
+                "explored", "common_commands_examined", "complete_choices", "visible_branches", "missing", "interrupted")}
+        work.update({k: sum(g[k] for g in graphs) for k in ("ranked_rows", "ranked_commands", "projected_sources")})
+        work.update(proofs=len(proofs), peak_beliefs=max(p["beliefs"] for p in proofs),
+                    winning_roots=sum(p["root_rank"] is not None for p in proofs))
+    return dict(ordinary=len(rows), times=times, actions_with_checked_graphs=len(graphs), graph_counts=work)
+
+
 def compare_traces(arms):
     first, second = (arms[k]["trace"] for k in ("baseline", "candidate"))
     shared, reason = prefix_cut(first, second)
-    boundary, readings = {}, {}
+    boundary, readings, work = {}, {}, {}
     for name, arm in arms.items():
         rows = arm["receipts"]
         boundary[name] = boundary_choice(arm["public"], rows[shared]) if shared < len(rows) else None
         if reason == "observation":
             boundary[name]["visible"] = arm["trace"][shared][1]
-        readings[name] = prefix_readings(arm["summary"]["capability_evidence"], {r["event"] for r in rows[:shared]})
+        refs = {r["event"] for r in rows[:shared]}
+        summary = arm["summary"]
+        readings[name] = prefix_readings(summary["capability_evidence"], refs)
+        readings[name]["distinction_uses"] = {
+            domain: [r for r in evidence["readings"] if r["event"] in refs]
+            for domain, evidence in summary["distinction_uses"]["domains"].items()}
+        work[name] = prefix_workload(summary["cost"]["per_action_seconds"], refs)
+        if work[name]["ordinary"] != sum(bool(a["id"]) for a, _ in arm["trace"][:shared]):
+            raise ValueError("Missing an ordinary command measurement in the common prefix")
     origins = [arm["summary"]["origin"] for arm in arms.values()]
     if origins[0]["official"] != origins[1]["official"]:
         raise ValueError("Compared controllers used different original game or engine releases")
@@ -244,7 +275,7 @@ def compare_traces(arms):
     return dict(shared=shared, stop=reason, verified_bounded_launches=verified,
                 disjoint_sessions=independent, same_agent_template=same_template,
                 same_remaining_budget=same_budget,
-                shared_prefix_readings=readings, first_unpaired=boundary,
+                shared_prefix_readings=readings, shared_prefix_workload=work, first_unpaired=boundary,
                 differing_fields=([k for k, v in first[shared][1].items() if second[shared][1][k] != v]
                                   if reason == "observation" else []),
                 first_command_difference=shared + 1 if reason == "command" and shared else None,

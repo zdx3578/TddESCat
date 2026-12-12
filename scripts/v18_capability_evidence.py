@@ -429,6 +429,17 @@ def checked_cover_use(cover):
                 selected=cover["selected"], deletion=cover["deletion"])
 
 
+def dispatch_statuses(readings):
+    # Several matched branches may require the same physical port. Only
+    # identical measured answers count as a single reading for that port.
+    statuses = defaultdict(set)
+    for query, status in readings:
+        if query is not None:
+            statuses[query].add(status)
+    return {q: next(iter(values)) for q, values in statuses.items()
+            if len(values) == 1 and values <= {"supported", "refuted"}}
+
+
 class DistinctionUses:
     """Join already independently reconstructed domain proofs with their actual readers."""
 
@@ -438,6 +449,40 @@ class DistinctionUses:
         self.version = version
         self.uses = defaultdict(list)
         self.histories = {}
+        self.dispatches = {}
+
+    def control(self, event, decision, controls):
+        if not self.version:
+            return
+        choice = (decision.get("task_arbitration") or {}).get("choice") or {}
+        question = choice.get("question")
+        use = next((c.get("control_use") for c in decision.get("question_contracts", ())
+                    if c["question"] == question), None)
+        if not use and not choice.get("control_use"):
+            return
+        # Do not fall back to an old proof after a failed formal qualification.
+        ref = event["event_id"]
+        self.dispatches[ref] = {}
+        item = controls.get(question)
+        if not (use and item and item["verified"] and choice.get("control")):
+            return
+        r = item["receipt"]
+        if not r["grant"] or r.get("scope_conflict") or r.get("participation", "dispatch") != "dispatch":
+            return
+        observed = dispatch_statuses((p["query"], p["status"]) for p in r["ports"])
+        for port in use["ports"]:
+            q = port["query"]
+            if q in observed:
+                self.dispatches[ref][port["kind"], q] = dict(question=question, grant=r["grant"]["id"],
+                    port=observed[q], result=r["status"], outside=r["source_outside"])
+
+    def binding(self, domain, row):
+        use = self.dispatches.get(row["event"])
+        if use is None:
+            return dict(row, adoption_basis="original_proofs", scoped_dispatch=None)
+        kind = "endpoint" if domain == "world" else "effect"
+        dispatched = use.get((kind, row["question"]))
+        return dict(row, adoption_basis="scoped_control", scoped_dispatch=dispatched, adopted=bool(dispatched))
 
     def endpoints(self, event, decision, ports):
         # Only keep measured ports, never all guards considered in the search.
@@ -489,6 +534,8 @@ class DistinctionUses:
         domains = {}
         for domain in ("world", "cognition", "computation"):
             rows = uses.get(domain, [])
+            if domain != "cognition":
+                rows = [self.binding(domain, row) for row in rows]
             state = ("not_recorded" if not self.version else
                      "not_measured" if domain == "computation" and accounting is None else
                      "read" if rows else "no_verified_use")

@@ -21,6 +21,36 @@ class CommonPolicyTest(unittest.TestCase):
         self.query = dict(proof=self.proof, columns=[[True, False]], conflict=dict(
             status="conflict", core=[1, 2], deletion=deletion, cover=minimal_distinction_cover([[1]], [[1, 2]])))
 
+    def test_visible_graph_work_is_bounded_by_the_audited_prefix(self):
+        from scripts.v18_public_pair import prefix_workload
+
+        def measure(proof):
+            work = {}
+            projection_guarantees(proof, workload=work)
+            return work
+
+        unresolved = measure(self.proof)
+        self.assertEqual((unresolved["beliefs"], unresolved["visible_branches"], unresolved["root_rank"]), (2, 1, None))
+        self.proof["observations"][3]["labels"] = ["different"]
+        solved = measure(self.proof)
+        self.assertEqual((solved["beliefs"], solved["visible_branches"], solved["root_rank"]), (4, 4, 2))
+        cut = measure(dict(self.proof, max_work=0))
+        self.assertTrue(cut["interrupted"])
+        self.assertEqual(cut["common_commands_examined"], 0)
+        graphs = dict(ranked_rows=2, ranked_commands=1, projected_sources=2, proofs=dict(a=solved, b=unresolved))
+        series = [dict(event=i, decision_seconds=i, checked_projection=graphs if i else None) for i in range(4)]
+        first = prefix_workload(series, {0})
+        self.assertIsNone(first["graph_counts"])
+        self.assertIsNone(first["times"]["confirmed_to_decision_seconds"]["total"])
+        self.assertEqual(first["times"]["decision_seconds"]["total"], 0)
+        summary = prefix_workload(series, {0, 1})
+        self.assertEqual(summary["times"]["decision_seconds"]["total"], 1)
+        self.assertEqual(summary["graph_counts"]["proofs"], 2)
+        self.assertEqual(summary["graph_counts"]["visible_branches"], 5)
+        self.assertEqual(summary["graph_counts"]["ranked_rows"], 2)
+        with self.assertRaises(ValueError):
+            prefix_workload(series + series, {0})
+
     def test_same_visible_output_needs_a_distinction(self):
         checked_policy_conflict(self.query)
         broken = deepcopy(self.query)

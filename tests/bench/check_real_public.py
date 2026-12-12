@@ -430,7 +430,7 @@ def checked_projected_inputs(proof, enabled, menus, transitions, root):
             raise ValueError("Joint roots do not cover their original alternatives")
 
 
-def projection_guarantees(proof, *, prepare_comparison=False):
+def projection_guarantees(proof, *, prepare_comparison=False, workload=None):
     enabled = {row["state"]: set(map(tuple, row["actions"])) for row in proof["enabled"]}
     menus = {row["state"]: row["labels"] for row in proof["observations"]}
     transitions = {(row["state"], tuple(row["action"])): row for row in proof["transitions"]}
@@ -501,6 +501,14 @@ def projection_guarantees(proof, *, prepare_comparison=False):
         if not new:
             break
         ranks.update(new)
+    if workload is not None:
+        # Count only the graph actually reconstructed before the work cut.
+        # This does not charge verifier work as solver CPU or memory.
+        workload.update(states=len(states), roots=len(root), beliefs=len(seen), explored=len(graph),
+                        common_commands_examined=work, ranked_beliefs=len(ranks),
+                        visible_branches=sum(len(split) for choices in graph.values() for split in choices),
+                        complete_choices=sum(len(choices) for choices in graph.values()),
+                        missing=missing, interrupted=interrupted, root_rank=ranks.get(root))
     return successors, ranks, missing, interrupted
 
 

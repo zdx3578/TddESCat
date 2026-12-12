@@ -139,6 +139,114 @@ def literal_cost(detail, cutoff, sample, bindings, workers, transactions):
         None if comparison else "not_paired" if complete else "cleanup_incomplete")
 
 
+def count_key_pattern(rows, width):
+    """Canonical incidence pattern, assigning labels independently in each column."""
+    from tests.bench.v14_program_process import key
+    labels = [{} for _ in range(width)]
+    return semantic_digest([[column.setdefault(value,len(column)+1) for column,value in zip(labels,row,strict=True)]
+                            for row in sorted(rows,key=key)])
+
+
+def count_key_material(body, cutoff):
+    # checked_count_snapshot already regenerated both covers, the program,
+    # support and all outputs from this particular operation's full inputs.
+    scope, query = body["scope"],body["count_query"]
+    request, update = query["request"],body.get("count_update")
+    tables = body["inputs"]
+    width, rows = len(tables[0]["columns"]),tables[0]["rows"]
+    n = len(rows)
+    require(len(scope) == 5 and scope == ["visible-frame",cutoff,"components-exact",scope[3],"before"] and
+            request["scope"] == scope and type(request["binding"]) is int and request["binding"] == 0 and
+            request["slots"] == ["SceneBefore"] and all(x is None for x in request["range"]+query["range"]) and
+            all(table["role"] == "observation" for table in tables) and
+            body["sources"] == [cutoff] and update and update["evidence_version"] == 4 and
+            update.get("count_dependency_version") == 1 and update.get("count_synthesis_version") == 2 and
+            update["delivery"]["available"] is True and
+            update["omitted"] and 2 <= n <= 4096 and width <= 16 and n*width <= 32768,
+            "Count key search escaped the complete, bounded, visible-frame operand")
+    family = semantic_digest(["count-key-template/v1",scope[0],*scope[2:],request["binding"],request["slots"],
+                              request["purpose"],request["program"],request["range"],query["term"],query["range"],
+                              body["layout"],[[t["columns"],t["role"]] for t in tables]])
+    proofs = {proof for t in [*tables,body["output"]]
+              for proof in [t["completion_ref"],*(r["witness"] for r in t["rows"])]}
+    return dict(family=family,pattern=count_key_pattern([r["values"] for r in rows],width),
+                derivation=update["derivation"],method=body["count_method"]["program"]["ref"],proofs=proofs)
+
+
+def count_key_transition(current, prior):
+    if prior is None:
+        return "cold", None
+    derived = prior["derivation"]
+    require(prior["family"] == current["family"] and derived["status"] == "lossless" and
+            prior["proofs"].isdisjoint(current["proofs"]),
+            "Count transfer used a different role, rejected key or old frame proof")
+    statuses = {derived[k]["status"] for k in ("identity","decoder")}
+    require(statuses <= {"covered","no_conflict"}, "Unresolved collision in transferred count key")
+    collision = "covered" in statuses
+    if prior["pattern"] != current["pattern"]:
+        return "changed", collision
+    require(current["method"] == prior["method"] and semantic_digest(current["derivation"]) == semantic_digest(derived),
+            "Count transfer changed a rederived key, necessity witness or executable program")
+    return "reused", collision
+
+
+def checked_count_key_search(detail, body, cutoff, original, seen, sequence, outputs):
+    search = detail["key_search"]
+    current = count_key_material(body,cutoff)
+    previous = search["previous"]
+    prior = earlier = None
+    if previous is not None:
+        require(isinstance(previous,str) and previous in seen, "Count template was not timed earlier in this generation")
+        old, earlier = original(previous,kinds=("CountDistinct",))
+        require(sequence[earlier] < sequence[cutoff], "Count template did not come from an earlier frame")
+        prior = count_key_material(old,earlier)
+    status, collision = count_key_transition(current,prior)
+    require(type(search["version"]) is int and search == dict(version=1,family=current["family"],
+            pattern=current["pattern"],previous=previous,status=status),
+            "Incorrect count key transfer status, family or incidence pattern")
+    return dict(operation=detail["operation"],cutoff=cutoff,previous=previous,previous_cutoff=earlier,status=status,
+                family=current["family"],pattern=current["pattern"],method=current["method"],collision=collision,
+                previous_consumed=previous is not None and ("count_distinct",earlier,previous) in outputs,
+                consumed=("count_distinct",cutoff,detail["operation"]) in outputs)
+
+
+def summarize_count_keys(records, sequence):
+    """Physical calls, distinct confirmed readers and later-frame use have separate units."""
+    first = {}
+    followups, collisions = set(), set()
+    examples = {}
+    summaries = {}
+    for status in ("cold","changed","reused"):
+        calls = [r for r in records if r["status"] == status]
+        stats = dict(calls=len(calls), operations=len({r["operation"] for r in calls}),
+                     consumed_operations=len({r["operation"] for r in calls if r["consumed"]}))
+        if status != "cold":
+            stats.update(collision_calls=sum(r["collision"] for r in calls),
+                         constant_calls=sum(not r["collision"] for r in calls),
+                         consumed_predecessors=len({r["previous"] for r in calls if r["previous_consumed"]}),
+                         both_consumed=len({(r["previous"],r["operation"]) for r in calls
+                                            if r["previous_consumed"] and r["consumed"]}),
+                         collision_both_consumed=len({(r["previous"],r["operation"]) for r in calls
+                                                      if r["collision"] and r["previous_consumed"] and r["consumed"]}))
+        summaries[status] = stats
+        if status == "reused":
+            for row in calls:
+                template = row["family"],row["pattern"],row["method"]
+                when = sequence[row["cutoff"]]
+                examples.setdefault("first_transfer",row)
+                if row["collision"]:
+                    collisions.add(template)
+                if row["consumed"]:
+                    examples.setdefault("first_consumed_transfer",row)
+                    if template in first and first[template] < when:
+                        followups.add(template)
+                        examples.setdefault("first_consumed_followup",row)
+                first.setdefault(template,when)
+    return dict(**summaries,transferred_templates=len(first),templates_with_later_consumption=len(followups),
+                collision_templates=len(collisions),collision_templates_with_later_consumption=len(collisions & followups),
+                **examples)
+
+
 def count_cost(detail, body, sample, original, cutoff):
     from tests.bench.v14_program_process import three_join_output_digest
     method = body["count_method"]
@@ -311,6 +419,7 @@ def checked_query_costs(public, refs, original, actions, sequence, outputs):
         root = semantic_digest(["query-cost/v1", generation])
         plans = defaultdict(lambda: dict(calls=0, total=Counter()))
         trials, windows, lanes = defaultdict(set), defaultdict(list), defaultdict(list)
+        seen_counts, key_searches = set(), []
         all_records, first_gap = [], None
         for ordinal in range(1,len(calls)+1):
             ref, kind = calls[ordinal]
@@ -320,6 +429,7 @@ def checked_query_costs(public, refs, original, actions, sequence, outputs):
             require(packet["version"]==1 and packet["generation"]==generation and packet["ordinal"]==ordinal,
                     "Changed physical query position")
             family = None
+            require("key_search" not in detail or kind == "count_distinct", "Count template used by another operator")
             if kind == "literal_batch":
                 lane, work, comparison, gap = literal_cost(detail, cutoff, sample, bindings(cutoff), workers, transactions)
                 target = (kind,cutoff,detail["request"],detail["output"])
@@ -335,6 +445,11 @@ def checked_query_costs(public, refs, original, actions, sequence, outputs):
                 require(prefix == cutoff, "Physical query paid for a different public prefix")
                 if kind == "count_distinct":
                     lane, work, comparison, gap = count_cost(detail, body, sample, original, cutoff)
+                    if "key_search" in detail:
+                        search = checked_count_key_search(detail,body,cutoff,original,seen_counts,sequence,outputs)
+                        key_searches.append(search)
+                        work["key_search_"+search["status"]] += 1
+                        seen_counts.add(operation)
                     if detail["trial"] is not None:
                         family = "count_"+lane
                 else:
@@ -382,6 +497,8 @@ def checked_query_costs(public, refs, original, actions, sequence, outputs):
         reports.append(dict(**summary,first_gap=first_gap,windows=results,shared_publication=published,
                             active_ns=duration_union([(p["start_ns"],p["stop_ns"]) for p,*_ in all_records]),
                             lanes={name:summarize(rows) for name,rows in sorted(lanes.items())}))
+        if key_searches:
+            reports[-1]["count_key_search"] = summarize_count_keys(key_searches,sequence)
     # A memoized direct arm can be executed only inside a compression trial.
     # Do not impute an ordinary cost to that read. Unpublished generations
     # (e.g. interrupted runs) cannot support a cost qualification either.

@@ -570,6 +570,9 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
                     output.completion_valid && all(row->row.valid,output.rows) && count_update.delivery.available
                 output_snapshot=semantic_hash(["count-distinct-output-v1",count_query.ref,output])
                 count_output.snapshot[]=output_snapshot
+                if hasproperty(count_output,:public_input)
+                    count_output.public_input[]=info.sources==[cutoff]
+                end
                 previous=count_output.previous
                 output_transition=if !isnothing(previous) && previous.capture_cutoff==cutoff && previous.snapshot!=output_snapshot
                     (;operation=previous.operation,before=previous.snapshot,edits=count_output_edits(previous,result))
@@ -1113,6 +1116,71 @@ function count_key_derivation(input,groups,distinct,omitted)
     (isempty(omitted) || n<2) && return (;status=:no_reduction)
     (width<=16 && n<=4096 && n*width<=32768) || return (;status=:work_limit)
     rows=sort!(collect(keys(input.rows));by=canonical_bytes)
+    return derive_ordered_count_keys(rows,width,groups,distinct,omitted)
+end
+
+# The two collision searches inspect equality *within each column* of
+# the canonically ordered operand. Under a column-wise bijection every
+# first collision, competing clause, decoder class and size cost is equal.
+# Store no prior row values, event evidence, dictionaries or output facts.
+function count_equality_pattern(rows,width)
+    columns=[Dict{Any,Int}() for _ in 1:width]
+    return [[get!(columns[i],row[i],length(columns[i])+1) for i in 1:width] for row in rows]
+end
+
+function count_key_search(rows,width,groups,distinct,omitted,previous)
+    pattern=semantic_hash(count_equality_pattern(rows,width))
+    if !isnothing(previous) && previous.pattern==pattern && previous.derivation.status==:lossless
+        return (;pattern,status=:reused,previous.derivation)
+    end
+    derivation=derive_ordered_count_keys(rows,width,groups,distinct,omitted)
+    return (;pattern,status=isnothing(previous) ? :cold : :changed,derivation)
+end
+
+function count_key_family(query,layout,input,domain)
+    request=query.request
+    scope=request.scope
+    scope[1]=="visible-frame" && scope[3]=="components-exact" && scope[5]=="before" &&
+        request.binding==0 && request.slots==["SceneBefore"] && all(isnothing,request.range) &&
+        all(isnothing,query.range) && input.role==domain.role==:observation || return nothing
+    headers=[Any[t.columns,string(t.role)] for t in (input,domain)]
+    return semantic_hash(["count-key-template/v1",scope[1],scope[3],scope[4],scope[5],
+        request.binding,request.slots,request.purpose,request.program,request.range,
+        query.term,query.range,layout,headers])
+end
+
+function frame_count_search(input,domain,layout,query,costs)
+    groups,distinct=layout["groups"],layout["distinct"]
+    width,n=length(input.columns),length(input.rows)
+    (width<=16 && 2<=n<=4096 && n*width<=32768) || return nothing
+    omitted=Tuple(i for i in 0:width-1 if i ∉ groups && i ∉ distinct)
+    isempty(omitted) && return nothing
+    family=count_key_family(query,layout,input,domain)
+    isnothing(family) && return nothing
+    old=lock(()->get(costs.key_plans,family,nothing),costs.lock)
+    frame=input.scope.frame_ref
+    # Repeated reads on the same frame are handled by the exact instance.
+    !isnothing(old) && old.frame==frame && return nothing
+    rows=sort!(collect(keys(input.rows));by=canonical_bytes)
+    result=count_key_search(rows,width,groups,distinct,omitted,old)
+    previous=isnothing(old) ? nothing : old.operation
+    metadata=(;version=1,family,result.pattern,previous,result.status)
+    return (;metadata,frame,result.derivation)
+end
+
+function remember_count_search!(costs,search,operation)
+    search.derivation.status==:lossless || return
+    (;family,pattern)=search.metadata
+    lock(costs.lock) do
+        if !haskey(costs.key_plans,family) && length(costs.key_plans)>=COUNT_SUPPORT_PLAN_LIMIT
+            delete!(costs.key_plans,first(keys(costs.key_plans)))
+        end
+        costs.key_plans[family]=(;search.frame,pattern,operation,search.derivation)
+    end
+end
+
+function derive_ordered_count_keys(rows,width,groups,distinct,omitted)
+    n=length(rows)
     base=Tuple(unique((groups...,distinct...)))
     extra=count_key_cover(rows,base,omitted,omitted)
     isnothing(extra) && return (;status=:work_limit)
@@ -1133,7 +1201,7 @@ function count_key_derivation(input,groups,distinct,omitted)
         decoder=decoder.proof,entries,original,encoded)
 end
 
-function count_support_contract(input,domain,groups,distinct,purpose)
+function count_support_contract(input,domain,groups,distinct,purpose;search=nothing)
     isnothing(purpose) && return nothing
     omitted=Tuple(i for i in eachindex(input.columns) if (i-1) ∉ groups && (i-1) ∉ distinct)
     bound=isempty(omitted) ? 1 : length(omitted)==1 && input.columns[only(omitted)][1]=="Boolean" ? 2 : 3
@@ -1151,7 +1219,7 @@ function count_support_contract(input,domain,groups,distinct,purpose)
     end
     !isnothing(inverse) && any(isnothing,inverse) && return nothing
     omitted=Tuple(i-1 for i in omitted)
-    derivation=count_key_derivation(input,groups,distinct,omitted)
+    derivation=isnothing(search) ? count_key_derivation(input,groups,distinct,omitted) : search.derivation
     key=(purpose,Tuple(input.columns),Tuple(domain.columns),Tuple(groups),Tuple(distinct),input.role,domain.role)
     method=(;state=selected,initialize=:group_live_rows,update=:change_effective_rows,
         changes=(:insert,:delete,:replace_proof),required=(:proofs,:input_completion,:domain_completion),
@@ -1622,7 +1690,9 @@ function exact_count_distinct(evaluation,input,domain,layout;
         return result
     end
     query_mark!(meter,:read)
-    contract=count_support_contract(input,domain,groups,distinct,purpose)
+    search=isnothing(meter) || !isempty(evaluation.withdrawn) ? nothing :
+        frame_count_search(input,domain,layout,count_query,COMPRESSION_RUN[].query_costs)
+    contract=count_support_contract(input,domain,groups,distinct,purpose;search)
     query_mark!(meter,:generate)
     # The last slot is a bounded accelerator, never the identity of a query.
     # Switching logical requests cold-starts facts, while code stays shared.
@@ -1696,7 +1766,8 @@ function exact_count_distinct(evaluation,input,domain,layout;
             if !isnothing(previous) && previous.node!=count_query.ref
                 previous=nothing
             end
-            count_output=(;previous,operation=Ref{Union{Nothing,String}}(nothing),snapshot=Ref{Union{Nothing,String}}(nothing))
+            count_output=(;previous,operation=Ref{Union{Nothing,String}}(nothing),
+                snapshot=Ref{Union{Nothing,String}}(nothing),public_input=Ref(false))
         end
     elseif !isnothing(purpose)
         discard_count_instance!(workspace,instance)
@@ -1743,9 +1814,11 @@ function exact_count_distinct(evaluation,input,domain,layout;
             row_count=length(input.rows)+length(domain.rows),completion,receipt=count_receipt,origin,token)
     end
     if !isnothing(meter)
-        query_mark!(meter,:maintenance)
         detail=(;operation=count_output.operation[],compiled=compiled[],reusable,trial,reference)
-        publish_query_cost!(meter,"count_distinct",detail)
+        tracked=!isnothing(search) && !isnothing(contract) && count_output.public_input[]
+        tracked && (detail=merge(detail,(;key_search=search.metadata)))
+        query_mark!(meter,:maintenance)
+        publish_query_cost!(meter,"count_distinct",detail;count_search=tracked ? search : nothing)
     end
     return result
 end

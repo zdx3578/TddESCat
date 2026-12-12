@@ -694,7 +694,7 @@ def public_action_window_report(public, audit_game):
         if snapshot is not None:
             break
     common = dict(schema_version=1, public=str(root), window_size=WINDOW_SIZE, supervision=status,
-                  startup=original_startup(root), capability_evidence=None, physical_evidence=None)
+                  startup=original_startup(root), capability_evidence=None, physical_evidence=None, distinction_uses=None)
     if snapshot is None:
         resets = startup_receipts(root)
         observed_ordinary = len(list((root/"events").glob("*.json"))) > len(resets)
@@ -726,6 +726,7 @@ def public_action_window_report(public, audit_game):
                 origin=snapshot["receipt_verification"], audited_head=head, game=game,
                 capability_evidence=None if audit is None else audit.get("capability_evidence"),
                 physical_evidence=None if audit is None else audit.get("physical_evidence"),
+                distinction_uses=None if audit is None else audit.get("distinction_uses"),
                 confirmed_ordinary=len(snapshot["confirmed_actions"]), confirmed_resets=snapshot["confirmed_resets"],
                 independent_audit=None if audit is None else dict(
                     ordinary=audit["ordinary_actions"], startup=audit["startup"], state=audit["state"],
@@ -734,6 +735,16 @@ def public_action_window_report(public, audit_game):
     from scripts.v14_public_diagnosis_audit import audit_recorded_ingestion_failure, compare_runtime_diagnosis
 
     report["runtime_diagnosis"] = compare_runtime_diagnosis(root,snapshot,report)
+    if (shared := report["distinction_uses"]) and shared["version"]:
+        by_event = {}
+        for w in report["windows"]:
+            w["distinction_uses"] = {}
+            for action in w["actions"]:
+                by_event[action["event"]] = w
+        for domain, evidence in shared["domains"].items():
+            for row in evidence["readings"]:
+                w = by_event[row["event"]]
+                w["distinction_uses"].setdefault(domain, []).append(row)
     if costs := report["physical_evidence"]:
         by_start = {w["start"]: w for w in report["windows"]}
         for w in costs["checkpoints"]["windows"]:
@@ -777,6 +788,12 @@ def public_window_summary(report):
     for w in report["windows"]:
         tail = "" if w["complete"] else "（不足五步）"
         lines.append(f'普通第 {w["start"]}–{w["end"]} 步{tail}')
+        for domain, readings in w.get("distinction_uses", {}).items():
+            name = {"world": "过渡守卫", "cognition": "历史区别", "computation": "计数编码"}[domain]
+            events = {r["event"] for r in readings}
+            adopted = {r["event"] for r in readings if r.get("adopted", r.get("selected_question"))}
+            label = "主选问题" if domain == "cognition" else "有采用依据"
+            lines.append(f'  {name}在 {len(events)} 次动作中有独立核验的读取，其中{label} {len(adopted)} 次。')
         uses = w.get("experimental_uses") or {}
         if uses.get("offered"):
             counts = uses["outcomes"]
