@@ -244,7 +244,7 @@ function with_compute(f,config)
                 command = commands[config.compute["solver_python"]]
                 worker = ComputeWorker(command;config_digest=bytes2hex(sha256(read(config.path))),shutdown_grace)
                 backends["policy_synthesis"] = worker
-                declare_compute_backend!(worker,"policy_synthesis","cvc5",["synthesize_guard"])
+                declare_compute_backend!(worker,"policy_synthesis","cvc5",["solve","synthesize_guard"])
             end
         end
         return Base.ScopedValues.with(() -> f(backends),RATIONAL_FACTOR_WORKER=>get(backends,"factor_kernel",nothing))

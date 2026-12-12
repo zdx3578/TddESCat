@@ -4,10 +4,16 @@ const GALLEY_QUERY_LOCK = ReentrantLock()
 const GALLEY_JOIN_SCHEDULER = Galley.galley_scheduler(;cache=true)
 const EXACT_RELATION_JOIN_SCHEDULER = Galley.default_scheduler()
 const EXACT_JOIN_VERSION = "exact-row-pairs/v1"
+const THREE_JOIN_VERSION = "exact-row-triples/v1"
 const JOIN_DEFINITION_CONTEXT = Base.ScopedValues.ScopedValue{Tuple}(())
 const GALLEY_JOIN_WAIT = Base.ScopedValues.ScopedValue{Union{Nothing,Ref{Int}}}(nothing)
 
 join_backend_version()=string(Base.pkgversion(Galley))
+
+function exact_join_digests(consumer,galley,schedule,types,layout,left_keys,right_keys)
+    scope=semantic_hash([consumer,EXACT_JOIN_VERSION,galley,schedule,types,compression_wire(layout)])
+    return (;left=semantic_hash(compression_wire(left_keys)),right=semantic_hash(compression_wire(right_keys)),scope)
+end
 
 struct ExactJoinPairResult
     pairs::Vector{Tuple{Int,Int}}
@@ -179,8 +185,7 @@ function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
     adaptive=consumer=="exact-relation-join" && !empty_input
     layout=get(request_context,:layout,())
     galley=join_backend_version()
-    key_material=adaptive ? @timed((;left=semantic_hash(compression_wire(left_keys)),right=semantic_hash(compression_wire(right_keys)),
-        scope=semantic_hash([consumer,EXACT_JOIN_VERSION,galley,schedule,types,compression_wire(layout)]))) : nothing
+    key_material=adaptive ? @timed(exact_join_digests(consumer,galley,schedule,types,layout,left_keys,right_keys)) : nothing
     keys_digest=isnothing(key_material) ? nothing : key_material.value
     exact_identity=isnothing(keys_digest) ? nothing : semantic_hash(keys_digest)
     request=next_join_request!(ledger,exact_identity)
@@ -277,4 +282,88 @@ function galley_join_pairs(left_keys::AbstractVector{<:Tuple}, right_keys::Abstr
         push!(pairs,(l,r))
     end
     return pairs
+end
+
+# For (A ⋈ B) ⋈ C the second key must originate entirely in A or entirely
+# in B. The corresponding input is the middle tensor in a two-key path.
+function three_join_keys(rows,inner,outer)
+    (isempty(inner["shared"]) || isempty(outer["shared"]) || any(isempty,rows)) && return nothing
+    width=length(first(rows[1]))
+    origins=[inner["output"][a+1] for (a,_) in outer["shared"]]
+    middle=all(i->i<width,origins) ? 1 : all(i->i>=width,origins) ? 2 : 0
+    middle==0 && return nothing
+    first_key=ntuple(side->[Tuple(row[p[side]+1] for p in inner["shared"]) for row in rows[side]],2)
+    offset=middle==1 ? 0 : width
+    next_key=[Tuple(row[i-offset+1] for i in origins) for row in rows[middle]]
+    last_key=[Tuple(row[b+1] for (_,b) in outer["shared"]) for row in rows[3]]
+    return (;middle,first_key,next_key,last_key)
+end
+
+function three_join_size(path)
+    function frequencies(keys)
+        counts=Dict{Tuple,Int}()
+        for key in keys
+            counts[key]=get(counts,key,0)+1
+        end
+        return counts
+    end
+    left=frequencies(path.first_key[3-path.middle])
+    right=frequencies(path.last_key)
+    # Production bounds the combined operands before computing the cardinality.
+    inner=triples=0
+    for (i,key) in pairs(path.first_key[path.middle])
+        degree=get(left,key,0)
+        inner+=degree
+        triples+=degree*get(right,path.next_key[i],0)
+    end
+    return (;inner,triples)
+end
+
+function bounded_three_join(path)
+    # Bound all three possible intermediate modes even if a sparse
+    # physical schedule chooses a dense temporary representation.
+    middle=length(path.next_key)
+    left=length(path.first_key[3-path.middle])
+    right=length(path.last_key)
+    x=length(union(path.first_key...))
+    y=length(union(path.next_key,path.last_key))
+    return maximum((middle*left*right,middle*x*y,left*middle*y,x*middle*right))<=2^22
+end
+
+function verified_join_triples(path,triples)
+    length(triples)==three_join_size(path).triples && allunique(triples) || return false
+    left,right=path.first_key
+    return all(triples) do indices
+        a,b,c=indices
+        checkbounds(Bool,left,a) && checkbounds(Bool,right,b) && checkbounds(Bool,path.last_key,c) &&
+            left[a]==right[b] && path.next_key[indices[path.middle]]==path.last_key[c]
+    end
+end
+
+"""Contract both key axes together, retaining all three original row identities."""
+function galley_join_triples(path)
+    m=path.middle
+    x,y=Dict{Tuple,Int}(),Dict{Tuple,Int}()
+    encode(dictionary,keys)=[get!(dictionary,k,length(dictionary)+1) for k in keys]
+    a,b=encode(x,path.first_key[3-m]),encode(x,path.first_key[m])
+    d,c=encode(y,path.next_key),encode(y,path.last_key)
+    function indicator(shape,indices...)
+        n=first(shape)
+        return Galley.lazy(Galley.fsparse(collect(1:n),indices...,fill(true,n),shape,|;fill_value=false))
+    end
+    left=indicator((length(a),length(x)),a)
+    middle=indicator((length(b),length(x),length(y)),b,d)
+    right=indicator((length(c),length(y)),c)
+    ab=Galley.tensordot(left,middle,((2,),(2,));mult_op=(&),add_op=(|),init=false)
+    abc=Galley.tensordot(ab,right,((3,),(2,));mult_op=(&),add_op=(|),init=false)
+    started=time_ns()
+    tensor=lock(GALLEY_QUERY_LOCK) do
+        stage=PHYSICAL_STAGE[]
+        isnothing(stage) || (stage.bridge+=Int(time_ns()-started))
+        Galley.compute(abc;ctx=GALLEY_JOIN_SCHEDULER)
+    end
+    size(tensor)==(length(a),length(b),length(c)) || return nothing
+    firsts,seconds,lasts,present=Galley.ffindnz(tensor)
+    triples=NTuple{3,Int}[(m==2 ? (i,j,k) : (j,i,k)) for (i,j,k,v) in zip(firsts,seconds,lasts,present) if v]
+    return verified_join_triples(path,triples) ? sort!(triples) : nothing
 end

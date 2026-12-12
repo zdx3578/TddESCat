@@ -37,6 +37,34 @@ def logic(expr,values):
     return None
 
 
+def checked_view_conflict(rows, answers, result):
+    """Independently decide the finite relation and replay the two original indices."""
+    if not rows or len(rows)!=len(answers) or any(type(y) is not bool for y in answers):
+        raise ValueError("Incomplete policy domain")
+    groups={}
+    for row,answer in zip(rows,answers,strict=True):
+        if len(row)!=len(rows[0]) or any(type(v) is not bool for v in row):
+            raise ValueError("Undecided input reached policy synthesis")
+        groups.setdefault(tuple(row),set()).add(answer)
+    conflict=any(len(y)>1 for y in groups.values())
+    if result["status"]!=("insufficient" if conflict else "determined"):
+        raise ValueError("Determination differs from the original row partition")
+    if conflict:
+        i,j=result["left"],result["right"]
+        if (any(type(k) is not int or not 1<=k<=len(rows) for k in (i,j))
+                or rows[i-1]!=rows[j-1] or answers[i-1]==answers[j-1]):
+            raise ValueError("Claimed policy conflict does not separate opposite labels")
+        return i-1,j-1
+
+
+def previous_command(observation):
+    action=observation["action_input"]
+    data=action.get("data") or {}
+    if ("x" in data)!=("y" in data):
+        return None
+    return [action["id"],data.get("x",-1),data.get("y",-1)]
+
+
 def guard_value(layout,observation,memberships):
     from tests.bench.v14_program_process import components
     frame=observation["frame"][-1]
@@ -58,6 +86,9 @@ def guard_value(layout,observation,memberships):
             return n["value"] in observation["available_actions"]
         if kind=="previous_action":
             return n["value"]==observation["action_input"]["id"]
+        if kind=="previous_command":
+            command=previous_command(observation)
+            return None if command is None else n["value"]==command
         if kind=="color_present":
             return any(n["value"] in row for row in frame)
         if kind=="shape_count_at_least":
@@ -100,6 +131,13 @@ def activation_refs(public,sequence):
             episodes=[e for e in corpus["episodes"] if e.get("body")==body["tree"] and
                       e.get("structure")==body["structure"] and e.get("events") and set(e["events"])<=set(p["training"])]
             if episodes:
+                for node in nodes(body["tree"]):
+                    layout=node.get("layout") or {}
+                    if "determinacy" in layout:
+                        from tests.bench.v14_construction_process import checked_policy_determinacy
+                        checked_policy_determinacy(public,sequence,p["available_after"],layout,training=p["training"])
+                    elif any(a["kind"]=="previous_command" for a in layout.get("atoms",{}).values()):
+                        raise ValueError("Command refinement lacks a policy conflict")
                 policies[p["publication"],p["definition"]].append((p,episodes,digest))
     return policies
 
@@ -177,7 +215,7 @@ def inspect_programs(public,sequence,state):
                             state.record("I11",name,proof)
                         if len(layout.get("atoms",{}))>1:
                             state.record("I12","joint_guard",proof)
-                        if any(a.get("kind")=="previous_action" for a in layout.get("atoms",{}).values()):
+                        if any(a.get("kind") in ("previous_action","previous_command") for a in layout.get("atoms",{}).values()):
                             state.record("I12","history_guard",proof)
                     if kind=="RelationRepeat":
                         if not truth:

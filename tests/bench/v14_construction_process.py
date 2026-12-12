@@ -107,43 +107,152 @@ def raw_factor_view(source,events,rec,cache):
     return check_factor(view)
 
 
+def policy_atom_reader(public,events,op):
+    eid=op["event"]
+    packet=public_response(public,events[eid])
+    frame=packet["frame"][-1]
+    owner,parts,_=components(frame,False)
+    areas=Counter(digest(sorted((u-min(x for x,y in cells),v-min(y for x,y in cells),color) for u,v in cells))
+        for color,cells in parts if len(cells)*4<=len(frame)*len(frame[0]))
+    def value(a):
+        k=a["kind"]
+        if k=="all":
+            cells=[value(part) for part in a["members"]]
+            return False if False in cells else None if None in cells else True
+        if k=="previous_command":
+            from tests.bench.v14_policy_evidence import previous_command
+            command=previous_command(packet)
+            return None if command is None else a["value"]==command
+        if k=="available_action":
+            return a["value"] in packet["available_actions"]
+        if k=="previous_action":
+            return a["value"]==events[eid]["action"]["id"]
+        if k=="color_present":
+            return any(a["value"]==p for p,c in parts)
+        if k=="shape_count_at_least":
+            return areas[a["shape"]]>=a["threshold"]
+        if k!="relative_component_color":
+            raise ValueError("Unsupported source policy factor")
+        bound=op["support"][a["port"]-1] if len(op["support"])>=a["port"] else None
+        if not bound or any((x,y) not in owner or frame[y][x]!=c for x,y,c in bound):
+            return None
+        u=min(x for x,y,c in bound)+a["offset"][0];v=min(y for x,y,c in bound)+a["offset"][1]
+        if (u,v) not in owner:
+            return None
+        color,cells=parts[owner[u,v]]
+        offsets={(x-u,y-v) for x,y in cells}
+        return color==a["color"] if (min(x for x,y in cells),min(y for x,y in cells))==(u,v) and offsets==set(map(tuple,a["offsets"])) else None
+    return value
+
+
 def raw_policy_view(public,events,rec):
     atoms,view=rec["atoms"],rec["view"]
     if any(digest(v)!=k for k,v in atoms.items()) or set(atoms)!=set(view["attributes"]):
         raise ValueError("Policy vocabulary changed between source and factorization")
-    from collections import Counter
     for row,op in zip(view["rows"],rec["operands"],strict=True):
-        eid=op["event"]
-        packet=public_response(public,events[eid])
-        frame=packet["frame"][-1]
-        owner,parts,_=components(frame,False)
-        areas=Counter(digest(sorted((u-min(x for x,y in cells),v-min(y for x,y in cells),color) for u,v in cells))
-            for color,cells in parts if len(cells)*4<=len(frame)*len(frame[0]))
-        def value(a):
-            k=a["kind"]
-            if k=="available_action":
-                return a["value"] in packet["available_actions"]
-            if k=="previous_action":
-                return a["value"]==events[eid]["action"]["id"]
-            if k=="color_present":
-                return any(a["value"]==p for p,c in parts)
-            if k=="shape_count_at_least":
-                return areas[a["shape"]]>=a["threshold"]
-            if k!="relative_component_color":
-                raise ValueError("Unsupported source policy factor")
-            bound=op["support"][a["port"]-1] if len(op["support"])>=a["port"] else None
-            if not bound or any((x,y) not in owner or frame[y][x]!=c for x,y,c in bound):
-                return None
-            u=min(x for x,y,c in bound)+a["offset"][0];v=min(y for x,y,c in bound)+a["offset"][1]
-            if (u,v) not in owner:
-                return None
-            color,cells=parts[owner[u,v]]
-            offsets={(x-u,y-v) for x,y in cells}
-            return color==a["color"] if (min(x for x,y in cells),min(y for x,y in cells))==(u,v) and offsets==set(map(tuple,a["offsets"])) else None
+        value=policy_atom_reader(public,events,op)
         actual=[value(atoms[k]) for k in view["attributes"]]
         if row!="".join("?" if v is None else "1" if v else "0" for v in actual):
             raise ValueError("Policy factor row differs from the original response and role binding")
     return check_factor(view)
+
+
+def policy_training_columns(rec):
+    """Rebuild the SyGuS vocabulary in the ordering of the frozen incidence."""
+    view=rec["view"]
+    labels,attrs=view["seeds"],view["attributes"]
+    n=len(view["rows"])
+    if (attrs!=sorted(attrs) or view["objects"]!=list(range(1,n+1)) or len(labels)!=2 or
+            not all(labels) or labels[0]+labels[1]!=view["objects"] or
+            any(a["kind"] in ("all","previous_command") for a in rec["atoms"].values())):
+        raise ValueError("Invalid original training partition")
+    answers=[i in labels[0] for i in view["objects"]]
+    defs=[]
+    rows=[[] for _ in answers]
+    for i,key in enumerate(attrs):
+        column=[r[i] for r in view["rows"]]
+        if set(column)=={"0","1"}:
+            defs.append(rec["atoms"][key])
+            for row,v in zip(rows,column,strict=True):
+                row.append(v=="1")
+    for c in view["concepts"]:
+        if len(c["intent"])>=2 and c["possible"]==c["extent"] and len(c["extent"])<n:
+            defs.append(dict(kind="all",members=[rec["atoms"][k] for k in c["intent"]]))
+            for i,row in enumerate(rows,1):
+                row.append(i in c["extent"])
+    return rows,answers,defs
+
+
+def checked_policy_determinacy(public,sequence,cutoff,layout,*,training=None,rejected=None):
+    from tests.bench.v14_policy_evidence import checked_view_conflict,logic,previous_command
+    rec,proof=layout["incidence"],layout["determinacy"]
+    if proof["version"]!=1 or proof["domain"]!="observed_policy_rows":
+        raise ValueError("Unsupported policy determination scope")
+    train=[op["event"] for op in rec["operands"]]
+    held=[op["event"] for op in proof["held_out"]]
+    if rejected is None and not set(train+held)<=set(training):
+        raise ValueError("A policy omitted dependencies of its training or held-out guard reads")
+    if (len(held)!=2 or len(set(held))!=2 or set(train)&set(held) or
+            any(e not in sequence or sequence[e]>sequence[cutoff] for e in train+held)):
+        raise ValueError("Policy training and held-out sources overlap or lie outside the available prefix")
+    events={e:load(public/"events"/(e+".json")) for e in set(train+held)}
+    raw_policy_view(public,events,rec)
+    rows,answers,defs=policy_training_columns(rec)
+    first,refined,rewrite=proof["initial"],proof["refined"],proof["rewrite"]
+    if first["status"]=="pending" and rejected=="pending" and refined is rewrite is None:
+        return
+    conflict=checked_view_conflict(rows,answers,first)
+    if conflict:
+        commands=[previous_command(public_response(public,events[e])) for e in train]
+        if None in commands:
+            if rejected=="unreadable_command" and refined is rewrite is None:
+                return
+            raise ValueError("A policy command is unreadable")
+        if commands[conflict[0]]==commands[conflict[1]]:
+            if rejected=="unseparated" and refined is rewrite is None:
+                return
+            raise ValueError("Command refinement failed to separate the original pair")
+        for cmd in sorted(set(map(tuple,commands))):
+            defs.append(dict(kind="previous_command",value=list(cmd)))
+            for row,value in zip(rows,commands,strict=True):
+                row.append(tuple(value)==cmd)
+        if refined["status"]=="pending" and rejected=="pending" and rewrite is None:
+            return
+        if checked_view_conflict(rows,answers,refined):
+            if rejected=="insufficient" and rewrite is None:
+                return
+            raise ValueError("A refined policy still has an observed counterexample")
+    elif refined is not None:
+        raise ValueError("Policy expanded its vocabulary without a counterexample")
+    if rejected in ("no_solution","synthesis_pending") and rewrite is None:
+        return
+    def reads(node):
+        if set(node)=={"var"}:
+            return {node["var"]}
+        if set(node)!={"op","args"} or node["op"] not in ("and","or","not") or (
+                len(node["args"])!=1 if node["op"]=="not" else len(node["args"])<2):
+            raise ValueError("Policy escaped the Boolean synthesis grammar")
+        return set().union(*(reads(a) for a in node["args"]))
+    names=[f"atom_{i}" for i in range(1,len(defs)+1)]
+    vocab=dict(zip(names,defs,strict=True))
+    if layout["atoms"]!={k:vocab[k] for k in reads(layout["guard"])}:
+        raise ValueError("Published guard reads differ from the original policy vocabulary")
+    wrong={i for i,(row,y) in enumerate(zip(rows,answers,strict=True),1)
+           if logic(layout["guard"],dict(zip(names,row,strict=True))) is not y}
+    if rewrite["status"]=="pending" and rejected=="pending":
+        return
+    if rewrite["status"]=="counterexample" and rejected=="counterexample" and rewrite["row"] in wrong:
+        return
+    if wrong or rewrite["status"]!="verified":
+        raise ValueError("Guard rewrite differs on the frozen finite domain")
+    for op,y in zip(proof["held_out"],(True,False),strict=True):
+        value=policy_atom_reader(public,events,op)
+        if logic(layout["guard"],{k:value(a) for k,a in layout["atoms"].items()}) is not y:
+            if rejected=="held_out_failed":
+                return
+            raise ValueError("Policy guard fails on original held-out operands")
+    if rejected is not None:
+        raise ValueError("Unexplained guard rejection")
 
 
 def factor_evidence(public,events,used,relation_calls):
@@ -904,8 +1013,18 @@ def compressions(public):
     outcomes=defaultdict(list)
     base=public/"learning"
     deliveries={}
+    fragments=Counter()
+    confirmed=Counter()
     for operation in (base/"operations").glob("*.json"):
         evidence=load(operation)
+        if evidence.get("family")=="relations" and evidence.get("operation")=="JoinFragment" and "body" in evidence:
+            from tests.bench.v14_program_process import checked_three_join
+            if sha256(operation.read_bytes()).hexdigest()!=operation.stem:
+                raise ValueError("Three-input join delivery lost its content address")
+            checked_three_join(evidence["body"],evidence["cutoff"])
+            f=evidence["body"]["fragment"]
+            fragments[f["generation"],f["scope"],digest(f["dependencies"])]+=1
+            continue
         if evidence.get("family")!="relations" or evidence.get("operation")!="Join" or "body" not in evidence:
             continue
         body=evidence["body"]
@@ -984,6 +1103,13 @@ def compressions(public):
                 equal=json.loads(a)==json.loads(b)
             if row["status"]=="materialized" and not equal:
                 raise ValueError("Chosen alternate changed its compiled observation")
+            if row["consumer"]=="three-relation-join":
+                joins=data["exact_joins"]
+                if (kind!="relation" or joins["galley"]!="0.2.2" or row["paired_trials"]<1 or
+                        row["dependency"]!=digest(row["reads"]) or len(row["reads"])!=3):
+                    raise ValueError("Three-input delivery has no paired physical comparison")
+                if row["account"]["alternative_served"]:
+                    confirmed[joins["generation"],row["scope"],row["dependency"]]+=row["account"]["alternative_served"]
             total=row["total"]
             required={n+u for n in ("direct","alternative","verification","setup","lookup","reuse","record") for u in ("_ns","_allocated")}
             if "record_storage_bytes" in total:
@@ -1013,6 +1139,10 @@ def compressions(public):
             outcomes[kind].append({"scope":row["scope"],"consumed_by":row["consumer"],"equivalent":equal,
                 "status":row["status"],"uses":row["uses"],"paired":row["paired_trials"],
                 "total":total,"publication_ns":published["elapsed_ns"],"objective":row["objective"]})
+    # Identical deliveries are content-addressed once. Every frozen result
+    # must still map to a real, selected call in this process generation.
+    if fragments.keys()!=confirmed.keys() or fragments-confirmed:
+        raise ValueError("Three-input join receipt and delivered physical calls disagree")
     return dict(outcomes)
 
 

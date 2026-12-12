@@ -298,6 +298,150 @@ def checked_join_operation(info):
     return join.get("request")
 
 
+def three_join_paths(rows, inner, outer):
+    """Original binary order, including every origin hidden by the first projection."""
+    a, b, c = rows
+    groups = defaultdict(list)
+    triples, inner_pairs = [], 0
+    for i, x in enumerate(a, 1):
+        for j, y in enumerate(b, 1):
+            if any(x[u] != y[v] for u, v in inner["shared"]):
+                continue
+            inner_pairs += 1
+            verify(inner_pairs <= 4096, "Three-input join exceeded its inner pair budget")
+            both = x + y
+            projected = tuple(both[p] for p in inner["output"])
+            for k, z in enumerate(c, 1):
+                if all(projected[u] == z[v] for u, v in outer["shared"]):
+                    triples.append([i, j, k])
+                    verify(len(triples) <= 4096, "Three-input join exceeded its output budget")
+            if all(both[u] != both[v] for u, v in inner["distinct"]):
+                groups[projected].append((i, j))
+    matches = defaultdict(list)
+    for projected in groups:
+        for k, z in enumerate(c, 1):
+            both = projected + tuple(z)
+            if (all(projected[u] == z[v] for u, v in outer["shared"]) and
+                    all(both[u] != both[v] for u, v in outer["distinct"])):
+                matches[tuple(both[p] for p in outer["output"])].append((projected, k))
+    return inner_pairs, triples, groups, matches
+
+
+def checked_three_join(info, cutoff):
+    fragment, layout, scope = info["fragment"], info["layout"], info["scope"]
+    inner, outer = layout["inner"], layout["outer"]
+    request, tables, output = fragment["request"], info["inputs"], info["output"]
+    identity = [request[k] for k in ("scope", "cutoff", "binding", "slots", "purpose", "program", "range")]
+    verify(fragment["version"] == "exact-row-triples/v1" and fragment["galley"] == "0.2.2" and
+           isinstance(fragment["generation"], str) and fragment["generation"] and
+           fragment["scheduler"] == "adaptive" and info["backend"] == "galley" and
+           request["ref"] == semantic_digest(identity) and request["scope"] == scope and
+           request["purpose"] == "observation" and request["slots"] == ["SceneBefore"] and request["binding"] == 0 and
+           all(v is None for v in request["range"]) and scope[:2] == ["visible-frame", cutoff] and scope[-1] == "before"
+           and info["sources"] == [cutoff] and len(tables) == 3, "Invalid three-input query scope or physical route")
+    for table in [*tables, output]:
+        verify(table["scope"] == scope and table["role"] == "observation" and
+               all(table[k] is True for k in ("closed","enumerated","domain_complete","witnesses_complete","completion_valid")) and
+               table["completion_sources"] == [cutoff] and
+               all(r["valid"] is True and r["sources"] == [cutoff] for r in table["rows"]),
+               "A three-input relation is missing its original evidence")
+
+    def check_layout(left, right, plan):
+        cols = left + right
+        verify(plan["shared"] and len(set(map(tuple,plan["shared"]))) == len(plan["shared"]) and
+               all(type(i) is int and type(j) is int and 0 <= i < len(left) and 0 <= j < len(right)
+                   and left[i] == right[j] for i, j in plan["shared"]) and
+               all(type(i) is int and type(j) is int and 0 <= i < len(cols) and 0 <= j < len(cols) and i != j
+                   and cols[i] == cols[j] for i, j in plan["distinct"]) and
+               len(set(plan["output"])) == len(plan["output"]) and
+               all(type(i) is int and 0 <= i < len(cols) for i in plan["output"]),
+               "Three-input join changed a typed key or projection")
+        return [cols[i] for i in plan["output"]]
+
+    a, b, c = headers = [t["columns"] for t in tables]
+    ab = check_layout(a, b, inner)
+    verify(output["columns"] == check_layout(ab, c, outer), "Three-input join changed its result header")
+    owners = {1 if inner["output"][i] < len(a) else 2 for i, _ in outer["shared"]}
+    verify(owners == {fragment["middle"]}, "Three-input contraction mixed incompatible second keys")
+    rows = fragment["rows"]
+    n, m, k = map(len, rows)
+    verify(min(n,m,k) > 0 and max(n,m) > 32 and n+m+k <= 4096 and n*m*k <= 2**22,
+           "Three-input contraction exceeded its trial budget")
+    left, middle, width = (n,m,len(a)) if owners == {2} else (m,n,0)
+    x = {tuple(row[i] for i,_ in inner["shared"]) for row in rows[0]}
+    x.update(tuple(row[j] for _,j in inner["shared"]) for row in rows[1])
+    y = {tuple(row[inner["output"][i]-width] for i,_ in outer["shared"]) for row in rows[fragment["middle"]-1]}
+    y.update(tuple(row[j] for _,j in outer["shared"]) for row in rows[2])
+    verify(middle*max(len(x)*len(y), left*len(y), k*len(x)) <= 2**22,
+           "Three-input contraction used an unbounded intermediate")
+
+    def witness(kind, parents, detail, events=()):
+        return "witness-" + semantic_digest(dict(kind=kind, parents=sorted(set(parents)), detail=detail,
+                                                  event_reads=events, scope=scope))
+
+    def sort_id(columns):
+        return "rel_" + semantic_digest(dict(kind="relation", version="relation-columns-v1", columns=columns))
+
+    def call(kind, inputs, result, plan, *args):
+        name = "op_" + semantic_digest(["operator-v1",inputs,sort_id(result),list(range(len(inputs))),
+                                        "relation-operators-v1",dict(kind=kind,layout=plan)])
+        return "(" + " ".join([name,*args]) + ")"
+
+    refs, terms = [], []
+    for i, (name, values, table) in enumerate(zip(fragment["names"], rows, tables, strict=True)):
+        columns = table["columns"]
+        original = {key(r["values"]):r["witness"] for r in table["rows"]}
+        verify(len(values) == len(original) == len(table["rows"]) and set(map(key,values)) == original.keys() and
+               all(len(x) == len(columns) and original[key(x)] == witness("atom", [], [name,x], [cutoff])
+                   for x in values), "Three-input join substituted a source row or proof")
+        refs.append([original[key(x)] for x in values])
+        term = call("Atom", ["SceneBefore"], columns, dict(name=name,phase="before"), "$0")
+        selection = fragment["selection"] if i == 2 else None
+        full = sorted(values, key=key) if selection is None else fragment["full_third"]
+        completion = witness("finite_domain", [], [name,columns,full], [cutoff])
+        if selection is not None:
+            verify(selection.get("right") is None and full == sorted(full,key=key) and
+                   len(full) == len(set(map(key,full))) and n+m+len(full) <= 4096 and
+                   [r for r in full if r[selection["left"]] == selection["value"]] == sorted(values,key=key),
+                   "Three-input join changed its positive filter or domain")
+            completion = witness("SelectEqual_complete", [completion], selection)
+            term = call("SelectEqual", [sort_id(columns)], columns, selection, term)
+        verify(table["completion_ref"] == completion, "Three-input join lost a complete input domain")
+        terms.append(term)
+    first = call("Join", [sort_id(a),sort_id(b)], ab, inner, *terms[:2])
+    root = call("Join", [sort_id(ab),sort_id(c)], output["columns"], outer, first, terms[2])
+    verify(root == fragment["term"] and root in request["program"], "Three-input join escaped the executed typed expression")
+    binary = [dict(key=name, value=inner[name]) for name in sorted(inner)]
+    types = dict(left=[a[i][0] for i,_ in inner["shared"]], right=[b[j][0] for _,j in inner["shared"]])
+    previous = dict(scope=semantic_digest(["exact-relation-join","exact-row-pairs/v1",fragment["galley"],"default",types,binary]),
+                    left=semantic_digest([[row[i] for i,_ in inner["shared"]] for row in rows[0]]),
+                    right=semantic_digest([[row[j] for _,j in inner["shared"]] for row in rows[1]]))
+    verify(fragment["previous"] == semantic_digest(previous) and type(fragment["repeats"]) is int and fragment["repeats"]>0 and
+           fragment["scope"] == semantic_digest([fragment["version"],fragment["galley"],fragment["scheduler"],layout,headers]) and
+           fragment["dependencies"] == sorted(semantic_digest([i,r]) for i,r in enumerate(rows,1)),
+           "Three-input join changed the ordered keys of its physical comparison")
+    count, triples, groups, matches = three_join_paths(rows, inner, outer)
+    verify(key(triples) == key(fragment["triples"]) and fragment["sizes_join"] == dict(inner=count,triples=len(triples)) and
+           0 < len(triples) < count and n+m+k+count+len(triples) <= 4096,
+           "Three-input join lost an origin or fabricated a pruning opportunity")
+
+    def union(proofs):
+        return next(iter(proofs)) if len(proofs) == 1 else witness("or",proofs,None)
+
+    def combined(left, right, plan, source):
+        return witness("and",[left,right],[plan["shared"],plan["output"],plan["distinct"],source])
+
+    intermediate = {p:union({combined(refs[0][i-1],refs[1][j-1],inner,rows[0][i-1]+rows[1][j-1])
+                             for i,j in pairs}) for p,pairs in groups.items()}
+    expected = {p:union({combined(intermediate[q],refs[2][j-1],outer,list(q)+rows[2][j-1])
+                        for q,j in pairs}) for p,pairs in matches.items()}
+    first_complete = witness("join_complete", [t["completion_ref"] for t in tables[:2]], inner)
+    verify(output["completion_ref"] == witness("join_complete", [first_complete,tables[2]["completion_ref"]], outer) and
+           len(output["rows"]) == len(expected) and
+           {tuple(row["values"]):row["witness"] for row in output["rows"]} == expected,
+           "Three-input join changed a projected result, alternative proof, or completion")
+
+
 def finite_relation(info, op, state, ref):
     tables, out, layout = info["inputs"], info["output"], info["layout"]
     rows = [set(tuple(map(key,r["values"])) for r in t["rows"]) for t in tables]
@@ -1248,6 +1392,13 @@ def compute_transactions(rows,state,sequence):
             state.record("P16","boolean_atdd",ref)
             if handle in facts["rotation"]:
                 state.record("I06","rotation",ref)
+        elif op=="synthesize_guard" and "witness" in value:
+            from tests.bench.v14_policy_evidence import checked_view_conflict
+            verify(value["status"]=="no_solution" and value["reason"]=="ambiguous_observed_features",
+                   "A synthesis conflict has a contradictory disposition")
+            checked_view_conflict([row["features"] for row in inp["samples"]],
+                                  [row["expected"] for row in inp["samples"]],
+                                  dict(value["witness"],status="insufficient"))
         elif op=="synthesize_guard" and value.get("status")=="solution":
             from tests.bench.v14_policy_evidence import logic
             samples=inp["samples"]
@@ -1329,7 +1480,7 @@ def transition(info,state,ref):
     state.record("P12","probability",ref); state.record("P11","marginal",ref)
 
 
-def operation_evidence(public,state,sequence):
+def operation_evidence(public,state,sequence,*,original_sources=None):
     rows, order_versions = [],defaultdict(list)
     dependency = count_dependency_version(public)
     # Mandatory count dependencies can outnumber diagnostic samples. Keep a
@@ -1360,6 +1511,10 @@ def operation_evidence(public,state,sequence):
         family,op=item["family"],item["operation"]
         if family=="compute":
             rows.append((identity,item))
+        elif family=="policy_determinacy":
+            from tests.bench.v14_construction_process import checked_policy_determinacy
+            source=public if original_sources is None else original_sources[cutoff]
+            checked_policy_determinacy(source,sequence,cutoff,info,rejected=op)
         elif family=="guard_generation" and op=="unpublished":
             from tests.bench.v14_numeric_process import checked_guard_generation
             comparisons=info["comparisons"]
@@ -1369,6 +1524,11 @@ def operation_evidence(public,state,sequence):
                        "Unpublished guard search discarded a supported candidate")
         elif family=="relations":
             readable=public_read_set(info["sources"],cutoff,sequence)
+            if op=="JoinFragment":
+                verify(readable, "Three-input join used unread public sources")
+                checked_three_join(info, cutoff)
+                state.record("P10","join",identity)
+                continue
             if op in ("CountDistinct","CountDistinctUnresolved") and "count_query" in info:
                 checked_count_request(info)
             if op in ("CountDistinct","CountDistinctUnresolved") and "count_method" in info and "count_update" not in info:
@@ -2214,6 +2374,7 @@ def grade_recorded_operations(directory,originals):
     """Standalone diagnostics for a native replay, with every cutoff bound to an original receipt."""
     catalog=read(Path(__file__).resolve().parents[2]/"config/official-public25-sources.json")
     events={}
+    original_sources={}
     captures=0
     cutoffs=set()
     for path in (directory/"learning/operations").glob("*.json"):
@@ -2227,10 +2388,11 @@ def grade_recorded_operations(directory,originals):
         for path in (public/"events").glob("*.json"):
             e=read(path); events[e["event_id"]]=e["sequence"]
             if e["event_id"] in cutoffs:
+                original_sources[e["event_id"]]=public
                 check_command_binding(public,e,game)
                 verify(public_response(public,e)["game_id"]==game,"Operation cutoff belongs to another original game")
     verify(cutoffs and cutoffs<=events.keys(),"Operation receipts lack original public cutoffs")
-    result=Evidence(); operation_evidence(directory,result,events)
+    result=Evidence(); operation_evidence(directory,result,events,original_sources=original_sources)
     report={"sources":list(map(str,originals)),"captures":captures,"observed":dict(result.counts),"omitted":result.omitted}
     if result.count_updates:
         report["count_updates"]=dict(result.count_updates)

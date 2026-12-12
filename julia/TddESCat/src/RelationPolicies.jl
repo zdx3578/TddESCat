@@ -355,6 +355,17 @@ function policy_episodes(agenda,entries;solver=nothing,snapshot="trajectory")
         end
     end
     distinguish(a,b) = isnothing(solver) ? separating_feature(a,b) : typed_policy_guard(solver,a,b,snapshot)
+    function include_guard_reads!(events,node)
+        layout = node["layout"]
+        if haskey(layout,"determinacy")
+            # A guard may read examples from another occurrence of the same
+            # program, even if that occurrence is not released by compression.
+            for rows in (layout["incidence"]["operands"],layout["determinacy"]["held_out"])
+                union!(events,(row["event"] for row in rows))
+            end
+        end
+        foreach(child->include_guard_reads!(events,child),node["children"])
+    end
     function emit(body,members,structure)
         rows = agenda.samples[members]
         outcomes = get(trace.outcomes_after,last(members),NamedTuple[])
@@ -371,6 +382,7 @@ function policy_episodes(agenda,entries;solver=nothing,snapshot="trajectory")
         unique!(evidence_only)
         events = unique([reduce(vcat,relation_refs.(rows));reads;
             relation_ref.(agenda.samples[evidence_only]);[outcome.event for outcome in outcomes]])
+        isnothing(solver) || include_guard_reads!(events,body)
         episode = (;body,members,structure,events,evidence_only,public_outcomes=outcomes)
         # Omitting observed intervening commands makes a testable candidate.
         # Reject one whose control flow already disagrees at the earlier observation.

@@ -1,0 +1,39 @@
+using Test
+using TddESCat
+
+@testset "正关系三表收缩保留原始行和投影前的全部支持" begin
+    # Finite binary columns. No public observations or receipts.
+    a=[(0,0),(1,0),(0,1)]
+    b=[(0,0),(0,1),(1,0)]
+    c=[(0,),(1,)]
+    inner=Dict("shared"=>[(1,0)],"output"=>[0,3],"distinct"=>Tuple{Int,Int}[])
+    for bridge in 0:1, trim in (false,true), mask in 1:7
+        outer=Dict("shared"=>[(bridge,0)],"output"=>[0],
+            "distinct"=>trim ? [(0,1)] : Tuple{Int,Int}[])
+        rows=(a,[b[i] for i in eachindex(b) if !iszero(mask & (1<<(i-1)))],c)
+        path=TddESCat.three_join_keys(rows,inner,outer)
+        triples=NTuple{3,Int}[]
+        contributors=Dict{Tuple,Set{Tuple{Int,Int}}}()
+        matches=Set{Tuple{Tuple,Int}}()
+        for (i,left) in pairs(a), (j,middle) in pairs(rows[2]), (k,right) in pairs(c)
+            left[2]==middle[1] || continue
+            p=(left[1],middle[2])
+            p[bridge+1]==only(right) || continue
+            push!(triples,(i,j,k))
+            trim && p[1]==p[2] && continue
+            push!(get!(Set{Tuple{Int,Int}},contributors,p),(i,j))
+            push!(matches,(p,k))
+        end
+        @test path.middle==bridge+1
+        @test TddESCat.verified_join_triples(path,triples)
+        @test !TddESCat.verified_join_triples(path,triples[2:end])
+        @test !TddESCat.verified_join_triples(path,[triples;first(triples)])
+        wrong=copy(triples)
+        wrong[1]=(1,1,0)
+        @test !TddESCat.verified_join_triples(path,wrong)
+        @test TddESCat.join_triple_rows(rows,inner,outer,triples)==(;contributors,matches)
+    end
+    @test isnothing(TddESCat.three_join_keys((a,b,c),inner,Dict("shared"=>[(0,0),(1,0)])))
+    @test isnothing(TddESCat.three_join_keys((a,b,c),inner,Dict("shared"=>Tuple{Int,Int}[])))
+    @test isnothing(TddESCat.three_join_keys((a,b,Tuple[]),inner,inner))
+end

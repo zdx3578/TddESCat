@@ -44,7 +44,7 @@ function checked_constraint_query!(worker,snapshot,variables,assertions)
     if status == "sat"
         model = result.value["model"]
         Set(keys(model)) == Set(keys(variables)) || error("Constraint solver omitted model variables")
-        assignment = Dict(name => evaluate_constraint(Dict("sort"=>sort,
+        assignment = Dict{String,Any}(name => evaluate_constraint(Dict("sort"=>sort,
             "value"=>sort == "Int" ? parse(BigInt,model[name]) : model[name]),Dict())
             for (name,sort) in variables)
         all(evaluate_constraint(assertion,assignment) === true for assertion in assertions) ||
@@ -53,6 +53,72 @@ function checked_constraint_query!(worker,snapshot,variables,assertions)
         error("Constraint solver supplied an invalid answer")
     end
     return result
+end
+
+constraint_bind(name,value) = constraint_term("eq",constraint_variable(name),constraint_value(value))
+function pending_constraint(stage,result)
+    reason = result.value isa AbstractDict ? get(result.value,"reason",result.semantic_status) : result.execution_status
+    return (;status="pending",stage,reason)
+end
+
+decided_constraint_rows(samples,width) = all(s->s.expected isa Bool && length(s.features)==width &&
+    all(v->v isa Bool,s.features),samples)
+
+"""Two copies of a nonempty, frozen relation, sharing only their complete readable view."""
+function constraint_determinacy!(worker,snapshot,samples)
+    isempty(samples) && return (;status="empty_domain")
+    width = length(first(samples).features)
+    decided_constraint_rows(samples,width) || return (;status="unreadable")
+    # Exact tuple equality, including the empty tuple. Compress the view only,
+    # never the rows or their answers, so both original witnesses survive.
+    representatives = Dict{Tuple,Int}()
+    classes = [get!(representatives,Tuple(row.features),i) for (i,row) in enumerate(samples)]
+    side(prefix) = constraint_term("or",[constraint_term("and",
+        constraint_bind(prefix*"_row",i),constraint_bind("view",classes[i]),
+        constraint_bind(prefix*"_answer",row.expected)) for (i,row) in enumerate(samples)]...)
+    variables = Dict("left_row"=>"Int","view"=>"Int","left_answer"=>"Bool")
+    left = side("left")
+    feasible = checked_constraint_query!(worker,snapshot,variables,[left])
+    compute_has_value(feasible) || return pending_constraint("domain",feasible)
+    feasible.value["status"]=="sat" || error("Nonempty policy rows have no model")
+    pair = checked_constraint_query!(worker,snapshot,merge(variables,Dict("right_row"=>"Int","right_answer"=>"Bool")),
+        [left,side("right"),constraint_term("distinct",constraint_variable("left_answer"),constraint_variable("right_answer"))])
+    compute_has_value(pair) || return pending_constraint("pair",pair)
+    if pair.value["status"]=="unsat"
+        all(samples[c].expected==samples[i].expected for (i,c) in enumerate(classes)) ||
+            error("A policy conflict was omitted by the solver")
+        return (;status="determined")
+    end
+    model = pair.value["model"]
+    i,j = parse(Int,model["left_row"]),parse(Int,model["right_row"])
+    samples[i].features==samples[j].features && samples[i].expected!=samples[j].expected ||
+        error("Policy conflict cannot be replayed on the source rows")
+    return (;status="insufficient",left=i,right=j)
+end
+
+"""Challenge a proposed guard on the same observed relation using only its read set."""
+function constraint_guard_rewrite!(worker,snapshot,samples,names,used,guard)
+    isempty(samples) && return (;status="empty_domain")
+    decided_constraint_rows(samples,length(names)) || return (;status="unreadable")
+    reads = findall(in(used),names)
+    variables = Dict("row"=>"Int","answer"=>"Bool")
+    for j in reads
+        variables[names[j]] = "Bool"
+    end
+    domain = constraint_term("or",[constraint_term("and",constraint_bind("row",i),
+        constraint_bind("answer",s.expected),[constraint_bind(names[j],s.features[j]) for j in reads]...)
+        for (i,s) in enumerate(samples)]...)
+    result = checked_constraint_query!(worker,snapshot,variables,
+        [domain,constraint_term("distinct",constraint_variable("answer"),guard)])
+    compute_has_value(result) || return pending_constraint("rewrite",result)
+    mismatches = findall(s->evaluate_constraint(guard,Dict(zip(names,s.features))) !== s.expected,samples)
+    if result.value["status"] == "sat"
+        row = parse(Int,result.value["model"]["row"])
+        row in mismatches || error("Guard counterexample failed replay")
+        return (;status="counterexample",row)
+    end
+    isempty(mismatches) || error("Synthesized policy guard failed replay")
+    return (;status="verified")
 end
 
 function constraint_implication!(worker,snapshot,variables,domain,premise,consequence)

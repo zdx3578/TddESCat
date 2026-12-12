@@ -10,6 +10,9 @@ function policy_scene_atoms(observation;groups=public_components(last(observatio
         accept((kind="available_action",value=action))
     end
     accept((kind="previous_action",value=observation.action["id"]))
+    if haskey(observation.action,"x")==haskey(observation.action,"y")
+        accept((kind="previous_command",value=action_key(observation.action)))
+    end
     shape_counts = Dict{String,Int}()
     visible_colors = Set{Int}()
     for group in groups
@@ -57,11 +60,20 @@ policy_atom_definitions(scene::NamedTuple) = scene.atoms
 policy_atom_field(atom::NamedTuple,key) = getproperty(atom,key)
 policy_atom_field(atom::AbstractDict,key) = atom[string(key)]
 
+function policy_command(scene)
+    commands = [policy_atom_field(a,:value) for a in values(policy_atom_definitions(scene))
+        if policy_atom_field(a,:kind)=="previous_command"]
+    return length(commands)==1 ? Tuple(only(commands)) : nothing
+end
+
 function policy_atom_value(scene,atom)
     kind = policy_atom_field(atom,:kind)
     if kind == "all"
         values = [policy_atom_value(scene,member) for member in policy_atom_field(atom,:members)]
         return boolean_connective(values,false)
+    elseif kind == "previous_command"
+        command = policy_command(scene)
+        return isnothing(command) ? nothing : command==Tuple(policy_atom_field(atom,:value))
     elseif kind == "relative_component_color"
         scene isa NamedTuple || return nothing
         port = policy_atom_field(atom,:port)
@@ -111,22 +123,55 @@ end
 function typed_policy_guard(worker,positives,negatives,snapshot)
     min(length(positives),length(negatives)) >= 2 || return nothing
     examples = [positives[1:end-1];negatives[1:end-1]]
+    held = [last(positives),last(negatives)]
+    grounded = all(e->e isa NamedTuple && hasproperty(e,:event),[examples;held])
+    if grounded
+        held[1].event!=held[2].event && all(e->all(h->e.event!=h.event,held),examples) || return nothing
+    end
     positive_count = length(positives)-1
     atoms = reduce(merge,policy_atom_definitions.(examples))
+    # Full commands are read only after the original vocabulary is refuted.
+    filter!(p->last(p).kind!="previous_command",atoms)
     votes = Dict(key=>(atom.kind == "relative_component_color" ?
         [policy_atom_value(scene,atom) for scene in examples] :
         [haskey(policy_atom_definitions(scene),key) for scene in examples]) for (key,atom) in atoms)
     (;definitions,valuations,certificate) = policy_factor_inputs(atoms,votes,positive_count,length(examples))
-    isempty(definitions) && return nothing
-    names = ["atom_" * string(i) for i in eachindex(definitions)]
     samples = [(features=row,expected=index<=positive_count)
         for (index,row) in enumerate(valuations)]
+    source(e) = (;event=e.event,support=[isnothing(b) ? nothing : b.support for b in e.bindings])
+    incidence = grounded ? (;view=certificate,atoms,operands=source.(examples)) : nothing
+    initial = constraint_determinacy!(worker,snapshot,samples)
+    proof = Dict{String,Any}("version"=>1,"domain"=>"observed_policy_rows","initial"=>initial,
+        "refined"=>nothing,"rewrite"=>nothing,"held_out"=>grounded ? source.(held) : nothing)
+    function reject(reason;guard=nothing,reads=nothing)
+        if grounded && !isnothing(OPERATION_RECEIPTS[])
+            body = (;incidence,determinacy=proof,guard,atoms=reads)
+            record_operation!("policy_determinacy",reason,()->bounded_wire_size(body)) do
+                body
+            end
+        end
+        return nothing
+    end
+    if initial.status=="insufficient"
+        commands = policy_command.(examples)
+        any(isnothing,commands) && return reject("unreadable_command")
+        commands[initial.left]==commands[initial.right] && return reject("unseparated")
+        for command in sort!(unique(commands))
+            push!(definitions,(kind="previous_command",value=command))
+            for (row,value) in zip(valuations,commands)
+                push!(row,value==command)
+            end
+        end
+        proof["refined"] = constraint_determinacy!(worker,snapshot,samples)
+        proof["refined"].status=="determined" || return reject(proof["refined"].status)
+    elseif initial.status!="determined"
+        return reject(initial.status)
+    end
+    names = ["atom_" * string(i) for i in eachindex(definitions)]
     solution = compute_request!(worker,snapshot,"synthesize_guard",(;features=names,samples))
-    compute_has_value(solution) || return nothing
-    solution.value["status"] == "solution" || return nothing
+    compute_has_value(solution) || return reject("synthesis_pending")
+    solution.value["status"] == "solution" || return reject("no_solution")
     guard = solution.value["guard"]
-    all(evaluate_constraint(guard,Dict(zip(names,row.features))) === row.expected for row in samples) ||
-        error("Synthesized policy guard failed replay")
     used = Set{String}()
     function collect_atoms(node)
         if haskey(node,"var")
@@ -135,15 +180,16 @@ function typed_policy_guard(worker,positives,negatives,snapshot)
         foreach(collect_atoms,get(node,"args",[]))
     end
     collect_atoms(guard)
-    definitions = Dict(name=>atom for (name,atom) in zip(names,definitions) if name in used)
+    issubset(used,names) || error("Guard uses an undeclared observation")
+    reads = Dict(name=>atom for (name,atom) in zip(names,definitions) if name in used)
+    proof["rewrite"] = constraint_guard_rewrite!(worker,snapshot,samples,names,used,guard)
+    proof["rewrite"].status=="verified" || return reject(proof["rewrite"].status;guard,reads)
     layout = Dict("guard_schema"=>"public-atoms-v1","guard"=>guard,
-        "atoms"=>parse_json(JSON.json(definitions)),"synthesis"=>"cvc5","validation"=>"held_out")
-    if all(e->e isa NamedTuple && hasproperty(e,:event),examples)
-        layout["incidence"]=parse_json(JSON.json((;view=certificate,atoms,operands=[
-            (;event=e.event,support=[isnothing(b) ? nothing : b.support for b in e.bindings]) for e in examples])))
-    end
+        "atoms"=>parse_json(JSON.json(reads)),"synthesis"=>"cvc5","validation"=>"held_out",
+        "determinacy"=>parse_json(JSON.json(proof)))
+    grounded && (layout["incidence"]=parse_json(JSON.json(incidence)))
     policy_guard_value(layout,last(positives)) === true &&
-        policy_guard_value(layout,last(negatives)) === false || return nothing
+        policy_guard_value(layout,last(negatives)) === false || return reject("held_out_failed";guard,reads)
     return layout
 end
 

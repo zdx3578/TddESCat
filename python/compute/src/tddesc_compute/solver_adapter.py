@@ -78,6 +78,7 @@ def solve(payload):
     manager = cvc5.TermManager()
     solver = cvc5.Solver(manager)
     solver.setOption("produce-models", "true")
+    solver.setOption("tlimit-per", "1000")
     solver.setLogic("ALL")
     variables = {}
     for name, sort in payload["variables"].items():
@@ -148,7 +149,9 @@ def synthesize_guard(payload):
     )
     guard = solver.synthFun("guard", variables, boolean, grammar)
     assertions = {}
-    for sample in payload["samples"]:
+    origins = {}
+    conflict = None
+    for index, sample in enumerate(payload["samples"], 1):
         if set(sample) != {"features", "expected"} or len(sample["features"]) != len(
             names
         ):
@@ -161,9 +164,11 @@ def synthesize_guard(payload):
             raise ValueError(
                 "Synthesis requires decided feature and outcome Boolean values"
             )
-        if values in assertions and assertions[values] != expected:
-            return {"status": "no_solution", "reason": "ambiguous_observed_features"}
-        assertions[values] = expected
+        if assertions.setdefault(values, expected) != expected and conflict is None:
+            conflict = {"left": origins[values], "right": index}
+        origins.setdefault(values, index)
+    if conflict:
+        return {"status": "no_solution", "reason": "ambiguous_observed_features", "witness": conflict}
     if set(assertions.values()) != {True, False}:
         raise ValueError("A guard needs both distinguishable outcomes")
     for values, expected in assertions.items():

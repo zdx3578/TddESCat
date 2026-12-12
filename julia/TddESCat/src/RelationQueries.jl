@@ -498,7 +498,7 @@ function count_capture_key()
 end
 
 function record_relation_operation!(evaluation,operation,tables,layout,result,backend;
-                                    join=nothing,execution=nothing,count_update=nothing,count_receipt=nothing,
+                                    join=nothing,fragment=nothing,execution=nothing,count_update=nothing,count_receipt=nothing,
                                     count_method=nothing,count_state=nothing,count_query=nothing,count_reads=nothing,
                                     count_output=nothing)
     isnothing(OPERATION_RECEIPTS[]) && return result
@@ -509,7 +509,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
     requested=operation=="CountDistinct" && !isnothing(count_query) && !isnothing(count_update) && !isnothing(count_reads)
     reference=if !isnothing(count_output)
         count_output.operation
-    elseif requested
+    elseif requested || !isnothing(fragment)
         Ref{Union{Nothing,String}}(nothing)
     else
         nothing
@@ -517,7 +517,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
     sample_scope=requested && evaluation.scope.frame_ref==OPERATION_RECEIPTS[].recorder.before_ref ?
         :ordinary : nothing
     record_operation!("relations",operation,work;identified=!isnothing(window_review),reference,sample_scope,
-            required=sample_scope==:ordinary) do
+            required=sample_scope==:ordinary || !isnothing(fragment)) do
         cutoff=OPERATION_RECEIPTS[].recorder.before_ref
         if !isnothing(join)
             sample_join_delivery!(join.request,backend,cutoff,length(join.pairs),"exact-relation-join";window_review)
@@ -527,7 +527,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
         sources = Set{String}()
         memo = Dict{String,NamedTuple}()
         count_evidence=!isnothing(count_update) || !isnothing(count_method)
-        with_proofs=!isnothing(join) || count_evidence
+        with_proofs=!isnothing(join) || count_evidence || !isnothing(fragment)
         function wire(t)
             rows = map(sort!(collect(t.rows);by=x->repr(first(x)))) do (row,ref)
                 support = relation_support(evaluation,ref;memo)
@@ -539,7 +539,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
             with_proofs || return base
             body=merge(base,(;scope=scope_identity(t.scope),t.enumerated,t.domain_complete,
                 t.witnesses_complete,t.completion_ref,role=string(t.role)))
-            if count_evidence && !isnothing(t.completion_ref)
+            if (count_evidence || !isnothing(fragment)) && !isnothing(t.completion_ref)
                 support=relation_support(evaluation,t.completion_ref;memo)
                 union!(sources,support.events)
                 return merge(body,(;completion_sources=sort!(collect(support.events)),completion_valid=support.valid))
@@ -548,6 +548,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
         end
         inputs,output = wire.(tables),wire(result)
         info=(;backend,scope=scope_identity(evaluation.scope),layout,inputs,output,sources=sort!(collect(sources)))
+        isnothing(fragment) || (info=merge(info,(;fragment)))
         isnothing(execution) || (info=merge(info,(;execution)))
         isnothing(count_method) || (info=merge(info,(;count_method)))
         isnothing(count_query) || (info=merge(info,(;count_query)))
@@ -632,6 +633,165 @@ function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_col
     join=(;joined.request,joined.pairs,left=first.(left_rows),right=first.(right_rows),context)
     hasproperty(joined,:window_review) && (join=merge(join,(;joined.window_review)))
     return record_relation_operation!(evaluation,"Join",[left,right],layout,table,joined.backend;join)
+end
+
+function three_join_shape(node,registry,definitions)
+    function descriptor(term)
+        term["kind"]=="Call" && !haskey(definitions,term["operator"]) || return nothing
+        return registry[term["operator"]]["descriptor"]
+    end
+    kind(term)=isnothing(descriptor(term)) ? nothing : descriptor(term)["kind"]
+    first_join,c=node["args"]
+    kind(first_join)=="Join" || return nothing
+    a,b=first_join["args"]
+    kind(a)==kind(b)=="Atom" || return nothing
+    # An atom or a positive filter is safe. Never move the contraction
+    # through a count, negation, definition, unresolved range or recursion.
+    (kind(c)=="Atom" || kind(c)=="SelectEqual" && kind(only(c["args"]))=="Atom") || return nothing
+    selection=kind(c)=="Atom" ? nothing : descriptor(c)["layout"]
+    !isnothing(selection) && !isnothing(get(selection,"right",nothing)) && return nothing
+    atoms=(a,b,isnothing(selection) ? c : only(c["args"]))
+    all(t->t["args"]==[wire_slot(0)],atoms) || return nothing
+    names=map(t->descriptor(t)["layout"]["name"],atoms)
+    inner,outer=descriptor(first_join)["layout"],descriptor(node)["layout"]
+    (isempty(inner["shared"]) || isempty(outer["shared"])) && return nothing
+    return (;a,b,c,first_join,inner,outer,names,selection)
+end
+
+function join_triple_rows(rows,inner,outer,triples)
+    # Several derivations can project to one intermediate row. Retain
+    # every contributor to it, but join that row with C only once.
+    contributors=Dict{Tuple,Set{Tuple{Int,Int}}}()
+    matches=Set{Tuple{Tuple,Int}}()
+    valid(row,layout)=all(row[i+1]!=row[j+1] for (i,j) in layout["distinct"])
+    for (a,b,c) in triples
+        row=(rows[1][a]...,rows[2][b]...)
+        valid(row,inner) || continue
+        projected=Tuple(row[i+1] for i in inner["output"])
+        valid((projected...,rows[3][c]...),outer) || continue
+        push!(get!(Set{Tuple{Int,Int}},contributors,projected),(a,b))
+        push!(matches,(projected,c))
+    end
+    return (;contributors,matches)
+end
+
+function materialize_three_join(evaluation,tables,rows,layout,triples,header)
+    inner,outer=layout.inner,layout.outer
+    paths=join_triple_rows(rows,inner,outer,triples)
+    function conjunction(left,right,row,join)
+        detail=[join["shared"],join["output"],join["distinct"],row]
+        return relation_witness!(evaluation,"and",[left,right];detail)
+    end
+    grouped=Dict{Tuple,Vector{String}}()
+    for (projected,origins) in paths.contributors
+        grouped[projected]=[conjunction(tables[1].rows[rows[1][a]],tables[2].rows[rows[2][b]],
+            (rows[1][a]...,rows[2][b]...),inner) for (a,b) in origins]
+    end
+    intermediate=emit_relation_rows(evaluation,grouped)
+    results=Dict{Tuple,Vector{String}}()
+    for (value,c) in paths.matches
+        row=(value...,rows[3][c]...)
+        proof=conjunction(intermediate[value],tables[3].rows[rows[3][c]],row,outer)
+        push!(get!(Vector{String},results,Tuple(row[i+1] for i in outer["output"])),proof)
+    end
+    # The inner rows above cover only the required paths. Never publish or
+    # cache that subset as a complete intermediate relation.
+    first_complete=relation_witness!(evaluation,"join_complete",
+        [tables[1].completion_ref,tables[2].completion_ref];detail=inner)
+    complete=relation_witness!(evaluation,"join_complete",[first_complete,tables[3].completion_ref];detail=outer)
+    return RelationTable(header,evaluation.scope,emit_relation_rows(evaluation,results),true,true,true,complete,
+        relation_result_role(tables))
+end
+
+function prepare_three_join(ledger,evaluation,tables,layout)
+    all(t->t.enumerated && t.domain_complete && t.witnesses_complete && !isnothing(t.completion_ref) &&
+        scope_identity(t.scope)==scope_identity(evaluation.scope) && t.role==:observation,tables) || return nothing
+    sizes=map(t->length(t.rows),tables)
+    (minimum(sizes)>0 && max(sizes[1],sizes[2])>32 && sum(sizes)<=4096 && prod(sizes)<=2^22) || return nothing
+    inner,outer=layout.inner,layout.outer
+    a,b,c=map(t->t.columns,tables)
+    first_header=joined_columns(a,b,inner["shared"],inner["output"],inner["distinct"])
+    header=joined_columns(first_header,c,outer["shared"],outer["output"],outer["distinct"])
+    rows=map(t->collect(keys(t.rows)),tables)
+    path=three_join_keys(rows,inner,outer)
+    (isnothing(path) || !bounded_three_join(path)) && return nothing
+    sizes_join=three_join_size(path)
+    # Only try a sparse plan when pruning whole paths can reduce the first
+    # intermediate and every possible trial result remains bounded.
+    0<sizes_join.triples<sizes_join.inner && sum(sizes)+sizes_join.triples+sizes_join.inner<=4096 || return nothing
+    galley=join_backend_version()
+    types=(;left=Tuple(a[i+1][1] for (i,_) in inner["shared"]),
+        right=Tuple(b[j+1][1] for (_,j) in inner["shared"]))
+    previous=semantic_hash(exact_join_digests("exact-relation-join",galley,"default",types,inner,path.first_key...))
+    repeats=lock(() -> get(ledger.exact_joins.census,previous,0),ledger.lock)
+    repeats>0 || return nothing
+    scope=semantic_hash([THREE_JOIN_VERSION,galley,"adaptive",layout,[a,b,c]])
+    dependencies=sort!([semantic_hash([i,rows[i]]) for i in 1:3])
+    return (;scope,dependencies,galley,previous,repeats,header,rows,path,sizes_join)
+end
+
+struct RejectedThreeJoin <: Exception
+    reason::String
+end
+
+function execute_three_join(evaluation,tables,layout,prepared,request,term,shape)
+    plan=prepared.value
+    inner,outer=layout.inner,layout.outer
+    # Price each trial from its own proof dictionary. The live evaluator
+    # receives only the selected proof DAG and its already recorded reads.
+    function scratch()
+        local_evaluation=RelationEvaluation(evaluation.scope,evaluation.sequence_by_event,evaluation.cutoff;
+            slot=evaluation.slot,role_slots=evaluation.role_slots)
+        for t in tables, ref in Iterators.flatten((values(t.rows),(t.completion_ref,)))
+            local_evaluation.witnesses[ref]=evaluation.witnesses[ref]
+        end
+        return local_evaluation
+    end
+    source=Ref{Any}(nothing)
+    alternate=Ref{Any}(nothing)
+    triples=Ref{Any}(nothing)
+    function binary()
+        env=isnothing(COMPRESSION_TRIAL[]) ? evaluation : scratch()
+        source[]=env
+        first=exact_relation_join(env,tables[1],tables[2],inner)
+        return exact_relation_join(env,first,tables[3],outer)
+    end
+    function fused()
+        env=alternate[]=scratch()
+        result=try
+            galley_join_triples(plan.path)
+        catch err
+            err isa Union{InterruptException,OutOfMemoryError,StackOverflowError} && rethrow()
+            throw(RejectedThreeJoin(string(typeof(err))))
+        end
+        isnothing(result) && throw(RejectedThreeJoin("row_identity_or_cardinality"))
+        triples[]=result
+        return materialize_three_join(env,tables,plan.rows,layout,result,plan.header)
+    end
+    choice=try
+        compression_choice(:relation,plan.scope,plan.dependencies,binary,fused,same_relation;
+            consumer="three-relation-join",default_alternative=false,lookup_ns=compression_ns(prepared),
+            lookup_allocated=prepared.bytes)
+    catch err
+        err isa RejectedThreeJoin || rethrow()
+        record_operation!("join_planning","rejected",1) do
+            (;version=THREE_JOIN_VERSION,plan.scope,plan.dependencies,err.reason)
+        end
+        return nothing
+    end
+    env=choice.alternate ? alternate[] : source[]
+    if env!==evaluation
+        for (ref,proof) in env.witnesses
+            prior=get!(evaluation.witnesses,ref,proof)
+            (prior===proof || canonical_bytes(prior)==canonical_bytes(proof)) || error("Join witness collision")
+        end
+    end
+    choice.alternate || return choice.value
+    full_third=isnothing(shape.selection) ? nothing : sort!(collect(keys(evaluation.atoms[shape.names[3]].rows));by=canonical_bytes)
+    generation=COMPRESSION_RUN[].exact_joins.generation
+    fragment=(;version=THREE_JOIN_VERSION,generation,request,term,shape.names,shape.selection,full_third,plan.galley,scheduler="adaptive",plan.previous,
+        plan.repeats,plan.scope,plan.dependencies,plan.path.middle,plan.sizes_join,plan.rows,triples=triples[])
+    return record_relation_operation!(evaluation,"JoinFragment",tables,layout,choice.value,"galley";fragment)
 end
 
 function named_before_join_attribute(signature,registry,definitions,node,column,side)
@@ -1493,7 +1653,7 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
     (;signature,slots,registry,definitions,wire,sort)=compiled
     request=Ref{Union{Nothing,NamedTuple}}(nothing)
     projection=Ref{Union{Nothing,NamedTuple}}(nothing)
-    function count_request()
+    function current_request()
         if isnothing(request[])
             range=ntuple(_->nothing,length(query_columns(signature,sort)))
             request[]=relation_request(evaluation,slots,purpose,wire_text(wire),range)
@@ -1523,7 +1683,7 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
         # A materialized value with no matching proof of the requested
         # count inputs must be evaluated again before it can be frozen.
         if !isnothing(previous) && !isnothing(receipts) &&
-                get(previous,:count_request,nothing)!=(count_request().ref,count_capture_key())
+                get(previous,:count_request,nothing)!=(current_request().ref,count_capture_key())
             previous=nothing
         end
         check = isnothing(previous) ? nothing : @timed begin
@@ -1571,7 +1731,7 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             (;kind=:relation_expression,key,scope),table,reads)
         cached=merge(staged.value,(;setup_ns=compression_ns(staged),setup_allocated=staged.bytes))
         if !isnothing(receipts)
-            cached=merge(cached,(count_request=(count_request().ref,count_capture_key()),
+            cached=merge(cached,(count_request=(current_request().ref,count_capture_key()),
                 count_reads=Tuple(unique(receipts[start+1:end]))))
         end
         memo[key]=cached
@@ -1616,6 +1776,38 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
         pending.applied[]=true
         return record_relation_operation!(evaluation,"Project",[source],layout,step.table,"count_projection_delta")
     end
+    function try_three_join(node,reads,receipts)
+        ledger,capture=COMPRESSION_RUN[],OPERATION_RECEIPTS[]
+        (isnothing(ledger) || isnothing(capture) || !isnothing(COMPRESSION_TRIAL[]) ||
+            !isdefined(@__MODULE__,:THREE_JOIN_VERSION) || !isempty(evaluation.withdrawn) ||
+            purpose!=:observation || evaluation.scope.phase!="before" || evaluation.scope.episode!="visible-frame" ||
+            slots!=["SceneBefore"] || relation_slot_identity(evaluation)!=0 ||
+            evaluation.scope.frame_ref!=capture.recorder.before_ref || !isempty(JOIN_DEFINITION_CONTEXT[])) && return nothing
+        shape=three_join_shape(node,registry,definitions)
+        isnothing(shape) && return nothing
+        haskey(memo,(identity,wire_text(shape.first_join))) && return nothing
+        all(name->haskey(evaluation.atoms,name),shape.names) || return nothing
+        atoms=map(name->evaluation.atoms[name],shape.names)
+        sizes=map(t->length(t.rows),atoms)
+        (sum(sizes)<=4096 && max(sizes[1],sizes[2])>32 && minimum(sizes)>0) || return nothing
+        for atom in atoms
+            isnothing(atom.completion_ref) && return nothing
+            proof=evaluation.witnesses[atom.completion_ref]
+            proof["kind"]=="finite_domain" && proof["event_reads"]==[evaluation.scope.frame_ref] || return nothing
+        end
+        layout=(inner=shape.inner,outer=shape.outer)
+        inputs=(shape.a,shape.b,shape.c)
+        tables=map(arg->evaluate(arg,reads;receipts),inputs)
+        prepared=@timed prepare_three_join(ledger,evaluation,tables,layout)
+        if !isnothing(prepared.value)
+            joint=execute_three_join(evaluation,tables,layout,prepared,current_request(),wire_text(node),shape)
+            isnothing(joint) || return joint
+        end
+        # Preserve ordinary materialization and resumable reads on rejection.
+        # C and its selection have already been read, so do not charge a hit.
+        first=evaluate(shape.first_join,reads;receipts)
+        return exact_relation_join(evaluation,first,tables[3],shape.outer;reads=values(reads))
+    end
     function apply(node,reads;range=nothing,count_purpose=nothing,read_counts=true,receipts=count_reads)
         node["kind"] == "Call" || error("Expected relation operator")
         name = node["operator"]
@@ -1644,6 +1836,13 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             table
         else
             operation=="ExpectedRows" && purpose!=:prediction && error("ExpectedRows requires a prediction consumer")
+            if operation=="Join" && read_counts && isnothing(range)
+                joint=try_three_join(node,reads,receipts)
+                if !isnothing(joint)
+                    joint.columns==header || error("Joint query changed its ordered header")
+                    return joint
+                end
+            end
             args = if operation=="SelectEqual" && isnothing(get(layout,"right",nothing)) && is_atom(only(node["args"]))
                 child=only(node["args"])
                 input_header=query_columns(signature,registry[child["operator"]]["output"])
@@ -1669,7 +1868,7 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
                 members=isnothing(reads) ? values(evaluation.reads) : values(reads)
                 exact_relation_join(evaluation,args...,layout;reads=members,attribute_columns=columns)
             elseif operation == "CountDistinct"
-                query=relation_count_node(count_request(),node,ntuple(_->nothing,length(header)),op)
+                query=relation_count_node(current_request(),node,ntuple(_->nothing,length(header)),op)
                 count_step=!isnothing(pending) && node === pending.shape.count_node ? pending.count : nothing
                 apply_relation_operator(evaluation,operation,args,layout;purpose=count_purpose,count_query=query,
                     count_reads=receipts,count_step)
