@@ -1304,9 +1304,9 @@ def checked_future_abstraction(gap, prior):
 
 
 def checked_projected_effect_steps(steps, prediction, event, ledger, decision_at, *, include_head, adopted=(),
-                                   receipt_checker=None):
+                                   receipt_checker=None, declared_reads=None):
     """Recheck the earlier receipt used by each projected control port."""
-    reads = set(prediction.get("event_reads", ()))
+    reads = set(prediction.get("event_reads", ()) if declared_reads is None else declared_reads)
     scope_fields = ("port", "channel", "definition", "qualification", "semantic_digest")
     partitions = {}
     for index, step in enumerate(steps):
@@ -11555,6 +11555,9 @@ def checked_sequence_phase_dependencies(corpus, confirmations):
 
 
 def checked_effect_experiment_outcome(capability, event, prior, response):
+    if "route" in capability:
+        from scripts.v18_effect_route import route_outcome
+        return route_outcome(capability, event, prior, response)[0]
     preparing = capability["previous"] is None
     condition = capability["goal"]["condition"]
     expected = condition["prepared" if preparing else "expected"]
@@ -11607,7 +11610,7 @@ class EffectPreparationAudit:
     """Independent prefix index. Admit a pair only after observing its second receipt."""
 
     def __init__(self, config, *, version=1):
-        if type(version) is not int or version not in (1,2):
+        if type(version) is not int or version not in (1,2,3):
             raise ValueError("Unsupported pre-progress effect preparation version")
         self.version = version
         self.enabled = "goal" not in config.get("planning", {})
@@ -11620,7 +11623,7 @@ class EffectPreparationAudit:
         self.patterns = set()
         self.available = {}
         self.rows, self.by_event, self.visits = [], {}, {}
-        self.pending = self.predecessor = None
+        self.pending = self.pending_proof = self.predecessor = None
 
     def reset(self):
         self.commands += 1
@@ -11638,7 +11641,7 @@ class EffectPreparationAudit:
         self.ordinary += 1
         if (not self.enabled or prior["levels_completed"] or response["levels_completed"]
                 or response["state"] != "NOT_FINISHED"
-                or self.version == 2 and not transition_condition_continuous(event, prior, response)):
+                or self.version >= 2 and not transition_condition_continuous(event, prior, response)):
             self.clear()
             return
         action = event["action"]
@@ -11669,7 +11672,7 @@ class EffectPreparationAudit:
         self.predecessor = dict(row, action=action, origin=origin, prior=self.last.get((origin, key)),
                                 menu=prior["available_actions"])
         self.last[origin, key] = row
-        if self.version == 2:
+        if self.version >= 2:
             index = len(self.rows)
             self.by_event[row["event"]] = index
             self.visits.setdefault((origin,key), []).append(index)
@@ -11769,8 +11772,9 @@ class EffectPreparationAudit:
                            condition=condition, reads=links[0]["reads"])
 
     def consume(self, event, prior, response, decision, prediction, check, raw, grants,
-                coverage=None, history_scopes=None, original_scope=None):
+                coverage=None, history_scopes=None, original_scope=None, *, route_evidence=None):
         from tests.bench.v14_computation_process import action_key
+        from scripts.v18_effect_route import checked_routes, operation_and_action, route_outcome, route_reads
         arb = decision.get("task_arbitration") or {}
         origin = response_context(prior)
         remaining = self.remaining()
@@ -11797,26 +11801,35 @@ class EffectPreparationAudit:
                 raise ValueError("Dispatch discarded a grant without a verified withdrawal")
         expected = {}
         if self.pending:
-            if raw or self.pending["previous"] != event["before_ref"] or self.pending["goal"]["condition"]["prepared"] != origin:
+            if (raw or self.pending["previous"] != event["before_ref"]
+                    or not (self.pending.get("route") or {}).get("steps")
+                    and self.pending["goal"]["condition"]["prepared"] != origin):
                 raise ValueError("A prepared effect was interrupted or detached from its prefix")
             expected[self.pending["goal"]["definition"]] = self.pending
         self.pending = None
         if not raw and remaining > 1:
             for goal in eligible:
                 expected[goal["definition"]] = dict(goal=goal, previous=None)
+        proofs = {}
+        if self.version == 3 and self.enabled and not raw:
+            proofs = checked_routes(expected, self.pending_proof, decision, event, remaining, scopes, prediction, route_evidence)
+        elif "effect_route_rejections" in arb:
+            raise ValueError("Experimental routes are unavailable for this dispatch")
+        self.pending_proof = None
         seen = {}
         for p in arb.get("candidates", ()):
             cap = p.get("capability")
             if cap is None:
-                if p.get("reason") in ("test_prepared_effect", "prepare_observed_effect"):
+                if p.get("reason") in ("test_prepared_effect", "prepare_observed_effect", "route_observed_effect"):
                     raise ValueError("Unbound effect preparation")
                 continue
             definition = cap["goal"]["definition"]
             preparing = cap["previous"] is None
-            op = "prepare_observed_effect" if preparing else "test_prepared_effect"
-            action = cap["goal"]["condition"]["producer" if preparing else "consumer"]
+            op, action = operation_and_action(cap)
             subject = [definition, op, action_key(action)]
-            if (expected.get(definition) != cap or p["action"] != action or p["subject"] != subject or
+            if semantic_digest(expected.get(definition)) != semantic_digest(cap):
+                raise ValueError("Effect proposal differs from its original demonstration or common policy")
+            if (p["action"] != action or p["subject"] != subject or
                     p["question"] != semantic_digest(["public_goal", subject]) or
                     p.get("planning_service") != dict(linked=False, binding=False) or
                     p["reason"] != op or p["source"] != "public_goal" or p["ready"] is not True or
@@ -11831,33 +11844,61 @@ class EffectPreparationAudit:
         goal = policy.get("goal")
         if len(selected) > 1 or bool(selected) != (isinstance(goal, dict) and goal.get("relation") == "experimental_effect"):
             raise ValueError("Effect experiment has a different planning ticket")
+        if not selected and ("effect_route" in policy or "effect_route" in (check.get("policy") or {})):
+            raise ValueError("An experimental route has no served question")
         result = dict(offered=sorted(expected), selected=None, outcome=None)
+        if arb.get("effect_route_rejections"):
+            result["route_rejections"] = arb["effect_route_rejections"]
+        if proofs:
+            result["routed_offers"] = sorted(proofs)
+            for definition in proofs:
+                cap = expected[definition]
+                if cap["previous"] is not None and not any(c["subject"][0] == definition for c in selected):
+                    result["skipped_route"] = dict(previous=cap["previous"], definition=definition,
+                                                   proof=cap["route"]["proof"])
         if selected:
             c = selected[0]
             p = seen[c["question"]]
             cap = p["capability"]
             goal = cap["goal"]
-            reads = list(dict.fromkeys(goal["reads"] + ([cap["previous"]] if cap["previous"] else [])))
+            reads = route_reads(cap)
             note = dict(operation=p["reason"], status="experimental", goal=dict(relation="experimental_effect", **goal),
                         event_reads=reads, prepared_by=cap["previous"])
+            if "route" in cap:
+                note["effect_route"] = cap["route"]
+                if (semantic_digest(c.get("capability")) != semantic_digest(cap)
+                        or any(semantic_digest(row.get("effect_route")) != semantic_digest(cap["route"])
+                               for row in (policy, check.get("policy") or {}))):
+                    raise ValueError("Experimental trace differs between its offer, ticket and feedback")
+            elif "effect_route" in policy or "effect_route" in (check.get("policy") or {}):
+                raise ValueError("An ordinary demonstration claimed an unverified route")
             if (any(c.get(k) != p[k] for k in ("capability", "subject", "action", "source", "reason")) or
                     "control_use" in c or any(policy.get(k) != v for k, v in note.items()) or
                     not set(reads) <= set(prediction["event_reads"])):
                 raise ValueError("Effect preparation lost its action, scope or read dependencies")
-            status = checked_effect_experiment_outcome(cap, event, prior, response)
+            if "route" in cap:
+                status, suffix = route_outcome(cap, event, prior, response)
+                route = cap["route"]
+                result["route"] = dict(root_command=route["root_command"], proof=route["proof"],
+                                       stage=len(route["confirmed"]), rank=route["steps"][0]["rank"] if route["steps"] else 0)
+                if suffix is not None:
+                    self.pending = dict(goal=goal, previous=event["event_id"], route=suffix)
+                    self.pending_proof = proofs[goal["definition"]]
+            else:
+                status = checked_effect_experiment_outcome(cap, event, prior, response)
             feedback = dict(scope=goal["definition"], event=event["event_id"], action=event["action"],
                             query_status=status, terminal=response["state"], window="this_receipt",
                             observed_advance=response["state"] == "WIN" or response["levels_completed"] > prior["levels_completed"])
             checked = check.get("policy") or {}
             if checked.get("public_goal_feedback") != feedback or any(checked.get(k) != v for k, v in note.items()):
                 raise ValueError("Effect experiment feedback does not match its public observation")
-            if status == "effect_prepared":
+            if status == "effect_prepared" and "route" not in cap:
                 successor = (checked_effect_chain_goal(goal["chain"], goal["confirmed"] + [event["event_id"]])
                              if "chain" in goal else goal)
                 self.pending = dict(goal=successor, previous=event["event_id"])
             result.update(selected=goal["definition"], outcome=status, previous=cap["previous"], reads=reads)
         self.observe(event, prior, response, origin)
-        return result if expected else None
+        return result if expected or result.get("route_rejections") else None
 
 
 def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
@@ -12312,8 +12353,16 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 for p in (decision.get("task_arbitration") or {}).get("candidates", ()))
             projected_review=review_projected_successors and (
                 decision.get("projected_successor_reviews") or projected_refutations and decision.get("projection"))
+            route_arb = decision.get("task_arbitration") or {}
+            route_dispatch = "effect_route_rejections" in route_arb
+            route_claim = ("effect_route" in (decision.get("policy") or {}) or "effect_route" in (check.get("policy") or {})
+                           or any("route" in (p.get("capability") or {})
+                                  for p in (*route_arb.get("candidates", ()), *decision.get("question_contracts", ()))))
+            if route_claim and not route_dispatch:
+                raise ValueError("Unversioned experimental route")
             preparation_before=(preparation_history_version(prior,frontier_coverage,frontier_scopes)
-                                if projected_preparation or projected_candidates or projected_review else None)
+                                if (projected_preparation or projected_candidates or projected_review or route_claim
+                                    or route_arb.get("effect_route_rejections")) else None)
             preparation_census=(preparation_receipt_reader(frontier_visits,receipt,event["sequence"],
                 frontier_coverage,frontier_scopes)
                 if projected_distinction_version>=7 and (projected_preparation or projected_candidates) else None)
@@ -12406,9 +12455,6 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
             raw_dispatch="verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions",())
-            effect_preparation = (effect_preparations.consume(event, prior, response, decision, prediction, check, raw_dispatch,
-                                                              control_grants, frontier_coverage, frontier_scopes, history_scope)
-                                  if effect_preparations is not None else None)
             if visual_preparation_version and not closure_session.get("frozen",False):
                 frontier_experiments=visual_preparation_version>=2
                 continued=checked_visual_continuations(decision,event,previous[0],prior,previous_visual_preparation,
@@ -12434,8 +12480,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             if public_goal_plan_version >= 2 and "goal_plan" in (decision.get("policy") or {}):
                 if "rank" not in decision["policy"]["goal_plan"]:
                     raise ValueError("The selected goal lacks a complete policy rank")
+            receipt_checker = None
             if projected_qualification_version and typed_control_sources:
-                receipt_checker = None
                 if receipt_successor_version:
                     witnessed_successors = {}
 
@@ -12449,6 +12495,17 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 checked_projected_effect_controls(public,decision,prediction,event,typed_output_feedback,effect_decision_at,
                     include_head=typed_outputs_version>=2,receipt_checker=receipt_checker,
                     receipt_goal_outcome=(prior,response,check) if receipt_successor_version>=2 else None)
+            if route_dispatch and (not effect_preparations or public_goal_plan_version < 2 or not receipt_checker
+                                   or receipt_successor_version < 3 or typed_outputs_version < 2):
+                raise ValueError("Experimental route lacks the public projection and scoped receipt protocols")
+            effect_preparation = None
+            if effect_preparations is not None:
+                route_evidence = dict(history_version=preparation_before, receipt=receipt, visits=frontier_visits,
+                                      ledger=typed_output_feedback, decision_at=effect_decision_at, receipt_checker=receipt_checker,
+                                      refutations=projected_refutations or {})
+                effect_preparation = effect_preparations.consume(event, prior, response, decision, prediction, check,
+                    raw_dispatch, control_grants, frontier_coverage, frontier_scopes, history_scope,
+                    route_evidence=route_evidence)
             support_queries = (checked_support_relations(decision,prediction,event,prior,earlier,receipt,
                                                          verified_support_relations,confirmed_support,decision_at=decision_at,require_image=image_version==1)
                                if closure_session.get("cognitive_closure_version",0) >= 17 else set())

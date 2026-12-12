@@ -2668,8 +2668,10 @@ class Fairness:
                 continued.add(p["question"])
             capability=p.get("capability")
             if capability and capability["previous"] is not None:
+                from scripts.v18_effect_route import operation_and_action
+
                 verify(capability["previous"]==event["before_ref"] and p["source"]=="public_goal" and
-                       p["reason"]=="test_prepared_effect" and p["action"]==capability["goal"]["condition"]["consumer"],
+                       (p["reason"], p["action"]) == operation_and_action(capability),
                        "A prepared experiment lost its confirmed predecessor or command")
                 continued.add(p["question"])
             learned=p.get("goal_continuation")

@@ -589,7 +589,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     typed_observations=[c.typed_observation for c in query_checks if hasproperty(c,:typed_observation)]
     settle_public_goal!(policy_note,item.action,obs,resulting.observation,sample.event_id;state_history=resulting_history,typed_observations)
-    if get(something(policy_note,Dict()),"operation",nothing) in ("prepare_observed_effect","test_prepared_effect") &&
+    if !isnothing(policy_note) && haskey(policy_note,"effect_route")
+        if policy_note["public_goal_feedback"].query_status in (:effect_routed,:effect_prepared)
+            goal_pending=next_effect_route(policy_note,ticket.effect_cursor,sample.event_id,resulting.observation)
+        end
+    elseif get(something(policy_note,Dict()),"operation",nothing) in ("prepare_observed_effect","test_prepared_effect") &&
             policy_note["public_goal_feedback"].query_status==:effect_prepared
         goal_pending=next_effect_preparation(policy_note,sample.event_id)
     end
@@ -1610,6 +1614,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     preservation_feedback_version in (0,1) || error("Unknown preservation feedback version")
     action_comparison_version=get(session_contract,"action_comparison_version",0)
     action_comparison=relation_tasks && action_comparison_version in (1,2,3)
+    effect_route_planning=action_comparison && action_comparison_version==3 && !frozen && !composing &&
+        get(session_contract,"effect_preparation_version",0)==3
     action_domain_version=relation_tasks ? get(session_contract,"action_domain_coverage_version",0) : 0
     coverage_service_version=relation_tasks ? get(session_contract,"coverage_service_version",0) : 0
     control_collection_version=relation_tasks ? get(session_contract,"control_use_collection_version",0) : 0
@@ -1860,7 +1866,12 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             public_preparations(relations,obs,learned_goal,contact_domain;access=knowledge.access,
                 capabilities=action_comparison_version==3 && !composing ? capabilities : nothing) : PublicPreparation[]
         remaining = remaining_public_actions(rec)
-        effect_offers=effect_preparation_offers(capabilities,goal_pending,decision,obs,rec.before_ref,remaining)
+        effect_routes=if effect_route_planning
+            (;knowledge,agenda=relations,history,coordinates,meters,root_command=command_id(rec.next_sequence),
+                proofs=Dict{String,NamedTuple}(),rejections=NamedTuple[])
+        end
+        effect_offers=effect_preparation_offers(capabilities,goal_pending,decision,obs,rec.before_ref,remaining;
+            routes=effect_routes)
         resumed_goal=resume_public_goal(goal_pending,relations,knowledge,obs,history,decision,coordinates,meters,remaining;
             before_ref=rec.before_ref,observable_successors)
         query_obligations=NamedTuple[]
@@ -2183,7 +2194,12 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         learned_preparation=nothing
         if goal_selected
             g = arbitration.goal_offer
-            item,policy_note,goal_cursor = g.item,g.note,g.cursor
+            # An experimental route may accompany a base command. Its
+            # disjunction must not replace the base owner's selected ports.
+            if !(hasproperty(g,:effect_cursor) && selected.source==:base && selected.control)
+                item=g.item
+            end
+            policy_note,goal_cursor = g.note,g.cursor
             haskey(g.note,"goal_plan") && (learned_preparation=g.preparation)
             hasproperty(g,:repair_cursor) && (program_cursor = g.repair_cursor)
         end
@@ -2266,6 +2282,16 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         plan_reads = isnothing(goal_cursor) ? String[] : reduce(vcat,
             (recovery_reads(rec,model) for model in knowledge.active if haskey(goal_cursor.node.dependencies,model.rule.id));
             init=String[])
+        effect_cursor=goal_selected ? get(arbitration.goal_offer,:effect_cursor,nothing) : nothing
+        if !isnothing(effect_cursor)
+            for model in knowledge.active
+                haskey(effect_cursor.node.dependencies,model.rule.id) && append!(plan_reads,recovery_reads(rec,model))
+            end
+            append!(plan_reads,projected_receipt_dependencies(effect_cursor.node.dependencies))
+            for alternative in get(arbitration.goal_offer.item,:projected_choices,())
+                append!(plan_reads,alternative.contract.coverage.reads)
+            end
+        end
         reviews=[it.successor_review for it in decision.ranked if !isnothing(it.successor_review)]
         for review in reviews
             union!(plan_reads,projection_review_reads(review))
@@ -2601,6 +2627,12 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             end
             for c in contracts
                 prediction.payload["predicted_values"]["question-" * c.question] = c
+                if hasproperty(c,:capability)
+                    # With no single forecast a relation can create the
+                    # prediction first, with only that relation's own reads.
+                    union!(prediction.payload["event_reads"],effect_preparation_reads(c.capability))
+                    hasproperty(c.capability,:route) && union!(prediction.payload["event_reads"],plan_reads)
+                end
                 q=get(c,:public_query,nothing)
                 if get(something(q,(;)),:kind,nothing)==:phase_response_contrast
                     union!(prediction.payload["event_reads"],(ref for s in q.sources for ref in (s.before,s.event)))
@@ -2708,6 +2740,13 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                     (phase_companion=get(arbitration,:phase_companion,nothing),))
             end
             if action_comparison
+                # These proofs describe experimental preparations only. They do
+                # not vote as qualified control consequences in arbitration.
+                if !isnothing(effect_routes)
+                    merge!(arbitration.planning_proofs,effect_routes.proofs)
+                    decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                        (effect_route_rejections=effect_routes.rejections,))
+                end
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;action_comparison_version,comparison=arbitration.action_comparison_report,arbitration.planning_proofs,
                         comparison_before=rec.before_ref,remaining_actions=remaining,arbitration.goal_rejections))
@@ -2860,6 +2899,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             decision=decision_input,action_object_contract_version,action_object_stability_version,visual_preparation_version,
             arbitration=service_ticket,cognitive_independence,dispatch_scope)
         joint_goal_plans && (ticket=merge(ticket,(;joint_goal_plans)))
+        if goal_selected && hasproperty(arbitration.goal_offer,:effect_cursor)
+            ticket=merge(ticket,(;effect_cursor))
+        end
         checkpoint(entry,ticket)
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,stored_prediction,config,responses,backends;
             frozen,commit=commit_intervention)

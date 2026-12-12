@@ -290,28 +290,60 @@ function effect_preparations!(candidates,agenda,obs)
     end
 end
 
-function effect_preparation_offers(candidates,pending,decision,obs,before_ref,remaining)
+function effect_preparation_reads(capability)
+    reads=capability.goal.reads
+    if hasproperty(capability,:route)
+        route=capability.route
+        refs=projected_support_reads!([reads;route.confirmed],route.steps)
+        if hasproperty(capability,:live)
+            # A newly refuted competitor can leave the accepted outcomes
+            # unchanged. Preserve its disproof beside the frozen policy.
+            for row in capability.live.outcomes
+                append!(refs,row.support_reads)
+                append!(refs,row.review_reads)
+                witness=row.receipt_successor
+                isnothing(witness) && continue
+                for group in get(witness,:partition,(witness,)), source in group.sources
+                    push!(refs,source.before,source.event)
+                end
+            end
+            append!(refs,(row.event for row in capability.live.census.refuted))
+        end
+        return unique!(refs)
+    end
+    return isnothing(capability.previous) ? reads : unique([reads;capability.previous])
+end
+
+function bind_effect_command!(decision,action)
+    idx=findfirst(it->it.action==action,decision.ranked)
+    isnothing(idx) || return decision.ranked[idx]
+    item=decision.evaluate_action(action)
+    item.action==action || error("Experimental preparation changed the public command")
+    push!(decision.ranked,item)
+    sort!(decision.ranked;by=it->it.rank,alg=Base.Sort.MergeSort)
+    return item
+end
+
+function effect_preparation_offers(candidates,pending,decision,obs,before_ref,remaining;routes=nothing)
     offers=NamedTuple[]
     function offer(goal,previous)
         preparing=isnothing(previous)
         action=preparing ? goal.condition.producer : goal.condition.consumer
         action["id"] in obs.available_actions || return
-        idx=findfirst(it->it.action==action,decision.ranked)
-        if isnothing(idx)
-            push!(decision.ranked,decision.evaluate_action(action))
-            sort!(decision.ranked;by=it->it.rank,alg=Base.Sort.MergeSort)
-            idx=findfirst(it->it.action==action,decision.ranked)
-        end
+        item=bind_effect_command!(decision,action)
         operation=preparing ? "prepare_observed_effect" : "test_prepared_effect"
-        reads=preparing ? goal.reads : unique([goal.reads;previous])
+        capability=(;goal,previous)
+        reads=effect_preparation_reads(capability)
         query=Dict{String,Any}(string(k)=>v for (k,v) in pairs(goal))
         query["relation"]="experimental_effect"
         note=Dict{String,Any}("operation"=>operation,"status"=>"experimental","goal"=>query,
             "event_reads"=>reads,"prepared_by"=>previous)
-        push!(offers,(;item=merge(decision.ranked[idx],(;reason=operation)),note,cursor=nothing,
-            capability=(;goal,previous)))
+        push!(offers,(;item=merge(item,(;reason=operation)),note,cursor=nothing,capability))
     end
-    if hasproperty(pending,:capability)
+    if hasproperty(pending,:effect_route)
+        isnothing(routes) && error("Effect route outlived its session contract")
+        pending.event==before_ref || error("Effect route lost its original predecessor")
+    elseif hasproperty(pending,:capability)
         pending.event==before_ref || error("Effect preparation lost its original predecessor")
         relation_context(obs)==pending.capability.condition.prepared && offer(pending.capability,before_ref)
     end
@@ -326,6 +358,21 @@ function effect_preparation_offers(candidates,pending,decision,obs,before_ref,re
             else
                 offer(candidate,nothing)
             end
+        end
+    end
+    if hasproperty(pending,:effect_route)
+        next=resume_effect_route(routes,pending,decision,obs,remaining)
+        isnothing(next) || pushfirst!(offers,next)
+    end
+    if !isnothing(routes) && remaining>2
+        # Finish binding any public coordinates before freezing the root menu.
+        for i in eachindex(offers)
+            g=offers[i]
+            goal=g.capability.goal
+            isnothing(g.capability.previous) && !hasproperty(goal,:chain) &&
+                !hasproperty(goal.condition,:use_history) && !isempty(get(g.item,:effect_sources,())) || continue
+            planned=plan_effect_route(routes,goal,decision,obs,before_ref,remaining)
+            isnothing(planned) || (offers[i]=planned)
         end
     end
     return offers
@@ -783,6 +830,13 @@ function settle_public_goal!(note,action,previous,next,event;state_history=nothi
     goal = get(note,"goal",nothing)
     if goal isa AbstractDict && get(goal,"relation",nothing)=="experimental_effect"
         condition=goal["condition"]
+        if haskey(note,"effect_route")
+            status=effect_route_outcome(note,action,previous,next)
+            note["public_goal_feedback"]=(;scope=goal["definition"],event,action,query_status=status,
+                observed_advance=next.state=="WIN" || next.levels_completed>previous.levels_completed,
+                terminal=next.state,window=:this_receipt)
+            return
+        end
         preparing=note["operation"]=="prepare_observed_effect"
         action==(preparing ? condition.producer : condition.consumer) &&
             relation_context(previous)==(preparing ? condition.origin : condition.prepared) ||

@@ -439,6 +439,7 @@ def learning_effect_summary(learning):
 
 def experimental_use_counts(actions):
     offers = selections = 0
+    routes, denials = Counter(), Counter()
     outcomes = Counter()
     uses = defaultdict(set)
     searches, later = {}, defaultdict(set)
@@ -450,9 +451,14 @@ def experimental_use_counts(actions):
         experiment = audit.get("effect_preparation")
         if experiment:
             offers += len(experiment["offered"])
+            routes["offered"] += len(experiment.get("routed_offers", ()))
+            denials.update(r["reason"] for r in experiment.get("route_rejections", ()))
             if experiment["selected"] is not None:
                 selections += 1
                 outcomes[experiment["outcome"]] += 1
+                if experiment.get("route"):
+                    routes["selected"] += 1
+                    routes[experiment["outcome"]] += 1
         for use in audit.get("guard_method_uses", ()):
             reading = use.get("method_read")
             if reading:
@@ -492,6 +498,7 @@ def experimental_use_counts(actions):
             later=sum(d<0 for d in transfers.values()), same=sum(d==0 for d in transfers.values()),
             matched=observed(transferred))
     return dict(offered=offers, selected=selections, unselected=offers-selections, outcomes=dict(outcomes),
+                **({"effect_routes": dict(routes, declined=dict(denials))} if routes["offered"] or denials else {}),
                 first_guard_read=order,
                 **({"guard_reads_by_purpose": {k: dict(v, observed=observed(by_purpose[k]))
                                                for k, v in purposes.items()}} if purposes else {}),
@@ -870,6 +877,10 @@ def public_window_summary(report):
             lines.append(f'  首次进展前准备实验采用 {uses["selected"]}/{uses["offered"]}，'
                          f'准备吻合 {counts.get("effect_prepared",0)}，效果重现 {counts.get("effect_repeated",0)}，'
                          f'不符 {counts.get("effect_mismatch",0)}，跨边界 {counts.get("effect_boundary",0)}。')
+        if routes := uses.get("effect_routes"):
+            lines.append(f'  多后继准备实验采用 {routes.get("selected", 0)}/{routes["offered"]}，'
+                         f'沿分支继续 {routes.get("effect_routed", 0)}，绕路后重现 {routes.get("effect_transferred", 0)}，'
+                         f'未通过复核 {sum(routes["declined"].values())}。')
         if uses.get("guard_uses"):
             lines.append('  守卫方法实际读取 ' + '，'.join(f'{k} {v}' for k,v in sorted(uses["guard_uses"].items())))
         for purpose, counts in sorted(uses.get("guard_reads_by_purpose", {}).items()):

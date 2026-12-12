@@ -731,14 +731,18 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
     return GoalProjection(model,states,edges,roots,census,goals,gaps,work,obs.levels_completed)
 end
 
-function projection_inputs(projection)
+function projection_inputs(projection;effect_route=false)
     frontier=sort!(unique([g.state for g in projection.gaps if g.reason in
         ("unexpanded_task_frontier","unmodeled_click_domain","unproved_public_history_successor")]))
     views=[(;id,observable_successor(s.frame,s.actions)...,s.history) for (id,s) in pairs(projection.states)]
     bindings=NamedTuple[]
     joint_goal=nothing
     for ((state,action),read) in sort!(collect(projection.census);by=first)
-        edges=[(;edge.rule,edge.expected,edge.target) for edge in get(projection.edges,(state,action),())]
+        outgoing=get(projection.edges,(state,action),())
+        edges=[(;edge.rule,edge.expected,edge.target) for edge in outgoing]
+        if effect_route
+            edges=[merge(edges[i],(;edge.control_proofs,edge.receipt_successor)) for (i,edge) in enumerate(outgoing)]
+        end
         if hasproperty(read,:joint_edges)
             joint_goal=read.joint_goal
             edges=[merge(edge,(;joint_goal=read.joint_edges[i])) for (i,edge) in enumerate(edges)]
@@ -910,7 +914,18 @@ function recheck_receipt_successors(cursor::GoalCursor,obs,read_successor)
     return (;evidence,change=nothing)
 end
 
-function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_successor=false)
+function live_projection_binding(current)
+    outcomes=[(;b.contract.rule,b.choice.expected,
+        observable_successor(b.contract.frame,b.contract.coverage.next_actions)...,
+        control_proofs=projected_effect_proofs(b.choice),
+        receipt_successor=get(b.contract,:receipt_successor,nothing),
+        support_reads=sort!(unique(b.contract.coverage.reads)),
+        review_reads=sort!(projection_review_reads(get(b.contract,:successor_review,nothing))))
+        for b in current.alternatives]
+    return (;current.census,outcomes)
+end
+
+function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_successor=false,explain=false)
     p = cursor.projection
     node=cursor.node
     revalidate_policy(p.model,node,node.belief)=="ready" || return (reason="invalidated_suffix",item=nothing)
@@ -922,8 +937,13 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_suc
             obs.levels_completed == p.level ||
             return (reason="public_observation_changed",item=nothing)
         version=get(p.model.versions,planning_history_dependency(id),nothing)
-        isnothing(version) || version==planning_history_version(get(decision,:state_history,nothing)) ||
-            return (reason="public_history_changed",item=nothing)
+        if !isnothing(version)
+            current=planning_history_version(get(decision,:state_history,nothing))
+            if version!=current
+                rejected=(reason="public_history_changed",item=nothing)
+                return explain ? merge(rejected,(change=(;state=id,version,current),)) : rejected
+            end
+        end
     end
     active = Dict(item.rule.id=>active_id(item) for item in knowledge.active)
     evidence=Set(ref for scope in values(knowledge.projections.scopes) for trial in scope.trials
@@ -944,8 +964,12 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_suc
         fact = get(knowledge.projections.abstraction_trials,ref,nothing)
         isnothing(fact) || (active[ref] = semantic_hash(fact))
     end
-    all(get(active,rule,nothing) == version for (rule,version) in cursor.node.dependencies) ||
-        return (reason="dependency_changed",item=nothing)
+    for (source,version) in cursor.node.dependencies
+        current=get(active,source,nothing)
+        current==version && continue
+        rejected=(reason="dependency_changed",item=nothing)
+        return explain ? merge(rejected,(change=(;source,version,current),)) : rejected
+    end
     sequences=get(effect_evidence,:sequence_by_event,nothing)
     effect_change=projected_qualification_change(cursor,knowledge.query_feedback,sequences)
     isnothing(effect_change) || return (reason="projected_effect_qualification_changed",item=nothing,effect_change)
@@ -954,7 +978,11 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_suc
     item=decision.ranked[selected]
     history=p.states[cursor.state].history
     current=projected_alternatives(knowledge,item,obs,history;state_history=get(decision,:state_history,nothing))
-    current.complete || return (reason="live_successor_unproved",item=nothing)
+    function reject_binding(reason)
+        explain || return (;reason,item=nothing)
+        return (;reason,item=nothing,change=live_projection_binding(current))
+    end
+    current.complete || return reject_binding("live_successor_unproved")
     # Equality in both directions. A newly admitted rival is as important as
     # the disappearance of a previously relied-on proof.
     rows=collect(projected_rows(p,node))
@@ -974,7 +1002,7 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_suc
     end
     branches=current.alternatives
     all(r->any(c->matches(r,c),branches),rows) && all(c->any(r->matches(r,c),rows),branches) ||
-        return (reason="frame_patch_changed",item=nothing)
+        return reject_binding("frame_patch_changed")
     chosen=if length(branches)==1
         c=only(branches)
         merge(item,(;chosen=c.choice,projection=c.contract.frame,projection_contract=c.contract,projection_probe=nothing))
@@ -983,7 +1011,8 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_suc
         merge(item,(;chosen=nothing,projection=nothing,projection_contract=nothing,
             projection_probe=nothing,projected_choices=branches))
     end
-    return (reason="ready",item=chosen)
+    ready=(reason="ready",item=chosen)
+    return explain ? merge(ready,(live=live_projection_binding(current),)) : ready
 end
 
 function projected_receipt_goal(cursor,item)
@@ -1083,6 +1112,166 @@ function projected_trace(cursor::GoalCursor;goal_action=nothing)
         end
     end
     return trace
+end
+
+# Before the first advance the experiment asks whether the witnessed input
+# of B can be reached again. A shared route only establishes that input.
+# No predicted port or successful branch grants control or proves A necessary.
+function effect_route_denial(root,goals,remaining)
+    isempty(root.branches) && return "incomplete_root"
+    length(root.branches)>1 || return "unsplit_root"
+    any(b->issubset(b.belief,goals),root.branches) || return "missing_demonstration"
+    isnothing(root.guaranteed) && return "no_common_route"
+    root.guaranteed<remaining || return "insufficient_budget" # reserve B
+    return nothing
+end
+
+function reject_effect_route!(routes,goal,previous,proof,reason)
+    push!(routes.rejections,(;goal.definition,previous,proof,reason))
+    return nothing
+end
+
+function reject_effect_route!(routes,goal,previous,proof,checked::NamedTuple)
+    change=get(checked,:change,get(checked,:effect_change,get(checked,:receipt_change,nothing)))
+    isnothing(change) && return reject_effect_route!(routes,goal,previous,proof,checked.reason)
+    push!(routes.rejections,(;goal.definition,previous,proof,checked.reason,change))
+    return nothing
+end
+
+function effect_route_offer(goal,item,cursor,root_command,confirmed,proof,live)
+    isnothing(cursor)==isnothing(live) || error("Missing or misplaced effect route recheck")
+    previous=isempty(confirmed) ? nothing : last(confirmed)
+    operation=isnothing(cursor) ? "test_prepared_effect" : "route_observed_effect"
+    steps=isnothing(cursor) ? Any[] : projected_trace(cursor;goal_action=goal.condition.consumer)
+    route=(;root_command,confirmed,steps,proof)
+    capability=(;goal,previous,route)
+    isnothing(live) || (capability=merge(capability,(;live)))
+    reads=effect_preparation_reads(capability)
+    query=Dict{String,Any}("relation"=>"experimental_effect","definition"=>goal.definition,
+        "condition"=>goal.condition,"reads"=>goal.reads)
+    note=Dict{String,Any}("operation"=>operation,"status"=>"experimental","goal"=>query,
+        "event_reads"=>reads,"prepared_by"=>previous,"effect_route"=>route)
+    return (;item=merge(item,(;reason=operation)),note,cursor=nothing,effect_cursor=cursor,capability)
+end
+
+function plan_effect_route(routes,goal,decision,obs,before_ref,remaining)
+    (;knowledge,agenda,history,coordinates,meters,root_command)=routes
+    c=goal.condition
+    action=action_key(c.producer)
+    width=goal_history_width(knowledge)
+    # Reuse the public observable predicate, without constructing an
+    # advancement offer or training a control qualification from its result.
+    target=PublicPreparation(goal.definition,obs.levels_completed,sort(obs.available_actions),
+        c.consumer,(;kind=:observed_context,context=c.prepared),goal.reads,nothing)
+    projection=project_goal_model(knowledge,obs,last(history,min(width,length(history))),target,width,coordinates;
+        meters,state_history=get(decision,:state_history,nothing),history_agenda=agenda,
+        effect_evidence=get(decision,:projected_effect_evidence,(;)),require_goal_action=true,root_decision=decision)
+    root_width=length(get(projection.model.enabled,1,()))
+    compared=root_action_consequences(projection.model,projection.roots,projection.goals,[action];
+        before_ref,goal_ref=goal.definition,max_work=projection.work+root_width+1,
+        projected_inputs=projection_inputs(projection;effect_route=true))
+    proof=compared.domain.projection
+    routes.proofs[proof]=compared.proof
+    denial=effect_route_denial(compared.results[action],projection.goals,remaining)
+    isnothing(denial) || return reject_effect_route!(routes,goal,nothing,proof,denial)
+    node=compared.policies[action]
+    index=index_observed_policy(projection,node,root_command)
+    definitions=sort!(unique(String[ref for model in knowledge.active if haskey(node.dependencies,model.rule.id)
+        for ref in model.rule.references]))
+    cursor=GoalCursor(projection,node,root_command,minimum(projection.roots),index,definitions)
+    launch=live_goal_step(cursor,knowledge,decision,obs;require_successor=true,explain=true)
+    isnothing(launch.item) && return reject_effect_route!(routes,goal,nothing,proof,launch)
+    return effect_route_offer(goal,launch.item,cursor,root_command,String[],proof,launch.live)
+end
+
+function resume_effect_route(routes,pending,decision,obs,remaining)
+    (;capability,effect_route,event,effect_cursor)=pending
+    (;root_command,confirmed,proof)=effect_route
+    last(confirmed)==event || error("Detached public effect route")
+    reject(reason)=reject_effect_route!(routes,capability,event,proof,reason)
+    c=capability.condition
+    # The demonstration had no refined input for B. Discovery of one retires
+    # the old route, even if its visible endpoint has stayed unchanged.
+    haskey(routes.agenda.history_scopes,c.prepared) && return reject("refined_effect_history")
+    if isnothing(effect_cursor)
+        relation_context(obs)==c.prepared && c.consumer["id"] in obs.available_actions ||
+            return reject("public_observation_changed")
+        item=bind_effect_command!(decision,c.consumer)
+        live=nothing
+    else
+        projected_rank(effect_cursor.node)<remaining || return reject("insufficient_budget")
+        # The witnessed continuation can be a legal coordinate outside the
+        # current visual shortlist. Bind it before checking all live rivals.
+        action=concrete_action(effect_cursor.node.action)
+        action["id"] in obs.available_actions && bind_effect_command!(decision,action)
+        checked=live_goal_step(effect_cursor,routes.knowledge,decision,obs;require_successor=true,explain=true)
+        isnothing(checked.item) && return reject(checked)
+        item,live=checked.item,checked.live
+    end
+    return effect_route_offer(capability,item,effect_cursor,root_command,confirmed,proof,live)
+end
+
+function effect_route_outcome(note,action,previous,next)
+    route=note["effect_route"]
+    c=note["goal"]["condition"]
+    initial=isempty(route.confirmed)
+    final=isempty(route.steps)
+    note["prepared_by"]==(initial ? nothing : last(route.confirmed)) &&
+        note["operation"]==(final ? "test_prepared_effect" : "route_observed_effect") ||
+        error("Effect route changed its frozen prefix")
+    if final
+        !initial && action==c.consumer && relation_context(previous)==c.prepared ||
+            error("Effect route did not reach the consumer's original input")
+    else
+        !initial || action==c.producer && relation_context(previous)==c.origin ||
+            error("Effect route substituted its demonstrated command")
+        first(route.steps)["action"]==action_key(action) || error("Effect route substituted its planned command")
+    end
+    next.state=="NOT_FINISHED" && receipt_query_boundary(previous,next).reason==:continuous ||
+        return :effect_boundary
+    if final
+        relation_context(next)==c.expected || return :effect_mismatch
+        return length(route.confirmed)==1 ? :effect_repeated : :effect_transferred
+    end
+    label=semantic_hash(observable_successor(last(next.frames),next.available_actions))
+    head=first(route.steps)
+    matching=filter(s->s["rank"]==head["rank"] && s["label"]==label,route.steps)
+    isempty(matching) && return :effect_mismatch
+    prepared=relation_context(next)==c.prepared
+    all(s->s["successor"].prepares==prepared && s["successor"].level==next.levels_completed,matching) ||
+        return :effect_mismatch
+    return prepared ? :effect_prepared : :effect_routed
+end
+
+function effect_route_branch(cursor,label)
+    projection=cursor.projection
+    belief=Set(r.edge.target for r in projected_rows(projection,cursor.node)
+        if label==only(projection.model.observations[r.edge.target]))
+    step=continue_policy(projection.model,cursor.node,label,belief)
+    isnothing(step.policy) && return step
+    step.policy.belief==belief || error("Effect route lost a visible interpretation")
+    return step
+end
+
+function next_effect_route(note,cursor,event,obs)
+    feedback=note["public_goal_feedback"]
+    route=note["effect_route"]
+    query=note["goal"]
+    feedback.query_status in (:effect_prepared,:effect_routed) && feedback.event==event &&
+        feedback.scope==query["definition"] && cursor.root_command==route.root_command &&
+        event ∉ route.confirmed && event ∉ query["reads"] || error("Invalid effect route confirmation")
+    label=semantic_hash(observable_successor(last(obs.frames),obs.available_actions))
+    projection=cursor.projection
+    step=effect_route_branch(cursor,label)
+    step.status==(feedback.query_status==:effect_prepared ? "achieved" : "ready") ||
+        error("Effect route did not retain the complete visible branch")
+    effect_cursor=if step.status=="ready"
+        GoalCursor(projection,step.policy,route.root_command,minimum(step.policy.belief),
+            index_observed_policy(projection,step.policy,route.root_command),cursor.definitions)
+    end
+    capability=(definition=query["definition"],condition=query["condition"],reads=query["reads"])
+    effect_route=(;route.root_command,confirmed=[route.confirmed;event],route.proof)
+    return (;capability,event,effect_route,effect_cursor)
 end
 
 function public_mapping_record(view,role_maps,learned;observation_query="public_component_color_and_size")
