@@ -100,14 +100,20 @@ def diagnostic(root, args):
 
 
 def run_diagnostic(root, args, suite, out):
+    from scripts.v18_public_pair import bounded_origin, installed_source
+
     runtime = runtime_paths(root)
     template = args.agent.resolve()
+    bundle = args.bundle.resolve()
+    official = source_manifest(bundle / "offline_public_games_manifest.json", bundle / "environment_files", suite["game_ids"])
+    paths = compute_paths(template, tomllib.loads(template.read_text()))
+    build = learning_build_identity(root, runtime, compute_paths=paths)
     identity = {"git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
-                "solver_sources": worktree_digest(root, sources_only=True),
+                "solver_sources": build["source_sha256"], "launch_build": build,
+                "official_source": installed_source(official, args.game),
                 "agent_template": hashlib.sha256(template.read_bytes()).hexdigest(),
                 "game": args.game, "ordinary_action_budget": args.budget, "scope": "development"}
-    write_json(out / "identity.json", identity)
-    prepare_cases(out, [args.game], template, suite, args.bundle.resolve())
+    prepare_cases(out, [args.game], template, suite, bundle)
     case = out / args.game
     cfg = case / "agent.toml"
     lines = cfg.read_text().splitlines()
@@ -118,21 +124,35 @@ def run_diagnostic(root, args, suite, out):
     else:
         lines.insert(lines.index("[execution]") + 1, f"max_ordinary_actions = {args.budget}")
     cfg.write_text("\n".join(lines) + "\n")
+    identity["case_sha256"] = sha256_file(cfg)
+    write_json(out / "identity.json", identity)
     result = evaluate_game(case, args.game, runtime)
     public = case / result.get("selected_attempt", "") / "public"
     try:
         actual = audit_game(public, args.game) if (public / "events").is_dir() else {"error": "no_confirmed_trace"}
     except (OSError, KeyError, AssertionError, ValueError) as exc:
         actual = {"error": type(exc).__name__, "detail": str(exc)}
-    source_at_end = worktree_digest(root, sources_only=True)
+    try:
+        ending = learning_build_identity(root, runtime, compute_paths=paths)
+        source_at_end = ending["source_sha256"]
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        # Keep the original capture even when the closing build cannot be sealed.
+        ending = None
+        source_at_end = worktree_digest(root, sources_only=True)
     actions = actual.get("ordinary_actions", 0)
-    finished = (
-        result.get("worker_exit") == 0 and result.get("capture_exit") == 0 and result.get("verified") is True
-        and 0 < actions <= args.budget and (actions == args.budget or actual.get("WIN") is True)
-        and source_at_end == identity["solver_sources"]
-    )
-    write_diagnostic_report(out, {"environment_run": result, "independent_verification": actual,
-        "solver_sources_at_end": source_at_end, "budget_completed_or_won": finished, "P44": "single-game diagnostic"})
+    report = dict(environment_run=result, independent_verification=actual, solver_sources_at_end=source_at_end,
+                  ending_build=ending, P44="single-game diagnostic", v18_origin=dict(status="no_checked_actions"))
+    if actions:
+        try:
+            report["effective_template_match"] = (sha256_file(template) == identity["agent_template"]
+                and same_public_projection(template, public, args.game, ordinary_cap=result["budget_ordinary_actions"]))
+            report["v18_origin"] = bounded_origin(out, identity, report, actual)
+        except (OSError, KeyError, AssertionError, RuntimeError, TypeError, ValueError) as exc:
+            report["v18_origin"] = dict(status="unverified", error=type(exc).__name__, detail=str(exc))
+    origin = report["v18_origin"]
+    finished = origin["status"] == "verified_bounded_launch" and origin["attempt_completed_or_won"]
+    report["budget_completed_or_won"] = finished
+    write_diagnostic_report(out, report)
     return 0 if finished else 1
 
 
@@ -11730,7 +11750,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
         checked_projected_successor_reviews, preparation_history_version, preparation_receipt_reader,
     )
 
-    from scripts.v18_capability_evidence import CapabilityEvidence
+    from scripts.v18_capability_evidence import CapabilityEvidence, DistinctionUses
 
     window_rows = None
     if window_snapshot is None:
@@ -11804,6 +11824,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     closure_tracked = tracks_cognitive_closure(public)
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
     capabilities = CapabilityEvidence(closure_session)
+    distinctions = DistinctionUses(closure_session.get("distinction_cover_version", 0))
     cost_version = closure_session.get("query_cost_version", 0)
     if type(cost_version) is not int or cost_version not in (0, 1):
         raise ValueError("Unsupported public query cost contract")
@@ -12412,6 +12433,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 frozen_values=prediction.get("predicted_values"))
             endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses,
                                                                   slot_history=slot_history,receipt=receipt)
+            if action_object_version == 6:
+                distinctions.endpoints(event, decision, endpoints)
             interface_confirmation=checked_program_interface_confirmation(public,event,decision,check)
             interface_recoveries=checked_program_interface_recoveries(public,event,check)
             recovered_refutations=checked_recovered_program_refutations(public,event,check)
@@ -12610,6 +12633,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 record_query_consumers(public, accounting, event, prior, decision, check, prediction)
             checked_controls = scoped_controls if scoped_controls is not None else (
                 {} if scoped_control is None else {scoped_control["receipt"]["question"]: scoped_control})
+            distinctions.history(event, decision, history_input, history_transfers, verified_questions)
             capabilities.observe(event, decision, ranked_control, checked_controls, role_control_withdrawals,
                                  goal_recheck, effect_preparation, probe_audit, history_transfers,
                                  verified_questions, construction_consumers, guard_uses, prior,
@@ -12717,6 +12741,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
         operation_evidence(public, accounting, confirmed_sequences, costs_only=True)
         physical = dict(queries=accounting.query_costs, count_updates=dict(accounting.count_updates),
                         literal_batches=dict(accounting.literal_batches), guard_search=dict(accounting.guard_costs),
+                        join_updates=dict(accounting.join_updates),
                         checkpoints=checked_checkpoint_costs(public, transitions, accounting.query_actions))
     control_stability={}
     for scope, row in control_scope_tallies.items():
@@ -12739,6 +12764,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
         "scoped_control_decisions":scoped_control_decisions,
         "scoped_control_stability":control_stability,
         "capability_evidence": capabilities.report(), "physical_evidence": physical,
+        "distinction_uses": distinctions.report(accounting),
         "binary_forecasts":binary_group_scores(v for rows in forecasts.values() for v in rows),
         "construction_uses":construction_uses,
         **({"guard_method_uses":guard_method_uses} if guard_method_uses else {}),
@@ -12873,7 +12899,9 @@ def audit(root, args):
             for topic, evidence in row["capability_evidence"]["evidence"].items():
                 topics[topic][game] = evidence["state"]
     v18 = dict(origin_by_game=origins, all_origins_verified=all(origins.get(g) == "verified" for g in catalog),
-               evidence_by_game=dict(topics), scope="verified_individual_cases")
+               evidence_by_game=dict(topics), scope="verified_individual_cases",
+               distinction_domains_by_game={g: {k: d["state"] for k, d in row["distinction_uses"]["domains"].items()}
+                                            for g, row in games.items() if origins[g] == "verified"})
     write_json(args.output, {**verdicts, "required_wins": 25, "wins": wins, "v18":v18,
                "fixed_current_build": identity_ok and (running or stable or bool(blocked)), "final_build_verified":stable,
                "pending_games":pending,"blocked_games":blocked,"awaiting_campaign_seal":running,"cross_level_revision_witnesses":revisions,"resumed_ledgers":resumed,
@@ -12883,43 +12911,54 @@ def audit(root, args):
 
 
 def compare(args):
+    from scripts.v18_public_pair import bounded_origin, compare_traces, observed_trace, selected_public
+
     def arm(directory):
         root = directory.resolve()
         identity = json.loads((root / "identity.json").read_bytes())
         result = read_diagnostic_report(root)
         env = result["environment_run"]
-        public = root / identity["game"] / env.get("selected_attempt", "") / "public"
-        rows = sorted(receipts(public).values(), key=lambda r: r[0]["sequence"])
-        material = [(e["action"], r["levels_completed"], r["state"], r["available_actions"],
-                     hashlib.sha256(json.dumps(r["frame"], separators=(",", ":")).encode()).hexdigest()) for e, r in rows]
-        audited = audit_game(public, identity["game"])
+        public = selected_public(root, identity, env)
+        audited = audit_game(public, identity["game"], measure_costs=True)
+        origin = bounded_origin(root, identity, result, audited)
+        if origin["status"] == "verified_bounded_launch" and result.get("v18_origin") != origin:
+            raise ValueError("Current launch evidence differs from the bounded capture")
+        material = observed_trace(public, audited)
         usage = {}
-        for line in (public / "solver-usage.txt").read_text().splitlines():
+        usage_file = public / "solver-usage.txt"
+        for line in (usage_file.read_text().splitlines() if usage_file.is_file() else ()):
             line = line.strip()
             for key, name in (("User time (seconds)", "cpu_user_seconds"), ("System time (seconds)", "cpu_system_seconds"),
                               ("Maximum resident set size (kbytes)", "peak_rss_kib")):
                 if line.startswith(key + ":"):
                     usage[name] = float(line.split(":", 1)[1])
         cost = {"cold_capture_through_close_seconds": env["capture_seconds"], "solver_usage": usage,
+                "physical_evidence": audited["physical_evidence"],
                 "stored_public_bytes": sum(f.stat().st_size for f in public.rglob("*") if f.is_file()),
                 "cold_supervisor_start": audited["startup"], "per_action_seconds": audited["per_action"],
                 "action_phase_seconds": {k: {"total": sum(v), "median": statistics.median(v), "observations": len(v)}
                                          for k, v in audited["timing_seconds"].items()}}
-        return identity, material, {"game_id": audited["game_id"], "build": identity,
+        summary = {"game_id": audited["game_id"], "build": identity, "origin": origin,
+            "capability_evidence": audited["capability_evidence"], "distinction_uses": audited["distinction_uses"],
             "source_unchanged": identity["solver_sources"] == result["solver_sources_at_end"], "cost": cost,
             "actual_actions": audited["ordinary_actions"], "observed_progress": audited["progress"], "WIN": audited["WIN"],
             "dispatch_sources": audited["dispatch_sources"], "cross_level_revisions": audited["P45_confirmed_revisions"],
             "obligation_ledger": audited["P46_current_ledger"], "coverage": audited["action_parameter_reach"]}
 
-    a, first, baseline = arm(args.baseline)
-    b, second, candidate = arm(args.candidate)
+        return dict(public=public, trace=material, receipts=audited["receipt_hashes"], summary=summary)
+
+    arms = {k: arm(getattr(args, k)) for k in ("baseline", "candidate")}
+    baseline, candidate = (arms[k]["summary"] for k in ("baseline", "candidate"))
+    a, b = baseline["build"], candidate["build"]
     if a["game"] != b["game"] or a["ordinary_action_budget"] != b["ordinary_action_budget"]:
         raise ValueError("Both controllers must have the same public game and ordinary action budget")
-    shared = next((i for i, (x,y) in enumerate(zip(first, second)) if x != y), min(len(first), len(second)))
+    pair = compare_traces(arms)
+    shared = pair["shared"]
     read_only = json.loads(args.replay.read_bytes()) if args.replay else None
     write_json(args.output, {"game": a["game"], "ordinary_action_budget": a["ordinary_action_budget"],
         "shared_observed_prefix_including_reset": shared, "initial_observation_matches": bool(shared),
-        "first_unpaired_actions": [trace[shared][0] if shared < len(trace) else None for trace in (first, second)],
+        "first_unpaired_actions": [row["action"] if row else None for row in pair["first_unpaired"].values()],
+        "v18_bounded_comparison": pair,
         "H1_read_only": None if read_only is None else read_only["H1_workload_equivalence"],
         "H2_read_only_costs": None if read_only is None else read_only["arms"],
         "H2_public_rollout_costs": {"baseline": baseline["cost"], "candidate": candidate["cost"]},

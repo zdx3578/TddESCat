@@ -93,3 +93,40 @@ class EvidenceScope(TestCase):
                 live, _ = surviving_effect_basis(origin, audit.feedback, witness)
                 self.assertEqual(live is not None, c in (a, b))
                 audit.feedback[0, 0] = proof(b, 4)
+
+
+class SharedDistinctionProofs(TestCase):
+    def test_nonempty_cover_and_every_private_witness(self):
+        from scripts.v14_public_validation import minimal_distinction_cover, semantic_digest
+        from scripts.v18_capability_evidence import checked_cover_use
+
+        columns = [[], [1], [2], [1, 2], [2, 3], [1, 3]]
+        for first, second in product(columns, repeat=2):
+            cover = minimal_distinction_cover([first, second], [[1, 2], [1, 3]])
+            if not first or not second:
+                with self.assertRaises(ValueError):
+                    checked_cover_use(cover)
+                continue
+            result = checked_cover_use(cover)
+            self.assertEqual(result["proof"], semantic_digest(cover))
+            self.assertEqual(result["requirements"], 2)
+            self.assertEqual(len(result["deletion"]), len(cover["selected"]))
+            for bad in (dict(cover, deletion=[]), dict(cover, selected=[]), dict(cover, unresolved=[1])):
+                with self.assertRaises(ValueError):
+                    checked_cover_use(bad)
+        with self.assertRaises(ValueError):
+            checked_cover_use(minimal_distinction_cover([], []))
+
+    def test_absent_version_does_not_inherit_a_new_contract(self):
+        from scripts.v18_capability_evidence import DistinctionUses
+        from tests.bench.v14_program_process import Evidence
+
+        for invalid in (False, True, -1, 2, "1"):
+            with self.assertRaises(ValueError):
+                DistinctionUses(invalid)
+        old = DistinctionUses(0).report(Evidence())
+        self.assertTrue(all(r["state"] == "not_recorded" for r in old["domains"].values()))
+        self.assertEqual(DistinctionUses(1).report(None)["domains"]["computation"]["state"], "not_measured")
+        empty = DistinctionUses(1).report(Evidence())
+        self.assertFalse(empty["observed_in_all_domains"])
+        self.assertTrue(all(r["state"] == "no_verified_use" for r in empty["domains"].values()))

@@ -413,3 +413,86 @@ class CapabilityEvidence:
         return dict(version=2, through=self.last, checked_ordinary=len(self.events), awaiting=waiting,
                     scope="independently_checked_public_prefix", grants=self.grants, branching_plans=self.joint,
                     command_domains=self.opportunities.report(), evidence=topics)
+
+
+def checked_cover_use(cover):
+    """Bind the exact original clauses and private deletion witnesses of one consumed result."""
+    from scripts.v14_public_validation import minimal_distinction_cover, semantic_digest
+
+    requirements = cover["requirements"]
+    clauses = [r["columns"] for r in requirements]
+    sources = [r["source"] for r in requirements]
+    if (not requirements or any(not c or any(type(i) is not int or i < 1 for i in c) for c in clauses)
+            or semantic_digest(cover) != semantic_digest(minimal_distinction_cover(clauses, sources))):
+        raise ValueError("A shared distinction use has no reproducible inclusion-minimal cover")
+    return dict(proof=semantic_digest(cover), requirements=len(requirements),
+                selected=cover["selected"], deletion=cover["deletion"])
+
+
+class DistinctionUses:
+    """Join already independently reconstructed domain proofs with their actual readers."""
+
+    def __init__(self, version):
+        if type(version) is not int or version not in (0, 1):
+            raise ValueError("Unknown shared distinction algorithm")
+        self.version = version
+        self.uses = defaultdict(list)
+        self.histories = {}
+
+    def endpoints(self, event, decision, ports):
+        # Only keep measured ports, never all guards considered in the search.
+        if not self.version or not ports:
+            return
+        by_key = defaultdict(list)
+        for p in ports:
+            by_key[p["instance"], p["bound_version"]].append(p)
+        for trial in (decision.get("public_relation_task") or {}).get("transitions", ()):
+            guard = trial.get("condition_proof")
+            if not guard:
+                continue
+            queries = {q["query_ref"] for q in trial.get("query_refs", ())}
+            for row in by_key[trial["key"], trial["version"]]:
+                if row["ref"] not in queries:
+                    continue
+                self.uses["world"].append(dict(event=event["event_id"], before=event["before_ref"],
+                    consumer=row["kind"], question=row["ref"], guard=guard["id"], transition=trial["key"],
+                    version=trial["version"], status=row["status"], adopted=row["adopted"],
+                    **checked_cover_use(guard["distinction"])))
+
+    def history(self, event, decision, history_input, transfers, questions):
+        if not self.version:
+            return
+        from tests.bench.v14_computation_process import digest
+        choice = (decision.get("task_arbitration") or {}).get("choice") or {}
+        # The current intervention cannot serve as its own earlier refinement.
+        for q, transfer in transfers.items():
+            basis = transfer["transfer"]["basis"]
+            prior = self.histories.get(basis["cutoff"])
+            if prior is None or prior["proof"] != basis["proof"]:
+                raise ValueError("History projection has no earlier checked distinction in this prefix")
+            if prior["cover"]["status"] != "covered":
+                continue
+            self.uses["cognition"].append(dict(event=event["event_id"], before=event["before_ref"],
+                consumer="history_projection", source=basis["cutoff"], matrix=prior["matrix"],
+                columns=basis["selected"], question=q, status=questions[q][1],
+                selected_question=choice.get("question") == q, **checked_cover_use(prior["cover"])))
+        columns = (history_input or {}).get("column_cover")
+        if columns and columns["status"] == "complete":
+            self.histories[event["event_id"]] = dict(proof=digest(columns), cover=columns["proof"],
+                                                       matrix=history_input["matrix_sha256"])
+
+    def report(self, accounting):
+        uses = dict(self.uses)
+        if self.version and accounting is not None:
+            uses["computation"] = [dict(**{k: v for k, v in row.items() if k != "cover"},
+                                        **checked_cover_use(row["cover"])) for row in accounting.distinction_uses]
+        domains = {}
+        for domain in ("world", "cognition", "computation"):
+            rows = uses.get(domain, [])
+            state = ("not_recorded" if not self.version else
+                     "not_measured" if domain == "computation" and accounting is None else
+                     "read" if rows else "no_verified_use")
+            domains[domain] = dict(state=state, interventions=len({r["event"] for r in rows}),
+                                   derivations=len({r["proof"] for r in rows}), readings=rows)
+        return dict(version=self.version, domains=domains, scope="verified_readers_only",
+                    observed_in_all_domains=all(d["state"] == "read" for d in domains.values()))

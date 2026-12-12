@@ -78,6 +78,8 @@ class Evidence:
         self.omitted = Counter()
         self.program_dimensions = defaultdict(set)
         self.count_updates = Counter()
+        self.join_updates = Counter()
+        self.distinction_uses = []
         self.literal_batches = Counter()
         self.query_actions = {}
         self.query_outputs = set()
@@ -114,6 +116,8 @@ class Evidence:
             result["I03"] = passed, dict(details,count_updates=dict(self.count_updates))
         if self.query_costs is not None:
             result["I03"][1]["query_costs"] = self.query_costs
+        if self.join_updates:
+            result["I03"][1]["join_updates"] = dict(self.join_updates)
         if self.literal_batches:
             result["I06"][1]["literal_batches"] = dict(self.literal_batches)
         if self.guard_costs:
@@ -295,7 +299,7 @@ def checked_join_operation(info):
             group["valid"]=True
             group["sources"].update(sources)
     actual={key(r["values"]):r for r in output["rows"]}
-    if actual.keys()!=projected.keys():
+    if len(actual) != len(output["rows"]) or actual.keys()!=projected.keys():
         raise ValueError("Exact join delivered a different projected row set")
     for value,row in actual.items():
         paths=projected[value]
@@ -307,6 +311,131 @@ def checked_join_operation(info):
     if read_proofs!=info["proof"]:
         raise ValueError("Exact join proof no longer preserves all distinct source combinations")
     return join.get("request")
+
+
+def join_projection_support(left, right, layout):
+    """Recover all contributing row pairs independently of the delivered pair order."""
+    indexed = defaultdict(list)
+    for row,proof in right.items():
+        indexed[tuple(row[j] for _,j in layout["shared"])].append((row,proof))
+    paths, groups = {}, defaultdict(set)
+    for x,px in left.items():
+        shared = tuple(x[i] for i,_ in layout["shared"])
+        for y,py in indexed.get(shared,()):
+            row = x+y
+            if any(row[i] == row[j] for i,j in layout["distinct"]):
+                continue
+            value = tuple(row[i] for i in layout["output"])
+            paths[x,y] = (px,py)
+            groups[value].add((x,y,px,py))
+    return paths,groups
+
+
+def join_projection_delta(current, previous, layout):
+    """Compare endpoints of one atomic batch, including proof-only edits on either side."""
+    new, groups = join_projection_support(*current[:2],layout)
+    old, prior = ({},{}) if previous is None else join_projection_support(*previous[:2],layout)
+    common = new.keys() & old.keys()
+    carried = sum(new[p] == old[p] for p in common)
+    retained = {out for out in groups.keys() & prior.keys() if groups[out] == prior[out]}
+    edits = dict(inserted=len(new)-len(common),removed=len(old)-len(common),
+                 replaced=len(common)-carried,carried=carried,
+                 rebuilt_outputs=len(groups)-len(retained),retained_outputs=len(retained),
+                 completion_changed=previous is not None and previous[2] != current[2])
+    work = Counter(contributing_pairs=len(new),output_rows=len(groups),
+                   many_to_one_outputs=sum(len(paths)>1 for paths in groups.values()),
+                   removed_outputs=len(prior.keys()-groups.keys()),
+                   inserted_outputs=len(groups.keys()-prior.keys()),
+                   changed_outputs=len(groups.keys() & prior.keys())-len(retained))
+    if previous is not None:
+        work["both_inputs_changed"] = int(all(previous[i] != current[i] for i in (0,1)))
+    return edits,work,retained
+
+
+def join_maintenance_input(info, cutoff):
+    join, tables, output, layout = info["join"],info["inputs"],info["output"],info["layout"]
+    context, update = join["context"],join["maintenance"]
+    request, term, scope = update["request"],update["term"],info["scope"]
+    identity = [request[k] for k in ("scope","cutoff","binding","slots","purpose","program","range")]
+    slots,binding = request["slots"],request["binding"]
+    bound = (type(binding) is int and 0 <= binding < len(slots) or
+             isinstance(binding,list) and len(binding) == 2 and binding[0] == "before-roles" and
+             type(binding[1]) is int and binding[1] == len(slots) > 0 and slots == ["SceneBefore"]*len(slots))
+    verify(type(update["version"]) is int and update["version"] == 1 and
+           len(join["left"]) + len(join["right"]) + 2*len(join["pairs"]) <= 4096 and
+           bound and request["ref"] == semantic_digest(identity) and len(scope) == 5 and request["scope"] == scope and
+           scope[1] == context["before"] == cutoff and type(request["cutoff"]) is int and
+           type(context["cutoff"]) is int and request["cutoff"] == context["cutoff"] and
+           request["purpose"] in ("observation","prediction") and
+           (request["purpose"] != "prediction" or scope[-1] == "before") and
+           all(v is None for v in request["range"]) and context["layout"] == layout,
+           "Join update changed its original request, phase or cutoff")
+    headers = [[t["columns"],t["role"]] for t in tables]
+    material = ["joined-pairs/v1",request["ref"],term,context["definitions"],layout,headers]
+    columns = tables[0]["columns"] + tables[1]["columns"]
+    verify(len(set(map(tuple,layout["shared"]))) == len(layout["shared"]) and
+           all(type(i) is int and type(j) is int and 0 <= i < len(tables[0]["columns"]) and
+               0 <= j < len(tables[1]["columns"]) for i,j in layout["shared"]) and
+           all(type(i) is int and type(j) is int and 0 <= i < len(columns) and 0 <= j < len(columns) and
+               i != j and columns[i] == columns[j] for i,j in layout["distinct"]) and
+           all(type(i) is int and 0 <= i < len(columns) for i in layout["output"]),
+           "Join maintenance changed a shared, distinct or projected column")
+    def sort(t):
+        return "rel_"+semantic_digest(dict(kind="relation",version="relation-columns-v1",columns=t["columns"]))
+    operator = "op_"+semantic_digest(["operator-v1",list(map(sort,tables)),sort(output),[0,1],
+                                     "relation-operators-v1",dict(kind="Join",layout=layout)])
+    definitions = context["definitions"]
+    verify(update["instance"] == semantic_digest(material) and term.startswith("("+operator+" ") and
+           (term in request["program"] or definitions and definitions[0] in re.findall(r"[^()\s]+",request["program"])) and
+           context["types"] == dict(left=[tables[0]["columns"][i][0] for i,_ in layout["shared"]],
+                                    right=[tables[1]["columns"][j][0] for _,j in layout["shared"]]),
+           "Join update lost a typed operand, role binding or definition")
+    operands, sources = [],set()
+    for table in [*tables,output]:
+        rows = {tuple(row["values"]):row["witness"] for row in table["rows"]}
+        verify(len(rows) == len(table["rows"]) and all(len(row) == len(table["columns"]) for row in rows) and
+               all(type(row["valid"]) is bool and row["witness"] for row in table["rows"]),
+               "Join update merged two different rows or lost a proof")
+        operands.append(rows)
+        sources.update(ref for row in table["rows"] for ref in row["sources"])
+    verify(sorted(sources) == info["sources"], "Join maintenance changed the union of its row proof sources")
+    return (*operands[:2],tuple(t["completion_ref"] for t in tables)),operands[2]
+
+
+def checked_join_maintenance(ref, original, sequence):
+    """Verify one transition from two original operations without replaying its ancestry."""
+    info, cutoff = original(ref,kinds=("Join",))
+    update = info["join"]["maintenance"]
+    readable = public_read_set(info["sources"], cutoff, sequence)
+    if not readable:
+        # Public joins were already checked by finite_relation. Incomplete
+        # operations still need an exact proof calculation.
+        checked_join_operation(info)
+    current, outputs = join_maintenance_input(info,cutoff)
+    previous = update["previous"]
+    prior = None
+    prior_outputs = {}
+    if previous is not None:
+        verify(isinstance(previous,str) and re.fullmatch(r"[a-f0-9]{64}",previous) and previous != ref,
+               "Invalid previous join operation address")
+        old, before = original(previous,kinds=("Join",))
+        verify(before == cutoff and old.get("join",{}).get("maintenance",{}).get("instance") == update["instance"],
+               "Join update used a different cutoff or instance")
+        checked_join_operation(old)
+        prior, prior_outputs = join_maintenance_input(old,before)
+        readable &= public_read_set(old["sources"],before,sequence)
+    edits, work, retained = join_projection_delta(current,prior,info["layout"])
+    metadata = ("version","request","term","instance","previous")
+    verify(key(update) == key(dict(edits,**{name:update[name] for name in metadata})) and
+           len(outputs) == work["output_rows"] and
+           all(outputs[value] == prior_outputs[value] for value in retained),
+           "Join update changed a contribution, retained proof, output group or completion")
+    work.update({name:int(value) for name,value in edits.items()})
+    work["initial" if prior is None else "incremental"] += 1
+    work["unread_sources"] += int(not readable)
+    work["incomplete_output"] += int(not (info["output"]["closed"] and info["output"]["witnesses_complete"]))
+    work["invalid_output_rows"] += sum(not row["valid"] for row in info["output"]["rows"])
+    return work
 
 
 def three_join_paths(rows, inner, outer):
@@ -1328,7 +1457,7 @@ def count_guard_tables(grouping, tables, domain):
                         for i, value in enumerate(row)) for row in rows} for name, rows in tables.items()}
 
 
-def checked_count_consumers(public, decision, check, prediction, event, prior):
+def checked_count_consumers(public, decision, check, prediction, event, prior, *, on_distinction=None):
     from scripts.v14_public_validation import QUANTITY_OUTPUT_ATOMS, open_effect_registry, read_open_effect_value, typed_output_read_scopes
     from tests.bench.v14_construction_process import components
     from tests.bench.v16_relation_evidence import component_relations, guard_method_replay, guard_registry
@@ -1336,6 +1465,7 @@ def checked_count_consumers(public, decision, check, prediction, event, prior):
     guards, checked = {}, set()
     dependency = count_dependency_version(public)
     read_counts, adopted_counts = set(), set()
+    distinctions = {}
     adopted = {proof["query_ref"] for proof in decision.get("adopted_proofs", ()) if proof.get("kind") == "effect"}
     settled = {row["query_ref"]:row["status"] for row in check.get("effect_query_checks", ())}
     before = event["before_ref"]
@@ -1386,6 +1516,24 @@ def checked_count_consumers(public, decision, check, prediction, event, prior):
     def uses_count(signature):
         return any((op.get("descriptor") or {}).get("kind") == "CountDistinct" for op in signature["operators"])
 
+    def reader(consumer, address, info):
+        # The same operation may supply several definitions or guard ports.
+        # Keep their complete read identities until adoption is known.
+        read = (consumer,address)
+        if dependency and on_distinction is not None:
+            update, method = info["count_update"],info["count_method"]
+            derived = update.get("derivation",{})
+            # checked_count_method has replayed both collisions on this input
+            # and verified the executed program. The fixed finite certificate
+            # and candidates rejected by the size test contribute no use.
+            if (update.get("count_synthesis_version") in (1,2) and derived["status"] == "lossless"
+                    and method["state"] == "keyed_witnesses"):
+                for stage in ("identity","decoder"):
+                    cover = derived[stage]
+                    if cover["status"] == "covered" and cover["requirements"] and cover["deletion"]:
+                        distinctions[read,stage] = (method["program"]["ref"],cover)
+        return read
+
     for query in decision.get("effect_declarations", ()):
         output = query.get("output_count_reads", ())
         relations = query.get("relation_reads") or ()
@@ -1430,7 +1578,7 @@ def checked_count_consumers(public, decision, check, prediction, event, prior):
                     verify(info["scope"][3] == view, "Typed count output changed the bound role")
                 checked_count_read(link,info,before,"prediction",expression["row_program"],
                                    expression["signature"],operators,definitions)
-                links.append(("output",(ref,link["definition"],link["scope"],link["operation"])))
+                links.append(reader("output",(ref,link["definition"],link["scope"],link["operation"]),info))
         for row in guard_rows:
             certificate = row["certificate"]
             if certificate not in guards:
@@ -1466,12 +1614,18 @@ def checked_count_consumers(public, decision, check, prediction, event, prior):
                    guard_method_replay(packet,candidate,prior["frame"][-1],row,components) == row["truth"],
                    "CountDistinct guard lost its original bound query")
             for link in row["count_reads"]:
-                checked_count_read(link,operation(link),before,"observation",candidate["program"],
+                info = operation(link)
+                checked_count_read(link,info,before,"observation",candidate["program"],
                                    packet["signature"],operators,definitions)
-                links.append(("guard",(ref,row["definition"],certificate,row.get("port"),link["operation"])))
+                links.append(reader("guard",(ref,row["definition"],certificate,row.get("port"),link["operation"]),info))
         read_counts.update(links)
         if ref in adopted and settled.get(ref) == "supported":
             adopted_counts.update(links)
+    for (read,stage),(method,cover) in distinctions.items():
+        consumer,address = read
+        on_distinction(dict(event=event["event_id"],before=before,domain="computation",consumer=consumer,
+                            question=address[0],reader=list(address[1:-1]),operation=address[-1],method=method,
+                            adopted=read in adopted_counts,cover=cover,stage=stage))
     return read_counts, adopted_counts
 
 
@@ -1989,6 +2143,7 @@ def operation_evidence(public,state,sequence,*,original_sources=None,costs_only=
     # compact index and reload only the two sides of an actual transition.
     count_snapshots, count_changes = {}, []
     count_outputs, output_changes, operation_refs = set(), [], set()
+    join_changes = []
     costs = defaultdict(dict)
 
     def original(ref, *, kinds=None):
@@ -2044,6 +2199,9 @@ def operation_evidence(public,state,sequence,*,original_sources=None,costs_only=
                        "Unpublished guard search discarded a supported candidate")
         elif family=="relations":
             readable=public_read_set(info["sources"],cutoff,sequence)
+            if "maintenance" in info.get("join",{}):
+                verify(op == "Join", "Join maintenance was attached to another operation")
+                join_changes.append(path.stem)
             if "count_delta" in info:
                 verify(op=="Project" and readable, "Projected count was not an ordinary readable projection")
                 checked_count_projection(info,cutoff,original,sequence)
@@ -2164,6 +2322,8 @@ def operation_evidence(public,state,sequence,*,original_sources=None,costs_only=
                 (sequence[cutoff],event,checkpoint,ranked,identity))
         elif family=="transitions" and public_read_set(info["dependencies"],cutoff,sequence):
             transition(info,state,identity)
+    for ref in join_changes:
+        state.join_updates.update(checked_join_maintenance(ref,original,sequence))
     for ref in count_changes:
         body, _ = original(ref)
         update = body["count_update"]
@@ -2196,7 +2356,8 @@ def record_query_consumers(public, state, event, prior, dec, check, pred):
     """Use only ordinary delivered counts and literal votes from the confirmed decision."""
     state.query_actions[event["before_ref"]] = (len(state.query_actions)+1,event["command_ref"])
     if dec.get("effect_declarations"):
-        count_reads, count_adoptions = checked_count_consumers(public,dec,check,pred,event,prior)
+        count_reads, count_adoptions = checked_count_consumers(public,dec,check,pred,event,prior,
+                                                               on_distinction=state.distinction_uses.append)
         for reader, read_ in count_reads:
             state.count_updates["ordinary_"+reader+"_read"]+=1
             state.query_outputs.add(("count_distinct",event["before_ref"],read_[-1]))
@@ -2952,6 +3113,8 @@ def grade_recorded_operations(directory,originals):
     report={"sources":list(map(str,originals)),"captures":captures,"observed":dict(result.counts),"omitted":result.omitted}
     if result.count_updates:
         report["count_updates"]=dict(result.count_updates)
+    if result.join_updates:
+        report["join_updates"]=dict(result.join_updates)
     if result.query_costs is not None:
         report["query_costs"]=result.query_costs
     if result.guard_costs:

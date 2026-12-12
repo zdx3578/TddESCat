@@ -498,7 +498,8 @@ function count_capture_key()
 end
 
 function record_relation_operation!(evaluation,operation,tables,layout,result,backend;
-                                    join=nothing,fragment=nothing,fragment_ref=nothing,execution=nothing,count_update=nothing,count_receipt=nothing,
+                                    join=nothing,join_ref=nothing,fragment=nothing,fragment_ref=nothing,execution=nothing,
+                                    count_update=nothing,count_receipt=nothing,
                                     count_method=nothing,count_state=nothing,count_query=nothing,count_reads=nothing,
                                     count_output=nothing,count_delta=nothing)
     isnothing(OPERATION_RECEIPTS[]) && return result
@@ -510,6 +511,8 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
     unread=!isnothing(count_method) && count_method.status==:unresolved && !isnothing(count_query) && !isnothing(count_reads)
     reference=if !isnothing(count_output)
         count_output.operation
+    elseif !isnothing(join_ref)
+        join_ref
     elseif !isnothing(fragment)
         fragment_ref
     elseif requested || unread || !isnothing(count_delta)
@@ -600,7 +603,105 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
     return result
 end
 
-function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_columns=(),route=nothing)
+# Only the exact backend decides which rows match. Reuse the proof DAG by
+# full row pair, never by its (possibly many-to-one) projected output.
+function maintain_join_proofs(evaluation,left,right,layout,header,left_rows,right_rows,pairs,previous)
+    shared,output,distinct=(layout[k] for k in ("shared","output","distinct"))
+    current=Dict{Tuple,NamedTuple}()
+    groups=Dict{Tuple,Vector{String}}()
+    affected=Set{Tuple}()
+    inserted=removed=replaced=carried=retained_outputs=0
+    old=isnothing(previous) ? nothing : previous.pairs
+    reuse=INGESTION_JOIN_REUSE[]
+    for (l,r) in pairs
+        lrow,lref=left_rows[l]
+        rrow,rref=right_rows[r]
+        row=(lrow...,rrow...)
+        all(row[a+1]!=row[b+1] for (a,b) in distinct) || continue
+        key=(lrow,rrow)
+        haskey(current,key) && error("Repeated exact join pair")
+        group=Tuple(row[i+1] for i in output)
+        prior=isnothing(old) ? nothing : get(old,key,nothing)
+        same=!isnothing(prior) && (prior.lref,prior.rref)==(lref,rref)
+        if same
+            carried+=1
+            id=prior.id
+            # A restored array and a freshly constructed tuple have the same
+            # content identity. Keep the ingestion comparison observable.
+            if !isnothing(reuse) && isnothing(reuse[])
+                original=first(evaluation.witnesses[id]["detail"])
+                if any((a isa Tuple)!=(b isa Tuple) for (a,b) in zip(original,shared))
+                    id==relation_witness!(evaluation,"and",[lref,rref];detail=[shared,output,distinct,row],
+                        exact_join=(;left=lrow,right=rrow,lref,rref)) || error("Changed exact join witness")
+                end
+            end
+        else
+            inserted+=isnothing(prior)
+            replaced+=!isnothing(prior)
+            push!(affected,group)
+            id=relation_witness!(evaluation,"and",[lref,rref];detail=[shared,output,distinct,row],
+                exact_join=(;left=lrow,right=rrow,lref,rref))
+        end
+        current[key]=(;lref,rref,group,id)
+        push!(get!(Vector{String},groups,group),id)
+    end
+    if !isnothing(old)
+        for (key,path) in old
+            haskey(current,key) && continue
+            removed+=1
+            push!(affected,path.group)
+        end
+    end
+    rows=Dict{Tuple,String}()
+    for (group,parents) in groups
+        if group in affected
+            unique!(parents)
+            rows[group]=length(parents)==1 ? only(parents) : relation_witness!(evaluation,"or",parents)
+        else
+            rows[group]=previous.rows[group]
+            retained_outputs+=1
+        end
+    end
+    table=finite_relation_result(evaluation,"join",header,rows,[left,right];detail=layout,witnessed=true)
+    completion=(left.completion_ref,right.completion_ref)
+    state=(;pairs=current,rows=copy(rows),completion)
+    delta=(;inserted,removed,replaced,carried,retained_outputs,rebuilt_outputs=length(rows)-retained_outputs,
+        completion_changed=!isnothing(previous) && previous.completion!=completion)
+    return (;table,state,delta)
+end
+
+function tracked_join_result(evaluation,left,right,layout,header,left_rows,right_rows,joined,context,query,work)
+    (;request,term)=query
+    headers=[Any[t.columns,string(t.role)] for t in (left,right)]
+    instance=semantic_hash(["joined-pairs/v1",request.ref,term,context.definitions,layout,headers])
+    workspace=evaluation.count_workspace
+    last=get(workspace,:join_proofs,nothing)
+    capture=count_capture_key()
+    prior=count_predecessor(last,instance)
+    if !isnothing(prior)
+        if prior.capture!=capture || prior.owner!==evaluation.witnesses ||
+                (!isnothing(capture) && isnothing(prior.operation)) ||
+                !all(path->haskey(evaluation.witnesses,path.id),values(prior.state.pairs)) ||
+                !all(id->haskey(evaluation.witnesses,id),values(prior.state.rows))
+            prior=nothing
+        end
+    end
+    step=maintain_join_proofs(evaluation,left,right,layout,header,left_rows,right_rows,joined.pairs,
+        isnothing(prior) ? nothing : prior.state)
+    previous=isnothing(prior) ? nothing : prior.operation
+    maintenance=(;version=1,instance,previous,request,term,step.delta...)
+    join_ref=Ref{Union{Nothing,String}}(nothing)
+    join=(;joined.request,joined.pairs,left=first.(left_rows),right=first.(right_rows),context,maintenance)
+    hasproperty(joined,:window_review) && (join=merge(join,(;joined.window_review)))
+    record_relation_operation!(evaluation,"Join",[left,right],layout,step.table,joined.backend;join,join_ref)
+    history=count_instance_history(last,instance,capture)
+    workspace[:join_proofs]=(;instance,capture,history,row_count=work,operation=join_ref[],
+        owner=evaluation.witnesses,step.state)
+    return step.table
+end
+
+function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_columns=(),route=nothing,
+                             maintenance_request=nothing)
     domains=(scope_identity(evaluation.scope),scope_identity(left.scope),scope_identity(right.scope))
     if !(domains[1]==domains[2]==domains[3])
         record_operation!("relation_contract","different_join_domains",length(left.rows)+length(right.rows)) do
@@ -621,6 +722,13 @@ function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_col
     joined=execute_exact_join([key(row,1) for (row,_) in left_rows],[key(row,2) for (row,_) in right_rows];
         consumer="exact-relation-join",request_context=context)
     isnothing(route) || push!(route,joined.backend)
+    capture=OPERATION_RECEIPTS[]
+    work=length(left_rows)+length(right_rows)+2length(joined.pairs)
+    if !isnothing(maintenance_request) && isnothing(COMPRESSION_TRIAL[]) && work<=4096 &&
+            (isnothing(capture) || capture.recorder.before_ref==evaluation.scope.frame_ref)
+        return tracked_join_result(evaluation,left,right,layout,header,left_rows,right_rows,joined,context,
+            maintenance_request,work)
+    end
     result = Dict{Tuple,Vector{String}}()
     for (l,r) in joined.pairs
         lrow,lref = left_rows[l]
@@ -2330,7 +2438,10 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
                     end
                 end
                 members=isnothing(reads) ? values(evaluation.reads) : values(reads)
-                exact_relation_join(evaluation,args...,layout;reads=members,attribute_columns=columns)
+                maintenance_request=read_counts && count_purpose in (:observation,:prediction) &&
+                    isnothing(range) && isnothing(COMPRESSION_TRIAL[]) ?
+                    (;request=current_request(),term=wire_text(node)) : nothing
+                exact_relation_join(evaluation,args...,layout;reads=members,attribute_columns=columns,maintenance_request)
             elseif operation == "CountDistinct"
                 query=relation_count_node(current_request(),node,ntuple(_->nothing,length(header)),op)
                 count_step=!isnothing(pending) && node === pending.shape.count_node ? pending.count : nothing

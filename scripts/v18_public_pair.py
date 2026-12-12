@@ -1,0 +1,252 @@
+"""Compare original bounded captures only through their first public divergence."""
+
+from collections import Counter
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import tomllib
+
+from scripts.check_v13_process import check_profile, replay_matches
+from scripts.evaluate_public24 import unconfirmed_transport
+from scripts.evaluate_public25 import charged_ordinary_actions
+from scripts.v14_public_prefix import check_event_names, public_blob, read_public_file
+from scripts.v14_public_windows import original_launch_identity
+from tests.bench.public_coverage import parameter_key
+from tddesc_tools.codex_feedback import check_original_source
+from tddesc_tools.isolation import NativeAccessUnavailable, validate_public_access
+
+
+def official_pin():
+    return json.loads((Path(__file__).resolve().parents[1] / "config/official-public25-sources.json").read_bytes())
+
+
+def installed_source(official, game):
+    entry = official["games"][game]
+    return dict(environment="official_offline_http", game_id=game, catalog_sha256=official["catalog_sha256"],
+                game_source_sha256=entry["source_sha256"], metadata_sha256=entry["metadata_sha256"],
+                toolkit=official["toolkit"], engine=official["engine"])
+
+
+def attempt_profile(case, public, game, limit, remaining):
+    check_profile(public / "agent.toml", game, ordinary_limit=remaining)
+    original = read_public_file(case, "agent.toml")[0]
+    expected = tomllib.loads(original.decode())
+    effective = tomllib.loads(read_public_file(public, "agent.toml")[0].decode())
+    if expected["execution"]["max_ordinary_actions"] != limit:
+        raise ValueError("Ordinary command budget differs from the original configuration")
+    expected["execution"]["max_ordinary_actions"] = remaining
+    expected["environment"]["base_url"] = effective["environment"]["base_url"]
+    if expected != effective:
+        raise ValueError("The original bounded profile changed at launch")
+    return sha256(original).hexdigest()
+
+
+def selected_public(directory, identity, run):
+    game, budget = identity["game"], identity["ordinary_action_budget"]
+    attempt = run.get("selected_attempt", "")
+    if (not isinstance(game, str) or game not in official_pin()["games"] or run.get("game_id") != game
+            or type(budget) is not int or budget < 1
+            or attempt not in ("", "transport-retry") or bool(attempt) != ("discarded_transport_attempt" in run)):
+        raise ValueError("Unknown diagnostic game, budget or native attempt")
+    if attempt:
+        first = run["discarded_transport_attempt"]
+        if (not isinstance(first, dict) or first.get("game_id") != game or first.get("verified") is True
+                or "selected_attempt" in first or "discarded_transport_attempt" in first
+                or type(first.get("budget_ordinary_actions")) is not int or first["budget_ordinary_actions"] != budget
+                or not first.get("transport_failure")):
+            raise ValueError("A retry must identify its single discarded transport attempt")
+    return directory / game / attempt / "public"
+
+
+def remaining_budget(total, earlier, selected):
+    if (any(type(n) is not int for n in (total, earlier, selected))
+            or earlier < 0 or selected < 1 or earlier + selected > total):
+        raise ValueError("Ordinary actions exceed the original budget")
+    return total - earlier
+
+
+def bounded_origin(directory, identity, report, audited):
+    """Use each launch's own source pins and private seal, never the current solver build."""
+    run = report["environment_run"]
+    public = selected_public(directory, identity, run)
+    game, budget = identity["game"], identity["ordinary_action_budget"]
+    case = directory / game
+    charged = charged_ordinary_actions(case / "public") if run.get("selected_attempt") else 0
+    remaining = remaining_budget(budget, charged, audited["ordinary_actions"])
+    state = json.loads(read_public_file(public, "supervision.json")[0])
+    seal = original_launch_identity(public, state)
+    source = json.loads(read_public_file(public, "arc-source.json")[0])
+    pin = official_pin()
+    check_original_source(source, game, pin)
+    official = installed_source(dict(pin, toolkit=source["toolkit"], engine=source["engine"]), game)
+    profile = attempt_profile(case, public, game, budget, remaining)
+    original_run = json.loads(read_public_file(public, "generalization.json")[0])
+    if (any(run.get(k) != v for k, v in original_run.items())
+            or run.get("budget_ordinary_actions") != remaining
+            or run.get("budget_commands") != "unlimited" or audited["game_id"] != game
+            or run.get("confirmed_actions") != audited["ordinary_actions"] or run.get("resets") != audited["confirmed_resets"]
+            or charged_ordinary_actions(public) != audited["ordinary_actions"]):
+        raise ValueError("The selected native attempt changed its profile, command count or remaining budget")
+    if seal == "verified":
+        try:
+            validate_public_access(json.loads(read_public_file(public, "native-access.json")[0]), public=public)
+        except NativeAccessUnavailable:
+            seal = "missing_native_access"
+    previous_seal = None
+    if run.get("selected_attempt"):
+        first = run["discarded_transport_attempt"]
+        initial = case / "public"
+        attempt_profile(case, initial, game, budget, budget)
+        previous = json.loads(read_public_file(initial, "supervision.json")[0])
+        previous_seal = original_launch_identity(initial, previous)
+        if (first["transport_failure"] != unconfirmed_transport(case)
+                or any(previous.get(k) != state.get(k) for k in ("learning_build", "implementation_commit", "arc_source_sha256"))):
+            raise ValueError("A retry lacks its quarantined first attempt")
+    ledger = [(h["event"], h["response_sha256"], h["frames"]) for h in audited["receipt_hashes"]]
+    receipt_hash = sha256(json.dumps(audited["receipt_hashes"], sort_keys=True, separators=(",", ":")).encode())
+    replay = replay_matches(public, ledger)
+    complete = (run.get("verified") is True and state.get("state") == "FINISHED"
+                and run.get("worker_exit") == run.get("capture_exit") == run.get("replay_exit") == 0
+                and (audited["ordinary_actions"] == remaining or audited["WIN"] is True))
+    status = seal
+    if seal == "verified":
+        if identity.get("git_commit") != state["implementation_commit"]:
+            status = "different_commit"
+        elif (identity["solver_sources"] != state["solver_source_sha256"]
+              or report["solver_sources_at_end"] != identity["solver_sources"]):
+            status = "different_sources"
+        elif previous_seal not in (None, "verified"):
+            status = "unsealed_prior_attempt"
+        elif "launch_build" not in identity:
+            status = "missing_diagnostic_launch_identity"
+        elif (identity["launch_build"] != state["learning_build"] or report.get("ending_build") != state["learning_build"]
+              or identity.get("case_sha256") != profile
+              or identity.get("official_source") != official or report.get("effective_template_match") is not True):
+            status = "different_build_or_profile"
+        elif not replay:
+            status = "unverified_replay"
+        elif not complete:
+            status = "incomplete_case"
+        else:
+            status = "verified_bounded_launch"
+    return dict(status=status, launch_identity=seal, commit=state.get("implementation_commit"),
+                source_sha256=state.get("solver_source_sha256"), config_sha256=state.get("config_sha256"),
+                agent_template=identity["agent_template"], receipt_chain_sha256=receipt_hash.hexdigest(),
+                official=official, replay_verified=replay, attempt_completed_or_won=complete,
+                attempt=run.get("selected_attempt") or "initial", earlier_launch_identity=previous_seal,
+                earlier_charges=charged, remaining_budget=remaining)
+
+
+def visible_output(response):
+    """Public observation without the per-launch session identifier."""
+    pixels = json.dumps(response["frame"], separators=(",", ":")).encode()
+    return dict(game=response["game_id"], state=response["state"], levels=response["levels_completed"],
+                target=response["win_levels"], full_reset=response.get("full_reset"),
+                menu=response["available_actions"], frames_sha256=sha256(pixels).hexdigest())
+
+
+def check_intervention_identity(guid, group, command, event):
+    """Bind the session prefix used for independence to the original response bytes."""
+    if (not isinstance(guid, str) or not guid or group != guid
+            or event != "e-" + sha256(guid.encode()).hexdigest()[:16] + "-" + command):
+        raise ValueError("Comparison event or intervention group differs from its original session")
+
+
+def observed_trace(public, audited):
+    trace = []
+    prior = None
+    for row in audited["receipt_hashes"]:
+        raw = read_public_file(public, Path("events") / (row["event"] + ".json"))[0]
+        event = json.loads(raw)
+        check_event_names(event)
+        response = json.loads(public_blob(public, row["response_sha256"]))
+        check_intervention_identity(response.get("guid"), event.get("intervention_group"), event["command_ref"], row["event"])
+        if (sha256(raw).hexdigest() != row["descriptor_sha256"] or event["event_id"] != row["event"]
+                or event["command_ref"] != row["command"]
+                or event["before_ref"] != prior or event["response_blob"] != row["response_sha256"]
+                or parameter_key(response["action_input"]) != parameter_key(event["action"])
+                or prior is None and event["action"]["id"] != 0):
+            raise ValueError("Comparison lost an audited public transition")
+        trace.append((event["action"], visible_output(response)))
+        prior = row["event"]
+    if not trace or len(trace) != audited["ordinary_actions"] + audited["confirmed_resets"]:
+        raise ValueError("Incomplete comparison trace")
+    return trace
+
+
+def prefix_cut(first, second):
+    """No resynchronization after a different command, reading or length."""
+    for i, ((a, x), (b, y)) in enumerate(zip(first, second)):
+        if a != b:
+            return i, "command"
+        if x != y:
+            return i, "observation"
+    return min(len(first), len(second)), "end" if len(first) == len(second) else "length"
+
+
+def boundary_choice(public, row):
+    """Read only pre-command evidence for the first actions that can no longer be paired."""
+    raw = read_public_file(public, Path("events") / (row["event"] + ".json"))[0]
+    if sha256(raw).hexdigest() != row["descriptor_sha256"]:
+        raise ValueError("Unpaired command changed after audit")
+    event = json.loads(raw)
+    record = dict(event=row["event"], command=row["command"], before=event["before_ref"], action=event["action"])
+    if not event["action"]["id"] or not event.get("dispatch"):
+        return record
+    data = read_public_file(public, Path("decisions") / (row["command"] + ".json"))[0]
+    digest = sha256(data).hexdigest()
+    if digest != event["dispatch"]["decision_sha256"]:
+        raise ValueError("Unpaired decision differs from its pre-dispatch seal")
+    choice = (json.loads(data).get("task_arbitration") or {}).get("choice") or {}
+    return dict(record, decision_sha256=digest, choice={k: choice[k] for k in
+                ("source", "question", "reason", "control", "control_use", "goal_continuation") if k in choice})
+
+
+def prefix_readings(evidence, refs):
+    """Do not carry later qualifications, withdrawals or outstanding work back across the cut."""
+    counts, adopted = {}, []
+    for topic, result in evidence["evidence"].items():
+        readings = [r for r in result["readings"] if r["event"] in refs]
+        counts[topic] = dict(Counter(r["status"] for r in readings))
+        for r in readings:
+            if (topic == "grant_reuse" and r.get("action") is not None or
+                    topic == "visible_continuation" and r.get("adopted") is True):
+                adopted.append(dict(topic=topic, **r))
+    return dict(counts=counts, adopted=adopted)
+
+
+def prefix_scope(shared, verified, independent, same_budget, same_template):
+    return ("sealed_bounded_prefix" if shared > 0 and verified and independent and same_budget and same_template
+            else "descriptive_only")
+
+
+def compare_traces(arms):
+    first, second = (arms[k]["trace"] for k in ("baseline", "candidate"))
+    shared, reason = prefix_cut(first, second)
+    boundary, readings = {}, {}
+    for name, arm in arms.items():
+        rows = arm["receipts"]
+        boundary[name] = boundary_choice(arm["public"], rows[shared]) if shared < len(rows) else None
+        if reason == "observation":
+            boundary[name]["visible"] = arm["trace"][shared][1]
+        readings[name] = prefix_readings(arm["summary"]["capability_evidence"], {r["event"] for r in rows[:shared]})
+    origins = [arm["summary"]["origin"] for arm in arms.values()]
+    if origins[0]["official"] != origins[1]["official"]:
+        raise ValueError("Compared controllers used different original game or engine releases")
+    sessions = [{r["event"].rsplit("-c", 1)[0] for r in arm["receipts"]} for arm in arms.values()]
+    independent = sessions[0].isdisjoint(sessions[1])
+    verified = all(o["status"] == "verified_bounded_launch" for o in origins)
+    templates = [arm["summary"]["build"]["agent_template"] for arm in arms.values()]
+    same_template = (isinstance(templates[0], str) and re.fullmatch(r"[0-9a-f]{64}", templates[0]) is not None
+                     and templates[0] == templates[1])
+    same_budget = origins[0]["remaining_budget"] == origins[1]["remaining_budget"]
+    return dict(shared=shared, stop=reason, verified_bounded_launches=verified,
+                disjoint_sessions=independent, same_agent_template=same_template,
+                same_remaining_budget=same_budget,
+                shared_prefix_readings=readings, first_unpaired=boundary,
+                differing_fields=([k for k, v in first[shared][1].items() if second[shared][1][k] != v]
+                                  if reason == "observation" else []),
+                first_command_difference=shared + 1 if reason == "command" and shared else None,
+                scope=prefix_scope(shared, verified, independent, same_budget, same_template),
+                counterfactual_outcomes="unobserved")

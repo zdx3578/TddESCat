@@ -275,6 +275,10 @@ function grade_minimal_guard(group,clauses)
         all(j->any(c->j in c && length(intersect(group,c))==1,clauses),group)
 end
 
+# This version identifies the source-preserving, reverse-deletion algorithm
+# shared by transition guards, history projections and count key synthesis.
+const DISTINCTION_COVER_VERSION=1
+
 """Choose one inclusion-minimal set of jointly readable columns.
 
 Keep the original rows, including repeated clauses with independent sources.
