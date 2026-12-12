@@ -1868,14 +1868,28 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
     return unique(e->e["stable_id"],used)
 end
 
+# The same ordered program can be proved by different interventions. Share
+# its evaluation, but defer the choice of proof until both arms are known.
+function guard_parent_certificate(operand,methods)
+    all(isnothing,methods) && return operand.certificate
+    for source in get(operand,:origins,(operand,))
+        reads=get(source,:reads,())
+        isempty(reads) && continue
+        all(use->isnothing(use) || (!isempty(use["reads"]) && isdisjoint(reads,use["reads"])),methods) &&
+            return source.certificate
+    end
+    return nothing
+end
+
 # Only a currently used relation with a published callable body supplies a
 # construction operand. Its earlier verdicts never label the new examples.
 function published_guard_operands(knowledge)
     result = NamedTuple[]
     isnothing(knowledge) && return result
-    seen = Set{Tuple}()
+    sources = Dict{Tuple,Vector{NamedTuple}}()
     for (certificate,p) in sort!(collect(current_relation_predicates(knowledge));by=first)
         domain = get(p.certificate,"count_domain",nothing)
+        reads = nothing
         for (program,record) in zip(p.programs,p.certificate["candidates"])
             haskey(record,"entry") || continue
             original = record["entry"]
@@ -1892,14 +1906,20 @@ function published_guard_operands(knowledge)
                 available = p.library
             end
             key = (ref,record["connectivity"],domain)
-            key in seen && continue
+            if isnothing(reads)
+                reads=unique([r[k] for r in p.certificate["comparison"] for k in ("event_ref","before_ref")])
+            end
+            if haskey(sources,key)
+                origins=sources[key]
+                last(origins).certificate==certificate || push!(origins,(;certificate,reads))
+                continue
+            end
             entries = dependency_entries(available,[ref])
             def = only(e["definition"] for e in entries if e["stable_id"]==ref)
             def["parameter_sorts"]==["SceneBefore"] || continue
             query_columns(p.signature,def["result_sort"])==[BEFORE_ROLE_COLUMN] || continue
-            push!(seen,key)
-            reads=unique([r[k] for r in p.certificate["comparison"] for k in ("event_ref","before_ref")])
-            push!(result,(;ref,connectivity=key[2],domain,certificate,entries,signature=p.signature,reads,
+            origins=sources[key]=NamedTuple[(;certificate,reads)]
+            push!(result,(;ref,connectivity=key[2],domain,certificate,entries,signature=p.signature,reads,origins,
                 sort=def["result_sort"]))
         end
     end
@@ -1968,8 +1988,8 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
             all(k->left.answers[k]==disproven || right.answers[k]==disproven,negative) || continue
             parents = filter(!isnothing,[left.operand,right.operand])
             methods=[get(clause,:method_use,nothing) for clause in (left,right)]
-            any(!isdisjoint(get(p,:reads,()),use["reads"]) for p in parents for use in methods
-                if !isnothing(use)) && continue
+            certificates=[guard_parent_certificate(p,methods) for p in parents]
+            any(isnothing,certificates) && continue
             for parent in parents
                 merge_semantic_signature!(signature,parent.signature)
             end
@@ -1990,7 +2010,7 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
             all(k->judged[k].verdict==examples[k].verdict,[positive;negative]) || continue
             entry = relation_definition(term,signature,entries)
             composition = Dict("port"=>port,"definitions"=>[p.ref for p in parents],
-                "certificates"=>[p.certificate for p in parents],
+                "certificates"=>certificates,
                 "operands"=>[render_term(x.query.term) for x in (left,right)],
                 "comparisons"=>[(;event=e.sample.event_id,before=e.sample.before_id,left=string(left.answers[k]),
                     right=string(right.answers[k])) for (k,e) in enumerate(examples)])

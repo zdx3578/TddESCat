@@ -46,3 +46,20 @@ end
     @test T.same_relation(actual,reference)
     @test T.three_join_output_digest(actual)==T.three_join_output_digest(reference)
 end
+
+@testset "只封存同一进程中已完成的父提交计时" begin
+    T=TddESCat
+    epoch=T.CognitiveEpoch()
+    @test isnothing(T.parent_checkpoint_timing(epoch,nothing))
+    epoch.parent="prior"
+    @test isnothing(T.parent_checkpoint_timing(epoch,"prior"))
+    epoch.metrics["walk_and_evidence_refs_ns"]=2
+    epoch.metrics["total_before_publication_ns"]=5
+    @test isnothing(T.parent_checkpoint_timing(epoch,"prior"))
+    epoch.metrics["publish_and_sync_ns"]=3
+    @test isnothing(T.parent_checkpoint_timing(epoch,"other"))
+    timing=T.parent_checkpoint_timing(epoch,"prior")
+    empty!(epoch.metrics)
+    @test timing==(manifest="prior",total_before_publication_ns=5,
+        stages_ns=Dict("walk_and_evidence_refs_ns"=>2),publish_and_sync_ns=3)
+end

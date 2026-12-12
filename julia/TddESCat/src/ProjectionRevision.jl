@@ -322,8 +322,26 @@ function projection_coverage(memory,id,before,history,action,public_input,target
         source=training,reads=receipts,open_models=String[])
 end
 
+"""Group readable outcomes by exact public observations. Distinct evidence for
+one observation stays together. A single unread row invalidates the domain."""
+function observed_successor_groups(observations)
+    groups=NamedTuple[]
+    for row in observations
+        isnothing(row) && return nothing
+        i=findfirst(g->g.frame==row.frame && g.actions==row.actions,groups)
+        if isnothing(i)
+            push!(groups,(;row.frame,row.actions,sources=[row.source]))
+        else
+            push!(groups[i].sources,row.source)
+        end
+    end
+    return groups
+end
+
+successor_partition(groups)=[(;observable_successor(g.frame,g.actions)...,g.sources) for g in groups]
+
 """Read comparable confirmed successors from the ordinary public visit index."""
-function receipt_successor_readers(agenda,read_event,read_entry,cutoff,width)
+function receipt_successor_readers(agenda,read_event,read_entry,cutoff,width;partitioned=false)
     descriptors=Dict{String,Any}()
     entries=Dict{String,Any}()
     results=Dict{Tuple,Any}()
@@ -359,9 +377,7 @@ function receipt_successor_readers(agenda,read_event,read_entry,cutoff,width)
         return get!(results,key) do
             before=last(input.frames)
             sources=NamedTuple[]
-            frame=nothing
-            actions=nothing
-            compatible=true
+            outcomes=Union{Nothing,NamedTuple}[]
             for index in matching(input.game_id,context,action,preceding,nothing)
                 sample=agenda.samples[index]
                 ref=relation_ref(sample)
@@ -372,19 +388,17 @@ function receipt_successor_readers(agenda,read_event,read_entry,cutoff,width)
                 public=projection_public_transition(action,origin,observed,last(observed.frames))
                 push!(sources,(;before=prior,event=ref))
                 if !public.continuous || public.state!="NOT_FINISHED" || size(last(observed.frames))!=size(before)
-                    compatible=false
+                    push!(outcomes,nothing)
                     continue
                 end
-                actual=last(observed.frames)
-                if isnothing(frame)
-                    frame,actions=actual,public.post_actions
-                else
-                    compatible &= actual==frame && public.post_actions==actions
-                end
+                push!(outcomes,(frame=last(observed.frames),actions=public.post_actions,source=last(sources)))
             end
             isempty(sources) && return nothing
-            return (;sources,history=collect(preceding),cutoff,context,frame=compatible ? frame : nothing,
-                actions=compatible ? actions : nothing)
+            groups=observed_successor_groups(outcomes)
+            singleton=!isnothing(groups) && length(groups)==1
+            observed=(;sources,history=collect(preceding),cutoff,context,
+                frame=singleton ? only(groups).frame : nothing,actions=singleton ? only(groups).actions : nothing)
+            return partitioned ? merge(observed,(;groups,)) : observed
         end
     end
     function preparation(game,level,state,command,targets)
@@ -431,19 +445,48 @@ function project_qualified_receipt(memory,choice,input,action,history,read_succe
     all(q->q.control_validation.event==support,proofs) || return choice
     observed=read_successor(input,action,history)
     isnothing(observed) && return choice
-    isnothing(observed.frame) && return merge(choice,(receipt_projection=nothing,))
+    if isnothing(observed.frame)
+        # A divergent census is never an admissible singleton projection.
+        blocked=merge(choice,(receipt_projection=nothing,))
+        groups=get(observed,:groups,nothing)
+        !isnothing(groups) && length(groups)>1 && any(s->s.event==support,observed.sources) || return blocked
+        partition=successor_partition(groups)
+        contracts=NamedTuple[]
+        for group in groups
+            verdict=joint_query_truth(measure_joint((model=rule,fragments=choice.fragments),group.frame).assessments)
+            verdict==unknown_truth && return blocked
+            if verdict!=proven
+                any(s->s.event==support,group.sources) && return blocked
+                continue
+            end
+            branch=merge(observed,(;group.frame,group.actions,group.sources,partition))
+            push!(contracts,qualified_receipt_projection(memory,choice,input,action,history,branch,support))
+        end
+        return isempty(contracts) ? blocked : merge(blocked,(receipt_branches=contracts,))
+    end
     any(s->s.event==support,observed.sources) || return choice
-    frame,before=observed.frame,last(input.frames)
-    checked=measure_joint((model=rule,fragments=choice.fragments),frame)
+    checked=measure_joint((model=rule,fragments=choice.fragments),observed.frame)
     joint_query_truth(checked.assessments)==proven || return merge(choice,(receipt_projection=nothing,))
+    projection=qualified_receipt_projection(memory,choice,input,action,history,observed,support)
+    return merge(choice,(receipt_projection=projection,))
+end
+
+function qualified_receipt_projection(memory,choice,input,action,history,observed,support)
+    rule=choice.model.rule
+    frame,before=observed.frame,last(input.frames)
     id=projection_identity(memory,rule)
     writes=Pixel[(x,y) for (x,y,_,_) in projection_changes(before,frame)]
     evidence=(;source=support,observed.sources,observed.history,observed.cutoff,observed.context,
         game=input.game_id,level=input.levels_completed,
         action,before=frame_key(before),after=frame_key(frame),actions=sort(input.available_actions),
         next_actions=observed.actions)
+    sources=observed.sources
+    if hasproperty(observed,:partition)
+        evidence=merge(evidence,(;observed.partition))
+        sources=Iterators.flatten(g.sources for g in observed.partition)
+    end
     coverage=(frame_complete=true,known_pixels=writes,action_complete=true,next_actions=observed.actions,
-        source=rule.training_event,reads=unique([ref for r in observed.sources for ref in (r.before,r.event)]),
+        source=rule.training_event,reads=unique([ref for r in sources for ref in (r.before,r.event)]),
         open_models=String[])
     bindings=[(family=string(p.family),port=program_input(p)) for p in choice.fragments]
     projection=(;id,version=semantic_hash([id,evidence]),status="witnessed_receipt",reads=String[],coverage,
@@ -452,7 +495,7 @@ function project_qualified_receipt(memory,choice,input,action,history,read_succe
         training=rule.training_event,body=nothing,conditions=predicate_record.(choice.model.condition.atoms),
         receipt_successor=evidence,receipt_control_proofs=projected_effect_proofs(choice),
         observable_successor_version=1)
-    return merge(choice,(receipt_projection=projection,))
+    return projection
 end
 
 function projected_contract(memory,choice,before,history;action=nothing,public_input=nothing,conflicts=nothing)

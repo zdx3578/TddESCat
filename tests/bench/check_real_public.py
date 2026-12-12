@@ -418,7 +418,8 @@ def checked_projected_inputs(proof, enabled, menus, transitions, root):
         union = set()
         for state in root:
             observed = bindings.get((state, action), {})
-            if any(canonical.get(k) != observed.get(k) for k in ("candidates", "unresolved", "refuted", "receipts")):
+            if any(canonical.get(k) != observed.get(k)
+                   for k in ("candidates", "unresolved", "refuted", "receipts", "partition")):
                 raise ValueError("A root changed its original candidates")
             union.update(semantic_digest(e) for e in observed.get("edges", ()))
         if union != {semantic_digest(e) for e in canonical.get("edges", ())}:

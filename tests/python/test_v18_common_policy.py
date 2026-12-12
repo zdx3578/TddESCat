@@ -5,6 +5,7 @@ import unittest
 
 from scripts.v14_public_validation import checked_policy_conflict, minimal_distinction_cover, prepared_policy_probes
 from tests.bench.check_real_public import projection_guarantees
+from scripts.v18_capability_evidence import same_answer_conflict, grant_result, CapabilityEvidence
 
 
 class CommonPolicyTest(unittest.TestCase):
@@ -26,6 +27,25 @@ class CommonPolicyTest(unittest.TestCase):
         broken["conflict"]["deletion"][1]["rank"] = 1
         with self.assertRaises(ValueError):
             checked_policy_conflict(broken)
+
+    def test_conservative_witness_and_credit(self):
+        checked_policy_conflict(self.query)
+        self.assertEqual(same_answer_conflict(self.query), dict(action=[1], core=[1, 2], answer="b", successors=[3, 4]))
+        self.proof["transitions"][1]["complete"] = False
+        self.assertIsNone(same_answer_conflict(self.query))
+        self.proof["transitions"][1]["complete"] = True
+        self.proof["observations"][3]["labels"] = ["different"]
+        self.assertIsNone(same_answer_conflict(self.query))
+        self.assertFalse(CapabilityEvidence().report()["evidence"]["grant_reuse"]["readings"])
+        for status in ("supported", "refuted", "unread"):
+            for outside in (True, False):
+                for group in (1, 2):
+                    def result(valid, conflict):
+                        return grant_result(verified=valid, conflict=conflict, status=status,
+                                            outside=outside, group=group, origin_group=1)
+                    self.assertEqual(result(False, False), "unverified")
+                    self.assertEqual(result(True, True), "unverified")
+                    self.assertEqual(result(True, False) == "supported", status == "supported" and outside and group != 1)
 
     def test_distinct_observations_allow_common_control(self):
         self.proof["observations"][3]["labels"] = ["different"]

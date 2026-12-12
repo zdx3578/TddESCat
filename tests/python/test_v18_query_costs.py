@@ -4,6 +4,47 @@ from itertools import combinations_with_replacement, product
 from unittest import TestCase
 
 from tests.bench.v18_query_costs import duration_union, paired, phases, summarize
+from tests.bench.v14_program_process import exact_literal_counts, explicit_literal_rows
+
+
+class LiteralCountMath(TestCase):
+    def test_signed_cancellation_unused_variable_and_zero_weight(self):
+        order = [2, 0, 1]
+        points = set(product((False, True), repeat=3))
+        target = {row for row in points if row[0]}
+        weights = [[0, [["0", "1"], ["2", "3"]]], [1, [["1", "7"], ["1", "7"]]],
+                   [2, [["-1", "1"], ["1", "1"]]]]
+        result = exact_literal_counts(order, points, target, [0, 2], "rational_sum_product", weights)
+        self.assertEqual(result["unconditional"], dict(total=["0","1"], joint=["4","21"], conditional=None))
+        zero, signed = result["literals"]
+        self.assertEqual([zero["bit"], signed["bit"]], [0, 2])
+        self.assertIsNone(zero["negative"]["conditional"])
+        self.assertEqual(signed["negative"], dict(total=["-4","21"], joint=["0","1"], conditional=["0","1"]))
+        self.assertEqual(signed["positive"], dict(total=["4","21"], joint=["4","21"], conditional=["1","1"]))
+
+    def test_explicit_points_are_boolean_and_not_multiplicities(self):
+        order = list(reversed(range(80)))
+        def cube(*literals):
+            return dict(op="cube", literals=literals)
+        low = cube(*[(i, False) for i in order])
+        high = cube(*[(i, True) for i in order])
+        formula = dict(op="or", args=[low, low, high, cube((2, False), (2, True))])
+        points = explicit_literal_rows(order, formula)
+        self.assertEqual(len(points), 2)
+        target = {row for row in points if row[0]}
+        counts = exact_literal_counts(order, points, target, [79, 0], "natural_count", [])
+        self.assertEqual(counts["unconditional"], dict(total=["2","1"], joint=["1","1"], conditional=["1","2"]))
+        self.assertIsNone(explicit_literal_rows(order, cube((3, True))))
+        self.assertEqual(exact_literal_counts([], {()}, {()}, [], "natural_count", [])["unconditional"]["total"], ["1","1"])
+
+    def test_reject_ambiguous_weight_or_variable_domains(self):
+        unit = [["1","1"], ["1","1"]]
+        for bits, weights in (([1], [[0, unit]]), ([0, 0], [[0, unit]]), ([0], []),
+                              ([0], [[0, unit], [0, unit]]), ([0], [[0, [["2","2"], ["1","1"]]]])):
+            with self.assertRaises(ValueError):
+                exact_literal_counts([0], {(True,)}, set(), bits, "rational_sum_product", weights)
+        with self.assertRaises(ValueError):
+            exact_literal_counts([0], set(), set(), [0], "natural_count", [[0, unit]])
 
 
 class QueryCostMath(TestCase):

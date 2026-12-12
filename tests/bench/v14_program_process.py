@@ -78,6 +78,7 @@ class Evidence:
         self.omitted = Counter()
         self.program_dimensions = defaultdict(set)
         self.count_updates = Counter()
+        self.literal_batches = Counter()
         self.query_actions = {}
         self.query_outputs = set()
         self.query_costs = None
@@ -112,6 +113,8 @@ class Evidence:
             result["I03"] = passed, dict(details,count_updates=dict(self.count_updates))
         if self.query_costs is not None:
             result["I03"][1]["query_costs"] = self.query_costs
+        if self.literal_batches:
+            result["I06"][1]["literal_batches"] = dict(self.literal_batches)
         return result
 
 
@@ -1517,10 +1520,79 @@ def bool_formula(node,bits):
     raise ValueError("Unknown Boolean factor operation "+op)
 
 
+def explicit_literal_rows(order, formula):
+    """Read a disjunction of complete points without expanding the whole truth table."""
+    cubes = formula["args"] if formula["op"] == "or" else [formula]
+    active, rows = set(order), set()
+    for cube in cubes:
+        if cube["op"] == "constant" and cube["value"] is False:
+            continue
+        if cube["op"] != "cube":
+            return None
+        labels = cube["literals"]
+        verify(all(type(i) is int and i in active and type(v) is bool for i, v in labels),
+               "Literal cube changed its active variables")
+        assignment = dict(labels)
+        if any(assignment[i] != v for i, v in labels):
+            continue
+        if assignment.keys() != active:
+            return None
+        rows.add(tuple(assignment[i] for i in order))
+    return rows
+
+
+def exact_literal_counts(order, rows, target, bits, semiring, weights):
+    """Sum each satisfying assignment once, including all active variable weights."""
+    def wire(x):
+        return [str(x.numerator), str(x.denominator)]
+
+    def coefficient(pair):
+        n, d = pair
+        verify(isinstance(n, str) and isinstance(d, str) and int(d) > 0, "Invalid rational literal weight")
+        value = Fraction(int(n), int(d))
+        verify(wire(value) == pair, "Noncanonical rational literal weight")
+        return value
+
+    def measure(total, joint):
+        return dict(total=wire(total), joint=wire(joint),
+                    conditional=wire(Fraction(joint, total)) if total else None)
+
+    active = set(order)
+    verify(len(active) == len(order) and all(type(bit) is int and bit >= 0 for bit in order)
+           and len(set(bits)) == len(bits)
+           and all(type(bit) is int and bit in active for bit in bits), "Invalid requested literal domain")
+    labels = {}
+    for bit, pair in weights:
+        verify(type(bit) is int and bit not in labels and len(pair) == 2, "Repeated or incomplete literal weights")
+        labels[bit] = tuple(map(coefficient, pair))
+    verify((semiring == "natural_count" and not labels) or
+           (semiring == "rational_sum_product" and labels.keys() == active),
+           "Literal weights do not match the semiring and active variables")
+    total = joint = 0
+    indices = {bit: i for i, bit in enumerate(order)}
+    columns = {bit: indices[bit] for bit in bits}
+    cells = {bit: [[0, 0], [0, 0]] for bit in bits}
+    for row in rows:
+        mass = 1
+        if labels:
+            for bit, selected in zip(order, row, strict=True):
+                mass *= labels[bit][selected]
+        hit = mass if row in target else 0
+        total += mass
+        joint += hit
+        for bit, column in columns.items():
+            cell = cells[bit][row[column]]
+            cell[0] += mass
+            cell[1] += hit
+    return dict(semiring=semiring, unconditional=measure(total, joint),
+                literals=[dict(bit=bit, negative=measure(*cells[bit][0]), positive=measure(*cells[bit][1]))
+                          for bit in bits])
+
+
 def compute_transactions(rows,state,sequence):
     handles, released, seen_leases, sessions = {}, set(), defaultdict(set), defaultdict(set)
     facts = defaultdict(set)
-    large_handles={}
+    large_handles, large_formulas = {}, {}
     for ref,outer in sorted(rows,key=lambda x:(sequence[x[1]["cutoff"]],x[1]["body"]["response"]["requested_scope"].get("request_id") or -1)):
         body = outer["body"]
         op, inp, response = body["operation"],body["input"],body["response"]
@@ -1564,7 +1636,8 @@ def compute_transactions(rows,state,sequence):
         if op=="capabilities" and value.get("backend")=="atddc":
             facts["caps"].add(body["backend"])
         if op=="compile_bool":
-            order = inp["layout"]["order"]
+            removed = {edit["bit"] for edit in inp["layout"].get("edits", ()) if edit["kind"] == "remove"}
+            order = [i for i in inp["layout"]["order"] if i not in removed]
             peak,elapsed=body.get("worker_peak_bytes"),body.get("elapsed_ns")
             if type(peak) is int and peak>0 and type(elapsed) is int and elapsed>0 and len(order)>16:
                 dense_min=(2**len(order)+7)//8
@@ -1580,6 +1653,8 @@ def compute_transactions(rows,state,sequence):
                 table = {row for row in product((False,True),repeat=len(order))
                          if bool_formula(inp["formula"], dict(zip(order,row)))}
                 handles[key(value)]=(order,table)
+            else:
+                large_formulas[key(value)] = order, inp["formula"]
         elif op in ("condition_bool","project_bool","rotate_bool","apply_bool") and any(
                 key(inp.get(k)) in large_handles for k in ("value","left","right")):
             source=next(large_handles[key(inp[k])] for k in ("value","left","right") if key(inp.get(k)) in large_handles)
@@ -1612,6 +1687,34 @@ def compute_transactions(rows,state,sequence):
                     handles[key(value)] = (order,combine[inp["op"]](a,b))
                     if inp["op"]=="or":
                         facts["boolean_or"].add(key(value))
+        elif op == "count_literals":
+            model, goal = key(inp["value"]), key(inp["target"])
+            verify(response["result_kind"] == "Relation" and response["completeness"] == "complete"
+                   and response["semantic_status"] == "available" and model not in released and goal not in released
+                   and inp["value"]["session"] == inp["target"]["session"], "Literal batch used an invalid lease or result")
+            if model in handles and goal in handles:
+                order, points = handles[model]
+                other, target = handles[goal]
+            elif model in large_formulas and goal in large_formulas:
+                order, formula = large_formulas[model]
+                other, target_formula = large_formulas[goal]
+                verify(order == other, "Sparse literal batch changed the target variable order")
+                points = explicit_literal_rows(order, formula)
+                if points is None:
+                    state.literal_batches["unexpanded_domain"] += 1
+                    continue
+                target = {row for row in points if bool_formula(target_formula, dict(zip(order, row)))}
+            else:
+                state.literal_batches["missing_operands"] += 1
+                continue
+            verify(order == other, "Literal batch changed the model or target variable order")
+            expected = exact_literal_counts(order, points, target, inp["bits"], inp["semiring"], inp["weights"])
+            verify(compute_wire(value) == compute_wire(expected),
+                   "Literal batch differs from independent finite conditional counts")
+            # This certifies the requested masses. Constant graphs can bypass
+            # tensor contraction even on a multi-bit request.
+            size = ("total", "single", "multi")[min(2, len(inp["bits"]))]
+            state.literal_batches[f'verified_{inp["semiring"]}_{size}'] += 1
         elif op=="count_models" and key(inp["value"]) in handles:
             handle=key(inp["value"])
             order,rows = handles[handle]
@@ -1688,6 +1791,8 @@ def compute_transactions(rows,state,sequence):
                    "Acquisition changed the object or bound the wrong lease")
             if key(old) in handles:
                 handles[key(value)]=handles[key(old)]
+            if key(old) in large_formulas:
+                large_formulas[key(value)]=large_formulas[key(old)]
             target=(value["session"],value["object"])
             seen_leases[target].update([old["lease_id"],value["lease_id"]])
             state.record("I07","leases",ref)
@@ -1737,7 +1842,7 @@ def transition(info,state,ref):
     state.record("P12","probability",ref); state.record("P11","marginal",ref)
 
 
-def operation_evidence(public,state,sequence,*,original_sources=None):
+def operation_evidence(public,state,sequence,*,original_sources=None,costs_only=False):
     rows, order_versions = [],defaultdict(list)
     dependency = count_dependency_version(public)
     # Mandatory count dependencies can outnumber diagnostic samples. Keep a
@@ -1763,6 +1868,8 @@ def operation_evidence(public,state,sequence,*,original_sources=None):
         raw=path.read_bytes(); item=json.loads(raw)
         if item.get("status") in ("omitted_size","sample_limit"):
             state.omitted[item["operation"]+"/"+item["status"]]+=1
+            continue
+        if costs_only and item.get("family") not in ("relations", "compute", "query_cost"):
             continue
         verify(sha256(raw).hexdigest()==path.stem,"Operation receipt content digest differs")
         operation_refs.add(path.stem)
@@ -1939,9 +2046,25 @@ def operation_evidence(public,state,sequence,*,original_sources=None):
                     state.record("P15","empty_then_added",[left[4],right[4]])
 
 
+def record_query_consumers(public, state, event, prior, dec, check, pred):
+    """Use only ordinary delivered counts and literal votes from the confirmed decision."""
+    state.query_actions[event["before_ref"]] = (len(state.query_actions)+1,event["command_ref"])
+    if dec.get("effect_declarations"):
+        count_reads, count_adoptions = checked_count_consumers(public,dec,check,pred,event,prior)
+        for reader, read_ in count_reads:
+            state.count_updates["ordinary_"+reader+"_read"]+=1
+            state.query_outputs.add(("count_distinct",event["before_ref"],read_[-1]))
+        if count_adoptions:
+            state.count_updates["adopted_read"]+=len(count_adoptions)
+    arb=dec.get("task_arbitration") or {}
+    if arb.get("literal_comparisons"):
+        from tests.bench.v14_computation_process import digest as wire_digest
+        for vote, counted in arb["literal_comparisons"].items():
+            state.query_outputs.add(("literal_batch",event["before_ref"],vote,wire_digest(counted)))
+
+
 def original_decision(public,state,event,prior,response,seen,dec,check,pred,report):
     identity=event["event_id"]
-    state.query_actions[event["before_ref"]] = (len(state.query_actions)+1,event["command_ref"])
     action=event["action"]
     point={"event":identity,"before":event["before_ref"],"command":event["command_ref"]}
     req=read(public/"commands"/(event["command_ref"]+".json"))
@@ -1968,13 +2091,7 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
         if coord.get("protocol_points")==4096 and 0<=x<64 and 0<=y<64:
             state.record("P22","legal_points",point)
     facts, adopted=checked_query_contracts(dec,check,pred,event,prior,response,set(seen))
-    if dec.get("effect_declarations"):
-        count_reads, count_adoptions = checked_count_consumers(public,dec,check,pred,event,prior)
-        for reader, read_ in count_reads:
-            state.count_updates["ordinary_"+reader+"_read"]+=1
-            state.query_outputs.add(("count_distinct",event["before_ref"],read_[-1]))
-        if count_adoptions:
-            state.count_updates["adopted_read"]+=len(count_adoptions)
+    record_query_consumers(public, state, event, prior, dec, check, pred)
     declarations={q.get("query_ref"):q for q in dec.get("effect_declarations",()) if q.get("query_ref")}
     current=(check.get("evidence") or {})
     if action["id"]==6 and facts:
@@ -2026,10 +2143,6 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
                 if remaining and remaining<=changed and not remaining&claimed:
                     state.record("P19","residual",point)
     arb=dec.get("task_arbitration") or {}
-    if arb.get("literal_comparisons"):
-        from tests.bench.v14_computation_process import digest as wire_digest
-        for vote, counted in arb["literal_comparisons"].items():
-            state.query_outputs.add(("literal_batch",event["before_ref"],vote,wire_digest(counted)))
     choice=arb.get("choice",{})
     settled=check.get("question_settlement") or {}
     contracts={q["question"]:q for q in dec.get("question_contracts",())}
@@ -2695,6 +2808,8 @@ def grade_recorded_operations(directory,originals):
         report["count_updates"]=dict(result.count_updates)
     if result.query_costs is not None:
         report["query_costs"]=result.query_costs
+    if result.literal_batches:
+        report["literal_batches"]=dict(result.literal_batches)
     return report
 
 

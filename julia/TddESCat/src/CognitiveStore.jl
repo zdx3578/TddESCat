@@ -714,6 +714,18 @@ Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize
     end
 end
 
+"""Only a subsequent committed root can seal its parent's completed publication."""
+function parent_checkpoint_timing(epoch,parent)
+    isnothing(parent) && return nothing
+    epoch.parent==parent || return nothing
+    previous=epoch.metrics
+    total=get(previous,"total_before_publication_ns",nothing)
+    sync=get(previous,"publish_and_sync_ns",nothing)
+    (isnothing(total) || isnothing(sync)) && return nothing
+    stages=Dict(k=>v for (k,v) in previous if k ∉ ("total_before_publication_ns","publish_and_sync_ns"))
+    return (;manifest=parent,total_before_publication_ns=total,stages_ns=stages,publish_and_sync_ns=sync)
+end
+
 Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospecialize(owners),build,response_refs,epoch,tx)
     started=time_ns()
     lock(epoch.lock) do
@@ -781,6 +793,8 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
                 source_watermarks=sources,cognitive_progress=progress,
                 changes=(;phase,writers=isnothing(INTERVENTION_WRITES[]) ? nothing : sort!(string.(collect(INTERVENTION_WRITES[]))),examined=packed.examined,sealed=packed.sealed,reachable=packed.reachable,
                     changed_pages=collect(changed),reused_pages=count-length(changed)))
+            parent_timing=parent_checkpoint_timing(epoch,parent)
+            isnothing(parent_timing) || (manifest=merge(manifest,(;parent_timing)))
             release=isnothing(tx) ? nothing : knowledge_release(owners,tx,previous)
             if !isnothing(release)
                 manifest=merge(manifest,(knowledge_release=release,))
@@ -805,6 +819,7 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             epoch.parent=digest
             epoch.pages=pages
             epoch.types_ref,epoch.saved_types=type_ref,length(epoch.types)
+            metrics["total_before_publication_ns"]=timing.total_before_publication_ns
             epoch.metrics=metrics
             setdiff!(epoch.dirty,changed)
             return digest

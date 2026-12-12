@@ -231,6 +231,49 @@ def checked_window_consumer(action, requests):
     return dict(event=action["event"], step=action["step"], **consumer)
 
 
+def sealed_window_readings(public, action, proof_ref):
+    """Read closed work beyond the independently audited dispatch prefix."""
+    from scripts.v14_public_validation import checked_window_request_feedback
+
+    proof = json.loads(public_blob(public, proof_ref))
+    raw = read_public_file(public, Path("checks") / (action["command"] + ".json"))[0]
+    check = json.loads(raw)
+    if (proof["event"] != action["event"] or check["event_ref"] != action["event"]
+            or proof["check"] != sha256(raw).hexdigest() or proof["stage"] != "event_fit"
+            or proof["necessary_complete"] is not True):
+        raise ValueError("Window feedback lost its original adjudicated check")
+    checked_window_request_feedback(check, proof)
+    for owner in ("construction", "history", "preservation"):
+        answer = check.get(f"window_{owner}_feedback")
+        if answer is not None:
+            yield dict(owner=owner, id=answer["id"], status=answer["status"], window=answer["window"],
+                       event=action["event"], step=action["step"], verified=False, source="sealed_check")
+
+
+def checked_diagnosis_consumptions(body, requests, unpublished, order, cutoff):
+    """Reproduce settled_diagnosis_requests at this particular publication.
+
+    The manifest chain is numbered newest first. A timeout and its recovery
+    can share the same event and sequence while seeing different verdicts.
+    """
+    due = {key: row for key, (manifest, row) in unpublished.items() if order[manifest] >= cutoff}
+    for key, row in due.items():
+        offer = requests.get(key)
+        if offer is None or any(offer[k] != row[k] for k in ("id", "owner", "window")):
+            raise ValueError("Adjudication changed the previously published diagnosis request")
+    # The first schema 1 publications predate the consumption list.
+    if body["schema_version"] >= 2 or "previous_consumptions" in body:
+        if not isinstance(body.get("previous_consumptions"), list):
+            raise ValueError("Window diagnosis omitted its original consumption list")
+        reported = [r for r in body["previous_consumptions"] if r["owner"] != "computation"]
+        if len(reported) != len(due) or {r["id"]: r for r in reported} != due:
+            raise ValueError("Window consumption differs from its original adjudication or publication cutoff")
+    for key in due:
+        del requests[key]
+        del unpublished[key]
+    return due
+
+
 def checked_computation_consumptions(body, requests):
     results = []
     physical = body["pressure"]["computation"]
@@ -731,12 +774,14 @@ def compare_runtime_diagnosis(public, snapshot, report):
 
     records = diagnosis_records(public,snapshot)
     requests = {}
+    unpublished = {}
     consumed = set()
     history_traces = {}
     previous = None
     rollup = Counter()
     order = snapshot["window_evidence"]["manifest_order"]
     verdicts = snapshot["window_evidence"]["verdicts"]
+    outcomes = {row["event"]: row["verdict"] for row in snapshot["confirmed_actions"]}
     indexed_contract = session.get("indexed_residual_version", 0) >= 1 and not session.get("frozen")
     names = report["windows"]
     for window in names:
@@ -785,6 +830,9 @@ def compare_runtime_diagnosis(public, snapshot, report):
         if terminal:
             scope["terminal_notifications"] = terminal
         rollup[state] += 1
+        # An earlier read need not have been published yet. Keep it out of
+        # subsequent dispatches without changing any earlier window record.
+        available = {key: r for key, r in requests.items() if key not in unpublished}
         for action in actions:
             checked=action.get("audit")
             if routing==2 and checked is not None and not session.get("frozen"):
@@ -792,25 +840,38 @@ def compare_runtime_diagnosis(public, snapshot, report):
                 if reported is not None:
                     if checked["window_history_routing_version"]!=routing:
                         raise ValueError("History diagnosis lost its session routing contract")
-                elif any(r["owner"]=="history" for r in requests.values()):
+                elif any(r["owner"]=="history" for r in available.values()):
                     before=history_review_event(public,action["before"])
                     context,receipt,_=history_review_receipt(public,before)
                     if any(r["owner"]=="history" and (r["context"],r["receipt"])==(context,receipt)
-                           for r in requests.values()):
+                           for r in available.values()):
                         raise ValueError("Ordinary arbitration omitted an active history diagnosis request")
-            wait=checked_window_history_wait(public,action,requests)
+            wait=checked_window_history_wait(public,action,available)
             if wait:
                 scope["waiting"].append(wait)
-            for read in (checked_window_consumer(action,requests),checked_window_history_consumer(public,action,requests),
-                         checked_preservation_consumer(action,requests) if version>=3 else None):
-                if read:
-                    if (feedback_version and read.get("owner") == "preservation"
-                            and read["status"] in ("unread", "preparation_pending")):
-                        scope["waiting"].append(read)
-                        continue
-                    scope["consumers"].append(read)
-                    consumed.add(read["id"])
-                    del requests[read["id"]]
+            verdict = verdicts.get(action["event"])
+            if checked is None and verdict is not None and any(r["owner"] != "computation" for r in available.values()):
+                readings = sealed_window_readings(public, action, verdict["proof"])
+            else:
+                readings = (checked_window_consumer(action,available), checked_window_history_consumer(public,action,available),
+                            checked_preservation_consumer(action,available) if version>=3 else None)
+            for read in readings:
+                if read is None:
+                    continue
+                key = read["id"]
+                request = available.get(key)
+                if (request is None or request["owner"] != read.get("owner", "construction")
+                        or request["window"] != read["window"]):
+                    raise ValueError("Feedback changed the pending request or its original window")
+                if verdict is None or (feedback_version and request["owner"] == "preservation"
+                                       and read["status"] in ("unread", "preparation_pending")):
+                    scope["waiting"].append(read)
+                    continue
+                event = action["event"]
+                unpublished[key] = (verdict["manifest"], dict(id=key, owner=request["owner"], window=request["window"],
+                    event=event, proof=verdict["proof"], verdict=outcomes[event], status=read["status"]))
+                scope["consumers"].append(read)
+                del available[key]
         if variants:
             for ref,body,published in variants:
                 if body["schema_version"] != version:
@@ -850,12 +911,16 @@ def compare_runtime_diagnosis(public, snapshot, report):
                 for offer in body["proposals"]:
                     if offer["owner"]=="history":
                         check_history_sources(public,offer,body)
+                consumed.update(checked_diagnosis_consumptions(body, requests, unpublished, order, cutoff))
                 if version>=3:
                     comparison["preservation"] = checked_preservation_proposals(actions,body,adjudicated,requests)
                 checked_history_admissions(body,requests,consumed,history_traces)
                 physical = checked_computation_consumptions(body, requests)
                 scope["consumers"].extend(physical)
                 consumed.update(r["id"] for r in physical)
+                requests = {p["id"]: p for p in body["pending_requests"]}
+                if len(requests) != len(body["pending_requests"]) or consumed.intersection(requests):
+                    raise ValueError("Window diagnosis duplicated or reissued a previously consumed request")
                 scope["revisions"].append(dict(record=ref,publication=published,phase=body["phase"],
                     adjudicated=sorted(adjudicated),
                     schema_version=version,
@@ -865,12 +930,8 @@ def compare_runtime_diagnosis(public, snapshot, report):
             current = variants[-1][1]["pressure"]["computation"]
             window["computation"]["window_counts"] = physical_window_delta(current,previous)
             previous = current
-            pending = {p["id"]:p for p in variants[-1][1]["pending_requests"]}
-            if consumed.intersection(pending):
-                raise ValueError("Window diagnosis reissued a previously consumed request")
-            requests = pending
         window["runtime_diagnosis"] = scope
     unknown = [identity for identity, variants in records.items() if variants[-1][1]["end_step"]!=0]
     if unknown:
         raise ValueError("Runtime diagnosis used a window outside the original ordinary boundaries")
-    return dict(status="audited",windows=dict(rollup),outstanding_requests=sorted(requests))
+    return dict(status="audited",windows=dict(rollup),outstanding_requests=sorted(requests.keys() - unpublished.keys()))

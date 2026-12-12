@@ -5148,7 +5148,8 @@ def history_checks(public, ledger, blob, values):
             continue
         expected="supported" if point["output"]==actual else "refuted"
         insist(expected==fb["verdict"],"Incorrect live RPNI verdict")
-        use=task.get("action")==e["action"] and task.get("intent") in ("test_history_response","test_history_model","test_history_distinction")
+        use=(task.get("action")==e["action"] and task.get("intent") in ("test_history_response","test_history_model","test_history_distinction")
+             and not (isinstance(task.get("obligation"),dict) and "transfer" in task["obligation"]))
         symbols=[]
         for ref in hist["reads"]:
             insist(ref in ledger and ledger[ref][0]["sequence"]<e["sequence"],"History state consumed a future observation")

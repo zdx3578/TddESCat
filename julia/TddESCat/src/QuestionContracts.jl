@@ -132,7 +132,7 @@ end
 
 function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task;circuit=nothing,history=nothing,
                                    program_numeric=nothing,spatial_probe=nothing,prefix_queries=nothing,control_use=nothing,
-                                   control_uses_by_question=nothing)
+                                   control_uses_by_question=nothing,history_projection_version=2)
     arbitration.choice.question in arbitration.served && arbitration.choice.action==item.action ||
         error("The selected question has no service contract for this command")
     endpoints = isnothing(relation_task) ? () : get(relation_task,:transitions,())
@@ -161,7 +161,8 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
             if isnothing(distinction) || bound_distinction
                 (;kind=:circuit,digest=circuit.digest,model_ref=circuit.model_ref)
             end
-        elseif p.reason=="test_history_response" && !isnothing(history)
+        elseif p.reason=="test_history_response" && !isnothing(history) &&
+                (history_projection_version<2 || !hasproperty(p.subject[5],:transfer))
             target=get(something(p.subject[5],(;)),:history,nothing)
             ticket=isnothing(target) ? nothing : get(target,:ticket,nothing)
             found=isnothing(ticket) ? nothing : findfirst(t->response_field(t,:id)==ticket,get(history,:future_tests,()))

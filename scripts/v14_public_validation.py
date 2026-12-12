@@ -599,7 +599,46 @@ def active_effect_control(evidence):
     return evidence.get("control_validation", evidence) if evidence and evidence["status"] == "supported" else None
 
 
-def checked_receipt_successor(witness, action, dispatch, receipt, visits, *, live=False):
+def receipt_partition_key(outcome):
+    return outcome["frame"], tuple(outcome["shape"]), tuple(outcome["actions"])
+
+
+def receipt_partition(records, cutoff):
+    """Retain the complete pre-cutoff support of each observable class in first-visit order."""
+    groups = {}
+    for sequence, source, output in records:
+        key = receipt_partition_key(output)
+        if sequence < cutoff:
+            groups.setdefault(key, dict(**output, sources=[]))["sources"].append(source)
+        elif key not in groups:
+            raise ValueError("A later public outcome invalidated the frozen branch set")
+    return list(groups.values())
+
+
+def verified_receipt_partition(partition, source, history, command, game, context, cutoff, dispatch, receipt, visits):
+    from tests.bench.v14_computation_process import action_key
+    from tests.bench.v14_policy_evidence import observable_successor, projected_public_history
+
+    records = []
+    for ref in visits.get(context, ()):
+        row, response = receipt(ref)
+        if row["sequence"] >= dispatch["sequence"] or action_key(row["action"]) != command:
+            continue
+        before_ref = row["before_ref"]
+        _, before = receipt(before_ref)
+        if (before["game_id"] != game or observable_successor(before) != source or
+                projected_public_history(before_ref, len(history), receipt) != history):
+            continue
+        outcome = observable_successor(response)
+        if (not transition_condition_continuous(row, before, response) or response["state"] != "NOT_FINISHED"
+                or outcome["shape"] != source["shape"]):
+            raise ValueError("A joint policy omitted an unread or terminal successor")
+        records.append((row["sequence"], dict(before=before_ref, event=ref), outcome))
+    if len(partition) < 2 or receipt_partition(records, cutoff) != partition:
+        raise ValueError("Joint policy changed its original public outcome partition")
+
+
+def checked_receipt_successor(witness, action, dispatch, receipt, visits, *, live=False, allow_partition=False):
     """Recompute the matching public frame and legal menu from confirmed transactions."""
     from tests.bench.v14_computation_process import frame_identity
     from tests.bench.v14_policy_evidence import projected_public_history
@@ -607,6 +646,11 @@ def checked_receipt_successor(witness, action, dispatch, receipt, visits, *, liv
     source, actual = receipt(witness["source"])
     _, origin = receipt(source["before_ref"])
     before = origin["frame"][-1]
+    partition = witness.get("partition")
+    if partition is not None:
+        if not allow_partition or live or not witness["sources"]:
+            raise ValueError("A branch observation cannot substitute for a single successor")
+        _, actual = receipt(witness["sources"][0]["event"])
     after = actual["frame"][-1]
     cutoff = witness["cutoff"]
     if (type(cutoff) is not int or not source["sequence"] < cutoff <= dispatch["sequence"]
@@ -616,6 +660,17 @@ def checked_receipt_successor(witness, action, dispatch, receipt, visits, *, liv
             or witness["before"] != frame_identity(before)[1] or witness["after"] != frame_identity(after)[1]
             or witness["next_actions"] != sorted(actual["available_actions"])):
         raise ValueError("Receipt successor changed its original public scope")
+    if partition is not None:
+        from tests.bench.v14_computation_process import action_key
+        from tests.bench.v14_policy_evidence import observable_successor
+
+        verified_receipt_partition(partition, observable_successor(origin), witness["history"], action_key(action),
+                                   witness["game"], witness["context"], cutoff, dispatch, receipt, visits)
+        target = observable_successor(actual)
+        if (dict(**target, sources=witness["sources"]) not in partition or not
+                any(ref["event"] == witness["source"] for group in partition for ref in group["sources"])):
+            raise ValueError("Joint projection omitted its control source or substituted branch evidence")
+        return before, after
     if live:
         prior_ref = dispatch["before_ref"]
         _, prior = receipt(prior_ref)
@@ -644,7 +699,7 @@ def checked_receipt_successor(witness, action, dispatch, receipt, visits, *, liv
     return before, after
 
 
-def checked_projected_sources(decision, event, prior, receipt):
+def checked_projected_sources(decision, event, prior, receipt, *, partition_visits=None):
     """Check the projection against the uncompressed ranking and original public transitions."""
     from tests.bench.check_real_public import projection_guarantees
     from tests.bench.v14_computation_process import action_key
@@ -673,6 +728,17 @@ def checked_projected_sources(decision, event, prior, receipt):
         for row in inputs["bindings"]:
             if row["state"] in proof["belief"] and row["state"] != 1:
                 continue  # The factorized roots reference the same witnessed bindings.
+            if partition := row.get("partition"):
+                if partition_visits is None:
+                    raise ValueError("Unexpected successor partition in an earlier session")
+                view = views[row["state"]]
+                public = {key: view[key] for key in ("frame", "shape", "actions")}
+                context = semantic_digest([prior["levels_completed"], view["shape"], view["frame"], view["actions"]])
+                verified_receipt_partition(partition, public, view["history"], row["action"], prior["game_id"],
+                                           context, event["sequence"], event, receipt, partition_visits)
+                targets = {receipt_partition_key(views[e["target"]]) for e in row["edges"]}
+                if not row["unresolved"] and targets != {receipt_partition_key(g) for g in partition}:
+                    raise ValueError("Projected policy lost a visible receipt class")
             sources = {r["rule"]: r["reads"] for r in row["receipts"]}
             for edge in row["edges"]:
                 refs = sources[edge["rule"]]
@@ -1055,8 +1121,20 @@ def checked_conflict_experiments(decision, obligations, required):
                     or [row[k] for k in ("before","source_shape","source_actions","history")]
                     != [v[k] for k in ("frame","shape","actions","history")]):
                 raise ValueError("Experiment mixed the successors of different hypotheses")
-    return dict(problems=len(problems), testable=sum(bool(q["probes"] or q.get("prepared")) for q in problems.values()),
-                offered=len(offered), selected=selected is not None)
+    result = dict(problems=len(problems), testable=sum(bool(q["probes"] or q.get("prepared")) for q in problems.values()),
+                  offered=len(offered), selected=selected is not None)
+    if problems:
+        from scripts.v18_capability_evidence import same_answer_conflict
+
+        witnesses = []
+        for (goal, problem), query in problems.items():
+            witness = same_answer_conflict(query)
+            if witness:
+                dispatched = selected is not None and selected["problem"] == problem and contract["subject"][0] == goal
+                witnesses.append(dict(witness, problem=problem, goal=goal, selected=dispatched))
+        if witnesses:
+            result["same_answer"] = witnesses
+    return result
 
 
 def checked_future_abstraction(gap, prior):
@@ -1115,6 +1193,7 @@ def checked_projected_effect_steps(steps, prediction, event, ledger, decision_at
     """Recheck the earlier receipt used by each projected control port."""
     reads = set(prediction.get("event_reads", ()))
     scope_fields = ("port", "channel", "definition", "qualification", "semantic_digest")
+    partitions = {}
     for index, step in enumerate(steps):
         action = step["action"]
         if isinstance(action, (list, tuple)):
@@ -1156,6 +1235,18 @@ def checked_projected_effect_steps(steps, prediction, event, ledger, decision_at
                     or step.get("frame_sha256", witness["after"]) != witness["after"]):
                 raise ValueError("Receipt successor lacks its complete qualified reads")
             receipt_checker(witness, action)
+            if partition := witness.get("partition"):
+                if not step.get("belief") or not step.get("next_belief"):
+                    raise ValueError("A multi-outcome receipt needs a complete policy node")
+                key = (tuple(step["belief"]), tuple(step["action"]))
+                signature = [witness[k] for k in ("context", "history", "cutoff", "partition")]
+                previous, observed = partitions.setdefault(key, (signature, set()))
+                branch = next(g for g in partition if g["sources"] == witness["sources"])
+                label = semantic_digest({k: branch[k] for k in ("frame", "shape", "actions")})
+                if (previous != signature or step["label"] != label or
+                        not {v for g in partition for r in g["sources"] for v in r.values()} <= reads):
+                    raise ValueError("A policy changed its shared receipt census or visible branch")
+                observed.add(receipt_partition_key(branch))
         if index == 0:
             for used in adopted:
                 if "control_validation" in used and any(
@@ -1163,6 +1254,9 @@ def checked_projected_effect_steps(steps, prediction, event, ledger, decision_at
                     for k in (*scope_fields, "definition_version", "control_validation")
                 ):
                     raise ValueError("Program projection omitted a selected qualified effect")
+    for signature, observed in partitions.values():
+        if observed != {receipt_partition_key(g) for g in signature[-1]}:
+            raise ValueError("A policy omitted one of its witnessed continuations")
 
 
 def checked_projected_effect_controls(public, decision, prediction, event, ledger, decision_at, *, include_head,
@@ -1238,6 +1332,42 @@ def checked_projected_effect_controls(public, decision, prediction, event, ledge
         raise ValueError("Projected goal changed its frozen continuation")
     checked_projected_effect_steps(steps, prediction, event, ledger, decision_at, include_head=include_head,
                                    receipt_checker=receipt_checker)
+    current = policy.get("projected_choices") or ()
+    required = {(r["rule"], r["label"]) for r in steps if (r.get("receipt_successor") or {}).get("partition")
+                and r["rank"] == steps[0]["rank"]}
+    if required or current:
+        reads = set(prediction.get("event_reads", ()))
+        seen = set()
+        for candidate in current:
+            witness = candidate.get("receipt_successor") or {}
+            if not witness.get("partition"):
+                continue
+            before, after = receipt_checker(witness, event["action"])
+            branch = next(g for g in witness["partition"] if g["sources"] == witness["sources"])
+            label = semantic_digest({k: branch[k] for k in ("frame", "shape", "actions")})
+            key = candidate["rule"], label
+            matched = [r for r in steps if r["rank"] == steps[0]["rank"] and (r["rule"], r["label"]) == key]
+            writes = [[x, y, old, new] for y, (a, b) in enumerate(zip(before, after, strict=True))
+                      for x, (old, new) in enumerate(zip(a, b, strict=True)) if old != new]
+            if (not matched or key in seen or witness["cutoff"] != event["sequence"]
+                    or candidate["status"] != "witnessed_receipt"
+                    or candidate["projected_sha256"] != witness["after"]
+                    or candidate["base_sha256"] != witness["after"]
+                    or any(candidate[k] != writes for k in ("base_writes", "projected_writes"))
+                    or candidate["version"] != semantic_digest([candidate["contract"], witness])
+                    or candidate["coverage"]["next_actions"] != witness["next_actions"]
+                    or not set(candidate["coverage"]["reads"]) <= reads
+                    or set(candidate["coverage"]["reads"]) !=
+                    {v for g in witness["partition"] for r in g["sources"] for v in r.values()}
+                    or any(not (r.get("receipt_successor") or {}).get("partition") or
+                           r["control_proofs"] != candidate["receipt_control_proofs"] or
+                           any(r["receipt_successor"][k] != witness[k] for k in
+                               ("source", "before", "action", "history", "context", "after", "next_actions"))
+                           for r in matched)):
+                raise ValueError("A live joint projection lost its original command, proof or successor")
+            seen.add(key)
+        if required != seen:
+            raise ValueError("A dispatched joint goal lost a required observation class")
     head = steps[0].get("receipt_successor")
     if "rank" in steps[0] and sum(r["rank"] == steps[0]["rank"] for r in steps) != 1:
         head = None  # No individual outcome is an adopted singleton receipt goal.
@@ -6727,6 +6857,11 @@ def checked_history_transfer_offers(decision, coverage, context, scope, known, r
     contracts = [c for c in decision["question_contracts"] if matrix(c)]
     if not offers and not contracts:
         return {}
+    served = {p["question"] for p in offers} & set(decision["task_arbitration"]["served"])
+    if ({c["question"] for c in contracts} != served or len(contracts) != len(served)
+            or any(not any(all(c[k] == p[k] for k in ("question", "action", "subject", "reason", "source"))
+                           for p in offers) for c in contracts)):
+        raise ValueError("History experiment changed its offered identity or lost a served contract")
     expected = None if known is None else verified_history_transfer(coverage, context, scope, known, receipt, available)
     for p in [*offers, *contracts]:
         supplied = p["subject"][-1]
@@ -6746,7 +6881,7 @@ def checked_history_transfer_offers(decision, coverage, context, scope, known, r
     results = {}
     for c in contracts:
         q = c["question"]
-        if (not any(p["question"] == q for p in offers) or
+        if (decision["history_projection_version"] >= 2 and c["model"] is not None or
                 c.get("public_query") != dict(kind="history_projection", window="final", question=q, obligation=expected)):
             raise ValueError("History forecast is missing its original service contract")
         results[q] = expected
@@ -11555,16 +11690,19 @@ class EffectPreparationAudit:
         return result if expected else None
 
 
-def audit_game(public, game, *, window_snapshot=None):
+def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     from tests.bench.v14_computation_process import (
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
     )
-    from tests.bench.v14_program_process import CoverageHistory
+    from tests.bench.v14_program_process import CoverageHistory, Evidence, operation_evidence, record_query_consumers
     from tests.bench.v14_policy_evidence import (
         checked_projected_continuations, checked_projected_distinction, checked_projected_receipt_learning,
         checked_projected_successor_reviews, preparation_history_version, preparation_receipt_reader,
     )
 
+    from scripts.v18_capability_evidence import CapabilityEvidence
+
+    capabilities = CapabilityEvidence()
     window_rows = None
     if window_snapshot is None:
         paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
@@ -11636,6 +11774,8 @@ def audit_game(public, game, *, window_snapshot=None):
     tracked = tracks_source_semantics(public)
     closure_tracked = tracks_cognitive_closure(public)
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
+    accounting = Evidence() if measure_costs and closure_session.get("query_cost_version") else None
+    confirmed_sequences = {}
     scoped_control_ranking_version=closure_session.get("scoped_control_ranking_version",0)
     if type(scoped_control_ranking_version) is not int or scoped_control_ranking_version not in (0,1):
         raise ValueError("Unsupported scoped control ranking version")
@@ -11657,7 +11797,7 @@ def audit_game(public, game, *, window_snapshot=None):
     if type(projected_qualification_version) is not int or projected_qualification_version not in (0,1):
         raise ValueError("Unsupported projected effect qualification version")
     receipt_successor_version=closure_session.get("projected_receipt_successor_version",0)
-    if type(receipt_successor_version) is not int or receipt_successor_version not in (0,1,2):
+    if type(receipt_successor_version) is not int or receipt_successor_version not in (0,1,2,3):
         raise ValueError("Unsupported projected receipt successor version")
     public_goal_plan_version=closure_session.get("public_goal_plan_version",0)
     if type(public_goal_plan_version) is not int or public_goal_plan_version not in (0,1,2):
@@ -11768,7 +11908,7 @@ def audit_game(public, game, *, window_snapshot=None):
     if type(ordered_version) is not int or ordered_version not in (0,1):
         raise ValueError("Unsupported ordered control session contract")
     projection_version=closure_session.get("history_projection_version",0)
-    if (type(projection_version) is not int or projection_version not in (0,1) or
+    if (type(projection_version) is not int or projection_version not in (0,1,2) or
             projection_version and carrier_version != 2):
         raise ValueError("Unknown history projection protocol")
     refinement_version=closure_session.get("policy_conflict_refinement_version",0)
@@ -12097,7 +12237,8 @@ def audit_game(public, game, *, window_snapshot=None):
                 raise ValueError("Ordinary dispatch changed its comparison or control collection contract")
             probe_audit=checked_conflict_experiments(decision,query_obligations,refinement_version)
             if public_goal_plan_version == 2 and not raw_dispatch and (arbitration.get("planning_proofs") or probe_audit["problems"]):
-                checked_projected_sources(decision, event, prior, receipt)
+                checked_projected_sources(decision, event, prior, receipt,
+                                          partition_visits=frontier_visits if receipt_successor_version>=3 else None)
             if public_goal_plan_version == 2 and "goal_plan" in (decision.get("policy") or {}):
                 if "rank" not in decision["policy"]["goal_plan"]:
                     raise ValueError("The selected goal lacks a complete policy rank")
@@ -12110,7 +12251,8 @@ def audit_game(public, game, *, window_snapshot=None):
                         key = semantic_digest([witness, action, live])
                         if key not in witnessed_successors:
                             witnessed_successors[key] = checked_receipt_successor(
-                                witness, action, event, receipt, frontier_visits, live=live)
+                                witness, action, event, receipt, frontier_visits, live=live,
+                                allow_partition=receipt_successor_version>=3)
                         return witnessed_successors[key]
                 checked_projected_effect_controls(public,decision,prediction,event,typed_output_feedback,effect_decision_at,
                     include_head=typed_outputs_version>=2,receipt_checker=receipt_checker,
@@ -12429,6 +12571,13 @@ def audit_game(public, game, *, window_snapshot=None):
             if effect_control_evidence is not None:
                 effect_control_evidence.observe(event,decision,closed,verified_questions,typed_output_feedback,
                     control_groups,effect_refutations,read_output_proof,validate_residual_proof)
+            if accounting is not None:
+                record_query_consumers(public, accounting, event, prior, decision, check, prediction)
+            checked_controls = scoped_controls if scoped_controls is not None else (
+                {} if scoped_control is None else {scoped_control["receipt"]["question"]: scoped_control})
+            capabilities.observe(event, decision, ranked_control, checked_controls, role_control_withdrawals,
+                                 goal_recheck, effect_preparation, probe_audit, history_transfers,
+                                 verified_questions, construction_consumers)
             if window_rows is not None:
                 from scripts.v14_public_windows import audited_action
 
@@ -12492,6 +12641,8 @@ def audit_game(public, game, *, window_snapshot=None):
                 effect_choice_history.clear()
             effect_choice_history.append(action["id"])
         transitions.append(ref)
+        if accounting is not None:
+            confirmed_sequences[ref] = event["sequence"]
         expected_sources[ref] = response["levels_completed"]
         previous = event, response
     final = previous[1]
@@ -12523,6 +12674,14 @@ def audit_game(public, game, *, window_snapshot=None):
         for reader, (rule, scope, original, query, previous) in sorted(open_readers.items())]}
     control_evidence = {} if effect_control_evidence is None else {"effect_control_evidence":
         effect_control_evidence.result(() if effect_impact_audit is None else effect_impact_audit.choices)}
+    physical = None
+    if accounting is not None:
+        from tests.bench.v18_checkpoint_costs import checked_checkpoint_costs
+
+        operation_evidence(public, accounting, confirmed_sequences, costs_only=True)
+        physical = dict(queries=accounting.query_costs, count_updates=dict(accounting.count_updates),
+                        literal_batches=dict(accounting.literal_batches),
+                        checkpoints=checked_checkpoint_costs(public, transitions, accounting.query_actions))
     control_stability={}
     for scope, row in control_scope_tallies.items():
         counts=row["counts"]
@@ -12543,6 +12702,7 @@ def audit_game(public, game, *, window_snapshot=None):
         "effect_dependency_audit":None if effect_impact_audit is None else effect_impact_audit.result(),
         "scoped_control_decisions":scoped_control_decisions,
         "scoped_control_stability":control_stability,
+        "capability_evidence": capabilities.report(), "physical_evidence": physical,
         "binary_forecasts":binary_group_scores(v for rows in forecasts.values() for v in rows),
         "construction_uses":construction_uses,
         **({"guard_method_uses":guard_method_uses} if guard_method_uses else {}),
@@ -12615,8 +12775,8 @@ def audit(root, args):
         assert attempt in ("", "transport-retry")
         public = campaign / game / attempt / "public"
         try:
-            audited = audit_game(public, game)
             state = json.loads((public / "supervision.json").read_bytes())
+            audited = audit_game(public, game, measure_costs=state.get("state") in {"FINISHED", "FAILED"})
             if state.get("execution_mode") != "native_host":
                 raise ValueError("Capture lacks native solver supervision")
             access = json.loads((public / "native-access.json").read_bytes())

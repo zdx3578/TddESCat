@@ -162,8 +162,9 @@ function projected_program_state(contract,previous,history;action=nothing,state_
     game_id = hasproperty(previous,:game_id) ? previous.game_id : nothing
     projected=(;frame,frames=[frame],available_actions,history,coverage,
         levels_completed=previous.levels_completed,game_id)
+    partition=get(get(contract,:receipt_successor,(;)),:partition,nothing)
     next_history=isnothing(action) ? nothing :
-        witnessed_history_successor(history_agenda,previous,state_history,projected,action,coverage)
+        witnessed_history_successor(history_agenda,previous,state_history,projected,action,coverage;partition)
     reads=projection_review_reads(get(contract,:successor_review,nothing))
     isempty(reads) || (coverage=merge(coverage,(reads=union(coverage.reads,reads),)))
     isnothing(next_history) || (coverage=merge(coverage,(reads=union(coverage.reads,next_history.reads),)))
@@ -368,6 +369,21 @@ function projected_rows(projection,node)
     return ((;state,edge,node) for state in projected_belief(node) for edge in projection.edges[(state,node.action)])
 end
 
+function projected_support_reads!(reads,trace)
+    for step in trace
+        append!(reads,get(step,"support_reads",()))
+        for proof in get(step,"control_proofs",())
+            push!(reads,proof.control_validation.event)
+        end
+        witness=get(step,"receipt_successor",nothing)
+        isnothing(witness) && continue
+        for group in get(witness,:partition,(witness,)), source in group.sources
+            push!(reads,source.before,source.event)
+        end
+    end
+    return reads
+end
+
 function index_observed_policy(projection, node, root)
     index = DependencyIndex()
     for current in projected_nodes(node), row in projected_rows(projection,current)
@@ -449,6 +465,14 @@ function projected_claims_covered(choices,claims)
     end
 end
 
+function covered_receipt_partition(partition,outcomes)
+    isnothing(partition) && return true
+    length(partition)>1 && all(g->!isempty(g.sources),partition) || return false
+    key(row)=(row.frame,Tuple(row.shape),Tuple(row.actions))
+    expected=Set(key(g) for g in partition)
+    return length(expected)==length(partition) && expected==Set(key(o) for o in outcomes)
+end
+
 """Check whole joint bindings before reducing the action to a prediction.
 A forecast must be accounted for by one entire binding. Values from different
 sources may not be spliced together to close an unresolved forecast."""
@@ -461,21 +485,44 @@ function projected_alternatives(knowledge,item,obs,history;state_history=nothing
     unresolved=String[]
     refuted=NamedTuple[]
     conflicts=NamedTuple[]
+    partition=nothing
     for choice in choices
         rule=choice.model.rule.id
-        contract=projected_contract(memory,choice,state.frame,history;
-            action=item.action,public_input=obs,conflicts)
-        if !projection_allowed(contract;require_actions=true)
-            push!(unresolved,rule)
-            continue
+        projections=hasproperty(choice,:receipt_branches) ?
+            (merge(choice,(receipt_projection=c,)) for c in choice.receipt_branches) : (choice,)
+        for bound in projections
+            contract=projected_contract(memory,bound,state.frame,history;
+                action=item.action,public_input=obs,conflicts)
+            if !projection_allowed(contract;require_actions=true)
+                push!(unresolved,rule)
+                continue
+            end
+            witnessed=get(get(contract,:receipt_successor,(;)),:partition,nothing)
+            if !isnothing(witnessed)
+                isnothing(partition) || partition==witnessed || push!(unresolved,rule)
+                partition=witnessed
+            end
+            event=disproved_projection(memory,obs,state,command,rule,contract.mechanism,contract.frame;
+                next_actions=contract.coverage.next_actions,state_history,verified=get(item,:review_successors,false))
+            if !isnothing(event)
+                if isnothing(witnessed)
+                    push!(refuted,(;rule,contract.mechanism,event))
+                else
+                    # A refuted member cannot remove a whole empirical class.
+                    push!(unresolved,rule)
+                end
+                continue
+            end
+            push!(alternatives,(;choice,contract))
         end
-        event=disproved_projection(memory,obs,state,command,rule,contract.mechanism,contract.frame;
-            next_actions=contract.coverage.next_actions,state_history,verified=get(item,:review_successors,false))
-        if !isnothing(event)
-            push!(refuted,(;rule,contract.mechanism,event))
-            continue
-        end
-        push!(alternatives,(;choice,contract))
+    end
+    if !isnothing(partition)
+        outcomes=[observable_successor(c.contract.frame,c.contract.coverage.next_actions)
+            for c in alternatives if hasproperty(get(c.contract,:receipt_successor,nothing),:partition)]
+        covered_receipt_partition(partition,outcomes) &&
+            covered_receipt_partition(partition,(observable_successor(c.contract.frame,c.contract.coverage.next_actions)
+                for c in alternatives)) ||
+            append!(unresolved,[c.contract.rule for c in alternatives])
     end
     for forecast in get(item,:forecasts,())
         projected_claims_covered(choices,forecast.claims) || push!(unresolved,forecast.choice.model.id)
@@ -483,6 +530,7 @@ function projected_alternatives(knowledge,item,obs,history;state_history=nothing
     census=(;candidates=[(;rule=c.model.rule.id,mechanism=active_id(c.model),c.expected,
             bindings=program_input.(c.fragments)) for c in choices],
         unresolved=sort!(unique!(unresolved)),refuted)
+    isnothing(partition) || (census=merge(census,(;partition)))
     return (;alternatives,census,conflicts,complete=!isempty(alternatives) && isempty(unresolved))
 end
 
@@ -745,6 +793,24 @@ function projected_qualification_change(cursor::GoalCursor,feedback,sequences)
     return nothing
 end
 
+function receipt_groups_current(original,current)
+    length(current)==length(original) || return false
+    return all(original) do prior
+        any(g->g.frame==prior.frame && g.shape==prior.shape && g.actions==prior.actions &&
+            issubset(prior.sources,g.sources),current)
+    end
+end
+
+function receipt_partition_current(witness,latest,target)
+    isnothing(latest) && return false
+    if !hasproperty(witness,:partition)
+        return latest.frame==target.frame && latest.actions==target.actions && issubset(witness.sources,latest.sources)
+    end
+    groups=get(latest,:groups,nothing)
+    !isnothing(groups) && receipt_groups_current(witness.partition,successor_partition(groups)) || return false
+    return any(g->g.frame==target.frame && g.actions==target.actions && issubset(witness.sources,g.sources),groups)
+end
+
 function recheck_receipt_successors(cursor::GoalCursor,obs,read_successor)
     p=cursor.projection
     evidence=Set{String}()
@@ -756,12 +822,11 @@ function recheck_receipt_successors(cursor::GoalCursor,obs,read_successor)
             input=(;game_id=obs.game_id,levels_completed=p.level,frames=[before.frame],available_actions=before.actions)
             latest=isnothing(read_successor) ? nothing : read_successor(input,concrete_action(node.action),witness.history)
             target=p.states[edge.target]
-            if isnothing(latest) || latest.frame!=target.frame || latest.actions!=target.actions ||
-                    !issubset(witness.sources,latest.sources)
+            if !receipt_partition_current(witness,latest,target)
                 return (;evidence,change=(;state,action=node.action,witness,
                     current=isnothing(latest) ? nothing : latest.sources))
             end
-            for source in witness.sources
+            for group in get(witness,:partition,(witness,)), source in group.sources
                 push!(evidence,source.before,source.event)
             end
         end
@@ -820,6 +885,13 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_suc
     function matches(row,c)
         edge=row.edge
         after=p.states[edge.target]
+        prior=edge.receipt_successor
+        latest=get(c.contract,:receipt_successor,nothing)
+        if hasproperty(prior,:partition) || hasproperty(latest,:partition)
+            hasproperty(prior,:partition) && hasproperty(latest,:partition) &&
+                prior.source==latest.source && prior.context==latest.context && prior.history==latest.history &&
+                receipt_groups_current(prior.partition,latest.partition) || return false
+        end
         return edge.rule==c.contract.rule && edge.expected==c.choice.expected &&
             c.contract.frame==after.frame && c.contract.coverage.next_actions==after.actions &&
             projected_effect_proofs(c.choice)==edge.control_proofs
@@ -880,7 +952,8 @@ function confirm_goal_step(cursor::GoalCursor, obs, assessment;state_history=not
         observed=assessment
         if !isempty(alternatives)
             found=findfirst(c->c.contract.rule==edge.rule && c.choice.expected==edge.expected &&
-                c.contract.frame==last(obs.frames),alternatives)
+                c.contract.frame==last(obs.frames) && c.contract.coverage.next_actions==p.states[edge.target].actions,
+                alternatives)
             isnothing(found) && return unread
             choice=alternatives[found].choice
             observed=measure_joint((model=choice.model.rule,fragments=choice.fragments),last(obs.frames);

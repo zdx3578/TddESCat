@@ -96,7 +96,7 @@ function history_read_binding(cell)
     return isnothing(known) ? nothing : (known.definition,known.value)
 end
 
-function witnessed_history_successor(agenda,prior,latest,projected,action,coverage)
+function witnessed_history_successor(agenda,prior,latest,projected,action,coverage;partition=nothing)
     isnothing(agenda) && return nothing
     isnothing(projected.available_actions) && return nothing
     context=relation_context(projected)
@@ -116,7 +116,16 @@ function witnessed_history_successor(agenda,prior,latest,projected,action,covera
         row=agenda.samples[index]
         before=public_history_cell(agenda,previous,row.preceding;scope=latest.scope)
         (before.definition,before.value)==binding || continue
-        row.next_context==context && !row.advanced && row.state=="NOT_FINISHED" || return unknown
+        !row.advanced && row.state=="NOT_FINISHED" || return unknown
+        if row.next_context!=context
+            # A different public outcome is a sibling only if this exact
+            # observation and its source are in the same complete partition.
+            !isnothing(partition) && any(partition) do g
+                row.next_context==semantic_hash([row.level,g.shape,g.frame,g.actions]) &&
+                    any(s->s.before==row.effects.before_id && s.event==relation_ref(row),g.sources)
+            end || return unknown
+            continue
+        end
         observed=public_history_cell(agenda,context,index)
         isnothing(expected) || expected.value==observed.value || return unknown
         expected=observed

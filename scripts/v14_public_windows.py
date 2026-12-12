@@ -694,7 +694,7 @@ def public_action_window_report(public, audit_game):
         if snapshot is not None:
             break
     common = dict(schema_version=1, public=str(root), window_size=WINDOW_SIZE, supervision=status,
-                  startup=original_startup(root))
+                  startup=original_startup(root), capability_evidence=None, physical_evidence=None)
     if snapshot is None:
         resets = startup_receipts(root)
         observed_ordinary = len(list((root/"events").glob("*.json"))) > len(resets)
@@ -711,7 +711,11 @@ def public_action_window_report(public, audit_game):
                        r["sequence"] <= head["sequence"]), None)
     game = None if descriptor is None else json.loads(
         read_public_file(root, Path("events") / (descriptor["event"]+".json"))[0])["version_refs"]["game"]
-    audit = None if game is None else audit_game(root, game, window_snapshot=snapshot)
+    sealed = status.get("state") in {"FINISHED", "FAILED"}
+    complete = sealed and head is not None and all(
+        r["sequence"] <= head["sequence"] for r in (*snapshot["confirmed_actions"], *snapshot["confirmed_resets"]))
+    options = dict(measure_costs=True) if complete else {}
+    audit = None if game is None else audit_game(root, game, window_snapshot=snapshot, **options)
     measured = compressions(root).get("exact_join_workload", ()) if status.get("state") in {"FINISHED", "FAILED"} else ()
     termination = termination_state(snapshot, status)
     proposal = unpublished_decision(root, snapshot, termination)
@@ -720,6 +724,8 @@ def public_action_window_report(public, audit_game):
     grouped = group_action_windows(snapshot, audit, status, physical=measured, termination=termination)
     report = dict(common, **grouped, audit_status="audited_prefix" if audit is not None else "raw_receipts",
                 origin=snapshot["receipt_verification"], audited_head=head, game=game,
+                capability_evidence=None if audit is None else audit.get("capability_evidence"),
+                physical_evidence=None if audit is None else audit.get("physical_evidence"),
                 confirmed_ordinary=len(snapshot["confirmed_actions"]), confirmed_resets=snapshot["confirmed_resets"],
                 independent_audit=None if audit is None else dict(
                     ordinary=audit["ordinary_actions"], startup=audit["startup"], state=audit["state"],
@@ -728,6 +734,16 @@ def public_action_window_report(public, audit_game):
     from scripts.v14_public_diagnosis_audit import audit_recorded_ingestion_failure, compare_runtime_diagnosis
 
     report["runtime_diagnosis"] = compare_runtime_diagnosis(root,snapshot,report)
+    if costs := report["physical_evidence"]:
+        by_start = {w["start"]: w for w in report["windows"]}
+        for w in costs["checkpoints"]["windows"]:
+            if w["start"] in by_start:
+                by_start[w["start"]]["computation"]["checkpoint"] = w
+        for generation in (costs.get("queries") or {}).get("generations", ()):
+            for w in generation["windows"]:
+                if w["first_action"] in by_start:
+                    work = by_start[w["first_action"]]["computation"]
+                    work.setdefault("operator_generations", []).append(dict(generation=generation["generation"], **w))
     if termination.get("ingestion_failure") and report["windows"]:
         actions = report["windows"][-1]["actions"]
         window = window_identity(game or common["startup"]["game"], actions[0]["event"], actions[-1]["event"])
@@ -740,6 +756,15 @@ def public_window_summary(report):
     if report["confirmed_ordinary"] is None:
         return "\n".join([*lines, "⚪ 尚未取得稳定的认知快照。"])
     lines.append(f'已确认普通动作 {report["confirmed_ordinary"]} 次，重置 {len(report["confirmed_resets"])} 次。')
+    evidence = report.get("capability_evidence")
+    if evidence is not None:
+        topics = evidence["evidence"]
+        plans = evidence["branching_plans"]
+        later = topics["visible_continuation"]["counts"].get("supported", 0)
+        grants = topics["grant_reuse"]["counts"].get("supported", 0)
+        lines.append(f'独立复核前缀覆盖 {evidence["checked_ordinary"]} 次普通动作。'
+                     f'有不同公开后继的共同准备 {len(plans)} 次，后续按原策略采用并获支持 {later} 次。'
+                     f'跨来源组重新派发并获支持的控制资格共 {grants} 次。')
     if not report["windows"] and report["audit_status"] == "no_stable_cognitive_snapshot":
         lines.append("⚪ 尚未取得稳定的认知快照。")
     labels = {

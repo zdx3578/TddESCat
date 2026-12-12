@@ -687,6 +687,12 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
         result=spatial_result(t,event,prior,response)
     elif d["owner"]=="public_goal":
         note=use["origin"] if evaluation is not None else decision["policy"]
+        if evaluation is not None and use["participation"] == "dispatch":
+            dispatched = decision.get("policy") or {}
+            if ("goal_plan" in note or "goal_plan" in dispatched) and any(
+                    note.get(key) != dispatched.get(key) for key in ("goal", "operation", "goal_plan", "steps",
+                        "projected_state", "projected_steps_sha256", "projected_choices")):
+                raise ValueError("Dispatched public goal replaced its frozen branch proof")
         g=note["goal"]
         if evaluation is not None and choice["subject"][:2]!=[g["definition"],note["operation"]]:
             raise ValueError("Goal control changed its individual proposal")

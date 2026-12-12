@@ -92,13 +92,13 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         if !isnothing(config.learning)
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
                 "frozen"=>frozen,"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,
-                "source_semantics_version"=>1,"indexed_residual_version"=>1,"history_input_carrier_version"=>2,"history_projection_version"=>1,
+                "source_semantics_version"=>1,"indexed_residual_version"=>1,"history_input_carrier_version"=>2,"history_projection_version"=>2,
                 "ordered_control_version"=>1,"preservation_feedback_version"=>1,
                 "knowledge_release_version"=>1,"relation_image_version"=>1,"base_model_service_version"=>1,
                 "typed_output_revalidation_version"=>2,"cognitive_closure_version"=>32,"residual_omission_contract"=>4,
                 "scoped_control_ranking_version"=>1,"typed_prediction_training_version"=>1,"typed_control_validation_version"=>2,
                 "parent_prediction_comparison_version"=>1,"projected_effect_qualification_version"=>1,
-                "projected_receipt_successor_version"=>2,"public_goal_plan_version"=>2,
+                "projected_receipt_successor_version"=>3,"public_goal_plan_version"=>2,
                 "stationary_spatial_effect_version"=>1,
                 "raw_action_dispatch_version"=>1,"effect_read_dependencies_version"=>7,"effect_choice_rechecks_version"=>4,
                 "effect_read_grouping_version"=>1,

@@ -472,7 +472,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             refined = frontier_observe!(exploration_frontier,relations;
                 dynamic_interpretations=get(ticket,:action_object_contract_version,0)>=5,
                 minimal_history=get(decision_record,"history_input_carrier_version",0)==2,
-                project_history=get(decision_record,"history_projection_version",0)==1)
+                project_history=get(decision_record,"history_projection_version",0)>=1)
             coverage=get(decision_record,"context_coverage",nothing)
             gain=frontier_binding_gain(exploration_frontier,relations,coverage;changes=learning_changes)
             isnothing(gain) || (observation=merge(observation,(frontier_binding_gain=gain,)))
@@ -1405,7 +1405,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
     action_domain_version==1 && (record["action_domain_coverage_version"]=1)
     history_input_carrier_version==2 && (record["history_input_carrier_version"]=2)
-    history_projection_version==1 && (record["history_projection_version"]=1)
+    history_projection_version>=1 && (record["history_projection_version"]=history_projection_version)
     action_object_contract_version>=5 && (record["action_object_contract_version"]=action_object_contract_version)
     receipt_endpoint_reuse_version!=0 && (record["receipt_endpoint_reuse_version"]=receipt_endpoint_reuse_version)
     if compatible_service_votes
@@ -1574,8 +1574,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         typed_prediction_training_reader(store_path(rec.store,"publication")) : nothing
     qualify_projected_effects=typed_control_sources && get(session_contract,"projected_effect_qualification_version",0)==1
     projected_receipt_successor_version=get(session_contract,"projected_receipt_successor_version",0)
-    read_projected_receipts=qualify_projected_effects && projected_receipt_successor_version in (1,2)
-    adopt_projected_receipts=read_projected_receipts && projected_receipt_successor_version==2
+    read_projected_receipts=qualify_projected_effects && projected_receipt_successor_version in (1,2,3)
+    adopt_projected_receipts=read_projected_receipts && projected_receipt_successor_version>=2
     learned_goal_plans=qualify_projected_effects && get(session_contract,"public_goal_plan_version",0)==2
     compare_parent_predictions=!isnothing(prediction_training) && get(session_contract,"parent_prediction_comparison_version",0)==1
     residual_omission_version=get(session_contract,"residual_omission_contract",0)
@@ -1757,7 +1757,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             hasproperty(r,:suspended) && !isnothing(r.suspended.repair))
         program_continuations = Iterators.flatten((values(program_frontier),suspended))
         successor_readers=read_projected_receipts || check_preparation_receipts ? receipt_successor_readers(relations,
-            ref->experiment_event(rec.store,ref),e->experiment_entry(rec.store,e),rec.next_sequence,goal_history_width(knowledge)) : nothing
+            ref->experiment_event(rec.store,ref),e->experiment_entry(rec.store,e),rec.next_sequence,goal_history_width(knowledge);
+            partitioned=projected_receipt_successor_version>=3) : nothing
         receipt_successors=read_projected_receipts ? successor_readers.successor : nothing
         receipt_census=check_preparation_receipts ? successor_readers.preparation : nothing
         effect_evidence=(;sequence_by_event=rec.sequence_by_event,
@@ -2243,19 +2244,22 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 haskey(knowledge.projections.abstraction_trials,event) && push!(plan_reads,event)
             end
             trace=isnothing(learned_preparation) ? projected_trace(goal_cursor) : policy_note["steps"]
-            for step in trace
-                append!(plan_reads,get(step,"support_reads",()))
+            projected_support_reads!(plan_reads,trace)
+            # A suffix can acquire new witnesses for the same visible classes.
+            # Retain both the original proof and the current dispatch evidence.
+            branches=get(item,:projected_choices,())
+            if any(b->hasproperty(get(b.contract,:receipt_successor,nothing),:partition),branches)
+                for branch in branches
+                    append!(plan_reads,branch.contract.coverage.reads)
+                end
+                if !isnothing(policy_note) && !haskey(policy_note,"projected_choices")
+                    policy_note["projected_choices"]=[projection_record(b.contract,last(obs.frames)) for b in branches]
+                end
             end
             if !isnothing(policy_note)
                 policy_note["projected_state"]=goal_cursor.state
                 policy_note["projected_steps_sha256"]=semantic_hash(trace)
                 hasproperty(selected,:receipt_goal) && (policy_note["receipt_goal"]=selected.receipt_goal)
-            end
-            for step in trace, proof in get(step,"control_proofs",())
-                push!(plan_reads,proof.control_validation.event)
-            end
-            for step in trace, source in get(get(step,"receipt_successor",(;)),:sources,())
-                append!(plan_reads,[source.before,source.event])
             end
         end
         isnothing(live_history) || append!(plan_reads,live_history.reads)
@@ -2332,18 +2336,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                     end
                 end
                 if !isnothing(program_forecast.continuation)
-                    for step in program_forecast.continuation
-                        append!(plan_reads,get(step,"support_reads",()))
-                    end
+                    projected_support_reads!(plan_reads,program_forecast.continuation)
                     rules = Set(step["rule"] for step in program_forecast.continuation)
                     for model in knowledge.active
                         model.rule.id in rules && append!(plan_reads,recovery_reads(rec,model))
-                    end
-                    for step in program_forecast.continuation, proof in get(step,"control_proofs",())
-                        push!(plan_reads,proof.control_validation.event)
-                    end
-                    for step in program_forecast.continuation, source in get(get(step,"receipt_successor",(;)),:sources,())
-                        append!(plan_reads,[source.before,source.event])
                     end
                 end
             end
@@ -2542,7 +2538,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         contracts = freeze_question_contracts(arbitration,item,rec.before_ref,decision_record["adopted_proofs"],relation_task;
             circuit=get(decision_record,"circuit_prediction",nothing),history=get(decision_record,"history_prediction",nothing),
             program_numeric=isnothing(program_note) ? nothing : get(program_note,"numeric_step",nothing),spatial_probe,prefix_queries,control_use,
-            control_uses_by_question=control_collection ? frozen_controls.uses : nothing)
+            control_uses_by_question=control_collection ? frozen_controls.uses : nothing,history_projection_version)
         if !isempty(contracts)
             if isnothing(prediction)
                 prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}("model_version"=>"public-question",
@@ -2779,7 +2775,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         isnothing(diagnosis_request) || (decision_record["window_construction_request"]=diagnosis_request)
         action_object_contract_version>=5 && (decision_record["action_object_contract_version"]=action_object_contract_version)
         history_input_carrier_version==2 && (decision_record["history_input_carrier_version"]=2)
-        history_projection_version==1 && (decision_record["history_projection_version"]=1)
+        history_projection_version>=1 && (decision_record["history_projection_version"]=history_projection_version)
         receipt_endpoint_reuse_version!=0 && (decision_record["receipt_endpoint_reuse_version"]=receipt_endpoint_reuse_version)
         # The isolated probe path above has its own independent dispatch.
         # Never publish an ordinary decision built before a pending fit.

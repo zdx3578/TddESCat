@@ -1,5 +1,22 @@
 using Test, TddESCat
 
+@testset "同一守卫保留不同来源，合取时才选互斥证书" begin
+    choose=TddESCat.guard_parent_certificate
+    first_proof=(;certificate="a",reads=["x","y"])
+    second=(;certificate="b",reads=["u","v"])
+    third=(;certificate="c",reads=["z","w"])
+    operand=(;first_proof...,origins=[first_proof,second,third])
+    uses(keys...)=Dict("reads"=>collect(keys))
+    @test choose(operand,[nothing,nothing])=="a"
+    @test choose(operand,[nothing,uses("y")])=="b"
+    @test choose(operand,[uses("u"),uses("x")])=="c"
+    @test isnothing(choose(operand,[uses("u","x","w")]))
+    @test isnothing(choose(operand,[uses()]))
+    @test choose(first_proof,[uses("u")])=="a"
+    @test isnothing(choose(first_proof,[uses("x")]))
+    @test isnothing(choose((;certificate="unread"),[uses("x")]))
+end
+
 @testset "计数描述的闭包、删项反例与未读行" begin
     G=TddESCat
     counts=[[1,2,0,1],[1,2,0,2],[2,2,0,3],[1,3,0,1],[1,2,1,1],nothing]
