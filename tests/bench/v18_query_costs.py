@@ -517,8 +517,8 @@ def checked_query_costs(public, refs, original, actions, sequence, outputs):
             if target in outputs:
                 work["consumer_matches"] += 1
                 outstanding.discard(target)
-            elif kind == "count_distinct" and comparison is not None:
-                comparison, gap = None, "no_confirmed_count_read"
+            elif kind in ("count_distinct","three_join") and comparison is not None:
+                comparison, gap = None, "no_confirmed_count_read" if kind == "count_distinct" else "no_confirmed_join_read"
             if family is not None:
                 n = detail["trial"]
                 require(natural(n) and n>0 and n not in trials[family], "Repeated physical trial")

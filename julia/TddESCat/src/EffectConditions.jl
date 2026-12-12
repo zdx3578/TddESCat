@@ -204,12 +204,16 @@ function effect_guard_predictions(atoms,fragments,frame,history;transients=nothi
                         row=merge(row,(method_generation=application["generation"],))
                         if application["generation"]["kind"]=="first_generation"
                             generation=expression.certificate["guard_generation"]
-                            row=merge(row,(method_origin=(scope=generation["scope"],
-                                operators=application["term"]["operators"]),))
+                            origin=(scope=generation["scope"],operators=application["term"]["operators"])
+                            ordering_reads=guard_ordering_reads(generation,application["generation"]["order"])
+                            isempty(ordering_reads) || (origin=merge(origin,(;ordering_reads)))
+                            row=merge(row,(method_origin=origin,))
                         end
                     end
                 end
                 hasproperty(answers[id],:count_reads) && (row=merge(row,(count_reads=answers[id].count_reads,)))
+                hasproperty(answers[id],:join_reads) && (row=merge(row,(join_reads=answers[id].join_reads,)))
+                hasproperty(answers[id],:guard_program) && (row=merge(row,(guard_program=answers[id].guard_program,)))
                 return binding isa CountRelationBinding ? merge(row,(count_domain=binding.instance,members=binding.members)) : row
             end
             return [(;tree=(;port=slot,definition=id),truth=answers[id].verdict,

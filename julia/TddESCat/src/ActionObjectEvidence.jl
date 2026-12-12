@@ -164,7 +164,7 @@ function withdraw_action_object_reads!(index,previous,version,event;models=nothi
 end
 
 function apply_action_object_revision!(index, original, event, evidence;historical_reads=(),interpretation_reads=false,
-                                       scoped_interpretations=false,dynamic_interpretations=false)
+                                       scoped_interpretations=false,dynamic_interpretations=false,training=nothing)
     original.event==evidence.source || error("Interpretation is detached from the original action")
     id=action_object_owner(original.event)
     owner=index.owners[id]
@@ -203,6 +203,7 @@ function apply_action_object_revision!(index, original, event, evidence;historic
                     delete!(phases,key)
                 else
                     phases[key]=(;interpretation...,version)
+                    isnothing(training) || (phases[key]=merge(phases[key],(;training)))
                 end
                 next=merge(next,(;phase_interpretations=phases))
             elseif dynamic_interpretations && evidence.kind=="joint_object_role_interpretation"
@@ -217,6 +218,7 @@ function apply_action_object_revision!(index, original, event, evidence;historic
                     origin=only(r.origin for r in evidence.assignments if r.reading=="compatible")
                     roles[key]=(;evidence.context,evidence.scope,origin,expected=evidence.observed_anchors,
                         issued_at=event["event_id"],issued_sequence=event["sequence"],version)
+                    isnothing(training) || (roles[key]=merge(roles[key],(;training)))
                 end
                 next=merge(next,(;role_interpretations=roles))
             end
@@ -243,8 +245,12 @@ function action_object_joint_cases(premise, answer)
     end
 end
 
+phase_training_refs(q) = sort!(unique!(String[r for s in q.sources for r in (s.before,s.event)]))
+role_training_refs(probe) = sort!(unique!(String[probe.reads;get(something(probe.validation,(;)),:reads,String[])]))
+
 function action_object_revisions!(index,event,history,contracts,phase_answers,role_answers;interpretation_reads=false,
-                                  scoped_interpretations=false,dynamic_interpretations=false,history_distinction=nothing)
+                                  scoped_interpretations=false,dynamic_interpretations=false,history_distinction=nothing,
+                                  track_training=false)
     revisions=NamedTuple[]
     function previous_source(ref)
         found=get(index.owners,action_object_owner(ref),nothing)
@@ -281,6 +287,7 @@ function action_object_revisions!(index,event,history,contracts,phase_answers,ro
         observed=answer.observed
         verdicts=[(;kind=string(v.kind),v.version,result=string(v.result)) for v in observed.verdicts]
         references=sort!(unique([s.event for s in q.sources]))
+        training=track_training ? phase_training_refs(q) : nothing
         for ref in [references;event["event_id"]]
             source=previous_source(ref)
             isnothing(source) && error("Resolved phase contrast lost its recorded action")
@@ -292,7 +299,7 @@ function action_object_revisions!(index,event,history,contracts,phase_answers,ro
             interpretation_reads && (evidence=merge(evidence,(;q.context)))
             dynamic_interpretations && (evidence=merge(evidence,(;q.distinction)))
             revision=apply_action_object_revision!(index,source,event,evidence;
-                interpretation_reads,scoped_interpretations,dynamic_interpretations)
+                interpretation_reads,scoped_interpretations,dynamic_interpretations,training)
             isnothing(revision) || push!(revisions,revision)
         end
     end
@@ -311,6 +318,7 @@ function action_object_revisions!(index,event,history,contracts,phase_answers,ro
         assignments=action_object_joint_cases(premise,answer)
         validation=get(something(probe.validation,(;)),:reads,String[])
         dependencies=sort!(unique([probe.reads;validation;premise.version;contract.question]))
+        issuing_refs=track_training ? role_training_refs(probe) : nothing
         current=previous_source(answer.event)
         isnothing(current) && error("A joint role interpretation needs the confirmed consumer receipt")
         for source in (training,current)
@@ -323,7 +331,7 @@ function action_object_revisions!(index,event,history,contracts,phase_answers,ro
                 evidence=merge(evidence,(;premise.context,distinction=probe.action_object.distinction))
             end
             revision=apply_action_object_revision!(index,source,event,evidence;
-                interpretation_reads,scoped_interpretations,dynamic_interpretations)
+                interpretation_reads,scoped_interpretations,dynamic_interpretations,training=issuing_refs)
             isnothing(revision) || push!(revisions,revision)
         end
     end
@@ -390,9 +398,69 @@ function settle_action_object_role_reads!(index,event,contracts,role_answers)
     return uses
 end
 
+# Every frozen reader contributes to the denominator, even when no complete
+# interpretation can be consumed. Recover the version's original training set
+# before this receipt can replace it or retire just one of its phase models.
+function action_object_stability(index,event,groups,contracts,phase_answers,role_answers,uses)
+    ref=event["event_id"]
+    haskey(groups,ref) || error("Action–object probe has no confirmation group")
+    group=confirmation_group(groups,ref)
+    rows=NamedTuple[]
+    for c in contracts
+        probe=get(c,:role_binding_probe,nothing)
+        read=get(c,:action_object_read,nothing)
+        if !isnothing(read)
+            stage=length(read.expected)==1 ? "endpoint_phase" : "ordered_phase"
+            definition=read.model
+            training=phase_training_refs(c.public_query)
+            current=current_action_object_phase
+            answer=get(phase_answers,read.scope,nothing)
+            !isnothing(answer) && answer.observed.event==ref && answer.observed.response_blob==event["response_blob"] ||
+                error("Missing original phase settlement for an action–object reader")
+            values=answer.observed.values
+            length(values)==length(read.expected)>0 || error("Ordered interpretation changed its phase domain")
+            missing=[i-1 for i in eachindex(values) if isnothing(values[i])]
+            result=string(phase_prediction_result(read.expected,values))
+        elseif !isnothing(probe) && hasproperty(probe.premise,:joint) && !isnothing(probe.action_object.read)
+            read=probe.action_object.read
+            stage="joint_role_final"
+            definition=read.origin
+            training=role_training_refs(probe)
+            current=current_action_object_role
+            answer=get(role_answers,c.question,nothing)
+            !isnothing(answer) && answer.event==ref && answer.scope==read.scope && answer.group==group ||
+                error("Missing original joint-role settlement for an action–object reader")
+            missing=answer.window.readable ? Int[] : [answer.window.index]
+            result=!isempty(missing) ? "unread" : answer.anchors==read.expected ? "supported" : "refuted"
+        else
+            continue
+        end
+        state=index.owners[action_object_owner(read.source)].origin
+        issued=current(state,read.context,read.scope)
+        issued.version==read.version && issued.issued_sequence<event["sequence"] &&
+            read.before_ref==event["before_ref"] && read.action==event["action"] ||
+            error("Action–object probe detached from the pre-action interpretation")
+        refs=sort!(unique!([training;issued.training;read.reads]))
+        source_groups=sort!(unique!([confirmation_group(groups,r) for r in refs]))
+        purpose=(;reason=string(c.reason),selected_control=!isnothing(get(c,:control_use,nothing)))
+        identity=semantic_hash([stage,purpose,read.unit,read.version,read.context,read.scope,read.action,definition,read.expected])
+        consumer=nothing
+        if isempty(missing)
+            use=only(u for u in uses if u.question==c.question && u.version==read.version)
+            use.result==result || error("Action–object stability verdict differs from the actual reader")
+            consumer=use.consumer
+        end
+        push!(rows,(;event=ref,c.question,group,source_groups,source_outside=group ∉ source_groups,
+            stage,purpose,identity,read.source,read.issued_at,read.version,read.scope,read.action,
+            inputs=semantic_hash(refs),result,missing,consumer))
+    end
+    return (;version=1,rows)
+end
+
 function record_action_object!(index, before, after, pattern, decision, history, contracts, phase_answers;
                                role_answers=(;),interpretation_reads=false,scoped_interpretations=false,
-                               dynamic_interpretations=false,history_distinction=nothing,endpoint_view=nothing)
+                               dynamic_interpretations=false,history_distinction=nothing,endpoint_view=nothing,
+                               stability_groups=nothing)
     observation=action_object_observation(pattern,before,after,decision;endpoint_view)
     source, initial=observation.source,observation.initial
     id=action_object_owner(source.event)
@@ -403,9 +471,13 @@ function record_action_object!(index, before, after, pattern, decision, history,
     if dynamic_interpretations
         append!(uses,settle_action_object_role_reads!(index,after.event,contracts,role_answers))
     end
+    track_training=!isnothing(stability_groups)
+    stability=track_training ? action_object_stability(index,after.event,stability_groups,
+        contracts,phase_answers,role_answers,uses) : nothing
     revisions=action_object_revisions!(index,after.event,history,contracts,phase_answers,role_answers;
-        interpretation_reads,scoped_interpretations,dynamic_interpretations,history_distinction)
+        interpretation_reads,scoped_interpretations,dynamic_interpretations,history_distinction,track_training)
     result=(;contract_version=1,observation...,revisions)
+    track_training && (result=merge(result,(;stability)))
     return interpretation_reads ? merge(result,(;interpretation_uses=uses)) : result
 end
 

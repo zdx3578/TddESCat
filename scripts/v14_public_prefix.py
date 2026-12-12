@@ -788,7 +788,7 @@ def freeze_prefix(public, destination, selected):
             transfer(joint_composition_path(ref))
             joint_compositions.add(ref)
 
-    def copy_count_operation(link):
+    def copy_count_operation(link, *, join=False):
         ref = link["operation"]
         while True:
             if not isinstance(ref, str) or not re.fullmatch(r"[a-f0-9]{64}", ref):
@@ -800,7 +800,9 @@ def freeze_prefix(public, destination, selected):
             if hashlib.sha256(raw).hexdigest() != ref:
                 raise ValueError("Frozen count operation changed")
             count_receipts.add(ref)
-            ref = json.loads(raw)["body"]["count_update"].get("before_operation")
+            body = json.loads(raw)["body"]
+            ref = (body.get("join",{}).get("maintenance",{}).get("previous") if join else
+                   body["count_update"].get("before_operation"))
             if ref is None:
                 break
 
@@ -951,6 +953,9 @@ def freeze_prefix(public, destination, selected):
                     if not isinstance(reader, dict):
                         continue
                     links = reader.get("count_reads", ())
+                    for link in reader.get("join_reads", ()):
+                        if link.get("operation") is not None:
+                            copy_count_operation(link, join=True)
                     if not links and not (count_dependencies and reader.get("truth") in ("proven","disproven")):
                         continue
                     ref = reader["certificate"]

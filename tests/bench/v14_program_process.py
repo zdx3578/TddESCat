@@ -79,6 +79,7 @@ class Evidence:
         self.program_dimensions = defaultdict(set)
         self.count_updates = Counter()
         self.join_updates = Counter()
+        self.join_consumers = []
         self.distinction_uses = []
         self.literal_batches = Counter()
         self.query_actions = {}
@@ -950,13 +951,13 @@ def checked_count_unresolved(info):
                "Grouped count did not identify its unresolved method obligation")
 
 
-def count_dependency_version(public):
+def count_dependency_version(public, field="count_dependency_version"):
     try:
         data, _ = read_public_file(public, "learning/session.json")
     except FileNotFoundError:
         return 0
-    version = json.loads(data).get("count_dependency_version", 0)
-    verify(type(version) is int and version in (0, 1), "Unsupported count dependency contract")
+    version = json.loads(data).get(field, 0)
+    verify(type(version) is int and version in (0, 1), "Unsupported relation dependency contract")
     return version
 
 
@@ -1389,7 +1390,7 @@ def count_operand_patterns(descriptor, widths, pattern):
     return ranges
 
 
-def required_count_terms(entry, operators, definitions, signature):
+def required_count_terms(entry, operators, definitions, signature, *, kind="CountDistinct"):
     """Expand only used definitions, preserving the consumer's bound scene slot."""
     from tests.bench.v16_relation_evidence import term_text
 
@@ -1403,7 +1404,7 @@ def required_count_terms(entry, operators, definitions, signature):
         return dict(kind="Call", operator=name, args=args)
 
     terms = {}
-    if any((op.get("descriptor") or {}).get("kind") == "CountDistinct" for op in operators.values()):
+    if any((op.get("descriptor") or {}).get("kind") == kind for op in operators.values()):
         widths = {s["id"]:len(s["descriptor"]["columns"]) for s in signature["sorts"]
                   if (s.get("descriptor") or {}).get("kind") == "relation"}
         root = expand(entry["definition"]["body"], [dict(kind="Param", index=0)])
@@ -1414,7 +1415,7 @@ def required_count_terms(entry, operators, definitions, signature):
             desc = op["descriptor"]
             if desc["kind"] == "Atom":
                 continue
-            if desc["kind"] == "CountDistinct":
+            if desc["kind"] == kind:
                 term = term_text(node, ["$0"])
                 terms.setdefault(term,dict(operands=node["args"],whole=key([None]*len(pattern)),ranges=set()))
                 terms[term]["ranges"].add(key(pattern))
@@ -1457,13 +1458,18 @@ def count_guard_tables(grouping, tables, domain):
                         for i, value in enumerate(row)) for row in rows} for name, rows in tables.items()}
 
 
-def checked_count_consumers(public, decision, check, prediction, event, prior, *, on_distinction=None):
+def checked_count_consumers(public, decision, check, prediction, event, prior, *, on_distinction=None, on_joins=None):
+    from tests.bench.v18_join_consumers import checked_guard_joins, guard_program, join_consumption, operation_reader
     from scripts.v14_public_validation import QUANTITY_OUTPUT_ATOMS, open_effect_registry, read_open_effect_value, typed_output_read_scopes
     from tests.bench.v14_construction_process import components
-    from tests.bench.v16_relation_evidence import component_relations, guard_method_replay, guard_registry
+    from tests.bench.v16_relation_evidence import component_relations, guard_method_replay
 
     guards, checked = {}, set()
     dependency = count_dependency_version(public)
+    joins = count_dependency_version(public, "join_dependency_version")
+    verify(not joins or dependency, "Join readers need the original guard dependency contract")
+    join_reads = set()
+    read_join = operation_reader(public, event["before_ref"]) if joins else None
     read_counts, adopted_counts = set(), set()
     distinctions = {}
     adopted = {proof["query_ref"] for proof in decision.get("adopted_proofs", ()) if proof.get("kind") == "effect"}
@@ -1538,7 +1544,8 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
         output = query.get("output_count_reads", ())
         relations = query.get("relation_reads") or ()
         guard_rows = [row for row in relations if isinstance(row, dict) and
-                      (row.get("count_reads") or dependency and row.get("truth") in ("proven", "disproven"))]
+                      (row.get("count_reads") or row.get("join_reads") or
+                       dependency and row.get("truth") in ("proven", "disproven"))]
         expression = query.get("expression") or {}
         plan_head = (query.get("output_reads") or [{}])[0]
         expected = {}
@@ -1589,14 +1596,17 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
                        "CountDistinct guard certificate changed")
                 guards[certificate] = packet
             packet = guards[certificate]
-            if not row.get("count_reads") and not uses_count(packet["signature"]):
+            verify(joins or not (row.get("join_reads") or row.get("guard_program")), "Unversioned guard join read")
+            if not joins and not row.get("count_reads") and not uses_count(packet["signature"]):
                 continue
             candidate = next((item for item in packet["certificate"]["candidates"] if item["entry"]["stable_id"] == row["definition"]), None)
             verify(candidate is not None, "CountDistinct guard definition is not in its published certificate")
-            operators, definitions = guard_registry(packet,candidate["entry"])
+            program, operators, definitions = guard_program(row,packet,candidate)
             if dependency:
                 terms = required_count_terms(candidate["entry"], operators, definitions, packet["signature"])
-                if not terms and not row.get("count_reads"):
+                join_terms = required_count_terms(candidate["entry"], operators, definitions, packet["signature"],
+                                                  kind="Join") if joins else {}
+                if not terms and not row.get("count_reads") and not join_terms and not row.get("join_reads"):
                     continue
                 connectivity = candidate["connectivity"]
                 domain = packet["certificate"].get("count_domain")
@@ -1609,13 +1619,19 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
                 view = ("color-support-" + semantic_digest(sorted(row["support"])) if domain is None else
                         "count-domain-" + semantic_digest([domain, sorted((sorted(m) for m in row["members"]), key=key)]))
                 verify(all(operation(link)["scope"] == ["visible-frame",before,"components-exact",view,"before"]
-                           for link in row["count_reads"]), "CountDistinct guard changed its bound role")
+                           for link in row.get("count_reads", ())), "CountDistinct guard changed its bound role")
+                if joins:
+                    selected = row.get("join_reads", ())
+                    checked_guard_joins(selected,join_terms,operators,definitions,bound,view,before,
+                                        program,read_join)
+                    join_reads.update((ref,row["definition"],certificate,row.get("port"),link["term"],
+                                       link["kind"],link["operation"]) for link in selected)
             verify(row["truth"] in ("proven","disproven") and
                    guard_method_replay(packet,candidate,prior["frame"][-1],row,components) == row["truth"],
                    "CountDistinct guard lost its original bound query")
-            for link in row["count_reads"]:
+            for link in row.get("count_reads", ()):
                 info = operation(link)
-                checked_count_read(link,info,before,"observation",candidate["program"],
+                checked_count_read(link,info,before,"observation",program,
                                    packet["signature"],operators,definitions)
                 links.append(reader("guard",(ref,row["definition"],certificate,row.get("port"),link["operation"]),info))
         read_counts.update(links)
@@ -1626,6 +1642,8 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
         on_distinction(dict(event=event["event_id"],before=before,domain="computation",consumer=consumer,
                             question=address[0],reader=list(address[1:-1]),operation=address[-1],method=method,
                             adopted=read in adopted_counts,cover=cover,stage=stage))
+    if join_reads and on_joins is not None:
+        on_joins(*join_consumption(join_reads,adopted,settled))
     return read_counts, adopted_counts
 
 
@@ -2209,8 +2227,7 @@ def operation_evidence(public,state,sequence,*,original_sources=None,costs_only=
             if op=="JoinFragment":
                 verify(readable, "Three-input join used unread public sources")
                 checked_three_join(info, cutoff)
-                if info["fragment"]["version"] == "exact-row-triples/v2":
-                    state.query_outputs.add(("three_join",cutoff,path.stem))
+                # Execution alone cannot identify which guard read the delivered result.
                 state.record("P10","join",identity)
                 continue
             if op in ("CountDistinct","CountDistinctUnresolved") and "count_query" in info:
@@ -2353,11 +2370,17 @@ def operation_evidence(public,state,sequence,*,original_sources=None,costs_only=
 
 
 def record_query_consumers(public, state, event, prior, dec, check, pred):
-    """Use only ordinary delivered counts and literal votes from the confirmed decision."""
+    """Use only confirmed consumers of counts, guard joins and literal votes."""
     state.query_actions[event["before_ref"]] = (len(state.query_actions)+1,event["command_ref"])
     if dec.get("effect_declarations"):
+        def joins(totals, deliveries):
+            state.join_consumers.append(dict(event=event["event_id"],counts=dict(totals)))
+            state.join_updates.update(totals)
+            state.query_outputs.update((kind,event["before_ref"],op) for kind,op in deliveries if kind=="three_join")
+
         count_reads, count_adoptions = checked_count_consumers(public,dec,check,pred,event,prior,
-                                                               on_distinction=state.distinction_uses.append)
+                                                               on_distinction=state.distinction_uses.append,
+                                                               on_joins=joins)
         for reader, read_ in count_reads:
             state.count_updates["ordinary_"+reader+"_read"]+=1
             state.query_outputs.add(("count_distinct",event["before_ref"],read_[-1]))

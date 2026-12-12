@@ -264,9 +264,13 @@ class CapabilityEvidence:
                           withdrawn_by=use.get("retired_by", []))
             hit = use.get("first_guard_read")
             if hit and hit["changed"]:
+                condition = hit.get("transfer")
+                comparison = {} if not condition else dict(binding_transfer=dict(
+                    **condition, exact_baseline=hit["exact"],
+                    evaluations_saved=hit["transfer_delta"] if reading["first"] else None))
                 self.mark("search_order_read", status, **origin, method=hit["method"],
                           evaluations_saved=hit["delta"] if reading["first"] else None,
-                          first_read=reading["first"])
+                          first_read=reading["first"], **comparison)
         for use in constructions:
             if use["purpose"] not in ("control", "prediction"):
                 continue

@@ -175,7 +175,8 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage",
                  "action_domain_coverage_version", "abstract_query_obligations", "receipt_endpoint_reuse_version",
-                 "action_object_contract_version", "history_input_carrier_version", "history_projection_version")
+                 "action_object_contract_version", "action_object_stability_version",
+                 "history_input_carrier_version", "history_projection_version")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -265,6 +266,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         before.event["event_id"] == decision_record["before_ref"] == event["before_ref"] ||
         error("Frozen decision and confirmed intervention differ")
     action_object_version=get(ticket,:action_object_contract_version,0)
+    stability_version=get(ticket,:action_object_stability_version,0)
+    if stability_version!==0 || haskey(decision_record,"action_object_stability_version")
+        stability_version===1 && action_object_version===6 &&
+            get(decision_record,"action_object_stability_version",nothing)===1 ||
+            error("Frozen action–object stability contract differs from its ticket")
+    end
     if action_object_version>=5 || haskey(decision_record,"action_object_contract_version")
         get(decision_record,"action_object_contract_version",nothing)===action_object_version ||
             error("Action–object version differs between the frozen decision and receipt ticket")
@@ -1024,7 +1031,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             after_regions.pattern,ticket.decision_sha256,action_object_history,contracts,phase_responses;
             role_answers=action_object_version>=2 ? role_bindings : (;),interpretation_reads=action_object_version>=3,
             scoped_interpretations=action_object_version>=4,dynamic_interpretations=action_object_version>=5,
-            history_distinction=action_object_history_distinction,endpoint_view)
+            history_distinction=action_object_history_distinction,endpoint_view,
+            stability_groups=stability_version==1 ? confirmations.seen : nothing)
         phase_response=get(something(relation_feedback,(;)),:phase_response,nothing)
         reuse=receipt_endpoint_reuse(endpoint_view,phase_response,check_record["action_object_unit"])
         isnothing(reuse) || (check_record["receipt_endpoint_reuse"]=reuse)
@@ -1369,6 +1377,7 @@ end
 
 function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false,compatible_service_votes=false,
                                   action_domain_version=0,action_object_contract_version=0,visual_preparation_version=0,
+                                  action_object_stability_version=0,
                                   receipt_endpoint_reuse_version=0,history_input_carrier_version=0,history_projection_version=0)
     isempty(state.intervention_closure.unfinished) && return nothing
     obs=entry.observation
@@ -1408,6 +1417,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
     history_input_carrier_version==2 && (record["history_input_carrier_version"]=2)
     history_projection_version>=1 && (record["history_projection_version"]=history_projection_version)
     action_object_contract_version>=5 && (record["action_object_contract_version"]=action_object_contract_version)
+    action_object_stability_version==1 && (record["action_object_stability_version"]=1)
     receipt_endpoint_reuse_version!=0 && (record["receipt_endpoint_reuse_version"]=receipt_endpoint_reuse_version)
     if compatible_service_votes
         record["task_arbitration"]=merge(record["task_arbitration"],(;service_vote_version=1,ar.ranking_ready))
@@ -1433,7 +1443,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         confirmation=state.confirmations.pending,
         comparison_context=relation_context(obs),decision=(;view.groups,ranked=[(;action)]),
         arbitration=(;receipt.choice,ar.round,ar.ready,ar.served,ar.blocked,ar.endpoint_blocked,contracts),
-        cognitive_independence,action_object_contract_version,visual_preparation_version,
+        cognitive_independence,action_object_contract_version,action_object_stability_version,visual_preparation_version,
         dispatch_scope=(;before,command=action_key(action),remaining,grants=()))
     return (;ticket,prediction)
 end
@@ -1610,6 +1620,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     scoped_role_controls=role_version>=2
     click_evidence=get(session_contract,"click_binding_version",0)==1
     action_object_contract_version=get(session_contract,"action_object_contract_version",0)
+    action_object_stability_version=get(session_contract,"action_object_stability_version",0)
+    action_object_stability_version===0 || (action_object_stability_version===1 && action_object_contract_version===6 &&
+        get(session_contract,"cognitive_closure_version",0)>=29) || error("Unsupported action–object stability contract")
     history_input_carrier_version=get(session_contract,"history_input_carrier_version",0)
     history_projection_version=get(session_contract,"history_projection_version",0)
     receipt_endpoint_reuse_version=get(session_contract,"receipt_endpoint_reuse_version",0)
@@ -1673,6 +1686,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             may_interleave=frozen || all(timed_dispatch_exception,values(intervention_closure.unfinished))
             probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;
                 click_evidence,compatible_service_votes,action_domain_version,action_object_contract_version,
+                action_object_stability_version,
                 visual_preparation_version,receipt_endpoint_reuse_version,history_input_carrier_version,history_projection_version) : nothing
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
@@ -2788,6 +2802,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         diagnosis_request=active_window_construction_request(window_requests,knowledge,obs)
         isnothing(diagnosis_request) || (decision_record["window_construction_request"]=diagnosis_request)
         action_object_contract_version>=5 && (decision_record["action_object_contract_version"]=action_object_contract_version)
+        action_object_stability_version==1 && (decision_record["action_object_stability_version"]=1)
         history_input_carrier_version==2 && (decision_record["history_input_carrier_version"]=2)
         history_projection_version>=1 && (decision_record["history_projection_version"]=history_projection_version)
         receipt_endpoint_reuse_version!=0 && (decision_record["receipt_endpoint_reuse_version"]=receipt_endpoint_reuse_version)
@@ -2835,7 +2850,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             learn_projected_changes=projected_distinction_version>=5,
             history_protocol_learning=get(session_contract,"history_protocol_learning_version",0),
             effect_read_grouping=get(session_contract,"effect_read_grouping_version",0)==1,
-            decision=decision_input,action_object_contract_version,visual_preparation_version,
+            decision=decision_input,action_object_contract_version,action_object_stability_version,visual_preparation_version,
             arbitration=service_ticket,cognitive_independence,dispatch_scope)
         joint_goal_plans && (ticket=merge(ticket,(;joint_goal_plans)))
         checkpoint(entry,ticket)

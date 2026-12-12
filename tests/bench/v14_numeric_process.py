@@ -843,6 +843,64 @@ def guard_binding_order(default, sources, scope, *, version=1):
     return sorted(range(1, len(default) + 1), key=lambda i: -scores[i-1])
 
 
+def guard_binding_distinction(default, sources, scope, sequence, inputs, *, previous=None):
+    """Rebuild an applicability condition from the prior calls, never the new labels."""
+    from scripts.v14_public_validation import minimal_distinction_cover
+
+    width = len(default[0])
+    if width < 2:
+        return None
+    calls = dict(enumerate(sources, 1))
+    independent = {i for i, r in calls.items()
+                   if r["sequence"] < sequence and r["scope"] != scope and r["reads"]
+                   and inputs.isdisjoint((r["before"], r["event"], *r["reads"]))}
+    positive = [i for i in independent if calls[i]["status"] == "supported"]
+    positive.sort()
+    if len(positive) < 2:
+        return None
+    anchor = calls[positive[0]]
+    peer = next((i for i in positive if calls[i]["scope"] != anchor["scope"]
+                 and calls[i]["operators"] != anchor["operators"] and calls[i]["event"] != anchor["event"]
+                 and calls[i]["event"] not in anchor["reads"] and anchor["event"] not in calls[i]["reads"]), None)
+    confirmed = {calls[i]["event"] for i in positive}
+    negatives = [i for i, r in calls.items()
+                 if i in independent and r["status"] == "refuted" and r["event"] not in confirmed]
+    if peer is None or not negatives:
+        return None
+    common = {j+1: col[0] for j, col in enumerate(zip(*(calls[i]["operators"] for i in positive), strict=True))
+              if len(set(col)) == 1}
+    clauses = [[j for j in common if calls[i]["operators"][j-1] != common[j]] for i in negatives]
+    cover = minimal_distinction_cover(clauses, negatives)
+    selected = cover["selected"]
+    arguments = [common[j] for j in selected]
+
+    def accepts(binding):
+        return [binding[j-1] for j in selected] == arguments
+
+    prior = {tuple(r["operators"]) for r in sources}
+    recorded = [i for i, b in enumerate(default, 1) if tuple(b) in prior]
+    if previous is None:
+        previous = recorded
+    if (previous != sorted(set(previous)) or not set(recorded).issubset(previous)
+            or any(type(i) is not int or not 1 <= i <= len(default) for i in previous)):
+        raise ValueError("Guard transfer counted a known binding as new")
+    known = set(previous)
+    veto, matches = [], []
+    if selected:
+        veto = [i for i, r in calls.items() if r["status"] == "refuted" and accepts(r["operators"])]
+        if not veto:
+            matches = [i for i, b in enumerate(default, 1) if i not in known and accepts(b)]
+    return dict(positive=positive, witnesses=[positive[0], peer], arguments=arguments,
+                previous=previous, cover=cover, veto=veto, matches=matches)
+
+
+def guard_ordering_reads(search, order):
+    if search["version"] < 3:
+        return []
+    return sorted({ref for block in search["schedules"] if block["advanced"] and order in block["attempted"]
+                   for row in block["sources"] for ref in (row["event"], row["before"], *row["reads"])})
+
+
 def guard_read_origin(seen, scope, port, program, purpose, event, joint):
     """Resolve the first ordinary read separately from the first read for each purpose."""
     purposes = seen.setdefault((scope, port, program), {})
@@ -884,7 +942,11 @@ def guard_search_comparison(schedule, proposals):
     original = first_hit(sorted(by_index))
     applied = first_hit(schedule["order"])
     delta = original["evaluations"] - applied["evaluations"] if original else None
-    return dict(original=original, applied=applied, delta=delta, evaluated=len(outcomes))
+    result = dict(original=original, applied=applied, delta=delta, evaluated=len(outcomes))
+    if "exact_order" in schedule:
+        exact = first_hit(schedule["exact_order"])
+        result.update(exact=exact, transfer_delta=exact["evaluations"] - applied["evaluations"] if exact else None)
+    return result
 
 
 def checked_guard_costs(info):
@@ -996,7 +1058,7 @@ def checked_guard_withdrawals(generation, *, evidence=None, prefix=None):
 def checked_guard_search(generation, comparisons, *, evidence=None, prefix=None):
     checked_guard_withdrawals(generation, evidence=evidence, prefix=prefix)
     search = generation["search"]
-    if type(search["version"]) is not int or search["version"] not in (1,2):
+    if type(search["version"]) is not int or search["version"] not in (1,2,3):
         raise ValueError("Unknown guard binding preference")
     inputs = {r[k] for r in comparisons for k in ("event_ref", "before_ref")}
     seen = set()
@@ -1010,9 +1072,14 @@ def checked_guard_search(generation, comparisons, *, evidence=None, prefix=None)
             raise ValueError("Guard search lost its original ordered binding set")
         seen.add((method, joint))
 
+        transfer = search["version"] == 3 and len(default[0]) > 1
+        if search["version"] == 3 and (not default[0] or any(len(b) != len(default[0]) for b in default)
+                or any(len(r["operators"]) != len(default[0]) for r in sources)):
+            raise ValueError("Guard transfer changed its parent arity")
+
         def eligible(row):
             return (row["method"] == method and row["port"] == generation["port"]
-                    and tuple(row["operators"]) in default and 0 < row["sequence"] <= sequence
+                    and (transfer or tuple(row["operators"]) in default) and 0 < row["sequence"] <= sequence
                     and (row["status"] == "refuted" or
                          row["status"] == "supported" and row["sequence"] < sequence
                          and row["scope"] != generation["scope"] and row["reads"]
@@ -1025,6 +1092,22 @@ def checked_guard_search(generation, comparisons, *, evidence=None, prefix=None)
             if prefix.get(schedule["cutoff"]) != sequence or expected != sources:
                 raise ValueError("Guard preference omitted or changed an earlier observed result")
         order = guard_binding_order(default, sources, generation["scope"], version=search["version"])
+        if search["version"] == 3:
+            previous = (schedule.get("distinction") or {}).get("previous")
+            if transfer and evidence is not None:
+                known = {tuple(r["operators"]) for r in evidence if r["method"] == method
+                         and r["port"] == generation["port"] and 0 < r["sequence"] <= sequence}
+                previous = [i for i, b in enumerate(default, 1) if b in known]
+            condition = guard_binding_distinction(default, sources, generation["scope"], sequence, inputs,
+                                                   previous=previous)
+            if (digest(schedule.get("exact_order")) != digest(order) or "distinction" not in schedule
+                    or digest(schedule["distinction"]) != digest(condition)):
+                raise ValueError("Guard transfer changed its exact baseline or minimal binding distinction")
+            support = guard_binding_support(default, sources, generation["scope"])
+            preferred = set(condition["matches"]) if condition else set()
+            order = sorted(order, key=lambda i: not (support[i-1] or i in preferred))
+        elif "distinction" in schedule or "exact_order" in schedule:
+            raise ValueError("Unversioned guard transfer")
         if (schedule["order"] != order or schedule["advanced"] != [i for j, i in enumerate(order, 1) if i > j]):
             raise ValueError("Guard preference changed the stable ordering")
         position = schedule["start"]
@@ -1041,7 +1124,7 @@ def checked_guard_search(generation, comparisons, *, evidence=None, prefix=None)
                     proposal["trace"] != dict(kind="ApplyMethod", method=method, operators=list(default[i-1]))):
                 raise ValueError("Guard search did not apply its recorded order")
             position += 1
-        if search["version"] == 2:
+        if search["version"] >= 2:
             if (schedule["support"] != guard_binding_support(default, sources, generation["scope"])
                     or digest(schedule["comparison"]) != digest(guard_search_comparison(schedule, generation["proposals"]))):
                 raise ValueError("Guard transfer changed the evidence scopes or evaluation order")

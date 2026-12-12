@@ -498,12 +498,12 @@ function count_capture_key()
 end
 
 function record_relation_operation!(evaluation,operation,tables,layout,result,backend;
-                                    join=nothing,join_ref=nothing,fragment=nothing,fragment_ref=nothing,execution=nothing,
+                                    join=nothing,join_ref=nothing,guard_join=false,fragment=nothing,fragment_ref=nothing,execution=nothing,
                                     count_update=nothing,count_receipt=nothing,
                                     count_method=nothing,count_state=nothing,count_query=nothing,count_reads=nothing,
                                     count_output=nothing,count_delta=nothing)
     isnothing(OPERATION_RECEIPTS[]) && return result
-    operation=="Join" && !isnothing(COMPRESSION_TRIAL[]) && return result
+    operation=="Join" && !guard_join && !isnothing(COMPRESSION_TRIAL[]) && return result
     work = sum(t->length(t.rows),tables) + length(result.rows)
     isnothing(join) || (work+=length(join.pairs))
     window_review=isnothing(join) ? nothing : get(join,:window_review,nothing)
@@ -520,7 +520,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
     else
         nothing
     end
-    sample_scope=(requested || unread) && evaluation.scope.frame_ref==OPERATION_RECEIPTS[].recorder.before_ref ?
+    sample_scope=(requested || unread || guard_join) && evaluation.scope.frame_ref==OPERATION_RECEIPTS[].recorder.before_ref ?
         :ordinary : nothing
     record_operation!("relations",operation,work;identified=!isnothing(window_review),reference,sample_scope,
             required=sample_scope==:ordinary || !isnothing(fragment) || !isnothing(count_delta)) do
@@ -677,7 +677,10 @@ function tracked_join_result(evaluation,left,right,layout,header,left_rows,right
     (;request,term)=query
     headers=[Any[t.columns,string(t.role)] for t in (left,right)]
     instance=semantic_hash(["joined-pairs/v1",request.ref,term,context.definitions,layout,headers])
-    workspace=evaluation.count_workspace
+    # An enclosing comparison may return a direct recomputation. Give it
+    # a proof of its own without advancing the accepted predecessor.
+    detached=get(query,:detached,false)
+    workspace=detached ? IdDict{Symbol,NamedTuple}() : evaluation.count_workspace
     last=get(workspace,:join_proofs,nothing)
     capture=count_capture_key()
     prior=count_predecessor(last,instance)
@@ -696,7 +699,13 @@ function tracked_join_result(evaluation,left,right,layout,header,left_rows,right
     join_ref=Ref{Union{Nothing,String}}(nothing)
     join=(;joined.request,joined.pairs,left=first.(left_rows),right=first.(right_rows),context,maintenance)
     hasproperty(joined,:window_review) && (join=merge(join,(;joined.window_review)))
-    record_relation_operation!(evaluation,"Join",[left,right],layout,step.table,joined.backend;join,join_ref)
+    guard_join=hasproperty(query,:delivery)
+    record_relation_operation!(evaluation,"Join",[left,right],layout,step.table,joined.backend;join,join_ref,guard_join)
+    if guard_join
+        !isnothing(OPERATION_RECEIPTS[]) && isnothing(join_ref[]) && error("Guard join lost its original operation")
+        query.delivery[]=join_ref[]
+    end
+    detached && return step.table
     history=count_instance_history(last,instance,capture)
     workspace[:join_proofs]=(;instance,capture,history,row_count=work,operation=join_ref[],
         owner=evaluation.witnesses,step.state)
@@ -727,7 +736,8 @@ function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_col
     isnothing(route) || push!(route,joined.backend)
     capture=OPERATION_RECEIPTS[]
     work=length(left_rows)+length(right_rows)+2length(joined.pairs)
-    if !isnothing(maintenance_request) && isnothing(COMPRESSION_TRIAL[]) && work<=4096 &&
+    if !isnothing(maintenance_request) && work<=4096 &&
+            (isnothing(COMPRESSION_TRIAL[]) || get(maintenance_request,:detached,false)) &&
             (isnothing(capture) || capture.recorder.before_ref==evaluation.scope.frame_ref)
         return tracked_join_result(evaluation,left,right,layout,header,left_rows,right_rows,joined,context,
             maintenance_request,work)
@@ -856,7 +866,7 @@ function three_join_output_digest(value)
         value.witnesses_complete,value.completion_ref)))
 end
 
-function execute_three_join(evaluation,tables,layout,prepared,request,term,shape,meter)
+function execute_three_join(evaluation,tables,layout,prepared,request,term,shape,meter,delivery_ref)
     ledger=COMPRESSION_RUN[]
     plan=prepared.value
     key=(:relation,plan.scope,semantic_hash(plan.dependencies))
@@ -867,11 +877,11 @@ function execute_three_join(evaluation,tables,layout,prepared,request,term,shape
     end
     return lock(owner) do
         query_mark!(meter,:acquire)
-        deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,request,term,shape,meter)
+        deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,request,term,shape,meter,delivery_ref)
     end
 end
 
-function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,request,term,shape,meter)
+function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,request,term,shape,meter,delivery_ref)
     plan=prepared.value
     inner,outer=layout.inner,layout.outer
     generation=ledger.exact_joins.generation
@@ -953,6 +963,7 @@ function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,reques
     before=isnothing(prior) ? EMPTY_COMPRESSION_COSTS : prior.total
     charges=(;(k=>v-before[k] for (k,v) in pairs(decision.total))...)
     publish_query_cost!(meter,"three_join",(;operation=fragment_ref[],charges))
+    isnothing(delivery_ref) || (delivery_ref[]=fragment_ref[])
     return result
 end
 
@@ -2370,6 +2381,12 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
         end
         start=isnothing(receipts) ? 0 : length(receipts)
         table = apply(node,reads;count_purpose=purpose,read_counts,receipts)
+        if !isnothing(receipts) && (!read_counts || !isnothing(COMPRESSION_TRIAL[]))
+            # Neither a rejected recomputation nor a speculative child may
+            # replace the accepted expression and its dependency buffer.
+            isnothing(parent) || merge!(parent,reads)
+            return table
+        end
         staged = @timed (;table=copy_relation_table(table),reads)
         scope=scope_identity(evaluation.scope)
         register_relation_consumer!(evaluation,semantic_hash(["relation-expression",scope,key]),
@@ -2431,7 +2448,16 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             key=pending.shape.lossy ? pending.previous.support.key : nothing)
         return record_relation_operation!(evaluation,"Project",[source],layout,step.table,"count_projection_delta";count_delta)
     end
-    function try_three_join(node,reads,receipts)
+    # Only the selected branch's buffer is returned to the caller. Pairs
+    # outside the bounded proof workspace remain explicitly unpriced.
+    function join_read!(receipts,node,delivery,kind)
+        isnothing(delivery) && return
+        root=current_request()
+        operation=delivery[]
+        push!(receipts,(;join=isnothing(operation) ? "unpriced" : kind,operation,request=root.ref,
+            term=wire_text(node),before=evaluation.scope.frame_ref,program=content_hash(root.program)))
+    end
+    function try_three_join(node,reads,receipts,delivery)
         ledger,capture=COMPRESSION_RUN[],OPERATION_RECEIPTS[]
         (isnothing(ledger) || isnothing(capture) || !isnothing(COMPRESSION_TRIAL[]) ||
             !isdefined(@__MODULE__,:THREE_JOIN_VERSION) || !isempty(evaluation.withdrawn) ||
@@ -2457,13 +2483,19 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
         prepared=@timed prepare_three_join(ledger,evaluation,tables,layout)
         if !isnothing(prepared.value)
             query_mark!(meter,:prepare)
-            joint=execute_three_join(evaluation,tables,layout,prepared,current_request(),wire_text(node),shape,meter)
-            isnothing(joint) || return joint
+            joint=execute_three_join(evaluation,tables,layout,prepared,current_request(),wire_text(node),shape,meter,delivery)
+            if !isnothing(joint)
+                join_read!(receipts,node,delivery,"three_join")
+                return joint
+            end
         end
         # Preserve ordinary materialization and resumable reads on rejection.
         # C and its selection have already been read, so do not charge a hit.
         first=evaluate(shape.first_join,reads;receipts)
-        return exact_relation_join(evaluation,first,tables[3],shape.outer;reads=values(reads))
+        maintenance_request=isnothing(delivery) ? nothing : (;request=current_request(),term=wire_text(node),delivery)
+        result=exact_relation_join(evaluation,first,tables[3],shape.outer;reads=values(reads),maintenance_request)
+        join_read!(receipts,node,delivery,"binary_join")
+        return result
     end
     function apply(node,reads;range=nothing,count_purpose=nothing,read_counts=true,receipts=count_reads)
         node["kind"] == "Call" || error("Expected relation operator")
@@ -2493,8 +2525,10 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             table
         else
             operation=="ExpectedRows" && purpose!=:prediction && error("ExpectedRows requires a prediction consumer")
+            delivery=operation=="Join" && purpose==:observation && !isnothing(receipts) ?
+                Ref{Union{Nothing,String}}(nothing) : nothing
             if operation=="Join" && read_counts && isnothing(range)
-                joint=try_three_join(node,reads,receipts)
+                joint=try_three_join(node,reads,receipts,delivery)
                 if !isnothing(joint)
                     joint.columns==header || error("Joint query changed its ordered header")
                     return joint
@@ -2526,7 +2560,13 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
                 maintenance_request=read_counts && count_purpose in (:observation,:prediction) &&
                     isnothing(range) && isnothing(COMPRESSION_TRIAL[]) ?
                     (;request=current_request(),term=wire_text(node)) : nothing
-                exact_relation_join(evaluation,args...,layout;reads=members,attribute_columns=columns,maintenance_request)
+                if !isnothing(delivery)
+                    maintenance_request=(;request=current_request(),term=wire_text(node),delivery,
+                        detached=!read_counts || !isnothing(COMPRESSION_TRIAL[]))
+                end
+                joined=exact_relation_join(evaluation,args...,layout;reads=members,attribute_columns=columns,maintenance_request)
+                join_read!(receipts,node,delivery,"binary_join")
+                joined
             elseif operation == "CountDistinct"
                 query=relation_count_node(current_request(),node,ntuple(_->nothing,length(header)),op)
                 count_step=!isnothing(pending) && node === pending.shape.count_node ? pending.count : nothing

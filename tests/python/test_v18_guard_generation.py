@@ -103,6 +103,84 @@ class GuardGenerationTests(unittest.TestCase):
 
 
 class BindingOrderTests(unittest.TestCase):
+    def test_partial_bindings_use_only_independent_integer_examples(self):
+        from tests.bench.v14_numeric_process import guard_binding_distinction
+
+        # Fit the first two digits of a three-digit integer. A later domain
+        # has a third digit not present among either of the old successes.
+        def digit_row(n):
+            return dict(operators=list(str(n)), sequence=n, event=n, before=-n, scope=str(n),
+                        reads=[n+1000], status="supported" if n // 10 == 21 else "refuted")
+
+        examples = list(map(digit_row, [110, 210, 211, 220]))
+        domain = list(map(tuple, ("111", "201", "210", "219")))
+
+        def fit(rows, *, inputs=(), sequence=300, scope="219"):
+            return guard_binding_distinction(domain, rows, scope, sequence, set(inputs))
+
+        proof = fit(examples)
+        self.assertEqual(proof["matches"], [4])
+        self.assertEqual(proof["witnesses"], [2, 3])
+        self.assertEqual(proof["arguments"], ["2", "1"])
+        self.assertEqual(proof["cover"]["deletion"], [dict(column=1, source=1), dict(column=2, source=4)])
+        self.assertIsNone(fit(examples, inputs=[1211]))
+        self.assertIsNone(fit(examples, scope="211"))
+        self.assertIsNone(fit(examples, sequence=211))
+        for change in (dict(scope="210"), dict(event=210), dict(operators=list("210")), dict(reads=[210])):
+            self.assertIsNone(fit([*examples[:2], dict(examples[2], **change), examples[3]]))
+        # After changing the arithmetic requirement, 212 is contrary. At
+        # cutoff it may veto a generalization but cannot supply its columns.
+        counter = dict(digit_row(212), status="refuted")
+        blocked = fit([*examples, counter], inputs=[212])
+        self.assertEqual((blocked["veto"], blocked["matches"]), ([5], []))
+        reopened = fit([*examples, counter])
+        self.assertEqual((reopened["cover"]["unresolved"], reopened["matches"]), ([5], []))
+
+    def test_three_orders_and_withdrawal_use_the_same_executed_integer_terms(self):
+        from tests.bench.v14_numeric_process import (
+            checked_guard_search, guard_binding_distinction, guard_ordering_reads, guard_search_comparison,
+        )
+
+        # Only arithmetic terms. The old target is the prefix 21, the new
+        # target requires divisibility by 3 as well.
+        examples = [dict(method="digits", port=1, operators=list(str(n)), sequence=n,
+                         event=n, before=-n, reads=[n+1000], query=n, scope=str(n),
+                         status="supported" if n // 10 == 21 else "refuted") for n in (110, 211, 212, 220)]
+        domain = list(map(tuple, ("111", "201", "211", "219")))
+        proof = guard_binding_distinction(domain, examples, "thirds", 300, set())
+        block = dict(method="digits", default=domain, sources=examples, sequence=300, cutoff=300,
+                     support=[0, 0, 1, 0], exact_order=[3, 1, 2, 4], distinction=proof,
+                     order=[3, 4, 1, 2], advanced=[3, 4], attempted=[1, 2, 3, 4], start=1)
+        calls = []
+        for i, index in enumerate(block["order"], 1):
+            digits = list(domain[index-1])
+            n = int("".join(digits))
+            calls.append(dict(program=str(n), first=i, kind="first_generation",
+                              trace=dict(kind="ApplyMethod", method="digits", operators=digits),
+                              outcome="supported" if n // 10 == 21 and not n % 3 else "counterexample"))
+        block["comparison"] = guard_search_comparison(block, calls)
+        search = dict(version=3, schedules=[block])
+        generation = dict(port=1, available=["digits"], scope="thirds", proposals=calls, search=search)
+        checked_guard_search(generation, [], evidence=examples, prefix={300: 300})
+        repeated = dict(examples[1], operators=list("219"), scope="thirds")
+        with self.assertRaisesRegex(ValueError, "minimal binding distinction"):
+            checked_guard_search(generation, [], evidence=[*examples, repeated], prefix={300: 300})
+        self.assertEqual([block["comparison"][k]["evaluations"] for k in ("original", "exact", "applied")],
+                         [4, 4, 2])
+        self.assertEqual(block["comparison"]["transfer_delta"], 2)
+        self.assertEqual(guard_ordering_reads(search, 2), sorted(
+            ref for n in (110, 211, 212, 220) for ref in (-n, n, n+1000)))
+        self.assertFalse(guard_ordering_reads(search, 5))
+        with self.assertRaisesRegex(ValueError, "omitted"):
+            checked_guard_search(generation, [], evidence=examples[1:], prefix={300: 300})
+        block["comparison"]["transfer_delta"] += 1
+        with self.assertRaisesRegex(ValueError, "evaluation order"):
+            checked_guard_search(generation, [])
+        block["comparison"]["transfer_delta"] -= 1
+        proof["cover"]["deletion"].pop()
+        with self.assertRaisesRegex(ValueError, "minimal binding distinction"):
+            checked_guard_search(generation, [])
+
     def test_actual_evaluations_exclude_aliases_and_unreadable_terms(self):
         from time import perf_counter_ns
         from tests.bench.v14_numeric_process import checked_guard_intervals

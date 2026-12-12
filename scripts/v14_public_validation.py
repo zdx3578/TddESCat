@@ -30,6 +30,9 @@ from scripts.v14_public_prefix import (
     tracks_source_semantics, indexed_transient_questions, receipt_boundary,
 )
 from scripts.v14_role_binding import checked_role_bindings, checked_shared_role_control, role_outcome
+from scripts.v18_object_stability import (
+    check_stability_dispatch, checked_stability, stability_contract, stability_outcomes, training_refs,
+)
 from scripts.v14_click_binding import checked_click_binding
 from scripts.v14_effect_control_evidence import EffectControlEvidence
 from scripts.v14_effect_alternatives import (
@@ -6064,7 +6067,7 @@ def construction_training_at_dispatch(read_original, read_dispatch):
 
 
 def checked_guard_method_uses(decision, check, prediction, event, prior, earlier, frozen, read_guard,
-                              *, generation_version=None, search=None, groups=None):
+                              *, generation_version=None, search=None, groups=None, search_version=None):
     from tests.bench.v14_construction_process import components
     from tests.bench.v14_numeric_process import construction_method_references
     from tests.bench.v16_relation_evidence import guard_method_replay
@@ -6112,7 +6115,9 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
                 credit = ((transfer is None or transfer["status"] == "witnessed")
                           and (joint is None or joint["kind"] != "recheck"))
                 if search is not None:
-                    from tests.bench.v14_numeric_process import checked_guard_search, guard_read_origin
+                    from tests.bench.v14_numeric_process import checked_guard_search, guard_read_origin, guard_ordering_reads
+                    if ((search_version == 3) != (history["search"]["version"] == 3)):
+                        raise ValueError("Guard ordering changed the session's transfer version")
                     schedules = checked_guard_search(history, packet["certificate"]["comparison"],
                                                      evidence=search["evidence"], prefix=search["prefix"])
                     if transfer is not None:
@@ -6126,7 +6131,9 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
                         result["binding_search"] = schedules
                     if origin["kind"] == "first_generation":
                         source = dict(scope=history["scope"], operators=use["term"]["operators"])
-                        if read.get("method_origin") != source:
+                        ordering = guard_ordering_reads(history["search"], origin["order"])
+                        expected_origin = dict(source, ordering_reads=ordering) if ordering else source
+                        if read.get("method_origin") != expected_origin or not set(ordering) <= earlier:
                             raise ValueError("Guard binding changed its original scope or operators")
                         result["method_read"] = guard_read_origin(
                             search.setdefault("reads", {}), source["scope"], use["port"],
@@ -6143,19 +6150,25 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
                                 result["first_guard_read"] = dict(method=block["method"], start=block["start"],
                                     changed=bool(block["advanced"]), support=block["support"][index-1],
                                     **comparison)
+                                condition = block.get("distinction")
+                                if condition and block["order"] != block["exact_order"]:
+                                    result["first_guard_read"]["transfer"] = dict(
+                                        selected=condition["cover"]["selected"], matched=index in condition["matches"],
+                                        witnesses=condition["witnesses"], deletion=condition["cover"]["deletion"])
                         outcome = outcomes[q["query_ref"]]
                         status = outcome["status"]
+                        reads = sorted(set(q["reads"]).union(ordering))
                         if (len(q["relation_reads"]) == len(read["methods"]) == 1
                                 and q["holds"] is True and q["guard"] == truth == "proven"
                                 and q["semantics"] == "sufficient" and q["port"] == read["port"]
                                 and isinstance(source["scope"], str)
                                 and (status == "refuted" or status == "supported" and outcome["independent"]
                                      and outcome["joint_status"] == "established" and q["reads"]
-                                     and outside_confirmation_sources(groups, event["event_id"], q["reads"]))):
+                                     and outside_confirmation_sources(groups, event["event_id"], reads))):
                             record = dict(**source, method=read["methods"][0], port=read["port"],
                                           certificate=certificate, event=event["event_id"], before=event["before_ref"],
                                           query=q["query_ref"], sequence=event["sequence"], status=status,
-                                          reads=sorted(set(q["reads"])))
+                                          reads=reads)
                             # A measured effect can confirm an ordinary reread
                             # without making it a new discovery or priority.
                             if (status == "refuted" or credit) and record not in search["evidence"]:
@@ -11294,7 +11307,8 @@ def checked_action_object_reads(check, decision, prediction, event, verified_que
 
 def checked_action_object_unit(check, decision, previous, event, response, decision_sha, verified_questions, units, *,
                                role_bindings=None, interpretation_reads=False, scoped_interpretations=False,
-                               dynamic_interpretations=False, history_distinction=None, prediction=None):
+                               dynamic_interpretations=False, history_distinction=None, prediction=None,
+                               stability_groups=None):
     """Rebuild both the original observation and every independently qualified later version."""
     observation = action_object_observation(event, previous, response, decision_sha)
     ref = event["event_id"]
@@ -11305,6 +11319,14 @@ def checked_action_object_unit(check, decision, previous, event, response, decis
     uses = checked_action_object_reads(check, decision, prediction, event, verified_questions, units,
                                        dynamic_interpretations=dynamic_interpretations,
                                        role_bindings=role_bindings) if interpretation_reads else []
+    if stability_groups is not None:
+        stability = checked_stability(decision, check, verified_questions, role_bindings, event, units,
+                                      stability_groups, uses, semantic_digest)
+        issuing_refs = {}
+        for contract in decision.get("question_contracts", ()):
+            phase = (contract.get("public_query") or {}).get("kind") == "phase_response_contrast"
+            if phase or "joint" in (contract.get("role_binding_probe") or {}).get("premise", {}):
+                issuing_refs[contract["question"]] = training_refs(contract, phase)
 
     def add(source, evidence, history=()):
         if source not in units:
@@ -11348,6 +11370,8 @@ def checked_action_object_unit(check, decision, previous, event, response, decis
                         scopes.pop(key, None)
                     else:
                         scopes[key] = dict(phase, version=version)
+                        if stability_groups is not None:
+                            scopes[key]["training"] = issuing_refs[evidence["question"]]
                     retired = previous_phase["version"] if previous_phase is not None else None
             else:
                 retired = state["latest"]
@@ -11365,6 +11389,8 @@ def checked_action_object_unit(check, decision, previous, event, response, decis
                 scopes[key] = dict(context=evidence["context"], scope=evidence["scope"], origin=origin,
                                    expected=evidence["observed_anchors"], issued_at=ref,
                                    issued_sequence=event["sequence"], version=version)
+                if stability_groups is not None:
+                    scopes[key]["training"] = issuing_refs[evidence["question"]]
         if retired is not None:
             withdrawn = state.setdefault("withdrawn", set())
             withdrawals = [dict(consumer=u["consumer"], version=retired, superseded_by=version, withdrawn_at=ref)
@@ -11449,6 +11475,8 @@ def checked_action_object_unit(check, decision, previous, event, response, decis
     expected=dict(observation, contract_version=1, revisions=revisions)
     if interpretation_reads:
         expected["interpretation_uses"] = uses
+    if stability_groups is not None:
+        expected["stability"] = stability
     if check.get("action_object_unit") != expected:
         raise ValueError("Action–object observation or its independently rechecked versions differ from the original receipts")
     counts = Counter(["observations", *(r["evidence"]["kind"] for r in revisions)])
@@ -11859,6 +11887,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     receipt_hashes = []
     history_reinterpretations=0
     action_object_units, action_object_counts = {}, Counter()
+    stability_records = []
     receipt_endpoint_reuses = []
     sequence_phase_path = public/"learning/sequence-corpus.json"
     sequence_phase_corpus = (json.loads(sequence_phase_path.read_bytes())
@@ -11920,7 +11949,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     cost_version = closure_session.get("query_cost_version", 0)
     if type(cost_version) is not int or cost_version not in (0, 1):
         raise ValueError("Unsupported public query cost contract")
-    accounting = Evidence() if measure_costs and cost_version else None
+    join_version = closure_session.get("join_dependency_version", 0)
+    if type(join_version) is not int or join_version not in (0, 1) or join_version and not cost_version:
+        raise ValueError("Unsupported guard join dependency version")
+    accounting = Evidence() if cost_version and (measure_costs or join_version) else None
     confirmed_sequences = {}
     scoped_control_ranking_version=closure_session.get("scoped_control_ranking_version",0)
     if type(scoped_control_ranking_version) is not int or scoped_control_ranking_version not in (0,1):
@@ -11975,6 +12007,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
     effect_read_grouping=closure_session.get("effect_read_grouping_version",0)==1
     action_object_version=closure_session.get("action_object_contract_version",0)
+    stability_version=stability_contract(closure_session)
     sequence_phase_version=closure_session.get("sequence_phase_dependency_version",0)
     if type(sequence_phase_version) is not int or sequence_phase_version not in (0,1):
         raise ValueError("Unsupported sequence phase dependency version")
@@ -12217,6 +12250,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             decision_bytes = (public / "decisions" / (command + ".json")).read_bytes()
             decision, prediction = read_public_decision_and_prediction(public, command + ".json", decision_bytes=decision_bytes)
             checked_action_object_contract_version(decision, action_object_version)
+            check_stability_dispatch(decision, stability_version)
             verify_endpoint_reuses = receipt_endpoint_reuse_at_dispatch(decision, closure_session)
             check = json.loads((public / "checks" / (command + ".json")).read_bytes())
             query_obligations=decision.get("abstract_query_obligations")
@@ -12517,7 +12551,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 guard_uses = checked_guard_method_uses(decision,check,prediction,event,prior,earlier,
                     frozen_construction_proof(event),guard_method_certificate,
                     generation_version=closure_session.get("guard_method_generation_version"),
-                    search=guard_search if closure_session.get("guard_method_search_version") in (1,2) else None,
+                    search=guard_search if closure_session.get("guard_method_search_version") in (1,2,3) else None,
+                    search_version=closure_session.get("guard_method_search_version"),
                     groups=control_groups)
             guard_search["prefix"][ref] = event["sequence"]
             guard_method_uses.extend(guard_uses)
@@ -12671,7 +12706,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     role_bindings=role_bindings if action_object_version>=2 else None,
                     interpretation_reads=action_object_version>=3,scoped_interpretations=action_object_version>=4,
                     dynamic_interpretations=action_object_version>=5,history_distinction=history_distinction,
-                    prediction=prediction))
+                    prediction=prediction,stability_groups=control_groups if stability_version else None))
+                if stability_version:
+                    unit = check["action_object_unit"]
+                    retiring = [r for r in unit["revisions"] if r.get("withdrawals")]
+                    if unit["stability"]["rows"] or retiring:
+                        stability_records.append(dict(source=unit["source"], stability=unit["stability"], revisions=retiring))
             endpoint_reuse = checked_receipt_endpoint_reuse(check,
                 action_object_units[ref]["observation"] if verify_endpoint_reuses else None,
                 phase_observation, len(prior["frame"])-1)
@@ -12850,7 +12890,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     control_evidence = {} if effect_control_evidence is None else {"effect_control_evidence":
         effect_control_evidence.result(() if effect_impact_audit is None else effect_impact_audit.choices)}
     physical = None
-    if accounting is not None:
+    if accounting is not None and measure_costs:
         from tests.bench.v18_checkpoint_costs import checked_checkpoint_costs
 
         operation_evidence(public, accounting, confirmed_sequences, costs_only=True)
@@ -12871,6 +12911,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "source_semantics":dict(source_semantics),"endpoint_history_reinterpretations":history_reinterpretations,
         **({"action_object_units":dict(action_object_counts)} if action_object_version else {}),
+        **({"action_object_stability":stability_outcomes(stability_records, whole_prefix=True)} if stability_version else {}),
         **({"receipt_endpoint_reuses":receipt_endpoint_reuses} if receipt_endpoint_reuse_version else {}),
         **({"sequence_phase_dependencies":sequence_phase} if sequence_phase is not None else {}),
         "verified_support_relations":len(verified_support_relations),
@@ -12879,6 +12920,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
         "scoped_control_decisions":scoped_control_decisions,
         "scoped_control_stability":control_stability,
         "capability_evidence": capabilities.report(), "physical_evidence": physical,
+        "join_consumers": accounting.join_consumers if join_version else None,
         "distinction_uses": distinctions.report(accounting),
         "binary_forecasts":binary_group_scores(v for rows in forecasts.values() for v in rows),
         "construction_uses":construction_uses,

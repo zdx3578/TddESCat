@@ -122,21 +122,29 @@ function evaluate_relation_effect(image,bindings,before_ref;count_reads=nothing,
     return execute_output_relation(image,evaluation;count_reads)
 end
 
-function count_read_buffer(signature,before)
+function count_read_buffer(signature,before;guard=false)
     capture=OPERATION_RECEIPTS[]
     (isnothing(capture) || before!=capture.recorder.before_ref) && return nothing
     # Dependencies of a live consumer are not optional diagnostic samples.
-    uses_count=any(signature["operators"]) do op
+    tracked=any(signature["operators"]) do op
         descriptor=get(op,"descriptor",nothing)
-        !isnothing(descriptor) && descriptor["kind"]=="CountDistinct"
+        !isnothing(descriptor) && (descriptor["kind"]=="CountDistinct" || guard && descriptor["kind"]=="Join")
     end
-    return uses_count ? NamedTuple[] : nothing
+    return tracked ? NamedTuple[] : nothing
 end
 
 function frozen_count_reads(reads,before,program)
     (isnothing(reads) || isempty(reads)) && return ()
     root=content_hash(program)
-    return Tuple(unique([(;row.operation,row.request,row.node) for row in reads if row.before==before && row.program==root]))
+    return Tuple(unique([(;row.operation,row.request,row.node) for row in reads
+        if !hasproperty(row,:join) && row.before==before && row.program==root]))
+end
+
+function frozen_join_reads(reads,before,program)
+    (isnothing(reads) || isempty(reads)) && return ()
+    root=content_hash(program)
+    return Tuple(unique([(;kind=row.join,row.operation,row.request,row.term) for row in reads
+        if hasproperty(row,:join) && row.before==before && row.program==root]))
 end
 
 function execute_output_relation(image,evaluation;count_reads=nothing)
@@ -1431,6 +1439,7 @@ function observe_guard_search!(records,q,row,sequence,groups;knowledge=nothing)
     hasproperty(r,:method_origin) && r.truth=="proven" && r.port==q.port &&
         length(r.methods)==1 && r.method_origin.scope isa String || return
     row.status in (:supported,:refuted) || return
+    reads=sort!(unique!(String[q.reads...,get(r.method_origin,:ordering_reads,())...]))
     if row.status==:supported
         origin=get(r,:method_generation,Dict())
         get(get(origin,"joint_binding",Dict()),"kind",nothing)=="recheck" && return
@@ -1445,11 +1454,11 @@ function observe_guard_search!(records,q,row,sequence,groups;knowledge=nothing)
             guard_transfer_credit(transfer,isnothing(prior) ? () : prior.records,lineage,sequence) || return
         end
         row.independent && row.joint_status==:established && !isempty(q.reads) &&
-            outside_confirmation_sources(groups,row.event,q.reads) || return
+            outside_confirmation_sources(groups,row.event,reads) || return
     end
     push!(records,(;method=only(r.methods),r.method_origin.operators,r.method_origin.scope,r.port,
         r.certificate,row.event,before=q.before_ref,query=q.query_ref,sequence,
-        status=string(row.status),reads=sort!(unique(String[q.reads...]))))
+        status=string(row.status),reads))
 end
 
 function guard_binding_support(default,sources,scope)
@@ -1467,6 +1476,64 @@ end
 
 guard_binding_order(default,sources,scope) =
     sortperm(guard_binding_support(default,sources,scope);rev=true,alg=Base.Sort.MergeSort)
+
+"""Infer a partial binding from independent successes and contrary applications.
+
+An exact binding still has priority. A contrary observation sharing the current
+problem cannot teach a column, but can veto a proposed generalization. Indices
+refer to the frozen, ordered observations of this method on this effect port.
+"""
+function guard_binding_distinction(default,sources,scope,sequence,inputs;observed=sources)
+    width=length(first(default))
+    width>1 || return nothing
+    independent(r)=r.sequence<sequence && r.scope!=scope && !isempty(r.reads) &&
+        r.event ∉ inputs && r.before ∉ inputs && isdisjoint(inputs,r.reads)
+    positive=findall(r->r.status=="supported" && independent(r),sources)
+    length(positive)>=2 || return nothing
+    anchor=sources[first(positive)]
+    peer=findfirst(positive) do i
+        r=sources[i]
+        r.scope!=anchor.scope && r.operators!=anchor.operators && r.event!=anchor.event &&
+            r.event ∉ anchor.reads && anchor.event ∉ r.reads
+    end
+    isnothing(peer) && return nothing
+    confirmed=Set(sources[i].event for i in positive)
+    negative=findall(r->r.status=="refuted" && independent(r) && r.event ∉ confirmed,sources)
+    isempty(negative) && return nothing
+    shared=[j for j in 1:width if all(i->sources[i].operators[j]==anchor.operators[j],positive)]
+    clauses=[[j for j in shared if sources[i].operators[j]!=anchor.operators[j]] for i in negative]
+    cover=minimal_distinction_cover(clauses;sources=negative)
+    arguments=[anchor.operators[j] for j in cover.selected]
+    agrees(bound)=all(j->bound[j]==anchor.operators[j],cover.selected)
+    veto=cover.status==:covered ? findall(r->r.status=="refuted" && agrees(r.operators),sources) : Int[]
+    # Even an overlapping call that cannot teach the rule prevents a binding
+    # from being counted as a new application.
+    known=Set(Tuple(r.operators) for r in observed)
+    previous=findall(b->b in known,default)
+    matches=cover.status==:covered && isempty(veto) ? findall(b->b ∉ known && agrees(b),default) : Int[]
+    return (;positive,witnesses=[first(positive),positive[peer]],arguments,previous,
+        cover=merge(cover,(status=string(cover.status),)),veto,matches)
+end
+
+# Carry the ordering evidence into the next search observation, separately from
+# the predicate's own proof. A further transfer cannot reuse its ancestors as
+# independent evidence, even when the arrived program has been renamed.
+function guard_ordering_reads(generation,order)
+    search=get(generation,"search",nothing)
+    (isnothing(search) || search["version"]<3) && return String[]
+    field(row,key)=row isa NamedTuple ? getproperty(row,key) : row[string(key)]
+    for schedule in search["schedules"]
+        isempty(field(schedule,:advanced)) && continue
+        order in field(schedule,:attempted) || continue
+        reads=String[]
+        for source in field(schedule,:sources)
+            push!(reads,field(source,:event),field(source,:before))
+            append!(reads,field(source,:reads))
+        end
+        return sort!(unique!(reads))
+    end
+    return String[]
+end
 
 """Replay the identical, fully evaluated binding block in its original order.
 Count each new program once. No value is inferred for a skipped binding, a
@@ -1497,7 +1564,11 @@ function guard_search_comparison(schedule,proposals)
     original=replay(eachindex(schedule.default))
     applied=replay(schedule.order)
     delta=isnothing(original) ? nothing : original.evaluations-applied.evaluations
-    return (;original,applied,delta,evaluated=length(Set(first(v) for v in values(programs))))
+    result=(;original,applied,delta,evaluated=length(Set(first(v) for v in values(programs))))
+    hasproperty(schedule,:exact_order) || return result
+    exact=replay(schedule.exact_order)
+    transfer_delta=isnothing(exact) ? nothing : exact.evaluations-applied.evaluations
+    return (;result...,exact,transfer_delta)
 end
 
 function order_guard_bindings!(generation,method,bindings,examples;joint=false)
@@ -1507,18 +1578,29 @@ function order_guard_bindings!(generation,method,bindings,examples;joint=false)
     history=generation.history
     (isnothing(history) || length(default)<2 || !(generation.scope isa String)) && return default
     domain=joint ? Set(bindings) : bindings
+    multiple=length(first(default))>1
     inputs=Set(ref for e in examples for ref in (e.sample.before_id,e.sample.event_id))
     sources=filter(history.records) do r
-        r.method==method && r.port==generation.port && Tuple(r.operators) in domain && 0<r.sequence<=history.sequence &&
+        r.method==method && r.port==generation.port && (multiple || Tuple(r.operators) in domain) &&
+            0<r.sequence<=history.sequence &&
             (r.status=="refuted" || r.sequence<history.sequence && r.scope!=generation.scope &&
                 r.event ∉ inputs && r.before ∉ inputs && isdisjoint(inputs,r.reads))
     end
     isempty(sources) && return default
     sort!(sources;by=r->(r.sequence,r.query))
-    order=guard_binding_order(default,sources,generation.scope)
+    exact_order=guard_binding_order(default,sources,generation.scope)
+    observed=(r for r in history.records if r.method==method && r.port==generation.port &&
+        0<r.sequence<=history.sequence)
+    distinction=guard_binding_distinction(default,sources,generation.scope,history.sequence,inputs;observed)
+    order=exact_order
+    if !isnothing(distinction) && !isempty(distinction.matches)
+        preferred=BitSet(distinction.matches)
+        support=guard_binding_support(default,sources,generation.scope)
+        order=sort(exact_order;by=i->support[i]>0 ? 0 : i in preferred ? 1 : 2,alg=Base.Sort.MergeSort)
+    end
     schedule=(;method,default,order,advanced=[i for (j,i) in enumerate(order) if i>j],
         sources,cutoff=history.cutoff,sequence=history.sequence,start=length(generation.proposals)+1,
-        attempted=Int[])
+        attempted=Int[],exact_order,distinction)
     push!(generation.schedules,joint ? merge(schedule,(joint=true,)) : schedule)
     return default[order]
 end
@@ -1704,7 +1786,7 @@ function guard_generation_record(generation)
         comparison=guard_search_comparison(s,generation.proposals))) for s in generation.schedules]
     result=Dict{String,Any}("version"=>1,"scope"=>generation.scope,"port"=>generation.port,
         "available"=>generation.available,"proposals"=>generation.proposals,
-        "search"=>Dict("version"=>2,"schedules"=>schedules))
+        "search"=>Dict("version"=>3,"schedules"=>schedules))
     isnothing(generation.repairs) || (result["repairs"]=generation.repairs)
     isempty(generation.joints) || (result["joint_bindings"]=Dict("version"=>2,"blocks"=>generation.joints))
     return result
@@ -2388,6 +2470,16 @@ end
 evaluate_predicate(predicate::RelationPredicate,frame,binding,delta,history) =
     evaluate_relation_predicate(predicate,frame,binding,nothing)
 
+# A published fold may replace the original program by a call. Freeze only
+# the definitions actually reachable from this bound call, never the whole
+# mutable publication head. The original certificate remains the meaning.
+function frozen_guard_program(predicate,program)
+    registry,_=registry_from(predicate.signature,predicate.library)
+    used=definition_dependencies(decode_program(program,registry),registry)
+    entries=dependency_entries(predicate.library,used)
+    return (;program,entries=[(;stable_id=e["stable_id"],definition=e["definition"]) for e in entries])
+end
+
 """Each definition predicts independently even when all currently agree."""
 function relation_predictions(predicate::RelationPredicate,frame,binding,source)
     domain = get(predicate.certificate,"count_domain",nothing)
@@ -2398,13 +2490,18 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
     return Dict(map(zip(predicate.candidates,predicate.programs,predicate.certificate["candidates"])) do item
         ref,program,record = item
         before=source isa GuardQueryFrame ? source.event : source isa AbstractString ? source : nothing
-        capture=isnothing(before) ? nothing : count_read_buffer(predicate.signature,before)
+        capture=isnothing(before) ? nothing : count_read_buffer(predicate.signature,before;guard=true)
         capture_key=isnothing(capture) ? nothing : count_capture_key()
         function direct(read_set=nothing)
             answer=relation_truth(program,predicate.signature,observed,record["connectivity"];
                 library=predicate.library,read_set,count_reads=capture)
             (isnothing(capture) || answer.verdict==unknown_truth) && return answer
             reads=frozen_count_reads(capture,before,program)
+            joins=frozen_join_reads(capture,before,program)
+            if (!isempty(joins) || !isempty(reads)) && program!=record["program"]
+                answer=merge(answer,(guard_program=frozen_guard_program(predicate,program),))
+            end
+            isempty(joins) || (answer=merge(answer,(join_reads=joins,)))
             return isempty(reads) ? answer : merge(answer,(count_reads=reads,))
         end
         if isnothing(COMPRESSION_RUN[]) || !haskey(observed,:predictions)
@@ -2423,19 +2520,30 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
         if !isnothing(check) && check.value
             reads = [semantic_hash(scope_identity(observed.context.scope)),predicate.certificate_sha]
             append!(reads,[semantic_hash([r.name,r.pattern,r.digest,r.completion_ref]) for r in values(old.reads)])
-            same_answer(a,b)=a.verdict==b.verdict && a.witness==b.witness
-            use = compression_choice(:semantic,ref,reads,direct,()->old.answer,same_answer;
+            # The logical operand has no physical address. A fresh operation
+            # can prove the very same answer as a retained, earlier delivery.
+            fresh=Ref{NamedTuple}()
+            meaning(x)=(;x.verdict,x.witness)
+            function recompute()
+                fresh[]=direct()
+                return meaning(fresh[])
+            end
+            use = compression_choice(:semantic,ref,reads,recompute,()->meaning(old.answer),isequal;
                 consumer="relation-predicate-prediction",setup_ns=old.setup_ns,setup_token=string(objectid(old.reads)),setup_allocated=old.setup_allocated,
                 lookup_ns=compression_ns(check),lookup_allocated=check.bytes)
             merge!(observed.context.reads,old.reads)
-            return ref=>use.value
+            selected=use.alternate ? old.answer : fresh[]
+            meaning(selected)==use.value || error("Guard selection changed the certified answer")
+            return ref=>selected
         end
         saved = @timed begin
             reads = empty(observed.context.reads)
             answer = direct(reads)
             (;answer,reads,count_capture=capture_key)
         end
-        observed.predictions[key] = merge(saved.value,(;setup_ns=compression_ns(saved),setup_allocated=saved.bytes))
+        if isnothing(COMPRESSION_TRIAL[])
+            observed.predictions[key] = merge(saved.value,(;setup_ns=compression_ns(saved),setup_allocated=saved.bytes))
+        end
         return ref=>saved.value.answer
     end)
 end

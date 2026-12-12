@@ -247,3 +247,46 @@ end
     @test isnothing(T.guard_search_comparison(block,rows))
     @test isnothing(T.guard_search_comparison(merge(block,(attempted=[2],)),rows))
 end
+
+@testset "由不同整数前缀归纳极小参数条件并按三个顺序复算" begin
+    G=TddESCat
+    digits_of(n)=string.(collect(string(n)))
+    example(n)=(;method="digits",port=1,operators=digits_of(n),sequence=n,query=n,
+        event=string(n),before=string(-n),scope=string(n),reads=[string(n+1000)],
+        status=n÷10==21 ? "supported" : "refuted")
+    sources=example.([110,211,212,220])
+    domain=Tuple.(digits_of.([111,201,211,219]))
+    history=(;records=sources,sequence=300,cutoff="300")
+    fit=G.guard_generation([(;active=[Dict("id"=>"digits")])],"thirds",1;history)
+    ordered=G.order_guard_bindings!(fit,"digits",Set(domain),())
+    block=only(fit.schedules)
+    @test block.exact_order==[3,1,2,4] && ordered==domain[[3,4,1,2]]
+    @test block.distinction.matches==[4] && block.distinction.arguments==["2","1"]
+    @test block.distinction.witnesses==[2,3]
+    @test block.distinction.cover.deletion==[(;column=1,source=1),(;column=2,source=4)]
+    for digits in ordered
+        n=parse(Int,join(digits))
+        trace=G.construction_method_call("digits",collect(digits))
+        p=G.propose_guard!(fit,string(n),4,"first_generation";trace)
+        p["outcome"]=n÷10==21 && n%3==0 ? "supported" : "counterexample"
+        push!(block.attempted,p["order"])
+    end
+    record=G.guard_generation_record(fit)
+    @test record["search"]["version"]==3 && !isempty(G.semantic_hash(record))
+    report=only(record["search"]["schedules"]).comparison
+    @test (report.original.evaluations,report.exact.evaluations,report.applied.evaluations)==(4,4,2)
+    @test report.transfer_delta==2
+    @test G.guard_ordering_reads(record,2)==sort!([s for r in sources for s in (r.before,r.event,only(r.reads))])
+    @test isempty(G.guard_ordering_reads(record,5))
+    condition(rows,inputs=String[])=G.guard_binding_distinction(domain,rows,"thirds",300,Set(inputs))
+    @test isnothing(condition(sources,["1212"]))
+    @test isnothing(condition([sources[1:2]...,merge(sources[3],(reads=["211"],)),sources[4]]))
+    contrary=merge(example(219),(status="refuted",))
+    rows=[sources;contrary]
+    seen=G.guard_binding_distinction(domain,sources,"thirds",300,Set{String}();observed=[sources;example(219)])
+    @test seen.previous==[3,4] && isempty(seen.matches)
+    blocked=condition(rows,["219"])
+    @test blocked.veto==[5] && isempty(blocked.matches)
+    reopened=condition(rows)
+    @test reopened.cover.unresolved==[5] && isempty(reopened.matches)
+end

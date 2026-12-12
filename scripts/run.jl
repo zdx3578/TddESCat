@@ -103,8 +103,9 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "raw_action_dispatch_version"=>1,"effect_read_dependencies_version"=>8,"effect_choice_rechecks_version"=>4,
                 "effect_read_grouping_version"=>1,
                 "phase_response_contract_version"=>2,"action_object_contract_version"=>6,
+                "action_object_stability_version"=>1,
                 "receipt_endpoint_reuse_version"=>1,
-                "count_dependency_version"=>1,"query_cost_version"=>1,
+                "count_dependency_version"=>1,"join_dependency_version"=>1,"query_cost_version"=>1,
                 "distinction_cover_version"=>TddESCat.DISTINCTION_COVER_VERSION,
                 "sequence_phase_dependency_version"=>1,"visual_preparation_version"=>2,
                 "open_query_rechecks_version"=>2,"frontier_preparation_version"=>2,"projected_distinction_version"=>7,
@@ -112,7 +113,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "action_domain_coverage_version"=>1,"coverage_service_version"=>1,
                 "self_diagnosis_version"=>3,"window_history_routing_version"=>2,"construction_use_audit_version"=>1,
                 "guard_method_generation_version"=>1,
-                "guard_method_search_version"=>2,
+                "guard_method_search_version"=>3,
                 "policy_conflict_refinement_version"=>3,"effect_preparation_version"=>2,
                 "literal_distinction_version"=>1,"service_vote_version"=>1,"role_binding_version"=>3,"click_binding_version"=>1))
         end

@@ -11,6 +11,7 @@ from scripts.v14_public_prefix import (
     window_public_observation,
 )
 from scripts.check_v13_process import check_receipt_command
+from scripts.v18_object_stability import stability_outcomes
 from tests.bench.check_real_public import frozen_public_experiment
 from tddesc_tools.window_observer import window_identity
 
@@ -427,6 +428,7 @@ def experimental_use_counts(actions):
     outcomes = Counter()
     uses = defaultdict(set)
     searches, later = {}, defaultdict(set)
+    transfers, transferred = {}, defaultdict(set)
     purposes = defaultdict(Counter)
     by_purpose = defaultdict(lambda: defaultdict(set))
     for row in actions:
@@ -456,6 +458,12 @@ def experimental_use_counts(actions):
                     searches[(use["certificate"], hit["method"], hit["start"])] = hit["delta"]
                 if "later_verdict" in hit:
                     later[row["event"]].add(hit["later_verdict"])
+                condition = hit.get("transfer")
+                if condition:
+                    if reading and reading["first"]:
+                        transfers[(use["certificate"], hit["method"], hit["start"])] = hit["transfer_delta"]
+                    if condition["matched"] and "later_verdict" in hit:
+                        transferred[row["event"]].add(hit["later_verdict"])
             generation = use.get("generation")
             if generation:
                 kind = "joint_recheck" if reading and reading["stage"] == "recheck" else generation["kind"]
@@ -465,6 +473,10 @@ def experimental_use_counts(actions):
 
     order = dict(earlier=sum(d>0 for d in searches.values()), later=sum(d<0 for d in searches.values()),
                  same=sum(d==0 for d in searches.values()), observed=observed(later))
+    if transfers or transferred:
+        order["binding_transfer"] = dict(earlier=sum(d>0 for d in transfers.values()),
+            later=sum(d<0 for d in transfers.values()), same=sum(d==0 for d in transfers.values()),
+            matched=observed(transferred))
     return dict(offered=offers, selected=selections, unselected=offers-selections, outcomes=dict(outcomes),
                 first_guard_read=order,
                 **({"guard_reads_by_purpose": {k: dict(v, observed=observed(by_purpose[k]))
@@ -675,8 +687,14 @@ def group_action_windows(snapshot, audit, status, *, physical=(), termination=No
             residual_ids.update(r["id"] for r in checked.get("residuals", ()))
             verified_definitions.update(u["definition"] for u in checked.get("construction_uses", ()) if u["verified"])
         latest = evidence["watermarks"].get(last["event"])
+        if audit is not None and "action_object_stability" in audit:
+            units = [r["audit"]["action_object_unit"] for r in rows if r.get("audit") is not None]
+            stability = dict(stability_outcomes(units), audited_actions=len(units), unaudited_actions=len(rows)-len(units))
+        else:
+            stability = None
         windows.append(dict(
             start=first["step"], end=last["step"], complete=len(rows) == WINDOW_SIZE, actions=rows, resets=scoped_resets,
+            **({"action_object_stability": stability} if stability is not None else {}),
             as_of=latest, termination=terminal, later_adjudications=followups,
             audited_learning=learning_effect_counts(rows), experimental_uses=experimental_use_counts(rows),
             policy_conflicts=policy_conflict_counts(rows),
@@ -689,6 +707,8 @@ def group_action_windows(snapshot, audit, status, *, physical=(), termination=No
                              whole_window_cost=None)))
         before_sequence = after_sequence
     return dict(windows=windows, termination=termination, audited_learning=learning_effect_counts(actions),
+                **({"action_object_stability": audit["action_object_stability"]}
+                   if audit and "action_object_stability" in audit else {}),
                 experimental_uses=experimental_use_counts(actions), policy_conflicts=policy_conflict_counts(actions),
                 action_coverage=action_coverage(actions), source_groups_by_scope=control_group_outcomes(
                     c for row in actions for c in (row.get("audit") or {}).get("controls", ())),
@@ -755,6 +775,13 @@ def public_action_window_report(public, audit_game):
             for row in evidence["readings"]:
                 w = by_event[row["event"]]
                 w["distinction_uses"].setdefault(domain, []).append(row)
+    if audit is not None and audit.get("join_consumers") is not None:
+        readings = {r["event"]:r["counts"] for r in audit["join_consumers"]}
+        for w in report["windows"]:
+            counts = Counter()
+            for action in w["actions"]:
+                counts.update(readings.get(action["event"],{}))
+            w["computation"]["guard_joins"] = dict(counts)
     if costs := report["physical_evidence"]:
         by_start = {w["start"]: w for w in report["windows"]}
         for w in costs["checkpoints"]["windows"]:
@@ -798,6 +825,12 @@ def public_window_summary(report):
     for w in report["windows"]:
         tail = "" if w["complete"] else "（不足五步）"
         lines.append(f'普通第 {w["start"]}–{w["end"]} 步{tail}')
+        stability = w.get("action_object_stability")
+        if stability and (stability["probes"] or stability["withdrawals"]):
+            missing = sum(s["missing"] for s in stability["scopes"])
+            lines.append(f'  动作对象解释应读 {stability["probes"]} 次，含缺读 {missing} 次，'
+                         f'完整读取 {stability["consumers"]} 次，撤回 {stability["withdrawals"]} 次，'
+                         f'其中跨窗撤回 {len(stability["prior_window_withdrawals"])} 次。')
         for domain, readings in w.get("distinction_uses", {}).items():
             name = {"world": "过渡守卫", "cognition": "历史区别", "computation": "计数编码"}[domain]
             events = {r["event"] for r in readings}
@@ -825,6 +858,11 @@ def public_window_summary(report):
                          f'持平 {search["same"]}，推迟 {search["later"]}。'
                          f'后续独立支持 {search["observed"].get("supported",0)}，'
                          f'反例 {search["observed"].get("refuted",0)}。')
+        if transfer := search.get("binding_transfer"):
+            lines.append(f'  相对仅复用完整绑定，极小参数条件使同批首个有效守卫提前 {transfer["earlier"]}，'
+                         f'持平 {transfer["same"]}，推迟 {transfer["later"]}。'
+                         f'命中该条件的首个守卫后续独立支持 {transfer["matched"].get("supported",0)}，'
+                         f'反例 {transfer["matched"].get("refuted",0)}。')
         conflicts = w.get("policy_conflicts") or {}
         if conflicts.get("open_problems") or conflicts.get("open_selected"):
             lines.append(f'  未闭合规划中的局部区别 {conflicts.get("open_problems",0)}，'
@@ -842,7 +880,8 @@ def public_window_summary(report):
                          f'用途修订 {len(events.get("revisions",()))} 次，'
                          f'已验证复用 {len(events.get("verified_reuse",()))} 次，'
                          f'待核 {learning["primary"].get("unverified",0)} 次。')
-        lines.append("  " + "  ".join(f'{COLORS[f["color"]]} {labels[k]}' for k, f in w["claims"].items()))
+        lines.append("  " + "  ".join(f'{COLORS[f["color"]]} {labels[k]}' for k, f in w["claims"].items()
+                                      if k in labels))
         example = w["deepest"]
         lines.append(f'  进展证据 {example["request"]}  {example["descriptor"]}')
         if w["earliest_failure"]:
