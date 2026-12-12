@@ -73,6 +73,8 @@ def progress_state(counts, *, active, waiting, checked):
         return "no_checked_actions"
     if not counts:
         return "pending" if waiting else "no_observed_opportunity" if active else "not_recorded"
+    if counts.get("mixed_predictions"):
+        return "mixed"
     support = bool(counts.get("supported") or counts.get("history_projection_supported"))
     refutation = bool(counts.get("refuted") or counts.get("history_projection_refuted")
                       or counts.get("effect_mismatch"))
@@ -213,6 +215,21 @@ class CapabilityEvidence:
 
     def mark(self, key, status, **evidence):
         self.reads[key].append(dict(event=self.last, status=status, **evidence))
+
+    def numeric_followups(self, row):
+        if not row:
+            return
+        if row["event"] != self.last:
+            raise ValueError("Numerical follow-up moved to a different confirmation")
+        for reading in row["readings"]:
+            if reading["origin"] == self.last or reading["origin"] not in self.events:
+                raise ValueError("A numeric revision has no earlier confirmed origin")
+            outcome = ("mixed_predictions" if reading["supported"] and reading["refuted"] else
+                       "supported" if reading["supported"] else "refuted" if reading["refuted"] else "unread")
+            self.mark("revised_numeric_prediction", outcome, **reading)
+        for service in row.get("services", ()):
+            status = "selected" if service["selected"] else "accompanying"
+            self.mark("revised_numeric_experiment", status if service["opposing_pairs"] else "unverified", **service)
 
     def observe(self, event, decision, ranking, controls, withdrawals, recheck, experiment,
                 probes, transfers, questions, constructions, guard_uses, prior, observation):
@@ -446,6 +463,9 @@ class CapabilityEvidence:
                          history_projection="history_projection", ordered_comparison="ordered_control",
                          definition_read="construction_use_audit", recursive_guard_read="guard_method_search",
                          search_order_read="guard_method_search")
+        if self.session.get("distinction_cover_version"):
+            contracts.update(revised_numeric_prediction="distinction_cover",
+                             revised_numeric_experiment="distinction_cover")
         unresolved = dict(grant_reuse=waiting["grant_comparison"] + waiting["grant_dispatch"],
                           visible_continuation=waiting["visible_continuation"],
                           pre_progress=waiting["preparation_followup"], successor_review=waiting["conflict_review"])

@@ -151,7 +151,7 @@ def opposed_readings(outcomes, channels):
     return [dict(channel=name, **pair) for name, pair in sorted(by_channel.items()) if len(pair) == 2]
 
 
-def checked_services(later, definitions, experiments, verified):
+def checked_services(later, definitions, experiments, verified, arbitration):
     readings = {ref: status for entries in later.values() for ref, status in entries.items()}
     result = []
     for question, (selected, requests) in experiments.items():
@@ -165,5 +165,46 @@ def checked_services(later, definitions, experiments, verified):
             raise ValueError("An opposing pair lacks an independently settled experiment")
         result.append(dict(question=question, selected=selected, requested=len(outcomes),
                            checked=sum(v != "unread" for v in outcomes.values()), opposing_pairs=pairs,
-                           outcome=verified.get(question)))
+                           outcome=list(verified[question]) if question in verified else None,
+                           ranking=rank_dependency(arbitration, question)))
     return result
+
+
+def rank_dependency(arbitration, question):
+    """Remove one service request from the frozen rank, never a possible observation.
+
+    This tests the whole question's contribution. A domain rotation can
+    change the winner without showing a changed score in the original domain.
+    """
+    from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking
+
+    if arbitration.get("action_comparison_version") != 3 or arbitration.get("service_vote_version") != 1:
+        return None
+    offers = [p for p in arbitration["candidates"] if p["ready"]]
+    matching = [p for p in offers if p["question"] == question]
+    if not matching or any(p["source"] != "effect_discrimination" or p["reason"] != "distinguish_effect_definitions"
+                           or p["control"] or "planning_service" in p for p in matching):
+        return None
+    ready = set(arbitration["ranking_ready"])
+    if question not in ready:
+        return dict(status="outside_ranking")
+    priority = frozen_history_priority(arbitration)
+    index = arbitration["service_index"]
+
+    def rank(candidates, eligible, check):
+        choice, scope, counts = frozen_offer_ranking(candidates, eligible, index, priority=priority,
+                                                    compatible=True, arbitration=arbitration, check_report=check)
+        if check and choice != arbitration["choice"]:
+            raise ValueError("Revision reader ranking differs from the actual arbitration")
+        action = choice["action"]
+        winner = action["id"], action.get("x", -1), action.get("y", -1)
+        return dict(action=action, leader=choice["question"], scope=scope,
+                    votes=counts[winner], compared_commands=len(counts))
+
+    before = rank(offers, ready, True)
+    if len(ready) == 1:
+        return dict(status="only_ready_question", original=before)
+    after = rank([p for p in offers if p["question"] != question], ready - {question}, False)
+    return dict(status="compared", original=before, without_question=after,
+                scope_changed=before["scope"] != after["scope"], command_changed=before["action"] != after["action"],
+                leader_changed=before["leader"] != after["leader"])

@@ -417,6 +417,9 @@ def numerical_followups(actions):
     services = [s for row in records if row for s in row.get("services", ())]
     total.update(accompanying=len([s for s in services if not s["selected"]]),
                  accompanying_distinguished=sum(not s["selected"] and bool(s["opposing_pairs"]) for s in services))
+    comparisons = [s["ranking"] for s in services if (s.get("ranking") or {}).get("status") == "compared"]
+    total.update(rank_tests=len(comparisons), rotated_scopes=sum(r["scope_changed"] for r in comparisons),
+                 changed_commands=sum(r["command_changed"] for r in comparisons))
     return {"numeric_followups": total}
 
 
@@ -939,6 +942,9 @@ def public_window_summary(report):
             if reads["accompanying"]:
                 lines.append(f'  同一命令另有 {reads["accompanying"]} 个伴随问题，'
                              f'其中 {reads["accompanying_distinguished"]} 个在同一通道上区分了修订后的预测。')
+            if reads["rank_tests"]:
+                lines.append(f'  按冻结排名逐个移除完整区别问题 {reads["rank_tests"]} 次，'
+                             f'比较域变化 {reads["rotated_scopes"]} 次，命令变化 {reads["changed_commands"]} 次。')
         lines.append("  " + "  ".join(f'{COLORS[f["color"]]} {labels[k]}' for k, f in w["claims"].items()
                                       if k in labels))
         example = w["deepest"]
@@ -956,3 +962,79 @@ def public_window_summary(report):
             for waiting in production.get("waiting", ()):
                 lines.append(f'  历史诊断待消费，第 {waiting["step"]} 步 {waiting["reason"]}，实际选择 {waiting["winner"]}')
     return "\n".join(lines)
+
+
+def checked_window_ranges(steps, total):
+    """Partition all ordinary rows, allowing only the last window to be short."""
+    if type(total) is not int or total < 1:
+        raise ValueError("Window verification requires an ordinary public confirmation")
+    expected = [(k, min(k + WINDOW_SIZE - 1, total)) for k in range(1, total + 1, WINDOW_SIZE)]
+    if len(steps) != len(expected):
+        raise ValueError("Missing or repeated public window")
+    for group, (start, end) in zip(steps, expected, strict=True):
+        if group != list(range(start, end + 1)) or not all(type(k) is int for k in group):
+            raise ValueError("Window skipped or repeated an ordinary action")
+    return expected
+
+
+def verify_capture_windows(capture, audit_game):
+    """Reopen the committed snapshot separately from the terminal case audit."""
+    summary = capture["summary"]
+    origin = summary["origin"]
+    if origin["status"] != "verified_bounded_launch":
+        raise ValueError("A window cannot seal an unverified bounded launch")
+    report = public_action_window_report(capture["public"], audit_game)
+    supervisor = report["supervision"]
+    total = summary["actual_actions"]
+    if (report["audit_status"] != "audited_prefix" or supervisor["state"] != "FINISHED"
+            or supervisor["launch_identity"] != "verified"
+            or supervisor["implementation_commit"] != origin["commit"]
+            or supervisor["solver_source_sha256"] != origin["source_sha256"]
+            or supervisor["config_sha256"] != origin["config_sha256"]
+            or supervisor["learning_build"] != summary["build"]["launch_build"]
+            or report["game"] != summary["game_id"] or report["confirmed_ordinary"] != total
+            or report["independent_audit"]["ordinary"] != total
+            or report["origin"]["sealed_dispatches"] != total
+            or report["origin"]["receipts"] != len(capture["receipts"])
+            or report["audited_head"]["manifest"] != report["origin"]["manifest"]):
+        raise ValueError("The cognitive snapshot does not cover this exact supervised capture")
+    groups = report["windows"]
+    ranges = checked_window_ranges([[r["step"] for r in g["actions"]] for g in groups], total)
+    actions = [r for group in groups for r in group["actions"]]
+    ordered = sorted([*actions, *report["confirmed_resets"]], key=lambda r: r["sequence"])
+    if len(ordered) != len(capture["receipts"]) or len({r["sequence"] for r in ordered}) != len(ordered):
+        raise ValueError("Window and terminal audit have different confirmation sequences")
+    for row, raw, (command, _) in zip(ordered, capture["receipts"], capture["trace"], strict=True):
+        if (row["event"] != raw["event"] or row["command"] != raw["command"]
+                or row["response"] != raw["response_sha256"] or bool(command["id"]) != ("step" in row)
+                or command["id"] and (row["receipt"]["request_sha256"] != raw["request_sha256"]
+                                      or row["receipt"]["action"] != command)):
+            raise ValueError("A confirmed command or response differs between windows and replay")
+    for key in ("capability_evidence", "distinction_uses", "physical_evidence"):
+        value = summary["cost"][key] if key == "physical_evidence" else summary[key]
+        if report[key] != value:
+            raise ValueError(f"The two independent reads disagree on {key}")
+    seen = set()
+    observed = []
+    result = []
+    for group, (start, end) in zip(groups, ranges, strict=True):
+        if (group["start"], group["end"], group["complete"]) != (start, end, end - start + 1 == WINDOW_SIZE):
+            raise ValueError("Window range differs from its confirmed commands")
+        for row in group["actions"]:
+            decision = row["audit"]
+            followup = decision.get("numeric_revisions")
+            if followup:
+                if (followup["event"] != row["event"] or followup["before"] != row["before"]
+                        or any(r["origin"] not in seen for r in followup["readings"])):
+                    raise ValueError("A revised prediction precedes its confirmed origin")
+                observed.append(followup)
+            seen.add(row["event"])
+        diagnosis = group.get("runtime_diagnosis") or {}
+        result.append(dict(start=start, end=end, primary=group["audited_learning"]["primary"],
+                           numeric_followups=group.get("numeric_followups"),
+                           diagnosis=diagnosis.get("id"), publication=diagnosis.get("state")))
+    if observed != (summary["numeric_revisions"] or []):
+        raise ValueError("Revised numerical uses differ from their original window")
+    return dict(scope="same_confirmed_prefix", through=report["audited_head"],
+                receipt_chain_sha256=origin["receipt_chain_sha256"], final_verdicts=report["origin"]["final_verdicts"],
+                resets=len(report["confirmed_resets"]), windows=result)

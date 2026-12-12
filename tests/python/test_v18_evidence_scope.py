@@ -26,6 +26,8 @@ class EvidenceScope(TestCase):
         self.assertEqual(state(same_source=3, unread=1), "insufficient_evidence")
         self.assertEqual(state(not_selected=3), "not_selected")
         self.assertEqual(state(supported=7, refuted=1), "mixed")
+        self.assertEqual(state(mixed_predictions=1, supported=3), "mixed")
+        self.assertEqual(state(accompanying=1), "observed")
         self.assertEqual(state(history_projection_refuted=3, history_projection_training_group=1), "refuted")
         self.assertEqual(state(history_projection_supported=1), "supported")
         self.assertEqual(state(different_ordered_endpoint=5), "observed")

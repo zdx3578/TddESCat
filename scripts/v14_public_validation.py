@@ -12806,7 +12806,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     ordered_controls=(history_scope,visits) if ordered_version else None, numeric_votes=numeric_votes)
                 if numerical_reading is not None:
                     numerical_reading["services"] = checked_services(
-                        numeric_revisions.later, declared_by_ref, probes, verified_questions)
+                        numeric_revisions.later, declared_by_ref, probes, verified_questions, arbitration)
                 for question,experiment in history_transfers.items():
                     if question not in verified_questions:
                         raise ValueError("Sparse history experiment lost its own public settlement")
@@ -12915,6 +12915,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                                  goal_recheck, effect_preparation, probe_audit, history_transfers,
                                  verified_questions, construction_consumers, guard_uses, prior,
                                  action_object_units[ref]["observation"] if action_object_version else None)
+            capabilities.numeric_followups(numerical_reading)
             if window_rows is not None:
                 from scripts.v14_public_windows import audited_action
 
@@ -13308,6 +13309,8 @@ def main():
     verify = sub.add_parser("verify-diagnostic", help="Reopen a completed bounded capture including physical evidence")
     verify.add_argument("--capture", type=Path, required=True)
     verify.add_argument("--output", type=Path, required=True)
+    verify.add_argument("--check-windows", action="store_true",
+                        help="Reopen the committed snapshot and match the terminal receipt chain step by step")
     pair = sub.add_parser("compare")
     pair.add_argument("--baseline", type=Path, required=True)
     pair.add_argument("--candidate", type=Path, required=True)
@@ -13320,7 +13323,11 @@ def main():
             parser.error("Write the independent report outside the original captures")
         if args.operation == "compare":
             return compare(args)
-        summary = checked_capture(args.capture)["summary"]
+        capture = checked_capture(args.capture)
+        summary = capture["summary"]
+        if args.check_windows:
+            from scripts.v14_public_windows import verify_capture_windows
+            summary["window_verification"] = verify_capture_windows(capture, audit_game)
         write_json(args.output, summary)
         return 0 if summary["origin"]["status"] == "verified_bounded_launch" else 1
     if args.operation == "windows":

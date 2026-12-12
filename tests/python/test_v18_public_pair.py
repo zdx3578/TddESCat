@@ -38,6 +38,23 @@ class PrefixTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 selected_public(root, identity, dict(game_id=game, **invalid))
 
+    def test_window_ranges_do_not_shift_a_short_tail_or_skip_a_step(self):
+        from scripts.v14_public_windows import checked_window_ranges
+
+        for length in range(1, 32):
+            ids = list(range(1, length + 1))
+            chunks = [ids[n:n + 5] for n in range(0, length, 5)]
+            self.assertEqual(checked_window_ranges(chunks, length), [(a[0], a[-1]) for a in chunks])
+            with self.assertRaises(ValueError):
+                checked_window_ranges(chunks + [[]], length)
+            for omitted in range(length):
+                truncated = ids[:omitted] + ids[omitted + 1:]
+                with self.assertRaises(ValueError):
+                    checked_window_ranges([truncated[n:n + 5] for n in range(0, length, 5)], length)
+        for chunks in ([[True]], [[1, 1]], [[1, 2], [3, 4, 5]], [[1, 2, 3, 4], [5, 6]]):
+            with self.assertRaises(ValueError):
+                checked_window_ranges(chunks, sum(map(len, chunks)))
+
     def test_strategy_compares_policy_parameters_after_deployment(self):
         import tomllib
         from copy import deepcopy
