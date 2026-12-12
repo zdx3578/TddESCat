@@ -598,9 +598,27 @@ class DistinctionUses:
         use = self.dispatches.get(row["event"])
         if use is None:
             return dict(row, adoption_basis="original_proofs", scoped_dispatch=None)
-        kind = "endpoint" if domain == "world" else "effect"
+        kind = "endpoint" if domain == "world" and row.get("consumer") != "numeric_guard" else "effect"
         dispatched = use.get((kind, row["question"]))
         return dict(row, adoption_basis="scoped_control", scoped_dispatch=dispatched, adopted=bool(dispatched))
+
+    def numeric(self, readings):
+        # Scope a prediction to its exact port. Evidence spread over many
+        # predicates is still one derivation for this guarded expression.
+        from scripts.v14_public_validation import semantic_digest
+        for row in readings:
+            if not self.version:
+                raise ValueError("A numeric guard has no shared distinction contract")
+            if row["status"] == "unread":
+                continue
+            key = semantic_digest([row["scope"], row["syntax"], row["anchor"], row["proof"]])
+            for query, status in row["votes"].items():
+                self.uses["world"].append(dict(
+                    event=row["event"], before=row["before"], consumer="numeric_guard", question=query,
+                    scope=row["scope"], guard=row["syntax"], path=row["path"], anchor=row["anchor"],
+                    outside=row["outside"], status=status, adopted=query in row["action_inputs"],
+                    proof=key, cover=row["proof"], requirements=row["requirements"],
+                    selected=row["selected"], deletion=row["deletion"]))
 
     def endpoints(self, event, decision, ports):
         # Only keep measured ports, never all guards considered in the search.

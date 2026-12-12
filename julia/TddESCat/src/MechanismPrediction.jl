@@ -838,7 +838,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing,
         observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false,complete_effect_choices=false,
         compare_residual_omissions=false,prediction_training=nothing,committed_effect_refits=nothing,
-        receipt_successors=nothing,review_successors=false)
+        receipt_successors=nothing,review_successors=false,scalar_work_version=0)
     qualified_state_history=qualified_history_read(state_history)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
@@ -894,7 +894,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         end
         return get(source_frames[],rule.training_event,nothing)
     end
-    function evaluate_action(action,numeric_cache=nothing)
+    function evaluate_action(action,numeric_cache=nothing,shared_work=nothing)
         action["id"] in observation.available_actions || error("Unavailable public action")
         supports = []
         forecasts = NamedTuple[]
@@ -924,9 +924,13 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             scope = model.rule.click
             trained_click = isnothing(scope) ? nothing : get!(
                 () -> click_role_signature(click_support_signature(scope.support),scope.point),click_roles,model.rule.id)
+            # Only the ordinary candidate uses this meter. Hypothetical and
+            # deferred evaluations keep their separate original read paths.
+            cache=isnothing(shared_work) ? numeric_cache :
+                (;profiles=numeric_cache,work=shared_work,version=version(model))
             selected = candidate_evaluation(model,values.frame,values.groups,values.enclosure,action,history;
                 transients,meters,observed_click,trained_click,role_index,
-                source=guard_source,components=guard_components,numeric_cache)
+                source=guard_source,components=guard_components,numeric_cache=cache)
             if inspect_unseen
                 novel_output=output_observation(knowledge,model.rule,selected,values.frame,values.groups,values.enclosure,
                     action,history,output_domain,before;meters,observed_click,trained_click,role_index,numeric_cache)
@@ -1085,10 +1089,13 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     # Every candidate reads the same frontier during this ranking. The
     # callable returned below creates no shared state for later evaluations.
     numeric_cache = IdDict{ScalarFrontier,Dict{Any,NamedTuple}}()
-    judged = [evaluate_action(action,numeric_cache) for action in values.actions]
+    scalar_work_version in (0,1) || error("Unknown ordinary scalar work version")
+    work=scalar_work_version==1 ? ScalarWork(before) : nothing
+    judged = [evaluate_action(action,numeric_cache,work) for action in values.actions]
     sort!(judged;by=row->row.rank,alg=Base.Sort.MergeSort)
-    return (;ranked=judged,values.click_count,values.groups,values.enclosure,evaluate_action,
+    decision=(;ranked=judged,values.click_count,values.groups,values.enclosure,evaluate_action,
         public_observation=observation,public_history=history,state_history,effect_choice_context)
+    return isnothing(work) ? decision : merge(decision,(;scalar_work=scalar_work_snapshot(work)))
 end
 
 function recovery_reads(rec, model)

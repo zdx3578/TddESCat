@@ -72,6 +72,7 @@ function inverted_programs(x,y,capacity)
 end
 
 const NumericAtom = Tuple{String,Int}
+const NUMERIC_GUARD_COVER = Base.ScopedValues.ScopedValue(false)
 numeric_state(x) = (;slots=Dict{String,Int}(),features=isnothing(x) ? Dict{String,Int}() : Dict("value"=>x))
 
 const COMPONENT_COUNT_FEATURES = ["component-count/color/$color" for color in 0:15]
@@ -125,18 +126,27 @@ end
 
 function writable_claim!(frontier,key,source)
     claim = frontier.claims[key]
-    if !isnothing(source) && get(source.claims,key,nothing) === claim
-        claim = (answers=copy(claim.answers),)
+    if !isnothing(source) && haskey(source.claims,key) && source.claims[key].answers===claim.answers
+        claim = merge(claim,(answers=copy(claim.answers),))
         frontier.claims[key] = claim
     end
     return claim
 end
 
-function schedule_numeric!(frontier,term,guard;immediate=false,source=nothing)
+function schedule_numeric!(frontier,term,guard;immediate=false,source=nothing,cover_only=false)
     key = (term,guard)
     if !haskey(frontier.claims,key)
         frontier.claims[key] = (answers=Dict{String,Symbol}(),)
-        push!(frontier.work,key)
+        # A cover seed is assessed now. It must not displace scheduled work.
+        if cover_only
+            immediate || error("A numerical cover must check its original rows")
+            frontier.claims[key]=merge(frontier.claims[key],(;cover_only))
+        else
+            push!(frontier.work,key)
+        end
+    elseif !cover_only && get(frontier.claims[key],:cover_only,false)
+        # Ordinary syntax eventually reaches the same expression independently.
+        frontier.claims[key]=merge(frontier.claims[key],(;cover_only=false))
     end
     claim = frontier.claims[key]
     if immediate
@@ -148,6 +158,85 @@ function schedule_numeric!(frontier,term,guard;immediate=false,source=nothing)
         end
     end
     return key
+end
+
+"""Construct one sufficient conjunction when no single readable atom
+excludes all known conflicts. Preserve every existing singleton alternative."""
+function numeric_guard_distinctions(anchor,negative_features,negatives)
+    isempty(negatives) && return NamedTuple[]
+    length(negative_features)==length(negatives) || throw(DimensionMismatch("Numerical conflict witnesses"))
+    literals=sort!(NumericAtom[(k,v) for (k,v) in anchor if
+        all(r->haskey(r,k),negative_features) && any(r->r[k]!=v,negative_features)])
+    singleton=filter(literals) do (k,v)
+        all(r->r[k]!=v,negative_features)
+    end
+    proofs=NamedTuple[]
+    for atoms in (isempty(singleton) ? (literals,) : ([atom] for atom in singleton))
+        clauses=[BitSet(i for (i,(k,v)) in pairs(atoms) if row[k]!=v) for row in negative_features]
+        cover=minimal_distinction_cover(clauses;sources=negatives)
+        cover.status==:covered || continue
+        path=length(cover.selected)==1 ? "singleton" : "joint_cover"
+        push!(proofs,(;path,literals=atoms,cover=merge(cover,(;status="covered"))))
+    end
+    return proofs
+end
+
+function seed_numeric_covers!(f,term,answers;source=nothing)
+    length(answers)==length(f.order) && all(e->answers[e] in (:positive,:counterexample) &&
+        f.rows[e].phase==:final && !isnothing(get(f.rows[e],:guard_input,nothing)),f.order) || return
+    instance=f.rows[first(f.order)].guard_input.instance
+    all(e->f.rows[e].guard_input.instance==instance &&
+        all(k->haskey(f.rows[e].state.features,k),keys(f.role_language)),f.order) || return
+    negatives=[e for e in f.order if answers[e]==:counterexample]
+    negative_features=[f.rows[e].state.features for e in negatives]
+    for anchor in f.order
+        answers[anchor]==:positive || continue
+        for proof in numeric_guard_distinctions(f.rows[anchor].state.features,negative_features,negatives)
+            guard=Tuple(proof.literals[proof.cover.selected])
+            all(in(f.literals),guard) || continue
+            key=(term,guard)
+            existing=get(f.claims,key,nothing)
+            !isnothing(existing) && !isnothing(get(existing,:numeric_cover,nothing)) && continue
+            if isnothing(existing)
+                # The mask lane uses vocabulary order. Never duplicate an
+                # earlier conjunction with its arguments merely permuted.
+                mask_order=Tuple(x for x in f.literals if x in guard)
+                haskey(f.claims,(term,mask_order)) && continue
+            end
+            schedule_numeric!(f,term,guard;immediate=true,source,cover_only=true)
+            claim=f.claims[key]
+            claim.answers[anchor]==:positive && all(e->claim.answers[e]==:outside,negatives) ||
+                error("Numerical cover did not separate its original conflict")
+            expression=(;code=string(term.code),ports=term.ports,guard)
+            numeric_cover=(;expression,anchor,negatives,proof...)
+            f.claims[key]=merge(claim,(;numeric_cover))
+        end
+    end
+end
+
+"""Freeze each active expression once per port, even if several predicates or
+semantics consume it. Do not attach proofs to expressions absent from the vote."""
+function frozen_numeric_guard_covers(f,claims,port,instance)
+    if isempty(f.order) || get(f.rows[first(f.order)],:guard_input,nothing)===nothing ||
+            f.rows[first(f.order)].guard_input.instance!=instance
+        return (;version=1,rows=NamedTuple[],proofs=NamedTuple[])
+    end
+    requested=Set(q.expression for q in claims if q.port==port && !isnothing(q.numeric_scope))
+    proofs=NamedTuple[]
+    for claim in values(f.claims)
+        proof=get(claim,:numeric_cover,nothing)
+        !isnothing(proof) && proof.expression in requested && push!(proofs,proof)
+    end
+    sort!(proofs;by=p->(length(p.expression.code),p.expression.code,p.expression.ports,p.expression.guard))
+    rows=NamedTuple[]
+    if !isempty(proofs)
+        for event in f.order
+            row=f.rows[event]
+            row.guard_input.instance==instance || error("Numerical cover changed its measurement instance")
+            push!(rows,(;event,row.before,row.after,row.reads,row.state,row.guard_input.meters))
+        end
+    end
+    return (;version=1,rows,proofs)
 end
 
 function remember_term!(f,term;immediate=false)
@@ -171,11 +260,13 @@ function seed_numeric_guards!(f,term;source=nothing)
             schedule_numeric!(f,term,(atom,);immediate=true,source)
         end
     end
+    NUMERIC_GUARD_COVER[] && seed_numeric_covers!(f,term,claim.answers;source)
 end
 
 """Append one real, domain-aligned measurement. Missing readings remain explicit."""
-function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event],phase=:final)
+function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event],phase=:final,guard_input=nothing)
     row = (;before=x,after=y,state,capacity,phase,reads=unique!(collect(String,reads)))
+    isnothing(guard_input) || (row=merge(row,(;guard_input)))
     old = get(f.rows,event,nothing)
     isequal(old,row) && return false
     isnothing(old) && push!(f.order,event)
@@ -199,6 +290,13 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
     end
     if old_sizes != (length(f.slots),length(f.literals))
         f.grammar_revision += 1
+    end
+    # Invalidate the old partitions before changing their answers. An
+    # unreadable replacement cannot inherit a cover from the previous row.
+    for (key,claim) in f.claims
+        if !isnothing(get(claim,:numeric_cover,nothing))
+            f.claims[key]=merge(claim,(;numeric_cover=nothing))
+        end
     end
     for ((term,guard),claim) in f.claims
         assess_numeric_row!(claim,term,guard,event,row)
@@ -266,7 +364,12 @@ function advance_numeric!(f,work;source=nothing)
         term_index,mask = scalar_children(unit)
         if term_index < length(f.terms) && ndigits(mask,base=2) <= length(f.literals)
             guard = Tuple(f.literals[i] for i in 1:ndigits(mask,base=2) if isodd(mask>>(i-1)))
-            schedule_numeric!(f,f.terms[Int(term_index)+1],guard)
+            term=f.terms[Int(term_index)+1]
+            if NUMERIC_GUARD_COVER[] && length(guard)>1 && !issorted(guard)
+                canonical=Tuple(sort!(collect(guard)))
+                haskey(f.claims,(term,canonical)) && (guard=canonical)
+            end
+            schedule_numeric!(f,term,guard)
         end
         isempty(f.work) && continue
         key = popfirst!(f.work)
@@ -294,6 +397,7 @@ end
 
 function numeric_claims(f)
     return ((key,c) for (key,c) in f.claims if length(c.answers)==length(f.order) &&
+        (!get(c,:cover_only,false) || !isnothing(get(c,:numeric_cover,nothing))) &&
         any(==(:positive),values(c.answers)) && !any(==(:counterexample),values(c.answers)))
 end
 
@@ -309,28 +413,96 @@ function sort_numeric_images(images)
     return images[sortperm(order)]
 end
 
-function numeric_successors(f,state,input;lower=0,upper=nothing)
+# A single ordinary ranking owns this table. Nothing here becomes a claim,
+# a selected definition, or an input to subsequent rankings.
+const SCALAR_WORK_LIMIT=512
+mutable struct ScalarWork
+    before::String
+    columns::Dict{ScalarProgram,Tuple}
+    results::Dict{Tuple,Tuple{Int,Union{Nothing,BigInt}}}
+    rows::Vector{NamedTuple}
+    bypassed::Int
+end
+ScalarWork(before)=ScalarWork(before,Dict(),Dict(),NamedTuple[],0)
+
+function scalar_read_columns(term)
+    # The ith occurrence of x reads the ith port, including repeated names.
+    # A constant reads no input. Unspecified occurrences read the primary x.
+    return Tuple(i<=length(term.ports) ? term.ports[i] : "" for i in 1:input_occurrences(term.code))
+end
+
+function shared_scalar_value(binding,term,input,slots)
+    work=binding.work
+    start_ns=time_ns()
+    if length(work.rows)>=SCALAR_WORK_LIMIT || ndigits(term.code;base=2)>128 ||
+            length(term.ports)>32 || sum(ncodeunits,term.ports;init=0)>1024
+        work.bypassed+=1
+        return scalar_value(term,input,slots)
+    end
+    columns=get!(() -> scalar_read_columns(term),work.columns,term)
+    values=Tuple(isempty(name) ? input : get(slots,name,nothing) for name in columns)
+    # Only pure arithmetic is shared. Missing reads, positions and the full
+    # program (including port identities) participate in equality.
+    key=(term,values)
+    old=get(work.results,key,nothing)
+    lookup_ns=time_ns()
+    if isnothing(old)
+        source=nothing
+        raw=scalar_value(term,input,slots)
+        value_ns=time_ns()
+        work.results[key]=(length(work.rows)+1,raw)
+    else
+        source,raw=old
+        value_ns=lookup_ns
+    end
+    result=isnothing(raw) ? nothing : string(raw)
+    row=(;binding.action,binding.version,binding.port,binding.channel,binding.capacity,
+        code=string(term.code),term.ports,values,source,result)
+    push!(work.rows,(;row...,start_ns,lookup_ns,value_ns,stop_ns=time_ns()))
+    return raw
+end
+
+function scalar_work_snapshot(work)
+    evaluations=count(row->isnothing(row.source),work.rows)
+    requests=length(work.rows)
+    return (;version=1,work.before,work.rows,work.bypassed,requests,evaluations,hits=requests-evaluations)
+end
+
+function numeric_successors(f,state,input;lower=0,upper=nothing,scalar_binding=nothing,instance=nothing)
     # A guard changes applicability and its reads. The program itself gets
     # exactly the same input and slots for every guard in this binding.
     evaluated = Dict{ScalarProgram,Union{Nothing,BigInt}}()
     function successor(term,guard,claim,applicable)
         value = get!(evaluated,term) do
-            scalar_value(term,input,state.slots)
+            isnothing(scalar_binding) ? scalar_value(term,input,state.slots) :
+                shared_scalar_value(scalar_binding,term,input,state.slots)
         end
         legal = !isnothing(value) && (isnothing(lower) || value>=lower) && (isnothing(upper) || value<=upper)
         result = legal ? (typemin(Int)<=value<=typemax(Int) ? Int(value) : value) : nothing
         return (;term,guard,claim,applicable,value=result)
     end
-    bindings = ((term,guard,claim,scalar_guard(guard,state)) for ((term,guard),claim) in numeric_claims(f))
+    # A layout-compatible display can belong to a different calibration.
+    # Only the ordinary grammar may transfer without this proof.
+    bindings = ((term,guard,claim,scalar_guard(guard,state)) for ((term,guard),claim) in numeric_claims(f)
+        if !get(claim,:cover_only,false) || f.rows[first(f.order)].guard_input.instance==instance)
     return (successor(term,guard,claim,applicable)
         for (term,guard,claim,applicable) in bindings if applicable != disproven)
 end
 
-function numeric_images(f,state,input;lower=0,upper=nothing)
+function numeric_images(f,state,input;lower=0,upper=nothing,scalar_binding=nothing,instance=nothing)
     images = NamedTuple[]
-    for (;term,guard,claim,applicable,value) in numeric_successors(f,state,input;lower,upper)
+    for (;term,guard,claim,applicable,value) in numeric_successors(f,state,input;lower,upper,scalar_binding,instance)
         syntax = (;code=string(term.code),ports=term.ports,guard)
         refs = unique!(String[r for e in f.order if claim.answers[e] in (:positive,:outside) for r in f.rows[e].reads])
+        proof=get(claim,:numeric_cover,nothing)
+        if !isnothing(proof) && f.rows[first(f.order)].guard_input.instance==instance
+            union!(refs,(r for e in f.order for r in f.rows[e].reads))
+            union!(refs,(r for e in f.order for m in f.rows[e].guard_input.meters
+                for r in (m.face.source,m.calibrated_at)))
+            for (name,_) in proof.literals
+                haskey(f.role_language,name) && union!(refs,f.role_language[name].reads)
+            end
+        end
         definitions=String[]
         for name in (term.ports...,first.(guard)...)
             role=get(f.role_language,name,nothing)

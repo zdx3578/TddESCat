@@ -311,6 +311,7 @@ function revised_count_scopes(rule,trial,meters,pre,post;known=(),witnesses=Dict
         state=bound_numeric_state(a.value,:count,sample.before,pre,a.members,trial.action;
             meters,history=sample.previous_actions)
         observe_numeric!(next.numeric,sample.event_id,a.value,b.value,state;
+            guard_input=NUMERIC_GUARD_COVER[] && numeric_guard_trial(trial) ? (;meters,a.instance) : nothing,
             reads=unique([rule.training_event;sample.before_id;sample.event_id;numeric_calibration_reads(next)]))
         click=isnothing(rule.click) ? nothing : ClickBinding(rule.click.support,rule.click.point,false,[nothing])
         push!(worlds,JointMechanism(id,rule.action_id,[next],String[],sample.event_id,
@@ -404,6 +405,22 @@ function quantity_source_points(scope,before_members,after_members,frame)
     return points
 end
 
+"""Only aligned final readings of the original adjacent events support a numerical distinction."""
+function numeric_guard_trial(trial)
+    output=trial.effects
+    isnothing(output) && return false
+    sample=trial.sample
+    pattern=output.pattern
+    return !isnothing(pattern) && pattern.event==output.event_id==sample.event_id &&
+        pattern.before==output.before_id==sample.before_id && output.action==trial.action &&
+        sample.action==trial.action["id"] && pattern.boundary==:continuous &&
+        pattern.before_phase==output.frame_before && !isempty(pattern.windows) &&
+        length(pattern.windows)==output.frame_after+1 &&
+        first(pattern.windows).before_size==size(sample.before) &&
+        last(pattern.windows).after_size==size(sample.after) &&
+        all(w->w.alignment==:aligned,pattern.windows)
+end
+
 function numeric_training_row(model,trial;language=model.numeric.role_language,scope_witness=false)
     output = trial.effects
     isnothing(output) && return nothing
@@ -418,6 +435,7 @@ function numeric_training_row(model,trial;language=model.numeric.role_language,s
     if haskey(output.public_delta,"levels_completed") || haskey(output.public_delta,"object_boundary")
         return (;before=x,after=nothing,state)
     end
+    post=nothing
     y = if model.family==:measurement
         # A geometrically similar but newly calibrated meter is another domain.
         row = meter_identity(model.measurement)==operand.instance ? observed_meter_transition(trial,operand.instance) : nothing
@@ -434,7 +452,36 @@ function numeric_training_row(model,trial;language=model.numeric.role_language,s
             isnothing(post) ? nothing : post.value
         end
     end
+    if NUMERIC_GUARD_COVER[] && !isnothing(y) && numeric_guard_trial(trial)
+        # Keep the calibration set that was used for this row. A later
+        # display discovery must not silently reinterpret an old count.
+        isnothing(post) && (post=numeric_operand(model,sample.after,public_components(sample.after),meters))
+        if !isnothing(post) && post.instance==operand.instance && post.value==y
+            return (;before=x,after=y,state,guard_input=(;meters,operand.instance))
+        end
+    end
     return (;before=x,after=y,state)
+end
+
+"""Enrich an existing reading only if its original inputs and output replay exactly.
+No new observation, vocabulary, or ordinary search step is charged for this operation."""
+function backfill_numeric_guard!(f,event,before_id,row,capacity)
+    NUMERIC_GUARD_COVER[] && !isnothing(row) || return false
+    prior=get(f.rows,event,nothing)
+    isnothing(prior) && return false
+    input=get(row,:guard_input,nothing)
+    !isnothing(input) && isnothing(get(prior,:guard_input,nothing)) &&
+        prior.phase==:final && prior.capacity==capacity &&
+        !isnothing(prior.before) && !isnothing(prior.after) &&
+        prior.before==row.before && prior.after==row.after && prior.state==row.state &&
+        before_id in prior.reads && event in prior.reads || return false
+    f.rows[event]=merge(prior,(guard_input=input,))
+    # Previously the missing row ruled out every cover. Ordinary seeded
+    # guards and scheduled searches keep their own answers and positions.
+    for term in f.terms
+        seed_numeric_covers!(f,term,f.claims[(term,())].answers)
+    end
+    return true
 end
 
 function refine_measurement_scope(rule,trials;work=1,language=nothing)
@@ -445,6 +492,7 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing)
     refined=map(rule.effects) do model
         isnothing(model.numeric) && return model
         expanded=!isnothing(language) && any(id->!haskey(model.numeric.role_language,id),keys(language))
+        backfill=Set{String}()
         pending=filter(trials) do trial
             trial.action["id"]==action["id"] || return false
             if rule.action_id==6 && trial.action!=action
@@ -454,25 +502,42 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing)
             end
             event=trial.sample.event_id
             prior=get(model.numeric.rows,event,nothing)
-            return expanded || isnothing(prior) || event==rule.training_event && !haskey(prior.state.features,"previous-public-action") &&
-                !isempty(trial.sample.previous_actions)
+            if expanded || isnothing(prior) || event==rule.training_event &&
+                    !haskey(prior.state.features,"previous-public-action") && !isempty(trial.sample.previous_actions)
+                return true
+            end
+            # An initial observed or competing-domain model can predate the
+            # first scope fit. A RESET with no history never triggers the
+            # history-enrichment path above. Replay that row from its source.
+            NUMERIC_GUARD_COVER[] && isnothing(get(prior,:guard_input,nothing)) &&
+                prior.phase==:final && !isnothing(prior.before) && !isnothing(prior.after) &&
+                numeric_guard_trial(trial) || return false
+            push!(backfill,event)
+            return true
         end
         isempty(pending) && return model
         f=deepcopy(model.numeric)
         expanded && merge!(f.role_language,language)
         readings=copy(model.readings)
         capacity=isnothing(model.measurement) ? nothing : meter_length(model.measurement.face.box)
+        changed=expanded
         for trial in pending
             row=numeric_training_row(model,trial;language=f.role_language,
                 scope_witness=startswith(rule.id,"domain-refinement-") && trial.sample.event_id==rule.training_event)
             isnothing(row) && continue
             event=trial.sample.event_id
+            if event in backfill
+                changed |= backfill_numeric_guard!(f,event,trial.sample.before_id,row,capacity)
+                continue
+            end
+            changed=true
             reads=unique([trial.sample.before_id;event;numeric_calibration_reads(model)])
             if startswith(rule.id,"domain-refinement-") && event==rule.training_event
                 old=get(model.numeric.rows,event,nothing)
                 isnothing(old) || union!(reads,old.reads)
             end
-            observe_numeric!(f,event,row.before,row.after,row.state;capacity,reads)
+            observe_numeric!(f,event,row.before,row.after,row.state;capacity,reads,
+                guard_input=get(row,:guard_input,nothing))
             idx=findfirst(r->r.event==event,readings)
             if !isnothing(row.before) && !isnothing(row.after)
                 measured=(before=row.before,after=row.after,event)
@@ -482,6 +547,7 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing)
             end
             advance_numeric!(f,work)
         end
+        changed || return model
         return EffectModel(model.family,model.template,model.position,model.values,model.visibility,
             model.enclosed,model.measurement,model.count_domain,readings,f)
     end
@@ -706,13 +772,18 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
             return merge(fragment,solved,(;value=operand.value,expected=solved.value,reads))
         end
         n = operand.value
+        guard_instance=visibility==model.visibility ? operand.instance : nothing
         state = bound_numeric_state(n,model.family,before,groups,operand.members,action;meters,history,language=model.numeric.role_language)
         if trial_consensus_only
-            expected=numeric_consensus(numeric_successors(model.numeric,state,n;upper=operand.capacity))
+            expected=numeric_consensus(numeric_successors(model.numeric,state,n;upper=operand.capacity,instance=guard_instance))
             return merge(bound_quantity_fragment(model,operand,meters),(;expected))
         end
         function evaluated(obligations)
-            images = numeric_images(model.numeric,state,n;upper=operand.capacity)
+            scalar_binding=if numeric_cache isa NamedTuple && numeric_cache.work.before==before_ref
+                (;numeric_cache.work,numeric_cache.version,numeric_cache.port,action=action_key(action),
+                    channel=effect_channel(model.family,operand.instance),operand.capacity)
+            end
+            images = numeric_images(model.numeric,state,n;upper=operand.capacity,scalar_binding,instance=guard_instance)
             expected = numeric_consensus(images)
             reads = sort!(unique!([r for image in images for r in image.reads]))
             return (;images,expected,reads,numeric_obligations=obligations)
@@ -720,9 +791,10 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         result = if isnothing(numeric_cache)
             evaluated(numeric_obligations(model.numeric))
         else
-            profiles = get!(Dict{Any,NamedTuple},numeric_cache,model.numeric)
+            cache=numeric_cache isa NamedTuple ? numeric_cache.profiles : numeric_cache
+            profiles = get!(Dict{Any,NamedTuple},cache,model.numeric)
             obligations = get!(() -> numeric_obligations(model.numeric),profiles,:numeric_obligations)
-            get!(() -> evaluated(obligations),profiles,(state,n,operand.capacity))
+            get!(() -> evaluated(obligations),profiles,(state,n,operand.capacity,operand.instance,guard_instance))
         end
         common = (;family=model.family,basis=n,result.expected,value=n,operand,result.images,result.reads,operand.instance,
             numeric_state=state,live_meters=meters,result.numeric_obligations)
@@ -826,8 +898,9 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
     joint_image=typed_joint_image(rule)
     defer=output_binding_only || !isnothing(joint_image)
     fragments = Union{Nothing,NamedTuple}[result_model(effect,before,groups,enclosure,action;
-        meters,clicked,position,shift,role_index,history,before_ref,defer,numeric_cache,trial_consensus_only)
-        for (effect,position) in zip(rule.effects,positions)]
+        meters,clicked,position,shift,role_index,history,before_ref,defer,trial_consensus_only,
+        numeric_cache=numeric_cache isa NamedTuple ? merge(numeric_cache,(;port)) : numeric_cache)
+        for (port,(effect,position)) in enumerate(zip(rule.effects,positions))]
     output_binding_only && return (truth=unknown_truth,fragments,reason="read_output_binding")
     if !isnothing(role_condition)
         model = only(rule.effects)

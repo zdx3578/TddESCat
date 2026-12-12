@@ -1,0 +1,161 @@
+"""Replay the bounded arithmetic work of one ordinary ranking.
+
+The independent public effect audit verifies frozen numeric scopes. Here a
+matching scope can identify a declared use. Other candidates only establish
+arithmetic work, never adoption or causal credit.
+"""
+from collections import defaultdict
+from itertools import chain, repeat
+from math import isfinite
+import re
+
+from tests.bench.v14_numeric_process import components, digest, integer_program, read_state
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def natural(value):
+    return type(value) is int and value >= 0
+
+
+def scalar_columns(code, ports):
+    """Observe the independent interpreter's reads, including implicit x."""
+    require(isinstance(code, str) and re.fullmatch(r"0|[1-9][0-9]{0,38}", code) and
+            int(code).bit_length() <= 128 and isinstance(ports, (list, tuple)) and len(ports) <= 32 and
+            all(isinstance(p, str) for p in ports) and sum(len(p.encode()) for p in ports) <= 1024,
+            "Invalid or out-of-budget scalar program")
+    names = []
+
+    def inputs():
+        for name in chain(ports, repeat("")):
+            names.append(name)
+            yield name
+
+    integer_program(int(code), inputs(), 0, {})
+    return tuple(names)
+
+
+def replay_scalar(code, ports, values):
+    names = scalar_columns(code, ports)
+    require(isinstance(values, (tuple, list)) and len(names) == len(values),
+            "Wrong number of scalar reads")
+    slots = {}
+    for name, value in zip(names, values):
+        require((value is None or type(value) is int and -(1 << 63) <= value < (1 << 63))
+                and slots.setdefault(name, value) == value, "Changed or non-integer scalar input")
+    return integer_program(int(code), iter(ports), slots.get(""), slots)
+
+
+def check_scalar_stream(rows):
+    """Replay every lookup from the start of this call, without a warm cache."""
+    require(isinstance(rows, list) and len(rows) <= 512, "Unbounded scalar work")
+    first = {}
+    projection = evaluation = maintenance = last = 0
+    for i, row in enumerate(rows, 1):
+        code, ports, values = row["code"], row["ports"], row["values"]
+        result = replay_scalar(code, ports, values)
+        require(row["result"] == (None if result is None else str(result)),
+                "Scalar work recorded a clipped, missing or incorrect raw result")
+        key = code, tuple(ports), tuple(values)
+        source = row["source"]
+        require((source is None or natural(source)) and source == first.get(key),
+                "Scalar work did not use its first identical ordered input")
+        first.setdefault(key, i)
+        start, lookup, value, stop = (row[k] for k in ("start_ns", "lookup_ns", "value_ns", "stop_ns"))
+        require(all(natural(t) for t in (start, lookup, value, stop)) and
+                last <= start <= lookup <= value <= stop and (source is None or lookup == value),
+                "Scalar work intervals overlap or a lookup charged another evaluation")
+        projection += lookup - start
+        evaluation += value - lookup
+        maintenance += stop - value
+        last = stop
+    return dict(requests=len(rows), evaluations=len(first), hits=len(rows)-len(first),
+                projection_ns=projection, evaluation_ns=evaluation, maintenance_ns=maintenance,
+                wall_ns=projection+evaluation+maintenance)
+
+
+def action_key(action):
+    return action["id"], action.get("x", -1), action.get("y", -1)
+
+
+def checked_scalar_work(decision, prediction, event, version, *, prior=None, previous_action=None):
+    require(type(version) is int and version in (0, 1), "Unsupported scalar work protocol")
+    if not version:
+        require("scalar_work" not in decision, "Unversioned scalar work")
+        return None
+    work = decision.get("scalar_work")
+    require(isinstance(work, dict) and type(work.get("version")) is int and work["version"] == 1 and
+            work["before"] == decision["before_ref"] == event["before_ref"] and
+            decision["action"] == event["action"], "Scalar work missing or from a different ranking")
+    rows = work["rows"]
+    totals = check_scalar_stream(rows)
+    require(natural(work["bypassed"]) and all(natural(work[k]) and totals[k] == work[k]
+                                             for k in ("requests", "evaluations", "hits")),
+            "Unverified scalar work totals")
+    elapsed = decision["timing_seconds"]["action_ranking"]
+    require(type(elapsed) in (float, int) and isfinite(elapsed) and elapsed >= 0 and
+            totals["wall_ns"] <= round(elapsed*1e9)+1 and
+            (not rows or rows[-1]["stop_ns"]-rows[0]["start_ns"] <= round(elapsed*1e9)+1),
+            "Scalar work exceeded its enclosing ranking")
+    candidates = {action_key(c["action"]) for c in decision["candidates"]}
+    selected = action_key(event["action"])
+    observed = defaultdict(list)
+    for i, row in enumerate(rows, 1):
+        action = row["action"]
+        require(isinstance(action, list) and all(type(n) is int for n in action) and tuple(action) in candidates and
+                natural(row["port"]) and row["port"] > 0 and
+                re.fullmatch(r"mechanism-[0-9a-f]{64}", row["version"]) and
+                re.fullmatch(r"(?:count|measurement)-[0-9a-f]{64}", row["channel"]) and
+                (row["capacity"] is None or natural(row["capacity"])), "Unbound scalar ranking candidate")
+        if tuple(action) == selected:
+            observed[row["version"], row["port"], row["channel"], row["code"], tuple(row["ports"])].append(i)
+    bound, queries = set(), set()
+    groups = None
+    scopes, matches = {}, {}
+    for claim in decision.get("effect_declarations") or ():
+        expression = claim.get("expression")
+        scope = claim.get("numeric_scope")
+        if (prior is None or not scope or not isinstance(expression, dict) or "kind" in expression or
+                "code" not in expression or claim.get("open_owner") or claim.get("output_reads")):
+            continue
+        key = (claim["definition_version"], claim["port"], claim["channel"],
+               expression["code"], tuple(expression["ports"]))
+        if key not in observed:
+            continue
+        reading = prediction["predicted_values"]["numeric-scope-"+scope]
+        require(scope == digest(list(key[:3])) and
+                key[2] == reading["family"]+"-"+reading["instance"] and
+                claim["action"] == event["action"] and claim["before_ref"] == work["before"] and
+                claim["window"] == "final" and claim["phase"] == -1, "Scalar read changed its public owner")
+        if scope not in scopes:
+            frame = prior["frame"][-1]
+            if groups is None:
+                groups = components(frame)
+            scopes[scope] = read_state(reading, frame, groups, event["action"], previous_action)
+        primary, state = scopes[scope]
+        if key not in matches:
+            reads = [state["slots"].get(name) if name else primary for name in scalar_columns(*key[3:])]
+            capacity = reading["capacity"]
+            positions = [i for i in observed[key]
+                         if rows[i-1]["values"] == reads and rows[i-1]["capacity"] == capacity]
+            require(positions, "Scalar input projection disagrees with the public numeric scope")
+            raw = rows[positions[0]-1]["result"]
+            value = None if raw is None else int(raw)
+            if value is not None and (value < 0 or capacity is not None and value > capacity):
+                value = None
+            matches[key] = positions, value
+        positions, value = matches[key]
+        require(claim["value"] == value, "Scalar result changed at the frozen local bound")
+        # A missing, clipped or ambiguous reading cannot identify a specific
+        # physical call. It still contributes to the checked arithmetic stream.
+        if primary is None or value is None or len(positions) != 1:
+            continue
+        bound.add(positions[0])
+        queries.add(claim["query_ref"])
+    sources = [rows[i-1]["source"] for i in bound if rows[i-1]["source"] is not None]
+    return dict(version=1, **totals, bypassed=work["bypassed"], bound_requests=len(bound),
+                bound_hits=len(sources), paired_bound_hits=sum(i in bound for i in sources),
+                declared_queries=len(queries))

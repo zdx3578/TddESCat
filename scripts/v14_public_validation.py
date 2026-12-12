@@ -12043,6 +12043,15 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     distinctions = DistinctionUses(closure_session.get("distinction_cover_version", 0))
     from scripts.v18_revision_readings import NumericRevisions, checked_services, direct_experiments
     numeric_revisions = NumericRevisions() if closure_session.get("distinction_cover_version") else None
+    from scripts.v18_scalar_work import checked_scalar_work
+    from scripts.v18_numeric_cover import checked_numeric_covers
+    from scripts.v18_numeric_consumers import declared_scalar_inputs, measured_consumers
+    scalar_version = closure_session.get("scalar_work_version", 0)
+    guard_cover_version = closure_session.get("numeric_guard_cover_version", 0)
+    if (any(type(v) is not int or v not in (0, 1) for v in (scalar_version, guard_cover_version))
+            or guard_cover_version and not distinctions.version):
+        raise ValueError("Unsupported numerical work or guard derivation contract")
+    guard_readings = []
     cost_version = closure_session.get("query_cost_version", 0)
     if type(cost_version) is not int or cost_version not in (0, 1):
         raise ValueError("Unsupported public query cost contract")
@@ -12685,17 +12694,32 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                                         if q.get("numeric_scope") and effect_impact_audit.watched_query(q,current))
             facts = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
+            scalar_work = checked_scalar_work(decision, prediction, event, 0 if raw_dispatch else scalar_version,
+                                              prior=prior, previous_action=previous[0]["action"]["id"])
+            if scalar_work is not None:
+                wall_times[-1]["scalar_work"] = scalar_work
+            declared_scalars = (declared_scalar_inputs(decision, prediction, event, prior, previous[0]["action"]["id"])
+                                if distinctions.version and not raw_dispatch else None)
+            if declared_scalars:
+                wall_times[-1]["declared_scalars"] = declared_scalars
+            guard_proofs = checked_numeric_covers(decision, prediction, event, receipt, effect_check_at,
+                                                  version=guard_cover_version)
+            guard_refs = {q for proof in guard_proofs for q in proof["queries"]}
+            guard_votes = {}
+            direct = set()
             numerical_reading = None
             numeric_votes = {}
             if numeric_revisions is not None:
                 probes = direct_experiments(decision, prediction, event, declared_by_ref)
                 direct = {r for _, refs in probes.values() for r in refs}
                 def check_revision_ports(required):
-                    if not required and not direct:
+                    if not required and not direct and not guard_refs:
                         return ()
                     ports = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
-                                           previous[0]["action"]["id"], set(), requested=required | direct)
+                                           previous[0]["action"]["id"], set(), requested=required | direct | guard_refs)
                     for port in ports:
+                        if port["ref"] in guard_refs:
+                            guard_votes[port["ref"]] = port["status"]
                         if port["ref"] in direct:
                             numeric_votes[port["ref"]] = port["status"]
                     return ports
@@ -12703,6 +12727,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     event, declared_by_ref, check.get("revisions", ()), requested, uses, check_revision_ports, semantic_digest,
                     confirmation_group=control_groups.get(ref))
             verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
+            numeric_guards = measured_consumers(guard_proofs, declared_by_ref, guard_votes, requested,
+                                                direct, set(uses), event, control_groups)
+            guard_readings.extend(numeric_guards)
             if joint_outputs is not None:
                 from scripts.v18_joint_goal import joint_sources
                 joint_outputs[ref] = joint_sources(event, future, declared_by_ref, verified_effects)
@@ -12960,6 +12987,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             checked_controls = scoped_controls if scoped_controls is not None else (
                 {} if scoped_control is None else {scoped_control["receipt"]["question"]: scoped_control})
             distinctions.control(event, decision, checked_controls)
+            distinctions.numeric(numeric_guards)
             distinctions.history(event, decision, history_input, history_transfers, verified_questions)
             capabilities.observe(event, decision, ranked_control, checked_controls, role_control_withdrawals,
                                  goal_recheck, effect_preparation, probe_audit, history_transfers,
@@ -12996,6 +13024,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     window_rows[ref]["effect_preparation"] = effect_preparation
                 if numerical_reading is not None:
                     window_rows[ref]["numeric_revisions"] = numerical_reading
+                if numeric_guards:
+                    window_rows[ref]["numeric_guards"] = numeric_guards
+                if scalar_work is not None:
+                    window_rows[ref]["scalar_work"] = scalar_work
+                if declared_scalars:
+                    window_rows[ref]["declared_scalars"] = declared_scalars
                 if closure_tracked and "learning_effects" in closed:
                     window_rows[ref]["learning_effects"] = closed["learning_effects"]
                     window_rows[ref]["reuse_verified"] = bool(closed["learning_effects"]["reused"] and closed["independent"])
@@ -13112,6 +13146,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
         "grouped_interventions": len({x["event"] for x in obligations}),
         "confirmed_resets": reset_count, "observed_public_contexts": len(available),
         **({"numeric_revisions": numeric_revisions.records} if numeric_revisions is not None else {}),
+        **({"numeric_guards": guard_readings} if guard_cover_version else {}),
         "revision_followups":followups, "P24_confirmed_revisions":p24, "P24_scope_withdrawals":withdrawals, "P45_confirmed_revisions": p45, "P46_current_ledger": p46,
         "independently_closed_interventions":p46 and all(r["verdict"] in ("L","R") for r in closure_verdicts),
         "P46_unverified_questions":unverified_questions, "resumed_ledgers": resumed, "obligation_ledger": obligations, "assessed_queries": verified_predictions, "dispatch_sources": dict(sources), "progress": levels,
@@ -13279,6 +13314,7 @@ def checked_capture(directory):
         "capability_evidence": audited["capability_evidence"], "distinction_uses": audited["distinction_uses"],
         "source_unchanged": identity["solver_sources"] == result["solver_sources_at_end"], "cost": cost,
         "numeric_revisions": audited.get("numeric_revisions"),
+        **({"numeric_guards": audited["numeric_guards"]} if "numeric_guards" in audited else {}),
         "actual_actions": audited["ordinary_actions"], "observed_progress": audited["progress"], "WIN": audited["WIN"],
         "dispatch_sources": audited["dispatch_sources"], "cross_level_revisions": audited["P45_confirmed_revisions"],
         "obligation_ledger": audited["P46_current_ledger"], "coverage": audited["action_parameter_reach"]}

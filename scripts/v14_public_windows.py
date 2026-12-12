@@ -12,6 +12,7 @@ from scripts.v14_public_prefix import (
 )
 from scripts.check_v13_process import check_receipt_command
 from scripts.v18_object_stability import stability_outcomes
+from scripts.v18_numeric_consumers import numeric_window
 from tests.bench.check_real_public import frozen_public_experiment
 from tddesc_tools.window_observer import window_identity
 
@@ -763,7 +764,7 @@ def group_action_windows(snapshot, audit, status, *, physical=(), termination=No
             **({"action_object_stability": stability} if stability is not None else {}),
             as_of=latest, termination=terminal, later_adjudications=followups,
             audited_learning=learning_effect_counts(rows), experimental_uses=experimental_use_counts(rows),
-            **numerical_followups(rows),
+            **numerical_followups(rows), **numeric_window(rows),
             policy_conflicts=policy_conflict_counts(rows),
             obligations=question_flow(rows, seen_questions), history=history_events, action_coverage=action_coverage(rows),
             cumulative=dict(ordinary_steps=last["step"], residual_queries=len(residual_ids),
@@ -912,7 +913,7 @@ def public_window_summary(report):
                          f'完整读取 {stability["consumers"]} 次，撤回 {stability["withdrawals"]} 次，'
                          f'其中跨窗撤回 {len(stability["prior_window_withdrawals"])} 次。')
         for domain, readings in w.get("distinction_uses", {}).items():
-            name = {"world": "过渡守卫", "cognition": "历史区别", "computation": "计数编码"}[domain]
+            name = {"world": "过渡及数值守卫", "cognition": "历史区别", "computation": "计数编码"}[domain]
             events = {r["event"] for r in readings}
             adopted = {r["event"] for r in readings if r.get("adopted", r.get("selected_question"))}
             label = "主选问题" if domain == "cognition" else "有采用依据"
@@ -964,6 +965,20 @@ def public_window_summary(report):
         learning = w.get("audited_learning")
         if learning is not None:
             lines.append("  " + learning_effect_summary(learning))
+        for path, counts in w.get("numeric_guards", {}).items():
+            label = "联合条件" if path == "joint_cover" else "单条件"
+            lines.append(f'  数值{label}在 {counts["proofs"]} 项证明中有 {counts["measured"]} 项取得读数，'
+                         f'涉及 {counts["syntax"]} 种表达式。主问题读取 {counts["selected"]} 项，'
+                         f'伴随问题读取 {counts["accompanying"]} 项，行动输入 {counts["action_inputs"]} 项，'
+                         f'训练来源以外的确认组 {counts["outside_groups"]} 个。')
+        if census := w.get("declared_scalars"):
+            lines.append(f'  逐次按原输入复算 {census["declarations"]} 条数值声明，'
+                         f'按作用域分列共 {census["scoped_programs"]} 个算式，按实际读取值分列共 '
+                         f'{census["input_classes"]} 组。未纳入 {census["skipped"]} 条。')
+        if work := w.get("scalar_work"):
+            lines.append(f'  初次候选排序中核验 {work["requests"]} 次标量请求，求值 {work["evaluations"]} 次，'
+                         f'共享 {work["hits"]} 次，其中来源和读者均关联本次声明 {work["paired_bound_hits"]} 次。'
+                         f'未计入核验的额外请求 {work["bypassed"]} 次。')
         if reads := w.get("numeric_followups"):
             lines.append(f'  后续检验 {reads["definitions"]} 个修订定义，涉及 {reads["queries"]} 条数值查询，'
                          f'支持 {reads["supported"]}、反驳 {reads["refuted"]}、未判明 {reads["unread"]}，'
@@ -1055,6 +1070,14 @@ def verify_capture_windows(capture, audit_game):
         value = summary["cost"][key] if key == "physical_evidence" else summary[key]
         if report[key] != value:
             raise ValueError(f"The two independent reads disagree on {key}")
+    guard_uses = [entry for row in actions for entry in row["audit"].get("numeric_guards", ())]
+    if guard_uses != summary.get("numeric_guards", []):
+        raise ValueError("Scalar guard derivations differ from the independently replayed decisions")
+    per_action = summary["cost"].get("per_action_seconds", ())
+    for field in ("scalar_work", "declared_scalars"):
+        measured = [(r["event"], r[field]) for r in per_action if field in r]
+        if measured != [(r["event"], r["audit"][field]) for r in actions if field in r["audit"]]:
+            raise ValueError("Arithmetic accounting changed at a window boundary")
     seen = set()
     observed = []
     result = []
@@ -1071,7 +1094,10 @@ def verify_capture_windows(capture, audit_game):
                 observed.append(followup)
             seen.add(row["event"])
         diagnosis = group.get("runtime_diagnosis") or {}
-        result.append(dict(start=start, end=end, primary=group["audited_learning"]["primary"],
+        numerical = numeric_window(group["actions"])
+        if numerical != {k: group[k] for k in ("numeric_guards", "scalar_work", "declared_scalars") if k in group}:
+            raise ValueError("Numerical summary does not cover the actual window")
+        result.append(dict(start=start, end=end, primary=group["audited_learning"]["primary"], **numerical,
                            numeric_followups=group.get("numeric_followups"),
                            diagnosis=diagnosis.get("id"), publication=diagnosis.get("state")))
     if observed != (summary["numeric_revisions"] or []):

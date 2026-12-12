@@ -1,0 +1,118 @@
+"""Finite scalar programs and their conflict matrices. No environment receipts."""
+from copy import deepcopy
+import unittest
+
+from scripts.v18_numeric_cover import checked_expressions, checked_numeric_covers, term_proofs
+
+
+def scalar_row(label, x, y, *, slots=None, **features):
+    return dict(event=label, before=x, after=y, state=dict(features=features, slots=slots or {}))
+
+
+def proofs(rows, code="0", *ports):
+    return list(term_proofs(rows, code, list(ports)).values())
+
+
+class TestNumericCover(unittest.TestCase):
+    def setUp(self):
+        self.rows = [
+            scalar_row("p2", 1, 1, a=1, b=2, c=3, missing=7),
+            scalar_row("n3", 2, 1, a=1, b=1, c=2, missing=1),
+            scalar_row("p1", 3, 3, a=1, b=2, c=3),
+            scalar_row("n1", 2, 3, a=2, b=2, c=3),
+            scalar_row("n2", 2, 4, a=1, b=1, c=3),
+        ]
+
+    def test_joint_preserves_unused_candidates_and_insertion_order(self):
+        proof, = proofs(self.rows)
+        self.assertEqual("joint_cover", proof["path"])
+        self.assertEqual("p2", proof["anchor"])
+        self.assertEqual(["n3", "n1", "n2"], proof["negatives"])
+        self.assertEqual([["a", 1], ["b", 2], ["c", 3]], proof["literals"])
+        self.assertEqual([["a", 1], ["b", 2]], proof["expression"]["guard"])
+        self.assertEqual([dict(source="n3", columns=[2, 3]), dict(source="n1", columns=[1]),
+                          dict(source="n2", columns=[2])], proof["cover"]["requirements"])
+        self.assertEqual([dict(column=1, source="n1"), dict(column=2, source="n3")], proof["cover"]["deletion"])
+        checked_expressions(self.rows, [proof])
+
+    def test_each_singleton_beats_joint_and_keeps_its_own_witness(self):
+        for row in self.rows:
+            same = row["before"] == row["after"]
+            row["state"]["features"].update(z=int(same), e=int(not same))
+        found = proofs(self.rows)
+        self.assertEqual([[["e", 0]], [["z", 1]]], [p["literals"] for p in found])
+        checked_expressions(self.rows, found)
+        for proof in found:
+            self.assertEqual("singleton", proof["path"])
+            self.assertEqual([1], proof["cover"]["selected"])
+            self.assertEqual([dict(column=1, source="n3")], proof["cover"]["deletion"])
+        with self.assertRaises(ValueError):
+            checked_expressions(self.rows, found[::-1])
+
+    def test_confirmed_counterexample_is_not_an_unreadable_feature(self):
+        rows = [scalar_row("p", 0, 0, a=3, b=1), scalar_row("n", 1, 2, a=2),
+                scalar_row("n2", 2, 3, a=3, b=2)]
+        self.assertEqual([], proofs(rows))
+        self.assertEqual([], proofs(rows[:1]))
+        self.assertEqual([], proofs(rows[1:]))
+        for value in [scalar_row("?", None, 0), scalar_row("?", 1, None)]:
+            self.assertEqual([], proofs([*self.rows, value]))
+
+    def test_integer_outputs_are_not_clipped_during_training(self):
+        # Code 5 computes the named slot minus the ordinary input.
+        rows = [scalar_row("ok", 3, 2, slots={"d": 5}, k=1),
+                scalar_row("bad", 2, 0, slots={"d": 1}, k=0)]
+        proof, = proofs(rows, "5", "d")
+        self.assertEqual(["bad"], proof["negatives"])
+        self.assertEqual(["d"], proof["expression"]["ports"])
+        self.assertEqual([], proofs(rows, "5", "absent"))
+        self.assertEqual([], proofs(rows + [scalar_row("unknown", 2, 4, k=0)], "5", "d"))
+
+    def test_recomputed_entire_proof_is_required(self):
+        proof, = proofs(self.rows)
+        for change in (
+            lambda p: p.update(anchor="p1"),
+            lambda p: p.update(path="singleton"),
+            lambda p: p["literals"].pop(),
+            lambda p: p["negatives"].reverse(),
+            lambda p: p["expression"]["guard"].reverse(),
+            lambda p: p["cover"]["selected"].__setitem__(0, True),
+            lambda p: p["cover"]["requirements"][0]["columns"].pop(),
+            lambda p: p["cover"]["deletion"][1].update(source="n2"),
+        ):
+            edited = deepcopy(proof)
+            change(edited)
+            with self.assertRaises(ValueError):
+                checked_expressions(self.rows, [edited])
+        with self.assertRaises(ValueError):
+            checked_expressions(self.rows, [proof, proof])
+        with self.assertRaises(ValueError):
+            checked_expressions([*self.rows, scalar_row("n4", 0, 1, a=1, b=2, c=3)], [proof])
+
+    def test_noncanonical_terms_cannot_create_distinct_methods(self):
+        for code, ports in [("00", []), ("-1", []), ("1", ["unused"]), ("0", [""])]:
+            with self.assertRaises(ValueError):
+                term_proofs(self.rows, code, ports)
+
+    def test_envelope_versions_and_typed_scope_are_separate(self):
+        def check(scope, version, *, typed=False):
+            expr = dict(kind="typed_before_rows") if typed else dict(code="0", ports=[], guard=[])
+            declarations = [dict(numeric_scope="key", expression=expr)]
+            values = {"numeric-scope-key": scope}
+            return checked_numeric_covers(dict(effect_declarations=declarations), dict(predicted_values=values),
+                                          None, None, None, version=version)
+
+        empty = dict(version=1, rows=[], proofs=[])
+        self.assertEqual([], check(dict(state={}), 0))
+        self.assertEqual([], check(dict(state={}, guard_covers=empty), 1))
+        self.assertEqual([], check({}, 1, typed=True))
+        with self.assertRaises(ValueError):
+            check(dict(guard_covers=empty), 1, typed=True)
+        with self.assertRaises(ValueError):
+            check(dict(state={}, guard_covers=empty), 0)
+        with self.assertRaises(ValueError):
+            check(dict(state={}), 1)
+        for invalid in (None, dict(empty, version=True), dict(empty, rows=self.rows),
+                        dict(empty, proofs=proofs(self.rows))):
+            with self.assertRaises(ValueError):
+                check(dict(state={}, guard_covers=invalid), 1)

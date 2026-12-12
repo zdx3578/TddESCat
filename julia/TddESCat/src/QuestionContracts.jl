@@ -940,9 +940,15 @@ end
 function freeze_effect_values!(values,forecasts;inline_claims=true)
     for group in forecasts
         for port in unique(q.port for q in group.claims if !isnothing(q.numeric_scope))
-            q=first(q for q in group.claims if q.port==port)
+            q=first(q for q in group.claims if q.port==port && !isnothing(q.numeric_scope))
             m,part=group.choice.model.effects[port],group.choice.fragments[port]
-            values["numeric-scope-"*q.numeric_scope]=numeric_read_contract(m,part;value_only=!isnothing(m.output_relation))
+            scope=numeric_read_contract(m,part;value_only=!isnothing(m.output_relation))
+            if NUMERIC_GUARD_COVER[] && !isnothing(m.numeric) && isnothing(m.output_relation)
+                instance=m.family==:count && scope.source.visibility!=m.visibility ? nothing : scope.instance
+                guard_covers=frozen_numeric_guard_covers(m.numeric,group.claims,port,instance)
+                scope=merge(scope,(;guard_covers))
+            end
+            values["numeric-scope-"*q.numeric_scope]=scope
         end
         inline_claims || continue
         for q in group.claims

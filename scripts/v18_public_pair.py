@@ -262,7 +262,12 @@ def prefix_workload(measurements, refs):
         work.update({k: sum(g[k] for g in graphs) for k in ("ranked_rows", "ranked_commands", "projected_sources")})
         work.update(proofs=len(proofs), peak_beliefs=max(p["beliefs"] for p in proofs),
                     winning_roots=sum(p["root_rank"] is not None for p in proofs))
-    return dict(ordinary=len(rows), times=times, actions_with_checked_graphs=len(graphs), graph_counts=work)
+    from scripts.v18_numeric_consumers import declared_totals, scalar_totals
+    declared = declared_totals([r["declared_scalars"] for r in rows if "declared_scalars" in r])
+    scalar = scalar_totals([r["scalar_work"] for r in rows if "scalar_work" in r])
+    return dict(ordinary=len(rows), times=times, actions_with_checked_graphs=len(graphs), graph_counts=work,
+                **({"scalar_work": scalar} if scalar else {}),
+                **({"declared_scalars": declared} if declared else {}))
 
 
 def compare_traces(arms):
@@ -277,6 +282,10 @@ def compare_traces(arms):
         refs = {r["event"] for r in rows[:shared]}
         summary = arm["summary"]
         readings[name] = prefix_readings(summary["capability_evidence"], refs)
+        if "numeric_guards" in summary:
+            from scripts.v18_numeric_consumers import guard_totals
+            readings[name]["numeric_guards"] = guard_totals(
+                [r for r in summary["numeric_guards"] if r["event"] in refs])
         readings[name]["distinction_uses"] = {
             domain: [r for r in evidence["readings"] if r["event"] in refs]
             for domain, evidence in summary["distinction_uses"]["domains"].items()}
