@@ -33,5 +33,19 @@ class NativeMeasurement(unittest.TestCase):
             self.assertIsNotNone(match)
             self.assertGreater(int(match.group(1)), 0)
 
+    def test_filesystem_byte_units(self):
+        from tddesc_tools.storage import disk_usage
+
+        with TemporaryDirectory(prefix="native disk ") as base:
+            (Path(base) / "sample").write_bytes(b"abc")
+            report = disk_usage(base)
+            self.assertTrue(report["scan_complete"], report["errors"])
+            self.assertEqual(report["logical_bytes"], 3)
+            sizes = report["filesystem"]
+            volume = os.statvfs(base)
+            self.assertLess(abs(sizes["capacity_bytes"] - volume.f_blocks * volume.f_frsize), 1024)
+            self.assertGreater(sizes["available_bytes"], 0)
+            self.assertGreater(sizes["used_bytes"], 0)
+
     def test_native_unit(self):
         self.assertEqual(peak_rss_kib(1025), 2 if sys.platform == "darwin" else 1025)

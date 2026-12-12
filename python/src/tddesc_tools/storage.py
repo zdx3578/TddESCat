@@ -21,11 +21,15 @@ def filesystem_usage(root):
     path = root
     while not path.exists() and path != path.parent:
         path = path.parent
-    result = subprocess.run(["df", "-P", "-B1", "--", path], capture_output=True, text=True,
+    # BSD df reports 1024-byte blocks with -k. A fixed, absolute path
+    # also keeps a leading hyphen in an output directory out of the options.
+    unit = 1024 if sys.platform == "darwin" else 1
+    flags = ["-k"] if unit == 1024 else ["-B1", "--"]
+    result = subprocess.run(["df", "-P", *flags, path.absolute()], capture_output=True, text=True,
                             env={**os.environ, "LC_ALL": "C"}, timeout=5, check=True)
     device, capacity, used, available, _percent, mount = result.stdout.splitlines()[-1].split(maxsplit=5)
-    return {"device": device, "mount": mount, "capacity_bytes": int(capacity),
-            "used_bytes": int(used), "available_bytes": int(available)}
+    return {"device": device, "mount": mount, "capacity_bytes": int(capacity)*unit,
+            "used_bytes": int(used)*unit, "available_bytes": int(available)*unit}
 
 
 def disk_usage(root):

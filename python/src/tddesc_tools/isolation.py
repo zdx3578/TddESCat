@@ -279,6 +279,7 @@ def _inspect(root, runtime, public, private_paths, *, pid=None, url=None, truste
             raise NativeAccessUnavailable(f"Run directory is not writable: {public}")
         identity = _current_user_identity()
         statuses = {}
+        catalog = None
         if url is not None:
             endpoint = urlsplit(url)
             connection = HTTPConnection(endpoint.hostname, endpoint.port, timeout=10)
@@ -286,10 +287,25 @@ def _inspect(root, runtime, public, private_paths, *, pid=None, url=None, truste
                 connection.request("GET", "/api/games")
                 with connection.getresponse() as response:
                     statuses["/api/games"] = response.status
+                    if sys.platform == "darwin" and pid is not None and response.status == 200:
+                        data = response.read()
+                        try:
+                            ids = sorted(entry["game_id"] for entry in json.loads(data))
+                        except (ValueError, TypeError, KeyError) as exc:
+                            raise NativeAccessViolation("Invalid public service catalog") from exc
+                        pinned = json.loads((Path(root) / "config/official-public25-sources.json").read_bytes())
+                        if ids != sorted(pinned["games"]):
+                            raise NativeAccessViolation("The native service catalog differs from the pinned games")
+                        catalog = dict(game_ids=ids, response_sha256=sha256(data).hexdigest())
             finally:
                 connection.close()
-        return {"identity": identity, "writable_public": writable, "private": {}, "http_status": statuses,
-                "access_profile": "current_user", "filesystem_separation_verified": False}
+        result = {"identity": identity, "writable_public": writable, "private": {}, "http_status": statuses,
+                  "access_profile": "current_user", "filesystem_separation_verified": False}
+        if sys.platform == "darwin" and pid is not None:
+            from .darwin_service import process_groups
+            result["process_groups"] = process_groups()
+            result["catalog"] = catalog
+        return result
     private = _checked_paths([*policy["private_paths"], *private_paths])
     if public is not None:
         public = host_public(runtime, public)
@@ -334,13 +350,7 @@ def _inspect(root, runtime, public, private_paths, *, pid=None, url=None, truste
     return measured
 
 
-def _service_record(root, runtime, url, pid):
-    parsed = urlsplit(url)
-    if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or not parsed.port or parsed.username
-            or parsed.password or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
-        raise NativeAccessViolation("The verified official host service needs its exact loopback origin")
-    if type(pid) is not int or pid <= 1:
-        raise NativeAccessUnavailable("The official service PID is required for native attestation")
+def _linux_service_process(pid, port, policy):
     proc = Path("/proc") / str(pid)
     try:
         fields = dict(row.split(":", 1) for row in (proc / "status").read_text().splitlines())
@@ -356,7 +366,6 @@ def _service_record(root, runtime, url, pid):
         listeners = (proc / "net/tcp").read_text().splitlines()[1:]
     except (OSError, ValueError) as exc:
         raise NativeAccessUnavailable("The coordinator cannot verify the real service process and socket") from exc
-    policy = host_policy(runtime)
     service = policy["service"]
     uids, gids = ([int(item) for item in fields[key].split()] for key in ("Uid", "Gid"))
     if (uids != [service["uid"]] * 4 or gids != [service["gid"]] * 4 or
@@ -364,20 +373,44 @@ def _service_record(root, runtime, url, pid):
             (policy.get("mode") != "current_user" and
              (int(fields["NoNewPrivs"]) != 1 or any(int(fields[name], 16) for name in ("CapEff", "CapPrm"))))):
         raise NativeAccessViolation("Official service process credentials differ from the configured host identity")
+    target = f"0100007F:{port:04X}"
+    if not any(len(row) > 9 and row[1] == target and row[3] == "0A"
+               and int(row[7]) == service["uid"] and f"socket:[{row[9]}]" in sockets
+               for row in (line.split() for line in listeners)):
+        raise NativeAccessViolation("The measured service does not own the public listening socket")
+    return start_ticks, exe, argv
+
+
+def _service_record(root, runtime, url, pid, *, launched=None):
+    parsed = urlsplit(url)
+    if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or not parsed.port or parsed.username
+            or parsed.password or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+        raise NativeAccessViolation("The verified official host service needs its exact loopback origin")
+    if type(pid) is not int or pid <= 1:
+        raise NativeAccessUnavailable("The official service PID is required for native attestation")
+    policy = host_policy(runtime)
+    service = policy["service"]
+    extra = {}
+    if sys.platform == "darwin":
+        if policy.get("mode") != "current_user":
+            raise NativeAccessUnavailable("Darwin service measurement requires the current-user profile")
+        from .darwin_service import measure_child
+        start_ticks, exe, argv, extra["darwin"] = measure_child(pid, parsed.port, service)
+        if (argv[0] != runtime["python"]["executable"]
+                or launched is not None and argv != [os.fspath(arg) for arg in launched]):
+            raise NativeAccessViolation("Darwin service arguments differ from the coordinator's launch")
+        extra["darwin"]["argv_sha256"] = sha256(b"\0".join(map(os.fsencode, argv))).hexdigest()
+    else:
+        start_ticks, exe, argv = _linux_service_process(pid, parsed.port, policy)
     script = absolute(root) / "python/src/tddesc_env/serve.py"
     if (len(argv) != 12 or argv[1:4] != ["-I", "-B", "-X"] or argv[5] != str(script)
             or argv[6::2] != ["--config", "--games", "--work"]
             or argv[4] != "pycache_prefix=" + str(absolute(argv[11]) / "pycache")
             or exe != absolute(runtime["python"]["executable"])):
         raise NativeAccessViolation("Unexpected official service executable or source")
-    target = f"0100007F:{parsed.port:04X}"
-    if not any(len(row) > 9 and row[1] == target and row[3] == "0A"
-               and int(row[7]) == service["uid"] and f"socket:[{row[9]}]" in sockets
-               for row in (line.split() for line in listeners)):
-        raise NativeAccessViolation("The measured service does not own the public listening socket")
     return {"pid": pid, "start_ticks": start_ticks, "uid": service["uid"], "gid": service["gid"],
             "executable": str(exe), "source": str(script), "source_sha256": sha256(script.read_bytes()).hexdigest(),
-            "games": str(absolute(argv[9])), "work": str(absolute(argv[11])), "url": url.rstrip("/")}
+            "games": str(absolute(argv[9])), "work": str(absolute(argv[11])), "url": url.rstrip("/"), **extra}
 
 
 @contextmanager
@@ -463,6 +496,8 @@ def native_access_evidence(root, runtime, url, public, *, private_paths=(), serv
     if record["policy"].get("mode") == "current_user":
         record.update(schema_version=2, access_profile="current_user", filesystem_separation_verified=False)
     if check_http:
+        if "darwin" in service and _service_record(root, runtime, url, service_pid) != service:
+            raise NativeAccessViolation("Darwin service changed during public catalog verification")
         _validate_record(record)
         persist_private(private / "native-access.json", record)
     return record
@@ -484,6 +519,14 @@ def _validate_record(record):
                 and record.get("filesystem_separation_verified") is False
                 and measured.get("filesystem_separation_verified") is False
             )
+            if "darwin" in service or "process_groups" in measured:
+                native = service["darwin"]
+                valid = (valid and native["uids"] == expected["uids"] and native["gids"] == expected["gids"]
+                         and native["groups"] == measured["process_groups"] and owner["gid"] in native["groups"]
+                         and native["start_unit"] == "microseconds" and type(native["socket_generation"]) is int
+                         and native["socket_generation"] > 0 and len(native["argv_sha256"]) == 64
+                         and measured["catalog"]["game_ids"] and len(measured["catalog"]["response_sha256"]) == 64
+                         and service["url"] == f"http://127.0.0.1:{native['port']}")
             if not valid:
                 raise NativeAccessViolation("Invalid native current-user service or launcher identity")
             return
@@ -637,7 +680,7 @@ def environment_server(root, runtime, server_config, games, work, log, *, startu
                 sleep(0.05)
             port = json.loads(ready.read_bytes())["port"]
             url = f"http://127.0.0.1:{int(port)}"
-            _service_record(root, runtime, url, server.pid)
+            _service_record(root, runtime, url, server.pid, launched=command)
             yield url, server.pid
         finally:
             stop_native_process(server)
