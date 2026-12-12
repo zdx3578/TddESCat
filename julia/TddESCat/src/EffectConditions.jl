@@ -202,6 +202,11 @@ function effect_guard_predictions(atoms,fragments,frame,history;transients=nothi
                         method_reads=application["reads"]))
                     if haskey(application,"generation")
                         row=merge(row,(method_generation=application["generation"],))
+                        if application["generation"]["kind"]=="first_generation"
+                            generation=expression.certificate["guard_generation"]
+                            row=merge(row,(method_origin=(scope=generation["scope"],
+                                operators=application["term"]["operators"]),))
+                        end
                     end
                 end
                 hasproperty(answers[id],:count_reads) && (row=merge(row,(count_reads=answers[id].count_reads,)))

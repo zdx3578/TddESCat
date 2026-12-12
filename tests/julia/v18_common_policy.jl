@@ -1,5 +1,18 @@
 using Test, TddESCat
 
+@testset "联合预测保留否定声明与弃权的区别" begin
+    covered=TddESCat.projected_claims_covered
+    bindings=[(;expected=Dict("x"=>0,"y"=>1)),(;expected=Dict("x"=>1,"y"=>0))]
+    absent=(guard="disproven",channel="x",value=0,holds=false)
+    abstains=merge(absent,(;holds=nothing))
+    positive=(guard="proven",channel="y",value=1,holds=true)
+    @test covered((),(abstains,))
+    @test !covered(bindings[1:1],(absent,))
+    @test covered(bindings,(absent,))
+    @test !covered(bindings,(positive,absent))
+    @test covered(bindings,(positive,abstains))
+end
+
 @testset "共同续策依赖可见分支和所有后继" begin
     # A finite relation on integers. No recorder, game, response or receipt.
     T=TddESCat

@@ -370,8 +370,12 @@ function resolve_joint_outputs!(fragments,rule,image,action,before_ref)
             (isnothing(part) || !isnothing(part.expected)) && continue
             input=part.output_inputs
             standalone=evaluate_output_image(rule.effects[i].output_relation,input.bindings,input.counts,input.previous_action,before_ref)
-            fragments[i]=isnothing(standalone) ? nothing : merge(part,(;expected=standalone.value,
-                standalone.expected_rows,standalone.output_complete))
+            if isnothing(standalone)
+                fragments[i]=nothing
+                continue
+            end
+            result=merge(part,(;expected=standalone.value,standalone.expected_rows,standalone.output_complete))
+            fragments[i]=hasproperty(standalone,:count_reads) ? merge(result,(;standalone.count_reads)) : result
         end
         return false
     end
@@ -1358,6 +1362,52 @@ function before_guard_method_wire(wire,signature,registry,definitions;atoms=noth
 end
 
 const GUARD_METHOD_LANGUAGE=("published-guard-methods",:guard)
+const GUARD_SEARCH_HISTORY=("observed-guard-search",:guard)
+
+# Only a single, actually tested guard can supply a preference. A contrary
+# receipt retires this hint, never the term or the underlying method.
+function observe_guard_search!(records,q,row,sequence,groups)
+    reads=get(q,:relation_reads,())
+    length(reads)==1 && q.holds===true && q.guard=="proven" && q.semantics==:sufficient || return
+    r=only(reads)
+    hasproperty(r,:method_origin) && r.truth=="proven" && r.port==q.port &&
+        length(r.methods)==1 && r.method_origin.scope isa String || return
+    row.status in (:supported,:refuted) || return
+    if row.status==:supported
+        row.independent && row.joint_status==:established && !isempty(q.reads) &&
+            outside_confirmation_sources(groups,row.event,q.reads) || return
+    end
+    push!(records,(;method=only(r.methods),r.method_origin.operators,r.method_origin.scope,r.port,
+        r.certificate,row.event,before=q.before_ref,query=q.query_ref,sequence,
+        status=string(row.status),reads=sort!(unique(String[q.reads...]))))
+end
+
+function guard_binding_order(default,sources,scope)
+    rejected=Set(Tuple(r.operators) for r in sources if r.status=="refuted")
+    preferred=Set(Tuple(r.operators) for r in sources if r.status=="supported" && r.scope!=scope)
+    setdiff!(preferred,rejected)
+    return sortperm(default;by=b->b in preferred ? 0 : 1,alg=Base.Sort.MergeSort)
+end
+
+function order_guard_bindings!(generation,method,bindings,examples)
+    default=sort!(collect(bindings))
+    history=generation.history
+    (isnothing(history) || length(default)<2 || !(generation.scope isa String)) && return default
+    inputs=Set(ref for e in examples for ref in (e.sample.before_id,e.sample.event_id))
+    sources=filter(history.records) do r
+        r.method==method && r.port==generation.port && Tuple(r.operators) in bindings &&
+            (r.status=="refuted" || r.sequence<history.sequence && r.scope!=generation.scope &&
+                r.event ∉ inputs && r.before ∉ inputs && isdisjoint(inputs,r.reads))
+    end
+    isempty(sources) && return default
+    sort!(sources;by=r->(r.sequence,r.query))
+    order=guard_binding_order(default,sources,generation.scope)
+    schedule=(;method,default,order,advanced=[i for (j,i) in enumerate(order) if i>j],
+        sources,cutoff=history.cutoff,sequence=history.sequence,start=length(generation.proposals)+1,
+        attempted=Int[])
+    push!(generation.schedules,schedule)
+    return default[order]
+end
 
 function guard_method_language(knowledge)
     isnothing(knowledge) && return nothing
@@ -1423,10 +1473,10 @@ end
 
 # Only proposals in one frozen port fit are comparable. A later spelling may
 # share that evaluation but can never replace the first producer.
-function guard_generation(groups,scope,port)
+function guard_generation(groups,scope,port;history=nothing)
     isempty(groups) && return nothing
     available=sort!(unique(String[m["id"] for g in groups for m in g.active]))
-    return (;scope,port,available,proposals=Dict{String,Any}[],first=Dict{String,Int}())
+    return (;scope,port,available,history,schedules=NamedTuple[],proposals=Dict{String,Any}[],first=Dict{String,Int}())
 end
 
 function propose_guard!(generation,program,connectivity,kind;trace=nothing,generator=nothing,parents=Int[])
@@ -1444,7 +1494,8 @@ end
 
 function guard_generation_record(generation)
     return Dict("version"=>1,"scope"=>generation.scope,"port"=>generation.port,
-        "available"=>generation.available,"proposals"=>generation.proposals)
+        "available"=>generation.available,"proposals"=>generation.proposals,
+        "search"=>Dict("version"=>1,"schedules"=>generation.schedules))
 end
 
 function record_unpublished_guard!(generation,examples)
@@ -1577,8 +1628,14 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
                 return true
             end
             supported=false
-            for bound in sort!(collect(bindings))
+            ordered=order_guard_bindings!(generation,method["id"],bindings,examples)
+            schedule=isempty(generation.schedules) ? nothing : last(generation.schedules)
+            for bound in ordered
+                prior=length(generation.proposals)
+                tracked=!isnothing(schedule) && schedule.method==method["id"]
+                tracked && push!(schedule.attempted,prior+1)
                 supported |= apply_binding(bound)
+                tracked && length(generation.proposals)==prior && (schedule.attempted[end]=0)
             end
             if !supported && length(options)==2
                 # A two-port method may need both operators to change in the
@@ -1707,7 +1764,7 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
 end
 
 function construct_relation(examples;index=AssociationIndex(),registered=false,operands=(),port=1,methods=nothing,
-                            local_sources=nothing,published_only=false,guard_scope=nothing)
+                            local_sources=nothing,published_only=false,guard_scope=nothing,search_history=nothing)
     isempty(examples) && return nothing
     recalled = if isnothing(local_sources)
         registered || foreach(example->index_association!(index,example),examples)
@@ -1720,7 +1777,7 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
     end
     any(entry->entry.verdict == proven,recalled) || return nothing
     method_groups=eligible_guard_methods(methods,recalled)
-    generation=guard_generation(method_groups,guard_scope,port)
+    generation=guard_generation(method_groups,guard_scope,port;history=search_history)
     published_only && isempty(method_groups) && return nothing
     contexts = [observed_relation_context(example.sample.before,example.binding,example.sample.before_id)
         for example in recalled]
@@ -1942,13 +1999,14 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
     observed = guard_context(frame,binding,source)
     return Dict(map(zip(predicate.candidates,predicate.programs,predicate.certificate["candidates"])) do item
         ref,program,record = item
-        capture=source isa GuardQueryFrame ? count_read_buffer(predicate.signature,source.event) : nothing
+        before=source isa GuardQueryFrame ? source.event : source isa AbstractString ? source : nothing
+        capture=isnothing(before) ? nothing : count_read_buffer(predicate.signature,before)
         capture_key=isnothing(capture) ? nothing : count_capture_key()
         function direct(read_set=nothing)
             answer=relation_truth(program,predicate.signature,observed,record["connectivity"];
                 library=predicate.library,read_set,count_reads=capture)
             (isnothing(capture) || answer.verdict==unknown_truth) && return answer
-            reads=frozen_count_reads(capture,source.event,program)
+            reads=frozen_count_reads(capture,before,program)
             return isempty(reads) ? answer : merge(answer,(count_reads=reads,))
         end
         if isnothing(COMPRESSION_RUN[]) || !haskey(observed,:predictions)

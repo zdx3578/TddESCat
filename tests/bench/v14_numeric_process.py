@@ -804,12 +804,69 @@ def construction_method_references(wire):
     return {ref for child in wire.get("args", ()) for ref in construction_method_references(child)}
 
 
+def guard_binding_order(default, sources, scope):
+    retired = {tuple(r["operators"]) for r in sources if r["status"] == "refuted"}
+    preferred = {tuple(r["operators"]) for r in sources
+                 if r["status"] == "supported" and r["scope"] != scope} - retired
+    return sorted(range(1, len(default) + 1), key=lambda i: tuple(default[i-1]) not in preferred)
+
+
+def checked_guard_search(generation, comparisons, *, evidence=None, prefix=None):
+    search = generation["search"]
+    if type(search["version"]) is not int or search["version"] != 1:
+        raise ValueError("Unknown guard binding preference")
+    inputs = {r[k] for r in comparisons for k in ("event_ref", "before_ref")}
+    seen = set()
+    for schedule in search["schedules"]:
+        method, sources, sequence = schedule["method"], schedule["sources"], schedule["sequence"]
+        default = [tuple(b) for b in schedule["default"]]
+        if (not sources or method not in generation["available"] or method in seen or
+                default != sorted(set(default)) or len(default) < 2 or type(sequence) is not int):
+            raise ValueError("Guard search lost its original ordered binding set")
+        seen.add(method)
+
+        def eligible(row):
+            return (row["method"] == method and row["port"] == generation["port"]
+                    and tuple(row["operators"]) in default and 0 < row["sequence"] <= sequence
+                    and (row["status"] == "refuted" or
+                         row["status"] == "supported" and row["sequence"] < sequence
+                         and row["scope"] != generation["scope"] and row["reads"]
+                         and inputs.isdisjoint([row["event"], row["before"], *row["reads"]])))
+
+        if not all(map(eligible, sources)):
+            raise ValueError("Guard preference used an ineligible or overlapping observation")
+        if evidence is not None:
+            expected = sorted(filter(eligible, evidence), key=lambda r: (r["sequence"], r["query"]))
+            if prefix.get(schedule["cutoff"]) != sequence or expected != sources:
+                raise ValueError("Guard preference omitted or changed an earlier observed result")
+        order = guard_binding_order(default, sources, generation["scope"])
+        if (schedule["order"] != order or schedule["advanced"] != [i for j, i in enumerate(order, 1) if i > j]):
+            raise ValueError("Guard preference changed the stable ordering")
+        position = schedule["start"]
+        if (generation["proposals"] and generation["proposals"][-1]["outcome"] == "evaluation_error"
+                and schedule["attempted"] and schedule["attempted"][-1] == len(generation["proposals"])):
+            order = order[:len(schedule["attempted"])]
+        for i, attempt in zip(order, schedule["attempted"], strict=True):
+            if attempt == 0:
+                continue
+            if type(attempt) is not int or not 1 <= attempt == position <= len(generation["proposals"]):
+                raise ValueError("Guard search skipped a generated binding")
+            proposal = generation["proposals"][attempt-1]
+            if (proposal["kind"] not in ("first_generation", "equivalent_source") or
+                    proposal["trace"] != dict(kind="ApplyMethod", method=method, operators=list(default[i-1]))):
+                raise ValueError("Guard search did not apply its recorded order")
+            position += 1
+    return search["schedules"]
+
+
 def checked_guard_generation(generation, comparisons, candidates=None):
     """Reconstruct first producers before attributing a method to a guard."""
     if (type(generation["version"]) is not int or generation["version"] != 1
             or type(generation["port"]) is not int or generation["port"] < 1):
         raise ValueError("Unknown guard generation contract or port")
     proposals = generation["proposals"]
+    if "search" in generation:
+        checked_guard_search(generation, comparisons)
     available = set(generation["available"])
     first, accepted, outcomes = {}, {}, Counter()
     for order, row in enumerate(proposals, 1):

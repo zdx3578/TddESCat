@@ -5328,7 +5328,7 @@ def construction_training_at_dispatch(read_original, read_dispatch):
 
 
 def checked_guard_method_uses(decision, check, prediction, event, prior, earlier, frozen, read_guard,
-                              *, generation_version=None):
+                              *, generation_version=None, search=None, groups=None):
     from tests.bench.v14_construction_process import components
     from tests.bench.v14_numeric_process import construction_method_references
     from tests.bench.v16_relation_evidence import guard_method_replay
@@ -5336,6 +5336,7 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
     if generation_version is not None and (type(generation_version) is not int or generation_version != 1):
         raise ValueError("Unknown ordinary guard method generation version")
     effects = {c["query_ref"]: c["status"] for c in check.get("effect_query_checks", ())}
+    outcomes = {c["query_ref"]: c for c in check.get("effect_query_checks", ())}
     adopted = {e.get("query_ref") for e in decision.get("adopted_proofs", ())}
     accompanying = {ref for c in decision.get("question_contracts", ()) for ref in c["queries"]}
     answers = []
@@ -5370,6 +5371,30 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
             if "generation" in use:
                 history = packet["certificate"]["guard_generation"]
                 origin = use["generation"]
+                if search is not None:
+                    from tests.bench.v14_numeric_process import checked_guard_search
+                    schedules = checked_guard_search(history, packet["certificate"]["comparison"], **search)
+                    if schedules:
+                        result["binding_search"] = schedules
+                    if origin["kind"] == "first_generation":
+                        source = dict(scope=history["scope"], operators=use["term"]["operators"])
+                        if read.get("method_origin") != source:
+                            raise ValueError("Guard binding changed its original scope or operators")
+                        outcome = outcomes[q["query_ref"]]
+                        status = outcome["status"]
+                        if (len(q["relation_reads"]) == len(read["methods"]) == 1
+                                and q["holds"] is True and q["guard"] == truth == "proven"
+                                and q["semantics"] == "sufficient" and q["port"] == read["port"]
+                                and isinstance(source["scope"], str)
+                                and (status == "refuted" or status == "supported" and outcome["independent"]
+                                     and outcome["joint_status"] == "established" and q["reads"]
+                                     and outside_confirmation_sources(groups, event["event_id"], q["reads"]))):
+                            record = dict(**source, method=read["methods"][0], port=read["port"],
+                                          certificate=certificate, event=event["event_id"], before=event["before_ref"],
+                                          query=q["query_ref"], sequence=event["sequence"], status=status,
+                                          reads=sorted(set(q["reads"])))
+                            if record not in search["evidence"]:
+                                search["evidence"].append(record)
                 proposals = history["proposals"]
                 first = proposals[origin["first"]-1]
                 result["generation"] = dict(origin, scope=history["scope"], first_kind=first["kind"],
@@ -10792,6 +10817,7 @@ def audit_game(public, game, *, window_snapshot=None):
     preceding_control = None
     construction_uses = []
     guard_method_uses = []
+    guard_search = dict(prefix={}, evidence=[])
     control_scope_tallies = {}
     before_control_outputs = []
     typed_output_feedback = {}
@@ -11326,7 +11352,10 @@ def audit_game(public, game, *, window_snapshot=None):
                                                                             for r in guard_reads)):
                 guard_uses = checked_guard_method_uses(decision,check,prediction,event,prior,earlier,
                     frozen_construction_proof(event),guard_method_certificate,
-                    generation_version=closure_session.get("guard_method_generation_version"))
+                    generation_version=closure_session.get("guard_method_generation_version"),
+                    search=guard_search if closure_session.get("guard_method_search_version") == 1 else None,
+                    groups=control_groups)
+            guard_search["prefix"][ref] = event["sequence"]
             guard_method_uses.extend(guard_uses)
             checked_condition_comparison(decision,event,prior,receipt,preceding_control=preceding_control,
                                          decision_at=effect_decision_at,prediction=prediction)

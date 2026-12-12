@@ -51,3 +51,21 @@ end
         @test change.appeared-change.disappeared==Int(any(!iszero,b))-Int(any(!iszero,a))
     end
 end
+
+@testset "交替查询的有限工作区按实例匹配" begin
+    # Symbolic keys exercise the bounded lookup only. No operations are run.
+    function advance(last,key,rows=1)
+        history=TddESCat.count_instance_history(last,key,:scope)
+        return (instance=key,row_count=rows,operation=key,capture=:scope,history=history)
+    end
+    a=advance(nothing,:a)
+    b=advance(a,:b)
+    @test TddESCat.count_predecessor(b,:a).operation==:a
+    @test isnothing(TddESCat.count_predecessor(b,:c))
+    @test isempty(TddESCat.count_instance_history(b,:c,:another_scope))
+    @test isempty(advance(advance(nothing,:big,4097),:small).history)
+    recent=foldl(advance,(:c,:d,:e,:f);init=b)
+    @test [r.instance for r in recent.history]==[:e,:d,:c]
+    @test all(r->isempty(r.history),recent.history)
+    @test isnothing(TddESCat.count_predecessor(recent,:b))
+end

@@ -110,6 +110,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "action_domain_coverage_version"=>1,"coverage_service_version"=>1,
                 "self_diagnosis_version"=>2,"window_history_routing_version"=>2,"construction_use_audit_version"=>1,
                 "guard_method_generation_version"=>1,
+                "guard_method_search_version"=>1,
                 "literal_distinction_version"=>1,"service_vote_version"=>1,"role_binding_version"=>3,"click_binding_version"=>1))
         end
         if !isempty(prior.trials)

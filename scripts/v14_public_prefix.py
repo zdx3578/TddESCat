@@ -790,13 +790,19 @@ def freeze_prefix(public, destination, selected):
 
     def copy_count_operation(link):
         ref = link["operation"]
-        if not isinstance(ref, str) or not re.fullmatch(r"[a-f0-9]{64}", ref):
-            raise ValueError("Invalid frozen count operation")
-        if ref not in count_receipts:
+        while True:
+            if not isinstance(ref, str) or not re.fullmatch(r"[a-f0-9]{64}", ref):
+                raise ValueError("Invalid frozen count operation")
+            if ref in count_receipts:
+                break
             name = Path("learning/operations") / (ref + ".json")
-            if hashlib.sha256(transfer(name).read_bytes()).hexdigest() != ref:
+            raw = transfer(name).read_bytes()
+            if hashlib.sha256(raw).hexdigest() != ref:
                 raise ValueError("Frozen count operation changed")
             count_receipts.add(ref)
+            ref = json.loads(raw)["body"]["count_update"].get("before_operation")
+            if ref is None:
+                break
 
     def copy_library(kind, ref):
         if not isinstance(ref, str) or not re.fullmatch(r"[0-9a-f]{64}", ref):
@@ -871,8 +877,10 @@ def freeze_prefix(public, destination, selected):
     for item in ("supervision.json","native-access.json","agent.toml","arc-source.json","supervisor.lock"):
         transfer(item)
     tracked = tracks_source_semantics(public)
+    count_dependencies = False
     if tracked:
-        transfer(Path("learning/session.json"))
+        session = json.loads(transfer(Path("learning/session.json")).read_bytes())
+        count_dependencies = session.get("count_dependency_version") == 1
     for n in range(1,selected[-1]["sequence"]+1):
         cmd = transfer(Path("commands")/f"c{n:09}.json")
         tx=json.loads(cmd.read_bytes())
@@ -943,7 +951,7 @@ def freeze_prefix(public, destination, selected):
                     if not isinstance(reader, dict):
                         continue
                     links = reader.get("count_reads", ())
-                    if not links:
+                    if not links and not (count_dependencies and reader.get("truth") in ("proven","disproven")):
                         continue
                     ref = reader["certificate"]
                     if not isinstance(ref, str) or not re.fullmatch(r"[a-f0-9]{64}", ref):

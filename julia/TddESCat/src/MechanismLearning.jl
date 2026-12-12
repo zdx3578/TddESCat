@@ -262,7 +262,8 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
             operands = published_only ? () : published_guard_operands(knowledge)
             isnothing(index) && (index=AssociationIndex())
             query = construct_relation(examples;index,registered=association && !isnothing(knowledge),
-                operands,port=slot,methods,local_sources,published_only,guard_scope=rule.id)
+                operands,port=slot,methods,local_sources,published_only,guard_scope=rule.id,
+                search_history=isnothing(knowledge) ? nothing : get(knowledge.access.languages,GUARD_SEARCH_HISTORY,nothing))
             isnothing(query) && continue
             all(i->evaluate_relation_predicate(query,rows[i].before,chosen[i].roles[slot].relation_binding,
                 rows[i].before_id) == chosen[i].verdict,indices) || continue
@@ -606,6 +607,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                                 learning_changes=nothing,confirmation_groups=nothing,typed_control_gains=nothing,
                                 residual_omission_queries=(),remember_residual_omissions=false,joint_control_receipt=true)
     checks = NamedTuple[]
+    search_evidence=NamedTuple[]
     for group in forecasts
         isempty(group.claims) && continue
         measured=measure_joint(group.choice,after;effects,groups,boundary)
@@ -742,6 +744,9 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
         end
         for (q,row) in zip(group.claims,group_checks)
             status=row.status
+            if learn && sequence>0 && !isnothing(confirmation_groups)
+                observe_guard_search!(search_evidence,q,row,sequence,confirmation_groups)
+            end
             joint_support=joint==:established && q.guard=="proven" && q.holds===true
             if learn && status in (:supported,:refuted) && (!composed || status==:refuted || joint_support)
                 key=(q.definition,get(q,:qualification,q.context))
@@ -779,6 +784,15 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 knowledge.query_feedback[key]=evidence
             end
         end
+    end
+    if learn && sequence>0 && (!isempty(search_evidence) || haskey(knowledge.access.languages,GUARD_SEARCH_HISTORY))
+        prior=get(knowledge.access.languages,GUARD_SEARCH_HISTORY,nothing)
+        records=isnothing(prior) ? NamedTuple[] : prior.records
+        for record in search_evidence
+            record in records || push!(records,record)
+        end
+        knowledge.access.languages[GUARD_SEARCH_HISTORY]=(;records,cutoff=effects.event_id,sequence)
+        mark_cognitive_write!(:knowledge)
     end
     return checks
 end

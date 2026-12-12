@@ -558,7 +558,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
             count_receipt[]=snapshot
             state_digest=count_support_digest(count_state)
             update=merge(count_update,(;evidence_version=3,count_dependency_version=1,instance,snapshot,source_sequence,state_digest))
-            if !isnothing(count_output) && output.closed && output.witnesses_complete &&
+            if !isnothing(count_output) && all(isnothing,count_query.range) && output.closed && output.witnesses_complete &&
                     output.completion_valid && all(row->row.valid,output.rows) &&
                     (isempty(evaluation.withdrawn) || same_relation(live_relation_table(evaluation,result),result))
                 output_snapshot=semantic_hash(["count-distinct-output-v1",count_query.ref,output])
@@ -967,6 +967,32 @@ function count_output_edits(before,after;ordered=true)
     return (;removed,inserted,replaced,completion=(;before=before.completion_ref,after=after.completion_ref))
 end
 
+function count_predecessor(last,instance)
+    (isnothing(last) || isnothing(instance)) && return nothing
+    last.instance==instance && return last
+    for candidate in last.history
+        candidate.instance==instance && return candidate
+    end
+    return nothing
+end
+
+# Retain a small set of interleaved consumers within this evaluation only.
+# No nested history and no retention proportional to the number of queries.
+function count_instance_history(last,instance,capture)
+    history=NamedTuple[]
+    (isnothing(last) || isnothing(instance) || isnothing(capture)) && return history
+    budget=4096
+    for candidate in Iterators.flatten(((last,),last.history))
+        (candidate.instance==instance || candidate.capture!=capture || isnothing(candidate.operation)) && continue
+        cost=candidate.row_count
+        cost>budget && continue
+        budget-=cost
+        push!(history,merge(candidate,(history=(),)))
+        length(history)==3 && break
+    end
+    return history
+end
+
 function exact_count_distinct(evaluation,input,domain,layout;
                               purpose=nothing,count_query=nothing,count_reads=nothing,count_step=nothing)
     groups, distinct = layout["groups"],layout["distinct"]
@@ -975,7 +1001,8 @@ function exact_count_distinct(evaluation,input,domain,layout;
         error("Cannot count across different relation scopes")
     workspace=isnothing(COMPRESSION_TRIAL[]) ? evaluation.count_workspace : copy(evaluation.count_workspace)
     instance=isnothing(count_query) ? nothing : count_query.ref
-    prior=isnothing(purpose) ? nothing : get(workspace,:count_distinct,nothing)
+    last_state=isnothing(purpose) ? nothing : get(workspace,:count_distinct,nothing)
+    prior=isnothing(count_reads) ? last_state : count_predecessor(last_state,instance)
     if isnothing(input.completion_ref) || isnothing(domain.completion_ref)
         incomplete=RelationTable(header,evaluation.scope,Dict(),false,false,false,nothing,relation_result_role((input,domain)))
         isnothing(purpose) && return incomplete
@@ -990,7 +1017,7 @@ function exact_count_distinct(evaluation,input,domain,layout;
     reusable=!isnothing(prior) && !isnothing(contract) && !isnothing(instance) &&
         prior.instance==instance && prior.contract.key==contract.key &&
         (isnothing(count_reads) || (prior.capture==count_capture_key() &&
-            !isnothing(prior.receipt) && !isnothing(prior.receipt[])))
+            !isnothing(prior.operation) && !isnothing(prior.receipt) && !isnothing(prior.receipt[])))
     plan=reusable ? prior.plan : isnothing(contract) ? nothing : count_support_plan(contract)
     # A failed update must leave the old, sealed state intact.
     staged=reusable ? (;rows=isnothing(prior.rows) ? nothing : copy(prior.rows),grouped=copy(prior.grouped)) : nothing
@@ -1019,12 +1046,13 @@ function exact_count_distinct(evaluation,input,domain,layout;
     if !isnothing(contract)
         before_completion=isnothing(change) ? nothing : prior.completion
         before_snapshot=isnothing(change) || isnothing(prior.receipt) ? nothing : prior.receipt[]
+        before_operation=isnothing(change) || prior.capture!=count_capture_key() ? nothing : prior.operation
         completion=(;input=input.completion_ref,domain=domain.completion_ref)
         count_receipt=isnothing(OPERATION_RECEIPTS[]) ? nothing : Ref{Union{Nothing,String}}(nothing)
-        count_update=(;contract.omitted,contract.certificate,change,before_completion,before_snapshot,completion,
+        count_update=(;contract.omitted,contract.certificate,change,before_completion,before_snapshot,before_operation,completion,
             cutoff=evaluation.cutoff,purpose=String(purpose))
         count_method=(;status=:selected,contract.method...,plan.program,executed=isnothing(change) ? "initial" : "step")
-        if !isnothing(count_receipt) && !isnothing(count_query) && all(isnothing,count_query.range)
+        if !isnothing(count_receipt) && !isnothing(count_query)
             previous=isnothing(change) ? nothing : prior.origin
             if !isnothing(previous) && previous.node!=count_query.ref
                 previous=nothing
@@ -1050,8 +1078,18 @@ function exact_count_distinct(evaluation,input,domain,layout;
             before=isnothing(change) ? nothing : prior.token
             count_step[]=(;before,token,table=result,method=plan.program.ref)
         end
-        workspace[:count_distinct]=(;instance,capture=count_capture_key(),contract,plan,count_state.rows,grouped,
-            completion,receipt=count_receipt,origin,token)
+        capture=count_capture_key()
+        operation=isnothing(count_output) ? nothing : count_output.operation[]
+        # A repeated scan of the identical state must not build a chain of
+        # ever-larger verification dependencies.
+        if !isnothing(operation) && !isnothing(before_operation) && before_snapshot==count_receipt[]
+            operation=before_operation
+            !isnothing(origin) && !isnothing(prior.origin) && origin.snapshot==prior.origin.snapshot &&
+                (origin=prior.origin)
+        end
+        history=count_instance_history(last_state,instance,capture)
+        workspace[:count_distinct]=(;instance,capture,contract,plan,count_state.rows,grouped,history,operation,
+            row_count=length(input.rows)+length(domain.rows),completion,receipt=count_receipt,origin,token)
     end
     return result
 end

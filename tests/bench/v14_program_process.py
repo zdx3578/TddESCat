@@ -572,6 +572,9 @@ def checked_count_snapshot(info, *, required_version=0):
         verify(version >= 3 and instance == (info.get("count_query") or {}).get("ref") and
                (instance is not None or update["change"] is None),
                "Grouped count borrowed a state from another logical request")
+        previous = update.get("before_operation")
+        verify(previous is None or (update["change"] is not None and isinstance(previous, str) and
+               re.fullmatch("[a-f0-9]{64}", previous)), "Grouped count has an invalid predecessor address")
         if instance is not None:
             checked_count_request(info)
         prefix = ["count-distinct-input-v2", instance]
@@ -820,7 +823,7 @@ def checked_count_consumers(public, decision, check, prediction, event, prior):
     from tests.bench.v14_construction_process import components
     from tests.bench.v16_relation_evidence import component_relations, guard_method_replay, guard_registry
 
-    guards = {}
+    guards, checked = {}, set()
     dependency = count_dependency_version(public)
     read_counts, adopted_counts = set(), set()
     adopted = {proof["query_ref"] for proof in decision.get("adopted_proofs", ()) if proof.get("kind") == "effect"}
@@ -842,6 +845,32 @@ def checked_count_consumers(public, decision, check, prediction, event, prior):
     def operation(link):
         ref = link["operation"]
         verify(isinstance(ref,str) and re.fullmatch(r"[a-f0-9]{64}",ref), "Invalid original count operation reference")
+        cursor = ref
+        while dependency and cursor not in checked:
+            body = original(cursor)
+            update = body["count_update"]
+            previous = update.get("before_operation")
+            snapshots, outputs = {}, {}
+            if update["change"] is not None:
+                verify(previous is not None, "Frozen count update lost its predecessor operation")
+                parent = original(previous)
+                old = parent["count_update"]
+                verify(old["snapshot"] == update["before_snapshot"] and old["instance"] == update["instance"],
+                       "Frozen count update changed its exact preceding instance")
+                snapshots[old["snapshot"]] = checked_count_snapshot(parent, required_version=dependency)
+                snapshots[update["snapshot"]] = checked_count_snapshot(body, required_version=dependency)
+            checked_count_changes(update, body["backend"], snapshots)
+            if update["evidence_version"] == 4:
+                current = dict(checked_count_output(body), capture_cutoff=before, readable=True)
+                if current["transition"] is not None:
+                    verify(previous and current["transition"]["operation"] == previous,
+                           "Frozen count input and output updates refer to different predecessors")
+                    outputs[previous] = dict(checked_count_output(parent), capture_cutoff=before, readable=True)
+                    checked_count_output_change(current, outputs, set(outputs))
+            checked.add(cursor)
+            if previous is None:
+                break
+            cursor = previous
         return original(ref)
 
     def uses_count(signature):
@@ -1455,7 +1484,9 @@ def operation_evidence(public,state,sequence):
         snapshots = {update["snapshot"]:checked_count_snapshot(body, required_version=dependency)}
         previous = update["before_snapshot"]
         if previous in count_snapshots:
-            prior, _ = original(count_snapshots[previous])
+            prior, prior_cutoff = original(update.get("before_operation") or count_snapshots[previous])
+            verify(prior["count_update"]["snapshot"] == previous and public_read_set(prior["sources"], prior_cutoff, sequence),
+                   "Grouped count predecessor does not seal the declared snapshot")
             snapshots[previous] = checked_count_snapshot(prior, required_version=dependency)
         state.count_updates[checked_count_changes(update,body["backend"],snapshots)]+=1
     for ref in output_changes:

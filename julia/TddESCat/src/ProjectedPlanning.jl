@@ -438,6 +438,17 @@ function planning_history_version(cell)
     return semantic_hash(isnothing(binding) ? (cell.definition,nothing) : binding)
 end
 
+function projected_claims_covered(choices,claims)
+    # A disproven sufficient guard abstains. A total query with the same
+    # guard instead predicts the absence of that particular value.
+    required=filter(q->q.guard!="disproven" || q.holds===false,claims)
+    isempty(required) && return true
+    return any(choices) do c
+        all(q->!isnothing(q.holds) && !isnothing(q.value) && haskey(c.expected,q.channel) &&
+            isequal(q.value,c.expected[q.channel])==q.holds,required)
+    end
+end
+
 """Check whole joint bindings before reducing the action to a prediction.
 A forecast must be accounted for by one entire binding. Values from different
 sources may not be spliced together to close an unresolved forecast."""
@@ -467,12 +478,7 @@ function projected_alternatives(knowledge,item,obs,history;state_history=nothing
         push!(alternatives,(;choice,contract))
     end
     for forecast in get(item,:forecasts,())
-        claims=filter(q->q.guard!="disproven",forecast.claims)
-        isempty(claims) && continue
-        any(choices) do c
-            all(q->!isnothing(q.holds) && haskey(c.expected,q.channel) &&
-                (q.holds===false || isequal(q.value,c.expected[q.channel])),claims)
-        end || push!(unresolved,forecast.choice.model.id)
+        projected_claims_covered(choices,forecast.claims) || push!(unresolved,forecast.choice.model.id)
     end
     census=(;candidates=[(;rule=c.model.rule.id,mechanism=active_id(c.model),c.expected,
             bindings=program_input.(c.fragments)) for c in choices],
