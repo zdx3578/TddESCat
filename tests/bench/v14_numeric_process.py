@@ -887,6 +887,90 @@ def guard_search_comparison(schedule, proposals):
     return dict(original=original, applied=applied, delta=delta, evaluated=len(outcomes))
 
 
+def checked_guard_costs(info):
+    generation, comparisons, cost = (info[k] for k in ("generation", "comparisons", "cost"))
+    outcomes = checked_guard_generation(generation, comparisons)
+    if (bool(outcomes["supported"] and not outcomes["evaluation_error"]) != (info["certificate"] is not None)
+            or outcomes["evaluation_error"] and (outcomes["evaluation_error"] != 1
+                                                or generation["proposals"][-1]["outcome"] != "evaluation_error")):
+        raise ValueError("Guard cost changed its completion state")
+    return checked_guard_intervals(generation, cost)
+
+
+def checked_guard_intervals(generation, cost):
+    """Recover measured calls and time to the first hit. Never price an unexecuted order."""
+    proposals = generation["proposals"]
+    rows, maintenance = cost["evaluations"], cost["maintenance"]
+    orders = [i for i, p in enumerate(proposals, 1) if p["outcome"] not in ("reused", "unreadable")]
+    if (type(cost["version"]) is not int or cost["version"] != 1 or type(cost["elapsed_ns"]) is not int
+            or any(type(r["order"]) is not int for r in rows) or [r["order"] for r in rows] != orders
+            or len(maintenance) < 2 or maintenance[0]["phase"] != "eligibility" or maintenance[0]["start_ns"] != 0
+            or maintenance[-1]["phase"] != "trace" or maintenance[-1]["stop_ns"] != cost["elapsed_ns"]):
+        raise ValueError("Guard cost changed its actual evaluation set or enclosing fit")
+    timeline = [(2*r["order"]-1, r) for r in rows]
+    markers = {}
+    after = 0
+    for r in maintenance:
+        phase, method, joint = (r[k] for k in ("phase", "method", "joint"))
+        marker = phase, method, joint
+        if (type(r["after"]) is not int or not after <= r["after"] <= len(proposals)
+                or type(joint) is not bool or marker in markers
+                or phase not in ("eligibility", "ordering", "frontier", "checkpoint", "trace")
+                or (phase in ("eligibility", "trace") and (method is not None or joint
+                    or r["after"] != (0 if phase == "eligibility" else len(proposals))))
+                or phase not in ("eligibility", "trace") and method not in generation["available"]
+                or phase in ("frontier", "checkpoint") and not joint):
+            raise ValueError("Guard maintenance changed its method or search boundary")
+        after = r["after"]
+        timeline.append((2*after, r))
+        markers[marker] = r
+    end = 0
+    for _, r in sorted(timeline, key=lambda pair: pair[0]):
+        start, stop = r["start_ns"], r["stop_ns"]
+        if type(start) is not int or type(stop) is not int or not end <= start <= stop:
+            raise ValueError("Overlapping or invalid guard evaluation and maintenance intervals")
+        end = stop
+
+    def elapsed(items):
+        return sum(r["stop_ns"] - r["start_ns"] for r in items)
+
+    def hit(items, start):
+        for n, r in enumerate(items, 1):
+            p = proposals[r["order"]-1]
+            if p["outcome"] == "supported":
+                spent = elapsed(x for x in maintenance if start <= x["start_ns"] and x["stop_ns"] <= r["stop_ns"])
+                return dict(order=r["order"], program=p["program"], evaluations=n,
+                            elapsed_ns=r["stop_ns"]-start, maintenance_ns=spent)
+        return None
+
+    by_order = {r["order"]: r for r in rows}
+    blocks = []
+    for schedule in generation["search"]["schedules"]:
+        method, joint = schedule["method"], schedule.get("joint", False)
+        ordering = markers.get(("ordering", method, joint))
+        if ordering is None or ordering["after"] + 1 != schedule["start"]:
+            raise ValueError("Guard preference has no original ordering interval")
+        calls = [by_order[i] for i in schedule["attempted"] if i in by_order]
+        first = hit(calls, ordering["start_ns"])
+        comparison = schedule["comparison"]
+        if comparison is not None:
+            applied = comparison["applied"]
+            if (comparison["evaluated"] != len(calls) or (applied is None) != (first is None)
+                    or first and any(first[k] != applied[k] for k in ("program", "evaluations"))):
+                raise ValueError("Guard preference changed the first measured evaluation")
+        blocks.append(dict(method=method, joint=joint, evaluations=len(calls), first=first))
+    for block in generation.get("joint_bindings", {}).get("blocks", ()):
+        frontier = markers.get(("frontier", block["method"], True))
+        if frontier is None or frontier["after"]+1 != block["start"]:
+            raise ValueError("Guard joint frontier lacks measured maintenance")
+    summary = dict(evaluations=len(rows), evaluation_ns=elapsed(rows), maintenance_ns=elapsed(maintenance),
+                   first=hit(rows, 0), blocks=blocks)
+    if digest(summary) != digest(cost["summary"]):
+        raise ValueError("Guard discovery cost differs from its executed calls")
+    return dict(summary, elapsed_ns=end, phases={phase: elapsed(r for r in maintenance if r["phase"] == phase)
+                                                for phase in sorted({r["phase"] for r in maintenance})})
+
+
 def checked_guard_withdrawals(generation, *, evidence=None, prefix=None):
     policy = generation.get("repairs")
     if policy is None:

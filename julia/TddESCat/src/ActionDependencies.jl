@@ -369,7 +369,19 @@ function effect_read_trace(store,reads)
     return (;reads=write_blob(store,codeunits(JSON.json(payload))),count=length(rows),format)
 end
 
-function effect_feedback_changed!(updates,index,key,previous,current)
+# A joint qualification is a conjunction at one confirmation event. Two
+# positive per-port validations can stop sharing a source without either
+# changing truth value. A reread retaining the old validation is harmless.
+function joint_validation_moved(previous,current)
+    isnothing(previous) && return false
+    get(previous,:joint,false)==get(current,:joint,false) || return true
+    get(current,:joint,false) || return false
+    old=effect_control_support(previous)
+    new=effect_control_support(current)
+    return !isnothing(old) && !isnothing(new) && old.event!=new.event
+end
+
+function effect_feedback_changed!(updates,index,key,previous,current;track_joint=false)
     isnothing(updates) && return
     previous==current && return
     definition,qualification=key
@@ -379,7 +391,7 @@ function effect_feedback_changed!(updates,index,key,previous,current)
     validation_changed=!isnothing(previous) &&
         isnothing(get(previous,:control_validation,nothing))!=isnothing(get(current,:control_validation,nothing))
     if isnothing(previous) || previous.status!=current.status || current.status==:refuted || validation_changed ||
-            any(in(index.invalid),readers)
+            (track_joint && joint_validation_moved(previous,current)) || any(in(index.invalid),readers)
         push!(updates,space=>(qualification,))
     end
     return
@@ -403,7 +415,7 @@ function surviving_effect_read(feedback,reader;control=false)
 end
 
 """Revalidate prior readers and control uses contradicted on their own receipt."""
-function apply_effect_read_impacts!(knowledge,changes,event;receipt_reads=())
+function apply_effect_read_impacts!(knowledge,changes,event;receipt_reads=(),track_joint=false)
     isempty(changes) && isempty(receipt_reads) && return NamedTuple[]
     index=knowledge.dependencies
     feedback=knowledge.query_feedback
@@ -467,7 +479,12 @@ function apply_effect_read_impacts!(knowledge,changes,event;receipt_reads=())
         read=(kind=:effect_impact,event=ref,cutoff=event["sequence"],source,
             source_event=origin.event,origin.query,origin.version,origin.scope,status,survivor,causes)
         counterexample=control && any(c->feedback[(c.space[2],only(c.values))].status==:refuted,causes)
-        watches=counterexample ? (effect_choice_watch(origin.scope.context),) : ()
+        # Loss of joint support is a reason to re-open the decision. It
+        # cannot by itself be entered as a counterexample to a port.
+        split=track_joint && control && !counterexample && isnothing(survivor) &&
+            any(b->b.joint,get(origin,:control_bases,()))
+        split && (read=merge(read,(;joint_recheck=true)))
+        watches=counterexample || split ? (effect_choice_watch(origin.scope.context),) : ()
         register_consumer!(index,id,read;reads=[source,origin.event,origin.version,ref],watches)
         push!(reports,(;id,read...))
     end

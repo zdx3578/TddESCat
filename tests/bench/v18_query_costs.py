@@ -168,6 +168,8 @@ def count_cost(detail, body, sample, original, cutoff):
     if update is None:
         return "fallback", work, None, "state_certificate"
     work["compiled"] = int(detail["compiled"])
+    if matched:
+        work.update(reference_full_scans=1, reference_rows_read=n)
     change = update["change"]
     if change is None:
         lane = "initial"
@@ -178,15 +180,30 @@ def count_cost(detail, body, sample, original, cutoff):
         old, prefix = original(update["before_operation"], kinds=("CountDistinct",))
         require(prefix == cutoff and old["count_update"]["snapshot"] == update["before_snapshot"],
                 "Timed count updates used a foreign predecessor")
-        left, right = ({tuple(row["values"]):row["witness"] for row in table["rows"]}
-                       for table in (old["inputs"][0], operand))
-        changed = {tuple(row[i] for i in body["layout"]["groups"]) for row in left.keys() | right.keys()
-                   if left.get(row) != right.get(row)}
-        work.update(support_full_scans=2, support_rows_read=change["inspected"], affected_groups=len(changed),
-                    proof_replacements=change["replacements"])
+        work.update(support_full_scans=2, support_rows_read=change["inspected"], proof_replacements=change["replacements"])
+        if update.get("count_synthesis_version",0) < 2:
+            left, right = ({tuple(row["values"]):row["witness"] for row in table["rows"]}
+                           for table in (old["inputs"][0], operand))
+            changed = {tuple(row[i] for i in body["layout"]["groups"]) for row in left.keys() | right.keys()
+                       if left.get(row) != right.get(row)}
+            work["affected_groups"] = len(changed)
+    if update.get("count_synthesis_version") == 2:
+        # Operation verification derived the same partition from both full
+        # relations. Every domain key is still inspected on a warm update.
+        delta = update["delivery"]
+        work["affected_groups"] = delta["rebuilt"] + delta["domain_removed"]
+        if change is not None:
+            work["prior_output_proofs_checked"] = len(old["output"]["rows"])+1
+        work.update(domain_rows_read=groups, rebuilt_group_proofs=delta["rebuilt"], retained_group_proofs=delta["carried"],
+                    domain_inserted=delta["domain_inserted"], domain_removed=delta["domain_removed"],
+                    domain_proof_replacements=delta["domain_replaced"],
+                    input_completion_revisions=int(delta["input_completion_changed"]),
+                    domain_completion_revisions=int(delta["domain_completion_changed"]))
+        if not delta["available"]:
+            return lane, work, None, "withdrawn_output_proof"
+        work["sealed_group_rows"] = 2*groups
     if not matched:
         return lane, work, None, "not_paired" if eligible else "reference_size_limit"
-    work.update(reference_full_scans=1, reference_rows_read=n)
     # Same count result and proofs. Exclude the reference and its private
     # scratch setup, include the candidate's synthesis, verification and upkeep.
     candidate = sample["wall_ns"] - times["reference"] - times["isolation"] - times["read"]

@@ -214,20 +214,26 @@ def checked_goal_plan_step(note, projection, action, prior, event, ports=()):
         if projection or len(choices) < 2 or "rank" not in plan:
             raise ValueError("A branching projection cannot also select a single outcome")
         heads = [s for s in steps if s["rank"] == plan["rank"]]
+        visible = {}
+        for s in heads:
+            if visible.setdefault(s["label"], s["successor"]) != s["successor"]:
+                raise ValueError("Visible goal outcomes disagree on the required history or command")
         branches, offset, covered = [], 0, set()
         for choice in choices:
+            width = len(choice["bindings"])
+            selected = ports[offset:offset+width]
+            expected = {p["channel"]: p["value"] for p in selected}
             matches = [s for s in heads if s["rule"] == choice["rule"]
+                       and s["expected"] == expected
                        and s["successor"]["frame"] == choice["projected_sha256"]
                        and s["successor"]["actions"] == choice["coverage"]["next_actions"]]
-            if not matches or any(s["successor"] != matches[0]["successor"] or s["expected"] != matches[0]["expected"]
+            if not matches or any(s["successor"] != matches[0]["successor"] or id(s) in covered
                                   for s in matches):
                 raise ValueError("A joint projection changed its original successor")
             head = matches[0]["successor"]
             check_successor_projection(choice, head, prior)
-            width = len(choice["bindings"])
-            selected = ports[offset:offset+width]
             if (not width or len(selected) != width or [p["port"] for p in selected] != list(range(1, width+1))
-                    or {p["channel"]: p["value"] for p in selected} != matches[0]["expected"]
+                    or len(expected) != width
                     or any(p["definition_version"] != choice["mechanism"] for p in selected)):
                 raise ValueError("Goal branch lost a bound effect or its mechanism version")
             branches.append(dict(rule=choice["rule"], mechanism=choice["mechanism"], successor=head,
@@ -238,6 +244,9 @@ def checked_goal_plan_step(note, projection, action, prior, event, ports=()):
             raise ValueError("Incomplete set of goal branch projections")
         return dict(branches=branches)
     head = steps[0]["successor"]
+    if "rank" in plan and any(s["rank"] == plan["rank"] and
+                              any(s[k] != steps[0][k] for k in ("rule", "expected", "successor")) for s in steps):
+        raise ValueError("A single projection cannot replace distinct goal branches")
     check_successor_projection(projection, head, prior)
     return head
 
@@ -305,6 +314,17 @@ def checked_goal_rejections(arb, event):
     return continued
 
 
+def confirmed_goal_branch(steps, rank, observed):
+    """Rebuild the continuation from the public output shared by all compatible bindings."""
+    rows = [s for s in steps if s["rank"] == rank and
+            all(s["successor"][k] == observed[k] for k in ("frame", "shape", "actions", "level"))]
+    if not rows or any(s["next_belief"] != rows[0]["next_belief"] or
+                       s["next_command"] != rows[0]["next_command"] or
+                       s["successor"] != rows[0]["successor"] for s in rows):
+        raise ValueError("The observed goal branch has no unambiguous continuation")
+    return rows[0]
+
+
 def checked_goal_recheck(decision, prediction, event, previous, previous_decision, previous_check):
     plan = (previous_decision.get("policy") or {}).get("goal_plan")
     row = decision.get("public_goal_recheck")
@@ -332,11 +352,17 @@ def checked_goal_recheck(decision, prediction, event, previous, previous_decisio
         answer = prior_control["result"]
         if parent.get("projected_choices"):
             next_action = answer["next_action"] if prior_control["status"] == "supported" else None
-        if feedback == "supported":
-            observed = answer["successor"]
-            child = next(s["next_belief"] for s in parent["steps"] if s["rank"] == plan["rank"]
-                         and all(s["successor"][k] == observed[k] for k in ("frame", "shape", "actions", "level")))
-            suffix = policy_suffix(parent["steps"], child, action_key(next_action))
+        if feedback in ("supported", "achieved"):
+            if prior_control["status"] != "supported" or not answer.get("successor"):
+                raise ValueError("A public goal continued without a confirmed observation")
+            branch = confirmed_goal_branch(parent["steps"], plan["rank"], answer["successor"])
+            continuation = branch["successor"]
+            if (next_action != continuation["next_action"] or continuation["prepares"] is not (feedback == "achieved")
+                    or (next_action != parent["goal"]["goal_action"] if feedback == "achieved" else
+                        branch["next_command"] != action_key(next_action))):
+                raise ValueError("Public goal changed the command of the observed branch")
+            if feedback == "supported":
+                suffix = policy_suffix(parent["steps"], branch["next_belief"], branch["next_command"])
     link = dict(event=previous["event_id"],root_command=plan["root_command"],state=parent["projected_state"],
                 goal=parent["goal"]["definition"],scope=prior_control["scope"],status=prior_control["status"],
                 feedback=feedback,next_action=next_action)

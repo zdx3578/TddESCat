@@ -396,20 +396,24 @@ def checked_projected_inputs(proof, enabled, menus, transitions, root):
             if aid not in view["actions"] or not (0 <= x < 64 and 0 <= y < 64 if aid == 6 else x == y == -1):
                 raise ValueError("Policy command escaped its public menu")
     for key, row in bindings.items():
-        retained = {e["rule"] for e in row["edges"]}
-        candidates = {c["rule"]: c for c in row["candidates"]}
+        def binding(entry):
+            return entry["rule"], semantic_digest(entry["expected"])
+
+        retained = {binding(e) for e in row["edges"]}
+        candidates = {binding(c) for c in row["candidates"]}
         denied = {c["rule"] for c in row["refuted"]}
         transition = transitions[key]
-        scope = set(candidates) - denied
+        scope = {k for k in candidates if k[0] not in denied}
         if row.get("binding") is not None:
-            if key[0] not in root or row["binding"] not in scope:
+            if (key[0] not in root or len(row["edges"]) != 1
+                    or row["edges"][0]["rule"] != row["binding"] or not retained <= scope):
                 raise ValueError("Unwitnessed interpretation in a joint root")
-            scope = {row["binding"]}
-        if (not retained <= scope or not denied <= candidates.keys()
+            scope = retained
+        if (not retained <= scope or not denied <= {rule for rule, _ in candidates}
                 or set(transition["successors"]) != {e["target"] for e in row["edges"]}
                 or transition["complete"] and (not retained or row["unresolved"] or retained != scope)
-                or any(e["expected"] != candidates[e["rule"]]["expected"] for e in row["edges"])
-                or any(proof["versions"].get(rule) != candidates[rule]["mechanism"] for rule in retained)):
+                or any(proof["versions"].get(c["rule"]) != c["mechanism"]
+                       for c in row["candidates"] if binding(c) in retained)):
             raise ValueError("Closed projection dropped a candidate, read or successor")
     if any(enabled[s] != enabled[1] for s in root):
         raise ValueError("Joint roots changed the available commands")

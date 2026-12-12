@@ -65,6 +65,27 @@ function projected_goal_use_matches(item,successor)
         projection.coverage.next_actions==successor.actions && successor.next_action["id"] in successor.actions
 end
 
+"""Each live binding must cover one class of head edges. A split root may
+repeat an edge, but neither copies nor hidden identities get another vote."""
+function bound_goal_successors(head,bindings)
+    isempty(bindings) && return nothing
+    covered=BitSet()
+    successors=NamedTuple[]
+    visible=Dict{Tuple,NamedTuple}()
+    for binding in bindings
+        matches=findall(row->row.binding==binding,head)
+        isempty(matches) && return nothing
+        isdisjoint(covered,matches) || return nothing
+        step=head[first(matches)].successor
+        all(i->head[i].successor==step,matches) || return nothing
+        label=(step.frame,step.shape,Tuple(step.actions),step.level)
+        get!(visible,label,step)==step || return nothing
+        union!(covered,matches)
+        push!(successors,step)
+    end
+    return length(covered)==length(head) ? successors : nothing
+end
+
 function goal_control_use(index,offer,obs;state_history=nothing,typed_observations=(),context=nothing,preparations=nothing)
     note=offer.note
     op=note["operation"]
@@ -86,17 +107,20 @@ function goal_control_use(index,offer,obs;state_history=nothing,typed_observatio
         branches=NamedTuple[]
         ports=NamedTuple[]
         head=filter(s->s["rank"]==note["goal_plan"].rank,note["steps"])
-        for row in offer.item.projected_choices
+        all(s->s["action"]==action_key(action) && s["successor"].level==obs.levels_completed,head) || return nothing
+        inputs=[(;binding=(s["rule"],s["expected"],s["successor"].frame,s["successor"].shape,s["successor"].actions),
+            successor=s["successor"]) for s in head]
+        choices=offer.item.projected_choices
+        bindings=[(r.contract.rule,r.choice.expected,frame_key(r.contract.frame),size(r.contract.frame),
+            r.contract.coverage.next_actions) for r in choices]
+        successors=bound_goal_successors(inputs,bindings)
+        isnothing(successors) && return nothing
+        for (row,successor) in zip(choices,successors)
             choice,projection=row.choice,row.contract
             queries=required_effect_queries(choice,eachindex(choice.fragments),action)
             length(queries)==length(choice.fragments) && !isempty(queries) &&
                 all(q->q.holds===true && q.guard=="proven" && q.window==:final,queries) || return nothing
-            candidates=filter(s->s["action"]==action_key(action) && s["rule"]==projection.rule &&
-                s["expected"]==choice.expected && s["successor"].level==obs.levels_completed &&
-                projected_goal_use_matches((;projection_contract=projection),s["successor"]),head)
-            isempty(candidates) && return nothing
-            unique_successors=unique([s["successor"] for s in candidates])
-            length(unique_successors)==1 || return nothing
+            projected_goal_use_matches((;projection_contract=projection),successor) || return nothing
             append!(training,[projection.training;projection.reads;projection.coverage.reads])
             start=length(ports)+1
             for q in queries
@@ -104,7 +128,7 @@ function goal_control_use(index,offer,obs;state_history=nothing,typed_observatio
                 push!(ports,(;kind=:effect,q.port,q.definition,q.definition_version,q.semantic_digest,q.channel,q.qualification,
                     q.operand,q.value))
             end
-            push!(branches,(;projection.rule,projection.mechanism,successor=only(unique_successors),indices=collect(start:length(ports))))
+            push!(branches,(;projection.rule,projection.mechanism,successor,indices=collect(start:length(ports))))
         end
         isempty(branches) && return nothing
         target=merge(target,(;successor=(;branches)))
@@ -141,6 +165,9 @@ function goal_control_use(index,offer,obs;state_history=nothing,typed_observatio
     if haskey(note,"goal_plan")
         step=first(note["steps"])
         successor=step["successor"]
+        haskey(step,"rank") && any(s->s["rank"]==step["rank"] &&
+            (s["rule"]!=step["rule"] || s["expected"]!=step["expected"] || s["successor"]!=successor),
+            note["steps"]) && return nothing
         op=="regress_public_goal" && step["action"]==action_key(action) && successor.level==obs.levels_completed &&
             projected_goal_use_matches(offer.item,successor) || return nothing
         projection=offer.item.projection_contract

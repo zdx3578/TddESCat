@@ -605,7 +605,7 @@ end
 function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing,before_frame=nothing,
                                 original_program_outputs=Dict(),sequence=0,joint_output_gains=nothing,dependency_updates=nothing,
                                 learning_changes=nothing,confirmation_groups=nothing,typed_control_gains=nothing,
-                                residual_omission_queries=(),remember_residual_omissions=false,joint_control_receipt=true)
+                                residual_omission_queries=(),remember_residual_omissions=false,joint_control_receipt=true,track_joint=false)
     checks = NamedTuple[]
     search_evidence=NamedTuple[]
     for group in forecasts
@@ -780,7 +780,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                             isnothing(original) ? :unqualified : :qualified,isnothing(current) ? :unqualified : :qualified,gain)
                     end
                 end
-                effect_feedback_changed!(dependency_updates,knowledge.dependencies,key,previous,evidence)
+                effect_feedback_changed!(dependency_updates,knowledge.dependencies,key,previous,evidence;track_joint)
                 knowledge.query_feedback[key]=evidence
             end
         end

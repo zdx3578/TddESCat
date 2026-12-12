@@ -410,7 +410,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         mark_cognitive_write!(:relations)
     end
     residual_omission_queries=Set(c.residual_omission_probe.query for c in arbitration.contracts if hasproperty(c,:residual_omission_probe))
-    query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;
+    track_joint=get(ticket,:track_joint_validation,false)
+    query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;track_joint,
         learn=!frozen,boundary,before_frame=sample.before,original_program_outputs,sequence=event["sequence"],joint_output_gains,
         dependency_updates=effect_updates,learning_changes,confirmation_groups=confirmations.seen,typed_control_gains,
         residual_omission_queries,remember_residual_omissions=get(ticket,:residual_omission_experiments,false),
@@ -423,7 +424,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             alternatives=get(decision_record,"effect_control_alternatives",()),
             primary=get(decision_record,"effect_control_primary",nothing),
             grouped=get(ticket,:effect_read_grouping,false)) : ()
-    effect_read_impacts=apply_effect_read_impacts!(knowledge,effect_updates,event;receipt_reads=effect_reads)
+    effect_read_impacts=apply_effect_read_impacts!(knowledge,effect_updates,event;receipt_reads=effect_reads,track_joint)
     if !isempty(effect_read_impacts) || !isempty(effect_reads)
         mark_cognitive_write!(:knowledge)
         mark_cognitive_write!(:relations)
@@ -1586,6 +1587,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     public_output_contract=get(session_contract,"cognitive_closure_version",0)>=32 ? 2 : 1
     stationary_spatial_effects=relation_tasks && get(session_contract,"stationary_spatial_effect_version",0)==1
     effect_dependency_version=get(session_contract,"effect_read_dependencies_version",0)
+    effect_dependency_version in 0:8 || error("Unsupported effect read dependency version")
     alternate_effect_controls=relation_tasks && effect_dependency_version>=4
     effect_choice_version=get(session_contract,"effect_choice_rechecks_version",0)
     complete_effect_choices=effect_choice_version>=2
@@ -2153,6 +2155,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         comparison_task = isnothing(comparison) ? nothing : comparison_record(comparison,obs)
         program_selected = !isnothing(arbitration.program_offer)
         goal_selected = !isnothing(arbitration.goal_offer)
+        shared_branches = if !goal_selected && !isnothing(goal_cursor) && :base in arbitration.sources &&
+                selected.action==item.action && hasproperty(item,:projected_choices)
+            item.projected_choices
+        end
         learned_preparation=nothing
         if goal_selected
             g = arbitration.goal_offer
@@ -2192,6 +2198,11 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         if !goal_selected && (:base ∉ arbitration.sources || !isnothing(projected_distinction_marker(policy_note)))
             policy_note = nothing
             goal_cursor = nothing
+        end
+        if !isnothing(goal_cursor) && !isnothing(shared_branches)
+            # A different owner may dispatch the same command. Its own
+            # prediction cannot stand in for the policy's complete branches.
+            item=merge(item,(projected_choices=shared_branches,))
         end
         experiment = arbitration.experiment_offer
         intervention = arbitration.intervention_offer
@@ -2817,7 +2828,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         contact_domain,plan,policy_note,goal_cursor,learned_preparation,policy_task,comparison_context,
         control_use_collection_version=control_collection_version,goal_ticket_question=arbitration.goal_ticket_question,
         conditional_response,effect_history,receipt.read_events,task,learn_circuit_output,residual_omission_experiments,
-            stationary_spatial_effects,joint_control_receipt,learn_projected_changes=projected_distinction_version>=5,
+            stationary_spatial_effects,joint_control_receipt,track_joint_validation=effect_dependency_version==8,
+            learn_projected_changes=projected_distinction_version>=5,
             history_protocol_learning=get(session_contract,"history_protocol_learning_version",0),
             effect_read_grouping=get(session_contract,"effect_read_grouping_version",0)==1,
             decision=decision_input,action_object_contract_version,visual_preparation_version,

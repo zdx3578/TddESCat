@@ -564,8 +564,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
             state_digest=count_support_digest(count_state)
             update=merge(count_update,(;evidence_version=3,count_dependency_version=1,instance,snapshot,source_sequence,state_digest))
             if !isnothing(count_output) && all(isnothing,count_query.range) && output.closed && output.witnesses_complete &&
-                    output.completion_valid && all(row->row.valid,output.rows) &&
-                    (isempty(evaluation.withdrawn) || same_relation(live_relation_table(evaluation,result),result))
+                    output.completion_valid && all(row->row.valid,output.rows) && count_update.delivery.available
                 output_snapshot=semantic_hash(["count-distinct-output-v1",count_query.ref,output])
                 count_output.snapshot[]=output_snapshot
                 previous=count_output.previous
@@ -593,7 +592,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
         end
         info
     end
-    if requested && !isnothing(reference[])
+    if requested && count_update.delivery.available && !isnothing(reference[])
         request=count_query.request
         push!(count_reads,(;operation=reference[],request=request.ref,node=count_query.ref,
             before=evaluation.scope.frame_ref,program=content_hash(request.program)))
@@ -1404,11 +1403,49 @@ function count_instance_history(last,instance,capture)
     return history
 end
 
-function materialize_count(evaluation,input,domain,layout,header,grouped)
-    rows = Dict{Tuple,Vector{String}}()
+function discard_count_instance!(workspace,instance)
+    last=pop!(workspace,:count_distinct,nothing)
+    keep=count_instance_history(last,instance,count_capture_key())
+    isempty(keep) && return
+    head=popfirst!(keep)
+    workspace[:count_distinct]=merge(head,(history=keep,))
+end
+
+function count_delivery_live(evaluation,previous)
+    state=previous.delivery_state
+    state.owner === evaluation.witnesses || return false
+    refs=Iterators.flatten((values(state.rows),(state.completion_ref,)))
+    all(ref->haskey(evaluation.witnesses,ref),refs) || return false
+    isempty(evaluation.withdrawn) && return true
+    # Direct revocation can target a result or a distinct_member, leaving
+    # both operand tables unchanged. An alternative is still a live proof.
+    memo=Dict{String,NamedTuple}()
+    return all(ref->relation_support(evaluation,ref;memo).valid,refs)
+end
+
+function materialize_count(evaluation,input,domain,layout,header,grouped;previous=nothing,delivery=nothing)
+    rows = Dict{Tuple,String}()
+    inserted=replaced=carried=0
+    input_changed=!isnothing(previous) && previous.completion.input!=input.completion_ref
+    domain_changed=!isnothing(previous) && previous.completion.domain!=domain.completion_ref
     for (key,ref) in domain.rows
         classes = get(grouped,key,nothing)
         count = isnothing(classes) ? 0 : length(classes)
+        row=(key...,count)
+        # The generated updater copies every touched bucket. An untouched
+        # bucket (including an empty one) and identical proof parents permit
+        # carrying the previous row. Domain completion belongs to the outer
+        # result only, whereas input completion is a parent of every count.
+        old=isnothing(previous) ? nothing : get(previous.delivery_state.domain,key,nothing)
+        if isnothing(old)
+            inserted+=1
+        elseif old!=ref
+            replaced+=1
+        elseif !input_changed && get(previous.grouped,key,nothing) === classes
+            rows[row]=previous.delivery_state.rows[row]
+            carried+=1
+            continue
+        end
         parents = String[ref,input.completion_ref]
         if !isnothing(classes)
             for (value,witnesses) in classes
@@ -1416,10 +1453,15 @@ function materialize_count(evaluation,input,domain,layout,header,grouped)
                 push!(parents,related)
             end
         end
-        proof = relation_witness!(evaluation,"distinct_count",parents;detail=[key,count])
-        rows[(key...,count)] = [proof]
+        rows[row]=relation_witness!(evaluation,"distinct_count",parents;detail=[key,count])
     end
-    return finite_relation_result(evaluation,"count_distinct",header,rows,[input,domain];detail=layout)
+    if !isnothing(delivery)
+        removed=isnothing(previous) ? 0 : length(previous.delivery_state.domain)+inserted-length(domain.rows)
+        delivery[]=(;domain_inserted=inserted,domain_removed=removed,domain_replaced=replaced,
+            input_completion_changed=input_changed,domain_completion_changed=domain_changed,
+            rebuilt=length(rows)-carried,carried)
+    end
+    return finite_relation_result(evaluation,"count_distinct",header,rows,[input,domain];detail=layout,witnessed=true)
 end
 
 """The full reference builds the same proof rows and completion from the
@@ -1456,7 +1498,7 @@ function exact_count_distinct(evaluation,input,domain,layout;
     if !whole_count_projection(input) || !whole_count_projection(domain)
         incomplete=RelationTable(header,evaluation.scope,Dict(),false,false,false,nothing,relation_result_role((input,domain)))
         isnothing(purpose) && return incomplete
-        delete!(workspace,:count_distinct)
+        discard_count_instance!(workspace,instance)
         missing=Tuple(name for (name,t) in (("input",input),("domain",domain)) if !whole_count_projection(t))
         count_method=(;status=:unresolved,reason=:missing_completion,missing,cutoff=evaluation.cutoff,purpose=String(purpose),
             count_synthesis_version=1)
@@ -1479,7 +1521,8 @@ function exact_count_distinct(evaluation,input,domain,layout;
     reusable=!isnothing(prior) && !isnothing(contract) && !isnothing(instance) &&
         prior.instance==instance && prior.contract.key==contract.key && prior.contract.method==contract.method &&
         (isnothing(count_reads) || (prior.capture==count_capture_key() &&
-            !isnothing(prior.operation) && !isnothing(prior.receipt) && !isnothing(prior.receipt[])))
+            !isnothing(prior.operation) && !isnothing(prior.receipt) && !isnothing(prior.receipt[]))) &&
+        count_delivery_live(evaluation,prior)
     compiled=isnothing(meter) ? nothing : Ref(false)
     plan=reusable ? prior.plan : isnothing(contract) ? nothing : count_support_plan(contract;compiled)
     query_mark!(meter,:plan)
@@ -1507,7 +1550,12 @@ function exact_count_distinct(evaluation,input,domain,layout;
     end
     grouped=isnothing(count_state) ? complete_count_support(input,domain,groups,distinct) : count_state.grouped
     query_mark!(meter,:initialize)
-    table=materialize_count(evaluation,input,domain,layout,header,grouped)
+    delivery=isnothing(contract) ? nothing : Ref{Any}()
+    table=materialize_count(evaluation,input,domain,layout,header,grouped;
+        previous=isnothing(change) ? nothing : prior,delivery)
+    delivered=isnothing(contract) ? table : live_relation_table(evaluation,table)
+    available=delivered===table || same_relation(delivered,table)
+    isnothing(contract) || (delivery[]=merge(delivery[],(;available)))
     query_mark!(meter,:materialize)
     reference=nothing
     trial=if !isnothing(meter) && !isnothing(contract) && length(input.rows)+length(domain.rows)<=4096
@@ -1531,7 +1579,8 @@ function exact_count_distinct(evaluation,input,domain,layout;
         completion=(;input=input.completion_ref,domain=domain.completion_ref)
         count_receipt=isnothing(OPERATION_RECEIPTS[]) ? nothing : Ref{Union{Nothing,String}}(nothing)
         count_update=(;contract.omitted,contract.certificate,change,before_completion,before_snapshot,before_operation,completion,
-            count_synthesis_version=1,contract.derivation,predecessor_program=isnothing(change) ? nothing : prior.plan.program.ref,
+            count_synthesis_version=2,delivery=delivery[],contract.derivation,
+            predecessor_program=isnothing(change) ? nothing : prior.plan.program.ref,
             cutoff=evaluation.cutoff,purpose=String(purpose))
         count_method=(;status=:selected,contract.method...,plan.program,executed=isnothing(change) ? "initial" : "step")
         if !isnothing(count_receipt) && !isnothing(count_query)
@@ -1542,7 +1591,7 @@ function exact_count_distinct(evaluation,input,domain,layout;
             count_output=(;previous,operation=Ref{Union{Nothing,String}}(nothing),snapshot=Ref{Union{Nothing,String}}(nothing))
         end
     elseif !isnothing(purpose)
-        delete!(workspace,:count_distinct)
+        discard_count_instance!(workspace,instance)
         count_method=(;status=:unresolved,reason=:state_certificate,cutoff=evaluation.cutoff,purpose=String(purpose))
         isnothing(meter) || (count_output=(operation=Ref{Union{Nothing,String}}(nothing),))
     end
@@ -1550,10 +1599,16 @@ function exact_count_distinct(evaluation,input,domain,layout;
     result=record_relation_operation!(evaluation,"CountDistinct",[input,domain],layout,table,backend;
         count_update,count_receipt,count_method,count_state,count_query,count_reads,count_output)
     query_mark!(meter,:publication)
-    if !isnothing(contract)
+    if !available
+        discard_count_instance!(workspace,instance)
+        result=delivered
+    elseif !isnothing(contract)
+        # Returned tables are mutable and may also be consumed by a projection.
+        # Keep sealed proof maps, shared with the predecessor record only.
+        delivery_state=(;domain=copy(domain.rows),rows=copy(table.rows),owner=evaluation.witnesses,table.completion_ref)
         origin=if !isnothing(count_output) && !isnothing(count_output.operation[]) && !isnothing(count_output.snapshot[])
             (;node=count_query.ref,operation=count_output.operation[],snapshot=count_output.snapshot[],
-                capture_cutoff=OPERATION_RECEIPTS[].recorder.before_ref,rows=copy(table.rows),table.completion_ref)
+                capture_cutoff=OPERATION_RECEIPTS[].recorder.before_ref,delivery_state.rows,table.completion_ref)
         else
             nothing
         end
@@ -1576,6 +1631,7 @@ function exact_count_distinct(evaluation,input,domain,layout;
         end
         history=count_instance_history(last_state,instance,capture)
         workspace[:count_distinct]=(;instance,capture,contract,plan,count_state...,history,operation,
+            delivery_state,delivery=delivery[],
             row_count=length(input.rows)+length(domain.rows),completion,receipt=count_receipt,origin,token)
     end
     if !isnothing(meter)

@@ -1611,11 +1611,51 @@ end
 
 # Only proposals in one frozen port fit are comparable. A later spelling may
 # share that evaluation but can never replace the first producer.
-function guard_generation(groups,scope,port;history=nothing,repairs=nothing)
+function guard_generation(groups,scope,port;history=nothing,repairs=nothing,meter=nothing)
     isempty(groups) && isnothing(repairs) && return nothing
     available=sort!(unique(String[m["id"] for g in groups for m in g.active]))
-    return (;scope,port,available,history,repairs,schedules=NamedTuple[],joints=NamedTuple[],
+    return (;scope,port,available,history,repairs,meter,schedules=NamedTuple[],joints=NamedTuple[],
         proposals=Dict{String,Any}[],first=Dict{String,Int}())
+end
+
+# These monotonic offsets describe one execution only. Never attach them to
+# guard_generation_record, an expression, a continuation or a certificate.
+guard_cost_meter() = (;origin=time_ns(),evaluations=NamedTuple[],maintenance=NamedTuple[])
+guard_clock(meter) = isnothing(meter) ? 0 : Int(time_ns()-meter.origin)
+
+function guard_maintenance!(generation,phase,start_ns;method=nothing,joint=false)
+    meter=generation.meter
+    isnothing(meter) && return
+    push!(meter.maintenance,(;phase,method,joint,after=length(generation.proposals),start_ns,stop_ns=guard_clock(meter)))
+end
+
+function guard_evaluation!(generation,proposal,start_ns)
+    meter=generation.meter
+    isnothing(meter) && return
+    push!(meter.evaluations,(;order=proposal["order"],start_ns,stop_ns=guard_clock(meter)))
+end
+
+function guard_cost_summary(record,meter)
+    proposals=record["proposals"]
+    expense(rows)=sum(r->r.stop_ns-r.start_ns,rows;init=0)
+    function first_hit(rows,start_ns)
+        for (n,r) in enumerate(rows)
+            p=proposals[r.order]
+            p["outcome"]=="supported" || continue
+            maintenance_ns=expense(x for x in meter.maintenance if start_ns<=x.start_ns && x.stop_ns<=r.stop_ns)
+            return (;r.order,program=p["program"],evaluations=n,elapsed_ns=r.stop_ns-start_ns,maintenance_ns)
+        end
+        return nothing
+    end
+    blocks=map(record["search"]["schedules"]) do s
+        joint=get(s,:joint,false)
+        start=only(x.start_ns for x in meter.maintenance if x.phase=="ordering" && x.method==s.method && x.joint==joint)
+        attempts=Set(s.attempted)
+        rows=filter(r->r.order in attempts,meter.evaluations)
+        (;method=s.method,joint,evaluations=length(rows),first=first_hit(rows,start))
+    end
+    return (;evaluations=length(meter.evaluations),evaluation_ns=expense(meter.evaluations),
+        maintenance_ns=expense(meter.maintenance),first=first_hit(meter.evaluations,0),blocks)
 end
 
 function propose_guard!(generation,program,connectivity,kind;trace=nothing,generator=nothing,parents=Int[],joint_binding=nothing)
@@ -1643,12 +1683,30 @@ function guard_generation_record(generation)
     return result
 end
 
+function finish_guard_generation!(generation)
+    started=guard_clock(generation.meter)
+    result=guard_generation_record(generation)
+    guard_maintenance!(generation,"trace",started)
+    return result
+end
+
+function record_guard_cost!(generation,record,examples,certificate)
+    meter=generation.meter
+    isnothing(meter) && return
+    elapsed_ns=last(meter.maintenance).stop_ns
+    operation=isnothing(certificate) ? "unpublished" : "search_cost"
+    # A fit can be rejected by its caller after successful generation. Retain
+    # that execution without claiming publication, adoption or transfer credit.
+    record_operation!("guard_generation",operation,1;required=true,reference=Ref{String}()) do
+        (;generation=record,certificate,
+          comparisons=[(;event_ref=e.sample.event_id,before_ref=e.sample.before_id,verdict=string(e.verdict)) for e in examples],
+          cost=(;version=1,elapsed_ns,meter.evaluations,meter.maintenance,summary=guard_cost_summary(record,meter)))
+    end
+end
+
 function record_unpublished_guard!(generation,examples)
     isnothing(generation) && return
-    record_operation!("guard_generation","unpublished",length(generation.proposals)+length(examples)) do
-        (;generation=guard_generation_record(generation),
-          comparisons=[(;event_ref=e.sample.event_id,before_ref=e.sample.before_id,verdict=string(e.verdict)) for e in examples])
-    end
+    record_guard_cost!(generation,finish_guard_generation!(generation),examples,nothing)
 end
 
 function guard_application(proposal,port,trace,reads)
@@ -1660,11 +1718,13 @@ end
 
 function judge_guard!(evaluate,generation,proposal,examples,labelled)
     isnothing(proposal) && return evaluate()
+    started=guard_clock(generation.meter)
     judged=try
         evaluate()
     catch err
         proposal["outcome"]="evaluation_error"
         proposal["error_type"]=string(typeof(err))
+        guard_evaluation!(generation,proposal,started)
         record_unpublished_guard!(generation,examples)
         rethrow()
     end
@@ -1678,6 +1738,7 @@ function judge_guard!(evaluate,generation,proposal,examples,labelled)
         proposal[reason]=Dict("index"=>i,"observed"=>string(judged[i].verdict),"witness"=>judged[i].witness)
     end
     proposal["outcome"]=!isnothing(contrary) ? "counterexample" : !isnothing(unknown) ? "unknown" : "supported"
+    guard_evaluation!(generation,proposal,started)
     return judged
 end
 
@@ -1809,7 +1870,9 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
                 return true
             end
             prior_schedules=length(generation.schedules)
+            started=guard_clock(generation.meter)
             ordered=order_guard_bindings!(generation,method["id"],bindings,examples)
+            guard_maintenance!(generation,"ordering",started;method=method["id"])
             schedule=length(generation.schedules)==prior_schedules ? nothing : last(generation.schedules)
             single_start=length(generation.proposals)+1
             single_attempted=isnothing(schedule) ? Int[] : schedule.attempted
@@ -1828,6 +1891,7 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
             end
             length(options)>1 || continue
             id=method["id"]
+            started=guard_clock(generation.meter)
             identity=guard_joint_identity(generation.scope,port,id,method["bindings"],options)
             previous=if isnothing(index)
                 0
@@ -1839,6 +1903,7 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
             end
             work=something(joint_work,max(1,length(bindings)))
             frontier=guard_joint_prefix(options,bindings,previous,work)
+            guard_maintenance!(generation,"frontier",started;method=id,joint=true)
             isempty(frontier.bindings) && continue
             attempted=Int[]
             push!(generation.joints,(;method=id,identity,options,sources=method["bindings"],previous,work,
@@ -1850,17 +1915,21 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
             fresh=@view frontier.bindings[previous+1:end]
             positions_in_product=Dict(b=>i+previous for (i,b) in enumerate(fresh))
             first_schedule=length(generation.schedules)
+            started=guard_clock(generation.meter)
             newly_ordered=order_guard_bindings!(generation,id,fresh,examples;joint=true)
+            guard_maintenance!(generation,"ordering",started;method=id,joint=true)
             extra=first_schedule==length(generation.schedules) ? nothing : last(generation.schedules).attempted
             for bound in newly_ordered
                 info=Dict("kind"=>"new","position"=>positions_in_product[bound])
                 attempt!(attempted,bound,info,extra)
             end
             if !isnothing(index)
+                started=guard_clock(generation.meter)
                 lock(index.orders.lock) do
                     key,position=get(index.guard_bindings,id,("",0))
                     index.guard_bindings[id]=(identity,max(key==identity ? position : 0,length(frontier.bindings)))
                 end
+                guard_maintenance!(generation,"checkpoint",started;method=id,joint=true)
             end
         end
     end
@@ -2050,9 +2119,11 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         local_sources
     end
     any(entry->entry.verdict == proven,recalled) || return nothing
+    meter=isnothing(methods) || isnothing(OPERATION_RECEIPTS[]) ? nothing : guard_cost_meter()
     method_groups=eligible_guard_methods(methods,recalled)
     method_groups,repairs=applicable_guard_repairs(method_groups,methods,guard_scope,port,search_history)
-    generation=guard_generation(method_groups,guard_scope,port;history=search_history,repairs)
+    generation=guard_generation(method_groups,guard_scope,port;history=search_history,repairs,meter)
+    isnothing(generation) || guard_maintenance!(generation,"eligibility",0)
     if published_only && isempty(method_groups)
         record_unpublished_guard!(generation,recalled)
         return nothing
@@ -2216,9 +2287,11 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
             certificate
         end for candidate in candidates])
     count_subject && (certificate["count_domain"] = first(recalled).binding.instance)
-    isnothing(generation) || (certificate["guard_generation"]=guard_generation_record(generation))
+    isnothing(generation) || (certificate["guard_generation"]=finish_guard_generation!(generation))
+    certificate_sha=semantic_hash(certificate)
+    isnothing(generation) || record_guard_cost!(generation,certificate["guard_generation"],recalled,certificate_sha)
     return RelationPredicate([candidate.entry["stable_id"] for candidate in candidates],
-        [candidate.term for candidate in candidates],signature,certificate,semantic_hash(certificate),
+        [candidate.term for candidate in candidates],signature,certificate,certificate_sha,
         library,[entry["stable_id"] for entry in library])
 end
 

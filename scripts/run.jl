@@ -100,7 +100,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "parent_prediction_comparison_version"=>1,"projected_effect_qualification_version"=>1,
                 "projected_receipt_successor_version"=>3,"public_goal_plan_version"=>2,
                 "stationary_spatial_effect_version"=>1,
-                "raw_action_dispatch_version"=>1,"effect_read_dependencies_version"=>7,"effect_choice_rechecks_version"=>4,
+                "raw_action_dispatch_version"=>1,"effect_read_dependencies_version"=>8,"effect_choice_rechecks_version"=>4,
                 "effect_read_grouping_version"=>1,
                 "phase_response_contract_version"=>2,"action_object_contract_version"=>6,
                 "receipt_endpoint_reuse_version"=>1,

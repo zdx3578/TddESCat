@@ -52,8 +52,158 @@ def grant_result(*, verified, conflict, status, outside, group, origin_group):
     return "supported"
 
 
-class CapabilityEvidence:
+def launch_scope(seal, actual, expected, *, stable, complete, official, replayed, same_build, same_profile):
+    """Tie each case to its own sealed launch, separately from historical P44–46."""
+    if seal != "verified":
+        return seal
+    if not actual or actual != expected:
+        return "different_commit"
+    if not same_build or not same_profile or not official:
+        return "different_build_or_profile"
+    if not replayed:
+        return "unverified_replay"
+    if not complete:
+        return "incomplete_case"
+    return "verified" if stable else "unsealed_campaign"
+
+
+def progress_state(counts, *, active, waiting, checked):
+    """Evidence within the measured prefix only. An observation need not test a prediction."""
+    if not checked:
+        return "no_checked_actions"
+    if not counts:
+        return "pending" if waiting else "no_observed_opportunity" if active else "not_recorded"
+    support = bool(counts.get("supported") or counts.get("history_projection_supported"))
+    refutation = bool(counts.get("refuted") or counts.get("history_projection_refuted")
+                      or counts.get("effect_mismatch"))
+    if support or refutation:
+        return "mixed" if support and refutation else "supported" if support else "refuted"
+    if waiting:
+        return "pending"
+    if all(s in ("not_selected", "not_adopted", "no_offer") for s in counts):
+        return "not_selected"
+    if all(s in ("unread", "unverified", "unverified_origin", "same_source", "outside_prefix",
+                 "history_projection_training_group", "history_projection_unread", "ordered_control_unread",
+                 "ordered_control_training_group", "effect_boundary", "unproven", "retired") for s in counts):
+        return "insufficient_evidence"
+    return "observed"
+
+
+def method_use_status(reading, transfer, retired):
+    # A negative observation remains counterevidence even when a method
+    # is no longer eligible to raise the priority of new candidates.
+    if reading.get("verdict") == "refuted":
+        return "refuted"
+    if retired:
+        return "retired"
+    if transfer is not None and transfer["status"] != "witnessed":
+        return "unproven"
+    if reading["stage"] == "recheck":
+        return "reread"
+    return reading.get("verdict", "unverified")
+
+
+def protected_service(arbitration, contracts):
+    """Recover actual readers of each duty *after* checked_service_votes verified the ranking.
+
+    A same-command policy alternative only counts if it had a complete
+    guarantee before the action. Consuming a different planning ticket with
+    that command is not evidence that the guarantee survived.
+    """
+    comparison = arbitration.get("comparison") or {}
+    required = comparison.get("opportunities")
+    if not required or arbitration.get("service_vote_version") != 1:
+        return None
+    choice = arbitration["choice"]
+    served = set(arbitration["served"])
+    if served != set(contracts):
+        raise ValueError("A protected decision lost its frozen service contract")
+    ready = set(arbitration["ranking_ready"])
+    providers = defaultdict(set)
+    for offer in arbitration["candidates"]:
+        q = offer["question"]
+        if not offer["ready"] or q not in ready or q not in served or offer["action"] != choice["action"]:
+            continue
+        if "receipt_goal" in offer:
+            if choice["question"] == q:
+                providers["0:receipt:" + q].add(q)
+        elif "goal_continuation" in offer:
+            providers["1:goal:" + q].add(q)
+        elif q in arbitration["history_continuations"]:
+            if choice["question"] == q:
+                providers["2:history:" + q].add(q)
+        elif q in arbitration["branch_continuations"]:
+            providers["3:branch:" + q].add(q)
+        root = offer.get("root_consequence")
+        if (root and offer["control"] and root["guaranteed"] is not None
+                and root["guaranteed"] < arbitration["remaining_actions"]):
+            providers["4:policy:" + root["domain"]["goal_ref"]].add(q)
+
+    actual = {label: sorted(providers[label]) for label in required["duties"]}
+    missed = [label for label, readers in actual.items() if not readers]
+    if missed and required["conflict"] is None:
+        raise ValueError("A feasible protected duty disappeared before actual dispatch")
+    if required["conflict"] is not None:
+        offers = [p for p in arbitration["candidates"] if p["ready"]]
+        clauses = required["conflict"]["requirements"]
+        omitted = [i for i, label in enumerate(required["duties"], 1) if label in missed]
+        if not any(offers[r["source"]-1] == choice and r["columns"] == omitted for r in clauses):
+            raise ValueError("Actual service differed from the protected conflict witness")
+    return dict(readers=actual, unserved=missed, decision=choice["question"], action=choice["action"],
+                necessary_tickets=sorted({r[0] for r in actual.values() if len(r) == 1}),
+                conflict=required["conflict"])
+
+
+class MenuOpportunities:
+    """Denominators are over observed pre-action menus, never a guessed reachable state space."""
+
     def __init__(self):
+        self.menus = Counter()
+        self.commands = defaultdict(Counter)
+        self.reads = defaultdict(Counter)
+
+    def add(self, available, key, phases):
+        menu = tuple(sorted(available))
+        a, x, y = key
+        if (len(menu) != len(set(menu)) or a not in menu or
+                not (0 <= x < 64 and 0 <= y < 64 if a == 6 else (x, y) == (-1, -1))):
+            raise ValueError("Ambiguous menu or incomplete command parameters")
+        self.menus[menu] += 1
+        group = (menu, a)
+        self.commands[group][tuple(key)] += 1
+        reads = self.reads[group]
+        if phases is not None:
+            reads["observed"] += 1
+            if any(c is not None for c in phases):
+                reads["readable"] += 1
+            if any(phases):
+                reads["changed"] += 1
+            if phases and all(c is not None for c in phases):
+                reads["complete"] += 1
+        return reads
+
+    def report(self):
+        result = []
+        for menu, visits in sorted(self.menus.items()):
+            rows = []
+            for a in menu:
+                width = 4096 if a == 6 else 1
+                commands = self.commands.get((menu, a), Counter())
+                sample = commands.total()
+                counts = self.reads.get((menu, a), Counter())
+                rows.append(dict(action=a, legal_union=width, opportunities=visits*width, dispatched=sample,
+                                 distinct_commands=len(commands), parameter_coverage=len(commands)/width,
+                                 opportunity_adoption=sample/(visits*width), unselected=visits*width-sample,
+                                 unmeasured_phases=sample-counts["observed"], measured=dict(counts)))
+            result.append(dict(available=list(menu), confirmed_predecessors=visits, by_action=rows,
+                               reachability="observed_menus_only"))
+        return result
+
+
+class CapabilityEvidence:
+    def __init__(self, session=None):
+        self.session = session or {}
+        self.opportunities = MenuOpportunities()
         self.events = set()
         self.last = None
         self.grants = {}
@@ -65,16 +215,58 @@ class CapabilityEvidence:
         self.reads[key].append(dict(event=self.last, status=status, **evidence))
 
     def observe(self, event, decision, ranking, controls, withdrawals, recheck, experiment,
-                probes, transfers, questions, constructions):
+                probes, transfers, questions, constructions, guard_uses, prior, observation):
         ref = event["event_id"]
         if ref in self.events:
             raise ValueError("Repeated ordinary action in the independently checked prefix")
         self.last = ref
         choice = (decision.get("task_arbitration") or {}).get("choice") or {}
         policy = decision.get("policy") or {}
+        from tests.bench.v14_computation_process import action_key
+
+        phases = None if observation is None else [
+            None if p["from_before"] is None else p["from_before"]["changed"] for p in observation["phases"]]
+        counts = self.opportunities.add(prior["available_actions"], action_key(event["action"]), phases)
+        before = len(self.reads["grant_reuse"])
         self._controls(controls, ranking or {}, choice, withdrawals)
-        self._policy(controls.get(choice.get("question")), policy, recheck, event)
+        reuse = self.reads["grant_reuse"][before:]
+        if any(r["status"] == "supported" for r in reuse):
+            counts["verified_reuse"] += 1
+        main = controls.get(choice.get("question"))
+        if main and main["verified"] and main["receipt"].get("participation", "dispatch") == "dispatch":
+            r = main["receipt"]
+            counts["verified_dispatch"] += 1
+            if r["source_outside"] and not r.get("scope_conflict"):
+                counts["source_outside_" + r["status"]] += 1
+        comparisons = {q[1] for q in questions.values() if q and q[1] in (
+            "phase_predictions_distinguished", "phase_predictions_refuted", "residual_omission_observed",
+            "different_ordered_endpoint", "same_ordered_endpoint")}
+        for reason in comparisons:
+            counts[reason] += 1
+        service = protected_service(decision.get("task_arbitration") or {},
+                                    [c["question"] for c in decision.get("question_contracts", ())])
+        if service:
+            self.mark("opportunity_service", "conflict" if service["unserved"] else "served", **service)
+        self._policy(main, policy, recheck, event)
         self._experiments(experiment, probes, transfers, questions, decision)
+        for use in guard_uses:
+            reading = use.get("method_read")
+            if not reading or use["purpose"] not in ("control", "prediction"):
+                continue
+            generation = use["generation"]
+            transfer = generation.get("repair_transfer")
+            status = method_use_status(reading, transfer, use.get("retired_by"))
+            origin = dict(certificate=use["certificate"], query=use["query"], purpose=use["purpose"],
+                          definition=use["definition"], methods=use["methods"], first=reading["first_event"],
+                          first_for_purpose=reading["purpose_event"], stage=reading["stage"])
+            if transfer is not None:
+                self.mark("recursive_guard_read", status, **origin, omissions=transfer["omissions"],
+                          withdrawn_by=use.get("retired_by", []))
+            hit = use.get("first_guard_read")
+            if hit and hit["changed"]:
+                self.mark("search_order_read", status, **origin, method=hit["method"],
+                          evaluations_saved=hit["delta"] if reading["first"] else None,
+                          first_read=reading["first"])
         for use in constructions:
             if use["purpose"] not in ("control", "prediction"):
                 continue
@@ -191,12 +383,6 @@ class CapabilityEvidence:
                           question=c["question"], operation=c["reason"], trial=c["public_query"]["trial"])
 
     def report(self):
-        topics = {}
-        for key in ("grant_reuse", "visible_continuation", "pre_progress", "policy_conflict", "same_answer_conflict", "successor_review",
-                    "history_projection", "ordered_comparison", "definition_read"):
-            rows = self.reads[key]
-            topics[key] = dict(events=len({r["event"] for r in rows}), counts=dict(Counter(r["status"] for r in rows)),
-                               readings=rows)
         waiting = dict(
             grant_comparison=[key for key, g in self.grants.items() if not g["withdrawn"] and not g["comparisons"]],
             grant_dispatch=[key for key, g in self.grants.items() if not g["withdrawn"] and g["comparisons"]
@@ -206,6 +392,24 @@ class CapabilityEvidence:
                                          - {r["source"] for r in self.reads["pre_progress"]}),
             conflict_review=sorted({r["event"] for r in self.reads["policy_conflict"] if r["status"] == "revised"}
                                    - {r["source"] for r in self.reads["successor_review"]}))
-        return dict(version=1, through=self.last, checked_ordinary=len(self.events), awaiting=waiting,
+        topics = {}
+        contracts = dict(opportunity_service="action_comparison", grant_reuse="scoped_control_ranking", visible_continuation="public_goal_plan",
+                         pre_progress="effect_preparation", policy_conflict="policy_conflict_refinement",
+                         same_answer_conflict="policy_conflict_refinement", successor_review="policy_conflict_refinement",
+                         history_projection="history_projection", ordered_comparison="ordered_control",
+                         definition_read="construction_use_audit", recursive_guard_read="guard_method_search",
+                         search_order_read="guard_method_search")
+        unresolved = dict(grant_reuse=waiting["grant_comparison"] + waiting["grant_dispatch"],
+                          visible_continuation=waiting["visible_continuation"],
+                          pre_progress=waiting["preparation_followup"], successor_review=waiting["conflict_review"])
+        for key, contract in contracts.items():
+            rows = self.reads[key]
+            counts = dict(Counter(r["status"] for r in rows))
+            version = self.session.get(contract + "_version")
+            state = progress_state(counts, active=bool(version) and not self.session.get("frozen"),
+                                   waiting=unresolved.get(key), checked=bool(self.events))
+            topics[key] = dict(events=len({r["event"] for r in rows}), counts=counts, readings=rows,
+                               state=state, contract_version=version)
+        return dict(version=2, through=self.last, checked_ordinary=len(self.events), awaiting=waiting,
                     scope="independently_checked_public_prefix", grants=self.grants, branching_plans=self.joint,
-                    evidence=topics)
+                    command_domains=self.opportunities.report(), evidence=topics)

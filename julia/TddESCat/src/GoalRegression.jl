@@ -352,6 +352,10 @@ function settle_public_goal_plan!(cursor,note,goal,use,answer,observation;state_
     else
         expected.next_action
     end
+    if feedback in ("supported","achieved")
+        continuation=isnothing(next) ? goal.outcome_action : concrete_action(next.node.action)
+        next_action==continuation || error("Confirmed goal branch changed its continuation command")
+    end
     link=(;answer.event,cursor.root_command,cursor.state,goal=goal.definition,answer.scope,answer.status,feedback,next_action)
     return (;link,cursor=next,preparation=goal)
 end
@@ -364,15 +368,20 @@ function resume_public_goal(pending,agenda,knowledge,obs,history,decision,coordi
     pending.link.feedback in ("supported","achieved") || return (offer=nothing,reason=pending.link.feedback)
     goal=pending.preparation
     if isnothing(pending.cursor)
+        pending.link.feedback=="achieved" && pending.link.next_action==goal.outcome_action ||
+            return (offer=nothing,reason="goal_action_unavailable")
         offers=public_goal_offers((goal,),agenda,knowledge,obs,history,decision,coordinates,meters,1;
             before_ref,observable_successors)
-        selected=findfirst(o->o.note["operation"]=="apply_public_goal_producer",offers)
+        selected=findfirst(o->o.note["operation"]=="apply_public_goal_producer" &&
+            o.item.action==pending.link.next_action,offers)
         isnothing(selected) && return (offer=nothing,reason="goal_action_unavailable")
         offer=offers[selected]
         offer.note["prepared_goal"]=(;pending.link.root_command,previous=before_ref)
         offer.note["event_reads"]=unique([offer.note["event_reads"];before_ref])
         return (;offer,reason="offer_goal_action")
     end
+    pending.link.feedback=="supported" && pending.link.next_action==concrete_action(pending.cursor.node.action) ||
+        return (offer=nothing,reason="goal_suffix_unavailable")
     checked=live_goal_step(pending.cursor,knowledge,decision,obs;require_successor=true)
     isnothing(checked.item) && return (offer=nothing,reason=checked.reason)
     offer=planned_public_goal_offer(goal,pending.cursor,checked.item,remaining;record_steps=true,previous=before_ref)

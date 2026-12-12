@@ -192,6 +192,35 @@ end
     @test record["version"]==1 && record["proposals"][1]["outcome"]=="supported"
 end
 
+@testset "守卫首次命中按实际求值计时，时钟不进语义身份" begin
+    G=TddESCat
+    groups=[(;active=[Dict("id"=>"parity")])]
+    meter=G.guard_cost_meter()
+    fit=G.guard_generation(groups,"even",1;meter)
+    G.guard_maintenance!(fit,"eligibility",0)
+    expected=[(;verdict=iseven(i) ? G.proven : G.disproven) for i in 1:4]
+    test(term,predicate)=begin
+        proposal=G.propose_guard!(fit,term,4,"first_generation";trace=G.construction_method_call("parity",[term]))
+        G.judge_guard!(fit,proposal,expected,eachindex(expected)) do
+            [(;verdict=predicate(i) ? G.proven : G.disproven,witness=nothing) for i in eachindex(expected)]
+        end
+    end
+    test("odd",isodd)
+    G.guard_maintenance!(fit,"ordering",G.guard_clock(meter);method="parity")
+    block=(;method="parity",default=[("even",),("odd",)],order=[2,1],sources=[],attempted=[2,3],start=2)
+    push!(fit.schedules,block)
+    equivalent=G.propose_guard!(fit,"odd",4,"equivalent_source";trace=G.construction_method_call("parity",["odd"]))
+    equivalent["outcome"]="reused"
+    test("even",iseven)
+    record=G.finish_guard_generation!(fit)
+    cost=G.guard_cost_summary(record,meter)
+    @test cost.first.order==3 && cost.first.evaluations==2
+    @test only(cost.blocks).first.evaluations==1
+    @test cost.first.elapsed_ns==last(meter.evaluations).stop_ns
+    @test cost.maintenance_ns+cost.evaluation_ns<=last(meter.maintenance).stop_ns
+    @test record==G.guard_generation_record(merge(fit,(meter=nothing,)))
+end
+
 @testset "跨用途偏好按不同来源计数，同一候选集合双序复算" begin
     T=TddESCat
     default=[("a",),("b",),("c",),("d",)]

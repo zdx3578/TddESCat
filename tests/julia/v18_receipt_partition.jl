@@ -28,3 +28,19 @@ using Test, TddESCat
     @test reads(left)==[1,2]
     @test reads(merge(left,(partition=[left,right],)))==[1,2,3,4,4,5]
 end
+
+@testset "同规则多后继、同后继多规则的控制覆盖" begin
+    T=TddESCat
+    # (rule, value, visible output) indexes a finite labelled relation.
+    edge(r,v,o,k)=(binding=(r,v,o),successor=(frame=o,shape=(1,),actions=[2,3,4],level=1,command=k))
+    rows=[edge(1,1,1,2),edge(1,1,2,3),edge(2,1,2,3),edge(1,2,3,4)]
+    for head in ([rows;rows[1]],reverse([rows;rows[1]]))
+        bindings=[r.binding for r in reverse(rows)]
+        @test T.bound_goal_successors(head,bindings)==[r.successor for r in reverse(rows)]
+        @test T.bound_goal_successors(head,bindings[2:end])===nothing
+        @test T.bound_goal_successors(head,[bindings;[bindings[1]]])===nothing
+        @test T.bound_goal_successors([head;edge(1,1,1,3)],bindings)===nothing
+        @test T.bound_goal_successors([head;edge(3,1,2,4)],[bindings;[(3,1,2)]])===nothing
+        @test T.bound_goal_successors(head,[(2,2,3);bindings[2:end]])===nothing
+    end
+end

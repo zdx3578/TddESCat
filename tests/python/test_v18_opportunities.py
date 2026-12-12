@@ -35,6 +35,29 @@ class OpportunityTest(unittest.TestCase):
         counters.commands, counters.ordinary = 6, 2
         self.assertEqual(counters.remaining(), 3)
 
+    def test_protected_service_matches_the_selected_conflict_row(self):
+        from scripts.v18_capability_evidence import protected_service
+
+        def alternative(q, a):
+            return dict(question=q, action=dict(id=a), source="relation", ready=True)
+        first, second, other = alternative("a", 1), alternative("b", 1), alternative("c", 2)
+        offers = [first, second, other]
+        ready = {"a", "b", "c"}
+        groups = {(1, -1, -1): offers[:2], (2, -1, -1): offers[2:]}
+        for required in (["a", "b"], ["a", "b", "c"]):
+            votes = dict(comparison_before=None, remaining_actions=4, choice=first, ranking_ready=sorted(ready),
+                         history_continuations=[], branch_continuations=required, service_vote_version=1,
+                         candidates=offers, served=["a", "b"])
+            duties = checked_opportunities(offers, groups, ready, votes)
+            votes["comparison"] = dict(opportunities=duties)
+            use = protected_service(votes, ["a", "b"])
+            self.assertEqual(use["necessary_tickets"], ["a", "b"])
+            self.assertEqual(use["unserved"], [] if len(required)==2 else ["3:branch:c"])
+            with self.assertRaises(ValueError):
+                protected_service(dict(votes, served=["a"]), ["a"])
+            with self.assertRaises(ValueError):
+                protected_service(votes, ["a"])
+
 
 if __name__ == "__main__":
     unittest.main()

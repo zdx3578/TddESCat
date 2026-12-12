@@ -150,7 +150,7 @@ end
     @test plan.material.project.body.args[3].operator=="aggregate_project_edits"
 end
 
-@testset "普通求值链通过生成的状态撤回一条证明和最后一条证明" begin
+@testset "普通求值链先替换再撤回最后一条证明 $mode" for mode in (:row,:domain,:input_completion,:domain_completion)
     T=TddESCat
     # Typed integer terms and logical proofs only. No captured operations.
     scope=T.RelationScope("algebra","columns","terms","integer","before")
@@ -164,13 +164,14 @@ end
         op=T.relation_operator!(signature,kind,[x.sort for x in args],sort;layout)
         return (;term=T.wire_call(op,[x.term for x in args]),sort)
     end
-    function atom(name,cols,rows)
-        table=T.RelationTable(cols,scope,rows,true,true,true,c)
+    function atom(name,cols,rows,complete)
+        table=T.RelationTable(cols,scope,rows,true,true,true,complete)
         T.install_relation_atom!(evaluation,name,table)
         return call("Atom",[(;sort="SceneBefore",term=T.wire_slot(0))],cols,Dict("name"=>name,"phase"=>"before"))
     end
-    input=atom("source",columns,Dict((0,0,1,7)=>both,(0,1,1,7)=>c))
-    domain=atom("domain",columns[1:2],Dict((0,0)=>c,(0,1)=>c))
+    proof(kind)=mode==kind ? both : c
+    input=atom("source",columns,Dict((0,0,1,7)=>proof(:row),(0,1,1,7)=>c),proof(:input_completion))
+    domain=atom("domain",columns[1:2],Dict((0,0)=>proof(:domain),(0,1)=>c),proof(:domain_completion))
     counted_cols=[columns[1:2];[("Integer","timeless")]]
     counted=call("CountDistinct",[input,domain],counted_cols,Dict("groups"=>[0,1],"distinct"=>[2]))
     selected=call("SelectEqual",[counted],counted_cols,Dict("left"=>2,"value"=>1))
@@ -181,14 +182,53 @@ end
     initial=run()
     previous=evaluation.count_workspace[:count_distinct]
     @test previous.contract.method.state==:keyed_witnesses
+    @test previous.delivery.rebuilt==previous.delivery.domain_inserted==2
+    @test previous.delivery.carried==0
+    @test previous.delivery.available && T.count_delivery_live(evaluation,previous)
+    if mode==:row
+        # A separate proof graph over the same terms cannot carry this table.
+        # Revoke the output itself, a member or the enclosing completion
+        # without touching either count operand.
+        for kind in ("distinct_count","distinct_member","count_distinct_complete")
+            probe=T.RelationEvaluation(scope,Dict{String,Int}(),1)
+            merge!(probe.witnesses,evaluation.witnesses)
+            merge!(probe.atoms,evaluation.atoms)
+            @test !T.count_delivery_live(probe,previous)
+            root=merge(compiled,(wire=counted.term,sort=counted.sort))
+            rows=T.evaluate_prepared_relation(root,probe,:observation)
+            state=probe.count_workspace[:count_distinct]
+            ref=rows.rows[(0,0,1)]
+            target=kind=="distinct_count" ? ref : kind=="count_distinct_complete" ? rows.completion_ref :
+                only(id for id in probe.witnesses[ref]["parents"] if probe.witnesses[id]["kind"]==kind)
+            T.withdraw_relation_premises!(probe,[target])
+            @test !T.count_delivery_live(probe,state)
+            result=T.evaluate_prepared_relation(root,probe,:observation)
+            @test !result.domain_complete && isnothing(result.completion_ref)
+            @test !haskey(probe.count_workspace,:count_distinct)
+            @test all(t->T.same_relation(T.live_relation_table(probe,t),t),values(probe.atoms))
+            if kind!="count_distinct_complete"
+                @test T.relation_member(result,(0,0,1))==T.unknown_truth
+            end
+        end
+    end
     @test evaluation.count_workspace[:count_projection].support.key.selected==(1,)
     @test T.relation_member(initial,(0,))==T.proven
     T.withdraw_relation_premises!(evaluation,[a])
     next=run()
+    current=evaluation.count_workspace[:count_distinct]
+    @test current.delivery.input_completion_changed==(mode==:input_completion)
+    @test current.delivery.domain_completion_changed==(mode==:domain_completion)
+    @test current.delivery.domain_replaced==Int(mode==:domain)
+    @test current.delivery.rebuilt==(mode==:input_completion ? 2 : mode==:domain_completion ? 0 : 1)
+    @test current.delivery.rebuilt+current.delivery.carried==2
+    scratch=T.exact_count_distinct(evaluation,evaluation.atoms["source"],evaluation.atoms["domain"],
+        Dict("groups"=>[0,1],"distinct"=>[2]))
+    @test current.delivery_state.rows==scratch.rows
     @test evaluation.count_workspace[:count_projection].applied
-    @test next.rows[(0,)]!=initial.rows[(0,)]
+    @test (next.rows[(0,)]==initial.rows[(0,)])==(mode==:domain_completion)
+    @test (next.completion_ref!=initial.completion_ref)==(mode in (:input_completion,:domain_completion))
     @test T.relation_member(next,(0,))==T.proven
-    @test Dict(T.count_source_rows(previous))[(0,0,1,7)]==both
+    @test Dict(T.count_source_rows(previous))[(0,0,1,7)]==proof(:row)
     T.withdraw_relation_premises!(evaluation,[b])
     @test T.relation_member(run(),(0,))==T.unknown_truth
     @test isempty(evaluation.count_workspace)

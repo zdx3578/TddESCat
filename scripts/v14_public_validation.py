@@ -739,9 +739,12 @@ def checked_projected_sources(decision, event, prior, receipt, *, partition_visi
                 targets = {receipt_partition_key(views[e["target"]]) for e in row["edges"]}
                 if not row["unresolved"] and targets != {receipt_partition_key(g) for g in partition}:
                     raise ValueError("Projected policy lost a visible receipt class")
-            sources = {r["rule"]: r["reads"] for r in row["receipts"]}
-            for edge in row["edges"]:
-                refs = sources[edge["rule"]]
+            # The census emits one support record per original alternative.
+            # Two public outcomes of one rule need not have identical support.
+            for edge, support in zip(row["edges"], row["receipts"], strict=True):
+                if support["rule"] != edge["rule"]:
+                    raise ValueError("Projected edge changed its supporting rule")
+                refs = support["reads"]
                 witnessed = False
                 for ref in refs:
                     sample, after = receipt(ref)
@@ -1333,7 +1336,8 @@ def checked_projected_effect_controls(public, decision, prediction, event, ledge
     checked_projected_effect_steps(steps, prediction, event, ledger, decision_at, include_head=include_head,
                                    receipt_checker=receipt_checker)
     current = policy.get("projected_choices") or ()
-    required = {(r["rule"], r["label"]) for r in steps if (r.get("receipt_successor") or {}).get("partition")
+    required = {(r["rule"], r["label"], semantic_digest(r["control_proofs"])) for r in steps
+                if (r.get("receipt_successor") or {}).get("partition")
                 and r["rank"] == steps[0]["rank"]}
     if required or current:
         reads = set(prediction.get("event_reads", ()))
@@ -1345,8 +1349,10 @@ def checked_projected_effect_controls(public, decision, prediction, event, ledge
             before, after = receipt_checker(witness, event["action"])
             branch = next(g for g in witness["partition"] if g["sources"] == witness["sources"])
             label = semantic_digest({k: branch[k] for k in ("frame", "shape", "actions")})
-            key = candidate["rule"], label
-            matched = [r for r in steps if r["rank"] == steps[0]["rank"] and (r["rule"], r["label"]) == key]
+            key = candidate["rule"], label, semantic_digest(candidate["receipt_control_proofs"])
+            matched = [r for r in steps if r["rank"] == steps[0]["rank"]
+                       and (r["rule"], r["label"]) == key[:2]
+                       and r.get("control_proofs") == candidate["receipt_control_proofs"]]
             writes = [[x, y, old, new] for y, (a, b) in enumerate(zip(before, after, strict=True))
                       for x, (old, new) in enumerate(zip(a, b, strict=True)) if old != new]
             if (not matched or key in seen or witness["cutoff"] != event["sequence"]
@@ -1360,7 +1366,6 @@ def checked_projected_effect_controls(public, decision, prediction, event, ledge
                     or set(candidate["coverage"]["reads"]) !=
                     {v for g in witness["partition"] for r in g["sources"] for v in r.values()}
                     or any(not (r.get("receipt_successor") or {}).get("partition") or
-                           r["control_proofs"] != candidate["receipt_control_proofs"] or
                            any(r["receipt_successor"][k] != witness[k] for k in
                                ("source", "before", "action", "history", "context", "after", "next_actions"))
                            for r in matched)):
@@ -9690,12 +9695,24 @@ class EffectGroupObservations:
         return query == self.choice or query in self.shared
 
 
+def changed_joint_source(previous, current):
+    if previous is None:
+        return False
+    if previous.get("joint", False) != current.get("joint", False):
+        return True
+    if not current.get("joint"):
+        return False
+    old, new = active_effect_control(previous), active_effect_control(current)
+    return old is not None and new is not None and old["event"] != new["event"]
+
+
 class EffectDependencyAudit:
     """Reconstruct affected uses and associate later adoption on the same binding."""
 
     def __init__(self, *, track_choices=False, same_receipt=False, alternative_controls=False, primary_controls=False,
                  complete_choices=False, preserve_alternative_joint_ports=False, link_recomputations=False,
-                 joint_control_receipt=False, include_planned_control=False, match_adopted_choices=False):
+                 joint_control_receipt=False, include_planned_control=False, match_adopted_choices=False,
+                 track_joint=False):
         self.readers = {}
         self.watches = defaultdict(set)
         self.feedback = {}
@@ -9721,6 +9738,8 @@ class EffectDependencyAudit:
         self.include_planned_control = include_planned_control
         self.known_recomputations = {} if link_recomputations else None
         self.joint_control_receipt = joint_control_receipt
+        self.track_joint = track_joint
+        self.joint_rechecks = []
 
     @staticmethod
     def query_key(query):
@@ -9744,6 +9763,7 @@ class EffectDependencyAudit:
         if readers and previous != evidence and (
                 previous is None or previous["status"] != evidence["status"] or evidence["status"] == "refuted"
                 or (previous.get("control_validation") is None) != (evidence.get("control_validation") is None)
+                or self.track_joint and changed_joint_source(previous, evidence)
                 or not readers.isdisjoint(self.pending) or not readers.isdisjoint(self.pending_shared)):
             changes[key] = verified and (previous is None or self.measured[key]) and changes.get(key, True)
         self.feedback[key] = evidence
@@ -10144,7 +10164,8 @@ class EffectDependencyAudit:
                 whole["original_recomputation"] = revision
             if self.match_adopted_choices:
                 whole["adopted_basis"] = adoption
-            self.choices.append(dict(impact=impact["id"], counterexample=impact["event"], event=event["event_id"],
+            trigger = "joint_recheck" if impact.get("joint_recheck") else "counterexample"
+            self.choices.append(dict(impact=impact["id"], **{trigger: impact["event"]}, event=event["event_id"],
                 before=event["before_ref"], candidate=action, rank=candidates[semantic_digest(action)]["rank"],
                 original=None if original is None else original["query_ref"],
                 surviving_basis=None if basis is None else basis["query_ref"], basis_verified=basis_verified, blockers=blockers,
@@ -10281,6 +10302,13 @@ class EffectDependencyAudit:
                     self.awaiting_choices[impact["id"]] = impact
                 if proved and control:
                     verified_refutations.append(impact)
+            elif self.track_joint and control and survivor is None and any(
+                    b["joint"] for b in origin.get("control_bases", ())):
+                impact["joint_recheck"] = True
+                self.joint_rechecks.append(dict(impact=impact["id"], source=origin["event"],
+                                                event=event["event_id"], verified=proved))
+                if self.track_choices:
+                    self.awaiting_choices[impact["id"]] = impact
         for shared_id in settled_shared:
             if not self.shared_readers[shared_id].isdisjoint(self.pending):
                 self.pending_shared.add(shared_id)
@@ -10295,6 +10323,8 @@ class EffectDependencyAudit:
                       awaiting_later_adoption=sorted(r["id"] for rs in self.awaiting_adoption.values() for r in rs))
         if self.track_choices:
             result.update(next_choices=self.choices, awaiting_next_choice=sorted(self.awaiting_choices))
+        if self.track_joint:
+            result["joint_rechecks"] = self.joint_rechecks
         if self.same_receipt:
             result["same_receipt_impacts"] = self.same_receipt_impacts
         return result
@@ -10472,7 +10502,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     if proof["roots"]!={"effects":effects,"questions":served,"pending":pending}:
         raise ValueError("Verdict omitted a frozen question or local effect fit")
     effect_dependencies = session.get("effect_read_dependencies_version", 0)
-    if effect_dependencies in (1,2,3,4,5,6,7) or "effect_reads" in proof:
+    if effect_dependencies in (1,2,3,4,5,6,7,8) or "effect_reads" in proof:
         checked_effect_adjudication_reads(public,event,decision,check,proof,effect_reads)
     windows=[{k:w[k] for k in ("alignment","before_size","after_size","edits")} for w in source["windows"]]
     signature=semantic_digest(dict(action=event["action"],boundary=source["boundary"],windows=windows,
@@ -11702,7 +11732,6 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
 
     from scripts.v18_capability_evidence import CapabilityEvidence
 
-    capabilities = CapabilityEvidence()
     window_rows = None
     if window_snapshot is None:
         paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
@@ -11774,7 +11803,11 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     tracked = tracks_source_semantics(public)
     closure_tracked = tracks_cognitive_closure(public)
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
-    accounting = Evidence() if measure_costs and closure_session.get("query_cost_version") else None
+    capabilities = CapabilityEvidence(closure_session)
+    cost_version = closure_session.get("query_cost_version", 0)
+    if type(cost_version) is not int or cost_version not in (0, 1):
+        raise ValueError("Unsupported public query cost contract")
+    accounting = Evidence() if measure_costs and cost_version else None
     confirmed_sequences = {}
     scoped_control_ranking_version=closure_session.get("scoped_control_ranking_version",0)
     if type(scoped_control_ranking_version) is not int or scoped_control_ranking_version not in (0,1):
@@ -11846,7 +11879,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     if (type(receipt_endpoint_reuse_version) is not int or receipt_endpoint_reuse_version not in (0,1)
             or receipt_endpoint_reuse_version and not (phase_response_version and action_object_version)):
         raise ValueError("Unsupported receipt endpoint reuse version")
-    if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5,6,7):
+    if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5,6,7,8):
         raise ValueError("Unsupported effect read dependency version")
     effect_read_origins={}
     effect_choices=closure_session.get("effect_choice_rechecks_version",0)
@@ -11854,6 +11887,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             effect_choices and effect_dependencies<2 or effect_choices>=2 and effect_dependencies<5
             or effect_choices>=3 and (open_query_version<2 or not tracked)):
         raise ValueError("Unsupported effect choice recheck version")
+    if effect_dependencies == 8 and (not joint_control_receipt or effect_choices != 4):
+        raise ValueError("Joint proof refresh requires complete same-event confirmation and choice review")
     effect_impact_audit=(EffectDependencyAudit(track_choices=effect_choices>=1,same_receipt=effect_dependencies>=3,
                                              alternative_controls=effect_dependencies>=4,primary_controls=effect_dependencies>=5,
                                              complete_choices=effect_choices>=2,
@@ -11861,7 +11896,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                                              include_planned_control=effect_dependencies>=7,
                                              link_recomputations=effect_choices>=3,
                                              match_adopted_choices=effect_choices>=4,
-                                             joint_control_receipt=joint_control_receipt)
+                                             joint_control_receipt=joint_control_receipt, track_joint=effect_dependencies == 8)
                          if effect_dependencies>=2 and not closure_session["frozen"] else None)
     effect_choice_history=[]
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
@@ -12577,7 +12612,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 {} if scoped_control is None else {scoped_control["receipt"]["question"]: scoped_control})
             capabilities.observe(event, decision, ranked_control, checked_controls, role_control_withdrawals,
                                  goal_recheck, effect_preparation, probe_audit, history_transfers,
-                                 verified_questions, construction_consumers)
+                                 verified_questions, construction_consumers, guard_uses, prior,
+                                 action_object_units[ref]["observation"] if action_object_version else None)
             if window_rows is not None:
                 from scripts.v14_public_windows import audited_action
 
@@ -12680,7 +12716,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
 
         operation_evidence(public, accounting, confirmed_sequences, costs_only=True)
         physical = dict(queries=accounting.query_costs, count_updates=dict(accounting.count_updates),
-                        literal_batches=dict(accounting.literal_batches),
+                        literal_batches=dict(accounting.literal_batches), guard_search=dict(accounting.guard_costs),
                         checkpoints=checked_checkpoint_costs(public, transitions, accounting.query_actions))
     control_stability={}
     for scope, row in control_scope_tallies.items():
@@ -12744,6 +12780,9 @@ def same_public_projection(template, public, game, *, ordinary_cap=None):
 
 
 def audit(root, args):
+    from scripts.v14_public_windows import original_launch_identity
+    from scripts.v18_capability_evidence import launch_scope
+
     campaign = args.campaign.resolve()
     suite = read_task(root / "config/acceptance/arc_public25.toml")
     catalog = suite["game_ids"]
@@ -12795,6 +12834,15 @@ def audit(root, args):
             check_profile(public / "agent.toml", game)
             audited["effective_profile_match"] = (same_public_projection(template, public, game)
                                                   and state.get("config_sha256") == sha256_file(public / "agent.toml"))
+            seal = original_launch_identity(public, state)
+            origin = launch_scope(seal, state.get("implementation_commit"), metadata.get("commit"),
+                                  stable=stable, complete=state.get("state") == "FINISHED" and
+                                  row.get("worker_exit") == 0 and row.get("verified") is True,
+                                  same_build=audited["build_match"], official=audited["official"],
+                                  same_profile=audited["effective_profile_match"], replayed=exact["replay_verified"])
+            audited["v18_origin"] = dict(status=origin, launch_identity=seal,
+                                        implementation_commit=state.get("implementation_commit"),
+                                        source_sha256=state.get("solver_source_sha256"))
             audited["confirmed_scorecard_win"] = exact["verified_win"]
             config = tomllib.loads((public / "agent.toml").read_text())["execution"]
             audited["unbounded_action_count"] = config["max_public_commands"] == "unlimited" and "max_ordinary_actions" not in config
@@ -12813,7 +12861,20 @@ def audit(root, args):
     resumed = {g:v["resumed_ledgers"] for g,v in certified.items() if v["resumed_ledgers"]}
     verdicts = campaign_core(games,required=catalog,failures=failures,blocked=blocked,pending=pending,
                             identity_ok=identity_ok,stable=stable,sealing=running)
-    write_json(args.output, {**verdicts, "required_wins": 25, "wins": wins,
+    # Never pool cases across launches or silently fill in gaps from the
+    # current checkout. A verified prefix is not by itself a passing claim.
+    origins = {game: row["v18_origin"]["status"] for game, row in games.items()}
+    origins.update({game: "audit_failed" for game in failures})
+    origins.update({game: "blocked" for game in blocked})
+    origins.update({game: "pending" for game in pending})
+    topics = defaultdict(dict)
+    for game, row in games.items():
+        if origins[game] == "verified":
+            for topic, evidence in row["capability_evidence"]["evidence"].items():
+                topics[topic][game] = evidence["state"]
+    v18 = dict(origin_by_game=origins, all_origins_verified=all(origins.get(g) == "verified" for g in catalog),
+               evidence_by_game=dict(topics), scope="verified_individual_cases")
+    write_json(args.output, {**verdicts, "required_wins": 25, "wins": wins, "v18":v18,
                "fixed_current_build": identity_ok and (running or stable or bool(blocked)), "final_build_verified":stable,
                "pending_games":pending,"blocked_games":blocked,"awaiting_campaign_seal":running,"cross_level_revision_witnesses":revisions,"resumed_ledgers":resumed,
                "ledger_scope":"confirmed obligations and explicit remaining questions; causal closure graded separately",

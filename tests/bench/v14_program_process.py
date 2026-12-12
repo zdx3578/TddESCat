@@ -82,6 +82,7 @@ class Evidence:
         self.query_actions = {}
         self.query_outputs = set()
         self.query_costs = None
+        self.guard_costs = Counter()
 
     def record(self, key, dimension, evidence):
         if dimension not in REQUIRED[key]:
@@ -115,6 +116,8 @@ class Evidence:
             result["I03"][1]["query_costs"] = self.query_costs
         if self.literal_batches:
             result["I06"][1]["literal_batches"] = dict(self.literal_batches)
+        if self.guard_costs:
+            result["P36"][1]["guard_search"] = dict(self.guard_costs)
         return result
 
 
@@ -535,7 +538,7 @@ def finite_relation(info, op, state, ref):
             state.record("I03","boolean_or",ref)
         if len(layout["output"])<sum(len(t["columns"]) for t in tables):
             state.record("I03","projection",ref)
-    if op=="CountDistinct" and actual:
+    if op=="CountDistinct" and actual and info.get("count_update",{}).get("delivery",{}).get("available",True):
         state.record("P11","count",ref)
         state.record("I03","distinct_count",ref)
 
@@ -713,7 +716,7 @@ def checked_count_method(info):
                necessity["selected"] == [list(candidates).index(selected) + 1],
                "Grouped count lost its minimal cover or private distinction")
     synthesized = update.get("count_synthesis_version", 0)
-    verify(type(synthesized) is int and synthesized in (0,1), "Unknown count synthesis version")
+    verify(type(synthesized) is int and synthesized in (0,1,2), "Unknown count synthesis version")
     encoding = None
     if synthesized:
         rows = [tuple(row["values"]) for row in info["inputs"][0]["rows"]]
@@ -853,6 +856,27 @@ def reconstructed_count_state(rows, classes, encoding):
     return semantic_digest(["count-support-state-v2", classes, indexed, entries])
 
 
+def count_delivery(current, prior=None):
+    """Derive proof dependencies from whole relations independently of the generated buckets."""
+    domain = current["domain"]
+    before = {} if prior is None else prior["domain"]
+    old = {} if prior is None else prior["rows"]
+    new = current["rows"]
+    edited = {tuple(row[i] for i in current["groups"]) for row in old.keys() | new.keys()
+              if old.get(row) != new.get(row)}
+    common = domain.keys() & before.keys()
+    replaced = {g for g in common if domain[g] != before[g]}
+    changed = {name:prior is not None and current["completion"][name] != prior["completion"][name]
+               for name in ("input","domain")}
+    carried = set() if changed["input"] else common - replaced - edited
+    verify(all(current["outputs"][g] == prior["outputs"][g] for g in carried),
+           "Unchanged count group lost its original proof")
+    return dict(domain_inserted=len(domain.keys()-before.keys()),domain_removed=len(before.keys()-domain.keys()),
+                domain_replaced=len(replaced),input_completion_changed=changed["input"],
+                domain_completion_changed=changed["domain"],rebuilt=len(domain)-len(carried),carried=len(carried),
+                available=current["available"])
+
+
 def checked_count_snapshot(info, *, required_version=0):
     update, layout, scope = info["count_update"], info["layout"], info["scope"]
     source_order = update["source_sequence"]
@@ -891,6 +915,13 @@ def checked_count_snapshot(info, *, required_version=0):
            "Grouped count changed its ordered projection")
     if version >= 2:
         checked_count_method(info)
+    synthesis = update.get("count_synthesis_version",0)
+    if synthesis == 2:
+        roles = {t["role"] for t in inputs}
+        role = "prediction" if "prediction" in roles else "input" if "input" in roles else "observation"
+        verify(roles <= {"prediction","input","observation"} and output["role"] == role and
+               all(t[k] is True for t in [*inputs,output] for k in ("enumerated","domain_complete","witnesses_complete")),
+               "Grouped count changed roles or retained a partial operand")
 
     def witness(kind, parents, detail):
         return "witness-" + semantic_digest(dict(kind=kind, parents=sorted(set(parents)), detail=detail,
@@ -954,10 +985,18 @@ def checked_count_snapshot(info, *, required_version=0):
                                                   update["purpose"], layout, inputs]),
            "Grouped count changed its sealed operand snapshot or read sources")
     contract = (dependency, instance, scope, update["cutoff"], update["purpose"], layout, headers, [t["role"] for t in inputs])
-    if update.get("count_synthesis_version")==1:
+    if synthesis:
         contract += (info["count_method"]["program"]["ref"],)
-    return dict(contract=contract, rows={r:p["witness"] for r,p in input_rows.items()},
-                values={(g,v) for g,classes in grouped.items() for v in classes}, completion=update["completion"])
+    result = dict(contract=contract, rows={r:p["witness"] for r,p in input_rows.items()},
+                  values={(g,v) for g,classes in grouped.items() for v in classes}, completion=update["completion"])
+    if synthesis == 2:
+        result.update(groups=projection,domain={r:p["witness"] for r,p in domain_rows.items()},
+                      outputs={r[:-1]:p["witness"] for r,p in result_rows.items()},
+                      available=output["completion_valid"] and all(row["valid"] for row in result_rows.values()),
+                      output_snapshot=update.get("output_snapshot"))
+        if update["change"] is None:
+            verify(key(update["delivery"]) == key(count_delivery(result)), "Initial count reused an unproven group")
+    return result
 
 
 def checked_count_changes(update, backend, snapshots):
@@ -966,6 +1005,8 @@ def checked_count_changes(update, backend, snapshots):
     if change is None:
         verify(backend == "finite" and prior_ref is None and update["before_completion"] is None,
                "A full grouped count claimed an incremental predecessor")
+        if update.get("count_synthesis_version") == 2 and not update["delivery"]["available"]:
+            return "withdrawn_output"
         return "initialized"
     fields = {"inserted", "removed", "replacements", "appeared", "disappeared", "inspected"}
     verify(backend == "grouped_row_support" and set(change) == fields and
@@ -983,6 +1024,17 @@ def checked_count_changes(update, backend, snapshots):
                     appeared=len(current["values"]-prior["values"]), disappeared=len(prior["values"]-current["values"]),
                     inspected=len(old)+len(new))
     verify(change == expected, "Grouped count confused a row edit, proof replacement or support zero crossing")
+    if update.get("count_synthesis_version") == 2:
+        verify(prior.get("available") is True and key(update["delivery"]) == key(count_delivery(current,prior)),
+               "Count update changed a domain edit, completion change or reusable group")
+        if update.get("before_operation") and update["evidence_version"] == 4:
+            transition = update["output_transition"]
+            changed = prior["output_snapshot"] is not None and current["output_snapshot"] != prior["output_snapshot"]
+            verify((transition is not None) == changed and (not changed or
+                   (transition["operation"] == update["before_operation"] and transition["before"] == prior["output_snapshot"])),
+                   "Count delivery omitted its output change or borrowed another operation")
+        if not current["available"]:
+            return "withdrawn_output"
     if update.get("count_dependency_version") and prior_ref == update["snapshot"]:
         return "verified_unchanged"
     return "recomputed"
@@ -1152,6 +1204,16 @@ def checked_count_read(link, info, before, purpose, program, signature, operator
     from tests.bench.v14_numeric_process import unpack_term
 
     node, request = checked_count_request(info)
+    if info.get("count_update",{}).get("count_synthesis_version") == 2:
+        output = info["output"]
+        whole = all(part is None for part in node["range"])
+        verify(len(request["scope"]) == 5 and request["scope"][:3] == ["visible-frame",before,"components-exact"] and
+               (purpose != "observation" or output["role"] == "observation") and
+               type(request["binding"]) is int and len(node["range"]) == len(output["columns"]) and
+               info["count_update"]["evidence_version"] == (4 if whole else 3) and
+               info["count_update"]["delivery"]["available"] is True and output["completion_valid"] is True and
+               all(row["valid"] is True for row in output["rows"]),
+               "Count read retained a withdrawn proof or used a different scene binding")
     op = operators.get(node["operator"], {})
     descriptor = op.get("descriptor", {})
     columns = {sort["id"]:sort["descriptor"]["columns"] for sort in signature["sorts"]
@@ -1169,7 +1231,36 @@ def checked_count_read(link, info, before, purpose, program, signature, operator
            "Frozen count read does not belong to this original typed consumer")
 
 
-def required_count_terms(entry, operators, definitions):
+def count_operand_patterns(descriptor, widths, pattern):
+    """Infer the ranges of a streamed relation from its outer consumer."""
+    kind, layout = descriptor["kind"], descriptor["layout"]
+    ranges = [[None]*w for w in widths]
+    def bind(i,j,value):
+        if ranges[i][j] is None:
+            ranges[i][j] = value
+    if kind in ("Project","Rename"):
+        for column,value in zip(layout["columns"],pattern,strict=True):
+            bind(0,column,value)
+    elif kind == "SelectEqual":
+        ranges[0] = list(pattern)
+        if layout.get("right") is None:
+            ranges[0][layout["left"]] = layout["value"]
+    elif kind == "Join":
+        for index,value in zip(layout["output"],pattern,strict=True):
+            side = int(index >= widths[0])
+            bind(side,index-side*widths[0],value)
+        for left,right in layout["shared"]:
+            bind(0,left,ranges[1][right])
+            bind(1,right,ranges[0][left])
+    elif kind == "ExpectedRows" and layout.get("version") == 1:
+        columns = [(i,j) for i,width in enumerate(widths) for j in range(width)]
+        for term,value in zip(layout["head"],pattern,strict=True):
+            if term["kind"] == "Param":
+                bind(*columns[term["index"]],value)
+    return ranges
+
+
+def required_count_terms(entry, operators, definitions, signature):
     """Expand only used definitions, preserving the consumer's bound scene slot."""
     from tests.bench.v16_relation_evidence import term_text
 
@@ -1184,13 +1275,22 @@ def required_count_terms(entry, operators, definitions):
 
     terms = {}
     if any((op.get("descriptor") or {}).get("kind") == "CountDistinct" for op in operators.values()):
-        pending = [expand(entry["definition"]["body"], [dict(kind="Param", index=0)])]
+        widths = {s["id"]:len(s["descriptor"]["columns"]) for s in signature["sorts"]
+                  if (s.get("descriptor") or {}).get("kind") == "relation"}
+        root = expand(entry["definition"]["body"], [dict(kind="Param", index=0)])
+        pending = [(root,[None]*widths[operators[root["operator"]]["output"]])]
         while pending:
-            node = pending.pop()
-            if node["kind"] == "Call":
-                if operators[node["operator"]]["descriptor"]["kind"] == "CountDistinct":
-                    terms[term_text(node, ["$0"])] = node["args"]
-                pending.extend(node["args"])
+            node, pattern = pending.pop()
+            op = operators[node["operator"]]
+            desc = op["descriptor"]
+            if desc["kind"] == "Atom":
+                continue
+            if desc["kind"] == "CountDistinct":
+                term = term_text(node, ["$0"])
+                terms.setdefault(term,dict(operands=node["args"],whole=key([None]*len(pattern)),ranges=set()))
+                terms[term]["ranges"].add(key(pattern))
+            ranges = count_operand_patterns(desc,[widths[name] for name in op["inputs"]],pattern)
+            pending.extend(zip(node["args"],ranges,strict=True))
     return terms
 
 
@@ -1198,17 +1298,23 @@ def checked_count_operands(terms, links, operation, operators, definitions, tabl
     from tests.bench.v14_numeric_process import unpack_term
     from tests.bench.v16_relation_evidence import guard_operand_rows
 
-    found = set()
+    found = defaultdict(set)
+    scoped = True
     for link in links:
         info = operation(link)
         term = unpack_term(info["count_query"]["term"], definitions)
         verify(term in terms, "CountDistinct read is outside the executed definition")
-        found.add(term)
-        for expr, operand in zip(terms[term], info["inputs"], strict=True):
+        found[term].add(key(info["count_query"]["range"]))
+        scoped &= info["count_update"].get("count_synthesis_version") == 2
+        for expr, operand in zip(terms[term]["operands"], info["inputs"], strict=True):
             replay = guard_operand_rows(expr, [None], operators, definitions, tables)
             verify(set(replay) == {tuple(row["values"]) for row in operand["rows"]},
                    "CountDistinct substituted another operand under an unchanged consumer")
-    verify(found == terms.keys(), "CountDistinct consumer is missing a required read")
+    verify(found.keys() == terms.keys(), "CountDistinct consumer is missing a required read")
+    if scoped:
+        verify(all(found[t] == {terms[t]["whole"]} for t in terms) or
+               all(found[t] == terms[t]["ranges"] for t in terms),
+               "CountDistinct substituted a different range for its original consumer")
 
 
 def count_guard_tables(grouping, tables, domain):
@@ -1223,7 +1329,7 @@ def count_guard_tables(grouping, tables, domain):
 
 
 def checked_count_consumers(public, decision, check, prediction, event, prior):
-    from scripts.v14_public_validation import open_effect_registry, read_open_effect_value, typed_output_read_scopes
+    from scripts.v14_public_validation import QUANTITY_OUTPUT_ATOMS, open_effect_registry, read_open_effect_value, typed_output_read_scopes
     from tests.bench.v14_construction_process import components
     from tests.bench.v16_relation_evidence import component_relations, guard_method_replay, guard_registry
 
@@ -1292,7 +1398,8 @@ def checked_count_consumers(public, decision, check, prediction, event, prior):
         if (dependency and query.get("holds") is True and query.get("joint_prediction") is None and
                 isinstance(expression, dict) and expression.get("kind") == "typed_before_rows" and
                 expression["definition"]["stable_id"] == plan_head.get("definition") and uses_count(expression["signature"])):
-            expected = required_count_terms(expression["definition"], *open_effect_registry(expression, cache))
+            expected = required_count_terms(expression["definition"], *open_effect_registry(expression, cache),
+                                            expression["signature"])
         verify(not expected or output, "Typed output omitted all its CountDistinct reads")
         if not output and not guard_rows:
             continue
@@ -1317,7 +1424,11 @@ def checked_count_consumers(public, decision, check, prediction, event, prior):
             for link in output:
                 verify({k:link[k] for k in ("definition","scope")} == plan[0],
                        "CountDistinct output changed the actual definition reader")
-                checked_count_read(link,operation(link),before,"prediction",expression["row_program"],
+                info = operation(link)
+                if info["count_update"].get("count_synthesis_version") == 2:
+                    view = QUANTITY_OUTPUT_ATOMS.get(expression.get("family"),"open-role-pair")
+                    verify(info["scope"][3] == view, "Typed count output changed the bound role")
+                checked_count_read(link,info,before,"prediction",expression["row_program"],
                                    expression["signature"],operators,definitions)
                 links.append(("output",(ref,link["definition"],link["scope"],link["operation"])))
         for row in guard_rows:
@@ -1336,7 +1447,7 @@ def checked_count_consumers(public, decision, check, prediction, event, prior):
             verify(candidate is not None, "CountDistinct guard definition is not in its published certificate")
             operators, definitions = guard_registry(packet,candidate["entry"])
             if dependency:
-                terms = required_count_terms(candidate["entry"], operators, definitions)
+                terms = required_count_terms(candidate["entry"], operators, definitions, packet["signature"])
                 if not terms and not row.get("count_reads"):
                     continue
                 connectivity = candidate["connectivity"]
@@ -1842,6 +1953,35 @@ def transition(info,state,ref):
     state.record("P12","probability",ref); state.record("P11","marginal",ref)
 
 
+def guard_search_accounting(public, totals, info, readable):
+    from tests.bench.v14_numeric_process import checked_guard_costs, digest
+
+    result = checked_guard_costs(info)
+    ref = info["certificate"]
+    if ref is not None:
+        verify(isinstance(ref,str) and re.fullmatch(r"[a-f0-9]{64}",ref), "Guard fit lost its certificate identity")
+        path = Path("publication/constructed")/(ref+".json")
+        if (public/path).is_file():
+            packet = json.loads(read_public_file(public,path)[0])
+            cert = packet["certificate"]
+            verify(packet["certificate_sha256"] == digest(cert) == ref and cert["guard_generation"] == info["generation"]
+                   and [{k:r[k] for k in ("event_ref","before_ref","verdict")} for r in cert["comparison"]]
+                   == info["comparisons"], "Guard timing belongs to another published fit")
+            totals["matched_certificates"] += 1
+    totals["fits"] += 1
+    totals["readable_fits" if readable else "pending_sources"] += 1
+    totals.update({k:result[k] for k in ("elapsed_ns","maintenance_ns","evaluations","evaluation_ns")})
+    totals.update({k+"_ns":v for k,v in result["phases"].items()})
+    interrupted = any(p["outcome"] == "evaluation_error" for p in info["generation"]["proposals"])
+    if interrupted:
+        totals["interrupted"] += 1
+    for prefix, hit in [("", result["first"]), *(("joint_" if b["joint"] else "single_", b["first"])
+                                                for b in result["blocks"])]:
+        totals[prefix+("hits" if hit else "no_hit")] += 1
+        if hit:
+            totals.update({prefix+"first_"+k:hit[k] for k in ("evaluations","elapsed_ns","maintenance_ns")})
+
+
 def operation_evidence(public,state,sequence,*,original_sources=None,costs_only=False):
     rows, order_versions = [],defaultdict(list)
     dependency = count_dependency_version(public)
@@ -1869,7 +2009,7 @@ def operation_evidence(public,state,sequence,*,original_sources=None,costs_only=
         if item.get("status") in ("omitted_size","sample_limit"):
             state.omitted[item["operation"]+"/"+item["status"]]+=1
             continue
-        if costs_only and item.get("family") not in ("relations", "compute", "query_cost"):
+        if costs_only and item.get("family") not in ("relations", "compute", "query_cost", "guard_generation"):
             continue
         verify(sha256(raw).hexdigest()==path.stem,"Operation receipt content digest differs")
         operation_refs.add(path.stem)
@@ -1889,7 +2029,13 @@ def operation_evidence(public,state,sequence,*,original_sources=None,costs_only=
             from tests.bench.v14_construction_process import checked_policy_determinacy
             source=public if original_sources is None else original_sources[cutoff]
             checked_policy_determinacy(source,sequence,cutoff,info,rejected=op)
-        elif family=="guard_generation" and op=="unpublished":
+        elif family=="guard_generation" and (op=="search_cost" or "cost" in info):
+            verify(op==("unpublished" if info["certificate"] is None else "search_cost"),
+                   "Guard cost changed its completion state")
+            readable=public_read_set([r[k] for r in info["comparisons"] for k in ("before_ref","event_ref")],cutoff,sequence)
+            source=public if original_sources is None else original_sources[cutoff]
+            guard_search_accounting(source,state.guard_costs,info,readable)
+        elif family=="guard_generation" and op=="unpublished" and not costs_only:
             from tests.bench.v14_numeric_process import checked_guard_generation
             comparisons=info["comparisons"]
             outcomes=checked_guard_generation(info["generation"],comparisons)
@@ -2808,6 +2954,8 @@ def grade_recorded_operations(directory,originals):
         report["count_updates"]=dict(result.count_updates)
     if result.query_costs is not None:
         report["query_costs"]=result.query_costs
+    if result.guard_costs:
+        report["guard_search"]=dict(result.guard_costs)
     if result.literal_batches:
         report["literal_batches"]=dict(result.literal_batches)
     return report

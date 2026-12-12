@@ -103,6 +103,45 @@ class GuardGenerationTests(unittest.TestCase):
 
 
 class BindingOrderTests(unittest.TestCase):
+    def test_actual_evaluations_exclude_aliases_and_unreadable_terms(self):
+        from time import perf_counter_ns
+        from tests.bench.v14_numeric_process import checked_guard_intervals
+
+        start = perf_counter_ns()
+        values = tuple(range(20))
+        target = tuple(i % 2 == 0 for i in values)
+        labels = ["missing", "odd", "odd", "even"]
+        ready = perf_counter_ns()-start
+        maintenance = [dict(phase="eligibility", method=None, joint=False, after=0, start_ns=0, stop_ns=ready)]
+        rows, proposals, seen = [], [], set()
+        for i, name in enumerate(labels, 1):
+            if name in seen:
+                outcome = "reused"
+            elif name == "missing":
+                outcome = "unreadable"
+            else:
+                seen.add(name)
+                before = perf_counter_ns()-start
+                answer = tuple(n % 2 == (name == "odd") for n in values)
+                outcome = "supported" if answer == target else "counterexample"
+                rows.append(dict(order=i, start_ns=before, stop_ns=perf_counter_ns()-start))
+            proposals.append(dict(program=name, outcome=outcome))
+        stamping = perf_counter_ns()-start
+        history = dict(proposals=proposals, search=dict(schedules=[]))
+        end = perf_counter_ns()-start
+        maintenance.append(dict(phase="trace", method=None, joint=False, after=4, start_ns=stamping, stop_ns=end))
+        first = dict(order=4, program="even", evaluations=2, elapsed_ns=rows[-1]["stop_ns"], maintenance_ns=ready)
+        summary = dict(first=first, evaluations=2, blocks=[], maintenance_ns=ready+end-stamping,
+                       evaluation_ns=sum(r["stop_ns"]-r["start_ns"] for r in rows))
+        cost = dict(version=1, elapsed_ns=end, maintenance=maintenance, evaluations=rows, summary=summary)
+        self.assertEqual(checked_guard_intervals(history, cost)["first"], first)
+        with self.assertRaisesRegex(ValueError, "executed calls"):
+            checked_guard_intervals(history, dict(cost, summary=dict(summary, first=dict(first, evaluations=4))))
+        with self.assertRaisesRegex(ValueError, "actual evaluation"):
+            checked_guard_intervals(history, dict(cost, evaluations=rows[1:]))
+        with self.assertRaisesRegex(ValueError, "intervals"):
+            checked_guard_intervals(history, dict(cost, evaluations=[rows[0], dict(rows[1], start_ns=-1)]))
+
     def test_joint_bindings_continue_after_an_earlier_hit(self):
         from itertools import product
         from tests.bench.v14_numeric_process import checked_guard_joint_bindings, digest
