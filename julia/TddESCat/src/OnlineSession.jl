@@ -1353,7 +1353,7 @@ function dispatch_proofs(backends,obs,before_ref,factor_role_memo)
     return check
 end
 
-function interleaving_blocked(state,before,obs,remaining;rebound_preparation=false)
+function interleaving_blocked(state,before,obs,remaining;rebound_preparation=false,rebound_refinement_version=0)
     # The isolated probe has no branch proof. Keep every live cursor for
     # revalidation by the ordinary arbiter after the outstanding fit.
     any(!isnothing,(state.goal_pending,state.contact_pending,state.continuation,state.program_cursor,
@@ -1377,7 +1377,7 @@ function interleaving_blocked(state,before,obs,remaining;rebound_preparation=fal
         isempty(opportunities) || return true
         if rebound_preparation && obs.levels_completed==0
             omission=rebound_omission_experiment(state.relations,obs,(;),context)
-            isnothing(rebound_effect_preparation(state.relations,obs,omission)) || return true
+            isnothing(rebound_effect_preparation(state.relations,obs,omission;rebound_refinement_version)) || return true
         end
     end
     trial=get(state.knowledge.projections.abstraction_trials,before,nothing)
@@ -1386,12 +1386,12 @@ end
 
 function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false,compatible_service_votes=false,
                                   action_domain_version=0,action_object_contract_version=0,visual_preparation_version=0,
-                                  action_object_stability_version=0,rebound_preparation=false,
+                                  action_object_stability_version=0,rebound_preparation=false,rebound_refinement_version=0,
                                   receipt_endpoint_reuse_version=0,history_input_carrier_version=0,history_projection_version=0)
     isempty(state.intervention_closure.unfinished) && return nothing
     obs=entry.observation
     remaining=remaining_public_actions(rec)
-    interleaving_blocked(state,entry.event["event_id"],obs,remaining;rebound_preparation) && return nothing
+    interleaving_blocked(state,entry.event["event_id"],obs,remaining;rebound_preparation,rebound_refinement_version) && return nothing
     obs.state=="NOT_FINISHED" && !isempty(obs.available_actions) || return nothing
     started=time_ns()
     view=public_action_candidates(obs,coordinates)
@@ -1454,7 +1454,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         arbitration=(;receipt.choice,ar.round,ar.ready,ar.served,ar.blocked,ar.endpoint_blocked,contracts),
         cognitive_independence,action_object_contract_version,action_object_stability_version,visual_preparation_version,
         dispatch_scope=(;before,command=action_key(action),remaining,grants=()))
-    rebound_preparation && (ticket=merge(ticket,(;rebound_preparation)))
+    rebound_preparation && (ticket=merge(ticket,(;rebound_preparation,rebound_refinement_version)))
     return (;ticket,prediction)
 end
 
@@ -1504,7 +1504,8 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
     end
     if !isnothing(get(ticket,:cognitive_independence,nothing))
         interleaving_blocked(state,entry.event["event_id"],entry.observation,remaining_public_actions(rec);
-            rebound_preparation=get(ticket,:rebound_preparation,false)) &&
+            rebound_preparation=get(ticket,:rebound_preparation,false),
+            rebound_refinement_version=get(ticket,:rebound_refinement_version,0)) &&
             error("An isolated action would interrupt a continuation")
     end
     check_served_contracts(ticket.arbitration.served,ticket.arbitration.contracts,action,entry.event["event_id"])
@@ -1532,11 +1533,15 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     guard_attribution_version===0 || guard_attribution_version===1 || error("Unknown guard attribution contract")
     repair_cover_version=get(session_contract,"guard_repair_cover_version",0)
     repair_cover_version===0 || repair_cover_version===1 || error("Unsupported guard repair cover version")
+    joint_count_reads_version=get(session_contract,"joint_count_reads_version",0)
+    joint_count_reads_version===0 || (joint_count_reads_version===1 &&
+        get(session_contract,"count_dependency_version",0)===2) || error("Unsupported joint count protocol")
     definition_memo=EffectDefinitionMemo()
     return Base.ScopedValues.with(OPERATION_RECEIPTS=>capture,REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head,
                                   NUMERIC_GUARD_COVER=>(numeric_guard_version==1),
                                   GUARD_REPAIR_COVER=>(repair_cover_version==1),
                                   GUARD_ATTRIBUTION=>(guard_attribution_version==1),
+                                  JOINT_COUNT_READS_VERSION=>joint_count_reads_version,
                                   EFFECT_DEFINITION_MEMO=>definition_memo) do
         with_library_writer(rec.store) do
             run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)
@@ -1647,6 +1652,11 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     effect_route_planning=action_comparison && action_comparison_version==3 && !frozen && !composing &&
         effect_preparation_version in (3,4)
     rebound_preparation=effect_route_planning && effect_preparation_version==4
+    rebound_refinement_version=get(session_contract,"rebound_refinement_version",0)
+    rebound_refinement_version===0 || (rebound_refinement_version===1 && effect_preparation_version==4) ||
+        error("Unknown effect recheck contract")
+    future_distinction_version=get(session_contract,"future_distinction_version",0)
+    future_distinction_version===0 || future_distinction_version===1 || error("Unknown shared-command conflict contract")
     action_domain_version=relation_tasks ? get(session_contract,"action_domain_coverage_version",0) : 0
     coverage_service_version=relation_tasks ? get(session_contract,"coverage_service_version",0) : 0
     deadline_protocol=get(session_contract,"experiment_deadline_version",0)
@@ -1731,7 +1741,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             may_interleave=frozen || all(timed_dispatch_exception,values(intervention_closure.unfinished))
             probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;
                 click_evidence,compatible_service_votes,action_domain_version,action_object_contract_version,
-                action_object_stability_version,rebound_preparation,
+                action_object_stability_version,rebound_preparation,rebound_refinement_version,
                 visual_preparation_version,receipt_endpoint_reuse_version,history_input_carrier_version,history_projection_version) : nothing
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
@@ -1839,7 +1849,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         isnothing(condition_view) || (condition_view = merge(condition_view,(;competition,source=guard_source)))
         program_binding_history=(store=rec.store,cutoff=rec.next_sequence,memo=Dict{String,Any}(),
             role_index=Ref{Union{Nothing,Dict{String,Vector{String}}}}(nothing))
-        decision = merge(decision,(;condition_view,program_binding_history,projected_effect_evidence,projected_prefix_version))
+        decision = merge(decision,(;condition_view,program_binding_history,projected_effect_evidence,projected_prefix_version,
+                                    future_distinction_version))
         click_sites=click_evidence && 6 in obs.available_actions ?
             click_binding_view(last(knowledge.receipt.frames),decision.enclosure) : nothing
         click_scene = object_probes ? intervention_scene(last(obs.frames),decision.groups) : NamedTuple[]
@@ -2129,7 +2140,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             # arm competes as an ordinary experimental goal, never a control.
             for omission in relation_offers
                 omission.intent==:test_rebound_omission || continue
-                candidate=rebound_effect_preparation(relations,obs,omission)
+                candidate=rebound_effect_preparation(relations,obs,omission;rebound_refinement_version)
                 isnothing(candidate) || append!(goal_offers,effect_preparation_offers(
                     [candidate],nothing,decision,obs,rec.before_ref,remaining))
             end

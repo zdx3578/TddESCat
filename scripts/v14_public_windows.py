@@ -482,6 +482,7 @@ def experimental_use_counts(actions):
     offers = selections = 0
     routes, denials, rebound = Counter(), Counter(), Counter()
     starts, services, attribution = Counter(), Counter(), {}
+    refined_starts, refinements = Counter(), Counter()
     outcomes = Counter()
     uses = defaultdict(set)
     searches, later = {}, defaultdict(set)
@@ -494,6 +495,8 @@ def experimental_use_counts(actions):
         if experiment:
             offers += len(experiment["offered"])
             rebound["offered"] += len(experiment.get("rebound_offers", ()))
+            if questions := experiment.get("rebound_questions"):
+                refined_starts.update(q["question"] for q in questions.values() if q["parent"] is not None)
             routes["offered"] += len(experiment.get("routed_offers", ()))
             denials.update(r["reason"] for r in experiment.get("route_rejections", ()))
             for start in experiment.get("deadline", {}).get("rows", ()):
@@ -505,6 +508,9 @@ def experimental_use_counts(actions):
                 if experiment.get("rebound"):
                     rebound["selected"] += 1
                     rebound[experiment["outcome"]] += 1
+                    refine = experiment["rebound"].get("refinement")
+                    if refine and refine["parent"] is not None:
+                        refinements[refine["comparison"]] += 1
                 if experiment.get("route"):
                     routes["selected"] += 1
                     routes[experiment["outcome"]] += 1
@@ -553,6 +559,8 @@ def experimental_use_counts(actions):
                 **({"rebound": dict(rebound)} if rebound["offered"] else {}),
                 **({"guard_attribution": dict(Counter(attribution.values()))} if attribution else {}),
                 **({"deadline": dict(reasons=dict(starts), service=dict(services))} if starts else {}),
+                **({"rebound_rechecks": dict(stages=dict(refined_starts), observed=dict(refinements))}
+                   if refined_starts else {}),
                 **({"effect_routes": dict(routes, declined=dict(denials))} if routes["offered"] or denials else {}),
                 first_guard_read=order,
                 **({"guard_reads_by_purpose": {k: dict(v, observed=observed(by_purpose[k]))
@@ -577,6 +585,12 @@ def policy_conflict_counts(actions):
             if pending:
                 counts["open_" + key] += pending
             counts[key] += count - (0 if key == "problems" else pending)
+        # Count the command witnesses separately from the actual intervention.
+        future = [r for r in checked.get("same_answer", ()) if "deletion" in r]
+        if future:
+            counts["same_answer_commands"] += len(future)
+            counts["posterior_dispatches"] += int(any(r["selected"] for r in future))
+            counts["forced_command_dispatches"] += int(any(r["forced_command"] for r in future))
         if checked.get("preparation"):
             prefix = "open_" if checked.get("open_selected") else ""
             counts[prefix + "preparation_" + checked["preparation"]] += 1
@@ -943,6 +957,11 @@ def public_window_summary(report):
         if attribution := uses.get("guard_attribution"):
             lines.append(f'  按同一前件和端口核对守卫，支持 {attribution.get("supported", 0)} 组，'
                          f'反驳 {attribution.get("refuted", 0)} 组，未决 {attribution.get("unresolved", 0)} 组。')
+        if refinements := uses.get("rebound_rechecks"):
+            counts = refinements["observed"]
+            lines.append(f'  背景差异复验共提议 {sum(refinements["stages"].values())} 个阶段，'
+                         f'实际读到的端口匹配情况相同 {counts.get("same_matches", 0)}，'
+                         f'有变化 {counts.get("changed_matches", 0)}。')
         if rebound := uses.get("rebound"):
             lines.append(f'  未隔离的重绑定实验采用 {rebound.get("selected", 0)}/{rebound["offered"]}，'
                          f'准备吻合 {rebound.get("rebound_prepared", 0)}，局部读写重现 {rebound.get("rebound_repeated", 0)}，'
@@ -972,6 +991,10 @@ def public_window_summary(report):
                          f'命中该条件的首个守卫后续独立支持 {transfer["matched"].get("supported",0)}，'
                          f'反例 {transfer["matched"].get("refuted",0)}。')
         conflicts = w.get("policy_conflicts") or {}
+        if conflicts.get("same_answer_commands"):
+            lines.append(f'  同一公开读数下仍需区分后续控制的命令 {conflicts["same_answer_commands"]} 个，'
+                         f'为对应信息状态启动实验 {conflicts["posterior_dispatches"]} 次，'
+                         f'其中实际执行见证命令 {conflicts["forced_command_dispatches"]} 次。')
         if conflicts.get("open_problems") or conflicts.get("open_selected"):
             lines.append(f'  未闭合规划中的局部区别 {conflicts.get("open_problems",0)}，'
                          f'提案 {conflicts.get("open_offered",0)}，派发 {conflicts.get("open_selected",0)}，'
@@ -1119,9 +1142,15 @@ def verify_capture_windows(capture, audit_game):
         if numerical != {k: group[k] for k in ("numeric_guards", "scalar_work", "declared_scalars") if k in group}:
             raise ValueError("Numerical summary does not cover the actual window")
         methods = experimental_use_counts(group["actions"])
-        extra = {k: methods[k] for k in ("guard_attribution", "deadline") if k in methods}
-        if any(group["experimental_uses"].get(k) != extra.get(k) for k in ("guard_attribution", "deadline")):
+        fields = ("guard_attribution", "deadline", "rebound_rechecks")
+        extra = {k: methods[k] for k in fields if k in methods}
+        if any(group["experimental_uses"].get(k) != extra.get(k) for k in fields):
             raise ValueError("Guard or preparation credit changed at the window boundary")
+        conflicts = policy_conflict_counts(group["actions"])
+        if conflicts.get("same_answer_commands"):
+            if group["policy_conflicts"] != conflicts:
+                raise ValueError("Future distinctions changed at the window boundary")
+            extra["policy_conflicts"] = conflicts
         result.append(dict(start=start, end=end, primary=group["audited_learning"]["primary"], **numerical, **extra,
                            numeric_followups=group.get("numeric_followups"),
                            diagnosis=diagnosis.get("id"), publication=diagnosis.get("state")))

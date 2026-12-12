@@ -947,6 +947,8 @@ def freeze_prefix(public, destination, selected):
                 joint = expression.get("joint_output") if isinstance(expression,dict) else None
                 if joint:
                     copy_joint_composition(joint["certificate"])
+                for link in (query.get("joint_prediction") or {}).get("count_reads", ()):
+                    copy_count_operation(link)
                 for link in query.get("output_count_reads", ()):
                     copy_count_operation(link)
                 for reader in query.get("relation_reads") or ():

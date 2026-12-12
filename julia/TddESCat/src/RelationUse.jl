@@ -591,6 +591,116 @@ function rebound_preparation_key(attempt,condition,written,consumed)
         action_key(condition.consumer),Tuple(sort!(bindings)))
 end
 
+# Keep the two complete local transformations bound to one another. New
+# event ids, output numbering and background changes are not new families.
+function rebound_family(attempt,prefix,c,written,consumed)
+    signature(e)=(string(e.family),e.before,e.after,e.values)
+    bindings=sort!([semantic_hash((signature(written[p.output_port]),signature(consumed[p.input_port])))
+        for p in c.ports])
+    return semantic_hash(("rebound-family-v1",attempt,prefix,action_key(c.producer),action_key(c.consumer),bindings))
+end
+
+# Exact external changes, independent of the grouping of adjacent pixels
+# into runs. Every candidate has already passed the protected-role checks.
+function rebound_difference(spans)
+    all(s->s[2]<=s[3],spans) || error("Inverted external change span")
+    cells=NTuple{4,Int}[(x,y,a,b) for (y,left,right,a,b) in spans for x in left:right]
+    sort!(cells)
+    !isempty(cells) && allunique((x,y) for (x,y,_,_) in cells) &&
+        all(row->row[3]!=row[4],cells) || error("Ambiguous external variation")
+    return cells
+end
+
+function rebound_contrast(old,current,single_used)
+    isempty(current) && return nothing
+    if length(current)<length(old)
+        return issubset(current,Set(old)) ? :smaller_uncontrolled : nothing
+    end
+    # A single substitution may interrupt the descent only once per family.
+    # Moving a change to another coordinate changes at least two inputs.
+    (single_used || length(old)!=length(current)) && return nothing
+    swaps=0
+    for (a,b) in zip(old,current)
+        a[1:3]==b[1:3] || return nothing
+        swaps+=(a[4]!=b[4])
+    end
+    return swaps==1 ? :single_change : nothing
+end
+
+rebound_binding_map(c)=[(p.output_port,p.input_port) for p in c.ports]
+
+function rebound_matches_by_binding(bindings,ports)
+    length(bindings)==length(ports) && allunique(bindings) || error("Ambiguous local role comparison")
+    return Set(binding for (binding,port) in zip(bindings,ports) if port>0)
+end
+
+function rebound_anchor(ledger,family)
+    return only(t for t in ledger if first(t)==:rebound_observation && t[2]==family)
+end
+
+function rebound_refinement(agenda,c,written,consumed)
+    ledger=agenda.checked_effects
+    trial=c.rebound
+    family=rebound_family(agenda.attempt,previous_key(agenda,agenda.previous),c,written,consumed)
+    cells=rebound_difference(trial.uncontrolled.pixel_spans)
+    difference=semantic_hash(cells)
+    (:rebound_tested,family,difference) in ledger && return nothing
+    query=(;version=1,family,difference)
+    (:rebound_started,family) in ledger || return (;query...,question=:initial,parent=nothing)
+    # The latest confirmed dispatch, including an incomplete one, supersedes
+    # the old comparison. Do not skip over it to find a favourable result.
+    prior=rebound_anchor(ledger,family)
+    _,_,index,parent,spans=prior
+    parent.outcome in (:rebound_repeated,:rebound_mismatch) &&
+        parent.first==c.first && parent.second==c.second && parent.origin!=c.origin &&
+        Set(parent.bindings)==Set(rebound_binding_map(c)) && index<=agenda.previous &&
+        index ∉ agenda.uses.rebound_receipts || return nothing
+    # Newly refined history invalidates the old comparability premise.
+    any(s->refined_history(history_scope(agenda,s)),(parent.origin,parent.context)) && return nothing
+    sample=agenda.samples[index]
+    relation_ref(sample)==parent.event && sample.attempt==agenda.attempt &&
+        relation_trial_origin(agenda,index)==last(parent.groups) || return nothing
+    if parent.phase==:consumer
+        earlier=sample.preceding
+        earlier==index-1 && earlier ∉ agenda.uses.rebound_receipts &&
+            relation_ref(agenda.samples[earlier])==parent.preparation &&
+            relation_trial_origin(agenda,earlier)==first(parent.groups) || return nothing
+    end
+    question=rebound_contrast(rebound_difference(spans),cells,(:rebound_single,family) in ledger)
+    isnothing(question) && return nothing
+    return (;query...,question,parent)
+end
+
+function remember_rebound!(agenda,c,index,preparing,status,ports)
+    refinement=c.refinement
+    (;family,difference,question,parent)=refinement
+    ledger=agenda.checked_effects
+    sample=agenda.samples[index]
+    phase=preparing ? :producer : :consumer
+    preparation=preparing ? index : sample.preceding
+    groups=[relation_trial_origin(agenda,i) for i in preparation:index]
+    # Bound stored pixel spans to one checkpoint per family. The original
+    # public outcomes and all tested differences retain their own identities.
+    if (:rebound_started,family) in ledger
+        delete!(ledger,rebound_anchor(ledger,family))
+    end
+    if preparing
+        push!(ledger,(:rebound_started,family),(:rebound_tested,family,difference))
+        question==:single_change && push!(ledger,(:rebound_single,family))
+    end
+    push!(ledger,(:rebound_group,family,last(groups)))
+    bindings=rebound_binding_map(c)
+    record=(;c.first,c.second,c.origin,before=c.rebound.before,context=sample.context,
+        preparation=relation_ref(agenda.samples[preparation]),event=relation_ref(sample),
+        phase,outcome=status,bindings,ports=copy(ports),groups,difference)
+    push!(ledger,(:rebound_observation,family,index,record,copy(c.rebound.uncontrolled.pixel_spans)))
+    comparison=status==:effect_boundary ? :unread : isnothing(parent) ? :initial :
+        phase!=parent.phase ? :different_phase :
+        rebound_matches_by_binding(bindings,ports)==rebound_matches_by_binding(parent.bindings,parent.ports) ?
+            :same_matches : :changed_matches
+    return (;family,difference,question,parent=isnothing(parent) ? nothing : parent.event,phase,comparison)
+end
+
 function rebound_response_readings(agenda,contracts,pattern;endpoint_view=nothing)
     results=Dict{String,NamedTuple}()
     isnothing(pattern) && return results

@@ -1346,16 +1346,24 @@ def checked_count_request(info):
     return node, request
 
 
-def checked_count_read(link, info, before, purpose, program, signature, operators, definitions):
+def checked_count_read(link, info, before, purpose, program, signature, operators, definitions, *, joint_roles=None,
+                       joint_width=None):
     from tests.bench.v14_numeric_process import unpack_term
 
     node, request = checked_count_request(info)
+    slots = ["SceneBefore"] * max(1, joint_roles or 0)
+    binding = ["before-roles", joint_roles] if joint_roles else 0
+    if joint_roles is not None:
+        verify(info["scope"] == ["visible-frame",before,"components-exact","joint-output","before"] and
+               request["cutoff"] == 1 and key(info["count_update"]["source_sequence"]) == key([[before, 0]]) and
+               info["count_update"].get("count_synthesis_version") == 2 and len(request["range"]) == joint_width,
+               "Joint count changed its public input, cutoff, or output range")
     if info.get("count_update",{}).get("count_synthesis_version") == 2:
         output = info["output"]
         whole = all(part is None for part in node["range"])
         verify(len(request["scope"]) == 5 and request["scope"][:3] == ["visible-frame",before,"components-exact"] and
                (purpose != "observation" or output["role"] == "observation") and
-               type(request["binding"]) is int and len(node["range"]) == len(output["columns"]) and
+               key(request["binding"]) == key(binding) and len(node["range"]) == len(output["columns"]) and
                info["count_update"]["evidence_version"] == (4 if whole else 3) and
                info["count_update"]["delivery"]["available"] is True and output["completion_valid"] is True and
                all(row["valid"] is True for row in output["rows"]),
@@ -1366,7 +1374,7 @@ def checked_count_read(link, info, before, purpose, program, signature, operator
                if (sort.get("descriptor") or {}).get("kind") == "relation"}
     verify(link["request"] == request["ref"] and link["node"] == node["ref"] and request["program"] == program and
            request["scope"][1] == before and request["scope"][-1] == "before" and request["purpose"] == purpose and
-           request["slots"] == ["SceneBefore"] and request["binding"] == 0 and
+           request["slots"] == slots and key(request["binding"]) == key(binding) and
            all(part is None for part in request["range"]) and
            set(info["sources"]) == {before} and descriptor.get("kind") == "CountDistinct" and
            descriptor.get("layout") == info["layout"] and op.get("inputs") == node["inputs"] and
@@ -1406,7 +1414,7 @@ def count_operand_patterns(descriptor, widths, pattern):
     return ranges
 
 
-def required_count_terms(entry, operators, definitions, signature, *, kind="CountDistinct"):
+def required_count_terms(entry, operators, definitions, signature, *, kind="CountDistinct", slot=0):
     """Expand only used definitions, preserving the consumer's bound scene slot."""
     from tests.bench.v16_relation_evidence import term_text
 
@@ -1432,7 +1440,7 @@ def required_count_terms(entry, operators, definitions, signature, *, kind="Coun
             if desc["kind"] == "Atom":
                 continue
             if desc["kind"] == kind:
-                term = term_text(node, ["$0"])
+                term = term_text(node, [f"${slot}"])
                 terms.setdefault(term,dict(operands=node["args"],whole=key([None]*len(pattern)),ranges=set()))
                 terms[term]["ranges"].add(key(pattern))
                 if kind == "Join":
@@ -1476,25 +1484,8 @@ def count_guard_tables(grouping, tables, domain):
                         for i, value in enumerate(row)) for row in rows} for name, rows in tables.items()}
 
 
-def checked_count_consumers(public, decision, check, prediction, event, prior, *, on_distinction=None, on_joins=None):
-    from tests.bench.v18_join_consumers import checked_guard_joins, fold_reader, guard_program, join_consumption, operation_reader
-    from scripts.v14_public_validation import QUANTITY_OUTPUT_ATOMS, open_effect_registry, read_open_effect_value, typed_output_read_scopes
-    from tests.bench.v14_construction_process import components
-    from tests.bench.v16_relation_evidence import component_relations, guard_method_replay
-
-    guards, checked = {}, set()
-    dependency = count_dependency_version(public)
-    joins = count_dependency_version(public, "join_dependency_version")
-    verify(not joins or dependency, "Join readers need the original guard dependency contract")
-    join_reads, folds = set(), set()
-    read_fold = fold_reader(public,event) if joins == 2 else None
-    read_join = operation_reader(public, event["before_ref"]) if joins else None
-    read_counts, adopted_counts = set(), set()
-    distinctions = {}
-    adopted = {proof["query_ref"] for proof in decision.get("adopted_proofs", ()) if proof.get("kind") == "effect"}
-    settled = {row["query_ref"]:row["status"] for row in check.get("effect_query_checks", ())}
-    before = event["before_ref"]
-    values = prediction.get("predicted_values", {})
+def count_operation_reader(public, before, dependency):
+    checked = set()
 
     @lru_cache(maxsize=4)
     def original(ref):
@@ -1538,6 +1529,33 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
             cursor = previous
         return original(ref)
 
+    return operation
+
+
+def checked_count_consumers(public, decision, check, prediction, event, prior, *, on_distinction=None, on_joins=None):
+    from tests.bench.v18_join_consumers import checked_guard_joins, fold_reader, guard_program, join_consumption, operation_reader
+    from scripts.v14_public_validation import QUANTITY_OUTPUT_ATOMS, open_effect_registry, read_open_effect_value, typed_output_read_scopes
+    from tests.bench.v14_construction_process import components
+    from tests.bench.v16_relation_evidence import component_relations, guard_method_replay
+    from tests.bench.v18_joint_count_consumers import checked_joint_counts
+
+    guards = {}
+    dependency = count_dependency_version(public)
+    joins = count_dependency_version(public, "join_dependency_version")
+    joint = count_dependency_version(public, "joint_count_reads_version")
+    verify(not joint or dependency == 2, "Joint counts require the current count dependency contract")
+    verify(not joins or dependency, "Join readers need the original guard dependency contract")
+    join_reads, folds = set(), set()
+    read_fold = fold_reader(public,event) if joins == 2 else None
+    read_join = operation_reader(public, event["before_ref"]) if joins else None
+    read_counts, adopted_counts = set(), set()
+    distinctions = {}
+    adopted = {proof["query_ref"] for proof in decision.get("adopted_proofs", ()) if proof.get("kind") == "effect"}
+    settled = {row["query_ref"]:row["status"] for row in check.get("effect_query_checks", ())}
+    before = event["before_ref"]
+    values = prediction.get("predicted_values", {})
+    operation = count_operation_reader(public, before, dependency)
+
     def uses_count(signature):
         return any((op.get("descriptor") or {}).get("kind") == "CountDistinct" for op in signature["operators"])
 
@@ -1562,6 +1580,14 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
                         distinctions[read,stage] = (method["program"]["ref"],cover,choice)
         return read
 
+    def joint_reader(address, info):
+        read = reader("joint_output", address, info)
+        read_counts.add(read)
+        if address[0] in adopted and settled.get(address[0]) == "supported":
+            adopted_counts.add(read)
+
+    checked_joint_counts(public if joint else False, decision.get("effect_declarations", ()),
+                         prediction, event, prior, operation=operation, on_read=joint_reader)
     for query in decision.get("effect_declarations", ()):
         output = query.get("output_count_reads", ())
         relations = query.get("relation_reads") or ()

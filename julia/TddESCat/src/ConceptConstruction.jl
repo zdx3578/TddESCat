@@ -227,7 +227,9 @@ function joint_input_tables(models,fragments,image)
     end
 end
 
-function execute_joint_output(image,inputs,before_ref)
+const JOINT_COUNT_READS_VERSION=Base.ScopedValues.ScopedValue{Int}(0)
+
+function execute_joint_output(image,inputs,before_ref;count_reads=nothing)
     scene=isnothing(before_ref) ? semantic_hash(inputs) : before_ref
     scope=RelationScope(isnothing(before_ref) ? "hypothetical-frame" : "visible-frame",scene,
         "components-exact","joint-output","before")
@@ -245,7 +247,7 @@ function execute_joint_output(image,inputs,before_ref)
         end
         bind_prediction_input!(evaluation,image,input.name,input.rows;public_ref=before_ref,complete=input.complete,slot)
     end
-    return execute_output_relation(image,evaluation)
+    return execute_output_relation(image,evaluation;count_reads)
 end
 
 function singleton_output_row(table)
@@ -365,9 +367,15 @@ end
 
 function resolve_joint_outputs!(fragments,rule,image,action,before_ref)
     inputs=joint_input_tables(rule.effects,fragments,image)
+    # A joint invocation owns one root and one set of role slots. Its
+    # internal count operations cannot be attributed to a standalone call.
+    capture=if JOINT_COUNT_READS_VERSION[]==1 && !isnothing(before_ref) &&
+            !isnothing(inputs) && !isnothing(typed_joint_proof(first(rule.effects)))
+        count_read_buffer(image.signature,before_ref)
+    end
     row=if !isnothing(inputs)
         try
-            singleton_output_row(execute_joint_output(image,inputs,before_ref))
+            singleton_output_row(execute_joint_output(image,inputs,before_ref;count_reads=capture))
         catch ex
             ex isa OverflowError || rethrow()
             nothing
@@ -390,6 +398,8 @@ function resolve_joint_outputs!(fragments,rule,image,action,before_ref)
     definition=image.definition["stable_id"]
     binding=semantic_hash([before_ref,action,program_input.(fragments)])
     prediction=(;definition,binding,row)
+    count_reads=frozen_count_reads(capture,before_ref,image.program)
+    isempty(count_reads) || (prediction=merge(prediction,(;count_reads)))
     start=1
     for (i,(part,width)) in enumerate(zip(fragments,image.widths))
         projected=row[start:start+width-1]

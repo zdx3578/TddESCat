@@ -1,5 +1,7 @@
 """Independently bind the paired arm of a confounded public omission experiment."""
 
+import json
+
 from tests.bench.v14_computation_process import action_key, response_context
 from tests.bench.v14_numeric_process import components
 
@@ -86,9 +88,104 @@ def visit_key(trial, ports, action, consumer, a, b):
             tuple(sorted(values)))
 
 
-def rebound_goal(offer, event, prior, scopes, access, check_at, seen):
+def rebound_family(attempt, prefix, condition, written, consumed):
+    from scripts.v14_public_validation import semantic_digest
+
+    def signature(effect):
+        return [effect[k] for k in ("family", "before", "after", "values")]
+
+    bindings = sorted(semantic_digest([signature(written[p["output_port"]-1]),
+                                       signature(consumed[p["input_port"]-1])]) for p in condition["ports"])
+    return semantic_digest(["rebound-family-v1", attempt, prefix, action_key(condition["producer"]),
+                            action_key(condition["consumer"]), bindings])
+
+
+def rebound_difference(spans):
+    points = {}
+    for y, start, end, old, new in spans:
+        if end < start or old == new:
+            raise ValueError("Invalid external pixel span")
+        for x in range(start, end+1):
+            if (x, y) in points:
+                raise ValueError("Repeated external pixel")
+            points[x, y] = old, new
+    if not points:
+        raise ValueError("An unisolated variation needs a nonempty difference")
+    return sorted((*point, *colors) for point, colors in points.items())
+
+
+def rebound_contrast(old, current, single_used):
+    """A strict subrelation, or one changed result on the same input."""
+    if not current:
+        return None
+    if set(current) < set(old):
+        return "smaller_uncontrolled"
+    if single_used:
+        return None
+    before = {(x, y, a): b for x, y, a, b in old}
+    after = {(x, y, a): b for x, y, a, b in current}
+    if before.keys() == after.keys() and sum(before[k] != after[k] for k in before) == 1:
+        return "single_change"
+    return None
+
+
+def rebound_bindings(condition):
+    return [[p["output_port"], p["input_port"]] for p in condition["ports"]]
+
+
+def matches_by_binding(bindings, ports):
+    if len(set(map(tuple, bindings))) != len(bindings):
+        raise ValueError("Repeated binding in parent experiment")
+    return sorted(key for key, i in zip(bindings, ports, strict=True) if i)
+
+
+def refinement_query(family, condition, source, event, seen, scopes, access, check_at):
+    from scripts.v14_public_validation import semantic_digest
+    from scripts.v18_rebound_index import spans
+
+    receipt = access["receipt"]
+    cells = rebound_difference(condition["rebound"]["uncontrolled"]["pixel_spans"])
+    difference = semantic_digest(cells)
+    key = dict(version=1, family=family, difference=difference)
+    history = [r for r in seen if r[:2] == ("observation", family)]
+    if not history:
+        return dict(key, question="initial", parent=None)
+    if ("tested", family, difference) in seen:
+        return None
+    _, _, sequence, raw = max(history, key=lambda r: r[2])
+    parent = json.loads(raw)
+    if (sequence >= event["sequence"] or parent["outcome"] not in ("rebound_repeated", "rebound_mismatch")
+            or parent["first"] != condition["first"] or parent["second"] != condition["second"]
+            or sorted(parent["bindings"]) != sorted(rebound_bindings(condition))
+            or parent["origin"] == condition["origin"] or parent["origin"] in scopes or parent["context"] in scopes):
+        return None
+    # Independently reconstruct the parent difference from the original
+    # frames. Neither the current candidate nor an event label supplies it.
+    terminal, _ = receipt(parent["event"])
+    producer, _ = receipt(parent["preparation"])
+    _, previous = receipt(parent["before"])
+    refs = [parent["preparation"]] if parent["phase"] == "producer" else [parent["preparation"], parent["event"]]
+    if any((access["decision_at"](ref).get("public_relation_task") or {}).get("intent") == "test_rebound_omission"
+           for ref in refs):
+        return None
+    if (terminal["sequence"] != sequence or producer["before_ref"] != parent["before"]
+            or producer["action"] != condition["producer"] or response_context(previous) != parent["origin"]
+            or terminal["action"] != condition[parent["phase"]]
+            or parent["phase"] == "consumer" and terminal["before_ref"] != parent["preparation"]
+            or [check_at(r)["public_relation_feedback"]["confirmation_group"] for r in refs] != parent["groups"]):
+        raise ValueError("Refined experiment detached from the confirmed parent")
+    old = rebound_difference(spans(source["frame"][-1], previous["frame"][-1], set()))
+    if semantic_digest(old) != parent["difference"]:
+        raise ValueError("Parent variation does not match the original frames")
+    question = rebound_contrast(old, cells, ("single", family) in seen)
+    return dict(key, question=question, parent=parent) if question else None
+
+
+def rebound_goal(offer, event, prior, scopes, access, check_at, seen, *, rebound_refinement_version=0):
     """Return an eligible goal solely from an existing, pre-dispatch omission and past observations."""
     from scripts.v14_public_validation import semantic_digest, transition_condition_continuous
+    if type(rebound_refinement_version) is not int or rebound_refinement_version not in (0, 1):
+        raise ValueError("Unknown rebound refinement protocol")
     receipt = access["receipt"]
     trial = offer["subject"][4]
     if (trial["history_width"] != 1 or trial["history_receipts"] or trial["consumer"] != trial["writer"]+1
@@ -142,7 +239,7 @@ def rebound_goal(offer, event, prior, scopes, access, check_at, seen):
         ref = step["before_ref"]
     written, consumed = a["evidence"]["effects"], b["evidence"]["effects"]
     ports = rebound_ports(trial["candidates"],trial["writer"],first,written,consumed,use["fact_flow"]["inputs"])
-    if not ports or visit_key(trial, ports, action, consumer, a, b) in seen:
+    if not ports or not rebound_refinement_version and visit_key(trial, ports, action, consumer, a, b) in seen:
         return None
     for p in ports:
         check_local_pixels(written[p["output_port"]-1], raw, prepared)
@@ -150,6 +247,17 @@ def rebound_goal(offer, event, prior, scopes, access, check_at, seen):
     check_rebinding(trial, written, ports, raw, prior)
     condition = dict(producer=action, consumer=consumer, origin=origin, prepared=response_context(prepared),
                      expected=response_context(result), baseline=None, first=first, second=second, rebound=trial, ports=ports)
+    if rebound_refinement_version:
+        family = rebound_family(out["attempt"], action_key(earlier["action"]), condition, written, consumed)
+        refinement = refinement_query(family, condition, raw, event, seen, scopes, access, check_at)
+        if not refinement:
+            return None
+        condition["refinement"] = refinement
+        reads = list(trial["reads"])
+        if parent := refinement["parent"]:
+            reads = list(dict.fromkeys(reads + [parent[k] for k in ("before", "preparation", "event")]))
+        return dict(condition=condition, reads=reads,
+                    definition=semantic_digest(["public-effect-rebound-v2",condition]))
     return dict(condition=condition, reads=trial["reads"],
                 definition=semantic_digest(["public-effect-rebound-v1",condition]))
 
@@ -174,7 +282,8 @@ def rebound_outcome(cap, event, prior, response, check, scopes, access, check_at
     if preparing:
         if origin != c["origin"]:
             raise ValueError("Rebound preparation originated in a different scene")
-        seen.add(visit_key(trial, c["ports"], c["producer"], c["consumer"], a, b))
+        if "refinement" not in c:
+            seen.add(visit_key(trial, c["ports"], c["producer"], c["consumer"], a, b))
     else:
         first, prepared = receipt(parent)
         if (first["action"] != c["producer"] or first["before_ref"] != trial["before"]
@@ -188,6 +297,10 @@ def rebound_outcome(cap, event, prior, response, check, scopes, access, check_at
     readable = (response["state"] == "NOT_FINISHED" and transition_condition_continuous(event, prior, response)
                 and check["evidence"]["complete"] and origin not in scopes
                 and len(set(r["confirmation_group"] for r in groups)) == len(groups))
+    if "refinement" in c:
+        readable &= ("group", c["refinement"]["family"], row["confirmation_group"]) not in seen
+        if ancestor := c["refinement"]["parent"]:
+            readable &= ancestor["origin"] not in scopes and ancestor["context"] not in scopes
     if readable and preparing:
         readable = after not in scopes
         for ref in access["visits"].get(after, ()):
@@ -230,7 +343,38 @@ def rebound_outcome(cap, event, prior, response, check, scopes, access, check_at
     for port in ports:
         if port:
             check_local_pixels(observed[port-1], prior, response)
-    return status, dict(before=event["before_ref"], context=after, ports=ports, isolated=False)
+    result = dict(before=event["before_ref"], context=after, ports=ports, isolated=False)
+    if refinement := c.get("refinement"):
+        family, difference, question = (refinement[k] for k in ("family", "difference", "question"))
+        phase = "producer" if preparing else "consumer"
+        ancestor = refinement["parent"]
+        origins = [row["confirmation_group"]]
+        if preparing:
+            seen.add(("tested", family, difference))
+            if question == "single_change":
+                seen.add(("single", family))
+        else:
+            origins.insert(0, previous["public_relation_feedback"]["confirmation_group"])
+        seen.add(("group", family, row["confirmation_group"]))
+        record = dict(first=c["first"], second=c["second"], origin=c["origin"], before=trial["before"],
+                      context=origin, preparation=event["event_id"] if preparing else parent,
+                      event=event["event_id"], phase=phase, outcome=status, bindings=rebound_bindings(c),
+                      ports=ports, groups=origins,
+                      difference=difference)
+        seen.add(("observation", family, event["sequence"], json.dumps(record, sort_keys=True)))
+        if status == "effect_boundary":
+            comparison = "unread"
+        elif not ancestor:
+            comparison = "initial"
+        elif phase != ancestor["phase"]:
+            comparison = "different_phase"
+        elif matches_by_binding(record["bindings"], ports) == matches_by_binding(ancestor["bindings"], ancestor["ports"]):
+            comparison = "same_matches"
+        else:
+            comparison = "changed_matches"
+        result["refinement"] = dict(family=family, difference=difference, question=question,
+                                     parent=ancestor and ancestor["event"], phase=phase, comparison=comparison)
+    return status, result
 
 
 def check_rebound_contract(decision, check, *, enabled):

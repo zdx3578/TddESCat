@@ -204,12 +204,162 @@ def prefix_cut(first, second):
     return min(len(first), len(second)), "end" if len(first) == len(second) else "length"
 
 
+def boundary_descriptor(public, row):
+    raw = read_public_file(public, Path("events") / (row["event"] + ".json"))[0]
+    event = json.loads(raw)
+    if (sha256(raw).hexdigest() != row["descriptor_sha256"] or event["event_id"] != row["event"]
+            or event["command_ref"] != row["command"]):
+        raise ValueError("Unpaired command changed after audit")
+    return event
+
+
+def deadline_ablation(arbitration):
+    """Rerank the original ready offers, changing only the deadline selection rule."""
+    from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking, planning_service
+
+    comparison = arbitration.get("comparison") or {}
+    if arbitration.get("experiment_deadline_version") != 1 or not comparison.get("deadline"):
+        return None
+    without = dict(arbitration, experiment_deadline_version=0,
+                   comparison={k: v for k, v in comparison.items() if k != "deadline"})
+    offers = [p for p in without["candidates"] if p["ready"]]
+    ready = set(without["ranking_ready"])
+    alternate, scope, counts = frozen_offer_ranking(
+        offers, ready, without["service_index"], priority=frozen_history_priority(without),
+        compatible=True, arbitration=without)
+    group = [p for p in offers if p["action"] == alternate["action"]]
+    actual = arbitration["choice"]
+    return dict(scope="frozen_offers_only", counterfactual_outcomes="unobserved",
+                action_changed=alternate["action"] != actual["action"],
+                leader_changed=alternate["question"] != actual["question"],
+                comparison_scope_changed=scope != comparison["scope"],
+                without_deadline=dict(action=alternate["action"], question=alternate["question"],
+                                      source=alternate["source"], reason=alternate.get("reason"),
+                                      comparison_scope=scope,
+                                      eligible_planning_tickets=sorted(planning_service(group, alternate, ready)),
+                                      votes=[dict(action=list(k), votes=counts[k]) for k in sorted(counts)]))
+
+
+def preparation_tickets(arbitration, contracts, remaining):
+    """A producer command alone does not imply adoption of its experiment."""
+    from scripts.v18_effect_route import served_experimental_starts
+
+    proposals = {p["question"]: p for p in arbitration["candidates"] if p.get("capability") is not None}
+    selected = [c for q, c in contracts.items() if "capability" in c or q in proposals]
+    if len(selected) > 1 or any(c["question"] not in proposals for c in selected):
+        raise ValueError("The selected preparation has no unique frozen planning ticket")
+    version = arbitration.get("experiment_deadline_version", 0)
+    deadline = served_experimental_starts(arbitration, proposals, selected, remaining) if version else None
+    preparations = []
+    choice = arbitration["choice"]
+    for question, p in proposals.items():
+        cap = p["capability"]
+        ticket = contracts.get(question)
+        if ((ticket is not None) != (question in arbitration["served"])
+                or ticket is not None and (ticket.get("capability") != cap
+                    or ticket["action"] != choice["action"] or ticket["action"] != p["action"])):
+            raise ValueError("Preparation service differs from the original selected contract")
+        preparations.append(dict(question=question, action=p["action"], operation=p["reason"],
+                                 definition=cap["goal"]["definition"], previous=cap["previous"],
+                                 rebound="rebound" in cap["goal"]["condition"],
+                                 served_as=("not_served" if ticket is None else
+                                            "leader" if choice["question"] == question else "accompanying")))
+    return dict(preparations=preparations, deadline_version=version, deadline=deadline,
+                deadline_ablation=deadline_ablation(arbitration))
+
+
+def boundary_ranking(decision, event, prior, remaining):
+    from scripts.v14_public_validation import checked_service_votes
+    from scripts.v18_capability_evidence import protected_service
+
+    arb = decision["task_arbitration"]
+    if arb["remaining_actions"] != remaining or remaining <= 0:
+        raise ValueError("Unpaired action did not have the common remaining budget")
+    counts = checked_service_votes(arb, event, prior, required=True)
+    contracts = {c["question"]: c for c in decision["question_contracts"]}
+    if (len(contracts) != len(decision["question_contracts"]) or set(contracts) != set(arb["served"])
+            or any(c["before_ref"] != event["before_ref"] or c["action"] != event["action"]
+                   for c in contracts.values())):
+        raise ValueError("Diverging dispatch lost a served question or changed its command")
+    comparison = arb["comparison"]
+    compared = []
+    for row in comparison["rows"]:
+        science = row["science"] or {}
+        compared.append(dict(action=row["action"], question=row["question"], votes=counts[tuple(row["action"])],
+                             guaranteed_steps=(row["goal"] or {}).get("guaranteed"),
+                             guaranteed_exclusions=science.get("guaranteed"),
+                             conditional_exclusions=science.get("conditional"),
+                             consequences=[dict(question=c["question"], serviceable=c["serviceable"],
+                                                guaranteed_steps=c["root_consequence"]["guaranteed"])
+                                           for c in row["consequences"]]))
+    # Preserve offer order. Opportunity indices refer to the ready subsequence only.
+    fields = ("question", "action", "source", "reason", "control", "ready", "unit", "comparison_scope",
+              "separation", "information", "unvisited")
+    return dict(status="reranked", decision_reason=decision["reason"], service_index=arb["service_index"],
+                ranking_ready=arb["ranking_ready"], served=arb["served"], coverage_start=arb.get("coverage_start"),
+                served_contracts=[{k: c[k] for k in ("question", "action", "source", "reason")}
+                                  for c in contracts.values()],
+                candidates=[{k: c[k] for k in ("action", "rank", "reason")} for c in decision["candidates"]],
+                offers=[{k: p[k] for k in fields if k in p} for p in arb["candidates"]],
+                comparison={k: comparison[k] for k in ("scope", "unit", "winner", "reason")},
+                compared=compared, opportunities=comparison["opportunities"],
+                protected_service=protected_service(arb, contracts), preservation=comparison.get("preservation"),
+                **preparation_tickets(arb, contracts, remaining))
+
+
+def checked_boundary_decision(arm, shared, remaining, boundary):
+    """Recheck the predecessor and sealed dispatch. Never open the divergent response."""
+    from scripts.check_v13_process import check_dispatch_seal
+
+    public = arm["public"]
+    previous, row = arm["receipts"][shared-1:shared+1]
+    before, event = (boundary_descriptor(public, r) for r in (previous, row))
+    prior = json.loads(public_blob(public, previous["response_sha256"]))
+    if (before["response_blob"] != previous["response_sha256"] or event["before_ref"] != previous["event"]
+            or (before["action"], visible_output(prior)) != arm["trace"][shared-1]
+            or event["action"] != arm["trace"][shared][0]):
+        raise ValueError("Diverging command no longer follows the common visible predecessor")
+    result = dict(boundary, confirmed_before=dict(event=previous["event"], command=previous["command"],
+                                                 action=before["action"], response_sha256=before["response_blob"]))
+    if not event["action"]["id"]:
+        return dict(result, status="reset")
+    if not event.get("dispatch"):
+        return dict(result, status="no_dispatch_seal")
+    ref = row["command"]
+    command = json.loads(read_public_file(public, Path("commands") / (ref + ".json"))[0])
+    data = read_public_file(public, Path("decisions") / (ref + ".json"))[0]
+    if (command["command_id"] != ref or command["dispatch"] != event["dispatch"]
+            or sha256(data).hexdigest() != boundary["decision_sha256"]):
+        raise ValueError("Diverging action lost its pre-dispatch decision")
+    check_dispatch_seal(public, event, command, (before, prior))
+    result["prediction_sha256"] = event["dispatch"]["prediction_sha256"]
+    decision = json.loads(data)
+    arb = decision.get("task_arbitration") or {}
+    if arb.get("action_comparison_version") != 3 or arb.get("service_vote_version") != 1:
+        return dict(result, status="no_joint_ranking")
+    session = json.loads(read_public_file(public, "learning/session.json")[0])
+    return dict(result, effect_preparation_version=session.get("effect_preparation_version", 1),
+                **boundary_ranking(decision, event, prior, remaining))
+
+
+def decision_boundary(arms, shared, ordinary, remaining, boundary):
+    trace = arms["baseline"]["trace"]
+    prefix = json.dumps(trace[:shared], sort_keys=True, separators=(",", ":")).encode()
+    decisions = {name: checked_boundary_decision(arm, shared, remaining, boundary[name])
+                 for name, arm in arms.items()}
+    for name, other in (("baseline", "candidate"), ("candidate", "baseline")):
+        reranked = decisions[name].get("deadline_ablation")
+        if reranked:
+            reranked["matches_other_command"] = reranked["without_deadline"]["action"] == decisions[other]["action"]
+    return dict(scope="frozen_dispatch_only", command_position_including_reset=shared+1,
+                shared_ordinary_actions=ordinary, remaining_actions=remaining,
+                visible_prefix_sha256=sha256(prefix).hexdigest(), menu=trace[shared-1][1]["menu"],
+                decisions=decisions, counterfactual_outcomes="unobserved")
+
+
 def boundary_choice(public, row):
     """Read only pre-command evidence for the first actions that can no longer be paired."""
-    raw = read_public_file(public, Path("events") / (row["event"] + ".json"))[0]
-    if sha256(raw).hexdigest() != row["descriptor_sha256"]:
-        raise ValueError("Unpaired command changed after audit")
-    event = json.loads(raw)
+    event = boundary_descriptor(public, row)
     record = dict(event=row["event"], command=row["command"], before=event["before_ref"], action=event["action"])
     if not event["action"]["id"] or not event.get("dispatch"):
         return record
@@ -306,6 +456,12 @@ def compare_traces(arms):
     same_strategy = (strategies[0] == strategies[1] and policies[0] == policies[1]
                      and isinstance(policies[0], str) and re.fullmatch(r"[0-9a-f]{64}", policies[0]) is not None)
     same_budget = origins[0]["remaining_budget"] == origins[1]["remaining_budget"]
+    extra = {}
+    if (reason == "command" and shared and verified and independent and same_budget
+            and same_template and same_strategy):
+        ordinary = work["baseline"]["ordinary"]
+        extra["decision_boundary"] = decision_boundary(
+            arms, shared, ordinary, origins[0]["remaining_budget"] - ordinary, boundary)
     return dict(shared=shared, stop=reason, verified_bounded_launches=verified,
                 disjoint_sessions=independent, same_agent_template=same_template,
                 same_remaining_budget=same_budget, same_effective_strategy=same_strategy,
@@ -316,4 +472,4 @@ def compare_traces(arms):
                 first_command_difference=shared + 1 if reason == "command" and shared else None,
                 scope=prefix_scope(work["baseline"]["ordinary"], verified, independent, same_budget,
                                    same_template and same_strategy),
-                counterfactual_outcomes="unobserved")
+                counterfactual_outcomes="unobserved", **extra)

@@ -206,16 +206,52 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
     return (;status,policy=nothing,work)
 end
 
+"""Find every first command that gives one public response but needs incompatible
+continuations. The failed whole core must already have been proved minimal.
+A deletion may prefer another action, including one that finishes sooner."""
+function future_distinctions(model,core,frontiers)
+    length(core)==length(frontiers)>1 || return NamedTuple[]
+    commands=reduce(intersect,(Set(keys(rows)) for rows in frontiers))
+    result=NamedTuple[]
+    for action in sort!(collect(commands);by=repr)
+        next=observable_successors(model,core,action)
+        next.complete && length(next.branches)==1 || continue
+        answer,states=only(next.branches)
+        length(states)>=2 || continue
+        # A winning child on any full-core branch would contradict the
+        # minimal failure. Attach the actual reduced cells and their ranks.
+        deletion=[(;state,frontiers[i][action]...) for (i,state) in enumerate(core)]
+        all(r->r.answer==answer && issubset(r.successors,states) && length(r.successors)<length(states),deletion) ||
+            error("A shared command did not recover a distinct continuation after deletion")
+        push!(result,(;action,answer,successors=sort!(collect(states)),deletion))
+    end
+    return result
+end
+
+function deletion_frontier(scan)
+    out=Dict{Any,NamedTuple}()
+    # A zero-step answer needs no initial command.
+    iszero(scan.ranks[1]) && return out
+    for edge in scan.edges[1]
+        length(edge.children)==1 || continue
+        answer,child=only(edge.children)
+        haskey(scan.ranks,child) || continue
+        out[edge.action]=(;answer,successors=sort!(collect(scan.beliefs[child])),rank=scan.ranks[child])
+    end
+    return out
+end
+
 """Reduce a proven common-policy failure, not merely disagreement on the first command.
 On an open model, interruption or missing successor remains unresolved. Re-solve
 each deletion over the final core to keep checkable, minimal witnesses."""
-function common_policy_conflict(model,belief,goal,queries;max_work=nothing)
+function common_policy_conflict(model,belief,goal,queries;max_work=nothing,future=nothing)
     isempty(belief) && return (;status=:empty_belief)
-    function inspect(group)
+    function inspect(group;save=false)
         scan=solve_policy(model,group,goal;abstract=false,max_work,root_frontier=true)
         node=get(scan.nodes,1,nothing)
         if !isnothing(node)
             finite_policy_certificate(model,node,group,goal) || return (;status=:uncertified)
+            save && return (;status=:solved,rank=scan.ranks[1],action=node.action,starts=deletion_frontier(scan))
             return (;status=:solved,rank=scan.ranks[1],action=node.action)
         end
         return (;status=scan.interrupted ? :work_limit : scan.missing ? :incomplete : :conflict)
@@ -233,12 +269,15 @@ function common_policy_conflict(model,belief,goal,queries;max_work=nothing)
     end
     length(core)==1 && return (;status=:needs_operation,core)
     deletion=NamedTuple[]
+    frontiers=Dict{Any,NamedTuple}[]
     for state in core
         other=setdiff(core,[state])
-        answer=inspect(other)
+        answer=inspect(other;save=!isnothing(future))
         answer.status==:solved || return answer
+        isnothing(future) || push!(frontiers,answer.starts)
         push!(deletion,(;state,other,answer.action,answer.rank))
     end
+    isnothing(future) || append!(future,future_distinctions(model,core,frontiers))
     varying=Int[]
     for (i,query) in enumerate(queries)
         values=[get(query,s,nothing) for s in core]

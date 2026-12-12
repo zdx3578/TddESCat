@@ -848,7 +848,8 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
     status = !certified || isnothing(solved.policy) && unresolved ? "incomplete" : solved.status
     if status=="no_policy_in_scope" && (length(projection.roots)>1 ||
             any(t->length(t.states)>1,values(projection.model.effects)))
-        conflict=common_policy_conflict(projection.model,projection.roots,projection.goals,learned.queries)
+        future=!isnothing(root_decision) && get(root_decision,:future_distinction_version,0)==1 ? NamedTuple[] : nothing
+        conflict=common_policy_conflict(projection.model,projection.roots,projection.goals,learned.queries;future)
         if conflict.status in (:conflict,:needs_operation)
             roots=projection.roots
             proof=merge(planning_wire(projection.model,roots,projection.goals,nothing),
@@ -858,6 +859,15 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
             prepared=prepared_policy_probes(projection.model,roots,projection.goals)
             if length(roots)>1 || !isempty(prepared)
                 query=(;conflict,proof,columns=[[q[id] for id in conflict.core] for q in learned.queries],refinement,probes,prepared)
+                if !isnothing(future)
+                    # Break equal-rank ties only. The test must retain the
+                    # entire indistinguishable posterior on arrival.
+                    if !isempty(future)
+                        posteriors=Set(Tuple(r.successors) for r in future)
+                        sort!(prepared;by=p->(p.preparation_rank,p.rank,Tuple(p.belief) ∉ posteriors))
+                    end
+                    query=merge(query,(;future))
+                end
                 push!(projection.gaps,(;state=first(conflict.core),action=nothing,reason="common_policy_conflict",query))
             end
         else

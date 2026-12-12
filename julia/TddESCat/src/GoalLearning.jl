@@ -242,7 +242,7 @@ end
 """The paired arm of a confounded omission question. It tests whether the
 same local uses can recur. It supplies neither an omission result nor a
 prediction of the full successor, even if both observed roles recur."""
-function rebound_effect_preparation(agenda,obs,omission)
+function rebound_effect_preparation(agenda,obs,omission;rebound_refinement_version=0)
     isnothing(omission) && return nothing
     obs.levels_completed==0 && obs.state=="NOT_FINISHED" && omission.intent==:test_rebound_omission ||
         return nothing
@@ -274,6 +274,19 @@ function rebound_effect_preparation(agenda,obs,omission)
     isnothing(ports) && return nothing
     condition=(;producer,consumer,origin,prepared=b.context,expected=b.next_context,baseline=nothing,
         first=relation_ref(a),second=relation_ref(b),rebound=trial,ports)
+    if rebound_refinement_version===1
+        refinement=rebound_refinement(agenda,condition,written,consumed)
+        isnothing(refinement) && return nothing
+        condition=merge(condition,(;refinement))
+        reads=trial.reads
+        if !isnothing(refinement.parent)
+            p=refinement.parent
+            reads=unique([reads;p.before;p.preparation;p.event])
+        end
+        definition=semantic_hash(["public-effect-rebound-v2",parse_json(JSON.json(condition))])
+        return (;definition,condition,reads)
+    end
+    rebound_refinement_version===0 || error("Unknown rebound refinement protocol")
     rebound_preparation_key(agenda.attempt,condition,written,consumed) in agenda.checked_effects && return nothing
     definition=semantic_hash(["public-effect-rebound-v1",parse_json(JSON.json(condition))])
     return (;definition,condition,reads=trial.reads)
@@ -296,7 +309,7 @@ function settle_rebound_preparation!(agenda,note,action,previous,next,event)
     groups=[trial.writer,trial.consumer,index]
     if preparing
         row.context==c.origin && isnothing(note["prepared_by"]) || error("Rebound preparation changed its source")
-        push!(agenda.checked_effects,rebound_preparation_key(agenda.attempt,c,written,consumed))
+        hasproperty(c,:refinement) || push!(agenda.checked_effects,rebound_preparation_key(agenda.attempt,c,written,consumed))
     else
         prior=agenda.samples[row.preceding]
         row.preceding==index-1 && relation_ref(prior)==row.effects.before_id &&
@@ -308,6 +321,13 @@ function settle_rebound_preparation!(agenda,note,action,previous,next,event)
     readable=next.state=="NOT_FINISHED" && receipt_query_boundary(previous,next).reason==:continuous &&
         row.effects.complete && allunique(relation_trial_origin(agenda,i) for i in groups) &&
         !refined_history(history_scope(agenda,row.context))
+    if hasproperty(c,:refinement)
+        readable &= (:rebound_group,c.refinement.family,relation_trial_origin(agenda,index)) ∉ agenda.checked_effects
+        parent=c.refinement.parent
+        if !isnothing(parent)
+            readable &= !any(s->refined_history(history_scope(agenda,s)),(parent.origin,parent.context))
+        end
+    end
     if preparing && readable
         readable=!refined_history(history_scope(agenda,row.next_context)) &&
             !observed_failure(agenda,row.next_context,action_key(c.consumer),index)
@@ -335,6 +355,9 @@ function settle_rebound_preparation!(agenda,note,action,previous,next,event)
         all(>(0),ports) ? :rebound_repeated : :rebound_mismatch
     end
     rebound=(;before=row.effects.before_id,context=row.next_context,ports,isolated=false)
+    if hasproperty(c,:refinement)
+        rebound=merge(rebound,(refinement=remember_rebound!(agenda,c,index,preparing,status,ports),))
+    end
     note["public_goal_feedback"]=(;scope=goal["definition"],event,action,query_status=status,
         observed_advance=next.state=="WIN" || next.levels_completed>previous.levels_completed,
         terminal=next.state,window=:this_receipt,rebound)

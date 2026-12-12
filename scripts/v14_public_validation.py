@@ -956,7 +956,10 @@ def checked_policy_refinement(query):
             return
         if result["core"] != core:
             raise ValueError("Conflict reduction changed its source cell")
-        checked_policy_conflict(dict(proof=dict(wire, belief=group), conflict=result, columns=restriction(core)))
+        problem = dict(proof=dict(wire, belief=group), conflict=result, columns=restriction(core))
+        if group == roots and "future" in query:
+            problem["future"] = query["future"]
+        checked_policy_conflict(problem)
 
     selected, clauses, sources = [], [], []
     outcome = None
@@ -1015,8 +1018,13 @@ def checked_policy_refinement(query):
                                    str(p["state"]), str(p["other"])))
     if query["probes"] != probes:
         raise ValueError("Distinction experiment lacks complete public alternatives")
-    if "prepared" in query and query["prepared"] != prepared_policy_probes(proof):
-        raise ValueError("Future distinction changed its reachable scope or continuation ranks")
+    if "prepared" in query:
+        prepared = prepared_policy_probes(proof)
+        if query.get("future"):
+            posteriors = {tuple(row["successors"]) for row in query["future"]}
+            prepared.sort(key=lambda p: (p["preparation_rank"], p["rank"], tuple(p["belief"]) not in posteriors))
+        if query["prepared"] != prepared:
+            raise ValueError("Future distinction changed its reachable scope or continuation ranks")
 
 
 def checked_policy_conflict(query):
@@ -1028,15 +1036,24 @@ def checked_policy_conflict(query):
     core = witness["core"]
     if not core or len(set(core)) != len(core) or not set(core) <= set(proof["belief"]):
         raise ValueError("Policy conflict escaped its original root")
-    _, ranks, missing, interrupted = projection_guarantees(dict(proof, belief=core))
+    full_successor, ranks, missing, interrupted = projection_guarantees(dict(proof, belief=core))
     if missing or interrupted or frozenset(core) in ranks:
         raise ValueError("A solvable or unfinished policy was reported as a conflict")
     if len(core) == 1:
-        if witness["status"] != "needs_operation":
+        if witness["status"] != "needs_operation" or query.get("future", []) != []:
             raise ValueError("A single infeasible state cannot be separated")
         return
     if witness["status"] != "conflict" or len(witness["deletion"]) != len(core):
         raise ValueError("Missing deletion witnesses for a policy conflict")
+    frontiers = {}
+    if "future" in query:
+        enabled = {r["state"]: set(map(tuple, r["actions"])) for r in proof["enabled"]}
+        for command in sorted(set.intersection(*(enabled[s] for s in core)), key=repr):
+            branches = full_successor(core, command)[0]
+            if branches and len(branches) == 1:
+                (answer, states), = branches.items()
+                if len(states) > 1 and frozenset(states) not in ranks:
+                    frontiers[command] = dict(action=list(command), answer=answer, successors=sorted(states), deletion=[])
     for state, row in zip(core, witness["deletion"], strict=True):
         subset = [s for s in core if s != state]
         if row["state"] != state or row["other"] != subset:
@@ -1048,6 +1065,17 @@ def checked_policy_conflict(query):
             future, _ = successor(subset, tuple(row["action"]))
             if not future or any(ranks.get(child, row["rank"]) >= row["rank"] for child in future.values()):
                 raise ValueError("Deletion witness does not restore a common policy")
+        # Resolve every shared candidate under the forced command, even if
+        # its cheapest deletion policy would have picked something else.
+        for command in list(frontiers):
+            start = frontiers[command]
+            child = successor(subset, command)[0][start["answer"]]
+            if not row["rank"] or child not in ranks or not child < set(start["successors"]):
+                del frontiers[command]
+                continue
+            start["deletion"].append(dict(state=state, answer=start["answer"], successors=sorted(child), rank=ranks[child]))
+    if "future" in query and semantic_digest(query["future"]) != semantic_digest(list(frontiers.values())):
+        raise ValueError("Common command lost its future conflict or a restored continuation")
     if any(len(col) != len(core) or any(v is not None and type(v) is not bool for v in col) for col in query["columns"]):
         raise ValueError("Incomplete columns in a policy conflict")
     varying = [i for i, values in enumerate(query["columns"], 1) if None not in values and len(set(values)) > 1]
@@ -1104,7 +1132,7 @@ def checked_comparison_route(proof, route, probe):
         raise ValueError("Prepared comparison lost the endpoint or its dependencies")
 
 
-def checked_conflict_experiments(decision, obligations, required):
+def checked_conflict_experiments(decision, obligations, required, *, future_version=0):
     """Tie each offered and dispatched probe to its actual root conflict and retained sources."""
     from tests.bench.v14_computation_process import action_key
 
@@ -1118,6 +1146,8 @@ def checked_conflict_experiments(decision, obligations, required):
         if not partial and not required and "refinement" not in q:
             continue
         proof = q["proof"]
+        if ("future" in q) != bool(future_version and not partial):
+            raise ValueError("Common-command witnesses differ from the active conflict contract")
         if partial:
             if required != 3 or gap["state"] != min(proof["belief"]):
                 raise ValueError("An open policy experiment requires the correct predecessor and protocol")
@@ -1241,9 +1271,15 @@ def checked_conflict_experiments(decision, obligations, required):
         for (goal, problem), query in problems.items():
             if (goal, problem) in partials:
                 continue
-            witness = same_answer_conflict(query)
-            if witness:
-                dispatched = selected is not None and selected["problem"] == problem and contract["subject"][0] == goal
+            dispatched = selected is not None and selected["problem"] == problem and contract["subject"][0] == goal
+            if future_version:
+                for witness in query["future"]:
+                    target = witness["successors"]
+                    focused = bool(dispatched and selected.get("belief") == target)
+                    witnesses.append(dict(witness, core=query["conflict"]["core"], problem=problem, goal=goal,
+                                          problem_selected=dispatched, selected=focused,
+                                          forced_command=focused and action_key(decision["action"]) == witness["action"]))
+            elif witness := same_answer_conflict(query):
                 witnesses.append(dict(witness, problem=problem, goal=goal, selected=dispatched))
         if witnesses:
             result["same_answer"] = witnesses
@@ -2575,7 +2611,8 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                             joint_output_gains=None, control_groups=None, read_training=None, typed_control_gains=None,
                             require_training_ancestry=False, require_parent_comparisons=False,
                             residual_receipt=None, validate_residual_proof=None, residual_omission_readings=None,
-                            typed_control_validations=None, joint_control_receipt=False, revalidate_output_head=False):
+                            typed_control_validations=None, joint_control_receipt=False, revalidate_output_head=False,
+                            joint_count_public=None):
     if "adopted_proofs" not in decision:
         if check.get("joint_output_gains"):
             raise ValueError("Joint learning lacks its frozen dispatch declarations")
@@ -2825,6 +2862,11 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
     joint = checked_typed_joint_queries(queries, contracts, facts, adopted, earlier, typed_output_feedback,
                                         read_certificate=read_joint_certificate,before_inputs=joint_inputs,
                                         receipt=(prior,event,response,question_effects,learn_typed_outputs),gains=gains)
+    if joint_count_public is not None:
+        from tests.bench.v18_joint_count_consumers import checked_joint_counts
+
+        checked_joint_counts(joint_count_public, queries.values(), prediction, event, prior,
+                             read_certificate=read_joint_certificate, before_inputs=joint_inputs)
     if joint_output_gains is not None or "joint_output_gains" in check:
         if gains and read_joint_certificate is None:
             raise ValueError("Joint learning lacks the original joint definition")
@@ -11673,7 +11715,8 @@ def checked_effect_chain_goal(chain, confirmed):
 class EffectPreparationAudit:
     """Independent prefix index. Admit a pair only after observing its second receipt."""
 
-    def __init__(self, config, *, version=1):
+    def __init__(self, config, *, version=1, rebound_refinement_version=0):
+        self.rebound_refinement_version = rebound_refinement_version
         if type(version) is not int or version not in (1,2,3,4):
             raise ValueError("Unsupported pre-progress effect preparation version")
         self.rebound_seen = set()
@@ -11863,7 +11906,8 @@ class EffectPreparationAudit:
                 self.rebound_index = ReboundIndex()
             omission = self.rebound_index.consume(event, prior, response, decision, check, scopes, route_evidence, check_at, raw=raw)
             if omission is not None and remaining > 1:
-                goal = rebound_goal(omission, event, prior, scopes, route_evidence, check_at, self.rebound_seen)
+                goal = rebound_goal(omission, event, prior, scopes, route_evidence, check_at, self.rebound_seen,
+                                    rebound_refinement_version=self.rebound_refinement_version)
                 if goal is not None:
                     eligible.append(goal)
         if raw and (eligible or any(
@@ -11931,6 +11975,8 @@ class EffectPreparationAudit:
         rebound = sorted(key for key, cap in expected.items() if "rebound" in cap["goal"]["condition"])
         if rebound:
             result["rebound_offers"] = rebound
+            if self.rebound_refinement_version:
+                result["rebound_questions"] = {k: expected[k]["goal"]["condition"]["refinement"] for k in rebound}
         if arb.get("effect_route_rejections"):
             result["route_rejections"] = arb["effect_route_rejections"]
         if proofs:
@@ -12089,6 +12135,13 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     repair_version = closure_session.get("guard_repair_cover_version", 0)
     attribution_version = closure_session.get("guard_attribution_version", 0)
     deadline_version = closure_session.get("experiment_deadline_version", 0)
+    joint_count_version = closure_session.get("joint_count_reads_version", 0)
+    rebound_version = closure_session.get("rebound_refinement_version", 0)
+    future_version = closure_session.get("future_distinction_version", 0)
+    if (any(type(v) is not int or v not in (0, 1) for v in (joint_count_version, rebound_version, future_version))
+            or joint_count_version and closure_session.get("count_dependency_version") != 2
+            or rebound_version and closure_session.get("effect_preparation_version") != 4):
+        raise ValueError("Unsupported joint count, recheck or shared-command conflict protocol")
     if any(type(v) is not int or v not in (0, 1) for v in (
             prefix_version, repair_version, attribution_version, deadline_version)):
         raise ValueError("Unsupported projection horizon or guard repair contract")
@@ -12342,7 +12395,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     circuit_answer,check_circuit_learning=circuits if circuit_learning else (circuits,None)
     history_answer=history_question_verifier(public,receipt)
     effect_preparations = (EffectPreparationAudit(tomllib.loads((public/"agent.toml").read_text()),
-                                                   version=preparation_version)
+                                                   version=preparation_version, rebound_refinement_version=rebound_version)
                            if new_comparison_version == 3 and not closure_session["frozen"] else None)
     bind_public_goals = (public_goal_binding_version == 1 and public_goal_plan_version == 3
                          and effect_preparations is not None and effect_preparations.enabled)
@@ -12615,7 +12668,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             if reported_deadline and (type(arbitration["service_index"]) is not int
                                       or arbitration["service_index"] != len(ledger_events)):
                 raise ValueError("Experiment rotation skipped or duplicated a settled receipt")
-            probe_audit=checked_conflict_experiments(decision,query_obligations,refinement_version)
+            probe_audit=checked_conflict_experiments(decision,query_obligations,refinement_version,future_version=future_version)
             if public_goal_plan_version >= 2 and not raw_dispatch and (
                     arbitration.get("planning_proofs") or probe_audit["problems"] or probe_audit.get("open_problems")):
                 wall_times[-1]["checked_projection"] = checked_projected_sources(
@@ -12711,6 +12764,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             if omission_service and not check.get("question_settlement"):
                 raise ValueError("Residual omission experiment lost its question settlement")
             facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier,
+                joint_count_public=public if joint_count_version else False,
                 question_effects=question_effects,require_image=image_version==1,require_base_outputs=base_version==1,
                 typed_output_feedback=typed_output_feedback,require_typed_output_reads=typed_outputs_version>=1,
                 learn_typed_outputs=not closure_session.get("frozen",False),read_joint_certificate=joint_certificate,
