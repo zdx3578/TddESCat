@@ -52,11 +52,19 @@ function public_relation_question(proposal)
         obligation=last(proposal.subject)
         return (;kind=:changed_context_response,window=:ordered_receipt,obligation.prior,obligation.previous_context,
             obligation.context,obligation.appearance,obligation.prior_confirmed_tests)
+    elseif reason in ("establish_preparation","complete_preparation","reverse_preparation","complete_reversed_preparation")
+        plan=last(proposal.subject)
+        hasproperty(plan,:trial) || return nothing
+        return (;kind=:ordered_control,window=:ordered_receipts,proposal.question,plan.trial,plan.step,plan.before,plan.reads)
     elseif reason=="test_delayed_effect"
         obligation=last(proposal.subject)
         hasproperty(something(obligation,(;)),:prefix_before) || return nothing
         return (;kind=:delayed_response,window=:ordered_receipts,obligation.prefix,obligation.prefix_before,
             input=obligation.action,followup=proposal.action)
+    elseif reason=="test_history_response"
+        obligation=last(proposal.subject)
+        hasproperty(obligation,:transfer) && get(obligation,:scope,nothing)=="observed_history_matrix" || return nothing
+        return (;kind=:history_projection,window=:final,proposal.question,obligation)
     elseif reason=="test_rebound_omission"
         obligation=last(proposal.subject)
         hasproperty(something(obligation,(;)),:consumer_event) || return nothing
@@ -395,6 +403,9 @@ function public_relation_answer(query,receipt,event)
             return (;status=:pending,reason=:needs_context_comparison,observed=nothing)
         end
         return (;status=:resolved,reason=:context_response_observed,observed=comparison.response_changed)
+    elseif query.kind==:ordered_control
+        !isnothing(receipt) && receipt.event==event || error("Ordered control lost its confirmed receipt")
+        return receipt.ordered_controls[query.question]
     elseif query.kind==:delayed_response
         observed=isnothing(receipt) || receipt.event!=event ? nothing : get(receipt,:delayed_response,nothing)
         if !isnothing(observed)
@@ -414,6 +425,9 @@ function public_relation_answer(query,receipt,event)
             return (;status=:resolved,reason=:rebound_windows_observed,observed)
         end
         return (;status=:pending,reason=:rebound_window_unresolved,observed)
+    elseif query.kind==:history_projection
+        !isnothing(receipt) && receipt.event==event || error("History projection lost its original receipt")
+        return receipt.history_transfers[query.question]
     elseif query.kind==:prefix_contrast_response
         readings=isnothing(receipt) || receipt.event!=event ? nothing : get(receipt,:prefix_responses,nothing)
         observed=isnothing(readings) ? nothing : get(readings,query.question,nothing)

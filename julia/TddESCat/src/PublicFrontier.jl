@@ -237,11 +237,115 @@ function frontier_response_matrix(search,agenda,context)
         coordinate_domain=6 in available_actions ? 4096 : 0,unrecorded_response=:unknown,rows)
 end
 
+history_projection_owner(context)="history-projection/"*context
+
+# Store a proposal under its exact context. The retained suffix is still
+# used for planning. Reusing its smaller key is a prospective experiment.
+function remember_history_projection!(agenda,context,information,visits)
+    index=agenda.transitions.dependencies
+    id=history_projection_owner(context)
+    if isnothing(information) || information.column_cover.status!=:complete
+        forget_consumer!(index,id)
+        return
+    end
+    cover=information.column_cover
+    selected=cover.columns[cover.proof.selected]
+    claim=(;kind=:history_projection,information.cutoff,information.before_scope,information.after_scope,
+        selected,proof=response_digest(cover))
+    reads=copy(information.reads)
+    for i in visits
+        row=agenda.samples[i]
+        push!(reads,row.effects.before_id)
+        prefix=frontier_prior(agenda,row.preceding,information.fine.width)
+        append!(reads,relation_ref.(agenda.samples[prefix]))
+    end
+    register_consumer!(index,id,claim;reads)
+end
+
+function history_projection_key(basis,history)
+    old=basis.before_scope
+    receipts=basis.after_scope.receipts
+    prefix=history[max(1,end-old.width+1):end]
+    retained=receipts && !old.receipts ? Tuple(first(p) for p in prefix) : Tuple(prefix)
+    sparse=map(basis.selected) do column
+        length(history)<column.lag && return nothing
+        cell=history[end-column.lag+1]
+        return !receipts ? cell : column.field==:command ? first(cell) : last(cell)
+    end
+    return (retained,Tuple(sparse))
+end
+
+function history_transfer_probe(search,agenda,obs,context,live,tried)
+    index=agenda.transitions.dependencies
+    id=history_projection_owner(context)
+    entry=get(index.owners,id,nothing)
+    (isnothing(entry) || id in index.invalid) && return nothing
+    basis=entry.origin
+    scope=history_scope(agenda,context)
+    basis.after_scope==scope || error("History projection escaped its original suffix")
+    key=history_projection_key(basis,last(live))
+    # Re-read *all* matches, including those obtained after the original
+    # separation. A single conflicting output retires this key and command.
+    matches=Dict{PublicActionKey,Vector{Int}}()
+    for i in get(search.visits,context,Int[])
+        row=agenda.samples[i]
+        action=action_key(row.effects.action)
+        first(action) in obs.available_actions && (isnothing(tried) || !haskey(tried,action)) || continue
+        history=relation_history_key(agenda,context,row.preceding;scope)
+        history_projection_key(basis,history)==key || continue
+        push!(get!(Vector{Int},matches,action),i)
+    end
+    for action in sort!(collect(keys(matches)))
+        indices=matches[action]
+        row=agenda.samples[first(indices)]
+        expected=frontier_outcome(row)
+        all(i->frontier_outcome(agenda.samples[i])==expected,indices) || continue
+        live_reads=relation_ref.(agenda.samples[frontier_prior(agenda,agenda.previous,scope.width)])
+        reads=copy(entry.reads)
+        for i in indices
+            r=agenda.samples[i]
+            append!(reads,relation_refs(r))
+            append!(reads,relation_ref.(agenda.samples[frontier_prior(agenda,r.preceding,scope.width)]))
+        end
+        sources=relation_ref.(agenda.samples[indices])
+        training=sort!(unique!(copy(reads)))
+        reads=sort!(unique!([reads;live_reads]))
+        comparison=relation_history_key(agenda,context,row.preceding;scope)
+        transfer=(;basis,key,sources,training,reads)
+        obligation=(;context,current=last(live),comparison,action=concrete_action(action),
+            source=relation_ref(row),answer="unknown",observed_response=expected,
+            scope="observed_history_matrix",transfer)
+        return (;action=obligation.action,intent=:test_history_response,tests=NamedTuple[],reads,obligation)
+    end
+    return nothing
+end
+
+function history_transfer_readings(contracts,after,groups,event,boundary)
+    readings=Dict{String,NamedTuple}()
+    for c in contracts
+        q=get(c,:public_query,nothing)
+        get(something(q,(;)),:kind,nothing)==:history_projection || continue
+        o=q.obligation
+        o.action==c.action==after.action && o.current!=o.comparison ||
+            error("History transfer did not compare different cells of the same command")
+        outside=outside_confirmation_sources(groups,event,o.transfer.training)
+        readable=boundary.reason in (:continuous,:level_boundary)
+        actual=readable ? (relation_context(after),after.state,boundary.advanced) : nothing
+        reason=!readable ? :history_projection_unread : !outside ? :history_projection_training_group :
+            actual==o.observed_response ? :history_projection_supported : :history_projection_refuted
+        observed=(;actual,outside)
+        readings[c.question]=(;status=readable ? :resolved : :pending,reason,observed)
+    end
+    return readings
+end
+
 function frontier_history_probe(search,agenda,obs,context)
     scope = history_scope(agenda,context)
     refined_history(scope) || return nothing
     live = frontier_state(agenda,context,agenda.previous)
     tried = get(search.outcomes,live,nothing)
+    transfer=history_transfer_probe(search,agenda,obs,context,live,tried)
+    isnothing(transfer) || return transfer
     for index in get(search.visits,context,Int[])
         row = agenda.samples[index]
         action = action_key(row.effects.action)
@@ -355,7 +459,8 @@ function frontier_history_distinction(agenda,left,right,scope)
         left=source(left,result.witness.left),right=source(right,result.witness.right))
 end
 
-function frontier_observe!(search,agenda;dynamic_interpretations=false,minimal_history=false)
+function frontier_observe!(search,agenda;dynamic_interpretations=false,minimal_history=false,project_history=false)
+    project_history && !minimal_history && error("History projection requires a verified column cover")
     index = length(agenda.samples)
     row = agenda.samples[index]
     context = row.context
@@ -400,6 +505,7 @@ function frontier_observe!(search,agenda;dynamic_interpretations=false,minimal_h
     end
     histories = [relation_ref.(agenda.samples[frontier_prior(agenda,agenda.samples[i].preceding,scope.width)])
         for i in (contrasted,index)]
+    project_history && remember_history_projection!(agenda,context,isnothing(refined) ? nothing : information,all_visits)
     matrix = frontier_response_matrix(search,agenda,context)
     result=(;context,before_width=old.width,before_receipts=old.receipts,scope.width,scope.receipts,
         history_reads=histories,response_matrix=matrix,input_information_loss=information,

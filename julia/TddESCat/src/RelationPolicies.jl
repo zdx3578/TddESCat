@@ -86,7 +86,9 @@ function witnessed_relation_steps(agenda,entries)
         isnothing(key) && isempty(gained) && continue
         sharing = isnothing(earlier) || isnothing(key) ? Tuple{Int,Int}[] :
             public_role_links(left.effects,row.effects)
-        inferred_history = any(pair->first(pair) == index,get(agenda.delayed,left.context,[]))
+        comparison = any(pair->first(pair) == index,get(agenda.delayed,left.context,())) ?
+            delayed_control(agenda,index) : nothing
+        inferred_history = !isnothing(comparison)
         # A positive delayed-effect witness needs a contrasting unchanged trial.
         connected = inferred_history || enabled || !isempty(sharing) || row.dependency == relation_ref(left)
         connected || continue
@@ -96,7 +98,8 @@ function witnessed_relation_steps(agenda,entries)
         only_meter && !enabled && isempty(gained) && continue
         descriptors[index] = policy_step(row,isnothing(key) ? String[] : agenda.producers[key].relations)
         descriptors[i] = policy_step(left,isnothing(earlier) ? [] : agenda.producers[earlier].relations)
-        links[(i,index)] = (;layout=Dict("shared"=>sharing),reads=String[])
+        links[(i,index)] = (;layout=Dict("shared"=>sharing),reads=inferred_history ? comparison.reads : String[],
+            delayed_control=inferred_history ? comparison.control : nothing)
     end
     for (index,row) in enumerate(agenda.samples)
         row.state == "GAME_OVER" && continue
@@ -137,7 +140,9 @@ function witnessed_relation_steps(agenda,entries)
             layout = Dict{String,Any}("shared"=>sharing)
             isempty(ports) || (layout["required_outputs"] = ports)
             reads = unique([ref for f in valid for ref in f.reads])
-            links[(writer,index)] = (;layout,reads)
+            isnothing(previous) || union!(reads,previous.reads)
+            control_index=isnothing(previous) ? nothing : get(previous,:delayed_control,nothing)
+            links[(writer,index)] = (;layout,reads,delayed_control=control_index)
             descriptors[index] = policy_step(row,isnothing(consumer) ? String[] : agenda.producers[consumer].relations)
             descriptors[writer] = policy_step(left,isnothing(producer) ? String[] : agenda.producers[producer].relations)
         end
@@ -375,6 +380,7 @@ function policy_episodes(agenda,entries;solver=nothing,snapshot="trajectory")
             edge = get(trace.links,(source,consumer),nothing)
             isnothing(edge) && continue
             append!(reads,edge.reads)
+            isnothing(get(edge,:delayed_control,nothing)) || push!(evidence_only,edge.delayed_control)
             append!(evidence_only,source+1:consumer-1)
             append!(evidence_only,(f.comparison for f in relation_inputs(agenda,consumer)
                 if f.writer == source && f.usage == :omission_contrast))

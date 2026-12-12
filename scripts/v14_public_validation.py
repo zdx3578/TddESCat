@@ -5190,6 +5190,157 @@ def checked_followup_response(contract,row,event,prior,response,receipt,predicti
     return "pending","followup_window_unresolved"
 
 
+ORDERED_PREPARATIONS = {
+    "establish_preparation": (False, 1), "complete_preparation": (False, 2),
+    "reverse_preparation": (True, 1), "complete_reversed_preparation": (True, 2),
+}
+
+
+def ordered_control_groups(commands, groups, step, reverse):
+    if step not in (1, 2) or len(commands) != 3 + step or len(groups) != len(commands):
+        raise ValueError("Ordered comparison has an incomplete domain")
+    a, b = commands[1:3]
+    actual = commands[3:]
+    if commands[0] != b or (reverse and a == b) or list(actual) != ([b, a] if reverse else [a, b])[:step]:
+        raise ValueError("Ordered comparison changed the complete command sequence")
+    if len(set(groups[:3])) != 3:
+        raise ValueError("Ordered comparison reused a source confirmation group")
+    return len(set(groups)) == len(groups)
+
+
+def ordered_control_result(step, readable, outside, unchanged, same_endpoint):
+    if not readable:
+        return "pending", "ordered_control_unread"
+    if not outside:
+        return "resolved", "ordered_control_training_group"
+    if step == 1:
+        return "resolved", "ordered_input_observed" if unchanged else "ordered_input_changed"
+    return "resolved", "same_ordered_endpoint" if same_endpoint else "different_ordered_endpoint"
+
+
+def checked_ordered_control(contract, row, event, prior, response, receipt, prediction, groups,
+                            scope, visits, decision_at, check_at):
+    """Replay the three source commands and each actually reached step of AB or BA."""
+    from tests.bench.v14_computation_process import action_key, frame_identity
+
+    reverse, step = ORDERED_PREPARATIONS[contract["reason"]]
+    q = contract["public_query"]
+    plan = contract["subject"][4]
+    t = plan["trial"]
+    expected = dict(kind="ordered_control", window="ordered_receipts", question=contract["question"],
+                    trial=t, step=step, before=event["before_ref"], reads=plan["reads"])
+    if (contract["source"] != "relation" or contract["subject"][:2] != [contract["reason"], action_key(event["action"])]
+            or q != expected or row.get("public_query") != expected or plan["step"] != step
+            or t["reverse"] is not reverse or plan["before"] != q["before"] or t["history"] != scope
+            or plan["scope"] != t["consumer"] or plan["context"] != t["context"] or
+            prediction["predicted_values"].get("question-" + q["question"]) != contract):
+        raise ValueError("Ordered experiment changed its frozen commands, question or scope")
+    source_refs = [t["control"], t["prefix"], t["consumer"]]
+    control, prefix, consumer = [receipt(ref) for ref in source_refs]
+    origin, control_before, entry = [receipt(t[k]) for k in ("origin", "control_before", "entry")]
+    a, b = prefix[0]["action"], consumer[0]["action"]
+    left, right = (b, a) if reverse else (a, b)
+    target = (check_at(t["consumer"]).get("public_relation_feedback") or {}).get("producer") or {}
+    if (prefix[0]["before_ref"] != t["origin"] or consumer[0]["before_ref"] != t["prefix"]
+            or control[0]["before_ref"] != t["control_before"] or control[0]["action"] != b
+            or not control[0]["sequence"] < prefix[0]["sequence"] < consumer[0]["sequence"]
+            <= entry[0]["sequence"] < event["sequence"] or reverse and a == b
+            or plan["first"] != left or plan["next"] != right or event["action"] != (left if step == 1 else right)
+            or target.get("key") != plan["producer"] or not set(target["relations"]) <= set(plan["sought"])
+            or any(response_context(o) != t["context"] or o["state"] != "NOT_FINISHED"
+                   or any(o[k] != prior[k] for k in ("game_id", "guid"))
+                   or any(command["id"] not in o["available_actions"] for command in (a, b))
+                   for _, o in (control_before, origin, entry, prefix))
+            or any((decision_at(ref).get("public_relation_task") or {}).get("intent") == "test_rebound_omission"
+                   for ref in source_refs)):
+        raise ValueError("Ordered preparation lost its matched omission, source or public input")
+
+    def history(before):
+        values, refs = [], []
+        for _ in range(scope["width"]):
+            r, raw = receipt(before)
+            previous = r["before_ref"]
+            if not previous or not transition_condition_continuous(r, receipt(previous)[1], raw):
+                break
+            key = action_key(r["action"])
+            if scope["receipts"]:
+                key = [key, semantic_digest([response_context(raw), [frame_identity(f) for f in raw["frame"][:-1]]])]
+            values.append(key)
+            refs.append(before)
+            before = previous
+        return values[::-1], refs[::-1]
+
+    histories = [history(t[key]) for key in ("control_before", "origin", "entry")]
+    reads = list(dict.fromkeys([t["control_before"], t["control"], t["origin"], t["prefix"], t["consumer"],
+                                *(ref for _, refs in histories for ref in refs), t["entry"], q["before"]]))
+    if (not histories[0][0] == histories[1][0] == histories[2][0] or reads != q["reads"]
+            or not set(reads) <= set(prediction["event_reads"])
+            or histories[0][1] and control_before[0]["action"] == a):
+        raise ValueError("Ordered preparation compared unlike histories or lost a required read")
+
+    def read(pair, before):
+        return receipt_window_counts(pair[0], before[1], pair[1], include_edits=True)
+
+    def readable(pair, result):
+        return pair[1]["state"] == "NOT_FINISHED" and result["final_changes"] is not None
+
+    def unchanged(result):
+        return result["same_context"] and all(v == 0 for v in result["changes"])
+
+    original = dict(control=read(control, control_before), prefix=read(prefix, origin), consumer=read(consumer, prefix))
+    if (not all(readable(pair, original[key]) for pair, key in zip((control, prefix, consumer), original))
+            or not unchanged(original["control"]) or not unchanged(original["prefix"]) or unchanged(original["consumer"])
+            or len({groups[ref] for ref in source_refs}) != 3):
+        raise ValueError("Ordered preparation used unread, dependent or non-contrasting evidence")
+
+    for ref in visits:
+        if ref in source_refs or ref == event["event_id"]:
+            continue
+        other = receipt(ref)
+        if other[0]["action"] != b or (decision_at(ref).get("public_relation_task") or {}).get("intent") == "test_rebound_omission":
+            continue
+        before = receipt(other[0]["before_ref"])
+        past, earlier = history(other[0]["before_ref"])
+        if earlier and before[0]["action"] == a:
+            origin_ref = before[0]["before_ref"]
+            if (history(origin_ref)[0] != histories[0][0] or not unchanged(read(before, receipt(origin_ref)))):
+                continue
+            if (not readable(other, read(other, before)) or response_context(other[1]) != response_context(consumer[1])
+                    or other[1]["frame"][:-1] != consumer[1]["frame"][:-1]):
+                raise ValueError("Ordered preparation ignored a contrary joint response")
+        elif past == histories[0][0]:
+            result = read(other, before)
+            if not readable(other, result) or not unchanged(result):
+                raise ValueError("Ordered preparation ignored an effect without its prefix")
+
+    latest = (event, response)
+    initial = latest if step == 1 else receipt(q["before"])
+    if initial[0]["before_ref"] != t["entry"] or initial[0]["action"] != left:
+        raise ValueError("Ordered experiment did not start at its declared input")
+    initial_read = read(initial, entry)
+    if step == 2:
+        previous = check_at(q["before"])["question_settlement"]["questions"]
+        carried = [p for p in previous if (p.get("public_query") or {}).get("kind") == "ordered_control"
+                   and p["public_query"]["trial"] == t and p["public_query"]["step"] == 1
+                   and p["reason"] == "ordered_input_observed"]
+        if (len(carried) != 1 or not unchanged(initial_read) or initial[1] != prior
+                or plan["event"] != q["before"]):
+            raise ValueError("Ordered continuation lost its actual first intervention")
+        source_refs.append(q["before"])
+    refs = [*source_refs, event["event_id"]]
+    outside = ordered_control_groups([action_key(receipt(ref)[0]["action"]) for ref in refs],
+                                     [groups[ref] for ref in refs], step, reverse)
+    actual = receipt_window_counts(event, prior, response, include_edits=True)
+    complete = readable(latest, actual)
+    same = response_context(response) == response_context(consumer[1]) if step == 2 and complete else None
+    same_trace = same and response["frame"][:-1] == consumer[1]["frame"][:-1]
+    observed = dict(**original, initial=initial_read, followup=actual if step == 2 else None,
+                    outside=outside, same_endpoint=same, same_response=same_trace, causal_status="unresolved")
+    if row.get("observed") != observed:
+        raise ValueError("Ordered experiment changed the actual phase reads or overclaimed causal attribution")
+    return ordered_control_result(step, complete, outside, unchanged(actual), same)
+
+
 def recovering_phase_material(event, prior, response):
     frames = response["frame"]
     if len(frames) < 2 or receipt_boundary(event, prior, response) != "continuous":
@@ -6509,6 +6660,122 @@ def checked_frontier_continuation(decision, check, event, answers, continuations
     return selected
 
 
+def reduced_history_key(basis, history):
+    old = basis["before_scope"]
+    values = history[-old["width"]:] if old["width"] else []
+    complete = basis["after_scope"]["receipts"]
+    if complete and not old["receipts"]:
+        values = [pair[0] for pair in values]
+    extra = []
+    for col in basis["selected"]:
+        if col["lag"] > len(history):
+            extra.append(None)
+            continue
+        cell = history[-col["lag"]]
+        extra.append(cell[int(col["field"] == "response")] if complete else cell)
+    return [values, extra]
+
+
+def verified_history_transfer(coverage, context, scope, known, receipt, available):
+    """Recompute the first eligible unseen cell from the uncompressed, earlier observations."""
+    from tests.bench.v14_computation_process import response_context
+
+    basis, original = known
+    if basis["after_scope"] != scope:
+        raise ValueError("Sparse history cell changed its suffix after qualification")
+    live, prefixes = coverage.suffix(coverage.previous, scope)
+    key = reduced_history_key(basis, live)
+    matches = defaultdict(list)
+    tried = set()
+    for ref in coverage.contexts[context]:
+        previous, binding, _ = coverage.rows[ref]
+        command = tuple(binding)
+        if command[0] not in available:
+            continue
+        history, reads = coverage.suffix(previous, scope)
+        if history == live:
+            tried.add(command)
+        elif reduced_history_key(basis, history) == key:
+            matches[command].append((ref, history, reads))
+    for command in sorted(matches.keys()-tried):
+        inputs = matches[command]
+        outputs = []
+        reads = set(original)
+        for ref, _, prior in inputs:
+            event, after = receipt(ref)
+            _, before = receipt(event["before_ref"])
+            outputs.append([response_context(after), after["state"], after["levels_completed"] > before["levels_completed"]])
+            reads.update([ref, event["before_ref"], *prior])
+        if any(v != outputs[0] for v in outputs):
+            continue
+        sources = [r[0] for r in inputs]
+        transfer = dict(basis=basis, key=key, sources=sources, training=sorted(reads), reads=sorted(reads.union(prefixes)))
+        return dict(context=context, current=live, comparison=inputs[0][1], action=receipt(sources[0])[0]["action"],
+                    source=sources[0], answer="unknown", observed_response=outputs[0],
+                    scope="observed_history_matrix", transfer=transfer)
+    return None
+
+
+def checked_history_transfer_offers(decision, coverage, context, scope, known, receipt, available):
+    from tests.bench.v14_computation_process import digest
+
+    def matrix(p):
+        return (p["source"] == "relation" and p["reason"] == "test_history_response" and
+                isinstance(p["subject"][-1], dict) and p["subject"][-1].get("scope") == "observed_history_matrix")
+
+    offers = [p for p in decision["task_arbitration"]["candidates"] if matrix(p)]
+    contracts = [c for c in decision["question_contracts"] if matrix(c)]
+    if not offers and not contracts:
+        return {}
+    expected = None if known is None else verified_history_transfer(coverage, context, scope, known, receipt, available)
+    for p in [*offers, *contracts]:
+        supplied = p["subject"][-1]
+        if expected is None:
+            if "transfer" in supplied or (p.get("public_query") or {}).get("kind") == "history_projection":
+                raise ValueError("A disproved history shortcut re-entered service")
+        else:
+            act = expected["action"]
+            basis = expected["transfer"]["basis"]
+            domain = ["history_projection", context, basis["cutoff"], basis["proof"], expected["current"],
+                      [act["id"], act.get("x", -1), act.get("y", -1)], expected["observed_response"]]
+            question = hashlib.sha256(json.dumps(["relation", domain], separators=(",", ":")).encode()).hexdigest()
+            if digest(supplied) != digest(expected) or p["action"] != act or p["question"] != question:
+                raise ValueError("A history experiment omitted a source, rival or earlier applicable command")
+    if expected is None:
+        return {}
+    results = {}
+    for c in contracts:
+        q = c["question"]
+        if (not any(p["question"] == q for p in offers) or
+                c.get("public_query") != dict(kind="history_projection", window="final", question=q, obligation=expected)):
+            raise ValueError("History forecast is missing its original service contract")
+        results[q] = expected
+    return results
+
+
+def checked_history_transfer_answer(contract, row, event, prior, response, prediction, transfers, groups):
+    from tests.bench.v14_computation_process import response_context
+
+    q = contract["question"]
+    original = transfers.get(q)
+    if (original is None or contract["public_query"] != row.get("public_query") or
+            prediction["predicted_values"].get("question-"+q) != contract or
+            not set(original["transfer"]["reads"]) <= set(prediction["event_reads"])):
+        raise ValueError("History experiment did not freeze its required prefix before dispatch")
+    actual = None
+    if receipt_boundary(event, prior, response) in ("continuous", "level_boundary"):
+        actual = [response_context(response), response["state"], response["levels_completed"] > prior["levels_completed"]]
+    outside = outside_confirmation_sources(groups, event["event_id"], original["transfer"]["training"])
+    if row["observed"] != dict(actual=actual, outside=outside):
+        raise ValueError("History experiment credited another group or public outcome")
+    if actual is None:
+        return "pending", "history_projection_unread"
+    if not outside:
+        return "resolved", "history_projection_training_group"
+    return "resolved", ("history_projection_supported" if actual == original["observed_response"]
+                         else "history_projection_refuted")
+
+
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
@@ -6516,7 +6783,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               output_proofs=None, output_observations=None, joint_certificate=None, output_learning=None,
                               control_use=None, control_uses=None, frontier_preparations=None, projected_distinctions=None,
                               role_bindings=None, residual_omission_readings=None, typed_control_validations=None,
-                              check_at=None):
+                              check_at=None, history_transfers=None, history_groups=None, ordered_controls=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -6752,6 +7019,18 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 expected = ("pending","requires_further_evidence" if selected else "needs_observation")
         elif source == "circuit" and legal and circuit_answer is not None:
             expected = circuit_answer(c,decision,check,event)
+        elif source=="relation" and c["reason"] in ORDERED_PREPARATIONS and ordered_controls is not None:
+            offers = [p for p in decision["task_arbitration"]["candidates"] if p["question"]==c["question"]]
+            if (not legal or (c.get("public_query") or {}).get("kind") != "ordered_control"
+                    or len(offers)!=1 or offers[0]["control"] is not False or offers[0]["subject"]!=subject):
+                raise ValueError("A delayed preparation lost its ordered experiment")
+            expected=checked_ordered_control(c,row,event,prior,response,receipt,prediction,history_groups,
+                                             *ordered_controls,decision_at,check_at)
+        elif (c.get("public_query") or {}).get("kind") == "ordered_control":
+            raise ValueError("Unexpected ordered preparation in a different service or session")
+        elif (c.get("public_query") or {}).get("kind") == "history_projection":
+            if history_transfers is not None:
+                expected = checked_history_transfer_answer(c,row,event,prior,response,prediction,history_transfers,history_groups)
         elif (source == "relation" and c["reason"] in ("test_history_response","prepare_history_response")
               and legal and history_answer is not None):
             expected = history_answer(c,decision,check,event)
@@ -11307,6 +11586,7 @@ def audit_game(public, game, *, window_snapshot=None):
                              if window_snapshot is None and sequence_phase_path.is_file() else {})
     sequence_phase_confirmations = []
     history_partitions = []
+    history_bases, history_projection_reads = {}, []
     frontier_visits = defaultdict(list)
     frontier_scopes = {}
     context_comparisons = {}
@@ -11484,6 +11764,13 @@ def audit_game(public, game, *, window_snapshot=None):
     carrier_version=closure_session.get("history_input_carrier_version",0)
     if type(carrier_version) is not int or carrier_version not in (0,1,2):
         raise ValueError("Unknown history carrier version")
+    ordered_version=closure_session.get("ordered_control_version",0)
+    if type(ordered_version) is not int or ordered_version not in (0,1):
+        raise ValueError("Unsupported ordered control session contract")
+    projection_version=closure_session.get("history_projection_version",0)
+    if (type(projection_version) is not int or projection_version not in (0,1) or
+            projection_version and carrier_version != 2):
+        raise ValueError("Unknown history projection protocol")
     refinement_version=closure_session.get("policy_conflict_refinement_version",0)
     if type(refinement_version) is not int or refinement_version not in (0,1,2):
         raise ValueError("Unsupported policy conflict refinement")
@@ -11703,8 +11990,20 @@ def audit_game(public, game, *, window_snapshot=None):
             preparation_census=(preparation_receipt_reader(frontier_visits,receipt,event["sequence"],
                 frontier_coverage,frontier_scopes)
                 if projected_distinction_version>=7 and (projected_preparation or projected_candidates) else None)
+            if (type(decision.get("history_projection_version",0)) is not int or
+                    decision.get("history_projection_version",0) != projection_version):
+                raise ValueError("History experiment changed its original dispatch version")
+            arb = decision.get("task_arbitration") or {}
+            if arb.get("preservation_requests") and (
+                    type(arb.get("preservation_feedback_version",0)) is not int or
+                    arb.get("preservation_feedback_version",0)!=closure_session.get("preservation_feedback_version",0)):
+                raise ValueError("A preservation request changed its comparison protocol")
+            history_transfers={}
             if frontier_coverage is not None:
                 scope=frontier_scopes.get(raw_context,{"width":1,"receipts":False})
+                if projection_version and "task_arbitration" in decision:
+                    history_transfers=checked_history_transfer_offers(decision,frontier_coverage,raw_context,
+                        scope,history_bases.get(raw_context),receipt,prior["available_actions"])
                 frozen_coverage=decision.get("context_coverage")
                 if frozen_coverage is not None and (frozen_coverage["history"]["scope"]!=scope or
                         ((check.get("coverage") or {}).get("domain") or {}).get("context_coverage") is None):
@@ -11729,6 +12028,22 @@ def audit_game(public, game, *, window_snapshot=None):
                         require_carrier=carrier_version>=1,require_columns=carrier_version==2)
                     history_partitions.append(history_input)
                 frontier_scopes[raw_context] = {"width":refinement["width"],"receipts":refinement["receipts"]}
+            if projection_version and refinement and frontier_coverage is not None:
+                history_bases.pop(raw_context,None)
+                columns=(history_input or {}).get("column_cover")
+                if columns and columns["status"]=="complete":
+                    from tests.bench.v14_computation_process import digest as history_digest
+
+                    basis=dict(kind="history_projection", cutoff=ref, before_scope=history_scope,
+                               after_scope=frontier_scopes[raw_context], proof=history_digest(columns),
+                               selected=[columns["columns"][i-1] for i in columns["proof"]["selected"]])
+                    training=set(visits)
+                    for sample in visits:
+                        previous_ref=frontier_coverage.rows[sample][0]
+                        _, suffix_refs=frontier_coverage.suffix(previous_ref,basis["after_scope"])
+                        training.update(suffix_refs)
+                        training.add(receipt(sample)[0]["before_ref"])
+                    history_bases[raw_context]=(basis,tuple(sorted(training)))
             history_reinterpretations+=checked_endpoint_history_reinterpretations(event,relation,receipt)
             coverage = check.get("coverage") or {}
             support,co_visible=None,[]
@@ -12019,7 +12334,15 @@ def audit_game(public, game, *, window_snapshot=None):
                     control_use=scoped_control,control_uses=scoped_controls,frontier_preparations=frontier_preparations,
                     projected_distinctions=projected_distinctions,role_bindings=role_bindings,
                     residual_omission_readings=residual_omission_readings,typed_control_validations=typed_control_validations,
-                    check_at=effect_check_at)
+                    check_at=effect_check_at,history_transfers=history_transfers,history_groups=control_groups,
+                    ordered_controls=(history_scope,visits) if ordered_version else None)
+                for question,experiment in history_transfers.items():
+                    if question not in verified_questions:
+                        raise ValueError("Sparse history experiment lost its own public settlement")
+                    transfer=experiment["transfer"]
+                    history_projection_reads.append(dict(event=ref,question=question,action=event["action"],
+                        source=transfer["basis"]["cutoff"],proof=transfer["basis"]["proof"],
+                        comparison=transfer["sources"],result=verified_questions[question][1]))
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified_questions.get(question["question"])
                     if outcome is None:
@@ -12126,6 +12449,8 @@ def audit_game(public, game, *, window_snapshot=None):
                     known = state if (state or {}).get("qualification") in ("observed_public_prefix", "witnessed_successor") else None
                     ctx = control_context(dict(context=dict(history=known)), decision, event, previous[0], prior, receipt)
                     window_rows[ref]["preservation_context"] = control_digest(ctx)
+                if history_transfers:
+                    window_rows[ref]["history_projection_reads"] = history_projection_reads[-len(history_transfers):]
                 if ref in forecasts:
                     window_rows[ref]["binary_forecasts"] = forecasts[ref]
                 if probe_audit["problems"] or probe_audit["reread"]:
@@ -12228,6 +12553,7 @@ def audit_game(public, game, *, window_snapshot=None):
         "projected_refutations":projected_refutations or {},
         "projected_receipt_learning":projected_learning_history,
         "history_input_recomputations":history_partitions,
+        "history_projection_reads":history_projection_reads,
         "cognitive_closure":dict(counts=dict(closure_counts),fixed_cut=action_closure_totals(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),
         "confirmed_resets": reset_count, "observed_public_contexts": len(available),

@@ -2,6 +2,7 @@ import unittest
 from itertools import permutations
 
 from scripts.v14_public_windows import binary_group_scores
+from scripts.v14_public_validation import reduced_history_key
 from tests.bench.v14_computation_process import binary_marginals, checked_history_columns
 
 
@@ -19,6 +20,20 @@ class HistoryTests(unittest.TestCase):
             checked_history_columns(points, old, dict(current, width=4))
         with self.assertRaises(ValueError):
             checked_history_columns([dict(p, output=p["fine"][0][0]) for p in points], old, current)
+
+    def test_transfer_projection(self):
+        basis = dict(before_scope=dict(width=1, receipts=False), after_scope=dict(width=3, receipts=True),
+                     selected=[dict(lag=1, field="response"), dict(lag=3, field="command")])
+        self.assertEqual(reduced_history_key(basis, []), [[], [None, None]])
+        for x in range(3):
+            for y in range(3):
+                for z in range(3):
+                    history = [[x, z], [z, z], [0, y]]
+                    self.assertEqual(reduced_history_key(basis, history), [[0], [y, x]])
+                    self.assertEqual(reduced_history_key(basis, history[1:]), [[0], [y, None]])
+        basis["before_scope"]["receipts"] = True
+        basis["selected"].pop(0)
+        self.assertEqual(reduced_history_key(basis, [[1, 3]]), [[[1, 3]], [None]])
 
     def test_joint_marginals(self):
         targets = [dict(domain=[0, 1]), dict(domain=[0, 1, 2]), dict(domain=[False, True])]

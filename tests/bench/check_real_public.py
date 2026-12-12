@@ -665,7 +665,8 @@ def checked_preserving_choice(rows, order, counts, leaders, offers, ready, arbit
         if (row["goal"]["guaranteed"] == root["guaranteed"] and counts[key] == counts[tuple(baseline["action"])]
                 and p["source"] == "public_goal" and p["control"] and p.get("root_consequence") == row["goal"]):
             tied.append(row)
-    if baseline not in tied:
+    require_comparison = arbitration.get("preservation_feedback_version") == 1
+    if (require_comparison and len(tied) < 2) or baseline not in tied:
         return None
     live = {p["question"]: p for p in offers if p["question"] in ready and p["control"]
             and (p.get("control_use") or {}).get("mode") == "adopt"}
@@ -687,6 +688,8 @@ def checked_preserving_choice(rows, order, counts, leaders, offers, ready, arbit
             missing = [i for i, r in enumerate(needs, 1) if r["action"]["id"] not in common]
             readings.append(dict(action=row["action"], states=states, missing=missing))
         preserved = [r["action"] for r in readings if not r["missing"]]
+        if require_comparison and not preserved:
+            continue
         return dict(id=request["id"], window=request["window"], baseline=baseline["action"],
                     winner=preserved[0] if preserved else baseline["action"], readings=readings, predicted=bool(preserved))
     return None

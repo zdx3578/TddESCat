@@ -120,6 +120,114 @@ function same_relation_response(a,b)
     end
 end
 
+function readable_ordered_response(row)
+    pattern=row.effects.pattern
+    return !isnothing(pattern) && pattern.boundary==:continuous && !row.advanced &&
+        row.state=="NOT_FINISHED" && !isempty(pattern.windows) && all(w->w.alignment==:aligned,pattern.windows)
+end
+
+"""An unchanged A followed by an effect of B has a usable omission only
+when B alone was unchanged at the same public input and history *before A*.
+Recompute on use. A later B-alone effect or a different AB response makes
+this contrast unsuitable for a new preparation or a policy edge."""
+function delayed_control(agenda,index)
+    consumer=agenda.samples[index]
+    i=consumer.preceding
+    i>0 || return nothing
+    prefix=agenda.samples[i]
+    prefix.unchanged && !consumer.unchanged && prefix.attempt==consumer.attempt &&
+        prefix.context==consumer.context && relation_ref(prefix)==consumer.effects.before_id &&
+        readable_ordered_response(prefix) && readable_ordered_response(consumer) || return nothing
+    rebound=agenda.uses.rebound_receipts
+    (i in rebound || index in rebound) && return nothing
+    groups=(relation_trial_origin(agenda,i),relation_trial_origin(agenda,index))
+    allunique(groups) || return nothing
+    context=prefix.context
+    cell=public_history_cell(agenda,context,prefix.preceding)
+    a,b=action_key(prefix.effects.action),action_key(consumer.effects.action)
+    control=nothing
+    for j in get(agenda.visits,(context,b),Int[])
+        (j==index || j==i || j in rebound) && continue
+        other=agenda.samples[j]
+        if previous_key(agenda,other.preceding)==a
+            previous=agenda.samples[other.preceding]
+            previous.unchanged && previous.context==context &&
+                relation_history_key(agenda,context,previous.preceding)==cell.value || continue
+            readable_ordered_response(other) && other.receipt==consumer.receipt || return nothing
+        elseif relation_history_key(agenda,context,other.preceding)==cell.value
+            readable_ordered_response(other) && other.unchanged || return nothing
+            if j<i && relation_trial_origin(agenda,j) ∉ groups
+                control=j
+            end
+        end
+    end
+    isnothing(control) && return nothing
+    baseline=agenda.samples[control]
+    prior=public_history_cell(agenda,context,baseline.preceding)
+    reads=unique([relation_refs(baseline);relation_refs(prefix);relation_refs(consumer);prior.reads;cell.reads])
+    return (;control,cell,reads)
+end
+
+"""The first three columns are B alone and the witnessed AB. Compare
+only the part of AB or BA actually reached. Group aliases are not new trials."""
+function ordered_control_groups(commands,groups,step,reverse)
+    step in (1,2) && length(commands)==length(groups)==3+step ||
+        error("Ordered contrast changed its arity")
+    b,a=commands[1],commands[2]
+    b==commands[3] && (!reverse || a!=b) && commands[4]==(reverse ? b : a) &&
+        (step==1 || commands[5]==(reverse ? a : b)) && allunique(groups[1:3]) ||
+        error("Ordered contrast substituted a command or its omission group")
+    return allunique(groups)
+end
+
+function ordered_control_status(step,readable,outside,unchanged,same_endpoint)
+    !readable && return (:pending,:ordered_control_unread)
+    !outside && return (:resolved,:ordered_control_training_group)
+    step==1 && return (:resolved,unchanged ? :ordered_input_observed : :ordered_input_changed)
+    return (:resolved,same_endpoint ? :same_ordered_endpoint : :different_ordered_endpoint)
+end
+
+function ordered_control_readings(agenda,contracts)
+    answers=Dict{String,NamedTuple}()
+    for c in contracts
+        q=get(c,:public_query,nothing)
+        !isnothing(q) && q.kind==:ordered_control || continue
+        plan=c.subject[5]
+        trial=q.trial
+        current=length(agenda.samples)
+        consumer=agenda.samples[plan.index]
+        prefix=agenda.samples[consumer.preceding]
+        baseline=agenda.samples[plan.control]
+        row=agenda.samples[current]
+        start=q.step==1 ? current : row.preceding
+        initial=agenda.samples[start]
+        a,b=prefix.effects.action,consumer.effects.action
+        left,right=trial.reverse ? (b,a) : (a,b)
+        plan.control<consumer.preceding<plan.index<start && relation_ref(prefix)==trial.prefix &&
+            relation_ref(consumer)==trial.consumer && relation_ref(baseline)==trial.control &&
+            baseline.effects.action==b && prefix.effects.before_id==trial.origin &&
+            baseline.effects.before_id==trial.control_before && consumer.effects.before_id==trial.prefix &&
+            initial.effects.before_id==trial.entry && initial.effects.action==left &&
+            row.effects.before_id==q.before && row.effects.action==c.action &&
+            (q.step==1 || (initial.unchanged && relation_ref(initial)==q.before && c.action==right)) ||
+            error("Ordered comparison lost its original commands or contiguous entry")
+        indices=[plan.control,consumer.preceding,plan.index,start]
+        q.step==2 && push!(indices,current)
+        outside=ordered_control_groups([action_key(agenda.samples[k].effects.action) for k in indices],
+            [relation_trial_origin(agenda,k) for k in indices],q.step,trial.reverse)
+        read(r)=isnothing(r.effects.pattern) ? nothing : receipt_window_counts(r.effects.pattern;include_edits=true)
+        readable=readable_ordered_response(row)
+        same_endpoint=readable && q.step==2 ? row.next_context==consumer.next_context : nothing
+        same_response=readable && q.step==2 ? row.receipt==consumer.receipt : nothing
+        status,reason=ordered_control_status(q.step,readable,outside,row.unchanged,same_endpoint)
+        observed=(;control=read(baseline),prefix=read(prefix),consumer=read(consumer),
+            initial=read(initial),followup=q.step==2 ? read(row) : nothing,outside,
+            same_endpoint,same_response,causal_status=:unresolved)
+        answers[c.question]=(;status,reason,observed)
+    end
+    return answers
+end
+
 function withdraw_omitted_outcomes!(agenda,index)
     counter = agenda.samples[index]
     withdrawn = NamedTuple[]

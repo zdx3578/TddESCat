@@ -2146,6 +2146,7 @@ class Fairness:
         self.endpoint_pending={}
         self.history_pending=set()
         self.branch_prefix={}
+        self.ordered_prefix=None
 
     def endpoint_blockers(self, candidates, current):
         blockers = {q: "endpoint_binding_or_models_unavailable" for q in self.endpoint_pending.keys() - current}
@@ -2187,6 +2188,14 @@ class Fairness:
         expected.update(priority)
         continued=set(projected_continuations)
         for p in offers:
+            if p["source"]=="relation" and p["reason"] in ("complete_preparation","complete_reversed_preparation"):
+                plan=p["subject"][4] or {}
+                if "trial" in plan:
+                    verify(self.ordered_prefix==(event["before_ref"],plan["trial"],plan["first"],p["action"]) and
+                           plan["event"]==plan["before"]==event["before_ref"] and plan["step"]==2 and
+                           plan["next"]==p["action"] and plan["trial"]["reverse"]==(p["reason"]=="complete_reversed_preparation"),
+                           "An ordered continuation lacks the actual first intervention")
+                    continued.add(p["question"])
             if arb.get("action_comparison_version")==3 and "receipt_goal" in p:
                 verify(p==arb["baseline"] and p["source"]=="base" and p["control"] and p.get("model_outputs"),
                        "A receipt-backed continuation lost its controlling baseline")
@@ -2298,7 +2307,14 @@ class Fairness:
         policies={c["question"]:c["frontier_preparation"] for c in claims if "frontier_preparation" in c
                   and "policy_sha256" in c["frontier_preparation"]}
         self.branch_prefix={}
+        self.ordered_prefix=None
+        task=decision.get("public_relation_task") or {}
+        order=task["obligation"] if task.get("intent") in ("establish_preparation","reverse_preparation") else {}
         for row in settled.get("questions",()):
+            q=row.get("public_query") or {}
+            if (q.get("kind")=="ordered_control" and q["step"]==1 and row["reason"]=="ordered_input_observed"
+                    and q["trial"]==order.get("trial") and order["first"]==event["action"]):
+                self.ordered_prefix=(event["event_id"],q["trial"],order["first"],order["next"])
             answer=row.get("frontier_preparation_answer") or {}
             if row["question"] in policies and answer.get("status")=="confirmed":
                 proof=policies[row["question"]]

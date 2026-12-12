@@ -718,6 +718,9 @@ def compare_runtime_diagnosis(public, snapshot, report):
     session_path = Path("learning/session.json")
     session = json.loads(read_public_file(public, session_path)[0]) if (public / session_path).is_file() else {}
     version = session.get("self_diagnosis_version", 0)
+    feedback_version = session.get("preservation_feedback_version", 0)
+    if type(feedback_version) is not int or feedback_version not in (0, 1) or (feedback_version and version != 3):
+        raise ValueError("Unsupported preservation feedback protocol")
     if version == 0:
         return dict(status="predates_runtime_diagnosis")
     if type(version) is not int or version not in (1, 2, 3):
@@ -801,6 +804,10 @@ def compare_runtime_diagnosis(public, snapshot, report):
             for read in (checked_window_consumer(action,requests),checked_window_history_consumer(public,action,requests),
                          checked_preservation_consumer(action,requests) if version>=3 else None):
                 if read:
+                    if (feedback_version and read.get("owner") == "preservation"
+                            and read["status"] in ("unread", "preparation_pending")):
+                        scope["waiting"].append(read)
+                        continue
                     scope["consumers"].append(read)
                     consumed.add(read["id"])
                     del requests[read["id"]]

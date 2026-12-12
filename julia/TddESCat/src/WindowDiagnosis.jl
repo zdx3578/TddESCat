@@ -182,7 +182,8 @@ function preserving_root_choice(rows,order,counts,leaders,offers,ready,inputs)
         row.goal.guaranteed==root.guaranteed && counts[row.action]==counts[baseline.action] &&
             p.source==:public_goal && p.control && get(p,:root_consequence,nothing)==row.goal
     end
-    i in tied || return nothing
+    require_comparison=get(inputs,:preservation_feedback_version,1)==1
+    (!require_comparison || length(tied)>=2) && i in tied || return nothing
     available=Set((p.question,p.control_use.scope,p.control_use.grant,action_key(p.action)) for p in offers
         if p.question in ready && p.control && hasproperty(p,:control_use) && p.control_use.mode==:adopt)
     for request in requests
@@ -198,6 +199,7 @@ function preserving_root_choice(rows,order,counts,leaders,offers,ready,inputs)
             (;row.action,states,missing)
         end
         keep=findfirst(r->isempty(r.missing),readings)
+        require_comparison && isnothing(keep) && continue
         winner=isnothing(keep) ? baseline.action : readings[keep].action
         return (;id=request["id"],window=request["window"],baseline=baseline.action,winner,readings,
             predicted=!isnothing(keep))
@@ -406,7 +408,7 @@ function finalized_window_request_feedback(store,finished)
     return summarize_window_request_feedback(check)
 end
 
-function settled_diagnosis_requests(store,progress,old)
+function settled_diagnosis_requests(store,progress,old;preservation_feedback_version=0)
     (isnothing(old) || isempty(old["pending_requests"])) && return old
     consumed=NamedTuple[]
     outstanding=Dict(r["id"]=>r for r in old["pending_requests"])
@@ -417,6 +419,11 @@ function settled_diagnosis_requests(store,progress,old)
                     ("preservation",get(summary,:preservation,nothing)))
                 isnothing(feedback) && continue
                 id=feedback.id
+                if preservation_feedback_version==1 && owner=="preservation" && feedback.status in ("unread","preparation_pending")
+                    get(get(outstanding,id,Dict()),"owner",nothing)==owner ||
+                        error("Pending preparation has no live preservation request")
+                    continue
+                end
                 request=pop!(outstanding,id,nothing)
                 !isnothing(request) && request["owner"]==owner || error("Diagnosis consumed an unavailable request")
                 push!(consumed,(;id,window=request["window"],owner,event=finished.event,
@@ -504,7 +511,8 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     isnothing(progress) && return nothing
     version=get(run,:diagnosis_version,0)
     version in (1,2,3) || return nothing
-    old=prior===nothing ? nothing : settled_diagnosis_requests(store,progress,get(prior,"self_diagnosis",nothing))
+    old=prior===nothing ? nothing : settled_diagnosis_requests(store,progress,get(prior,"self_diagnosis",nothing);
+        preservation_feedback_version=get(run,:preservation_feedback_version,0))
     if !(phase in ("settled","cognitive_timeout","cognitive_failure")) ||
             event["action"]["id"]==0 && progress.counts["N"]>0 && !get(run,:diagnosis_final,false)
         return old

@@ -1283,6 +1283,63 @@ function phase_response_experiments(agenda,obs,decision,context;reader=phase_res
     return NamedTuple[]
 end
 
+function ordered_preparation_offers!(offers,agenda,obs,context,before)
+    isnothing(before) && return
+    delayed=get(agenda.delayed,context,())
+    isempty(delayed) && return
+    live=public_history_cell(agenda,context,agenda.previous)
+    examined=Set{Tuple}()
+    for (index,producer) in Iterators.reverse(delayed)
+        row=agenda.samples[index]
+        prefix=agenda.samples[row.preceding]
+        a,b=prefix.effects.action,row.effects.action
+        a["id"] in obs.available_actions && b["id"] in obs.available_actions || continue
+        identity=(action_key(a),action_key(b),producer)
+        identity in examined && continue
+        relation_history_key(agenda,context,prefix.preceding)==live.value || continue
+        witness=delayed_control(agenda,index)
+        isnothing(witness) && continue
+        sought=copy(agenda.producers[producer].relations)
+        all(producer in agenda.by_relation[relation] for relation in sought) || continue
+        push!(examined,identity)
+        baseline=agenda.samples[witness.control]
+        reads=unique([witness.reads;live.reads;before])
+        for reverse in (false,true)
+            reverse && a==b && continue
+            first,next=reverse ? (b,a) : (a,b)
+            observed_failure(agenda,context,action_key(first),agenda.previous) && continue
+            route=(context,(:reversed_preparation,agenda.attempt,index),action_key(first))
+            (reverse ? route in agenda.relation_replays : (agenda.attempt,context,index) in agenda.preparations) && continue
+            trial=(;reverse,origin=prefix.effects.before_id,prefix=relation_ref(prefix),consumer=relation_ref(row),
+                control_before=baseline.effects.before_id,control=relation_ref(baseline),entry=before,
+                history=(;live.scope.width,live.scope.receipts),context)
+            obligation=(;context,first,next,producer,sought,reads,index,witness.control,step=1,
+                trial,before,scope=trial.consumer)
+            intent=reverse ? :reverse_preparation : :establish_preparation
+            push!(offers,(;action=first,intent,tests=NamedTuple[],reads,obligation))
+        end
+    end
+end
+
+function ordered_preparation_followup!(offers,agenda,obs,decision,plan,context,before;meters,condition_view)
+    plan.context==context && plan.event==before && agenda.previous!=0 || return
+    row=agenda.samples[agenda.previous]
+    row.unchanged && relation_ref(row)==before && row.effects.before_id==plan.trial.entry &&
+        row.effects.action==plan.first && plan.next["id"] in obs.available_actions || return
+    witness=delayed_control(agenda,plan.index)
+    !isnothing(witness) && witness.control==plan.control || return
+    cell=public_history_cell(agenda,context,row.preceding)
+    cell.value==witness.cell.value && plan.trial.history==(;cell.scope.width,cell.scope.receipts) || return
+    observed_failure(agenda,context,action_key(plan.next),agenda.previous) && return
+    reverse=plan.trial.reverse
+    tests=reverse ? NamedTuple[] : prepare_relation_tests(agenda,context,obs,decision.groups,plan.next;meters,condition_view)
+    reverse || any(t->t.key==plan.producer && t.scope==:bound,tests) || return
+    intent=reverse ? :complete_reversed_preparation : :complete_preparation
+    reads=unique([plan.reads;before])
+    obligation=merge(plan,(;step=2,reads,before))
+    push!(offers,(;action=plan.next,intent,tests,reads,obligation))
+end
+
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
                              circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing,
                              role_control_index=nothing,click_sites=nothing,joint_roles=false,phase_responses=true,
@@ -1395,28 +1452,11 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
                     end
                 end
             end
-        elseif !isnothing(prior) && prior.unchanged && context == plan.context &&
-                prior.effects.action == plan.first && plan.next["id"] in obs.available_actions
-            tests = prepare_relation_tests(agenda,context,obs,decision.groups,plan.next;meters,condition_view)
-            if any(test->test.key == plan.producer && test.scope == :bound,tests)
-                push!(offers,(;action=plan.next,intent=:complete_preparation,tests,reads=plan.reads,obligation=plan))
-            end
+        elseif hasproperty(plan,:trial)
+            ordered_preparation_followup!(offers,agenda,obs,decision,plan,context,before_ref;meters,condition_view)
         end
     end
-    for (index,producer) in get(agenda.delayed,context,Tuple{Int,String}[])
-        row = agenda.samples[index]
-        prefix = agenda.samples[row.preceding]
-        key = (agenda.attempt,context,index)
-        key in agenda.preparations && continue
-        prefix.effects.action["id"] in obs.available_actions && row.effects.action["id"] in obs.available_actions ||
-            continue
-        sought = agenda.producers[producer].relations
-        all(producer in agenda.by_relation[relation] for relation in sought) || continue
-        reads = unique([relation_refs(prefix);relation_refs(row)])
-        obligation = (;context,first=prefix.effects.action,next=row.effects.action,producer,sought,reads,index)
-        push!(offers,(;action=prefix.effects.action,intent=:establish_preparation,tests=NamedTuple[],
-            reads,obligation))
-    end
+    ordered_preparation_offers!(offers,agenda,obs,context,before_ref)
     append!(offers,prepare_outcome_relations(agenda,obs,decision,context;meters,condition_view))
     for choice in supplied
         comparison = get(choice,:effect_experiment,nothing)
@@ -1883,10 +1923,20 @@ function finish_relation_dispatch!(agenda,proposal;feedback=nothing)
     elseif proposal.intent == :explore_observed_frontier_path && hasproperty(proposal,:revises_failure) &&
             !isnothing(feedback) && feedback.result == :established
         agenda.restart = restart
-    elseif proposal.intent == :establish_preparation
+    elseif proposal.intent in (:establish_preparation,:reverse_preparation)
         plan = proposal.obligation
-        push!(agenda.preparations,(agenda.attempt,plan.context,plan.index))
-        agenda.preparing = plan
+        hasproperty(plan,:trial) || return
+        if proposal.intent==:reverse_preparation
+            push!(agenda.relation_replays,(plan.context,(:reversed_preparation,agenda.attempt,plan.index),action_key(plan.first)))
+        else
+            push!(agenda.preparations,(agenda.attempt,plan.context,plan.index))
+        end
+        row=last(agenda.samples)
+        source=agenda.samples[plan.index]
+        row.unchanged && readable_ordered_response(row) && row.effects.before_id==plan.before &&
+            row.effects.action==plan.first && all(i->relation_trial_origin(agenda,i)!=relation_trial_origin(agenda,length(agenda.samples)),
+                (plan.control,source.preceding,plan.index)) || return
+        agenda.preparing=merge(plan,(event=relation_ref(row),))
     elseif proposal.intent in (:establish_outcome_relation,:continue_outcome_preparation) &&
             !isnothing(feedback) && feedback.result == :established
         row = last(agenda.samples)

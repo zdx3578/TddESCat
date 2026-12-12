@@ -350,7 +350,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
                           action_comparison=false,action_tradeoffs=false,control_collection=false,
                           protect_opportunities=false,remaining_actions=typemax(Int),
-                          construction_offers=(),window_history=nothing,coverage_service=false,preservation=())
+                          construction_offers=(),window_history=nothing,coverage_service=false,preservation=(),preservation_feedback_version=1)
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
     scientific_tests = Dict{String,Vector{NamedTuple}}()
@@ -710,6 +710,10 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             frontier_preparation_identity(preparation)
         elseif !isnothing(continuation)
             (:future_sequence,continuation)
+        elseif task.intent==:test_history_response && hasproperty(obligation,:transfer)
+            basis=obligation.transfer.basis
+            (:history_projection,obligation.context,basis.cutoff,basis.proof,obligation.current,
+                action_key(task.action),obligation.observed_response)
         elseif task.intent==:prepare_history_response
             (task.intent,obligation.model_ref,obligation.column,obligation.prefix,obligation.step)
         else
@@ -739,7 +743,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
         scientific=isnothing(science_scope) || source!=:relation || task.intent!=:test_concrete_effect ? nothing :
             bound_effect_question(get(task,:obligation,nothing),get(task,:tests,()))
-        control=isnothing(scoped) ? qualified && task.intent in (:recover_confirmed_progress,:continue_outcome_relation,:complete_preparation) :
+        control=isnothing(scoped) ? qualified && (task.intent in (:recover_confirmed_progress,:continue_outcome_relation) ||
+            task.intent==:complete_preparation && !hasproperty(obligation,:trial)) :
             !isnothing(scoped.grant)
         add(source,task.action,string(task.intent),subject;identity=domain,measure,available=ready,scientific,control,
             separation=max(get(task,:separation,0),get(task,:intent,nothing) == :distinguish_response_model ? 1 : 0),
@@ -852,6 +857,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     function continues_branch(p)
         protect_opportunities && hasproperty(p,:receipt_goal) && return true
         p.question in visual_continuations && return true
+        p.source==:relation && p.reason in ("complete_preparation","complete_reversed_preparation") &&
+            hasproperty(p.subject[5],:trial) && return true
         hasproperty(p,:capability) && !isnothing(p.capability.previous) && return true
         hasproperty(p,:goal_continuation) && return true
         projected=get(p,:projected_distinction,nothing)
@@ -895,7 +902,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     coverage_start=coverage_service && fresh && isempty(priority) && isempty(branch_continuations) &&
         !any(p->p.question in round_ready && p.control,available) &&
         any(p->p.question in round_ready && unexplored_command_offer(p),available)
-    comparison_inputs=(;preservation,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
+    comparison_inputs=(;preservation,preservation_feedback_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
         coverage_start,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
         remaining=remaining_actions)

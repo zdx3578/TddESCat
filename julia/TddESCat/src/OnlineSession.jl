@@ -175,7 +175,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage",
                  "action_domain_coverage_version", "abstract_query_obligations", "receipt_endpoint_reuse_version",
-                 "action_object_contract_version", "history_input_carrier_version")
+                 "action_object_contract_version", "history_input_carrier_version", "history_projection_version")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -471,7 +471,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             frontier_options!(exploration_frontier,relation_context(obs),decision.ranked,intervention)
             refined = frontier_observe!(exploration_frontier,relations;
                 dynamic_interpretations=get(ticket,:action_object_contract_version,0)>=5,
-                minimal_history=get(decision_record,"history_input_carrier_version",0)==2)
+                minimal_history=get(decision_record,"history_input_carrier_version",0)==2,
+                project_history=get(decision_record,"history_projection_version",0)==1)
             coverage=get(decision_record,"context_coverage",nothing)
             gain=frontier_binding_gain(exploration_frontier,relations,coverage;changes=learning_changes)
             isnothing(gain) || (observation=merge(observation,(frontier_binding_gain=gain,)))
@@ -908,8 +909,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             initial=receipt_window_counts(before_regions.pattern),followup=receipt_window_counts(after_regions.pattern;endpoint_view))
         public_results=merge(public_results,(;delayed_response))
     end
+    ordered_controls=ordered_control_readings(relations,contracts)
+    isempty(ordered_controls) || (public_results=merge(public_results,(;ordered_controls)))
     rebound_responses=rebound_response_readings(relations,contracts,after_regions.pattern;endpoint_view)
     isempty(rebound_responses) || (public_results=merge(public_results,(;rebound_responses)))
+    history_transfers=history_transfer_readings(contracts,resulting.observation,confirmations.seen,event["event_id"],boundary)
+    isempty(history_transfers) || (public_results=merge(public_results,(;history_transfers)))
     prefix_responses=prefix_response_readings(store,contracts,after_regions.pattern;endpoint_view)
     isempty(prefix_responses) || (public_results=merge(public_results,(;prefix_responses)))
     phase_responses=phase_response_readings(contracts,obs,resulting.observation,event,after_regions.pattern;endpoint_view)
@@ -1363,7 +1368,7 @@ end
 
 function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false,compatible_service_votes=false,
                                   action_domain_version=0,action_object_contract_version=0,visual_preparation_version=0,
-                                  receipt_endpoint_reuse_version=0,history_input_carrier_version=0)
+                                  receipt_endpoint_reuse_version=0,history_input_carrier_version=0,history_projection_version=0)
     isempty(state.intervention_closure.unfinished) && return nothing
     obs=entry.observation
     remaining=remaining_public_actions(rec)
@@ -1400,6 +1405,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
     action_domain_version==1 && (record["action_domain_coverage_version"]=1)
     history_input_carrier_version==2 && (record["history_input_carrier_version"]=2)
+    history_projection_version==1 && (record["history_projection_version"]=1)
     action_object_contract_version>=5 && (record["action_object_contract_version"]=action_object_contract_version)
     receipt_endpoint_reuse_version!=0 && (record["receipt_endpoint_reuse_version"]=receipt_endpoint_reuse_version)
     if compatible_service_votes
@@ -1584,6 +1590,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     effect_choice_version=get(session_contract,"effect_choice_rechecks_version",0)
     complete_effect_choices=effect_choice_version>=2
     compatible_service_votes=get(session_contract,"service_vote_version",0)==1
+    preservation_feedback_version=get(session_contract,"preservation_feedback_version",0)
+    preservation_feedback_version in (0,1) || error("Unknown preservation feedback version")
     action_comparison_version=get(session_contract,"action_comparison_version",0)
     action_comparison=relation_tasks && action_comparison_version in (1,2,3)
     action_domain_version=relation_tasks ? get(session_contract,"action_domain_coverage_version",0) : 0
@@ -1599,6 +1607,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     click_evidence=get(session_contract,"click_binding_version",0)==1
     action_object_contract_version=get(session_contract,"action_object_contract_version",0)
     history_input_carrier_version=get(session_contract,"history_input_carrier_version",0)
+    history_projection_version=get(session_contract,"history_projection_version",0)
     receipt_endpoint_reuse_version=get(session_contract,"receipt_endpoint_reuse_version",0)
     visual_preparation_version=relation_tasks ? get(session_contract,"visual_preparation_version",0) : 0
     goal = composing && isnothing(restored) ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
@@ -1645,7 +1654,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     function checkpoint(entry,ticket=nothing;state=current_state(),intervention=nothing,diagnosis_final=false)
         checkpoint_cognition!(rec.store,entry.event,(;run=(;state,jobs=current_jobs(),ticket,intervention,
             track_source_prefix=true,enforce_ordinary_closure=!frozen,
-            diagnosis_version=get(session_contract,"self_diagnosis_version",0),diagnosis_final)),
+            diagnosis_version=get(session_contract,"self_diagnosis_version",0),preservation_feedback_version,diagnosis_final)),
             build;response_refs=response_artifact_refs(responses),epoch)
     end
     commit_intervention(entry,state,work) = checkpoint(entry;state,intervention=work)
@@ -1660,7 +1669,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             may_interleave=frozen || all(timed_dispatch_exception,values(intervention_closure.unfinished))
             probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;
                 click_evidence,compatible_service_votes,action_domain_version,action_object_contract_version,
-                visual_preparation_version,receipt_endpoint_reuse_version,history_input_carrier_version) : nothing
+                visual_preparation_version,receipt_endpoint_reuse_version,history_input_carrier_version,history_projection_version) : nothing
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
             else
@@ -2131,7 +2140,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing,
             compatible_service_votes,receipt_frontier_routes,action_comparison,action_tradeoffs=action_comparison_version>=2,
             protect_opportunities=action_comparison && action_comparison_version==3,remaining_actions=remaining,
-            control_collection,construction_offers,window_history,preservation,coverage_service=coverage_service_version==1 && !frozen)
+            control_collection,construction_offers,window_history,preservation,preservation_feedback_version,coverage_service=coverage_service_version==1 && !frozen)
         arbitration = attach_phase_response(arbitration,phase_reader)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         prediction_started = time_ns()
@@ -2600,7 +2609,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 if !isnothing(public_query) && public_query.kind==:delayed_response
                     public_query.prefix==rec.before_ref || error("Follow-up question changed its original prefix")
                     union!(prediction.payload["event_reads"],[public_query.prefix_before,public_query.prefix])
-                elseif !isnothing(public_query) && public_query.kind in (:rebound_response,:prefix_contrast_response)
+                elseif !isnothing(public_query) && public_query.kind==:history_projection
+                    union!(prediction.payload["event_reads"],public_query.obligation.transfer.reads)
+                elseif !isnothing(public_query) && public_query.kind in (:rebound_response,:prefix_contrast_response,:ordered_control)
                     public_query.before==rec.before_ref || error("Paired question changed its original binding")
                     union!(prediction.payload["event_reads"],public_query.reads)
                 end
@@ -2671,7 +2682,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                         comparison_before=rec.before_ref,remaining_actions=remaining,arbitration.goal_rejections))
             end
             if action_comparison && !isempty(preservation)
-                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;preservation_requests=preservation))
+                active=(;preservation_requests=preservation)
+                preservation_feedback_version==1 && (active=merge(active,(;preservation_feedback_version)))
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],active)
                 review=get(arbitration.action_comparison_report,:preservation,nothing)
                 if !isnothing(review)
                     request=only(r for r in preservation if r["id"]==review.id)
@@ -2766,6 +2779,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         isnothing(diagnosis_request) || (decision_record["window_construction_request"]=diagnosis_request)
         action_object_contract_version>=5 && (decision_record["action_object_contract_version"]=action_object_contract_version)
         history_input_carrier_version==2 && (decision_record["history_input_carrier_version"]=2)
+        history_projection_version==1 && (decision_record["history_projection_version"]=1)
         receipt_endpoint_reuse_version!=0 && (decision_record["receipt_endpoint_reuse_version"]=receipt_endpoint_reuse_version)
         # The isolated probe path above has its own independent dispatch.
         # Never publish an ordinary decision built before a pending fit.
