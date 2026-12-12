@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import platform
-import statistics
 import sys
 import time
 from pathlib import Path
@@ -18,6 +17,7 @@ from tddesc_tools.run import runtime_paths, write_json
 from tddesc_tools.isolation import check_launch_access, run_native_solver
 from tddesc_tools.storage import record_disk_usage
 from scripts.v14_public_prefix import expand_effect_question_lists, frozen_replay_tree, prefix_identity
+from scripts.v18_replay_binding import ARMS, summarize_arm, verified_equivalence
 from tddesc_tools.suite import learning_build_identity
 from tests.bench.check_real_public import frozen_public_experiment
 from tests.bench.measurement_audit import receipts
@@ -64,14 +64,16 @@ def independent_reference(record):
                     (answer if "unknown" not in labels else possible).append(s["bindings"])
             for repeated in (False, True):
                 output = next(outputs)
-                assert output["event"] == issued["event"] and output["repeated"] is repeated
                 checked = output["verdict"]
-                assert checked["status"] == "completed" and checked["complete"] is False
-                assert keys(checked["rows"]) == keys(answer)
-                assert keys(checked["unknown"]) == keys(possible) - keys(answer)
-                assert set(checked["reads"]) == reads
-                assert set(map(tuple, checked["missing"])) == {(q["axis"], q["domain"]) for q in request}
-    assert next(outputs, None) is None
+                if (output["event"] != issued["event"] or output["repeated"] is not repeated
+                        or checked["status"] != "completed" or checked["complete"] is not False
+                        or keys(checked["rows"]) != keys(answer)
+                        or keys(checked["unknown"]) != keys(possible) - keys(answer)
+                        or set(checked["reads"]) != reads
+                        or set(map(tuple, checked["missing"])) != {(q["axis"], q["domain"]) for q in request}):
+                    raise ValueError("Replay differs from independent finite order enumeration")
+    if next(outputs, None) is not None:
+        raise ValueError("Unexpected extra replay answers")
 
 
 def main():
@@ -110,17 +112,19 @@ def run_replay(args, out, cpu):
     manifest = {"source": str(public), "controller_root":str(root), "verifier_sha256":hashlib.sha256(script.read_bytes()).hexdigest(), "actual_replay_source_sha256": digest, "cpu": cpu, "system": platform.platform(), "build": build,
                 "threads": 1, "warm_repeats": args.warm_repeats, "writable_depot": "one native replay process",
                 "scope": "verified-public-receipts-and-six-axis-association-queries"}
-    write_json(out / "manifest.json", manifest)
     samples = receipts(public)
     if not samples:
         raise ValueError("Replay requires confirmed original public receipts")
     prefix = prefix_identity([event for event, response in samples.values()])
     count = sum(bool(event["action"]["id"]) for event, response in samples.values())
+    manifest.update(binding_version=1, public_prefix_sha256=prefix, controller=args.controller)
+    write_json(out / "manifest.json", manifest)
 
-    if args.controller:
-        assert json.loads((public / "supervision.json").read_bytes())["learning_build"] == build
+    if args.controller and json.loads((public / "supervision.json").read_bytes())["learning_build"] != build:
+        raise ValueError("Controller replay build differs from original supervision")
     results = {}
-    for arm in ("B00", "B10", "B01", "B11"):
+    measurements = {}
+    for arm in ARMS:
         output = out / (arm + ".json")
         cmd = [runtime["python"]["executable"], "-I", "-B", "-S", str(helper), str(root), str(script),
                str(original), digest, prefix, str(count) if args.native_source else "full", arm,
@@ -129,7 +133,11 @@ def run_replay(args, out, cpu):
         started = time.monotonic()
         with (out / (arm + ".log")).open("wb") as log, output.open("xb") as stream:
             run_native_solver(root, runtime, cmd, original, stdout=stream, stderr=log, check=True)
-        data = json.loads(output.read_bytes())
+        elapsed = time.monotonic() - started
+        raw = output.read_bytes()
+        measurements[arm] = dict(sha256=hashlib.sha256(raw).hexdigest(), elapsed_seconds=elapsed)
+        data = json.loads(raw)
+        del raw
         if data["source_sha256"] != digest or data["arm"] != arm or data["public_prefix_sha256"] != prefix:
             raise ValueError("Native replay used a different source, workload or receipt prefix")
         cold, *warm = data["rows"]
@@ -147,22 +155,15 @@ def run_replay(args, out, cpu):
                 )
                 assert frozen_public_experiment(decision, event, before, feedback, exploration_only=False)
             assert ordinary and all(row["consumer_sha256"] == cold["consumer_sha256"] for row in warm)
-        costs = data["native_cost"]
-        seconds, user, system, rss = (costs[k] for k in ("wall_seconds","user_seconds","system_seconds","peak_rss_kib"))
-        results[arm] = {"cold_and_warm_process_seconds": time.monotonic() - started,
-                        "cpu_seconds": float(user) + float(system), "process_wall_seconds": float(seconds),
-                        "peak_rss_kib": int(rss), "cold_julia_seconds": cold["elapsed"],
-                        "cold_process_to_first_replay": cold["cold_start_to_complete"],
-                        "warm_median_seconds": statistics.median(x["elapsed"] for x in warm),
-                        "input": cold["input_sha256"], "workload": cold["workload_sha256"], "controller": cold["consumer_sha256"],
-                        "replayed_decisions": len(cold["consumers"]), "stage_metrics": {row["phase"]: row["metrics"] for row in (cold, warm[-1])},
-                        "semantics": cold["semantics_sha256"], "queries": cold["queries"], "work": cold["work"]}
+        results[arm] = summarize_arm(data, elapsed)
         assert all(row["input_sha256"] == cold["input_sha256"] and
                    row["workload_sha256"] == cold["workload_sha256"] and
                    row["semantics_sha256"] == cold["semantics_sha256"] for row in warm)
     comparable = all(len({r[k] for r in results.values()}) == 1 for k in ("input", "workload", "semantics", "queries", "controller"))
     fixed = unchanged()
     manifest["integration_tree_stable"] = learning_build_identity(root, runtime) == build
+    write_json(out / "measurements.json", measurements)
+    manifest["measurements_sha256"] = hashlib.sha256((out / "measurements.json").read_bytes()).hexdigest()
     for phase in ("cold_process_to_first_replay", "cold_julia_seconds", "warm_median_seconds"):
         b00, b10, b01, b11 = (results[k][phase] for k in ("B00", "B10", "B01", "B11"))
         manifest[phase] = dict(index_without_compression=b00-b10, index_with_compression=b01-b11,
@@ -170,13 +171,14 @@ def run_replay(args, out, cpu):
                                interaction=b00-b10-b01+b11)
     has_queries = results["B00"]["queries"] > 0
     exercised = has_queries or args.controller and results["B00"]["replayed_decisions"] > 0
-    status = {"H1_workload_equivalence": comparable and exercised,
+    verified = verified_equivalence(comparable and exercised, fixed, manifest["integration_tree_stable"])
+    status = {"H1_workload_equivalence": verified,
               "association_ablation": "exercised" if has_queries else "no_grounded_association_on_this_prefix",
               "independent_reference": "enumerated-witnesses-unknowns-and-open-domains",
               "production_feedback_and_frozen_arbitration": args.controller and all(r["replayed_decisions"] > 0 for r in results.values()), "frozen_build": fixed, "H2_end_to_end": "not_established_by_one_replay_scope",
               "H3_environment_control": "requires_independent_confirmed_interventions"}
     write_json(out / "comparison.json", {**manifest, **status, "arms": results})
-    return 0 if comparable and fixed and exercised else 1
+    return 0 if verified else 1
 
 
 if __name__ == "__main__":

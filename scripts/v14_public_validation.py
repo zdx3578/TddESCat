@@ -13073,6 +13073,7 @@ def audit(root, args):
 
 def compare(args):
     from scripts.v18_public_pair import bounded_origin, compare_traces, observed_trace, selected_public
+    from scripts.v18_replay_binding import bound_replay
 
     def arm(directory):
         root = directory.resolve()
@@ -13115,13 +13116,12 @@ def compare(args):
         raise ValueError("Both controllers must have the same public game and ordinary action budget")
     pair = compare_traces(arms)
     shared = pair["shared"]
-    read_only = json.loads(args.replay.read_bytes()) if args.replay else None
+    replay_binding, equivalent, replay_costs = bound_replay(args.replay, arms, pair)
     write_json(args.output, {"game": a["game"], "ordinary_action_budget": a["ordinary_action_budget"],
         "shared_observed_prefix_including_reset": shared, "initial_observation_matches": bool(shared),
         "first_unpaired_actions": [row["action"] if row else None for row in pair["first_unpaired"].values()],
         "v18_bounded_comparison": pair,
-        "H1_read_only": None if read_only is None else read_only["H1_workload_equivalence"],
-        "H2_read_only_costs": None if read_only is None else read_only["arms"],
+        "read_only_binding": replay_binding, "H1_read_only": equivalent, "H2_read_only_costs": replay_costs,
         "H2_public_rollout_costs": {"baseline": baseline["cost"], "candidate": candidate["cost"]},
         "H3_observed_controls": {"baseline": baseline, "candidate": candidate},
         "causal_comparison": "independent public rollouts after their first observed divergence",
