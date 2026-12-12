@@ -952,6 +952,77 @@ def checked_guard_search(generation, comparisons, *, evidence=None, prefix=None)
     return search["schedules"]
 
 
+def checked_guard_joint_bindings(generation):
+    """Replay the ordered product after removing the one-parameter proposals."""
+    from itertools import islice, product
+
+    record = generation.get("joint_bindings")
+    if record is None:
+        return
+    if type(record["version"]) is not int or record["version"] != 1 or not record["blocks"]:
+        raise ValueError("Unknown joint guard frontier")
+    proposals = generation["proposals"]
+    schedules = {s["method"]: s for s in generation["search"]["schedules"]}
+    seen = set()
+    for block in record["blocks"]:
+        method, options, sources = block["method"], block["options"], block["sources"]
+        previous, work, position = (block[k] for k in ("previous", "work", "position"))
+        identity = digest(["guard-joint-v1", generation["scope"], generation["port"], method, sources, options])
+        if (method not in generation["available"] or method in seen or block["identity"] != identity
+                or len(options) < 2 or any(not names or names != sorted(set(names)) for names in options)
+                or len(sources) != 2 or any(len(s) != len(options) for s in sources)
+                or any(type(block[k]) is not int for k in ("previous", "work", "position", "single_start", "start"))
+                or not 0 <= previous <= position <= previous + work or work <= 0 or position <= 0
+                or type(block["exhausted"]) is not bool):
+            raise ValueError("Joint guard changed its operator domain or position")
+        seen.add(method)
+        singles = set()
+        for source in sources:
+            for i, names in enumerate(options):
+                for name in names:
+                    bound = tuple([*source[:i], name, *source[i+1:]])
+                    if all(op in allowed for op, allowed in zip(bound, options)):
+                        singles.add(bound)
+        ordered = sorted(singles)
+        schedule = schedules.get(method)
+        if schedule is not None:
+            if (ordered != list(map(tuple, schedule["default"])) or schedule["start"] != block["single_start"]
+                    or schedule["attempted"] != block["single_attempted"]):
+                raise ValueError("Joint guard replaced its single-parameter search")
+            ordered = [ordered[i-1] for i in schedule["order"]]
+        attempted = block["attempted"]
+        interrupted = (attempted and attempted[-1] == len(proposals)
+                       and proposals and proposals[-1]["outcome"] == "evaluation_error")
+        # Read only as far as the actual proposal record plus one. The product
+        # can exceed machine integer limits even for a small finite vocabulary.
+        product_order = (row[::-1] for row in product(*reversed(options)) if row[::-1] not in singles)
+        prefix = list(islice(product_order, len(attempted) + 1))
+        if (not attempted or len(attempted) > position
+                or not interrupted and (len(attempted) != position or len(prefix) < position
+                    or block["exhausted"] != (len(prefix) == position)
+                    or not block["exhausted"] and position != previous + work)):
+            raise ValueError("Joint guard misstated the unfinished product")
+        cursor = block["single_start"]
+        for bindings, attempts, start in ((ordered, block["single_attempted"], cursor),
+                                          (prefix[:len(attempted)], attempted, block["start"])):
+            if not 1 <= start == cursor <= len(proposals)+1:
+                raise ValueError("Joint guard changed its proposal boundary")
+            for bound, attempt in zip(bindings, attempts, strict=True):
+                if type(attempt) is int and attempt == 0:
+                    continue
+                if type(attempt) is not int or not cursor == attempt <= len(proposals):
+                    raise ValueError("Joint guard skipped a binding")
+                proposal = proposals[cursor-1]
+                if (proposal["kind"] not in ("first_generation", "equivalent_source")
+                        or proposal["trace"] != dict(kind="ApplyMethod", method=method, operators=list(bound))):
+                    raise ValueError("Joint guard changed its ordered binding")
+                cursor += 1
+        actual = [i for i, p in enumerate(proposals, 1) if p["kind"] in ("first_generation", "equivalent_source")
+                  and p["trace"].get("method") == method]
+        if actual != list(range(block["single_start"], cursor)):
+            raise ValueError("Joint guard omitted its original proposals")
+
+
 def checked_guard_generation(generation, comparisons, candidates=None):
     """Reconstruct first producers before attributing a method to a guard."""
     if (type(generation["version"]) is not int or generation["version"] != 1
@@ -960,6 +1031,7 @@ def checked_guard_generation(generation, comparisons, candidates=None):
     proposals = generation["proposals"]
     if "search" in generation:
         checked_guard_search(generation, comparisons)
+    checked_guard_joint_bindings(generation)
     available = set(generation["available"])
     first, accepted, outcomes = {}, {}, Counter()
     for order, row in enumerate(proposals, 1):
@@ -1218,7 +1290,7 @@ def verify_construction_methods(record, defs, *, read_guard=None, receipt=None):
                 raise ValueError("A construction trace contributes savings to two methods")
             claimed.add(key)
         pending[method["sources"][-1]["row"]].append(method)
-    revealed, sources = {}, {}
+    revealed, sources, checked_domains = {}, {}, set()
 
     def ports(name):
         op = operators[name]
@@ -1323,6 +1395,14 @@ def verify_construction_methods(record, defs, *, read_guard=None, receipt=None):
                 raise ValueError("Guard method changed its source dependencies")
             if header.startswith("guard_"):
                 verify_guard_repair_use(source["generation"], deps, revealed)
+                if source["generation"] and question not in checked_domains:
+                    for block in source["generation"].get("joint_bindings", {}).get("blocks", ()):
+                        method = revealed[block["method"]]
+                        if method["bindings"] != block["sources"] or any(ports(op) != parameter
+                                for parameter, names in zip(method["parameters"], block["options"], strict=True)
+                                for op in names):
+                            raise ValueError("Joint guard changed an original method port")
+                    checked_domains.add(question)
                 origin = use.get("generation", {})
                 direct = (origin.get("kind") == "first_generation" and use["term"]["kind"] == "ApplyMethod"
                           and "repair" in revealed[use["term"]["method"]])

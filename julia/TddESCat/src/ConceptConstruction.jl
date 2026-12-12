@@ -1364,9 +1364,14 @@ end
 const GUARD_METHOD_LANGUAGE=("published-guard-methods",:guard)
 const GUARD_SEARCH_HISTORY=("observed-guard-search",:guard)
 
-# Only a single, actually tested guard can supply a preference. A contrary
-# receipt retires this hint, never the term or the underlying method.
-function observe_guard_search!(records,q,row,sequence,groups)
+function guard_transfer_credit(transfer,prior,lineage,sequence)
+    return transfer["status"]=="witnessed" && !any(r->r.status=="refuted" && r.method in lineage &&
+        0<r.sequence<sequence,prior)
+end
+
+# Only a single, actually tested guard can supply a preference. A frozen query
+# may still be read after retirement. It cannot reinstate its search priority.
+function observe_guard_search!(records,q,row,sequence,groups;knowledge=nothing)
     reads=get(q,:relation_reads,())
     length(reads)==1 && q.holds===true && q.guard=="proven" && q.semantics==:sufficient || return
     r=only(reads)
@@ -1375,7 +1380,15 @@ function observe_guard_search!(records,q,row,sequence,groups)
     row.status in (:supported,:refuted) || return
     if row.status==:supported
         transfer=hasproperty(r,:method_generation) ? get(r.method_generation,"repair_transfer",nothing) : nothing
-        isnothing(transfer) || transfer["status"]=="witnessed" || return
+        if !isnothing(transfer)
+            language=guard_method_language(knowledge)
+            isnothing(language) && return
+            methods=Dict(m["id"]=>m for m in language.methods)
+            haskey(methods,only(r.methods)) || return
+            lineage=guard_repair_dependencies(methods[only(r.methods)],methods)
+            prior=get(knowledge.access.languages,GUARD_SEARCH_HISTORY,nothing)
+            guard_transfer_credit(transfer,isnothing(prior) ? () : prior.records,lineage,sequence) || return
+        end
         row.independent && row.joint_status==:established && !isempty(q.reads) &&
             outside_confirmation_sources(groups,row.event,q.reads) || return
     end
@@ -1570,7 +1583,8 @@ end
 function guard_generation(groups,scope,port;history=nothing,repairs=nothing)
     isempty(groups) && isnothing(repairs) && return nothing
     available=sort!(unique(String[m["id"] for g in groups for m in g.active]))
-    return (;scope,port,available,history,repairs,schedules=NamedTuple[],proposals=Dict{String,Any}[],first=Dict{String,Int}())
+    return (;scope,port,available,history,repairs,schedules=NamedTuple[],joints=NamedTuple[],
+        proposals=Dict{String,Any}[],first=Dict{String,Int}())
 end
 
 function propose_guard!(generation,program,connectivity,kind;trace=nothing,generator=nothing,parents=Int[])
@@ -1593,6 +1607,7 @@ function guard_generation_record(generation)
         "available"=>generation.available,"proposals"=>generation.proposals,
         "search"=>Dict("version"=>2,"schedules"=>schedules))
     isnothing(generation.repairs) || (result["repairs"]=generation.repairs)
+    isempty(generation.joints) || (result["joint_bindings"]=Dict("version"=>1,"blocks"=>generation.joints))
     return result
 end
 
@@ -1633,7 +1648,38 @@ function judge_guard!(evaluate,generation,proposal,examples,labelled)
     return judged
 end
 
-function guard_method_terms!(candidates,clauses,generated_by,signature,library,language,contexts,examples,port,groups,generation)
+"""Grow the ordinal prefix beyond the original one-parameter substitutions.
+
+The first parameter moves fastest, as in the previous product order. A digit
+per port avoids constructing the product or overflowing its cardinality. Only
+the position is durable. Refit every exposed binding on the current evidence.
+"""
+function guard_joint_prefix(options,singles,previous,work)
+    previous>=0 && work>0 && !isempty(options) && all(!isempty,options) ||
+        error("Invalid joint guard binding domain")
+    digits=ones(Int,length(options))
+    bindings=Tuple[]
+    while true
+        bound=Tuple(options[i][digits[i]] for i in eachindex(options))
+        if bound ∉ singles
+            length(bindings)-previous>=work && return (;bindings,exhausted=false)
+            push!(bindings,bound)
+        end
+        i=findfirst(k->digits[k]<length(options[k]),eachindex(options))
+        isnothing(i) && break
+        digits[i]+=1
+        fill!(@view(digits[1:i-1]),1)
+    end
+    length(bindings)>=previous || error("Joint guard frontier no longer matches the operator domain")
+    return (;bindings,exhausted=true)
+end
+
+function guard_joint_identity(scope,port,method,bindings,options)
+    return semantic_hash(["guard-joint-v1",scope,port,method,bindings,options])
+end
+
+function guard_method_terms!(candidates,clauses,generated_by,signature,library,language,contexts,examples,port,groups,generation;
+                             index=nothing,joint_work=nothing)
     isempty(groups) && return library
     labelled=findall(e->e.verdict!=unknown_truth,examples)
     result=query_sort!(signature,[BEFORE_ROLE_COLUMN])
@@ -1729,22 +1775,45 @@ function guard_method_terms!(candidates,clauses,generated_by,signature,library,l
                 positions[program]=length(candidates)
                 return true
             end
-            supported=false
             prior_schedules=length(generation.schedules)
             ordered=order_guard_bindings!(generation,method["id"],bindings,examples)
             schedule=length(generation.schedules)==prior_schedules ? nothing : last(generation.schedules)
-            for bound in ordered
+            single_start=length(generation.proposals)+1
+            single_attempted=isnothing(schedule) ? Int[] : schedule.attempted
+            function attempt!(attempted,bound)
                 prior=length(generation.proposals)
-                tracked=!isnothing(schedule) && schedule.method==method["id"]
-                tracked && push!(schedule.attempted,prior+1)
-                supported |= apply_binding(bound)
-                tracked && length(generation.proposals)==prior && (schedule.attempted[end]=0)
+                push!(attempted,prior+1)
+                apply_binding(bound)
+                length(generation.proposals)==prior && (attempted[end]=0)
             end
-            if !supported && length(options)==2
-                # A two-port method may need both operators to change in the
-                # same application. Use the exact legal options for each port.
-                for bound in Iterators.product(options...)
-                    bound in bindings || apply_binding(bound)
+            for bound in ordered
+                attempt!(single_attempted,bound)
+            end
+            length(options)>1 || continue
+            id=method["id"]
+            identity=guard_joint_identity(generation.scope,port,id,method["bindings"],options)
+            previous=if isnothing(index)
+                0
+            else
+                lock(index.orders.lock) do
+                    key,position=get(index.guard_bindings,id,("",0))
+                    key==identity ? position : 0
+                end
+            end
+            work=something(joint_work,max(1,length(bindings)))
+            frontier=guard_joint_prefix(options,bindings,previous,work)
+            isempty(frontier.bindings) && continue
+            attempted=Int[]
+            push!(generation.joints,(;method=id,identity,options,sources=method["bindings"],previous,work,
+                single_start,single_attempted,start=length(generation.proposals)+1,attempted,
+                position=length(frontier.bindings),frontier.exhausted))
+            for bound in frontier.bindings
+                attempt!(attempted,bound)
+            end
+            if !isnothing(index)
+                lock(index.orders.lock) do
+                    key,position=get(index.guard_bindings,id,("",0))
+                    index.guard_bindings[id]=(identity,max(key==identity ? position : 0,length(frontier.bindings)))
                 end
             end
         end
@@ -1903,7 +1972,7 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
 end
 
 function construct_relation(examples;index=AssociationIndex(),registered=false,operands=(),port=1,methods=nothing,
-                            local_sources=nothing,published_only=false,guard_scope=nothing,search_history=nothing)
+                            local_sources=nothing,published_only=false,guard_scope=nothing,search_history=nothing,joint_work=nothing)
     isempty(examples) && return nothing
     recalled = if isnothing(local_sources)
         registered || foreach(example->index_association!(index,example),examples)
@@ -2032,7 +2101,7 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
     end
     method_clauses=NamedTuple[]
     library=guard_method_terms!(candidates,method_clauses,generated_by,signature,Dict{String,Any}[],methods,contexts,recalled,port,
-        method_groups,generation)
+        method_groups,generation;index,joint_work)
     if !isempty(operands) || !isempty(method_clauses)
         combined=compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,recalled,port;method_clauses,generation)
         library=unique(e->e["stable_id"],[library;combined])

@@ -3207,6 +3207,8 @@ def record_control_scope_outcomes(tallies, results, decision, prior):
             continue
         use=contracts[question]
         scope=tallies.setdefault(use["scope"],dict(definition=use["definition"],counts=Counter(),groups=set(),backgrounds=set()))
+        scope.setdefault("outcomes", []).append(dict(verified=measured["verified"], receipt={
+            k:result[k] for k in ("scope","event","group","source_outside","status")}))
         counts=scope["counts"]
         counts["attempts"]+=1
         if result.get("participation","dispatch")=="dispatch" and result["grant"] is not None:
@@ -5712,6 +5714,13 @@ def checked_guard_method_uses(decision, check, prediction, event, prior, earlier
                 if search is not None:
                     from tests.bench.v14_numeric_process import checked_guard_search
                     schedules = checked_guard_search(history, packet["certificate"]["comparison"], **search)
+                    if transfer is not None:
+                        lineage = history["repairs"]["lineage"][use["term"]["method"]]
+                        withdrawn = [r["query"] for r in search["evidence"] if r["status"] == "refuted"
+                                     and r["method"] in lineage and 0 < r["sequence"] < event["sequence"]]
+                        if withdrawn:
+                            result["retired_by"] = withdrawn
+                            credit = False
                     if schedules:
                         result["binding_search"] = schedules
                     if origin["kind"] == "first_generation":
@@ -10960,17 +10969,55 @@ def checked_effect_experiment_outcome(capability, event, prior, response):
     if (event["action"] != condition["producer" if preparing else "consumer"] or
             response_context(prior) != condition["origin" if preparing else "prepared"]):
         raise ValueError("Effect experiment changed its original context or complete command")
-    if response["state"] != "NOT_FINISHED" or response["levels_completed"] != prior["levels_completed"]:
+    if response["state"] != "NOT_FINISHED" or not transition_condition_continuous(event, prior, response):
         return "effect_boundary"
     if response_context(response) != expected:
         return "effect_mismatch"
-    return "effect_prepared" if preparing else "effect_repeated"
+    goal = capability["goal"]
+    conditions = [r["condition"] for r in goal["chain"]] if "chain" in goal else [condition]
+    required = [r["receipt"] for c in conditions for r in c.get("use_history", {}).get("required", ())
+                if r["stage"] == goal.get("stage", 0)]
+    if required:
+        from tests.bench.v14_program_process import public_receipt
+        if set(required) != {public_receipt(response)}:
+            return "effect_mismatch"
+    continuing = "chain" in goal and goal["stage"] < len(goal["chain"])
+    return "effect_prepared" if preparing or continuing else "effect_repeated"
+
+
+def checked_effect_chain_goal(chain, confirmed):
+    """Keep source and test prefixes disjoint. A shared intermediate
+    intervention is consumed once even though two comparisons cite it."""
+    stage = len(confirmed)
+    reads = list(dict.fromkeys(r for link in chain for r in link["reads"]))
+    if (len(chain) < 2 or stage > len(chain) or len(set(confirmed)) != stage
+            or not set(reads).isdisjoint(confirmed)):
+        raise ValueError("Effect test reuses its demonstration or a confirmation")
+    for i, link in enumerate(chain):
+        c = link["condition"]
+        origins = [row["condition"]["origin"] for row in chain[:i+1]]
+        if (len(set(origins + [c["prepared"], c["expected"]])) != i + 3 or
+                [r["origin"] for r in link["controls"]] != origins or
+                [r["anchor"] for r in link["controls"]] != [r["condition"]["first"] for r in chain[:i+1]] or
+                c["baseline"] != link["controls"][-1]["baseline"]):
+            raise ValueError("An effect chain lacks an earlier omission comparison")
+        if i:
+            prev = chain[i-1]["condition"]
+            if ([prev[k] for k in ("consumer","prepared","expected","second")] !=
+                    [c[k] for k in ("producer","origin","prepared","first")]):
+                raise ValueError("Effect chain spliced two different interventions")
+    path = semantic_digest(["public-effect-preparation-v2", chain])
+    return dict(definition=semantic_digest([path, stage]), condition=chain[max(0,stage-1)]["condition"],
+                reads=reads + confirmed, path=path, chain=chain, stage=stage, confirmed=confirmed)
 
 
 class EffectPreparationAudit:
     """Independent prefix index. Admit a pair only after observing its second receipt."""
 
-    def __init__(self, config):
+    def __init__(self, config, *, version=1):
+        if type(version) is not int or version not in (1,2):
+            raise ValueError("Unsupported pre-progress effect preparation version")
+        self.version = version
         self.enabled = "goal" not in config.get("planning", {})
         self.execution = config["execution"]
         self.commands = self.ordinary = 0
@@ -10980,6 +11027,7 @@ class EffectPreparationAudit:
         self.last = {}
         self.patterns = set()
         self.available = {}
+        self.rows, self.by_event, self.visits = [], {}, {}
         self.pending = self.predecessor = None
 
     def reset(self):
@@ -10996,7 +11044,9 @@ class EffectPreparationAudit:
         from tests.bench.v14_computation_process import action_key
         self.commands += 1
         self.ordinary += 1
-        if not self.enabled or prior["levels_completed"] or response["levels_completed"] or response["state"] != "NOT_FINISHED":
+        if (not self.enabled or prior["levels_completed"] or response["levels_completed"]
+                or response["state"] != "NOT_FINISHED"
+                or self.version == 2 and not transition_condition_continuous(event, prior, response)):
             self.clear()
             return
         action = event["action"]
@@ -11027,15 +11077,124 @@ class EffectPreparationAudit:
         self.predecessor = dict(row, action=action, origin=origin, prior=self.last.get((origin, key)),
                                 menu=prior["available_actions"])
         self.last[origin, key] = row
+        if self.version == 2:
+            index = len(self.rows)
+            self.by_event[row["event"]] = index
+            self.visits.setdefault((origin,key), []).append(index)
+            self.rows.append(self.predecessor)
 
-    def consume(self, event, prior, response, decision, prediction, check, raw, grants):
+    def eligible(self, origin, remaining, coverage, scopes, incoming):
+        from tests.bench.v14_computation_process import action_key
+
+        def visits(context, action):
+            return self.visits.get((context, tuple(action_key(action))), ())
+
+        def current(at, context, action, expected):
+            return all(self.rows[j]["after"] == expected for j in visits(context, action) if j > at)
+
+        def prefix(start, at):
+            scope = scopes.get(self.rows[at]["origin"])
+            if not scope:
+                return {}, []
+            if coverage is None:
+                return None, []
+            shortened = dict(scope, width=max(0,scope["width"]-(at-start)))
+            old = coverage.rows[self.rows[start]["event"]][0]
+            value, refs = coverage.suffix(old, shortened)
+            live, reads = coverage.suffix(incoming, shortened)
+            if value != live:
+                return None, []
+            required = [dict(stage=j-start, receipt=coverage.rows[self.rows[j]["event"]][2])
+                        for j in range(max(start,at-scope["width"]),at) if scope["receipts"]]
+            return dict(scope, prefix=value, source=refs, current=reads, required=required), refs+reads
+
+        def controls(start, end, command):
+            answers = []
+            for i in range(start, end):
+                anchor = self.rows[i]
+                context = anchor["origin"]
+                if not current(end, context, command, context):
+                    return None
+                evidence = []
+                if command["id"] in anchor["menu"]:
+                    prior = next((self.rows[j] for j in reversed(visits(context, command)) if j < i), None)
+                    if not prior or prior["after"] != context:
+                        return None
+                    evidence = [prior["before"], prior["event"]]
+                    if scope := scopes.get(context):
+                        if coverage is None:
+                            return None
+                        original, a = coverage.suffix(coverage.rows[anchor["event"]][0], scope)
+                        baseline, b = coverage.suffix(coverage.rows[prior["event"]][0], scope)
+                        if original != baseline:
+                            return None
+                        evidence = list(dict.fromkeys(evidence + a + b))
+                answers.append(dict(origin=context, anchor=anchor["event"], reads=evidence,
+                                    baseline=evidence[1] if evidence else None))
+            return answers
+
+        for pair in self.available.get(origin, {}).values():
+            if self.version == 1:
+                yield pair
+                continue
+            start = self.by_event[pair["condition"]["first"]]
+            seen, links = {origin}, []
+            for i in range(start+1, min(len(self.rows), start+remaining)):
+                previous, row = self.rows[i-1:i+1]
+                context, action, after = row["origin"], row["action"], row["after"]
+                if (previous["after"] != context or previous["event"] != row["before"]
+                        or context in seen or after == context or links and after in seen
+                        or not current(i, context, action, after)):
+                    break
+                comparisons = controls(start, i, action)
+                if not comparisons:
+                    break
+                condition = dict(producer=previous["action"], consumer=action, origin=previous["origin"],
+                                 prepared=context, expected=after, baseline=comparisons[-1]["baseline"],
+                                 first=previous["event"], second=row["event"])
+                reads = [previous["before"], previous["event"], row["event"]]
+                reads.extend(ref for c in comparisons for ref in c["reads"])
+                if not links:
+                    binding, refs = prefix(start, start)
+                    if binding is None:
+                        break
+                    if binding:
+                        condition["origin_history"] = binding
+                        reads.extend(refs)
+                binding, refs = prefix(start, i)
+                if binding is None:
+                    break
+                if binding:
+                    condition["use_history"] = binding
+                    reads.extend(refs)
+                links.append(dict(condition=condition, controls=comparisons, reads=list(dict.fromkeys(reads))))
+                seen.add(context)
+            if len(links) > 1:
+                yield checked_effect_chain_goal(links, [])
+            elif links:
+                condition = links[0]["condition"]
+                yield dict(definition=semantic_digest(["public-effect-preparation-v1", condition]),
+                           condition=condition, reads=links[0]["reads"])
+
+    def consume(self, event, prior, response, decision, prediction, check, raw, grants,
+                coverage=None, history_scopes=None, original_scope=None):
         from tests.bench.v14_computation_process import action_key
         arb = decision.get("task_arbitration") or {}
         origin = response_context(prior)
         remaining = self.remaining()
         if arb.get("remaining_actions") != remaining:
             raise ValueError("Action opportunity budget differs from confirmed public commands")
-        if raw and (remaining > 1 and self.available.get(origin) or any(
+        # The coverage reader has already consumed this event. Use only
+        # the predecessor and the scope that existed before its dispatch.
+        scopes = dict(history_scopes or {})
+        if original_scope is not None:
+            if original_scope["width"] == 1 and not original_scope["receipts"]:
+                scopes.pop(origin, None)
+            else:
+                scopes[origin] = original_scope
+        incoming = coverage.rows[event["event_id"]][0] if coverage is not None else None
+        eligible = list(self.eligible(origin, remaining, coverage, scopes, incoming)) if remaining > 1 else []
+        if raw and (eligible or any(
                 row.get("grant") and not row["withdrawn"] and row["definition"]["context"].get("scene") == origin
                 for row in grants.values())):
             raise ValueError("Isolated dispatch bypassed a known opportunity in the same scene")
@@ -11051,7 +11210,7 @@ class EffectPreparationAudit:
             expected[self.pending["goal"]["definition"]] = self.pending
         self.pending = None
         if not raw and remaining > 1:
-            for goal in self.available.get(origin, {}).values():
+            for goal in eligible:
                 expected[goal["definition"]] = dict(goal=goal, previous=None)
         seen = {}
         for p in arb.get("candidates", ()):
@@ -11101,7 +11260,9 @@ class EffectPreparationAudit:
             if checked.get("public_goal_feedback") != feedback or any(checked.get(k) != v for k, v in note.items()):
                 raise ValueError("Effect experiment feedback does not match its public observation")
             if status == "effect_prepared":
-                self.pending = dict(goal=goal, previous=event["event_id"])
+                successor = (checked_effect_chain_goal(goal["chain"], goal["confirmed"] + [event["event_id"]])
+                             if "chain" in goal else goal)
+                self.pending = dict(goal=successor, previous=event["event_id"])
             result.update(selected=goal["definition"], outcome=status, previous=cap["previous"], reads=reads)
         self.observe(event, prior, response, origin)
         return result if expected else None
@@ -11312,6 +11473,9 @@ def audit_game(public, game, *, window_snapshot=None):
     projected_refutations={} if review_projected_successors else None
     projected_successor_reviews=[]
     probe_refutations=set()
+    carrier_version=closure_session.get("history_input_carrier_version",0)
+    if type(carrier_version) is not int or carrier_version not in (0,1,2):
+        raise ValueError("Unknown history carrier version")
     refinement_version=closure_session.get("policy_conflict_refinement_version",0)
     if type(refinement_version) is not int or refinement_version not in (0,1,2):
         raise ValueError("Unsupported policy conflict refinement")
@@ -11379,10 +11543,19 @@ def audit_game(public, game, *, window_snapshot=None):
     effect_learning=closure_session.get("cognitive_closure_version",0)>=21 and circuit_learning
     public_output_learning=closure_session.get("cognitive_closure_version",0)>=31 and circuit_learning
     observation_learning=closure_session.get("cognitive_closure_version",0)>=27 and not closure_session["frozen"]
-    circuits=circuit_question_verifier(public,receipt,include_learning=circuit_learning)
+    from scripts.v14_public_windows import confirmed_binary_forecasts, binary_group_scores, control_group_outcomes
+
+    forecasts = {}
+    def forecast_audit(event,prediction,verified):
+        scores = confirmed_binary_forecasts(prediction,verified,event,control_groups)
+        if scores:
+            forecasts[event["event_id"]] = scores
+
+    circuits=circuit_question_verifier(public,receipt,include_learning=circuit_learning,forecast_audit=forecast_audit)
     circuit_answer,check_circuit_learning=circuits if circuit_learning else (circuits,None)
     history_answer=history_question_verifier(public,receipt)
-    effect_preparations = (EffectPreparationAudit(tomllib.loads((public/"agent.toml").read_text()))
+    effect_preparations = (EffectPreparationAudit(tomllib.loads((public/"agent.toml").read_text()),
+                                                   version=closure_session.get("effect_preparation_version",1))
                            if new_comparison_version == 3 and not closure_session["frozen"] else None)
     for path in paths:
         raw = path.read_bytes()
@@ -11531,6 +11704,10 @@ def audit_game(public, game, *, window_snapshot=None):
                 binding_gain=frontier_coverage.consume(event,decision,check,prior,response)
             visits = frontier_visits[raw_context]
             visits.append(ref)
+            if (carrier_version==2 or "history_input_carrier_version" in decision) and (carrier_version!=2 or
+                    type(decision.get("history_input_carrier_version")) is not int or
+                    decision.get("history_input_carrier_version")!=carrier_version):
+                raise ValueError("History scope search changed its original dispatch version")
             refinement = relation.get("history_refinement")
             history_input = None
             history_scope = frontier_scopes.get(raw_context, {"width":1,"receipts":False})
@@ -11541,7 +11718,7 @@ def audit_game(public, game, *, window_snapshot=None):
                     raise ValueError("History refinement did not preserve its original information carrier")
                 if refinement.get("input_information_loss") is not None:
                     history_input = frontier_information_observation(event,refinement,receipt,visits,history_scope,
-                        require_carrier=closure_session.get("history_input_carrier_version",0)>=1)
+                        require_carrier=carrier_version>=1,require_columns=carrier_version==2)
                     history_partitions.append(history_input)
                 frontier_scopes[raw_context] = {"width":refinement["width"],"receipts":refinement["receipts"]}
             history_reinterpretations+=checked_endpoint_history_reinterpretations(event,relation,receipt)
@@ -11579,7 +11756,8 @@ def audit_game(public, game, *, window_snapshot=None):
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
             raw_dispatch="verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions",())
-            effect_preparation = (effect_preparations.consume(event, prior, response, decision, prediction, check, raw_dispatch, control_grants)
+            effect_preparation = (effect_preparations.consume(event, prior, response, decision, prediction, check, raw_dispatch,
+                                                              control_grants, frontier_coverage, frontier_scopes, history_scope)
                                   if effect_preparations is not None else None)
             if visual_preparation_version and not closure_session.get("frozen",False):
                 frontier_experiments=visual_preparation_version>=2
@@ -11940,6 +12118,8 @@ def audit_game(public, game, *, window_snapshot=None):
                     known = state if (state or {}).get("qualification") in ("observed_public_prefix", "witnessed_successor") else None
                     ctx = control_context(dict(context=dict(history=known)), decision, event, previous[0], prior, receipt)
                     window_rows[ref]["preservation_context"] = control_digest(ctx)
+                if ref in forecasts:
+                    window_rows[ref]["binary_forecasts"] = forecasts[ref]
                 if probe_audit["problems"] or probe_audit["reread"]:
                     window_rows[ref]["policy_conflicts"]=probe_audit
                 if effect_preparation:
@@ -12014,6 +12194,7 @@ def audit_game(public, game, *, window_snapshot=None):
     for scope, row in control_scope_tallies.items():
         counts=row["counts"]
         control_stability[scope]=dict(definition=row["definition"],counts=dict(counts),
+            source_groups=control_group_outcomes(row["outcomes"]),
             source_outside_readable=counts["supported"]+counts["refuted"],source_outside_support=counts["supported"],
             unread_attempts=counts["unread"],distinct_groups=len(row["groups"]),distinct_backgrounds=len(row["backgrounds"]))
     return {"game_id": game, "pending_open_revisions":[v["request"] for _,v in sorted(open_waiting.items())], "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
@@ -12029,6 +12210,7 @@ def audit_game(public, game, *, window_snapshot=None):
         "effect_dependency_audit":None if effect_impact_audit is None else effect_impact_audit.result(),
         "scoped_control_decisions":scoped_control_decisions,
         "scoped_control_stability":control_stability,
+        "binary_forecasts":binary_group_scores(v for rows in forecasts.values() for v in rows),
         "construction_uses":construction_uses,
         **({"guard_method_uses":guard_method_uses} if guard_method_uses else {}),
         "projected_distinction_continuations":projected_continuations,

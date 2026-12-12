@@ -103,6 +103,140 @@ end
 PublicPreparation(id,level,actions,action,condition,reads,domain) =
     PublicPreparation(id,level,actions,action,condition,reads,domain,level)
 
+function observed_effect_control(agenda,at,action,since;history=true)
+    source=agenda.samples[at]
+    if action["id"] ∉ source.available
+        return (;origin=source.context,anchor=relation_ref(source),baseline=nothing,reads=String[])
+    end
+    visits=get(agenda.visits,(source.context,action_key(action)),Int[])
+    j=findlast(k->since<=k<at,visits)
+    isnothing(j) && return nothing
+    baseline=agenda.samples[visits[j]]
+    baseline.next_context==source.context && baseline.state=="NOT_FINISHED" && !baseline.advanced || return nothing
+    reads=relation_refs(baseline)
+    if history && haskey(agenda.history_scopes,source.context)
+        original=public_history_cell(agenda,source.context,source.preceding)
+        contrast=public_history_cell(agenda,source.context,baseline.preceding)
+        original.value==contrast.value || return nothing
+        union!(reads,original.reads,contrast.reads)
+    end
+    return (;origin=source.context,anchor=relation_ref(source),baseline=relation_ref(baseline),reads)
+end
+
+"""The old part of a refined input must already match. For the rest,
+freeze the required public receipt traces and check each as it arrives."""
+function effect_prefix_history(agenda,start,at)
+    context=agenda.samples[at].context
+    scope=get(agenda.history_scopes,context,nothing)
+    isnothing(scope) && return (;binding=nothing,reads=String[])
+    prefix=RelationHistoryScope(max(0,scope.width-(at-start)),scope.receipts)
+    source=public_history_cell(agenda,context,agenda.samples[start].preceding;scope=prefix)
+    current=public_history_cell(agenda,context,agenda.previous;scope=prefix)
+    source.value==current.value || return nothing
+    required=[(;stage=k-start,receipt=agenda.samples[k].receipt)
+        for k in max(start,at-scope.width):at-1 if scope.receipts]
+    binding=(;scope.width,scope.receipts,prefix=source.value,source=source.reads,current=current.reads,required)
+    return (;binding,reads=union(source.reads,current.reads))
+end
+
+function effect_trace_matches(goal,receipt)
+    stage=get(goal,"stage",0)
+    conditions=haskey(goal,"chain") ? [link.condition for link in goal["chain"]] : (goal["condition"],)
+    return all(conditions) do c
+        !hasproperty(c,:use_history) || all(r->r.stage!=stage || r.receipt==receipt,c.use_history.required)
+    end
+end
+
+function effect_demonstration_current(agenda,index,context,action,expected)
+    return all(get(agenda.visits,(context,action_key(action)),Int[])) do j
+        row=agenda.samples[j]
+        j<=index || row.next_context==expected && row.state=="NOT_FINISHED" && !row.advanced
+    end
+end
+
+"""Extend an observed preparation only while each later command has an
+omission comparison at *every* earlier input. Overlapping pairs share
+the same real event. No skip, alternative order or causal necessity is
+inferred from this chain. A later contradiction truncates it."""
+function effect_preparation_chain(agenda,start,first,since)
+    chain=NamedTuple[first]
+    seen=Set([first.condition.origin,first.condition.prepared])
+    for j in start+1:length(agenda.samples)
+        use,producer=agenda.samples[j],agenda.samples[j-1]
+        use.preceding==j-1 && use.state=="NOT_FINISHED" && !use.advanced &&
+            use.level==0 && use.attempt==agenda.attempt && use.context==producer.next_context &&
+            use.context ∉ seen && use.context!=use.next_context && use.next_context ∉ seen &&
+            use.effects.before_id==relation_ref(producer) || break
+        action=use.effects.action
+        effect_demonstration_current(agenda,j,use.context,action,use.next_context) || break
+        controls=NamedTuple[]
+        for k in start-1:j-1
+            control=observed_effect_control(agenda,k,action,since)
+            isnothing(control) && break
+            effect_demonstration_current(agenda,j,control.origin,action,control.origin) || break
+            push!(controls,control)
+        end
+        length(controls)==j-start+1 || break
+        future=effect_prefix_history(agenda,start-1,j)
+        isnothing(future) && break
+        condition=(;producer=producer.effects.action,consumer=action,origin=producer.context,
+            prepared=use.context,expected=use.next_context,baseline=last(controls).baseline,
+            first=relation_ref(producer),second=relation_ref(use))
+        isnothing(future.binding) || (condition=(;condition...,use_history=future.binding))
+        reads=unique([relation_refs(producer);relation_refs(use);[ref for c in controls for ref in c.reads];future.reads])
+        push!(chain,(;condition,controls,reads))
+        push!(seen,use.context)
+    end
+    return chain
+end
+
+function effect_chain_consistent(chain)
+    origins=Set{Any}()
+    prior=nothing
+    for (i,link) in pairs(chain)
+        c=link.condition
+        c.origin ∉ origins && c.prepared!=c.expected || return false
+        push!(origins,c.origin)
+        c.prepared ∉ origins && c.expected ∉ origins && length(link.controls)==i || return false
+        for (j,control) in pairs(link.controls)
+            control.origin==chain[j].condition.origin && control.anchor==chain[j].condition.first || return false
+        end
+        c.baseline==last(link.controls).baseline || return false
+        if !isnothing(prior)
+            (prior.consumer,prior.prepared,prior.expected,prior.second)==
+                (c.producer,c.origin,c.prepared,c.first) || return false
+        end
+        prior=c
+    end
+    return length(chain)>1
+end
+
+function effect_chain_goal(chain,confirmed)
+    stage=length(confirmed)
+    0<=stage<=length(chain) && effect_chain_consistent(chain) && allunique(confirmed) ||
+        error("Invalid effect preparation prefix")
+    condition=chain[max(stage,1)].condition
+    reads=unique(String[ref for link in chain for ref in link.reads])
+    isdisjoint(confirmed,reads) || error("The effect experiment reused its own demonstration")
+    append!(reads,confirmed)
+    path=semantic_hash(["public-effect-preparation-v2",chain])
+    definition=semantic_hash([path,stage])
+    return (;definition,condition,reads,path,chain,stage,confirmed)
+end
+
+function next_effect_preparation(note,event)
+    feedback=note["public_goal_feedback"]
+    query=note["goal"]
+    feedback.query_status==:effect_prepared && feedback.event==event && feedback.scope==query["definition"] ||
+        error("Effect continuation lacks its own confirmed preparation")
+    capability=if haskey(query,"chain")
+        effect_chain_goal(query["chain"],[query["confirmed"];event])
+    else
+        (definition=query["definition"],condition=query["condition"],reads=query["reads"])
+    end
+    return (;capability,event)
+end
+
 """Find an experimental precondition of a previously observed *use*.
 
 The same full command was unavailable or left the final public context
@@ -113,7 +247,13 @@ function effect_preparations!(candidates,agenda,obs)
     obs.levels_completed==0 && obs.state=="NOT_FINISHED" || return
     current=relation_context(obs)
     seen=Set{Tuple}()
-    for i in agenda.start+1:length(agenda.samples)
+    since=agenda.start
+    for i in length(agenda.samples):-1:since
+        haskey(agenda.samples[i].effects.public_delta,"object_boundary") || continue
+        since=i+1
+        break
+    end
+    for i in since+1:length(agenda.samples)
         use=agenda.samples[i]
         use.preceding==i-1 && use.state=="NOT_FINISHED" && !use.advanced &&
             use.level==0 && use.context!=use.next_context || continue
@@ -124,27 +264,29 @@ function effect_preparations!(candidates,agenda,obs)
         a,b=producer.effects.action,use.effects.action
         # No repeated proposal from a spent demonstration, even if a later
         # attempt at the producer failed or the follower was not selected.
-        control=nothing
-        if b["id"] in producer.available
-            indices=get(agenda.visits,(current,action_key(b)),Int[])
-            j=findlast(k->agenda.start<=k<i-1,indices)
-            isnothing(j) && continue
-            baseline=agenda.samples[indices[j]]
-            baseline.next_context==current && baseline.state=="NOT_FINISHED" && !baseline.advanced || continue
-            control=relation_ref(baseline)
-        end
+        control=observed_effect_control(agenda,i-1,b,since;history=false)
+        isnothing(control) && continue
         # A successful repeat is evidence about this pair. It must not turn
         # into a permanently renewable continuation on a two-state cycle.
         pattern=(action_key(a),action_key(b),use.context,use.next_context)
         pattern in seen && continue
         push!(seen,pattern)
         last(get(agenda.visits,(current,action_key(a)),[0]))==i-1 || continue
+        effect_demonstration_current(agenda,i,use.context,b,use.next_context) &&
+            effect_demonstration_current(agenda,i,current,b,current) || continue
+        control=observed_effect_control(agenda,i-1,b,since)
+        origin=effect_prefix_history(agenda,i-1,i-1)
+        future=effect_prefix_history(agenda,i-1,i)
+        any(isnothing,(control,origin,future)) && continue
         condition=(;producer=a,consumer=b,origin=current,prepared=use.context,
-            expected=use.next_context,baseline=control,first=relation_ref(producer),second=relation_ref(use))
+            expected=use.next_context,baseline=control.baseline,first=relation_ref(producer),second=relation_ref(use))
+        isnothing(origin.binding) || (condition=(;condition...,origin_history=origin.binding))
+        isnothing(future.binding) || (condition=(;condition...,use_history=future.binding))
         definition=semantic_hash(["public-effect-preparation-v1",condition])
-        refs=unique([relation_refs(producer);relation_refs(use)])
-        isnothing(control) || append!(refs,relation_refs(baseline))
-        push!(candidates,(;definition,condition,reads=unique(refs)))
+        reads=unique([relation_refs(producer);relation_refs(use);control.reads;origin.reads;future.reads])
+        chain=effect_preparation_chain(agenda,i,(;condition,controls=[control],reads),since)
+        candidate=(;definition,condition,reads)
+        push!(candidates,length(chain)==1 ? candidate : (;candidate...,chain))
     end
 end
 
@@ -162,8 +304,8 @@ function effect_preparation_offers(candidates,pending,decision,obs,before_ref,re
         end
         operation=preparing ? "prepare_observed_effect" : "test_prepared_effect"
         reads=preparing ? goal.reads : unique([goal.reads;previous])
-        query=Dict{String,Any}("relation"=>"experimental_effect","definition"=>goal.definition,
-            "condition"=>goal.condition,"reads"=>goal.reads)
+        query=Dict{String,Any}(string(k)=>v for (k,v) in pairs(goal))
+        query["relation"]="experimental_effect"
         note=Dict{String,Any}("operation"=>operation,"status"=>"experimental","goal"=>query,
             "event_reads"=>reads,"prepared_by"=>previous)
         push!(offers,(;item=merge(decision.ranked[idx],(;reason=operation)),note,cursor=nothing,
@@ -175,7 +317,15 @@ function effect_preparation_offers(candidates,pending,decision,obs,before_ref,re
     end
     if remaining>1
         for candidate in candidates
-            offer(candidate,nothing)
+            if hasproperty(candidate,:chain)
+                if remaining>2
+                    offer(effect_chain_goal(first(candidate.chain,min(length(candidate.chain),remaining-1)),String[]),nothing)
+                else
+                    offer((;candidate.definition,candidate.condition,candidate.reads),nothing)
+                end
+            else
+                offer(candidate,nothing)
+            end
         end
     end
     return offers
@@ -609,9 +759,18 @@ function settle_public_goal!(note,action,previous,next,event;state_history=nothi
             relation_context(previous)==(preparing ? condition.origin : condition.prepared) ||
             error("Effect experiment substituted its frozen input or command")
         expected=preparing ? condition.prepared : condition.expected
-        continuous=next.state=="NOT_FINISHED" && next.levels_completed==previous.levels_completed
-        status=!continuous ? :effect_boundary : relation_context(next)!=expected ? :effect_mismatch :
-            preparing ? :effect_prepared : :effect_repeated
+        continuous=next.state=="NOT_FINISHED" && receipt_query_boundary(previous,next).reason==:continuous
+        more=preparing
+        if haskey(goal,"chain")
+            chain=effect_chain_goal(goal["chain"],goal["confirmed"])
+            all(get(goal,string(k),nothing)==v for (k,v) in pairs(chain)) && preparing==(chain.stage==0) &&
+                note["prepared_by"]==(preparing ? nothing : last(chain.confirmed)) ||
+                error("Effect experiment changed its frozen preparation chain")
+            more=chain.stage<length(chain.chain)
+        end
+        status=!continuous ? :effect_boundary :
+            relation_context(next)!=expected || !effect_trace_matches(goal,relation_receipt(next,expected)) ? :effect_mismatch :
+            more ? :effect_prepared : :effect_repeated
         note["public_goal_feedback"]=(;scope=goal["definition"],event,action,query_status=status,
             observed_advance=next.state=="WIN" || next.levels_completed>previous.levels_completed,
             terminal=next.state,window=:this_receipt)

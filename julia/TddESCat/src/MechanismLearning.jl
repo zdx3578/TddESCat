@@ -254,7 +254,7 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
             local_sources = if !association
                 sources = effect_port_guard_sources(examples)
                 any(e->e.verdict==proven,sources) && any(e->e.verdict==disproven,sources) || continue
-                if local_guards && !isnothing(knowledge)
+                if (local_guards || !isnothing(methods)) && !isnothing(knowledge)
                     index = scoped_association_index!(knowledge.association_indexes,association_scope,rule.id,slot)
                 end
                 sources
@@ -262,7 +262,7 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
             operands = published_only ? () : published_guard_operands(knowledge)
             isnothing(index) && (index=AssociationIndex())
             query = construct_relation(examples;index,registered=association && !isnothing(knowledge),
-                operands,port=slot,methods,local_sources,published_only,guard_scope=rule.id,
+                operands,port=slot,methods,local_sources,published_only,guard_scope=rule.id,joint_work=get(limits,:guard_work,nothing),
                 search_history=isnothing(knowledge) ? nothing : get(knowledge.access.languages,GUARD_SEARCH_HISTORY,nothing))
             isnothing(query) && continue
             all(i->evaluate_relation_predicate(query,rows[i].before,chosen[i].roles[slot].relation_binding,
@@ -745,7 +745,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
         for (q,row) in zip(group.claims,group_checks)
             status=row.status
             if learn && sequence>0 && !isnothing(confirmation_groups)
-                observe_guard_search!(search_evidence,q,row,sequence,confirmation_groups)
+                observe_guard_search!(search_evidence,q,row,sequence,confirmation_groups;knowledge)
             end
             joint_support=joint==:established && q.guard=="proven" && q.holds===true
             if learn && status in (:supported,:refuted) && (!composed || status==:refuted || joint_support)

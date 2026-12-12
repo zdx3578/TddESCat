@@ -176,7 +176,9 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             # Derive process-local hash buckets and synchronization state again.
             # The frozen ranges and independent evidence bindings survive.
             lock(x.orders.lock) do
-                ["associations",pack(x.entries),pack(x.ports),pack(x.inverse_features),order_checkpoint(x.orders),x.next_path_depth]
+                entry=Any["associations",pack(x.entries),pack(x.ports),pack(x.inverse_features),order_checkpoint(x.orders),x.next_path_depth]
+                isempty(x.guard_bindings) || push!(entry,guard_binding_checkpoint(x.guard_bindings))
+                entry
             end
         elseif x isa DependencyIndex
             # Owner declarations define the watch index. Readers can include independent plan edges.
@@ -283,7 +285,9 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
         elseif kind == "associations"
             depth=length(entry)>=6 ? Int(entry[6]) : 2
             depth>=2 || error("Invalid relation path depth in cognition")
-            restore_association_domain_ports!(AssociationIndex(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),restore_orders(entry[5]),depth))
+            index=AssociationIndex(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),restore_orders(entry[5]),depth)
+            length(entry)>=7 && restore_guard_bindings!(index.guard_bindings,entry[7])
+            restore_association_domain_ports!(index)
         elseif kind == "dependency_index"
             length(entry)==5 || error("Invalid cognitive dependency index")
             restore_dependency_index(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),entry[5])

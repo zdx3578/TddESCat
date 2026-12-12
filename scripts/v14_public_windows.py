@@ -325,6 +325,53 @@ def action_coverage(actions):
             for k, v in sorted(domains.items())}
 
 
+def confirmed_binary_forecasts(prediction, verified, event, groups):
+    from scripts.v14_effect_alternatives import outside_confirmation_sources
+    from tests.bench.v14_computation_process import canonical
+
+    if not prediction:
+        return []
+    ref = event["event_id"]
+    scope = {k: prediction[k] for k in ("model_ref", "weight_version", "scope", "stratum", "action")}
+    answers = []
+    for j, target in enumerate(prediction["targets"]):
+        if len(target["domain"]) != 2:
+            continue
+        reading = (verified or {}).get("binary", {}).get(j)
+        status = ("missing_probability" if not reading else
+                  "unread" if reading["outcome"] is None else
+                  "training_group" if not outside_confirmation_sources(groups, ref, verified["fit_sources"]) else
+                  "scored")
+        answers.append(dict(scope=canonical([scope, target]), target=target, event=ref, group=groups.get(ref) or ref,
+                            forecast=prediction["digest"], status=status, **(reading or {})))
+    return answers
+
+
+def binary_group_scores(readings):
+    """Group-mean Brier scores over independently checked binary marginals."""
+    from math import fsum
+
+    grouped = defaultdict(dict)
+    for r in readings:
+        group = grouped[r["scope"]]
+        if r["event"] in group and group[r["event"]] != r:
+            raise ValueError("A frozen probability has conflicting observations")
+        group[r["event"]] = r
+    result = []
+    for scope, records in sorted(grouped.items()):
+        losses = defaultdict(list)
+        counts = Counter()
+        for r in records.values():
+            counts[r["status"]] += 1
+            if r["status"] == "scored":
+                losses[r["group"]].append((r["probability"]-r["outcome"])**2)
+        means = {group: fsum(values)/len(values) for group, values in sorted(losses.items())}
+        result.append(dict(scope=scope, counts=dict(counts), by_group=means,
+                           brier=fsum(means.values())/len(means) if means else None,
+                           independent_sampling=False, positive=next(iter(records.values()))["target"]["domain"][1]))
+    return result
+
+
 def control_group_outcomes(controls):
     """Keep scopes separate, including repeated confirmations in the same source group."""
     groups = defaultdict(lambda: defaultdict(dict))
@@ -476,6 +523,7 @@ def window_verdicts(actions, history, termination):
                            changed_phases=sum(bool(p["changed"]) for p in phases),
                            transient_phases=sum(bool(p["returned_by_final"]) for p in phases),
                            scope="相对于派发前公开帧的像素差"),
+        binary_forecasts=binary_group_scores(r for a in audits for r in a.get("binary_forecasts", ())),
         prediction=dict(color="red" if results["refuted"] else "green" if results["supported"] and not results["unread"]
                         else "yellow" if queries else "gray", counts=dict(results), declared=len(queries),
                         scope="审计器能独立读取的冻结局部预测"),
@@ -614,7 +662,8 @@ def group_action_windows(snapshot, audit, status, *, physical=(), termination=No
     return dict(windows=windows, termination=termination, audited_learning=learning_effect_counts(actions),
                 experimental_uses=experimental_use_counts(actions), policy_conflicts=policy_conflict_counts(actions),
                 action_coverage=action_coverage(actions), source_groups_by_scope=control_group_outcomes(
-                    c for row in actions for c in (row.get("audit") or {}).get("controls", ())))
+                    c for row in actions for c in (row.get("audit") or {}).get("controls", ())),
+                binary_forecasts=binary_group_scores(r for a in actions for r in (a.get("audit") or {}).get("binary_forecasts", ())))
 
 
 def public_action_window_report(public, audit_game):

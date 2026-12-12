@@ -92,7 +92,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         if !isnothing(config.learning)
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
                 "frozen"=>frozen,"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,
-                "source_semantics_version"=>1,"indexed_residual_version"=>1,"history_input_carrier_version"=>1,
+                "source_semantics_version"=>1,"indexed_residual_version"=>1,"history_input_carrier_version"=>2,
                 "knowledge_release_version"=>1,"relation_image_version"=>1,"base_model_service_version"=>1,
                 "typed_output_revalidation_version"=>2,"cognitive_closure_version"=>32,"residual_omission_contract"=>4,
                 "scoped_control_ranking_version"=>1,"typed_prediction_training_version"=>1,"typed_control_validation_version"=>2,
@@ -111,7 +111,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "self_diagnosis_version"=>3,"window_history_routing_version"=>2,"construction_use_audit_version"=>1,
                 "guard_method_generation_version"=>1,
                 "guard_method_search_version"=>2,
-                "policy_conflict_refinement_version"=>2,
+                "policy_conflict_refinement_version"=>2,"effect_preparation_version"=>2,
                 "literal_distinction_version"=>1,"service_vote_version"=>1,"role_binding_version"=>3,"click_binding_version"=>1))
         end
         if !isempty(prior.trials)

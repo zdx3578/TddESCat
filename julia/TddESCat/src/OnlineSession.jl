@@ -175,7 +175,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage",
                  "action_domain_coverage_version", "abstract_query_obligations", "receipt_endpoint_reuse_version",
-                 "action_object_contract_version")
+                 "action_object_contract_version", "history_input_carrier_version")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -470,7 +470,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         if !isnothing(exploration_frontier)
             frontier_options!(exploration_frontier,relation_context(obs),decision.ranked,intervention)
             refined = frontier_observe!(exploration_frontier,relations;
-                dynamic_interpretations=get(ticket,:action_object_contract_version,0)>=5)
+                dynamic_interpretations=get(ticket,:action_object_contract_version,0)>=5,
+                minimal_history=get(decision_record,"history_input_carrier_version",0)==2)
             coverage=get(decision_record,"context_coverage",nothing)
             gain=frontier_binding_gain(exploration_frontier,relations,coverage;changes=learning_changes)
             isnothing(gain) || (observation=merge(observation,(frontier_binding_gain=gain,)))
@@ -579,11 +580,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     typed_observations=[c.typed_observation for c in query_checks if hasproperty(c,:typed_observation)]
     settle_public_goal!(policy_note,item.action,obs,resulting.observation,sample.event_id;state_history=resulting_history,typed_observations)
-    if get(something(policy_note,Dict()),"operation",nothing)=="prepare_observed_effect" &&
+    if get(something(policy_note,Dict()),"operation",nothing) in ("prepare_observed_effect","test_prepared_effect") &&
             policy_note["public_goal_feedback"].query_status==:effect_prepared
-        query=policy_note["goal"]
-        capability=(definition=query["definition"],condition=query["condition"],reads=query["reads"])
-        goal_pending=(;capability,event=sample.event_id)
+        goal_pending=next_effect_preparation(policy_note,sample.event_id)
     end
     if !isnothing(policy_note) && get(policy_note,"operation",nothing) == "observe_program_binding"
         settle_program_binding_observation!(policy_note,program_frontier,obs,effects,item.action,query_checks;store)
@@ -1364,7 +1363,7 @@ end
 
 function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false,compatible_service_votes=false,
                                   action_domain_version=0,action_object_contract_version=0,visual_preparation_version=0,
-                                  receipt_endpoint_reuse_version=0)
+                                  receipt_endpoint_reuse_version=0,history_input_carrier_version=0)
     isempty(state.intervention_closure.unfinished) && return nothing
     obs=entry.observation
     remaining=remaining_public_actions(rec)
@@ -1400,6 +1399,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         "question_contracts"=>contracts,"pending_before"=>sort!(collect(keys(state.service.pending))),
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
     action_domain_version==1 && (record["action_domain_coverage_version"]=1)
+    history_input_carrier_version==2 && (record["history_input_carrier_version"]=2)
     action_object_contract_version>=5 && (record["action_object_contract_version"]=action_object_contract_version)
     receipt_endpoint_reuse_version!=0 && (record["receipt_endpoint_reuse_version"]=receipt_endpoint_reuse_version)
     if compatible_service_votes
@@ -1598,6 +1598,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     scoped_role_controls=role_version>=2
     click_evidence=get(session_contract,"click_binding_version",0)==1
     action_object_contract_version=get(session_contract,"action_object_contract_version",0)
+    history_input_carrier_version=get(session_contract,"history_input_carrier_version",0)
     receipt_endpoint_reuse_version=get(session_contract,"receipt_endpoint_reuse_version",0)
     visual_preparation_version=relation_tasks ? get(session_contract,"visual_preparation_version",0) : 0
     goal = composing && isnothing(restored) ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
@@ -1659,7 +1660,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             may_interleave=frozen || all(timed_dispatch_exception,values(intervention_closure.unfinished))
             probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;
                 click_evidence,compatible_service_votes,action_domain_version,action_object_contract_version,
-                visual_preparation_version,receipt_endpoint_reuse_version) : nothing
+                visual_preparation_version,receipt_endpoint_reuse_version,history_input_carrier_version) : nothing
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
             else
@@ -2764,6 +2765,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         diagnosis_request=active_window_construction_request(window_requests,knowledge,obs)
         isnothing(diagnosis_request) || (decision_record["window_construction_request"]=diagnosis_request)
         action_object_contract_version>=5 && (decision_record["action_object_contract_version"]=action_object_contract_version)
+        history_input_carrier_version==2 && (decision_record["history_input_carrier_version"]=2)
         receipt_endpoint_reuse_version!=0 && (decision_record["receipt_endpoint_reuse_version"]=receipt_endpoint_reuse_version)
         # The isolated probe path above has its own independent dispatch.
         # Never publish an ordinary decision built before a pending fit.

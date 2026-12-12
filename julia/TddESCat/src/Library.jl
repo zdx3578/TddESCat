@@ -905,6 +905,32 @@ function learn_construction_method(left,lport,right,rport,registry,methods)
     return after<before || !isnothing(repair) ? (;method,saved=before-after) : nothing
 end
 
+function verify_guard_binding_ports(generation,methods,registry)
+    (isnothing(generation) || !haskey(generation,"joint_bindings")) && return
+    record=generation["joint_bindings"]
+    record["version"]===1 || error("Unknown joint guard binding version")
+    for block in record["blocks"]
+        id=block["method"]
+        method=methods[id]
+        options=block["options"]
+        identity=guard_joint_identity(generation["scope"],generation["port"],id,method["bindings"],options)
+        block["identity"]==identity && method["bindings"]==block["sources"] &&
+            length(method["parameters"])==length(options)>1 && id in generation["available"] &&
+            all(names->!isempty(names) && issorted(names) && allunique(names),options) ||
+            error("Joint guard changed its operator vocabulary")
+        for (names,parameter) in zip(options,method["parameters"]), name in names
+            op=registry[name]
+            op["inputs"]==parameter["inputs"] && op["output"]==parameter["output"] ||
+                error("Joint guard changed an original method port")
+        end
+        previous,work,position=block["previous"],block["work"],block["position"]
+        all(strict_integer,(previous,work,position)) && work>0 && 0<=previous<=position &&
+            position==length(block["attempted"])>0 && position-previous<=work &&
+            (block["exhausted"]===true || block["exhausted"]===false && position-previous==work) ||
+            error("Joint guard binding frontier changed its position")
+    end
+end
+
 function verify_construction_methods(rows,signature,registry,definitions,methods;guard_reader=nothing)
     if isempty(methods) && all(row->!haskey(get(row,"typed_evidence",Dict()),"method_applications") &&
             !haskey(row,"guard_method_application"),rows)
@@ -912,6 +938,7 @@ function verify_construction_methods(rows,signature,registry,definitions,methods
     end
     guards=Set(s["row"] for m in methods if startswith(m["header"],"guard_") for s in m["sources"])
     revealed=Dict{String,Any}()
+    checked_domains=Set{String}()
     source_rows=Dict{String,NamedTuple}()
     pending=Dict{String,Vector{Any}}()
     claimed=Set{Tuple{String,Int}}()
@@ -950,6 +977,10 @@ function verify_construction_methods(rows,signature,registry,definitions,methods
             else
                 isempty(ids) && error("Guard proof lacks its method call")
                 verify_guard_repair_use(source,ids,revealed)
+                if source.question ∉ checked_domains
+                    verify_guard_binding_ports(source.generation,revealed,registry)
+                    push!(checked_domains,source.question)
+                end
                 reads=sort!(unique!([r for id in ids for r in revealed[id]["reads"]]))
                 source.guard_use["reads"]==reads || error("Guard method changed its source dependencies")
                 before_guard_method_wire(expanded,signature,registry,definitions) ||

@@ -316,10 +316,30 @@ mutable struct AssociationIndex
     inverse_features::Dict{String,Set{String}}
     orders::AssociationOrders
     next_path_depth::Int
+    guard_bindings::Dict{String,Tuple{String,Int}}
 end
 
+AssociationIndex(entries,ports,inverse_features,orders,depth) =
+    AssociationIndex(entries,ports,inverse_features,orders,depth,Dict{String,Tuple{String,Int}}())
 AssociationIndex(entries,ports,inverse_features,orders) = AssociationIndex(entries,ports,inverse_features,orders,2)
 AssociationIndex() = AssociationIndex(Dict(),Dict(),Dict(),AssociationOrders())
+
+function guard_binding_checkpoint(positions)
+    return Dict("version"=>1,"rows"=>[(method,positions[method]...) for method in sort!(collect(keys(positions)))])
+end
+
+function restore_guard_bindings!(positions,checkpoint)
+    checkpoint["version"]===1 || error("Unknown guard binding frontier version")
+    for row in checkpoint["rows"]
+        length(row)==3 || error("Invalid guard binding frontier")
+        method,identity,position=row
+        occursin(r"^method_[a-f0-9]{64}\z",method) && occursin(r"^[a-f0-9]{64}\z",identity) &&
+            !haskey(positions,method) && strict_integer(position) && position>0 ||
+            error("Invalid guard binding frontier position")
+        positions[method]=(identity,position)
+    end
+    return positions
+end
 
 function full_region_members(frame,subject,groups,owner)
     allunique(subject) || return nothing

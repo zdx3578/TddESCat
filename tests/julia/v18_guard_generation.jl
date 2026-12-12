@@ -1,5 +1,32 @@
 using Test, TddESCat
 
+@testset "有序的多参数联合替换与可续位置" begin
+    G=TddESCat
+    options=[["a","b","c"] for _ in 1:3]
+    sources=[fill("a",3),fill("b",3)]
+    singles=Set(Tuple(i==p ? name : source[i] for i in 1:3)
+        for source in sources for p in eachindex(options) for name in options[p])
+    expected=[b for b in Iterators.product(options...) if b ∉ singles]
+    first_batch=G.guard_joint_prefix(options,singles,0,2)
+    @test first_batch.bindings==expected[1:2] && !first_batch.exhausted
+    method="method_"*G.semantic_hash(sources)
+    identity=G.guard_joint_identity("letters",1,method,sources,options)
+    @test identity!=G.guard_joint_identity("letters",2,method,sources,options)
+    @test identity!=G.guard_joint_identity("letters",1,method,sources,reverse.(options))
+    positions=Dict(method=>(identity,length(first_batch.bindings)))
+    checkpoint=G.guard_binding_checkpoint(positions)
+    resumed=G.restore_guard_bindings!(empty(positions),checkpoint)
+    @test resumed==positions
+    @test_throws ErrorException G.restore_guard_bindings!(resumed,checkpoint)
+    second_batch=G.guard_joint_prefix(options,singles,resumed[method][2],2)
+    @test second_batch.bindings==expected[1:4] && !second_batch.exhausted
+    complete=G.guard_joint_prefix(options,singles,4,length(expected))
+    @test complete.bindings==expected && complete.exhausted
+    @test_throws ErrorException G.guard_joint_prefix(options,singles,length(expected)+1,1)
+    wide=G.guard_joint_prefix(fill(["a","b"],80),Set{Tuple}(),0,2)
+    @test !wide.exhausted && first.(wide.bindings)==["a","b"]
+end
+
 @testset "父谓词的独立反例约束后代生成" begin
     # Pure predicates on integers. No public receipt, trial or game state.
     G=TddESCat
@@ -63,6 +90,10 @@ using Test, TddESCat
     @test G.guard_application(proposal,1,new_term,child["reads"])["generation"]["repair_transfer"]==transfer(identity)
     # A contrary predicate result also disqualifies the enclosing method.
     contrary=(;status="refuted",method=child["id"],sequence=1,query="divisibility")
+    lineage=G.guard_repair_dependencies(nested,methods)
+    @test !G.guard_transfer_credit(transfer(identity),[contrary],lineage,2)
+    @test G.guard_transfer_credit(transfer(identity),[contrary],lineage,1)
+    @test !G.guard_transfer_credit(transfer(_->0),(),lineage,1)
     failures=(;records=[contrary],sequence=1,cutoff="integers")
     remaining,policy=G.applicable_guard_repairs(groups,language,"third",1,failures)
     @test only(only(remaining).active)==parent && policy.failures==[contrary]

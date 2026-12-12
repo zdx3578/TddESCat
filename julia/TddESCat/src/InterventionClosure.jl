@@ -718,6 +718,11 @@ function history_input_gain(relation,event;changes=nothing)
             domain=="common_refinement_of_observed_history_scopes" || error("History gain changed its empirical carrier")
         gain=merge(gain,(carrier_sha256=carrier,fine_domain=domain,cutoff=cutoff))
     end
+    columns=response_field(information,:column_cover)
+    if !isnothing(columns)
+        response_field(columns,:version)===1 || error("Unknown history column proof")
+        gain=merge(gain,(column_cover=columns,))
+    end
     record_learning_change!(changes,ref,gain.consumer,(gain.context,gain.before_scope),gain.context,
         gain.before_scope,gain.after_scope,gain)
     return gain

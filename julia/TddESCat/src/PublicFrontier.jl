@@ -261,7 +261,64 @@ function frontier_history_probe(search,agenda,obs,context)
     return nothing
 end
 
-function frontier_input_information(agenda,visits,context,old,candidate)
+# History scopes are contiguous so that future steps can update the same
+# suffix. Within that retained suffix, identify the sparse observations which
+# actually distinguish the original outcomes at the current cutoff.
+function minimal_frontier_suffix(old,limit,compatible)
+    lo=old.width+Int(limit.receipts==old.receipts)
+    hi=limit.width
+    while lo<hi
+        width=lo+(hi-lo)÷2
+        if compatible(RelationHistoryScope(width,limit.receipts))
+            hi=width
+        else
+            lo=width+1
+        end
+    end
+    scope=RelationHistoryScope(lo,limit.receipts)
+    if !old.receipts && scope.receipts && compatible(RelationHistoryScope(lo,false))
+        scope=RelationHistoryScope(lo,false)
+    end
+    return scope
+end
+
+function history_column_cover(carrier,old,scope)
+    columns=NamedTuple[]
+    for lag in 1:scope.width
+        lag>old.width && push!(columns,(;lag,field=:command))
+        scope.receipts && (!old.receipts || lag>old.width) && push!(columns,(;lag,field=:response))
+    end
+    function value(row,i)
+        column=columns[i]
+        column.lag>length(row.fine) && return nothing # observed start of the prefix
+        item=row.fine[end-column.lag+1]
+        return !scope.receipts ? item : column.field==:command ? first(item) : last(item)
+    end
+    constraints=BitSet[]
+    sources=Tuple{String,String}[]
+    while true
+        proof=minimal_distinction_cover(constraints;sources)
+        proof.status==:unseparated && error("The chosen suffix lost its distinguishing observation")
+        ids=Dict{Tuple,Int}()
+        conflict=nothing
+        for (i,row) in enumerate(carrier)
+            key=(row.old,row.action,Tuple(value(row,c) for c in proof.selected))
+            j=get!(ids,key,i)
+            carrier[j].output==row.output && continue
+            conflict=(j,i)
+            break
+        end
+        isnothing(conflict) && return (;version=1,status=:complete,columns,proof)
+        a,b=carrier[conflict[1]],carrier[conflict[2]]
+        if length(constraints)>=64
+            return (;version=1,status=:work_limit,columns,proof,unresolved=(a.event,b.event))
+        end
+        push!(constraints,BitSet(i for i in eachindex(columns) if value(a,i)!=value(b,i)))
+        push!(sources,(a.event,b.event))
+    end
+end
+
+function frontier_input_information(agenda,visits,context,old,candidate;minimal_history=false)
     rows=agenda.samples[visits]
     fine=RelationHistoryScope(max(old.width,candidate.width),old.receipts || candidate.receipts)
     function comparison(row)
@@ -273,6 +330,10 @@ function frontier_input_information(agenda,visits,context,old,candidate)
     end
     carrier=comparison.(rows)
     info=input_partition_information(carrier)
+    if minimal_history
+        cover=history_column_cover(carrier,old,candidate)
+        info=merge(info,(;column_cover=cover))
+    end
     return (;info...,context,reads=relation_ref.(rows),actions=unique(r.action for r in carrier),
         fine,before_scope=old,after_scope=candidate,cutoff=last(carrier).event,
         carrier_sha256=semantic_hash(carrier),fine_domain="common_refinement_of_observed_history_scopes",
@@ -294,7 +355,7 @@ function frontier_history_distinction(agenda,left,right,scope)
         left=source(left,result.witness.left),right=source(right,result.witness.right))
 end
 
-function frontier_observe!(search,agenda;dynamic_interpretations=false)
+function frontier_observe!(search,agenda;dynamic_interpretations=false,minimal_history=false)
     index = length(agenda.samples)
     row = agenda.samples[index]
     context = row.context
@@ -317,7 +378,10 @@ function frontier_observe!(search,agenda;dynamic_interpretations=false)
         ((receipts == old.receipts && width > old.width) || (receipts && !old.receipts))]
     usable = findfirst(scope->compatible_frontier_history(search,agenda,context,scope),candidates)
     refined = isnothing(usable) ? extended_frontier_history(search,agenda,context,old) : candidates[usable]
-    information = isnothing(refined) ? nothing : frontier_input_information(agenda,all_visits,context,old,refined)
+    if minimal_history && !isnothing(refined)
+        refined=minimal_frontier_suffix(old,refined,s->compatible_frontier_history(search,agenda,context,s))
+    end
+    information = isnothing(refined) ? nothing : frontier_input_information(agenda,all_visits,context,old,refined;minimal_history)
     if !isnothing(information) && !information.complete
         refined=nothing
     end

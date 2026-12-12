@@ -92,6 +92,48 @@ class GuardGenerationTests(unittest.TestCase):
 
 
 class BindingOrderTests(unittest.TestCase):
+    def test_joint_bindings_continue_after_an_earlier_hit(self):
+        from itertools import product
+        from tests.bench.v14_numeric_process import checked_guard_joint_bindings, digest
+
+        options = [["a", "b", "c"]] * 3
+        sources = [["a"] * 3, ["b"] * 3]
+        words = [(x, y, z) for z, y, x in product("abc", repeat=3)]
+        singles = sorted(w for w in words if max(w.count("a"), w.count("b")) >= 2)
+        joint = [w for w in words if w not in singles]
+        key = digest(["guard-joint-v1", "letters", 1, "letters", sources, options])
+        boundary = len(singles) + 1
+        block = dict(method="letters", identity=key, options=options, sources=sources, previous=2, work=2,
+                     single_start=1, single_attempted=list(range(1, boundary)), start=boundary,
+                     attempted=list(range(boundary, boundary+4)), position=4, exhausted=False)
+        proposals = [dict(kind="first_generation", outcome="supported",
+                          trace=dict(kind="ApplyMethod", method="letters", operators=list(word)))
+                     for word in singles + joint[:4]]
+        history = dict(scope="letters", port=1, available=["letters"], proposals=proposals,
+                       search=dict(schedules=[]), joint_bindings=dict(version=1, blocks=[block]))
+        checked_guard_joint_bindings(history)
+        # An evaluation error must preserve the attempted prefix, never
+        # silently upgrade a truncated list of successful terms.
+        pending = proposals.pop()
+        last = block["attempted"].pop()
+        with self.assertRaisesRegex(ValueError, "unfinished"):
+            checked_guard_joint_bindings(history)
+        proposals[-1]["outcome"] = "evaluation_error"
+        checked_guard_joint_bindings(history)
+        proposals[-1]["outcome"] = "supported"
+        block["attempted"].append(last)
+        proposals.append(pending)
+        block["exhausted"] = True
+        with self.assertRaisesRegex(ValueError, "unfinished"):
+            checked_guard_joint_bindings(history)
+        block["exhausted"] = False
+        proposals[-1], proposals[-2] = proposals[-2], proposals[-1]
+        with self.assertRaisesRegex(ValueError, "ordered binding"):
+            checked_guard_joint_bindings(history)
+        block["identity"] = digest(["changed"])
+        with self.assertRaisesRegex(ValueError, "operator domain"):
+            checked_guard_joint_bindings(history)
+
     def test_distinct_scopes_and_retired_preferences(self):
         from tests.bench.v14_numeric_process import guard_binding_order, guard_binding_support
 

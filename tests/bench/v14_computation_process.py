@@ -2879,7 +2879,33 @@ def checked_mixed_bayesian_update(prediction, feedback):
     return True
 
 
-def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
+def binary_marginals(targets, actual, weights, rows):
+    """Positive-class mass of each declared binary coordinate in the joint law."""
+    sizes = [len(t["domain"]) for t in targets]
+    width = math.prod(sizes)
+    if (not weights or any(not math.isfinite(v) or v < 0 for v in weights)
+            or not close(math.fsum(weights), 1.) or len(weights) != len(rows)):
+        return {}
+    if not any(s == 2 for s in sizes):
+        return {}
+    if any(len(row) != width for row in rows):
+        raise ValueError("A joint forecast changed the original target domain")
+    mixture = [math.fsum(w*row[j] for w, row in zip(weights, rows, strict=True)) for j in range(width)]
+    if any(not math.isfinite(v) or v < 0 for v in mixture) or not close(math.fsum(mixture), 1.):
+        raise ValueError("Incomplete probability mass in a frozen forecast")
+    result = {}
+    for i, (size, observed) in enumerate(zip(sizes, actual, strict=True)):
+        if size != 2:
+            continue
+        domain = targets[i]["domain"]
+        stride = math.prod(sizes[i+1:])
+        probability = math.fsum(v for j, v in enumerate(mixture) if j // stride % 2)
+        success = int(observed == domain[1]) if observed is not None and observed in domain else None
+        result[i] = dict(probability=probability, outcome=success)
+    return result
+
+
+def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache, *, binary_audit=False):
     from tests.bench.v14_surprise_evidence import checked_frozen_change_rate, checked_surprise, extended_surprise
 
     extended = extended_surprise(p)
@@ -2910,7 +2936,8 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     fit_key=("fit_comparison",p["model_ref"])
     if fit_key not in cache:
         cache[fit_key] = checked_circuit_fit_comparison(ledger,blob,report,values)
-    sources = set(job["construction_events"]) | set(p["weight_events"]) | set(p["reads"]) | set(p.get("effect_history",()))
+    fit_sources = set(job["construction_events"]) | set(p["weight_events"]) | set(p.get("effect_history",()))
+    sources = fit_sources | set(p["reads"])
     insist(all(ledger[e][0]["sequence"] < event["sequence"] for e in sources), "Future leakage in model or weights")
     decision,check,_,effects = values(eid)
     sources = {ref for s in decision.get("control_experiment_sources",()) for ref in s["reads"]}
@@ -3252,7 +3279,10 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     confidence = checked_confidence_comparison(p,job,actual,enumerated_members,conditioning,excluded_by_random,feedback)
     if feedback["format"] == "circuit-feedback/v6" or "surprise" in feedback:
         checked_surprise(p, feedback, decision)
-    return {"event":eid,"model":report["id"],"forecast":p["digest"],"verified":verified,"posterior":posterior_used,
+    extra = {}
+    if binary_audit and live and not partial and not p["unresolved"] and not weight_unknown:
+        extra = dict(binary=binary_marginals(p["targets"], actual, w, rows), fit_sources=sorted(fit_sources))
+    return {"event":eid,"model":report["id"],"forecast":p["digest"],"verified":verified,"posterior":posterior_used, **extra,
             "random_evidence":bool(p["random"]),"zero_denominator":zero_denominator,"underflow_unknown":weight_unknown,
             "live":live,"accuracy":a,"partial":partial,"unit":p["unit"],"response_refinement":refined,
             "output_abstraction":output_abstraction,
@@ -3372,7 +3402,7 @@ def checked_current_output_learning(prediction,feedback,reported,verified):
     return expected
 
 
-def circuit_question_verifier(public, receipt, *, include_learning=False):
+def circuit_question_verifier(public, receipt, *, include_learning=False, forecast_audit=None):
     ledger,blob,values=question_sources(public,receipt)
     cache={}
 
@@ -3381,7 +3411,7 @@ def circuit_question_verifier(public, receipt, *, include_learning=False):
         decision,check,_,_=values(ref)
         prediction=decision["circuit_prediction"]
         feedback=check["circuit_prediction_feedback"]
-        result=circuit_observation(public,ledger,blob,ref,prediction,feedback,values,cache)
+        result=circuit_observation(public,ledger,blob,ref,prediction,feedback,values,cache,binary_audit=forecast_audit is not None)
         insist(result["live"], "Circuit question lacks a prospective ordinary forecast")
         for earlier in dict.fromkeys((*prediction["weight_events"],*prediction.get("effect_history",()))):
             saved=public/"learning/circuit-feedback"/(earlier+".json")
@@ -3430,6 +3460,8 @@ def circuit_question_verifier(public, receipt, *, include_learning=False):
             insist(feedback is not None,"Qualified circuit forecast lost its original receipt")
             verified=replay(event["event_id"])
         weights=checked_circuit_weight_read(prediction,feedback,check.get("circuit_weight_gain"))
+        if forecast_audit is not None:
+            forecast_audit(event,prediction,verified)
         result=verified or {}
         projection=(checked_current_effect_learning(prediction,feedback,check.get("circuit_effect_projection_gain"),
                     result.get("effect_abstraction"))
@@ -3803,7 +3835,60 @@ def response_context(raw):
     return canonical([raw["levels_completed"],shape,ref,sorted(raw["available_actions"])])
 
 
-def frontier_information_observation(event, refinement, receipt, visits, previous_scope, *, require_carrier=False):
+def checked_history_columns(carrier, before, after):
+    """Use the confirmed histories to challenge the retained suffix and its sparse keys."""
+    from scripts.v14_public_validation import minimal_distinction_cover
+
+    def sufficient(width, receipts):
+        found = {}
+        for r in carrier:
+            suffix = r["fine"][-width:]
+            if after["receipts"] and not receipts:
+                suffix = tuple(pair[0] for pair in suffix)
+            if found.setdefault((r["action"], suffix), r["output"]) != r["output"]:
+                return False
+        return True
+
+    width = after["width"]
+    if width > before["width"] and sufficient(width-1, after["receipts"]):
+        raise ValueError("History retained a redundant earlier observation")
+    if after["receipts"] and not before["receipts"] and sufficient(width, False):
+        raise ValueError("History retained responses with no observed command collision")
+    columns = []
+    for lag in range(1, width+1):
+        if lag > before["width"]:
+            columns.append(dict(lag=lag, field="command"))
+        if after["receipts"] and (not before["receipts"] or lag > before["width"]):
+            columns.append(dict(lag=lag, field="response"))
+
+    def value(row, column):
+        if len(row["fine"]) < column["lag"]:
+            return None
+        cell = row["fine"][-column["lag"]]
+        return cell[int(column["field"] == "response")] if after["receipts"] else cell
+
+    clauses, witnesses = [], []
+    while True:
+        proof = minimal_distinction_cover(clauses, witnesses)
+        if proof["unresolved"]:
+            raise ValueError("Even reading the entire retained history left a conflict")
+        seen = {}
+        for row in carrier:
+            selected = tuple(value(row, columns[i-1]) for i in proof["selected"])
+            first = seen.setdefault((row["old"], row["action"], selected), row)
+            if first["output"] != row["output"]:
+                break
+        else:
+            return dict(version=1, status="complete", columns=columns, proof=proof)
+        pair = [first["event"], row["event"]]
+        if len(clauses) >= 64:
+            return dict(version=1, status="work_limit", columns=columns, proof=proof, unresolved=pair)
+        witnesses.append(pair)
+        clauses.append([i for i, col in enumerate(columns, 1) if value(row, col) != value(first, col)])
+
+
+def frontier_information_observation(event, refinement, receipt, visits, previous_scope, *, require_carrier=False,
+                                     require_columns=False):
     """Reconstruct the complete empirical carrier and its input partitions."""
     ref = event["event_id"]
     report = refinement["input_information_loss"]
@@ -3920,6 +4005,10 @@ def frontier_information_observation(event, refinement, receipt, visits, previou
             "before": old_loss, "after": new_loss, "original_interventions": len(visits),
             "witnesses": [other, current], "consumer": "frontier_response_matrix",
             "matrix_sha256": canonical(expected)}
+    if require_columns or "column_cover" in report:
+        cover = checked_history_columns(carrier, before, after)
+        insist(digest(cover) == digest(report.get("column_cover")), "History changed a necessary column or its original collision")
+        result["column_cover"] = cover
     if "carrier_sha256" in report:
         result.update(carrier_sha256=canonical(carrier), fine_domain=report["fine_domain"], cutoff=ref)
     return result
