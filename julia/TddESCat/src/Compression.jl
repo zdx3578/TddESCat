@@ -130,7 +130,7 @@ function query_cost_snapshot(ledger)
     costs=ledger.query_costs
     return lock(costs.lock) do
         costs.calls==0 && return nothing
-        (;version=1,count_key_version=2,ledger.exact_joins.generation,trials=Dict(String(k)=>n for (k,n) in costs.trials),
+        (;version=1,count_key_version=3,ledger.exact_joins.generation,trials=Dict(String(k)=>n for (k,n) in costs.trials),
             costs.calls,costs.root,costs.publication_ns,
             costs.publication_allocated)
     end

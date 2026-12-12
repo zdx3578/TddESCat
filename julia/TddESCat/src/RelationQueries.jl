@@ -1168,10 +1168,122 @@ function count_key_lookup(costs,family)
     end
 end
 
-function frame_count_search(input,domain,layout,query,costs)
+# Unlike the evaluation's state, this template contains no cell, group name,
+# event or witness. Positions refer to canonical input order, starting at one.
+struct CountKeyTopology
+    program::String
+    supports::Vector{Vector{Int}}
+    entries::Vector{Vector{Int}}
+    digest::String
+end
+
+function count_position_classes(key,ordered)
+    index=Dict{Tuple,Int}()
+    classes=Vector{Int}[]
+    for (position,row) in pairs(ordered)
+        bucket=get!(index,key(row)) do
+            push!(classes,Int[])
+            length(classes)
+        end
+        push!(classes[bucket],position)
+    end
+    return classes
+end
+
+count_topology_digest(program,supports,entries)=semantic_hash(Any["count-topology/v1",program,supports,entries])
+
+function count_key_topology(ordered,contract,program)
+    groups,distinct=contract.key[4:5]
+    determinant=contract.method.encoding.determinant
+    supports=count_position_classes(row->(count_projection(row,groups),count_projection(row,distinct)),ordered)
+    entries=count_position_classes(row->count_projection(row,determinant),ordered)
+    return CountKeyTopology(program,supports,entries,count_topology_digest(program,supports,entries))
+end
+
+function count_position_cover(classes,n)
+    seen=falses(n)
+    head=0
+    for positions in classes
+        (isempty(positions) || first(positions)<=head) && return false
+        head=first(positions)
+        previous=0
+        for i in positions
+            (previous<i<=n && !seen[i]) || return false
+            seen[i]=true
+            previous=i
+        end
+    end
+    return all(seen)
+end
+
+# The typed initialization wire still runs. Its group and dictionary operators
+# can now visit a previously checked partition instead of discovering it again.
+# All values and proofs, including repeated proof IDs, come from this operand.
+struct CountRebindInput
+    rows::Dict{Tuple,String}
+    ordered::Vector{Tuple}
+    topology::CountKeyTopology
+end
+
+function complete_count_support(input::CountRebindInput,domain,groups,distinct)
+    grouped=Dict{Tuple,Dict{Tuple,Vector{String}}}()
+    for positions in input.topology.supports
+        row=input.ordered[first(positions)]
+        key,value=count_projection(row,groups),count_projection(row,distinct)
+        haskey(domain.rows,key) || return nothing
+        classes=get!(Dict{Tuple,Vector{String}},grouped,key)
+        haskey(classes,value) && return nothing
+        proofs=String[]
+        for i in positions
+            current=input.ordered[i]
+            count_projection(current,groups)==key && count_projection(current,distinct)==value || return nothing
+            push!(proofs,input.rows[current])
+        end
+        classes[value]=proofs
+    end
+    return grouped
+end
+
+function count_decoder(input::CountRebindInput,encoding)
+    decoder=Dict{Tuple,Tuple{Tuple,Int}}()
+    for positions in input.topology.entries
+        row=input.ordered[first(positions)]
+        key=count_projection(row,encoding.determinant)
+        haskey(decoder,key) && return nothing
+        residual=count_projection(row,encoding.residual)
+        for i in positions
+            current=input.ordered[i]
+            count_projection(current,encoding.determinant)==key &&
+                count_projection(current,encoding.residual)==residual || return nothing
+        end
+        decoder[key]=(residual,length(positions))
+    end
+    return decoder
+end
+
+function count_rebind_ready(evaluation,input,domain)
+    isempty(evaluation.withdrawn) || return false
+    frame=evaluation.scope.frame_ref
+    memo=Dict{String,NamedTuple}()
+    for table in (input,domain)
+        whole_count_projection(table) && table.role==:observation &&
+            scope_identity(table.scope)==scope_identity(evaluation.scope) || return false
+        for ref in Iterators.flatten((values(table.rows),(table.completion_ref,)))
+            haskey(evaluation.witnesses,ref) || return false
+            support=relation_support(evaluation,ref;memo)
+            support.valid && length(support.events)==1 && frame in support.events || return false
+        end
+    end
+    return true
+end
+
+count_key_bounded(n,width)=2<=n<=4096 && width<=16 && n*width<=32768
+count_rebind_bounded(input,domain)=length(input.rows)+length(domain.rows)<=4096
+
+function frame_count_search(input,domain,layout,query,costs,evaluation)
     groups,distinct=layout["groups"],layout["distinct"]
     width,n=length(input.columns),length(input.rows)
-    (width<=16 && 2<=n<=4096 && n*width<=32768) || return nothing
+    count_key_bounded(n,width) || return nothing
     omitted=Tuple(i for i in 0:width-1 if i ∉ groups && i ∉ distinct)
     isempty(omitted) && return nothing
     family=count_key_family(query,layout,input,domain)
@@ -1183,11 +1295,25 @@ function frame_count_search(input,domain,layout,query,costs)
     !isnothing(old) && old.frame==frame && return nothing
     rows=sort!(collect(keys(input.rows));by=canonical_bytes)
     result=count_key_search(rows,width,groups,distinct,omitted,old)
+    if result.status==:reused && count_rebind_bounded(input,domain)
+        count_rebind_ready(evaluation,input,domain) || return nothing
+    end
     previous=isnothing(old) ? nothing : old.operation
     previous_ordinal=isnothing(old) ? nothing : old.ordinal
-    metadata=(;version=2,family,result.pattern,previous,previous_ordinal,result.status,
+    metadata=(;version=3,family,result.pattern,previous,previous_ordinal,result.status,
         point.issued_after,point.lookup_ns)
-    return (;metadata,frame,result.derivation)
+    topology=result.status==:reused ? get(old,:topology,nothing) : nothing
+    return (;metadata,frame,result.derivation,ordered=rows,topology)
+end
+
+function seal_count_search(search,contract,program,status)
+    topology=rebind=nothing
+    if search.derivation.status==:lossless
+        topology=status==:rebound ? search.topology : count_key_topology(search.ordered,contract,program)
+        rebind=(;version=1,status,topology=topology.digest,supports=length(topology.supports),
+            entries=length(topology.entries),rows=length(search.ordered))
+    end
+    return (;metadata=merge(search.metadata,(;rebind)),search.frame,search.derivation,topology)
 end
 
 function remember_count_search!(costs,search,operation)
@@ -1198,7 +1324,8 @@ function remember_count_search!(costs,search,operation)
             oldest=argmin(k->(costs.key_plans[k].ordinal,k),keys(costs.key_plans))
             delete!(costs.key_plans,oldest)
         end
-        costs.key_plans[family]=(;search.frame,pattern,operation,ordinal=costs.calls,search.derivation)
+        costs.key_plans[family]=(;search.frame,pattern,operation,ordinal=costs.calls,search.derivation,
+            topology=get(search,:topology,nothing))
     end
 end
 
@@ -1601,6 +1728,10 @@ function count_state_valid(state,input,contract)
     groups,distinct=contract.key[4:5]
     length(state.decoder)==contract.derivation.entries || return false
     state.decoder==count_decoder(input,encoding) || return false
+    return count_support_rows_valid(state,input,encoding,groups,distinct)
+end
+
+function count_support_rows_valid(state,input,encoding,groups,distinct)
     if !encoding.indexed
         all(length(refs)==1 for bucket in values(state.grouped) for refs in values(bucket)) || return false
     end
@@ -1626,6 +1757,29 @@ function count_state_valid(state,input,contract)
         n==1 ? delete!(supports,key) : (supports[key]=n-1)
     end
     return isempty(supports)
+end
+
+function rebind_count_support(search,plan,input,domain,contract)
+    (;topology,ordered)=search
+    search.metadata.status==:reused && contract.derivation.status==:lossless &&
+        topology isa CountKeyTopology && topology.program==plan.program.ref || return nothing
+    n,width=length(input.rows),length(input.columns)
+    whole_count_projection(input) && whole_count_projection(domain) &&
+        n==length(ordered) && count_key_bounded(n,width) && count_rebind_bounded(input,domain) ||
+        return nothing
+    length(topology.entries)==contract.derivation.entries &&
+        count_position_cover(topology.supports,n) && count_position_cover(topology.entries,n) &&
+        topology.digest==count_topology_digest(topology.program,topology.supports,topology.entries) &&
+        all(row->haskey(input.rows,row),ordered) || return nothing
+    current=CountRebindInput(input.rows,ordered,topology)
+    state=plan.init((current,domain))
+    # The two physical operators checked the full covers, including every
+    # determinant and residual. Recheck the inverse against the current rows
+    # without constructing a second decoder or retaining any old proof.
+    (isnothing(state.grouped) || isnothing(state.decoder)) && return nothing
+    groups,distinct=contract.key[4:5]
+    count_support_rows_valid(state,input,contract.method.encoding,groups,distinct) || return nothing
+    return state
 end
 
 function count_output_edits(before,after;ordered=true)
@@ -1792,7 +1946,7 @@ function exact_count_distinct(evaluation,input,domain,layout;
     end
     query_mark!(meter,:read)
     search=isnothing(meter) || !isempty(evaluation.withdrawn) ? nothing :
-        frame_count_search(input,domain,layout,count_query,COMPRESSION_RUN[].query_costs)
+        frame_count_search(input,domain,layout,count_query,COMPRESSION_RUN[].query_costs,evaluation)
     contract=count_support_contract(input,domain,groups,distinct,purpose;search)
     query_mark!(meter,:generate)
     # The last slot is a bounded accelerator, never the identity of a query.
@@ -1821,8 +1975,20 @@ function exact_count_distinct(evaluation,input,domain,layout;
         change=nothing
     end
     query_mark!(meter,:verify_update)
-    count_state=isnothing(plan) ? nothing : isnothing(change) ? plan.init((input,domain)) : staged
-    if !isnothing(plan) && isnothing(change) && !count_state_valid(count_state,input,contract)
+    # This is a physical implementation of initial, never an update to a
+    # prior frame's facts. Preserve the ordinary current-frame delta path.
+    binding=:built
+    count_state=isnothing(change) ? nothing : staged
+    if !reusable && !isnothing(plan) && !isnothing(search) && search.metadata.status==:reused &&
+            count_rebind_bounded(input,domain)
+        count_state=rebind_count_support(search,plan,input,domain,contract)
+        binding=isnothing(count_state) ? :fallback : :rebound
+        query_mark!(meter,:rebind)
+    end
+    if !isnothing(plan) && isnothing(count_state)
+        count_state=plan.init((input,domain))
+    end
+    if !isnothing(plan) && isnothing(change) && binding!=:rebound && !count_state_valid(count_state,input,contract)
         # The complete relation is still authoritative. Never issue a
         # generated-state certificate for a failed reconstruction.
         contract=count_state=nothing
@@ -1838,7 +2004,8 @@ function exact_count_distinct(evaluation,input,domain,layout;
     query_mark!(meter,:materialize)
     reference=nothing
     trial=if !isnothing(meter) && !isnothing(contract) && length(input.rows)+length(domain.rows)<=4096
-        next_query_trial!(COMPRESSION_RUN[].query_costs,isnothing(change) ? :count_initial : :count_update)
+        lane=binding==:rebound ? :count_rebind : isnothing(change) ? :count_initial : :count_update
+        next_query_trial!(COMPRESSION_RUN[].query_costs,lane)
     end
     if !isnothing(trial) && ispow2(trial)
         full=count_reference(evaluation,input,domain,layout,header,meter)
@@ -1917,7 +2084,10 @@ function exact_count_distinct(evaluation,input,domain,layout;
     if !isnothing(meter)
         detail=(;operation=count_output.operation[],compiled=compiled[],reusable,trial,reference)
         tracked=!isnothing(search) && !isnothing(contract) && count_output.public_input[]
-        tracked && (detail=merge(detail,(;key_search=search.metadata)))
+        if tracked
+            search=seal_count_search(search,contract,plan.program.ref,binding)
+            detail=merge(detail,(;key_search=search.metadata))
+        end
         query_mark!(meter,:maintenance)
         publish_query_cost!(meter,"count_distinct",detail;count_search=tracked ? search : nothing)
     end

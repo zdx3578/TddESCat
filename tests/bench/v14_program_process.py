@@ -973,7 +973,7 @@ def count_dependency_version(public, field="count_dependency_version"):
     return version
 
 
-def reconstructed_count_state(rows, classes, encoding):
+def reconstructed_count_state(rows, classes, encoding, *, bound_decoder=None):
     """Recover each original row and proof from a projected support and an inferred finite decoder."""
     keys, residual, lookup = (encoding[k] for k in ("retained", "residual", "determinant"))
     index, dictionary = {}, {}
@@ -986,6 +986,8 @@ def reconstructed_count_state(rows, classes, encoding):
         previous, n = dictionary.get(selector, (value,0))
         verify(value == previous, "A count decoder is not functional on the original operand")
         dictionary[selector] = (value,n+1)
+    if bound_decoder is not None:
+        verify(bound_decoder == dictionary, "Rebound decoder lost a current value or support multiplicity")
     positions = keys+residual
     rebuilt = {}
     for compact, ref in index.items():

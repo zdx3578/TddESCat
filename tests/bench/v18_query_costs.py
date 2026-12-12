@@ -148,6 +148,92 @@ def count_key_pattern(rows, width):
                             for row in sorted(rows,key=key)])
 
 
+def count_topology(ordered, layout, encoding):
+    """Two partitions of canonical row positions. No values, proofs or zero groups cross frames."""
+    def classes(columns):
+        result = defaultdict(list)
+        for pos,row in enumerate(ordered,1):
+            result[tuple(row[i] for i in columns)].append(pos)
+        return list(result.values())
+
+    return classes(layout["groups"] + layout["distinct"]), classes(encoding["determinant"])
+
+
+def count_topology_digest(program, topology):
+    return semantic_digest(["count-topology/v1",program,*topology])
+
+
+def rebound_count_state(proofs, domain, layout, encoding, topology):
+    """Apply old positions to the new rows, including every proof for a repeated member."""
+    from tests.bench.v14_program_process import key, reconstructed_count_state
+    ordered = sorted(proofs,key=key)
+    require(topology == count_topology(ordered,layout,encoding),
+            "Count topology changed a member, alternative or decoder class")
+    supports, entries = topology
+    grouped, decoder = defaultdict(list), {}
+
+    def select(positions, columns):
+        row = ordered[positions[0]-1]
+        return tuple(row[i] for i in columns)
+
+    for positions in supports:
+        group, value = select(positions,layout["groups"]), select(positions,layout["distinct"])
+        require(group in domain, "Rebound support is outside the current domain")
+        grouped[group].append([value, sorted(proofs[ordered[i-1]] for i in positions)])
+    for positions in entries:
+        decoder[select(positions,encoding["determinant"])] = (select(positions,encoding["residual"]),len(positions))
+    classes = sorted(([group,sorted(values,key=key)] for group,values in grouped.items()),key=key)
+    state = reconstructed_count_state(proofs,classes,encoding,bound_decoder=decoder)
+    return state, {group + (len(grouped.get(group,())),) for group in domain}
+
+
+def count_frame_proofs(proofs, cutoff):
+    # A union of sources for a whole operation could hide one unsupported proof.
+    require(all(valid is True and events == [cutoff] for valid,events in proofs),
+            "Count topology needs every live proof from the current frame")
+
+
+def count_rebind_eligibility(status, reusable, change, n, groups):
+    check_sources = status == "reused" and n + groups <= 4096
+    return check_sources, check_sources and reusable is False and change is None
+
+
+def checked_count_rebind(detail, body, old, status):
+    from tests.bench.v14_program_process import key
+    update, search = body["count_update"], detail["key_search"]
+    derived = update["derivation"]
+    if derived["status"] != "lossless":
+        return None
+    record = search.get("rebind")
+    require(isinstance(record,dict) and all(natural(record.get(k)) for k in ("version","supports","entries","rows")),
+            "Missing or malformed count topology record")
+    operand, domain = body["inputs"]
+    proofs = {tuple(row["values"]):row["witness"] for row in operand["rows"]}
+    layout, encoding = body["layout"], derived["layout"]
+    check_sources, attempt = count_rebind_eligibility(status,detail["reusable"],update["change"],
+                                                       len(proofs),len(domain["rows"]))
+    outcome = record.get("status")
+    require(outcome in (("rebound","fallback") if attempt else ("built",)),
+            "Count topology attempted outside an eligible cross-frame initialization or dropped its result")
+    if check_sources:
+        for table in (operand,domain,body["output"]):
+            count_frame_proofs([(table["completion_valid"],table["completion_sources"]),
+                               *((r["valid"],r["sources"]) for r in table["rows"])],body["scope"][1])
+    if outcome == "rebound":
+        ordered = sorted((r["values"] for r in old["inputs"][0]["rows"]),key=key)
+        topology = count_topology(ordered,old["layout"],old["count_update"]["derivation"]["layout"])
+        groups = {tuple(row["values"]) for row in domain["rows"]}
+        state, values = rebound_count_state(proofs,groups,layout,encoding,topology)
+        require(state == update["state_digest"] and values == {tuple(r["values"]) for r in body["output"]["rows"]}
+                and update["delivery"]["carried"] == 0 and update["delivery"]["rebuilt"] == len(groups),
+                "Rebound count changed a proof, current-domain zero or delivered state")
+    else:
+        topology = count_topology(sorted(proofs,key=key),layout,encoding)
+    program = body["count_method"]["program"]["ref"]
+    return dict(version=1,status=outcome,topology=count_topology_digest(program,topology),
+                supports=len(topology[0]),entries=len(topology[1]),rows=len(proofs))
+
+
 def count_key_material(body, cutoff):
     # checked_count_snapshot already regenerated both covers, the program,
     # support and all outputs from this particular operation's full inputs.
@@ -194,7 +280,8 @@ def count_key_transition(current, prior):
 class CountKeyHistory:
     """Recover the last visible lossless key at each lookup, including overlapping calls."""
 
-    def __init__(self):
+    def __init__(self, version=2):
+        self.version = version
         self.publications = [0]
         self.active = {}
         self.changes = defaultdict(list)
@@ -232,9 +319,10 @@ class CountKeyHistory:
 
 def checked_count_key_search(detail, body, cutoff, original, seen, sequence, outputs, *, history=None, sample=None):
     search = detail["key_search"]
+    bind = history is not None and history.version == 3
     current = count_key_material(body,cutoff)
     previous = search["previous"]
-    prior = earlier = None
+    prior = earlier = old = None
     if previous is not None:
         require(isinstance(previous,str) and previous in seen, "Count template was not timed earlier in this generation")
         old, earlier = original(previous,kinds=("CountDistinct",))
@@ -245,10 +333,12 @@ def checked_count_key_search(detail, body, cutoff, original, seen, sequence, out
     if history is not None:
         start = sample["start_ns"] + sample["phases"][0]["ns"]
         stop = start + sample["phases"][1]["ns"]
-        expected.update(version=2,previous_ordinal=search.get("previous_ordinal"),
+        expected.update(version=history.version,previous_ordinal=search.get("previous_ordinal"),
                         issued_after=search.get("issued_after"),lookup_ns=search.get("lookup_ns"))
         history.check(current["family"],previous,expected["previous_ordinal"],expected["issued_after"],
                       expected["lookup_ns"],start,stop)
+    if bind:
+        expected["rebind"] = checked_count_rebind(detail,body,old,status)
     require(type(search["version"]) is int and search == expected,
             "Incorrect count key transfer status, family or incidence pattern")
     if history is not None and current["derivation"]["status"] == "lossless":
@@ -256,7 +346,8 @@ def checked_count_key_search(detail, body, cutoff, original, seen, sequence, out
     return dict(operation=detail["operation"],cutoff=cutoff,previous=previous,previous_cutoff=earlier,status=status,
                 family=current["family"],pattern=current["pattern"],method=current["method"],collision=collision,
                 previous_consumed=previous is not None and ("count_distinct",earlier,previous) in outputs,
-                consumed=("count_distinct",cutoff,detail["operation"]) in outputs)
+                consumed=("count_distinct",cutoff,detail["operation"]) in outputs,
+                **({"rebind":expected["rebind"]} if bind else {}))
 
 
 def summarize_count_keys(records, sequence):
@@ -291,6 +382,21 @@ def summarize_count_keys(records, sequence):
                         followups.add(template)
                         examples.setdefault("first_consumed_followup",row)
                 first.setdefault(template,when)
+    if any("rebind" in row for row in records):
+        # A read confirms an immutable operation address. More than one
+        # physical call (even via different lanes) can deliver that address.
+        topology = {}
+        for mode in ("built","rebound","fallback"):
+            selected = [r for r in records if (r["rebind"] or {}).get("status") == mode]
+            topology[mode] = dict(calls=len(selected),operations=len({r["operation"] for r in selected}),
+                                  operations_with_readers=len({r["operation"] for r in selected if r["consumed"]}))
+            if mode == "rebound":
+                topology[mode].update(collision_calls=sum(r["collision"] for r in selected),
+                    both_with_readers=len({(r["previous"],r["operation"]) for r in selected
+                                           if r["previous_consumed"] and r["consumed"]}))
+                if selected:
+                    examples["first_rebound"] = selected[0]
+        summaries["topology"] = topology
     return dict(**summaries,transferred_templates=len(first),templates_with_later_consumption=len(followups),
                 collision_templates=len(collisions),collision_templates_with_later_consumption=len(collisions & followups),
                 **examples)
@@ -343,7 +449,10 @@ def count_cost(detail, body, sample, original, cutoff):
                 not detail["compiled"] and not detail["reusable"], "Unread count claimed a speed comparison")
         return "unread", work, None, "missing_completion"
     names = ["read","generate","plan","stage"] + (["acquire_delta"] if detail["reusable"] else [])
-    names += ["update","verify_update","initialize","materialize"]
+    rebind = (detail.get("key_search") or {}).get("rebind")
+    mode = rebind["status"] if rebind else None
+    names += ["update","verify_update"] + (["rebind"] if mode in ("rebound","fallback") else [])
+    names += ["initialize","materialize"]
     eligible = update is not None and n + groups <= 4096
     require((detail["trial"] is not None) == eligible, "Count trial exceeded its bounded comparison domain")
     matched = paired(detail["trial"])
@@ -355,12 +464,17 @@ def count_cost(detail, body, sample, original, cutoff):
     if update is None:
         return "fallback", work, None, "state_certificate"
     work["compiled"] = int(detail["compiled"])
+    if rebind:
+        work["topology_"+mode] += 1
+        if mode == "rebound":
+            work.update(rebound_supports=rebind["supports"], rebound_decoder_entries=rebind["entries"],
+                        rebound_input_rows=n)
     work.update(decoder_work(update.get("derivation", {}), (detail.get("key_search") or {}).get("status") == "reused"))
     if matched:
         work.update(reference_full_scans=1, reference_rows_read=n)
     change = update["change"]
     if change is None:
-        lane = "initial"
+        lane = "rebind" if mode == "rebound" else "initial"
         work.update(support_full_scans=1, support_rows_read=n, affected_groups=groups)
     else:
         lane = "update"
@@ -501,8 +615,8 @@ def checked_query_costs(public, refs, original, actions, sequence, outputs, *, d
         trials, windows, lanes = defaultdict(set), defaultdict(list), defaultdict(list)
         seen_counts, key_searches = set(), []
         key_version = summary.get("count_key_version",1)
-        require(type(key_version) is int and key_version in (1,2), "Unknown count key ledger version")
-        history = CountKeyHistory() if key_version == 2 else None
+        require(type(key_version) is int and key_version in (1,2,3), "Unknown count key ledger version")
+        history = CountKeyHistory(key_version) if key_version >= 2 else None
         all_records, first_gap = [], None
         for ordinal in range(1,len(calls)+1):
             ref, kind = calls[ordinal]
@@ -531,16 +645,17 @@ def checked_query_costs(public, refs, original, actions, sequence, outputs, *, d
                 body, prefix = original(operation, kinds=kinds)
                 require(prefix == cutoff, "Physical query paid for a different public prefix")
                 if kind == "count_distinct":
-                    lane, work, comparison, gap = count_cost(detail, body, sample, original, cutoff)
                     source = None
                     if "key_search" in detail:
                         search = checked_count_key_search(detail,body,cutoff,original,seen_counts,sequence,outputs,
                                                           history=history,sample=sample)
                         key_searches.append(search)
-                        work["key_search_"+search["status"]] += 1
                         seen_counts.add(operation)
                         if history is not None and search["status"] == "reused":
                             source = (search["previous_cutoff"], search["previous"], search["method"])
+                    lane, work, comparison, gap = count_cost(detail, body, sample, original, cutoff)
+                    if "key_search" in detail:
+                        work["key_search_"+search["status"]] += 1
                     if decoder_choices and "count_update" in body:
                         key = (cutoff, operation, body["count_method"]["program"]["ref"])
                         if key in decoder_choices:
