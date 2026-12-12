@@ -818,6 +818,19 @@ def public_window_summary(report):
     if report["confirmed_ordinary"] is None:
         return "\n".join([*lines, "⚪ 尚未取得稳定的认知快照。"])
     lines.append(f'已确认普通动作 {report["confirmed_ordinary"]} 次，重置 {len(report["confirmed_resets"])} 次。')
+    startup = (report.get("independent_audit") or {}).get("startup", {})
+    if first := startup.get("first_dispatch"):
+        if first["status"] == "measured":
+            stages = first["segments_ns"]
+            ready = sum(stages[key] for key in
+                        ("reset_to_backends", "backends_to_policy", "policy_to_settled_manifest"))
+            end = first["total_ns"] - ready - stages["settled_manifest_to_decision"]
+            lines.append(f'按原件时间戳，RESET 至首个普通回执共 {first["total_ns"]/1e9:.3f} 秒，'
+                         f'其中至首个认知快照 {ready/1e9:.3f} 秒，'
+                         f'再至决策落盘 {stages["settled_manifest_to_decision"]/1e9:.3f} 秒，'
+                         f'再至回执 {end/1e9:.3f} 秒。')
+        else:
+            lines.append(f'原件无法分段计时（{first["reason"]}）。')
     evidence = report.get("capability_evidence")
     if evidence is not None:
         topics = evidence["evidence"]

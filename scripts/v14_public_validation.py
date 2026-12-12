@@ -12272,6 +12272,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             assert check["event_ref"] == ref and decision["before_ref"] == previous[0]["event_id"]
             assert decision["action"] == action == check["action"]
             sources[(decision.get("task_arbitration") or {}).get("choice", {}).get("source", decision.get("reason", "unknown"))] += 1
+            if not wall_times:
+                from scripts.v18_startup_costs import startup_costs
+                startup["first_dispatch"] = startup_costs(
+                    public, event, command, decision.get("confirmed_to_decision_seconds"), check.get("round_trip_seconds"))
             wall_times.append({"event": ref, "action":action, "durable_receipt_to_receipt_seconds": published_interval,
                                "confirmed_to_decision_seconds": decision.get("confirmed_to_decision_seconds"),
                                "decision_seconds": decision.get("decision_seconds"),
