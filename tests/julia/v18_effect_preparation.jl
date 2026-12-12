@@ -104,3 +104,39 @@ end
     @test T.bind_effect_command!(decision,copy(a))==ordered(a)
     @test [item.action for item in decision.ranked]==[b,a,c]
 end
+
+@testset "成对重绑定须逐端口读写，允许无关输出使编号变化" begin
+    T=TddESCat
+    # A finite composition of labelled maps, with no environment receipts.
+    edge(a,b)=(;family=:translation,before=[a],after=[b],values=[b-a])
+    written=[edge(1,3),edge(2,4)]
+    used=[edge(4,6),edge(3,5)]
+    output(i)=(;writer=1,output_port=i,producer=2,relation=i)
+    inputs=[(;output(i)...,writer_event=1,kind=:role_support,usage=:observed_input,input_port=3-i) for i in 1:2]
+    graph=(;writer=1,writer_event=1,candidates=output.(1:2))
+    ports=T.rebound_preparation_ports(graph,written,used,inputs)
+    @test ports==[(;output_port=1,input_port=2),(;output_port=2,input_port=1)]
+    @test isnothing(T.rebound_preparation_ports(graph,written,used,inputs[1:1]))
+    @test isnothing(T.rebound_preparation_ports(graph,written,used,[inputs...,first(inputs)]))
+    @test isnothing(T.rebound_preparation_ports(graph,written,reverse(used),inputs))
+    @test isnothing(T.rebound_preparation_ports(graph,written,used,
+        [inputs[1],merge(inputs[2],(;usage=:task_read))]))
+    @test isnothing(T.rebound_preparation_ports(graph,written,used,
+        [merge(inputs[1],(;writer_event=2)),inputs[2]]))
+    actual=[edge(10,11),reverse(written)...]
+    remap(edges,linked=(_,_) -> true)=T.rebound_matched_ports(written,edges,[1,2],linked)
+    @test remap(actual)==[3,2]
+    @test remap(actual,(i,j)->i+j==4)==[3,2]
+    @test remap(actual,(i,j)->i==1)==[3,0]
+    @test remap([actual...,written[1]])==[0,2]
+    @test remap([actual[2],edge(1,4)])==[0,1]
+    @test remap([merge(written[1],(;values=[1]))])==[0,0]
+    c=(;producer=Dict("id"=>1),consumer=Dict("id"=>2),ports)
+    key=T.rebound_preparation_key(1,c,written,used)
+    @test key==T.rebound_preparation_key(1,merge(c,(;ports=reverse(ports))),written,used)
+    @test key!=T.rebound_preparation_key(1,c,written,[used[1],edge(3,6)])
+    @test key!=T.rebound_preparation_key(2,c,written,used)
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition((;graph,c,inputs,key)))))
+    @test restored.key==key && restored.c==c
+    @test T.rebound_preparation_ports(restored.graph,written,used,restored.inputs)==ports
+end

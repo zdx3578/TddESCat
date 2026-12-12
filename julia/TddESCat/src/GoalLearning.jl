@@ -227,14 +227,117 @@ end
 function next_effect_preparation(note,event)
     feedback=note["public_goal_feedback"]
     query=note["goal"]
-    feedback.query_status==:effect_prepared && feedback.event==event && feedback.scope==query["definition"] ||
+    rebound=hasproperty(query["condition"],:rebound)
+    feedback.query_status==(rebound ? :rebound_prepared : :effect_prepared) &&
+        feedback.event==event && feedback.scope==query["definition"] ||
         error("Effect continuation lacks its own confirmed preparation")
     capability=if haskey(query,"chain")
         effect_chain_goal(query["chain"],[query["confirmed"];event])
     else
         (definition=query["definition"],condition=query["condition"],reads=query["reads"])
     end
-    return (;capability,event)
+    return rebound ? (;capability,event,prepared_context=feedback.rebound.context) : (;capability,event)
+end
+
+"""The paired arm of a confounded omission question. It tests whether the
+same local uses can recur. It supplies neither an omission result nor a
+prediction of the full successor, even if both observed roles recur."""
+function rebound_effect_preparation(agenda,obs,omission)
+    isnothing(omission) && return nothing
+    obs.levels_completed==0 && obs.state=="NOT_FINISHED" && omission.intent==:test_rebound_omission ||
+        return nothing
+    trial=omission.obligation
+    trial.history_width==1 && !trial.history_receipts && trial.consumer==trial.writer+1 &&
+        trial.writer>agenda.start && trial.consumer<=agenda.previous || return nothing
+    a,b=agenda.samples[trial.writer],agenda.samples[trial.consumer]
+    producer,consumer=a.effects.action,b.effects.action
+    producer!=consumer && producer["id"]!=6 && consumer["id"]!=6 && consumer==omission.action &&
+        producer["id"] in obs.available_actions && consumer["id"] in obs.available_actions || return nothing
+    a.effects.complete && b.effects.complete && a.attempt==b.attempt==agenda.attempt &&
+        a.effects.before_id==trial.source_event && relation_ref(a)==trial.writer_event==b.effects.before_id &&
+        relation_ref(b)==trial.consumer_event && b.preceding==trial.writer &&
+        a.next_context==b.context && trial.before==relation_ref(agenda.samples[agenda.previous]) &&
+        trial.comparison_context==relation_context(obs) || return nothing
+    any(i->i in agenda.uses.rebound_receipts,(trial.writer,trial.consumer)) && return nothing
+    relation_trial_origin(agenda,trial.writer)!=relation_trial_origin(agenda,trial.consumer) || return nothing
+    for i in trial.writer-1:agenda.previous
+        row=agenda.samples[i]
+        row.level==0 && row.attempt==agenda.attempt && !row.advanced && row.state=="NOT_FINISHED" &&
+            !haskey(row.effects.public_delta,"object_boundary") || return nothing
+    end
+    origin=trial.comparison_context
+    any(c->refined_history(history_scope(agenda,c)),(origin,a.context,b.context)) && return nothing
+    isempty(get(agenda.visits,(origin,action_key(producer)),())) &&
+        !observed_failure(agenda,origin,action_key(producer),agenda.previous) || return nothing
+    written,consumed=a.effects.effects,b.effects.effects
+    ports=rebound_preparation_ports(trial,written,consumed,relation_inputs(agenda,trial.consumer))
+    isnothing(ports) && return nothing
+    condition=(;producer,consumer,origin,prepared=b.context,expected=b.next_context,baseline=nothing,
+        first=relation_ref(a),second=relation_ref(b),rebound=trial,ports)
+    rebound_preparation_key(agenda.attempt,condition,written,consumed) in agenda.checked_effects && return nothing
+    definition=semantic_hash(["public-effect-rebound-v1",parse_json(JSON.json(condition))])
+    return (;definition,condition,reads=trial.reads)
+end
+
+function settle_rebound_preparation!(agenda,note,action,previous,next,event)
+    goal=note["goal"]
+    c=goal["condition"]
+    trial=c.rebound
+    preparing=note["operation"]=="prepare_observed_effect"
+    index=length(agenda.samples)
+    row=agenda.samples[index]
+    a,b=agenda.samples[trial.writer],agenda.samples[trial.consumer]
+    relation_ref(row)==event && row.context==relation_context(previous) &&
+        row.next_context==relation_context(next) && action==row.effects.action==(preparing ? c.producer : c.consumer) &&
+        relation_ref(a)==c.first && relation_ref(b)==c.second && row.attempt==a.attempt==b.attempt &&
+        row.effects.before_id==(preparing ? trial.before : note["prepared_by"]) ||
+        error("Rebound preparation changed its receipt, command or input")
+    written,consumed=a.effects.effects,b.effects.effects
+    groups=[trial.writer,trial.consumer,index]
+    if preparing
+        row.context==c.origin && isnothing(note["prepared_by"]) || error("Rebound preparation changed its source")
+        push!(agenda.checked_effects,rebound_preparation_key(agenda.attempt,c,written,consumed))
+    else
+        prior=agenda.samples[row.preceding]
+        row.preceding==index-1 && relation_ref(prior)==row.effects.before_id &&
+            prior.effects.before_id==trial.before && prior.effects.action==c.producer &&
+            prior.next_context==row.context || error("Rebound use lost its actual predecessor")
+        push!(groups,row.preceding)
+    end
+    ports=Int[]
+    readable=next.state=="NOT_FINISHED" && receipt_query_boundary(previous,next).reason==:continuous &&
+        row.effects.complete && allunique(relation_trial_origin(agenda,i) for i in groups) &&
+        !refined_history(history_scope(agenda,row.context))
+    if preparing && readable
+        readable=!refined_history(history_scope(agenda,row.next_context)) &&
+            !observed_failure(agenda,row.next_context,action_key(c.consumer),index)
+    end
+    status=if !readable
+        :effect_boundary
+    elseif preparing
+        function established(_,port)
+            fact=get(agenda.uses.roles,row.effects.effects[port].after,nothing)
+            return !isnothing(fact) && fact.writer==index && fact.output_port==port
+        end
+        ports=rebound_matched_ports(written,row.effects.effects,[p.output_port for p in c.ports],established)
+        all(>(0),ports) && Set(next.available_actions)==Set(b.available) ? :rebound_prepared : :rebound_mismatch
+    else
+        preceding=agenda.samples[row.preceding].effects.effects
+        outputs=rebound_matched_ports(written,preceding,[p.output_port for p in c.ports],(_,_) -> true)
+        writers=Dict(p.input_port=>output for (p,output) in zip(c.ports,outputs))
+        function used(source,port)
+            return any(relation_inputs(agenda,index)) do edge
+                edge.usage==:observed_input && edge.kind==:role_support && edge.writer==row.preceding &&
+                    edge.writer_event==row.effects.before_id && edge.output_port==writers[source] && edge.input_port==port
+            end
+        end
+        ports=rebound_matched_ports(consumed,row.effects.effects,[p.input_port for p in c.ports],used)
+        all(>(0),ports) ? :rebound_repeated : :rebound_mismatch
+    end
+    rebound=(;before=row.effects.before_id,context=row.next_context,ports,isolated=false)
+    note["public_goal_feedback"]=(;scope=goal["definition"],event,action,query_status=status,
+        observed_advance=next.state=="WIN" || next.levels_completed>previous.levels_completed,
+        terminal=next.state,window=:this_receipt,rebound)
 end
 
 """Find an experimental precondition of a previously observed *use*.
@@ -347,7 +450,9 @@ function effect_preparation_offers(candidates,pending,decision,obs,before_ref,re
         pending.event==before_ref || error("Effect route lost its original predecessor")
     elseif hasproperty(pending,:capability)
         pending.event==before_ref || error("Effect preparation lost its original predecessor")
-        relation_context(obs)==pending.capability.condition.prepared && offer(pending.capability,before_ref)
+        expected=hasproperty(pending.capability.condition,:rebound) ?
+            pending.prepared_context : pending.capability.condition.prepared
+        relation_context(obs)==expected && offer(pending.capability,before_ref)
     end
     if remaining>1
         for candidate in candidates
@@ -372,6 +477,7 @@ function effect_preparation_offers(candidates,pending,decision,obs,before_ref,re
             g=offers[i]
             goal=g.capability.goal
             isnothing(g.capability.previous) && !hasproperty(goal,:chain) &&
+                !hasproperty(goal.condition,:rebound) &&
                 !hasproperty(goal.condition,:use_history) && !isempty(get(g.item,:effect_sources,())) || continue
             planned=plan_effect_route(routes,goal,decision,obs,before_ref,remaining)
             isnothing(planned) || (offers[i]=planned)
@@ -827,11 +933,15 @@ function public_preparation_truth(query,obs;state_history=nothing,typed_observat
     return unknown_truth
 end
 
-function settle_public_goal!(note,action,previous,next,event;state_history=nothing,typed_observations=())
+function settle_public_goal!(note,action,previous,next,event;state_history=nothing,typed_observations=(),relations=nothing)
     isnothing(note) && return
     goal = get(note,"goal",nothing)
     if goal isa AbstractDict && get(goal,"relation",nothing)=="experimental_effect"
         condition=goal["condition"]
+        if hasproperty(condition,:rebound)
+            settle_rebound_preparation!(relations,note,action,previous,next,event)
+            return
+        end
         if haskey(note,"effect_route")
             status=effect_route_outcome(note,action,previous,next)
             note["public_goal_feedback"]=(;scope=goal["definition"],event,action,query_status=status,

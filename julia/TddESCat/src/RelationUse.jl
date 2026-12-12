@@ -545,6 +545,52 @@ function rebound_omission_experiment(agenda,obs,decision,context)
     return best
 end
 
+"""An omission identifies possible writers. A paired experiment additionally
+needs an actual, unambiguous input on the following receipt for every port."""
+function rebound_preparation_ports(trial,written,consumed,inputs)
+    ports=NamedTuple[]
+    for candidate in trial.candidates
+        candidate.writer==trial.writer || return nothing
+        port=candidate.output_port
+        checkbounds(Bool,written,port) || return nothing
+        bindings=[edge.input_port for edge in inputs if edge.usage==:observed_input &&
+            edge.kind==:role_support && edge.writer==trial.writer && edge.writer_event==trial.writer_event &&
+            edge.output_port==port && edge.producer==candidate.producer && edge.relation==candidate.relation]
+        length(bindings)==1 || return nothing
+        input=only(bindings)
+        checkbounds(Bool,consumed,input) || return nothing
+        a,b=written[port],consumed[input]
+        !isempty(a.before) && !isempty(a.after) && a.after==b.before && !isempty(b.after) || return nothing
+        push!(ports,(;output_port=port,input_port=input))
+    end
+    !isempty(ports) && allunique(p.output_port for p in ports) &&
+        allunique(p.input_port for p in ports) || return nothing
+    return ports
+end
+
+# A changing background can renumber the effects. Match the entire observed
+# local transformation and require its actual role write or subsequent read.
+function rebound_matched_ports(reference,observed,required,linked)
+    result=Int[]
+    for port in required
+        expected=reference[port]
+        matches=findall(observed) do actual
+            actual.family==expected.family && actual.before==expected.before &&
+                actual.after==expected.after && actual.values==expected.values
+        end
+        matched=length(matches)==1 && linked(port,only(matches)) ? only(matches) : 0
+        push!(result,matched)
+    end
+    return result
+end
+
+function rebound_preparation_key(attempt,condition,written,consumed)
+    bindings=String[semantic_hash((written[p.output_port].before,written[p.output_port].after,
+        consumed[p.input_port].after)) for p in condition.ports]
+    return (:rebound_preparation,attempt,action_key(condition.producer),
+        action_key(condition.consumer),Tuple(sort!(bindings)))
+end
+
 function rebound_response_readings(agenda,contracts,pattern;endpoint_view=nothing)
     results=Dict{String,NamedTuple}()
     isnothing(pattern) && return results

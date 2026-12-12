@@ -333,13 +333,61 @@ def scientific_comparison_domain(record, cases):
                 history=record["request"]["premise"].get("history"))
 
 
-def checked_joint_distinction(records, original):
+def compatible_readers(certs):
+    def readers(cert):
+        return {(r["reader"], r["family"], r["phase"], r["window"], r["required"]) for r in cert["readers"]}
+    reference = readers(certs[0])
+    return all(readers(c) == reference for c in certs)
+
+
+def joint_survivor_graph(outputs, choices, *, max_states=4096, max_edges=65536, max_reads=1048576):
+    """Recompute each compatible subset by intersection of the reader's inverted index."""
+    if not outputs:
+        raise ValueError("Missing joint model census")
+    groups = {frozenset(range(1, len(outputs)+1)): 1}
+    layers = []
+    edges = reads = 0
+    for col, alphabet in enumerate(choices):
+        if not alphabet:
+            raise ValueError("Missing joint reader domain")
+        edges += len(alphabet) * len(groups)
+        reads += len(alphabet) * sum(map(len, groups))
+        if edges > max_edges or reads > max_reads:
+            return None
+        index = {}
+        for i, row in enumerate(outputs, 1):
+            index.setdefault(row["values"][col], set()).add(i)
+        free = index.get(None, set())
+        next_counts, ids, matrix = {}, {}, []
+        for current, paths in groups.items():
+            arcs = []
+            for value in alphabet:
+                members = current.intersection(free).union(current.intersection(index.get(value, ())))
+                if not members:
+                    arcs.append(0)
+                    continue
+                arcs.append(ids.setdefault(members, len(ids)+1))
+                if len(ids) > max_states:
+                    return None
+                next_counts[members] = next_counts.get(members, 0) + paths
+            matrix.append(arcs)
+        if not next_counts:
+            raise ValueError("Reader domain excludes all declared models")
+        layers.append(matrix)
+        groups = next_counts
+    return dict(version=1, layers=layers, terminals=[sorted(members) for members in groups],
+                paths_hex=format(sum(groups.values()), "x"), edges=edges, reads=reads)
+
+
+def checked_joint_distinction(records, original, *, compact=False):
     from tests.bench.v14_computation_process import digest, literal_prediction_cases, literal_reader
 
     census = sorted(literal_prediction_cases(original))
     domain = dict(scientific_comparison_domain(original, census), cutoff=original["cutoff"])
     by_reader = {}
     for record in records:
+        if compact and scientific_comparison_domain(record, literal_prediction_cases(record)) != scientific_comparison_domain(original, census):
+            raise ValueError("Joint distinction mixed histories, model identities or observation contexts")
         if record["action"] != original["action"] or record["cutoff"] != domain["cutoff"]:
             raise ValueError("Joint distinction mixed actions or evidence cutoffs")
         request = record["request"]
@@ -365,6 +413,12 @@ def checked_joint_distinction(records, original):
     choices = [sorted({o["values"][i] for o in outputs} - {None}) or [None] for i in range(len(readers))]
     if any("inconsistent" in o["values"] for o in outputs) or prod(map(len, choices)) > 4096:
         failure = "inconsistent_prediction" if any("inconsistent" in o["values"] for o in outputs) else "branch_limit"
+        if compact and failure == "branch_limit":
+            graph = joint_survivor_graph(outputs, choices)
+            if graph is not None:
+                conditional = len(census) - max(map(len, graph["terminals"]))
+                return dict(certificate, status="compared", branches=[], survivor_graph=graph,
+                            guaranteed=0, conditional=conditional, unread_models=census)
         return dict(certificate, status=failure, branches=[], guaranteed=None, conditional=None)
     branches = []
     # Julia advances the first reading index first. Each row still uses the declared reader order.
@@ -610,7 +664,8 @@ def checked_comparison_rows(groups, leaders, ready, arbitration):
         if original in domains:
             ids = sorted({p["scientific_question"] for p in groups[key] if p["question"] in ready
                           and p.get("scientific_question") in domains and domains[p["scientific_question"]] == domains[original]})
-            science = checked_joint_distinction([registry[k] for k in ids], registry[original])
+            science = checked_joint_distinction([registry[k] for k in ids], registry[original],
+                                                compact=arbitration.get("joint_distinction_version") == 1)
         goal = lead.get("root_consequence")
         if goal is not None:
             if tuple(goal["action"]) != key or goal["domain"]["goal_ref"] != lead["subject"][0]:
@@ -636,7 +691,7 @@ def checked_comparison_rows(groups, leaders, ready, arbitration):
     return rows
 
 
-def comparison_scores(rows, scores, *, tradeoffs=False):
+def comparison_scores(rows, scores, *, tradeoffs=False, compact=False):
     goals = [r["goal"] for r in rows]
     science = [r["science"] for r in rows]
     comparable_goals = all(g is not None and g["guaranteed"] is not None and g["domain"] == goals[0]["domain"] for g in goals)
@@ -654,7 +709,7 @@ def comparison_scores(rows, scores, *, tradeoffs=False):
         def readable(s):
             return {(r["family"], r["window"], r["phase"]) for r in s["readers"]}
 
-        if all(readable(s) == readable(science[0]) for s in science):
+        if compatible_readers(science) if compact else all(readable(s) == readable(science[0]) for s in science):
             return "conditional_exclusions", [s["conditional"] for s in science]
     return "fair_service", [0] * len(rows) if any(r["goal"] or r["science"] for r in rows) else scores
 
@@ -743,7 +798,8 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
     comparison = arbitration and arbitration.get("action_comparison_version") in (1, 2, 3)
     if comparison:
         rows = checked_comparison_rows(groups, leaders, ready, arbitration)
-        unit, scores = comparison_scores(rows, scores, tradeoffs=arbitration["action_comparison_version"] >= 2)
+        unit, scores = comparison_scores(rows, scores, tradeoffs=arbitration["action_comparison_version"] >= 2,
+                                         compact=arbitration.get("joint_distinction_version") == 1)
     order = sorted(range(len(keys)), key=lambda i: (-scores[i], -counts[keys[i]], keys[i]))
     review = checked_preserving_choice(rows, order, counts, leaders, offers, ready, arbitration) if protected else None
     winner = tuple(review["winner"]) if review else keys[order[0]]

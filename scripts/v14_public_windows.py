@@ -420,6 +420,26 @@ def numerical_followups(actions):
     comparisons = [s["ranking"] for s in services if (s.get("ranking") or {}).get("status") == "compared"]
     total.update(rank_tests=len(comparisons), rotated_scopes=sum(r["scope_changed"] for r in comparisons),
                  changed_commands=sum(r["command_changed"] for r in comparisons))
+    failures = [r for r in records if r and r.get("refuted_programs")]
+    if failures:
+        groups = {r["confirmation_group"] for r in failures}
+        programs = [p for r in failures for p in r["refuted_programs"]]
+        total["refuted_programs"] = dict(queries=sum(p["queries"] for p in programs),
+                                        syntax=len({p["syntax"] for p in programs}),
+                                        events=len(failures), groups=len(groups) if None not in groups else None)
+    if all("expressions" in r for r in rows):
+        fields = ("queries", "supported", "refuted", "unread")
+        total["expressions"] = {
+            group: {k: sum(r["expressions"][group][k] for r in rows) for k in fields}
+            for group in ("added", "retained", "undetermined")}
+        if any(sum(e[k] for e in total["expressions"].values()) != total[k] for k in fields):
+            raise ValueError("Revision expressions lost a numerical reading")
+    scores = [s["ranking"]["score_only"] for s in services if (s.get("ranking") or {}).get("score_only")]
+    if scores:
+        total["score_changes"] = [
+            dict(before=s["original_separation"], after=s["without_revision_separation"],
+                 scope_changed=s["scope_changed"], leader_changed=s["leader_changed"],
+                 command_changed=s["command_changed"]) for s in scores]
     return {"numeric_followups": total}
 
 
@@ -459,7 +479,7 @@ def learning_effect_summary(learning):
 
 def experimental_use_counts(actions):
     offers = selections = 0
-    routes, denials = Counter(), Counter()
+    routes, denials, rebound = Counter(), Counter(), Counter()
     outcomes = Counter()
     uses = defaultdict(set)
     searches, later = {}, defaultdict(set)
@@ -471,11 +491,15 @@ def experimental_use_counts(actions):
         experiment = audit.get("effect_preparation")
         if experiment:
             offers += len(experiment["offered"])
+            rebound["offered"] += len(experiment.get("rebound_offers", ()))
             routes["offered"] += len(experiment.get("routed_offers", ()))
             denials.update(r["reason"] for r in experiment.get("route_rejections", ()))
             if experiment["selected"] is not None:
                 selections += 1
                 outcomes[experiment["outcome"]] += 1
+                if experiment.get("rebound"):
+                    rebound["selected"] += 1
+                    rebound[experiment["outcome"]] += 1
                 if experiment.get("route"):
                     routes["selected"] += 1
                     routes[experiment["outcome"]] += 1
@@ -518,6 +542,7 @@ def experimental_use_counts(actions):
             later=sum(d<0 for d in transfers.values()), same=sum(d==0 for d in transfers.values()),
             matched=observed(transferred))
     return dict(offered=offers, selected=selections, unselected=offers-selections, outcomes=dict(outcomes),
+                **({"rebound": dict(rebound)} if rebound["offered"] else {}),
                 **({"effect_routes": dict(routes, declined=dict(denials))} if routes["offered"] or denials else {}),
                 first_guard_read=order,
                 **({"guard_reads_by_purpose": {k: dict(v, observed=observed(by_purpose[k]))
@@ -898,6 +923,10 @@ def public_window_summary(report):
             lines.append(f'  首次进展前准备实验采用 {uses["selected"]}/{uses["offered"]}，'
                          f'准备吻合 {counts.get("effect_prepared",0)}，效果重现 {counts.get("effect_repeated",0)}，'
                          f'不符 {counts.get("effect_mismatch",0)}，跨边界 {counts.get("effect_boundary",0)}。')
+        if rebound := uses.get("rebound"):
+            lines.append(f'  未隔离的重绑定实验采用 {rebound.get("selected", 0)}/{rebound["offered"]}，'
+                         f'准备吻合 {rebound.get("rebound_prepared", 0)}，局部读写重现 {rebound.get("rebound_repeated", 0)}，'
+                         f'不符 {rebound.get("rebound_mismatch", 0)}，跨边界 {rebound.get("effect_boundary", 0)}。')
         if routes := uses.get("effect_routes"):
             lines.append(f'  多后继准备实验采用 {routes.get("selected", 0)}/{routes["offered"]}，'
                          f'沿分支继续 {routes.get("effect_routed", 0)}，绕路后重现 {routes.get("effect_transferred", 0)}，'
@@ -939,6 +968,18 @@ def public_window_summary(report):
             lines.append(f'  后续检验 {reads["definitions"]} 个修订定义，涉及 {reads["queries"]} 条数值查询，'
                          f'支持 {reads["supported"]}、反驳 {reads["refuted"]}、未判明 {reads["unread"]}，'
                          f'主实验引用 {reads["selected_queries"]} 条，行动输入 {reads["action_inputs"]} 条。')
+            if by_expression := reads.get("expressions"):
+                lines.append('  按新旧表达式分列，' + '，'.join(
+                    f'{label} {by_expression[k]["queries"]} 条，其中反驳 {by_expression[k]["refuted"]} 条'
+                    for k, label in (("added", "新增"), ("retained", "沿用"), ("undetermined", "归属未明"))) + '。')
+            if failures := reads.get("refuted_programs"):
+                groups = failures["groups"] if failures["groups"] is not None else "未判明"
+                lines.append(f'  受反驳的 {failures["queries"]} 个标量查询使用 {failures["syntax"]} 种表达式，'
+                             f'来自 {failures["events"]} 个回执，确认组数为 {groups}。')
+            for score in reads.get("score_changes", ()):
+                outcome = "改变" if score["command_changed"] else "不变"
+                lines.append(f'  仅移除修订项对分值的贡献，区分分值从 {score["before"]} 到 {score["after"]}，'
+                             f'冻结候选重排后的命令{outcome}。')
             if reads["accompanying"]:
                 lines.append(f'  同一命令另有 {reads["accompanying"]} 个伴随问题，'
                              f'其中 {reads["accompanying_distinguished"]} 个在同一通道上区分了修订后的预测。')

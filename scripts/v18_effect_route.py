@@ -411,7 +411,7 @@ def checked_routes(expected, pending_proof, decision, event, remaining, scopes, 
         condition = goal["condition"]
         fresh = previous is None
         if fresh:
-            if ("chain" in goal or "use_history" in condition or remaining <= 2
+            if ("chain" in goal or "rebound" in condition or "use_history" in condition or remaining <= 2
                     or not ranking.get(tuple(action_key(condition["producer"])))):
                 continue
         elif "route" not in cap:

@@ -396,7 +396,7 @@ class CapabilityEvidence:
     def _experiments(self, experiment, probes, transfers, questions, decision):
         if experiment:
             parent = experiment.get("previous")
-            if parent is not None and self.preparations.get(parent) not in ("effect_prepared", "effect_routed"):
+            if parent is not None and self.preparations.get(parent) not in ("effect_prepared", "effect_routed", "rebound_prepared"):
                 raise ValueError("Experimental follow-up has no earlier confirmed preparation")
             if skipped := experiment.get("skipped_route"):
                 if self.preparations.get(skipped["previous"]) not in ("effect_prepared", "effect_routed"):
@@ -412,7 +412,7 @@ class CapabilityEvidence:
             outcome = experiment["outcome"] or "not_selected"
             if experiment["offered"] and (not experiment.get("skipped_route") or experiment["selected"] is not None):
                 self.mark("pre_progress", outcome, source=parent, goal=experiment["selected"], offers=len(experiment["offered"]),
-                          **({"route": experiment["route"]} if experiment.get("route") else {}))
+                          **{k: experiment[k] for k in ("route", "rebound_offers", "rebound") if k in experiment})
             if experiment["selected"] is not None:
                 self.preparations[self.last] = outcome
         for key, prefix in (("policy_conflict", ""), ("open_policy_contrast", "open_")):
@@ -449,7 +449,7 @@ class CapabilityEvidence:
                             and not g["dispatches"]],
             visible_continuation=[ref for ref, p in self.joint.items() if p["qualified"] and not p["consumer"]],
             preparation_followup=sorted({ref for ref, status in self.preparations.items()
-                                         if status in ("effect_prepared", "effect_routed")}
+                                         if status in ("effect_prepared", "effect_routed", "rebound_prepared")}
                                          - {r["source"] for r in self.reads["pre_progress"]}),
             conflict_review=sorted({r["event"] for key in ("policy_conflict", "open_policy_contrast")
                                     for r in self.reads[key] if r.get("revised") or r["status"] == "revised"}

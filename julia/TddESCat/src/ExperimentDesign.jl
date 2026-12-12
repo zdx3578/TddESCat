@@ -24,8 +24,60 @@ end
 
 literal_reader(p) = response_digest((;p.family,p.channel,p.operand,p.layout,p.reader))
 
+"""Exact compatible model sets after each readable column.
+
+Rows with an unclaimed value survive every symbol. State 0 denotes an
+empty set. The first incoming arc fixes each nonempty state's number.
+Keeping all arcs (including parallel arcs) preserves every possible word.
+"""
+function joint_survivor_graph(outputs, choices; max_states=4096, max_edges=65536, max_reads=1048576)
+    isempty(outputs) && throw(ArgumentError("Empty model census"))
+    current=[collect(eachindex(outputs))]
+    paths=BigInt[1]
+    layers=Vector{Vector{Int}}[]
+    edges=reads=0
+    for (column, symbols) in enumerate(choices)
+        isempty(symbols) && throw(ArgumentError("Missing joint reader domain"))
+        width=length(symbols)
+        (length(current) <= (max_edges-edges) ÷ width &&
+            sum(length,current) <= (max_reads-reads) ÷ width) || return nothing
+        edges+=length(current)*width
+        reads+=sum(length,current)*width
+        destinations=Dict{Vector{Int},Int}()
+        next=Vector{Int}[]
+        counts=BigInt[]
+        matrix=Vector{Int}[]
+        for (i,live) in enumerate(current)
+            arcs=zeros(Int,width)
+            for (j,symbol) in enumerate(symbols)
+                compatible=Int[]
+                for id in live
+                    value=outputs[id].values[column]
+                    (isnothing(value) || value==symbol) && push!(compatible,id)
+                end
+                isempty(compatible) && continue
+                target=get(destinations,compatible,0)
+                if target==0
+                    length(next)<max_states || return nothing
+                    push!(next,compatible)
+                    push!(counts,0)
+                    target=length(next)
+                    destinations[compatible]=target
+                end
+                arcs[j]=target
+                counts[target]+=paths[i]
+            end
+            push!(matrix,arcs)
+        end
+        isempty(next) && throw(ArgumentError("Joint reader domain excluded the entire census"))
+        push!(layers,matrix)
+        current,paths=next,counts
+    end
+    return (;version=1,layers,terminals=current,paths_hex=string(sum(paths);base=16),edges,reads)
+end
+
 """Partition the frozen model census by the outcomes a single receipt can distinguish."""
-function joint_distinction_certificate(records,reader_contracts;before_ref,action,max_branches=4096)
+function joint_distinction_certificate(records,reader_contracts;before_ref,action,max_branches=4096,compact=false)
     isempty(records) && return nothing
     original=first(records)
     model_cases=map(r->literal_prediction_cases(r.request),records)
@@ -64,8 +116,15 @@ function joint_distinction_certificate(records,reader_contracts;before_ref,actio
     # If an outcome uses a value unknown to all models in a column, only wildcard
     # models survive it, a subset of those surviving a known value in that column.
     choices=[isempty(d) ? Nothing[nothing] : sort!(collect(keys(d))) for d in domains]
-    prod(big(length(v)) for v in choices)>max_branches && return merge(inputs,(;status=:branch_limit,
-        branches=NamedTuple[],guaranteed=nothing,conditional=nothing))
+    if prod(big(length(v)) for v in choices)>max_branches
+        graph=compact ? joint_survivor_graph(outputs,choices) : nothing
+        isnothing(graph) && return merge(inputs,(;status=:branch_limit,
+            branches=NamedTuple[],guaranteed=nothing,conditional=nothing))
+        conditional=length(census)-maximum(length,graph.terminals)
+        unread=any(c->!get(c,:required,false),contracts)
+        return merge(inputs,(;status=:compared,branches=NamedTuple[],survivor_graph=graph,
+            unread_models=unread ? census : String[],conditional,guaranteed=unread ? 0 : conditional))
+    end
     branches=NamedTuple[]
     for values in Iterators.product(choices...)
         members=[r.model for r in outputs if all(isnothing(v) || v==x for (v,x) in zip(r.values,values))]

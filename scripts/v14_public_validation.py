@@ -3491,7 +3491,8 @@ def record_control_scope_outcomes(tallies, results, decision, prior):
 
 
 def checked_condition_comparison(decision,event,prior,receipt,*,preceding_control=None,decision_at=None,prediction=None):
-    from tests.bench.check_real_public import checked_joint_distinction
+    from tests.bench.check_real_public import checked_joint_distinction, compatible_readers
+    compact = (decision.get("task_arbitration") or {}).get("joint_distinction_version") == 1
     from tests.bench.v14_numeric_process import components
 
     trial=decision.get("effect_comparison") or {}
@@ -3569,10 +3570,11 @@ def checked_condition_comparison(decision,event,prior,receipt,*,preceding_contro
         cert=candidate["certificate"]
         if cert is not None:
             records=[registry[r] for r in cert["questions"]]
-            if not records or records[0]["action"]!=action or checked_joint_distinction(records,records[0])!=cert:
+            if not records or records[0]["action"]!=action or checked_joint_distinction(records,records[0],compact=compact)!=cert:
                 raise ValueError("Condition comparison changed its joint observations")
         observed.append(cert)
     shared=all(c is not None and c["status"]=="compared" for c in observed) and all(c["domain"]==observed[0]["domain"] for c in observed)
+    shared = shared and (not compact or compatible_readers(observed))
     winner=min(comparison["candidates"],key=lambda c: (
         -c["certificate"]["guaranteed"] if shared else 0,-c["certificate"]["conditional"] if shared else 0,
         shared and c.get("preparation") is None,-c["strength"],c["condition"]["pixels"]))
@@ -7064,7 +7066,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               control_use=None, control_uses=None, frontier_preparations=None, projected_distinctions=None,
                               role_bindings=None, residual_omission_readings=None, typed_control_validations=None,
                               check_at=None, history_transfers=None, history_groups=None, ordered_controls=None,
-                              numeric_votes=None):
+                              numeric_votes=None, effect_preparation=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -7257,7 +7259,15 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 raise ValueError("Program question lacks an original adopted counterexample")
             expected=("resolved","required_step_output_refuted")
         elif c.get("capability"):
-            outcome = checked_effect_experiment_outcome(c["capability"], event, prior, response)
+            cap = c["capability"]
+            if "rebound" in cap["goal"]["condition"]:
+                if (not effect_preparation or "rebound" not in effect_preparation
+                        or effect_preparation["selected"] != cap["goal"]["definition"]
+                        or effect_preparation["previous"] != cap["previous"]):
+                    raise ValueError("Rebound settlement has no independently confirmed arm")
+                outcome = effect_preparation["outcome"]
+            else:
+                outcome = checked_effect_experiment_outcome(cap, event, prior, response)
             expected = ("pending" if outcome == "effect_boundary" else "resolved", outcome)
         elif c.get("preparation_probe"):
             from tests.bench.v14_preimage_evidence import checked_preparation
@@ -11630,8 +11640,10 @@ class EffectPreparationAudit:
     """Independent prefix index. Admit a pair only after observing its second receipt."""
 
     def __init__(self, config, *, version=1):
-        if type(version) is not int or version not in (1,2,3):
+        if type(version) is not int or version not in (1,2,3,4):
             raise ValueError("Unsupported pre-progress effect preparation version")
+        self.rebound_seen = set()
+        self.rebound_index = None
         self.version = version
         self.enabled = "goal" not in config.get("planning", {})
         self.execution = config["execution"]
@@ -11643,7 +11655,7 @@ class EffectPreparationAudit:
         self.patterns = set()
         self.available = {}
         self.rows, self.by_event, self.visits = [], {}, {}
-        self.pending = self.pending_proof = self.predecessor = None
+        self.pending = self.pending_context = self.pending_proof = self.predecessor = None
 
     def reset(self):
         self.commands += 1
@@ -11792,7 +11804,8 @@ class EffectPreparationAudit:
                            condition=condition, reads=links[0]["reads"])
 
     def consume(self, event, prior, response, decision, prediction, check, raw, grants,
-                coverage=None, history_scopes=None, original_scope=None, *, route_evidence=None):
+                coverage=None, history_scopes=None, original_scope=None, *, route_evidence=None, check_at=None):
+        from scripts.v18_rebound_preparation import rebound_goal, rebound_outcome
         from tests.bench.v14_computation_process import action_key
         from scripts.v18_effect_route import checked_routes, operation_and_action, route_outcome, route_reads
         arb = decision.get("task_arbitration") or {}
@@ -11810,6 +11823,15 @@ class EffectPreparationAudit:
                 scopes[origin] = original_scope
         incoming = coverage.rows[event["event_id"]][0] if coverage is not None else None
         eligible = list(self.eligible(origin, remaining, coverage, scopes, incoming)) if remaining > 1 else []
+        if self.version >= 4 and self.enabled:
+            from scripts.v18_rebound_index import ReboundIndex
+            if self.rebound_index is None:
+                self.rebound_index = ReboundIndex()
+            omission = self.rebound_index.consume(event, prior, response, decision, check, scopes, route_evidence, check_at, raw=raw)
+            if omission is not None and remaining > 1:
+                goal = rebound_goal(omission, event, prior, scopes, route_evidence, check_at, self.rebound_seen)
+                if goal is not None:
+                    eligible.append(goal)
         if raw and (eligible or any(
                 row.get("grant") and not row["withdrawn"] and row["definition"]["context"].get("scene") == origin
                 for row in grants.values())):
@@ -11823,15 +11845,15 @@ class EffectPreparationAudit:
         if self.pending:
             if (raw or self.pending["previous"] != event["before_ref"]
                     or not (self.pending.get("route") or {}).get("steps")
-                    and self.pending["goal"]["condition"]["prepared"] != origin):
+                    and (self.pending_context or self.pending["goal"]["condition"]["prepared"]) != origin):
                 raise ValueError("A prepared effect was interrupted or detached from its prefix")
             expected[self.pending["goal"]["definition"]] = self.pending
-        self.pending = None
+        self.pending = self.pending_context = None
         if not raw and remaining > 1:
             for goal in eligible:
                 expected[goal["definition"]] = dict(goal=goal, previous=None)
         proofs = {}
-        if self.version == 3 and self.enabled and not raw:
+        if self.version >= 3 and self.enabled and not raw:
             proofs = checked_routes(expected, self.pending_proof, decision, event, remaining, scopes, prediction, route_evidence)
         elif "effect_route_rejections" in arb:
             raise ValueError("Experimental routes are unavailable for this dispatch")
@@ -11867,6 +11889,9 @@ class EffectPreparationAudit:
         if not selected and ("effect_route" in policy or "effect_route" in (check.get("policy") or {})):
             raise ValueError("An experimental route has no served question")
         result = dict(offered=sorted(expected), selected=None, outcome=None)
+        rebound = sorted(key for key, cap in expected.items() if "rebound" in cap["goal"]["condition"])
+        if rebound:
+            result["rebound_offers"] = rebound
         if arb.get("effect_route_rejections"):
             result["route_rejections"] = arb["effect_route_rejections"]
         if proofs:
@@ -11904,13 +11929,22 @@ class EffectPreparationAudit:
                 if suffix is not None:
                     self.pending = dict(goal=goal, previous=event["event_id"], route=suffix)
                     self.pending_proof = proofs[goal["definition"]]
+            elif "rebound" in goal["condition"]:
+                status, result["rebound"] = rebound_outcome(
+                    cap, event, prior, response, check, history_scopes or {}, route_evidence, check_at, self.rebound_seen)
+                if status == "rebound_prepared":
+                    self.pending = dict(goal=goal, previous=event["event_id"])
+                    self.pending_context = result["rebound"]["context"]
             else:
                 status = checked_effect_experiment_outcome(cap, event, prior, response)
             feedback = dict(scope=goal["definition"], event=event["event_id"], action=event["action"],
                             query_status=status, terminal=response["state"], window="this_receipt",
                             observed_advance=response["state"] == "WIN" or response["levels_completed"] > prior["levels_completed"])
+            if "rebound" in result:
+                feedback["rebound"] = result["rebound"]
             checked = check.get("policy") or {}
-            if checked.get("public_goal_feedback") != feedback or any(checked.get(k) != v for k, v in note.items()):
+            if (semantic_digest(checked.get("public_goal_feedback")) != semantic_digest(feedback)
+                    or any(checked.get(k) != v for k, v in note.items())):
                 raise ValueError("Effect experiment feedback does not match its public observation")
             if status == "effect_prepared" and "route" not in cap:
                 successor = (checked_effect_chain_goal(goal["chain"], goal["confirmed"] + [event["event_id"]])
@@ -12132,6 +12166,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
         raise ValueError("Unsupported click binding version")
     click_coordinates=defaultdict(set)
     click_confirmations, click_phases=Counter(), Counter()
+    preparation_version=closure_session.get("effect_preparation_version",1)
+    if type(preparation_version) is not int or preparation_version not in (1,2,3,4):
+        raise ValueError("Unsupported effect preparation contract")
+    joint_version=closure_session.get("joint_distinction_version",0)
+    if type(joint_version) is not int or joint_version not in (0,1):
+        raise ValueError("Unsupported joint distinction contract")
     literal_distinction_version=closure_session.get("literal_distinction_version",0)
     if type(literal_distinction_version) is not int or literal_distinction_version not in (0,1):
         raise ValueError("Unsupported literal distinction version")
@@ -12239,7 +12279,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     circuit_answer,check_circuit_learning=circuits if circuit_learning else (circuits,None)
     history_answer=history_question_verifier(public,receipt)
     effect_preparations = (EffectPreparationAudit(tomllib.loads((public/"agent.toml").read_text()),
-                                                   version=closure_session.get("effect_preparation_version",1))
+                                                   version=preparation_version)
                            if new_comparison_version == 3 and not closure_session["frozen"] else None)
     bind_public_goals = (public_goal_binding_version == 1 and public_goal_plan_version == 3
                          and effect_preparations is not None and effect_preparations.enabled)
@@ -12485,6 +12525,13 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
             raw_dispatch="verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions",())
+            from scripts.v18_rebound_preparation import check_rebound_contract
+            check_rebound_contract(decision, check, enabled=bool(
+                effect_preparations and effect_preparations.enabled and preparation_version == 4 and not raw_dispatch))
+            joint_contract = arbitration.get("joint_distinction_version", 0)
+            if (type(joint_contract) is not int
+                    or joint_contract != (joint_version if arbitration.get("action_comparison_version") else 0)):
+                raise ValueError("Action comparison changed its joint distinction protocol")
             if visual_preparation_version and not closure_session.get("frozen",False):
                 frontier_experiments=visual_preparation_version>=2
                 continued=checked_visual_continuations(decision,event,previous[0],prior,previous_visual_preparation,
@@ -12535,7 +12582,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                                       refutations=projected_refutations or {})
                 effect_preparation = effect_preparations.consume(event, prior, response, decision, prediction, check,
                     raw_dispatch, control_grants, frontier_coverage, frontier_scopes, history_scope,
-                    route_evidence=route_evidence)
+                    route_evidence=route_evidence, check_at=effect_check_at)
             # Revalidate before this action's effect readings can update the typed ledger.
             goal_recheck = None
             if public_goal_plan_version:
@@ -12653,7 +12700,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                             numeric_votes[port["ref"]] = port["status"]
                     return ports
                 numerical_reading = numeric_revisions.observe(
-                    event, declared_by_ref, check.get("revisions", ()), requested, uses, check_revision_ports, semantic_digest)
+                    event, declared_by_ref, check.get("revisions", ()), requested, uses, check_revision_ports, semantic_digest,
+                    confirmation_group=control_groups.get(ref))
             verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
             if joint_outputs is not None:
                 from scripts.v18_joint_goal import joint_sources
@@ -12803,10 +12851,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     projected_distinctions=projected_distinctions,role_bindings=role_bindings,
                     residual_omission_readings=residual_omission_readings,typed_control_validations=typed_control_validations,
                     check_at=effect_check_at,history_transfers=history_transfers,history_groups=control_groups,
-                    ordered_controls=(history_scope,visits) if ordered_version else None, numeric_votes=numeric_votes)
+                    ordered_controls=(history_scope,visits) if ordered_version else None, numeric_votes=numeric_votes,
+                    effect_preparation=effect_preparation)
                 if numerical_reading is not None:
                     numerical_reading["services"] = checked_services(
-                        numeric_revisions.later, declared_by_ref, probes, verified_questions, arbitration)
+                        numeric_revisions.later, declared_by_ref, probes, verified_questions, arbitration,
+                        votes={**verified_effects, **numeric_votes})
                 for question,experiment in history_transfers.items():
                     if question not in verified_questions:
                         raise ValueError("Sparse history experiment lost its own public settlement")

@@ -71,7 +71,7 @@ function service_vote_count(group,choice,selection,ready;compatible)
         (isnothing(served) || !hasproperty(p,:planning_service) || p.question in served)))
 end
 
-function bound_joint_certificate(records,before_ref,action)
+function bound_joint_certificate(records,before_ref,action;compact=false)
     contracts=Dict{String,NamedTuple}()
     for r in records
         hasproperty(r.request,:phase) && hasproperty(r.request,:window) || return nothing
@@ -81,7 +81,7 @@ function bound_joint_certificate(records,before_ref,action)
                 window=r.request.window,required=false)
         end
     end
-    return joint_distinction_certificate(records,contracts;before_ref,action)
+    return joint_distinction_certificate(records,contracts;before_ref,action,compact)
 end
 
 function action_joint_comparison(group,leader,ready,inputs)
@@ -90,10 +90,10 @@ function action_joint_comparison(group,leader,ready,inputs)
     isnothing(domain) && return nothing
     ids=sort!(unique(p.scientific_question for p in group if p.question in ready &&
         hasproperty(p,:scientific_question) && get(inputs.scientific_domains,p.scientific_question,nothing)==domain))
-    return bound_joint_certificate([inputs.records[id] for id in ids],inputs.before_ref,leader.action)
+    return bound_joint_certificate([inputs.records[id] for id in ids],inputs.before_ref,leader.action;compact=get(inputs,:compact,false))
 end
 
-function confirmation_distinction_reader(offers,before_ref,cutoff,context)
+function confirmation_distinction_reader(offers,before_ref,cutoff,context;compact=false)
     bound=Dict{PublicActionKey,Vector{NamedTuple}}()
     for task in offers
         get(task,:intent,nothing)==:test_concrete_effect || continue
@@ -105,11 +105,17 @@ function confirmation_distinction_reader(offers,before_ref,cutoff,context)
     return action->begin
         records=get(bound,action,NamedTuple[])
         isempty(records) && return nothing
-        return bound_joint_certificate(records,before_ref,concrete_action(action))
+        return bound_joint_certificate(records,before_ref,concrete_action(action);compact)
     end
 end
 
-function comparable_action_scores(rows; tradeoffs=false)
+function same_distinction_readers(science)
+    key(s)=Set((r.reader,r.family,r.window,r.phase,r.required) for r in s.readers)
+    original=key(first(science))
+    return all(s->key(s)==original,science)
+end
+
+function comparable_action_scores(rows; tradeoffs=false,compact=false)
     goals=[r.goal for r in rows]
     science=[r.science for r in rows]
     comparable_goals=all(g->!isnothing(g) && !isnothing(g.guaranteed) && g.domain==first(goals).domain,goals)
@@ -139,7 +145,7 @@ function comparable_action_scores(rows; tradeoffs=false)
         # Each bound question conditions on all its declared output families being readable.
         # Keep different completeness conditions in their own fair-service domain.
         readability(s)=sort!(unique([(r.family,r.window,r.phase) for r in s.readers]))
-        if all(s->readability(s)==readability(first(science)),science)
+        if compact ? same_distinction_readers(science) : all(s->readability(s)==readability(first(science)),science)
             return (;unit=:conditional_exclusions,values=[s.conditional for s in science])
         end
     end
@@ -257,7 +263,8 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             end
             row
         end
-        measured=comparable_action_scores(rows;tradeoffs=get(comparison_inputs,:tradeoffs,false))
+        measured=comparable_action_scores(rows;tradeoffs=get(comparison_inputs,:tradeoffs,false),
+            compact=get(comparison_inputs,:compact,false))
         if !isnothing(measured)
             scores=measured.values
         elseif any(r->!isnothing(r.goal) || !isnothing(r.science),rows)
@@ -348,7 +355,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,control_index=nothing,
                           literal_worker=nothing,literal_available=nothing,receipt_goal=nothing,
                           projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
-                          action_comparison=false,action_tradeoffs=false,control_collection=false,
+                          action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,
                           protect_opportunities=false,remaining_actions=typemax(Int),
                           construction_offers=(),window_history=nothing,coverage_service=false,preservation=(),preservation_feedback_version=1)
     proposals = NamedTuple[]
@@ -904,7 +911,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         any(p->p.question in round_ready && unexplored_command_offer(p),available)
     comparison_inputs=(;preservation,preservation_feedback_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
-        coverage_start,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
+        coverage_start,compact=compact_distinction,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
         remaining=remaining_actions)
     ranked_group=select_action_group(available,selection,round_ready,service_index,comparison_inputs)
     history_review=nothing

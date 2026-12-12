@@ -193,8 +193,8 @@ class ExperimentalRouteTest(unittest.TestCase):
 
     def test_protocol_versions_are_not_coerced(self):
         config = dict(execution=dict(max_public_commands=8))
-        for v in (1, 2, 3):
+        for v in (1, 2, 3, 4):
             self.assertEqual(EffectPreparationAudit(config, version=v).version, v)
-        for bad in (None, False, 3.0, 4):
+        for bad in (None, False, 3.0, 4.0, 5):
             with self.assertRaises(ValueError):
                 EffectPreparationAudit(config, version=bad)

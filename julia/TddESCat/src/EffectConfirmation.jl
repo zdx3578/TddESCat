@@ -228,7 +228,7 @@ function certified_condition_change(store,entry)
     return nothing
 end
 
-function next_effect_comparison(memory,obs,groups;context,confirmation,distinction=nothing,condition_change=nothing)
+function next_effect_comparison(memory,obs,groups;context,confirmation,distinction=nothing,condition_change=nothing,compact=false)
     series = memory.pending
     if !isnothing(series)
         # The lifecycle owner alone authorizes another public repeat. This
@@ -302,7 +302,8 @@ function next_effect_comparison(memory,obs,groups;context,confirmation,distincti
     end
     if !isempty(contrasts)
         certs=[c.certificate for c in contrasts]
-        shared=all(c->!isnothing(c) && c.status==:compared,certs) && all(c->c.domain==first(certs).domain,certs)
+        shared=all(c->!isnothing(c) && c.status==:compared,certs) && all(c->c.domain==first(certs).domain,certs) &&
+            (!compact || same_distinction_readers(certs))
         key(c)=shared ? (-c.certificate.guaranteed,-c.certificate.conditional,isnothing(c.preparation),-c.strength,c.proposal.condition.pixels) :
             (0,0,false,-c.strength,c.proposal.condition.pixels)
         chosen=argmin(key,contrasts)

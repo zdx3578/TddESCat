@@ -588,13 +588,14 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             confirmed_history_read(relations,resulting.observation,sample.event_id;context) : nothing
     end
     typed_observations=[c.typed_observation for c in query_checks if hasproperty(c,:typed_observation)]
-    settle_public_goal!(policy_note,item.action,obs,resulting.observation,sample.event_id;state_history=resulting_history,typed_observations)
+    settle_public_goal!(policy_note,item.action,obs,resulting.observation,sample.event_id;
+        state_history=resulting_history,typed_observations,relations)
     if !isnothing(policy_note) && haskey(policy_note,"effect_route")
         if policy_note["public_goal_feedback"].query_status in (:effect_routed,:effect_prepared)
             goal_pending=next_effect_route(policy_note,ticket.effect_cursor,sample.event_id,resulting.observation)
         end
     elseif get(something(policy_note,Dict()),"operation",nothing) in ("prepare_observed_effect","test_prepared_effect") &&
-            policy_note["public_goal_feedback"].query_status==:effect_prepared
+            policy_note["public_goal_feedback"].query_status in (:effect_prepared,:rebound_prepared)
         goal_pending=next_effect_preparation(policy_note,sample.event_id)
     end
     if !isnothing(policy_note) && get(policy_note,"operation",nothing) == "observe_program_binding"
@@ -1352,7 +1353,7 @@ function dispatch_proofs(backends,obs,before_ref,factor_role_memo)
     return check
 end
 
-function interleaving_blocked(state,before,obs,remaining)
+function interleaving_blocked(state,before,obs,remaining;rebound_preparation=false)
     # The isolated probe has no branch proof. Keep every live cursor for
     # revalidation by the ordinary arbiter after the outstanding fit.
     any(!isnothing,(state.goal_pending,state.contact_pending,state.continuation,state.program_cursor,
@@ -1374,6 +1375,10 @@ function interleaving_blocked(state,before,obs,remaining)
         opportunities=NamedTuple[]
         effect_preparations!(opportunities,state.relations,obs)
         isempty(opportunities) || return true
+        if rebound_preparation && obs.levels_completed==0
+            omission=rebound_omission_experiment(state.relations,obs,(;),context)
+            isnothing(rebound_effect_preparation(state.relations,obs,omission)) || return true
+        end
     end
     trial=get(state.knowledge.projections.abstraction_trials,before,nothing)
     return !isnothing(trial) && get(trial,"phase",nothing)=="preparation" && trial["status"]=="confirmed"
@@ -1381,12 +1386,12 @@ end
 
 function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false,compatible_service_votes=false,
                                   action_domain_version=0,action_object_contract_version=0,visual_preparation_version=0,
-                                  action_object_stability_version=0,
+                                  action_object_stability_version=0,rebound_preparation=false,
                                   receipt_endpoint_reuse_version=0,history_input_carrier_version=0,history_projection_version=0)
     isempty(state.intervention_closure.unfinished) && return nothing
     obs=entry.observation
     remaining=remaining_public_actions(rec)
-    interleaving_blocked(state,entry.event["event_id"],obs,remaining) && return nothing
+    interleaving_blocked(state,entry.event["event_id"],obs,remaining;rebound_preparation) && return nothing
     obs.state=="NOT_FINISHED" && !isempty(obs.available_actions) || return nothing
     started=time_ns()
     view=public_action_candidates(obs,coordinates)
@@ -1449,6 +1454,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         arbitration=(;receipt.choice,ar.round,ar.ready,ar.served,ar.blocked,ar.endpoint_blocked,contracts),
         cognitive_independence,action_object_contract_version,action_object_stability_version,visual_preparation_version,
         dispatch_scope=(;before,command=action_key(action),remaining,grants=()))
+    rebound_preparation && (ticket=merge(ticket,(;rebound_preparation)))
     return (;ticket,prediction)
 end
 
@@ -1497,7 +1503,8 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
         end
     end
     if !isnothing(get(ticket,:cognitive_independence,nothing))
-        interleaving_blocked(state,entry.event["event_id"],entry.observation,remaining_public_actions(rec)) &&
+        interleaving_blocked(state,entry.event["event_id"],entry.observation,remaining_public_actions(rec);
+            rebound_preparation=get(ticket,:rebound_preparation,false)) &&
             error("An isolated action would interrupt a continuation")
     end
     check_served_contracts(ticket.arbitration.served,ticket.arbitration.contracts,action,entry.event["event_id"])
@@ -1614,12 +1621,19 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     preservation_feedback_version in (0,1) || error("Unknown preservation feedback version")
     action_comparison_version=get(session_contract,"action_comparison_version",0)
     action_comparison=relation_tasks && action_comparison_version in (1,2,3)
+    compact_version=get(session_contract,"joint_distinction_version",0)
+    compact_version===0 || compact_version===1 || error("Unsupported joint distinction contract")
+    compact_distinction=action_comparison && compact_version==1
     public_goal_binding_version=get(session_contract,"public_goal_binding_version",0)
     public_goal_binding_version===0 || public_goal_binding_version===1 || error("Unknown public goal binding version")
     bind_public_goals=action_comparison && action_comparison_version==3 && public_goal_plan_version==3 &&
         public_goal_binding_version==1 && !frozen && !composing
+    effect_preparation_version=get(session_contract,"effect_preparation_version",1)
+    effect_preparation_version isa Int && effect_preparation_version in 1:4 ||
+        error("Unsupported effect preparation contract")
     effect_route_planning=action_comparison && action_comparison_version==3 && !frozen && !composing &&
-        get(session_contract,"effect_preparation_version",0)==3
+        effect_preparation_version in (3,4)
+    rebound_preparation=effect_route_planning && effect_preparation_version==4
     action_domain_version=relation_tasks ? get(session_contract,"action_domain_coverage_version",0) : 0
     coverage_service_version=relation_tasks ? get(session_contract,"coverage_service_version",0) : 0
     control_collection_version=relation_tasks ? get(session_contract,"control_use_collection_version",0) : 0
@@ -1700,7 +1714,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             may_interleave=frozen || all(timed_dispatch_exception,values(intervention_closure.unfinished))
             probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;
                 click_evidence,compatible_service_votes,action_domain_version,action_object_contract_version,
-                action_object_stability_version,
+                action_object_stability_version,rebound_preparation,
                 visual_preparation_version,receipt_endpoint_reuse_version,history_input_carrier_version,history_projection_version) : nothing
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
@@ -2093,6 +2107,16 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 before_ref=rec.before_ref)
             append!(proposed,partition_experiments(relations,click_scene,obs,context,knowledge.receipt))
         end
+        if rebound_preparation && remaining>1
+            # Keep B-alone in the original relation stream. The paired A→B
+            # arm competes as an ordinary experimental goal, never a control.
+            for omission in relation_offers
+                omission.intent==:test_rebound_omission || continue
+                candidate=rebound_effect_preparation(relations,obs,omission)
+                isnothing(candidate) || append!(goal_offers,effect_preparation_offers(
+                    [candidate],nothing,decision,obs,rec.before_ref,remaining))
+            end
+        end
         relation_policy = if relation_tasks && isnothing(relations.restart)
             relation_policy_choice(knowledge.policies,relation_policy_cursor,attempted_relation_policies,
                 relations,obs,decision;meters,relation=relation_offers)
@@ -2110,10 +2134,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             isnothing(relation_policy_cursor)
         comparison_context = isnothing(effect_comparisons) ? nothing : (isnothing(context) ? relation_context(obs) : context)
         contrast_reader=action_comparison && !isnothing(effect_comparisons) ?
-            confirmation_distinction_reader(relation_offers,rec.before_ref,entry.event["sequence"],comparison_context) : nothing
+            confirmation_distinction_reader(relation_offers,rec.before_ref,entry.event["sequence"],comparison_context;compact=compact_distinction) : nothing
         comparison = isnothing(effect_comparisons) ? nothing :
             next_effect_comparison(effect_comparisons,obs,decision.groups;context=comparison_context,confirmation,
-                distinction=contrast_reader,condition_change=()->certified_condition_change(rec.store,entry))
+                distinction=contrast_reader,compact=compact_distinction,condition_change=()->certified_condition_change(rec.store,entry))
         endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;service,before_ref=rec.before_ref) : NamedTuple[]
         declared_proofs=dispatch_proofs(backends,obs,rec.before_ref,factor_role_memo)
         contrast_rows = filter(row->row.separation>0,decision.ranked)
@@ -2180,7 +2204,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             control_index=scoped_control_ranking ? knowledge.dependencies : nothing,
             literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing,
             receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing,
-            compatible_service_votes,receipt_frontier_routes,action_comparison,action_tradeoffs=action_comparison_version>=2,
+            compatible_service_votes,receipt_frontier_routes,action_comparison,compact_distinction,action_tradeoffs=action_comparison_version>=2,
             protect_opportunities=action_comparison && action_comparison_version==3,remaining_actions=remaining,
             control_collection,construction_offers,window_history,preservation,preservation_feedback_version,coverage_service=coverage_service_version==1 && !frozen)
         arbitration = attach_phase_response(arbitration,phase_reader)
@@ -2754,12 +2778,16 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                     (phase_companion=get(arbitration,:phase_companion,nothing),))
             end
             if action_comparison
+                compact_distinction && (decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (;joint_distinction_version=compact_version)))
                 # These proofs describe experimental preparations only. They do
                 # not vote as qualified control consequences in arbitration.
                 if !isnothing(effect_routes)
                     merge!(arbitration.planning_proofs,effect_routes.proofs)
                     decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                         (effect_route_rejections=effect_routes.rejections,))
+                    rebound_preparation && (decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                        (;effect_preparation_version)))
                 end
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;action_comparison_version,comparison=arbitration.action_comparison_report,arbitration.planning_proofs,
