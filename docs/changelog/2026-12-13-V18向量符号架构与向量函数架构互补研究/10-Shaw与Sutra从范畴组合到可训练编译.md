@@ -35,7 +35,7 @@ $$
 
 ### 附录里的桥比标题更具体
 
-[附录关于有序列表和二叉树的式 8](https://uwspace.uwaterloo.ca/bitstreams/00798bf7-68a9-4fb9-b6d5-019853e77b3b/download#page=138)把路径上的左右操作依次施加。若左右两步互换仍得到同一算子，左后右与右后左的叶子交换就可能不可见。只有在给出了足够的位置、深度或顺序信息后才可能恢复。Sutra 的角色矩阵恰能作为这种有序作用的一种候选。是否真的满足某个任务的路径等式，仍需逐条检查。
+[附录中有序列表与二叉树的第 8 式](https://uwspace.uwaterloo.ca/bitstreams/00798bf7-68a9-4fb9-b6d5-019853e77b3b/download#page=138)把路径上的左右操作依次施加。若左右两步互换仍得到同一算子，左后右与右后左的叶子交换就可能不可见。只有在给出了足够的位置、深度或顺序信息后才可能恢复。下文讨论的 Sutra 角色矩阵恰能作为这种有序作用的一种候选。是否真的满足某个任务的路径等式，仍需逐条检查。
 
 ## 二、同一有类型程序的两种解释
 
@@ -45,9 +45,9 @@ Emma Leonhart，[Sutra: Tensor-Op RNNs as a Compilation Target for Vector Symbol
 
 以下是本轮构造。设每种角色有一个固定线性算子，内容为向量。Endomorphism Semiring（自同态半环）以同一空间上的线性自映射为元素，加法逐项，乘法为有序复合。向量是接受这些算子作用的 Left Semimodule（左半模）。正交矩阵可以组成群，却对加法不封闭，所以容纳路径之和时要用更大的算子空间。
 
-- **有序路径。** 空路径映为恒等；先做内层再做外层，对应外层矩阵乘内层矩阵。把整个路径重新哈希成一个新角色，通常不会自动满足这条等式。
+- **有序路径。** 空路径映为恒等。先做内层再做外层，对应外层矩阵乘内层矩阵。把整个路径重新哈希成一个新角色，通常不会自动满足这条等式。
 - **多条推导。** 路径求和映为未归一化的向量加法或算子加法，保留重数。若源语义是集合并，重复事实要幂等，可先在精确关系层去重。路径和没有自动完成此事。
-- **独立位移。** 当所有算子在同一基下为单位复数对角矩阵，就退化成逐坐标相位乘法。它保留距离且相互交换；何时可用由[作用方程](11-从公开作用方程判定向量表示何时可能.md)判断。
+- **独立位移。** 当所有算子在同一基下为单位复数对角矩阵，就退化成逐坐标相位乘法。它保留距离且相互交换。何时可用由[作用方程](11-从公开作用方程判定向量表示何时可能.md)判断。
 - **更一般的块。** [Generalized Holographic Reduced Representations（广义全息约简表示）修订版，第 3 节及图 5](https://arxiv.org/html/2405.09689v2)在坐标块内做矩阵乘法。单维块接回复相位，多维块可不交换。该文是矩阵乘矩阵，Sutra 主要是矩阵作用于内容向量，二者类型不同。
 
 把一条有序路径解释成矩阵只用了自由组合。想进一步把源程序中等价的路径当作同一个算子，须让每条生成等式在目标端成立，或证明全部可达输入和所需查询都观察不到差异。前者可以降到代数商，后者只授予限定用途的替换。归一化、阈值、最近邻和数据依赖的角色选择都须显式出现，不能默认为保持加法的映射。
@@ -66,7 +66,7 @@ $$
 
 第一式把记录转回角色坐标，别的项仍有串扰。第二式来自单位化的微分，去掉沿记录本身的分量。若反馈就是记录，第二式为零，第一式长度等于一。只有单个正交算子的逆与伴随恰好相同。
 
-第三种反向运算要问“哪些公开前件会使读出的后件成立”。对确定性作用取查询的前像；对关系要分存在后继和所有后继；有可信概率时计算按回执分支的质量。它能产生新的前件查询，不能仅凭前像证明真实因果。因果还要比较受控改变和替代解释。**预透镜可组织这些反馈，但不能把三种运算当成同一个逆。**
+第三种反向运算要问“哪些公开前件会使读出的后件成立”。对确定性作用取查询的前像。对关系要分存在后继和所有后继。有可信概率时计算按回执分支的质量。它能产生新的前件查询，不能仅凭前像证明真实因果。因果还要比较受控改变和替代解释。**预透镜可组织这些反馈，但不能把三种运算当成同一个逆。**
 
 ## 三、从源代码到实际计算
 
@@ -78,12 +78,12 @@ $$
 |---|---|---|---|
 | 角色是否都可训练。[张量后端](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/sdk/sutra-compiler/sutra_compiler/codegen_pytorch.py#L691-L810) | 对角色取离开梯度图的字节生成标识，缺缓存时构造正交矩阵 | 固定旋转对填值的梯度存在，不推出角色选择可微，也无法保证任意动态角色仅用预备常量 | 角色选择做离散候选，矩阵参数若需训练则明确参数化。测冷启动、命中、缺失三种代价 |
 | 嵌套叠加能否展平。[入口](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/sdk/sutra-compiler/sutra_compiler/codegen_pytorch.py#L4046-L4069)、[简化器](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/sdk/sutra-compiler/sutra_compiler/simplify.py#L755-L785)、[实际叠加](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/sdk/sutra-compiler/sutra_compiler/codegen_pytorch.py#L813-L822) | 内联后简化器可展开嵌套调用，运行时每次叠加都把非零和除以长度 | 多层汇集改为一次汇集会改变各条证据的相对权重 | 让未归一化加法和单位化成为不同操作，跨单位化的重写逐条证明 |
-| 自相似能否折成常量。[简化器](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/sdk/sutra-compiler/sutra_compiler/simplify.py#L804-L809)、[余弦实现](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/sdk/sutra-compiler/sutra_compiler/codegen_pytorch.py#L1744-L1753) | 同构表达式直接折成一；运行时零向量与自身为零 | 空读数、抵消和未初始化可能被报成完全相似 | 限定非零域并核对浮点条件。无证据与数值零分开 |
+| 自相似能否折成常量。[简化器](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/sdk/sutra-compiler/sutra_compiler/simplify.py#L804-L809)、[余弦实现](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/sdk/sutra-compiler/sutra_compiler/codegen_pytorch.py#L1744-L1753) | 同构表达式直接折成一。运行时零向量与自身为零 | 空读数、抵消和未初始化可能被报成完全相似 | 限定非零域并核对浮点条件。无证据与数值零分开 |
 | 最近输出是否保留学习能力。[输出边界](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/sdk/sutra-compiler/sutra_compiler/codegen_pytorch.py#L3966-L4002) | 选最大项并读离散下标 | 未入词典或非常接近的候选被强制决胜 | 保留候选来源、读出区间和未覆盖状态，不能反用选中项作为标签 |
 
-**反例一。** 红向量为 (1,0)，蓝向量为 (0,1)。先叠两个红再叠蓝，运行时逐层单位化得到 $(1,1)/\sqrt{2}$；展平得到 $(2,1)/\sqrt{5}$。令码本只含这两个单位向量，则最近答案翻转。这个反例定位在规则和运行时公式之间，未声称某个完整演示程序已经触发错误。
+**反例一。** 红向量为 (1,0)，蓝向量为 (0,1)。先叠两个红再叠蓝，运行时逐层单位化得到 $(1,1)/\sqrt{2}$。展平得到 $(2,1)/\sqrt{5}$。令码本只含这两个单位向量，则最近答案翻转。这个反例定位在规则和运行时公式之间，未声称某个完整演示程序已经触发错误。
 
-**反例二。** [三值合取源码](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/sdk/sutra-compiler/sutra_compiler/stdlib/logic.su#L59-L69)及论文第 1.1 节用多项式插值。两个输入绑定同一“读数”时，合取等于
+**反例二。** [三值合取源码](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/sdk/sutra-compiler/sutra_compiler/stdlib/logic.su#L59-L69)及论文第 1.1 节用 Lagrange Interpolation（拉格朗日插值，以多项式精确通过指定网格点）。两个输入绑定同一“读数”时，合取等于
 
 $$
 \text{读数}-\tfrac12\text{读数}^{2}+\tfrac12\text{读数}^{4}.
@@ -97,10 +97,10 @@ $$
 
 | 证据 | 结果与对照 | 有效范围 |
 |---|---|---|
-| [第 4.2 节和附录容量表](https://arxiv.org/html/2605.20919v3#S4.SS2)，[容量脚本](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/experiments/rotation_binding_capacity_llm.py#L150-L236) | 四种嵌入各 84 个候选，每宽度 10 轮。宽度 8 的正交旋转全为 100%；宽度 48 依次为 93.3%、42.3%、72.1%、44.2%，对应 nomic、all-minilm、mxbai、蛋白质底座 | 同一层并行字段的取回。对照把一般实值角色反复逐元相乘，未必是逆。不能推广到所有相位或结构化绑定 |
+| [第 4.2 节和附录容量表](https://arxiv.org/html/2605.20919v3#S4.SS2)，[容量脚本](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/experiments/rotation_binding_capacity_llm.py#L150-L236) | 四种嵌入各 84 个候选，每宽度 10 轮。宽度 8 的正交旋转全为 100%。宽度 48 依次为 93.3%、42.3%、72.1%、44.2%，对应 nomic、all-minilm、mxbai、蛋白质底座 | 同一层并行字段的取回。对照把一般实值角色反复逐元相乘，未必是逆。不能推广到所有相位或结构化绑定 |
 | [附录深度实验](https://arxiv.org/html/2605.20919v3#A4)，[链式脚本](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/experiments/crosstalk_chain.py#L48-L106) | 每层加三个干扰项，20 轮。三种文本底座不逐步清理，深度二全对，深度四为 20%、5%、5%。每步强投原子码本，深度二只剩 10%、0%、0% | 中间层的正确类型可能仍是复合记录。正文广称全部底座，此处按附录实际三列。没有干扰的纯旋转链不适用这一退化结论 |
 | [第 4.6 节](https://arxiv.org/html/2605.20919v3#S4.SS6)，[训练脚本](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/experiments/differentiable_training_compiled.py#L61-L164) | 五类共 50 词，30 轮，三个种子，18.7% ± 9.5% 到 100%。正文有一处写 30 词，按实验设置及批处理说明取 50 | 同样本训练与评分。验证梯度可达，未验证陌生组合 |
-| [第 4.7 节](https://arxiv.org/html/2605.20919v3#S4.SS7)，[回写脚本](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/experiments/differentiable_training_weighted.py#L113-L158) | 三类 24 词，两种子。只学原型也达 100%，只学增益为 33.3% ± 5.9%。回写一个增益，继续传入原有已训练原型，最大单项得分差约二乘十的负七次方 | 证明标量可回写和再编译。判别能力主要在原型里，整套知识仍有外部依赖 |
+| [第 4.7 节](https://arxiv.org/html/2605.20919v3#S4.SS7)，[回写脚本](https://github.com/EmmaLeonhart/Sutra/blob/f9ba584894a43815c90ec586fd31ec5007c7c478/experiments/differentiable_training_weighted.py#L113-L158) | 三类 24 词，两种子。只学原型也达 100%，只学增益为 33.3% ± 5.9%。回写一个增益，继续传入原有已训练原型，最大单项得分差约为 $2\times10^{-7}$ | 证明标量可回写和再编译。判别能力主要在原型里，整套知识仍有外部依赖 |
 
 ### 仓库里的正反结果比单看摘要更有用
 
@@ -118,4 +118,4 @@ $$
 
 同一程序可以有多个获准用途。可重算公开输入是共同前提。离散查询要求保留真、假、未知以及支持来源。连续拟合要求注明读数域和误差。训练替换要比较梯度、参数更新和共享次数。控制替换须另查合法完整命令、可见分支、续策及需要保留的仲裁结果。一个检验失败只否决它所承诺的用途。
 
-接下来先问[动作方程能否容纳必要区别](11-从公开作用方程判定向量表示何时可能.md)，再问如何从回执分支合成缺失的读数。这两步才给“何时用哪一种表示”提供可运行的选择依据。
+接下来先问[动作方程能否容纳必要区别](11-从公开作用方程判定向量表示何时可能.md)，再问[如何从回执分支合成缺失的读数](12-从回执分支反求必要读数并修订核程序.md)。这两步才给“何时用哪一种表示”提供可运行的选择依据。
