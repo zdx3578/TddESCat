@@ -109,10 +109,11 @@ def checked_suffix_offers(decision, event, receipt, visits, version):
     arbitration = decision.get("task_arbitration") or {}
     offers = [p for p in arbitration.get("candidates", ()) if suffix(p)]
     contracts = [c for c in decision.get("question_contracts", ()) if suffix(c)]
+    evidence = {}
     if not offers and not contracts:
-        return
+        return evidence
     served = {p["question"] for p in offers} & set(arbitration["served"])
-    if (version not in (1, 2) or decision.get("recursive_discovery_version") != version
+    if (version not in (1, 2, 3) or decision.get("recursive_discovery_version") != version
             or {c["question"] for c in contracts} != served or len(contracts) != len(served)
             or any(not any(all(c[k] == p[k] for k in ("source", "action", "subject", "question"))
                            for p in offers) for c in contracts)):
@@ -120,16 +121,18 @@ def checked_suffix_offers(decision, event, receipt, visits, version):
     for p in offers:
         query = p["subject"][-1]
         if p["reason"] == "test_context_transfer":
-            from scripts.v19_context import checked_prediction
-            if (version != 2 or p["source"] != "relation" or p["control"] is not False
+            from scripts.v19_context import binding_evidence, checked_prediction
+            if (version not in (2, 3) or p["source"] != "relation" or p["control"] is not False
                     or p["question"] != canonical(["relation", ["context_transfer", query["definition"], query["key"]]])):
                 raise ValueError("Invalid or unregistered public context experiment")
             checked_prediction(query, event["before_ref"], p["action"], receipt)
+            evidence[p["question"]] = binding_evidence(query, receipt, visits)
             continue
         if (p["source"] != "relation" or p["control"] is not False
                 or p["question"] != canonical(["relation", ["ordered_suffix", query["definition"], query["key"]]])):
             raise ValueError("Ordered suffix changed its question or claimed control")
         checked_suffix_prediction(query, event["before_ref"], p["action"], receipt, visits)
+    return evidence
 
 
 def checked_suffix_answer(contract, row, event, prior, response, receipt, prediction, groups):
@@ -315,7 +318,7 @@ def checked_discovery_window(body):
             raise ValueError("Discovery promoted a strategy instead of restoring a requirement")
 
 
-def checked_discovery_step(decision, check, event, verified, version):
+def checked_discovery_step(decision, check, event, verified, version, bindings=None, receipt=None):
     """Attribute an opportunity, the chosen command and the paid result separately."""
     from tests.bench.v14_computation_process import digest
 
@@ -329,11 +332,11 @@ def checked_discovery_step(decision, check, event, verified, version):
         if candidate["reason"] == "test_context_transfer":
             contexts[candidate["question"]] = candidate
     reported = [p["question"] for p in offers if p["kind"] == "context_transfer"]
-    if (contexts and version != 2 or sorted(contexts) != sorted(reported)):
+    if (contexts and version not in (2, 3) or sorted(contexts) != sorted(reported) or set(contexts) != set(bindings or ())):
         raise ValueError("Context discovery omitted or duplicated an actual candidate")
     if not (offers or roles or sources or basis):
         return None
-    if (version not in (1, 2) or decision.get("recursive_discovery_version") != version
+    if (version not in (1, 2, 3) or decision.get("recursive_discovery_version") != version
             or offers != check.get("discovery_offers", []) or roles != check.get("discovery_obligations", [])):
         raise ValueError("Discovery changed the frozen candidate list")
     for source in sources:
@@ -383,7 +386,18 @@ def checked_discovery_step(decision, check, event, verified, version):
             query = proposal["subject"][-1]
             material = query["material"]
             scope = canonical([material["version"], material["span"], material["input"], material["command"]])
-            uses.append(dict(scope=scope, definition=p["definition"], before=query["before"],
+            details = dict(bindings[q])
+            if served and verified[q][1] == "context_refuted":
+                from scripts.v19_context import revision_basis, separation_witnesses
+                revision = revision_basis(query, event, receipt)
+                record = (check["question_settlement"] or {})["questions"]
+                reading = next(r["observed"] for r in record if r["question"] == q)
+                diagnostic = dict(status=revision["status"], runtime=reading.get("revision", {}).get("status"))
+                if revision["status"] == "refined":
+                    diagnostic.update(selected=revision["material"]["selected"],
+                                      deletion=separation_witnesses(revision["material"]))
+                details.update(post_receipt=diagnostic)
+            uses.append(dict(scope=scope, definition=p["definition"], before=query["before"], **details,
                              binding=canonical([scope, material["selected"], query["key"]]),
                              command=material["command"], expected=query["expected"],
                              columns=material["selected"], training_cases=len(material["cases"]),

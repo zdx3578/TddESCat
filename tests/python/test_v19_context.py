@@ -3,7 +3,9 @@
 import unittest
 from itertools import product
 
-from scripts.v19_context import accepts, change_readout, check_program, experiment_report, minimum_columns
+from scripts.v19_context import (
+    accepts, change_readout, check_program, experiment_report, minimum_columns, separation_witnesses,
+)
 from scripts.v19_discovery import checked_discovery_step
 from tests.bench.v14_computation_process import canonical
 
@@ -31,6 +33,15 @@ class ContextTests(unittest.TestCase):
             minimum_columns(rows, [1, 4], 0)
         rows[1]["detail"] = "c"
         self.assertEqual(minimum_columns(rows, [1, 4], 1), [dict(lag=0, field="detail")])
+
+    def test_every_retained_column_has_a_distinct_obstruction(self):
+        cases = [dict(event=e, key=k, answer=v) for e, k, v in [
+            ("a", [0, 0], "X"), ("b", [1, 0], "Y"), ("c", [0, 1], "Y")]]
+        material = dict(selected=["x", "y"], cases=cases)
+        self.assertEqual([r["responses"] for r in separation_witnesses(material)], [["a", "b"], ["a", "c"]])
+        cases.pop()
+        with self.assertRaises(ValueError):
+            separation_witnesses(material)
 
     def test_boolean_product_against_all_homomorphisms(self):
         for n in range(1, 4):

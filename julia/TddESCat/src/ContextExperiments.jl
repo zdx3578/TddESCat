@@ -88,12 +88,23 @@ end
 """Learn from the observed right contexts, then bind the left contexts at
 a new input. Refit on every use so that a contradiction cannot leave a
 previous definition active. The finite horizon is part of the contract."""
-function context_experiment(rows,command;max_work=20000)
+context_experiment(rows,command;max_work=20000)=fit_context(rows,command,false,max_work)
+
+# A challenge is evaluated *after* dispatch. Its fitted material has no
+# live key or forecast and may never be counted as a successful prediction.
+function context_revision(rows,command;max_work=20000)
+    length(rows)>=3 && last(rows).command==command || return (;status=:expired)
+    return fit_context(rows,command,true,max_work)
+end
+
+function fit_context(rows,command,revision,max_work)
     n=length(rows)
     3<=n<=CONTEXT_SPAN || return (;status=:insufficient_history)
-    input=last(rows).summary
+    bind_at=revision ? n-1 : n
+    input=rows[bind_at].summary
     image=[i<n && rows[i+1].command==command ? i+1 : nothing for i in 1:n]
-    targets=[i for i in 1:n-2 if rows[i].summary==input && !isnothing(image[i])]
+    cutoff=revision ? n-1 : n-2
+    targets=[i for i in 1:cutoff if rows[i].summary==input && !isnothing(image[i])]
     isempty(targets) && return (;status=:no_witness)
     work=DiscoveryWork(max_work)
     right=contextual_closure([getproperty.(rows,:detail)],[(;image)];max_depth=1,work)
@@ -107,17 +118,18 @@ function context_experiment(rows,command;max_work=20000)
     columns=[(;lag=length(t.path),field=string(fields[t.test])) for t in left.tests]
     values(i)=Tuple(t.values[i] for t in left.tests)
     answers=[follow[i] for i in targets]
+    revision && allequal(answers) && return (;status=:expired)
     reads=[(;values=[t.values[i] for i in targets],cost=1+length(t.path),updatable=true) for t in left.tests]
     joint=discover_section([[a] for a in answers],();public_keys=values.(targets),
         summaries=fill(input,length(targets)),reads,work)
     joint.status==:solved || return (;status=joint.status)
     binding(i)=Tuple(left.tests[j].values[i] for j in joint.selected)
     cases=[(;lead=rows[i].event,event=rows[i+1].event,key=binding(i),answer=follow[i]) for i in targets]
-    key=binding(n)
+    key=binding(bind_at)
     any(c->c.key==key,cases) || return (;status=:new_key)
     # The last input is held out of training. If it is also a response
     # in this cohort, never ignore a fresh contradiction at that boundary.
-    if rows[n-1].summary==input && !isnothing(image[n-1])
+    if !revision && rows[n-1].summary==input && !isnothing(image[n-1])
         n-1>width && any(c->c.key==binding(n-1) && c.answer==follow[n-1],cases) ||
             return (;status=:new_response)
     end
@@ -127,6 +139,10 @@ function context_experiment(rows,command;max_work=20000)
     training=sort!(unique!([r for i in targets for j in i-width:i+1 for r in (rows[j].before,rows[j].event)]))
     material=(;version=1,span=CONTEXT_SPAN,input,command,width,selected=columns[joint.selected],
         cases,training,classifier.program)
+    if revision
+        classifier.expected==last(rows).detail || error("Refinement lost its counterexample")
+        return (;status=:refined,definition=semantic_hash(material),material)
+    end
     dependencies=sort!([first(rows).before;getproperty.(rows,:event)])
     obligation=(;before=last(rows).event,definition=semantic_hash(material),material,key,
         classifier.expected,reads=dependencies)
@@ -150,7 +166,7 @@ function context_transfer_offers(agenda,obs,decision,before)
     return offers
 end
 
-function context_transfer_readings(contracts,pattern,groups,event,action)
+function context_transfer_readings(contracts,pattern,groups,event,action;agenda=nothing)
     results=Dict{String,NamedTuple}()
     for c in contracts
         q=get(c,:public_query,nothing)
@@ -165,8 +181,13 @@ function context_transfer_readings(contracts,pattern,groups,event,action)
         outside=outside_confirmation_sources(groups,event,o.material.training)
         reason=isnothing(actual) ? :context_unread : !outside ? :context_training_group :
             actual==o.expected ? :context_supported : :context_refuted
-        results[c.question]=(;status=isnothing(actual) ? :pending : :resolved,reason,
-            observed=(;o.definition,actual,outside))
+        evidence=(;o.definition,actual,outside)
+        if reason==:context_refuted && !isnothing(agenda)
+            rows=context_prefix(agenda,event)
+            revision=context_revision(rows,o.material.command)
+            evidence=merge(evidence,(revision=(;retired=o.definition,cutoff=event,revision...),))
+        end
+        results[c.question]=(;status=isnothing(actual) ? :pending : :resolved,reason,observed=evidence)
     end
     return results
 end

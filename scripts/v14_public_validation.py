@@ -7377,7 +7377,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
         elif source == "relation" and c["reason"] == "test_context_transfer":
             from scripts.v19_context import checked_answer
 
-            expected = checked_answer(c, row, event, prior, response, receipt, prediction, history_groups)
+            expected = checked_answer(c, row, event, prior, response, receipt, prediction, history_groups,
+                                      version=decision.get("recursive_discovery_version", 0))
         elif source == "relation" and c["reason"] == "test_context_suffix":
             from scripts.v19_discovery import checked_suffix_answer
 
@@ -12147,7 +12148,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     joint_count_version = closure_session.get("joint_count_reads_version", 0)
     rebound_version = closure_session.get("rebound_refinement_version", 0)
     discovery_version = closure_session.get("recursive_discovery_version", 0)
-    if type(discovery_version) is not int or discovery_version not in (0, 1, 2):
+    if type(discovery_version) is not int or discovery_version not in (0, 1, 2, 3):
         raise ValueError("Unknown recursive discovery contract")
     future_version = closure_session.get("future_distinction_version", 0)
     if (any(type(v) is not int or v not in (0, 1) for v in (joint_count_version, rebound_version, future_version))
@@ -12585,7 +12586,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 binding_gain=frontier_coverage.consume(event,decision,check,prior,response)
             visits = frontier_visits[raw_context]
             from scripts.v19_discovery import checked_suffix_offers
-            checked_suffix_offers(decision, event, receipt, visits, discovery_version)
+            context_bindings = checked_suffix_offers(decision, event, receipt, visits, discovery_version)
             visits.append(ref)
             if (carrier_version==2 or "history_input_carrier_version" in decision) and (carrier_version!=2 or
                     type(decision.get("history_input_carrier_version")) is not int or
@@ -13030,7 +13031,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                         context_gain = dict(event=ref,question=question["question"],consumer="changed_context_probes",
                                             comparison=check["public_outcome_facts"]["context_comparison"])
             from scripts.v19_discovery import checked_discovery_step
-            discovery_step = checked_discovery_step(decision, check, event, verified_questions, discovery_version)
+            discovery_step = checked_discovery_step(decision, check, event, verified_questions, discovery_version,
+                                                    context_bindings, receipt)
             if discovery_step is not None:
                 discovery_steps.append(discovery_step)
             if action_object_version:
@@ -13546,6 +13548,8 @@ def main():
     verify = sub.add_parser("verify-diagnostic", help="Reopen a completed bounded capture including physical evidence")
     verify.add_argument("--capture", type=Path, required=True)
     verify.add_argument("--output", type=Path, required=True)
+    verify.add_argument("--recheck-context", action="store_true",
+                        help="Recompute refuted context predictions and their repairs on the original public rows")
     verify.add_argument("--check-windows", action="store_true",
                         help="Reopen the committed snapshot and match the terminal receipt chain step by step")
     pair = sub.add_parser("compare")
@@ -13565,6 +13569,9 @@ def main():
         if args.check_windows:
             from scripts.v14_public_windows import verify_capture_windows
             summary["window_verification"] = verify_capture_windows(capture, audit_game)
+        if args.recheck_context:
+            from scripts.v19_context import replay_refutations
+            summary["read_only_context_revisions"] = replay_refutations(capture)
         write_json(args.output, summary)
         return 0 if summary["origin"]["status"] == "verified_bounded_launch" else 1
     if args.operation == "windows":

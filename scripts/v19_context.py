@@ -163,7 +163,7 @@ def checked_prediction(query, before, action, receipt):
     return expected
 
 
-def checked_answer(contract, row, event, prior, response, receipt, prediction, groups):
+def checked_answer(contract, row, event, prior, response, receipt, prediction, groups, *, version):
     q = contract["question"]
     query = contract["subject"][-1]
     question = dict(kind="context_transfer", window="ordered_receipt", question=q, obligation=query)
@@ -176,7 +176,12 @@ def checked_answer(contract, row, event, prior, response, receipt, prediction, g
     reading = change_readout(prior, response) if receipt_boundary(event, prior, response) == "continuous" else None
     actual = reading and reading["detail"]
     outside = outside_confirmation_sources(groups, event["event_id"], query["material"]["training"])
-    if row.get("observed") != dict(definition=query["definition"], actual=actual, outside=outside):
+    observed = dict(definition=query["definition"], actual=actual, outside=outside)
+    if version >= 3 and outside and actual is not None and actual != expected:
+        revision = (row.get("observed") or {}).get("revision")
+        checked_revision(revision, query, event, receipt)
+        observed.update(revision=revision)
+    if row.get("observed") != observed:
         raise ValueError("Changed context readout or confirmation group")
     if actual is None:
         return "pending", "context_unread"
@@ -257,3 +262,142 @@ def rank_dependency(arb):
                 command_changed=actual["action"] != other["action"],
                 leader_changed=actual["question"] != other["question"],
                 scope_changed=actual["scope"] != other["scope"])
+
+
+def binding_evidence(query, receipt, visits):
+    """Show precisely what the coarser readout contributed at dispatch."""
+    material = query["material"]
+    event, current = receipt(query["before"])
+    _, prior = receipt(event["before_ref"])
+    current_read = change_readout(prior, current)
+    lead = action_key(event["action"])
+    witnesses = []
+    for case in material["cases"]:
+        if case["key"] != query["key"]:
+            continue
+        earlier, after = receipt(case["lead"])
+        _, old = receipt(earlier["before_ref"])
+        read = change_readout(old, after)
+        if read["summary"] != current_read["summary"] or case["answer"] != query["expected"]:
+            raise ValueError("The earlier binding does not support this prediction")
+        witnesses.append(dict(lead=case["lead"], response=case["event"],
+                              command=action_key(earlier["action"]),
+                              same_detail=read["detail"] == current_read["detail"]))
+    return dict(lead_command=lead, prior_full_context_visits=len(visits), witnesses=witnesses,
+                deletion=separation_witnesses(material))
+
+
+def separation_witnesses(material):
+    """On removal of each positive-cost column a real pair must collide."""
+    proof = []
+    for j, column in enumerate(material["selected"]):
+        for a, b in combinations(material["cases"], 2):
+            x, y = a["key"], b["key"]
+            if a["answer"] != b["answer"] and x[j] != y[j] and x[:j]+x[j+1:] == y[:j]+y[j+1:]:
+                proof.append(dict(column=column, responses=[a["event"], b["event"]]))
+                break
+        else:
+            raise ValueError("An extra context column lacks a deletion witness")
+    return proof
+
+
+def revision_basis(query, event, receipt):
+    """Fit to the new prefix only after the paid observation, never to score it."""
+    rows = prefix(event["event_id"], receipt)
+    command = action_key(event["action"])
+    original = query["material"]
+    if len(rows) < 3:
+        return dict(status="expired")
+    current = rows[-2]["summary"]
+    if current != original["input"] or command != original["command"]:
+        raise ValueError("Refinement changed the failed experiment")
+    ids = [i for i in range(len(rows)-1) if rows[i]["summary"] == current and rows[i+1]["command"] == command]
+    if len({rows[i+1]["detail"] for i in ids}) < 2:
+        return dict(status="expired")
+    width = min(3, ids[0])
+    try:
+        columns = minimum_columns(rows, ids, width)
+    except ValueError:
+        return dict(status="fixed_conflict")
+    cases = [dict(lead=rows[i]["event"], event=rows[i+1]["event"],
+                  key=[rows[i-c["lag"]][c["field"]] for c in columns], answer=rows[i+1]["detail"]) for i in ids]
+    training = sorted({r[f] for i in ids for r in rows[i-width:i+2] for f in ("before", "event")})
+    return dict(status="refined", material=dict(version=1, span=16, input=current, command=command,
+                                                width=width, selected=columns, cases=cases, training=training))
+
+
+def checked_revision(revision, query, event, receipt):
+    if not revision or revision["retired"] != query["definition"] or revision["cutoff"] != event["event_id"]:
+        raise ValueError("A refutation lost its original evidence or cutoff")
+    actual = {k: v for k, v in revision.items() if k not in ("retired", "cutoff")}
+    if actual == dict(status="work_limit"):
+        return
+    expected = revision_basis(query, event, receipt)
+    if expected["status"] == "refined":
+        material = expected["material"]
+        program = actual["material"]["program"]
+        for case in material["cases"]:
+            if check_program(material["cases"], case["key"], program) != case["answer"]:
+                raise ValueError("Refinement lost an observed answer")
+        separation_witnesses(material)
+        material["program"] = program
+        expected["definition"] = canonical(material)
+    if canonical(actual) != canonical(expected):
+        raise ValueError("Context revision changed the public counterexample or minimum readout")
+
+
+def replay_refutations(capture):
+    """Re-run only the failed queries. Compare the pre-response proof before admitting any repair."""
+    import json
+    from functools import lru_cache
+    from pathlib import Path
+    import subprocess
+
+    from scripts.v14_public_prefix import public_blob, read_public_file
+
+    summary = capture["summary"]
+    if summary["origin"]["status"] != "verified_bounded_launch":
+        raise ValueError("Revisions require a verified public launch")
+    public = capture["public"]
+
+    @lru_cache(maxsize=32)
+    def receipt(ref):
+        event = json.loads(read_public_file(public, Path("events") / (ref+".json"))[0])
+        return event, json.loads(public_blob(public, event["response_blob"]))
+
+    tasks, queries = [], []
+    for row in summary.get("context_experiments", {}).get("observations", ()):
+        if row["outcome"] != "context_refuted":
+            continue
+        event, _ = receipt(row["event"])
+        decision = json.loads(read_public_file(public, Path("decisions") / (event["command_ref"]+".json"))[0])
+        arb = decision["task_arbitration"]
+        offers = [p["subject"][-1] for p in arb["candidates"] if p["reason"] == "test_context_transfer"
+                  and p["action"] == event["action"] and p["question"] in arb["served"]
+                  and p["subject"][-1]["definition"] == row["definition"]]
+        if len(offers) != 1:
+            raise ValueError("Ambiguous original forecast")
+        queries.append(offers[0])
+        history = prefix(event["before_ref"], receipt)
+        refs = [history[0]["before"], *(r["event"] for r in history), row["event"]]
+        records = []
+        for ref in refs:
+            source, _ = receipt(ref)
+            records.append(dict(event=source, response=public_blob(public, source["response_blob"]).decode()))
+        tasks.append(dict(game=summary["game_id"], prefix=records))
+    if not tasks:
+        return []
+    root = Path(__file__).resolve().parents[1]
+    process = subprocess.run(
+        ["julia", "+1.12.6", "--startup-file=no", "--compile=min", "-O0", "--project=julia/TddESCat",
+         "-t1", "scripts/v19_replay_context.jl"], cwd=root, input=json.dumps(tasks), text=True,
+        stdout=subprocess.PIPE, check=True)
+    evidence = []
+    for query, task, result in zip(queries, tasks, json.loads(process.stdout), strict=True):
+        event = task["prefix"][-1]["event"]
+        if result["event"] != event["event_id"] or canonical(result["query"]) != canonical(query):
+            raise ValueError("Replay changed the forecast before seeing the counterexample")
+        revision = result["revision"]
+        checked_revision(revision, query, event, receipt)
+        evidence.append(dict(event=event["event_id"], forecast=canonical(query), revision=revision))
+    return evidence

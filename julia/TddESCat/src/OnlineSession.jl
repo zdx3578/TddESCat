@@ -930,7 +930,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(ordered_controls) || (public_results=merge(public_results,(;ordered_controls)))
     rebound_responses=rebound_response_readings(relations,contracts,after_regions.pattern;endpoint_view)
     isempty(rebound_responses) || (public_results=merge(public_results,(;rebound_responses)))
-    transfers=context_transfer_readings(contracts,after_regions.pattern,confirmations.seen,event["event_id"],resulting.observation.action)
+    transfers=context_transfer_readings(contracts,after_regions.pattern,confirmations.seen,event["event_id"],
+        resulting.observation.action;agenda=get(decision_record,"recursive_discovery_version",0)>=3 ? relations : nothing)
     isempty(transfers) || (public_results=merge(public_results,(;context_transfers=transfers)))
     suffix_readings=delayed_history_readings(contracts,resulting.observation,confirmations.seen,event["event_id"],boundary)
     isempty(suffix_readings) || (public_results=merge(public_results,(;suffix_readings)))
@@ -1678,7 +1679,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     rebound_refinement_version===0 || (rebound_refinement_version===1 && effect_preparation_version==4) ||
         error("Unknown effect recheck contract")
     recursive_discovery_version=get(session_contract,"recursive_discovery_version",0)
-    recursive_discovery_version===0 || recursive_discovery_version===1 || recursive_discovery_version===2 || error("Unknown recursive discovery contract")
+    recursive_discovery_version===0 || recursive_discovery_version===1 || recursive_discovery_version===2 ||
+        recursive_discovery_version===3 || error("Unknown recursive discovery contract")
     future_distinction_version=get(session_contract,"future_distinction_version",0)
     future_distinction_version===0 || future_distinction_version===1 || error("Unknown shared-command conflict contract")
     action_domain_version=relation_tasks ? get(session_contract,"action_domain_coverage_version",0) : 0

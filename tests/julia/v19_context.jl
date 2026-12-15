@@ -67,3 +67,34 @@ using Test, TddESCat
     @test query().obligation.material.selected==[(lag=1,field="command")]
     @test query().obligation.expected=="A"
 end
+
+@testset "反例触发的是撤销与修订，修订本身不算预测" begin
+    T=TddESCat
+    rows=NamedTuple[]
+    function add(a,d,input)
+        i=length(rows)
+        push!(rows,(;event="v$(i+1)",before="v$i",command=(a,-1,-1),summary=input,detail=d))
+    end
+    cmd=(5,-1,-1)
+    add(1,"x","first")
+    add(3,"lead","shared")
+    add(5,"A","end")
+    @test T.context_revision(rows,cmd).status==:expired
+    add(2,"y","second")
+    add(3,"lead","shared")
+    initial=T.context_experiment(rows,cmd).obligation
+    @test initial.expected=="A"
+    add(5,"B","end")
+    @test T.context_revision(rows,(6,2,3)).status==:expired
+    @test T.context_revision(rows,cmd;max_work=1).status==:work_limit
+    revision=T.context_revision(rows,cmd)
+    @test revision.status==:refined && revision.definition!=initial.definition
+    @test revision.material.selected==[(lag=1,field="command")]
+    @test !hasproperty(revision,:obligation) && !hasproperty(revision,:expected)
+    add(2,"y","second")
+    add(3,"lead","shared")
+    rebound=T.context_experiment(rows,cmd).obligation
+    @test rebound.definition==revision.definition && rebound.expected=="B"
+    add(5,"A","end")
+    @test T.context_revision(rows,cmd).status==:fixed_conflict
+end
