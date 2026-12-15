@@ -809,6 +809,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             frontier_preparation_identity(preparation)
         elseif !isnothing(continuation)
             (:future_sequence,continuation)
+        elseif task.intent==:test_context_suffix
+            (:ordered_suffix,obligation.definition,obligation.key)
         elseif task.intent==:test_history_response && hasproperty(obligation,:transfer)
             basis=obligation.transfer.basis
             (:history_projection,obligation.context,basis.cutoff,basis.proof,obligation.current,
@@ -847,7 +849,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             !isnothing(scoped.grant)
         add(source,task.action,string(task.intent),subject;identity=domain,measure,available=ready,scientific,control,
             separation=max(get(task,:separation,0),get(task,:intent,nothing) == :distinguish_response_model ? 1 : 0),
-            contrast=(!isnothing(scoped) && !control) || get(task,:information,0.0)>0 ||
+            contrast=task.intent==:test_context_suffix || (!isnothing(scoped) && !control) || get(task,:information,0.0)>0 ||
                 any(t->get(t,:contrast,false),get(task,:transitions,())))
         bind_control_use(scoped;origin=role_binding)
         isnothing(preparation) || (proposals[end]=merge(last(proposals),(frontier_preparation=preparation,)))

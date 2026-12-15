@@ -1366,13 +1366,13 @@ end
 """Serialize the selected finite policy on its concrete model, including all branches."""
 function experiment_policy_record(projection,policy,target)
     model=projection.model
-    ids=Dict{Set{Int},Int}()
+    ids=IdDict{typeof(policy),Int}()
     nodes=NamedTuple[]
     states=Set{Int}()
     function add(node)
-        haskey(ids,node.belief) && return ids[node.belief]
+        haskey(ids,node) && return ids[node]
         id=length(nodes)+1
-        ids[node.belief]=id
+        ids[node]=id
         belief=sort!(collect(node.belief))
         union!(states,belief)
         push!(nodes,(;id))
@@ -1421,17 +1421,27 @@ function freeze_prepared_comparison!(proof,p,probe)
     return parse_json(JSON.json(proof))
 end
 
-function experiment_reachability(projection,target;depth=nothing,receipt_census=nothing,game=nothing,comparison=nothing)
+function experiment_reachability(projection,target;depth=nothing,receipt_census=nothing,game=nothing,comparison=nothing,delayed=nothing)
     model=projection.model
     prepare_comparison=!isnothing(comparison)
-    target==1 && !prepare_comparison && return (;status="achieved",proof=nothing)
+    target==1 && !prepare_comparison && isnothing(delayed) && return (;status="achieved",proof=nothing)
     goal=prepare_comparison ? Set(comparison.belief) : Set([target])
     census_cache=Dict{Tuple{Int,ConcreteAction},Union{Nothing,Vector{NamedTuple}}}()
-    route=solve_policy(model,projection.roots,goal;abstract=false,depth,prepare_comparison)
+    plan(m)=isnothing(delayed) ? solve_policy(m,projection.roots,goal;abstract=false,depth,prepare_comparison) :
+        delayed_route(m,projection.roots,target,depth,delayed)
+    route=plan(model)
     while !isnothing(route.policy)
         finite_policy_certificate(model,route.policy,projection.roots,goal) ||
             return (;status="uncertified_policy",proof=nothing)
         proof=isnothing(route.policy.action) ? nothing : experiment_policy_record(projection,route.policy,target)
+        if !isnothing(delayed)
+            proof["delayed"]=parse_json(JSON.json(delayed))
+            if !isnothing(receipt_census)
+                peer=delayed_peer_evidence(projection,delayed,receipt_census,game)
+                isnothing(peer) && return (;status="unverified_competing_path",proof=nothing)
+                proof["delayed"]["peer"]=peer
+            end
+        end
         if prepare_comparison
             (isnothing(proof) || isnothing(receipt_census)) && return (;status="incomplete",proof=nothing)
             proof=freeze_prepared_comparison!(proof,projection,comparison)
@@ -1445,7 +1455,7 @@ function experiment_reachability(projection,target;depth=nothing,receipt_census=
             sources=get!(census_cache,key) do
                 receipt_census(game,proof["level"],states[scope["state"]],command,[states[t] for t in scope["targets"]])
             end
-            if isnothing(sources)
+            if isnothing(sources) || isempty(sources)
                 push!(rejected,key)
             else
                 scope["receipts"]=sources
@@ -1459,9 +1469,9 @@ function experiment_reachability(projection,target;depth=nothing,receipt_census=
         effects=copy(model.effects)
         foreach(key->delete!(effects,key),rejected)
         model=PlanningModel(model.states,model.enabled,effects,model.observations,model.versions)
-        route=solve_policy(model,projection.roots,goal;abstract=false,depth,prepare_comparison)
+        route=plan(model)
     end
-    prepare_comparison && return (;route.status,proof=nothing)
+    (prepare_comparison || !isnothing(delayed)) && return (;route.status,proof=nothing)
     route.status=="no_policy_in_scope" || return (;route.status,proof=nothing)
     # A failure of the common-policy search may still permit an existential
     # route. A truncated public action census cannot establish unreachability.
@@ -1494,7 +1504,7 @@ function legal_projected_experiment(state,command)
 end
 
 function abstraction_experiment_offer(projection,decision,target,note,observations;remaining=nothing,
-                                      receipt_census=nothing,game=nothing,comparison=nothing)
+                                      receipt_census=nothing,game=nothing,comparison=nothing,delayed=nothing)
     command=Tuple(note["command"])
     reach=if !legal_projected_experiment(projection.states[target],command)
         (;status="target_action_unavailable",proof=nothing)
@@ -1502,7 +1512,7 @@ function abstraction_experiment_offer(projection,decision,target,note,observatio
         (;status="depth_limit",proof=nothing)
     else
         experiment_reachability(projection,target;depth=isnothing(remaining) ? nothing : remaining-1,
-            receipt_census,game,comparison)
+            receipt_census,game,comparison,delayed)
     end
     status=reach.status
     if status in ("policy","achieved")
@@ -1528,6 +1538,12 @@ end
 
 function experiment_preparation_reads(proof)
     reads=String[]
+    if haskey(proof,"delayed")
+        append!(reads,projected_receipt_dependencies(proof["delayed"]["future"]["versions"]))
+        for edge in get(proof["delayed"],"peer",()), source in edge["receipts"]
+            push!(reads,source["before"],source["event"])
+        end
+    end
     if haskey(proof,"comparison")
         append!(reads,projected_receipt_dependencies(proof["comparison"]["versions"]))
     end
@@ -1618,10 +1634,24 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
             end
         end
     end
+    if observable_successors && get(decision,:recursive_discovery_version,0)==1
+        delayed=NamedTuple[]
+        for gap in projection.gaps
+            gap.reason=="no_public_distinguishing_command" && hasproperty(gap.query,:future) || continue
+            candidates=delayed_witnesses(projection,gap)
+            if isempty(candidates)
+                push!(reachability,(question=semantic_hash(parse_json(JSON.json(gap.query.future))),target=gap.state,
+                    command=nothing,status="unverified_delayed_distinction"))
+            end
+            append!(delayed,candidates)
+        end
+        append!(witnesses,sort!(delayed;by=w->(w.delayed.start!=1,length(w.delayed.future.steps))))
+    end
     ordinary=filter(g->g.reason=="abstract_intervention_disagreement",projection.gaps)
     append!(witnesses,sort!(ordinary;by=g->(g.state!=1,g.state,repr(g.action))))
     for witness in witnesses
         states = (witness.state,witness.other)
+        delayed=get(witness,:delayed,nothing)
         conflict=hasproperty(witness,:problem)
         prepared=conflict && hasproperty(witness,:targets)
         if conflict && !prepared && (partition_probes || get(witness,:pending,false))
@@ -1704,16 +1734,17 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
             continue
         end
         note=Dict{String,Any}("operation"=>"test_control_abstraction","status"=>"experimental","goal"=>obligation,
-                "phase"=>target==1 && !prepared ? "intervention" : "preparation","event_reads"=>unique(events),
+                "phase"=>target==1 && !prepared && isnothing(delayed) ? "intervention" : "preparation","event_reads"=>unique(events),
                 "definition_reads"=>reads,"question"=>question,
                 "witness_state"=>witness.state,"competing_state"=>witness.other,"command"=>witness.action,
                 "comparisons"=>comparisons)
         observable_successors && (note["observable_successor_version"]=1)
+        isnothing(delayed) || (note["delayed_distinction_version"]=1)
         if conflict
             note["policy_conflict_probe"]=witness
         end
         offer=abstraction_experiment_offer(projection,decision,target,note,reachability;remaining,receipt_census,game,
-            comparison=prepared ? witness : nothing)
+            comparison=prepared ? witness : nothing,delayed)
         isnothing(offer) || return offer
     end
     return nothing
@@ -1911,9 +1942,22 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
         get(active,original["rule"],nothing)==original["version"] || return nothing
     end
     isnothing(comparison) || valid_versions(comparison["versions"]) || return nothing
+    if haskey(proof,"delayed")
+        semantic_hash(proof)==note["preparation_sha256"] || return nothing
+        valid_versions(proof["delayed"]["future"]["versions"]) || return nothing
+    end
     version=get(proof,"receipt_transition_contract",0)
     conditioned=version in (1,2,3)
     version==3 && isnothing(receipt_census) && return nothing
+    if version==3 && haskey(proof,"delayed")
+        for edge in proof["delayed"]["peer"]
+            sources=receipt_census(obs.game_id,proof["level"],edge["source"],edge["action"],[edge["target"]])
+            (isnothing(sources) || isempty(sources)) && return nothing
+            for source in sources
+                union!(note["event_reads"],[source.before,source.event])
+            end
+        end
+    end
     possible=conditioned ? Set{Int}(s for (s,truth) in evaluated if truth!=disproven) : Set{Int}(node["belief"])
     pending=[(index,possible)]
     visited=Dict{Int,Set{Int}}()

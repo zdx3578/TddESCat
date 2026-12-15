@@ -162,7 +162,7 @@ end
 
 """Construct one sufficient conjunction when no single readable atom
 excludes all known conflicts. Preserve every existing singleton alternative."""
-function numeric_guard_distinctions(anchor,negative_features,negatives)
+function numeric_guard_distinctions(anchor,negative_features,negatives;origin=nothing)
     isempty(negatives) && return NamedTuple[]
     length(negative_features)==length(negatives) || throw(DimensionMismatch("Numerical conflict witnesses"))
     literals=sort!(NumericAtom[(k,v) for (k,v) in anchor if
@@ -175,6 +175,9 @@ function numeric_guard_distinctions(anchor,negative_features,negatives)
         clauses=[BitSet(i for (i,(k,v)) in pairs(atoms) if row[k]!=v) for row in negative_features]
         cover=minimal_distinction_cover(clauses;sources=negatives)
         cover.status==:covered || continue
+        capture_cover_trace!(:numeric_guard,cover;reads=isnothing(origin) ? negatives : [origin;negatives]) do
+            length(atoms)>64 ? nothing : [[(v,row[k]) for (k,v) in atoms] for row in negative_features]
+        end
         path=length(cover.selected)==1 ? "singleton" : "joint_cover"
         push!(proofs,(;path,literals=atoms,cover=merge(cover,(;status="covered"))))
     end
@@ -191,7 +194,7 @@ function seed_numeric_covers!(f,term,answers;source=nothing)
     negative_features=[f.rows[e].state.features for e in negatives]
     for anchor in f.order
         answers[anchor]==:positive || continue
-        for proof in numeric_guard_distinctions(f.rows[anchor].state.features,negative_features,negatives)
+        for proof in numeric_guard_distinctions(f.rows[anchor].state.features,negative_features,negatives;origin=anchor)
             guard=Tuple(proof.literals[proof.cover.selected])
             all(in(f.literals),guard) || continue
             key=(term,guard)

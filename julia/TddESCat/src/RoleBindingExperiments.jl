@@ -36,7 +36,7 @@ function click_motion_trigger(rule,training,site,action)
     return (;site=merge(site,(kind=string(site.kind),)),source_point=original.point)
 end
 
-function motion_role_design(agenda,producer_key,obs,groups,action;click_site=nothing)
+function motion_role_design(agenda,producer_key,obs,groups,action;click_site=nothing,obligations=nothing)
     producer=agenda.producers[producer_key]
     rule=producer.rule
     id=action["id"]
@@ -47,9 +47,10 @@ function motion_role_design(agenda,producer_key,obs,groups,action;click_site=not
     trigger=id==6 ? click_motion_trigger(rule,training,click_site,action) : nothing
     id==6 && isnothing(trigger) && return nothing
     frame=last(obs.frames)
+    bindings=!isnothing(obligations) && length(rule.effects)>1 ? Tuple[] : nothing
     geometry=if length(rule.effects)>1
         length(rule.spacing)==length(rule.anchors)==length(rule.effects) || return nothing
-        result=joint_role_cases(rule,frame,groups)
+        result=joint_role_cases(rule,frame,groups;bindings)
         separation=length(Set(semantic_hash(c.changes) for c in result.cases if c.forecast=="predicted"))-1
         result
     else
@@ -70,7 +71,7 @@ function motion_role_design(agenda,producer_key,obs,groups,action;click_site=not
         separation=count(c->c.forecast=="predicted",cases)-1
         (;template,delta,anchors,cases)
     end
-    separation>0 || return nothing
+    separation>0 || !isnothing(obligations) || return nothing
     context=relation_context(obs)
     cell=public_history_cell(agenda,context,agenda.previous)
     history=(;cell.definition,cell.scope.width,cell.scope.receipts,cell.value)
@@ -79,7 +80,13 @@ function motion_role_design(agenda,producer_key,obs,groups,action;click_site=not
     premise=hasproperty(geometry,:joint) ? (;source...,entry_colors=rule.entry_colors,geometry...) :
         (;source...,geometry.template,geometry.delta,entry_colors=rule.entry_colors,geometry.anchors,geometry.cases)
     isnothing(trigger) || (premise=merge(premise,(;trigger)))
-    return (;scope=semantic_hash(premise),premise,separation,reads=unique([relation_refs(training);cell.reads]))
+    reads=unique([relation_refs(training);cell.reads])
+    if separation<=0
+        witness=role_probe_obligation(geometry,bindings)
+        isnothing(witness) || push!(obligations,(;kind=:role_exchange,premise,reads,witness))
+        return nothing
+    end
+    return (;scope=semantic_hash(premise),premise,separation,reads)
 end
 
 motion_role_trials(producer,scope) = get(producer.competition_trials,(:motion_role_binding,scope),())
@@ -176,7 +183,8 @@ function role_binding_offers(agenda,obs,decision;control_index=nothing,click_sit
         compared=Set{Tuple}()
         for key in get(agenda.by_action,profile,())
             joint_roles || length(agenda.producers[key].rule.effects)==1 || continue
-            design=motion_role_design(agenda,key,obs,decision.groups,action;click_site=site)
+            design=motion_role_design(agenda,key,obs,decision.groups,action;click_site=site,
+                obligations=get(decision,:discovery_obligations,nothing))
             isnothing(design) && continue
             premise=design.premise
             # Multiple producers can explain the same public comparison.

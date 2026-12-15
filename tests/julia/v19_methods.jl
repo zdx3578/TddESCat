@@ -1,0 +1,99 @@
+using TddESCat, Test
+
+@testset "从条件修订与计数解码生成新用途的构造程序" begin
+    T=TddESCat
+    index=T.DependencyIndex()
+    function capture(f,event)
+        traces=Dict{Symbol,NamedTuple}()
+        Base.ScopedValues.with(T.DISCOVERY_TRACES=>traces) do
+            f()
+        end
+        return T.publish_discovery_traces!(index,traces,event)
+    end
+    first_use=capture("first") do
+        T.numeric_guard_distinctions(Dict("a"=>1,"b"=>2),
+            [Dict("a"=>1,"b"=>0),Dict("a"=>0,"b"=>2)],["l","r"])
+    end
+    @test length(first_use)==1
+    second_use=capture("second") do
+        T.count_key_cover([(0,0,1),(1,0,2),(0,1,2)],(),(0,1),(2,))
+    end
+    @test length(second_use)==1
+    sources=T.available_discovery_sources(index,["held"])
+    @test length(sources)==2
+    method=T.discover_cover_method(sources)
+    @test method.status==:generated && only(method.method.programs)==(;op=:different,outer=:all,inner=:any)
+    @test T.discover_cover_method(T.available_discovery_sources(index,["second"])).status==:insufficient_sources
+    @test T.discover_cover_method([sources[1],merge(sources[2],(;event="first"))]).status==:insufficient_sources
+    needs=[(;action=Dict("id"=>i),scope="unseen") for i in 1:3]
+    strategies=[(;menu=[1,2],event="a"),(;menu=[2,3],event="b")]
+    candidate=T.discover_preservation(method,needs,strategies)
+    @test candidate.audit.status==:verified
+    @test candidate.result==T.preservation_problem(needs,strategies)
+    @test candidate.result.status=="new_requirement" && candidate.result.cover.selected==[1,3]
+    @test last(candidate.audit.paths).accepted && !first(candidate.audit.paths).accepted
+    @test candidate.audit.executions<length(candidate.audit.paths)
+    arms=candidate.audit.comparison
+    @test [(r.method,r.lower) for r in arms[1:4]]==[(false,false),(false,true),(true,false),(true,true)]
+    @test all(r->r.status==:verified && r.chosen.recovery==:requirement,arms)
+    @test last(arms).reverse_order && all(r->r.elapsed_ns>=0,arms)
+    @test arms[3].work<arms[1].work
+    warm=T.compare_discovery_transfer(method,needs[1:2],[(;menu=[1],event="new1"),(;menu=[2],event="new2")])
+    @test !isempty(warm.results[4].transfer) && warm.results[4].executions<warm.results[3].executions
+    @test isempty(warm.results[3].transfer)
+    @test T.discover_cover_method(T.available_discovery_sources(index,["l"])).status==:insufficient_sources
+    @test T.discover_cover_method(T.available_discovery_sources(index,["held"];groups=Dict("held"=>"l"))).status==:insufficient_sources
+    @test all(p->p.program.recovery!=:strategy || !p.accepted,candidate.audit.paths)
+    @test T.discover_preservation(method,needs,[(;menu=nothing,event=1)]).audit.status==:not_triggered
+    for i in 0:7, j in 0:7
+        rows=[(;menu=[k for k in 1:3 if !iszero(v & (1<<(k-1)))],event=e) for (e,v) in enumerate([i,j])]
+        @test T.discover_preservation(method,needs,rows).result==T.preservation_problem(needs,rows)
+    end
+    @test T.generate_cover_program(_->true,method,needs,strategies,["a","b"];max_work=1).status==:work_limit
+    @test T.generate_cover_program(_->false,method,needs,strategies,["a","b"]).status==:unresolved
+    @test T.generate_cover_program(_->true,merge(method,(;definition="bad")),needs,strategies,["a","b"]).status==:withdrawn
+    # A third schema, still with no precomputed incidence or answer in the input.
+    rebound=T.generate_cover_program(method,[(;key=2),(;key=4)],[(;options=[4]),(;options=[2])],[2,4]) do c
+        c.program.recovery==:requirement && c.cover.selected==[1,2]
+    end
+    @test rebound.status==:verified && rebound.solution.program.left==("key",)
+    T.invalidate_dependents!(index,["first"])
+    @test T.discover_cover_method(T.available_discovery_sources(index,[])).status==:insufficient_sources
+end
+
+@testset "不同生成路径复用计算但独立撤销" begin
+    T=TddESCat
+    f=(;question="problem",catalog="language",sources=[(;event="e",before="base")],tested=Dict{String,NamedTuple}())
+    function derive(method)
+        term=Dict("kind"=>"ApplyMethod","method"=>method)
+        image=(;program="same",method_applications=[(;root=1,term)])
+        path=T.generation_path(f,image,(;operator=3,arguments=[term]))
+        return merge(image,(generation_paths=NamedTuple[path],))
+    end
+    a,b=derive("a"),derive("b")
+    @test !T.remember_generation!(f,a)
+    T.store_generation_result!(f,a,(;score=1))
+    @test T.remember_generation!(f,b)
+    @test T.remember_generation!(f,b)
+    @test length(f.tested["same"].generation_paths)==2
+    @test only(T.live_generation_paths(f.tested["same"],["a"])).methods==["b"]
+    @test isempty(T.live_generation_paths(f.tested["same"],["b","a"]))
+    @test isempty(T.live_generation_paths(f.tested["same"],["e"]))
+    T.store_generation_result!(f,b,(;score=2))
+    @test f.tested["same"].score==2 && length(f.tested["same"].generation_paths)==2
+    task=(;front=f,seeds=NamedTuple[])
+    Base.ScopedValues.with(T.DISCOVERY_TRACES=>Dict{Symbol,NamedTuple}()) do
+        T.queue_output_seeds!(task,[(;program="z"),(;program="y"),(;program="z")])
+    end
+    @test [r.program for r in task.seeds]==["z","y"]
+end
+
+@testset "联合角色绑定保留不可同时实现的局部端口" begin
+    T=TddESCat
+    bindings=[((1,1),(3,1)),((3,1),(5,1))]
+    geometry=(;cases=[(;origin=first(b),forecast="unread") for b in bindings])
+    witness=T.role_probe_obligation(geometry,bindings)
+    @test witness.reason=="joint_port_conflict"
+    @test witness.probe.ports==[1,2] && witness.probe.requested ∉ bindings
+    @test all(t->t in bindings,witness.probe.admissible)
+end

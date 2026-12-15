@@ -29,7 +29,7 @@ function projected_census(anchors,change)
     return sort!([setdiff(anchors,change.removed);change.added])
 end
 
-function joint_role_cases(rule,frame,groups)
+function joint_role_cases(rule,frame,groups;bindings=nothing)
     templates=shape_template.(getproperty.(rule.effects,:template))
     cohort_templates=unique(templates)
     members=Dict(t=>MotionShape[] for t in cohort_templates)
@@ -47,6 +47,7 @@ function joint_role_cases(rule,frame,groups)
     cases=NamedTuple[]
     for row in rows
         all(shape_template(s)==t for (s,t) in zip(row,templates)) || continue
+        isnothing(bindings) || push!(bindings,Tuple(anchor.(row)))
         movers=[(basis=s,expected=p.delta) for (s,p) in zip(row,ports)]
         origin=anchor(first(row))
         colors=destination_colors(frame,movers)

@@ -1674,7 +1674,7 @@ function advance_output_judgment!(bank,key,task,image,work)
     if hasproperty(state.image,:attribute_probe)
         measured=merge(measured,(attribute_probe=state.image.attribute_probe,))
     end
-    task.front.tested[state.image.program]=measured
+    store_generation_result!(task.front,state.image,measured)
     return (;state.image,state.observation,forecasts)
 end
 
@@ -1682,6 +1682,26 @@ const RESIDUAL_OUTPUT_SEED_VERSION=4
 
 function queue_output_seeds!(task,seeds)
     isempty(seeds) && return
+    if !isnothing(DISCOVERY_TRACES[])
+        added=0
+        for seed in seeds
+            route=(;kind="seed",probe=output_probe(seed),attribute=get(seed,:attribute_probe,nothing))
+            path=generation_path(task.front,seed,route)
+            image=merge(seed,(generation_paths=NamedTuple[path],))
+            remember_generation!(task.front,image) && continue
+            prior=findfirst(s->s.program==seed.program,task.seeds)
+            if isnothing(prior)
+                added+=1
+                insert!(task.seeds,added,image)
+            else
+                old=task.seeds[prior]
+                paths=get(old,:generation_paths,NamedTuple[])
+                any(p->p.definition==path.definition,paths) ||
+                    (task.seeds[prior]=merge(old,(generation_paths=[paths;path],)))
+            end
+        end
+        return
+    end
     pending=Set(s.program for s in task.seeds)
     fresh=unique(s->s.program,[s for s in seeds if s.program ∉ pending && !haskey(task.front.tested,s.program)])
     prepend!(task.seeds,fresh)
@@ -1777,6 +1797,11 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         if isnothing(image)
             record_partition_conflicts!(knowledge,task,diagnostics)
             continue
+        end
+        if !isnothing(DISCOVERY_TRACES[]) && !hasproperty(image,:generation_paths)
+            route=(;kind="seed",probe=output_probe(image),attribute=get(image,:attribute_probe,nothing))
+            image=merge(image,(generation_paths=NamedTuple[generation_path(task.front,image,route)],))
+            remember_generation!(task.front,image)
         end
         cached=get(task.front.tested,image.program,(;))
         candidate=if !isnothing(output_probe(image)) && !haskey(bank.evaluations,key) && hasproperty(cached,:forecasts)

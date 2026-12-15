@@ -1,0 +1,98 @@
+{
+  "scope": "independent_bounded_public_runs",
+  "runs": [
+    {
+      "game_id": "ls20-9607627b",
+      "implementation_commit": "c43db6cf5b6e4e11d45bfdcecef9fb7cbca07848",
+      "solver_source_sha256": "69e2c6128be80530d18cdcf573b6b449397f61bc02871e9c0611ec481c022d54",
+      "origin": "verified_bounded_launch",
+      "ordinary_action_budget": 5,
+      "verified": true,
+      "confirmed_actions": 5,
+      "replay_exit": 0,
+      "observed_public_contexts": 5,
+      "receipt_chain_sha256": "75985c4e61b2ec87288b19b6ab0326ce026ec4badc62c74ef92cc3005aa1ea61",
+      "commands_including_reset": [
+        {
+          "id": 0
+        },
+        {
+          "id": 1
+        },
+        {
+          "id": 2
+        },
+        {
+          "id": 1
+        },
+        {
+          "id": 2
+        },
+        {
+          "id": 1
+        }
+      ],
+      "windows": [
+        {
+          "start": 1,
+          "end": 5
+        }
+      ],
+      "final_verdicts": 5,
+      "discovery_steps": 0,
+      "levels": 0,
+      "target": 7,
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game_id": "ls20-9607627b",
+      "implementation_commit": "39df3a92ded28bafb36d9ad493b0698db0d2f28f",
+      "solver_source_sha256": "61dd58c792b1f549a3223a6e2da45ec16a3db822e7369e0bcabec11edcc73067",
+      "origin": "verified_bounded_launch",
+      "ordinary_action_budget": 6,
+      "verified": true,
+      "confirmed_actions": 6,
+      "replay_exit": 0,
+      "observed_public_contexts": 6,
+      "receipt_chain_sha256": "a27e0d5dc85bb17d350670c01c4c738ffc9507b84aa7a17962604cd87d0ad9de",
+      "commands_including_reset": [
+        {
+          "id": 0
+        },
+        {
+          "id": 1
+        },
+        {
+          "id": 2
+        },
+        {
+          "id": 1
+        },
+        {
+          "id": 3
+        },
+        {
+          "id": 1
+        },
+        {
+          "id": 2
+        }
+      ],
+      "windows": [
+        {
+          "start": 1,
+          "end": 5
+        },
+        {
+          "start": 6,
+          "end": 6
+        }
+      ],
+      "final_verdicts": 6,
+      "discovery_steps": 0,
+      "levels": 0,
+      "target": 7,
+      "state": "NOT_FINISHED"
+    }
+  ]
+}

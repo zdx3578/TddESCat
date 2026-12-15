@@ -746,6 +746,17 @@ def checked_experiment_policy(proof, note, event, prior, receipt, refutations=No
         pending.extend(branches.values())
     if visited != nodes.keys() or used_states != states.keys():
         raise ValueError("Preparation proof contains unused nodes or states")
+    if ("delayed" in proof) != (note.get("delayed_distinction_version") == 1):
+        raise ValueError("Lost the delayed experimental contract")
+    if "delayed" in proof:
+        from scripts.v19_discovery import checked_delayed_route, checked_peer_census
+
+        if version == 3:
+            sources.update(checked_peer_census(proof, prior["game_id"], receipt_census, frozen=True))
+        for ref in checked_delayed_route(proof, note, nodes, prior):
+            if receipt(ref)[0]["sequence"] >= event["sequence"]:
+                raise ValueError("Delayed test read a future receipt")
+            sources.add(ref)
     if note["operation"] == "test_control_abstraction":
         sources.update(checked_abstraction_comparisons(note, event, prior, receipt, refutations))
     elif note["operation"] == "test_joint_interface":
@@ -926,6 +937,9 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
 
     readings = {s: measured(s, event["before_ref"], prior, before_version) for s in input_scope}
     if previous is not None and version==3:
+        if "delayed" in proof:
+            from scripts.v19_discovery import checked_peer_census
+            refs.update(checked_peer_census(proof, prior["game_id"], receipt_census))
         refs.update(prepared_suffix_reads(proof,states,nodes,mark["node"],
             [s for s, truth in readings.items() if truth is not False],prior["game_id"],receipt_census))
     if semantic_digest(proof) != mark["digest"] or not refs <= set((prediction or {}).get("event_reads", ())):

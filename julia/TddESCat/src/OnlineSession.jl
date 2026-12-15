@@ -176,7 +176,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage",
                  "action_domain_coverage_version", "abstract_query_obligations", "receipt_endpoint_reuse_version",
                  "action_object_contract_version", "action_object_stability_version",
-                 "history_input_carrier_version", "history_projection_version")
+                 "history_input_carrier_version", "history_projection_version", "recursive_discovery_version", "discovery_obligations", "discovery_offers")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -481,6 +481,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
                 dynamic_interpretations=get(ticket,:action_object_contract_version,0)>=5,
                 minimal_history=get(decision_record,"history_input_carrier_version",0)==2,
                 project_history=get(decision_record,"history_projection_version",0)>=1)
+            if !frozen && get(decision_record,"recursive_discovery_version",0)==1
+                delayed=observe_delayed_history!(relations)
+                isnothing(delayed) || (observation=merge(observation,(delayed_history=delayed,)))
+            end
             coverage=get(decision_record,"context_coverage",nothing)
             gain=frontier_binding_gain(exploration_frontier,relations,coverage;changes=learning_changes)
             isnothing(gain) || (observation=merge(observation,(frontier_binding_gain=gain,)))
@@ -926,6 +930,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(ordered_controls) || (public_results=merge(public_results,(;ordered_controls)))
     rebound_responses=rebound_response_readings(relations,contracts,after_regions.pattern;endpoint_view)
     isempty(rebound_responses) || (public_results=merge(public_results,(;rebound_responses)))
+    suffix_readings=delayed_history_readings(contracts,resulting.observation,confirmations.seen,event["event_id"],boundary)
+    isempty(suffix_readings) || (public_results=merge(public_results,(;suffix_readings)))
     history_transfers=history_transfer_readings(contracts,resulting.observation,confirmations.seen,event["event_id"],boundary)
     isempty(history_transfers) || (public_results=merge(public_results,(;history_transfers)))
     prefix_responses=prefix_response_readings(store,contracts,after_regions.pattern;endpoint_view)
@@ -1022,10 +1028,20 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_transitions"=>site_transitions,
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
+    if !isnothing(DISCOVERY_TRACES[])
+        sources=publish_discovery_traces!(knowledge.dependencies,DISCOVERY_TRACES[],event["event_id"])
+        isempty(sources) || (check_record["discovery_sources"]=sources)
+    end
     reuse_capture=INGESTION_JOIN_REUSE[]
     if !isnothing(reuse_capture)
         check_record["witness_reuse"]=isnothing(reuse_capture[]) ? nothing :
             merge(reuse_capture[],(;event=sample.event_id))
+    end
+    if haskey(decision_record,"discovery_offers")
+        check_record["discovery_offers"]=decision_record["discovery_offers"]
+    end
+    if haskey(decision_record,"discovery_obligations")
+        check_record["discovery_obligations"]=decision_record["discovery_obligations"]
     end
     if haskey(decision_record,"abstract_query_obligations")
         check_record["abstract_query_obligations"]=decision_record["abstract_query_obligations"]
@@ -1205,7 +1221,9 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     event = resulting.event
     settled,fit = try
         verify_cognitive_decision(store,ticket)
-        result=Base.ScopedValues.with(INGESTION_JOIN_REUSE=>Ref{Any}(nothing)) do
+        traces=!frozen && get(ticket.decision_record,"recursive_discovery_version",0)==1 ?
+            Dict{Symbol,NamedTuple}() : nothing
+        result=Base.ScopedValues.with(INGESTION_JOIN_REUSE=>Ref{Any}(nothing),DISCOVERY_TRACES=>traces) do
             ingest_confirmed_intervention!(store,before,resulting,state,ticket,config,responses,backends;
                 frozen,remaining,elapsed)
         end
@@ -1387,7 +1405,8 @@ end
 function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false,compatible_service_votes=false,
                                   action_domain_version=0,action_object_contract_version=0,visual_preparation_version=0,
                                   action_object_stability_version=0,rebound_preparation=false,rebound_refinement_version=0,
-                                  receipt_endpoint_reuse_version=0,history_input_carrier_version=0,history_projection_version=0)
+                                  receipt_endpoint_reuse_version=0,history_input_carrier_version=0,history_projection_version=0,
+                                  recursive_discovery_version=0)
     isempty(state.intervention_closure.unfinished) && return nothing
     obs=entry.observation
     remaining=remaining_public_actions(rec)
@@ -1425,6 +1444,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
     action_domain_version==1 && (record["action_domain_coverage_version"]=1)
     history_input_carrier_version==2 && (record["history_input_carrier_version"]=2)
     history_projection_version>=1 && (record["history_projection_version"]=history_projection_version)
+    recursive_discovery_version==1 && (record["recursive_discovery_version"]=1)
     action_object_contract_version>=5 && (record["action_object_contract_version"]=action_object_contract_version)
     action_object_stability_version==1 && (record["action_object_stability_version"]=1)
     receipt_endpoint_reuse_version!=0 && (record["receipt_endpoint_reuse_version"]=receipt_endpoint_reuse_version)
@@ -1655,6 +1675,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     rebound_refinement_version=get(session_contract,"rebound_refinement_version",0)
     rebound_refinement_version===0 || (rebound_refinement_version===1 && effect_preparation_version==4) ||
         error("Unknown effect recheck contract")
+    recursive_discovery_version=get(session_contract,"recursive_discovery_version",0)
+    recursive_discovery_version===0 || recursive_discovery_version===1 || error("Unknown recursive discovery contract")
     future_distinction_version=get(session_contract,"future_distinction_version",0)
     future_distinction_version===0 || future_distinction_version===1 || error("Unknown shared-command conflict contract")
     action_domain_version=relation_tasks ? get(session_contract,"action_domain_coverage_version",0) : 0
@@ -1724,7 +1746,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     function checkpoint(entry,ticket=nothing;state=current_state(),intervention=nothing,diagnosis_final=false)
         checkpoint_cognition!(rec.store,entry.event,(;run=(;state,jobs=current_jobs(),ticket,intervention,
             track_source_prefix=true,enforce_ordinary_closure=!frozen,
-            diagnosis_version=get(session_contract,"self_diagnosis_version",0),preservation_feedback_version,diagnosis_final)),
+            diagnosis_version=get(session_contract,"self_diagnosis_version",0),preservation_feedback_version,recursive_discovery_version,diagnosis_final)),
             build;response_refs=response_artifact_refs(responses),epoch)
     end
     commit_intervention(entry,state,work) = checkpoint(entry;state,intervention=work)
@@ -1742,7 +1764,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;
                 click_evidence,compatible_service_votes,action_domain_version,action_object_contract_version,
                 action_object_stability_version,rebound_preparation,rebound_refinement_version,
-                visual_preparation_version,receipt_endpoint_reuse_version,history_input_carrier_version,history_projection_version) : nothing
+                visual_preparation_version,receipt_endpoint_reuse_version,history_input_carrier_version,history_projection_version,
+                recursive_discovery_version=frozen ? 0 : recursive_discovery_version) : nothing
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
             else
@@ -1850,7 +1873,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         program_binding_history=(store=rec.store,cutoff=rec.next_sequence,memo=Dict{String,Any}(),
             role_index=Ref{Union{Nothing,Dict{String,Vector{String}}}}(nothing))
         decision = merge(decision,(;condition_view,program_binding_history,projected_effect_evidence,projected_prefix_version,
-                                    future_distinction_version))
+                                    future_distinction_version,recursive_discovery_version=frozen ? 0 : recursive_discovery_version))
+        if recursive_discovery_version==1 && !frozen
+            decision=merge(decision,(discovery_obligations=NamedTuple[],))
+        end
         click_sites=click_evidence && 6 in obs.available_actions ?
             click_binding_view(last(knowledge.receipt.frames),decision.enclosure) : nothing
         click_scene = object_probes ? intervention_scene(last(obs.frames),decision.groups) : NamedTuple[]
@@ -2133,6 +2159,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 click_sites,joint_roles=role_version>=3,phase_responses=phase_version>=1,phase_reader,
                 role_interpretation_index=action_object_contract_version>=5 ? knowledge.dependencies : nothing,
                 before_ref=rec.before_ref)
+            if !frozen && recursive_discovery_version==1 && !isnothing(exploration_frontier)
+                append!(proposed,delayed_history_offers(relations,obs,decision,rec.before_ref))
+            end
             append!(proposed,partition_experiments(relations,click_scene,obs,context,knowledge.receipt))
         end
         if rebound_preparation && remaining>1
@@ -2392,7 +2421,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         end
         for p in arbitration.candidates
             p.source==:relation && p.action==item.action && p.question in arbitration.served || continue
-            if p.reason=="distinguish_changed_context"
+            if p.reason in ("distinguish_changed_context","test_context_suffix")
                 union!(plan_reads,last(p.subject).reads)
             elseif p.reason=="prepare_history_response"
                 union!(plan_reads,history_preparation_reads(last(p.subject),rec.before_ref))
@@ -2577,6 +2606,13 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         end
         isempty(reviews) || (decision_record["projected_successor_reviews"]=reviews)
         isnothing(public_goal_bindings) || (decision_record["public_goal_bindings"]=public_goal_bindings)
+        if recursive_discovery_version==1 && !frozen
+            decision_record["recursive_discovery_version"]=1
+            candidates=discovery_offers(arbitration,goal_offers)
+            isempty(candidates) || (decision_record["discovery_offers"]=candidates)
+        end
+        obligations=get(decision,:discovery_obligations,())
+        isempty(obligations) || (decision_record["discovery_obligations"]=obligations)
         isempty(query_obligations) || (decision_record["abstract_query_obligations"]=unique(query_obligations))
         if relation_tasks
             decision_record["context_coverage"] = frozen_context_coverage(exploration_frontier,relations,obs)

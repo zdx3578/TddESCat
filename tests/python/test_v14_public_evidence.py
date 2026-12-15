@@ -225,10 +225,16 @@ class VerifiedLedgerTests(unittest.TestCase):
         filename = self.after["command_ref"] + ".json"
         path = f"decisions/{filename}"
         decision = json.loads((self.public / path).read_bytes())
-        operation = b'{"operation":"CountDistinct"}'
+        # Exercise the same linked count-operation envelope as the prefix reader.
+        parent = b'{"operation":"CountDistinct","body":{"count_update":{"before_operation":null}}}'
+        parent_ref = sha256(parent).hexdigest()
+        operation = json.dumps(dict(operation="CountDistinct",
+                                    body=dict(count_update=dict(before_operation=parent_ref)))).encode()
         operation_ref = sha256(operation).hexdigest()
         operation_path = Path("learning/operations") / (operation_ref + ".json")
         (self.public / operation_path.parent).mkdir()
+        parent_path = operation_path.parent / (parent_ref + ".json")
+        (self.public / parent_path).write_bytes(parent)
         (self.public / operation_path).write_bytes(operation)
         decision["effect_declarations"] = [{"output_count_reads": [{"operation": operation_ref}]}]
         reason = "distinguish_effect_definitions"
@@ -274,6 +280,7 @@ class VerifiedLedgerTests(unittest.TestCase):
         freeze_prefix(self.public, prefix, [self.before, self.after])
         self.assertEqual((prefix / path).read_bytes(), wire)
         self.assertEqual((prefix / operation_path).read_bytes(), operation)
+        self.assertEqual((prefix / parent_path).read_bytes(), parent)
         self.assertEqual(read_public_decision(prefix, filename), logical)
         check_dispatch_seal(prefix, self.after, command)
 

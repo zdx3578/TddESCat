@@ -34,7 +34,9 @@ const T=TddESCat
         @test raw["cognition"]["open"]["e-7"]["status"]=="T"
         @test last(raw["interventions"])["check"]===nothing
         second=merge(progress,(completed="e-7",open=Dict()))
-        state.intervention_closure.verdicts["e-7"]=(verdict="L",)
+        adjudication=(event="e-7",check=T.content_hash(raw_check),verdict="L")
+        proof=T.write_blob(store,T.JSON.json(Vector{UInt8},adjudication))
+        state.intervention_closure.verdicts["e-7"]=(;verdict="L",proof)
         prior=Dict("self_diagnosis"=>T.parse_json(T.JSON.json(boundary)))
         closed=T.next_window_diagnosis(store,last_event,"settled",second,prior,"timeout-root",run,nothing)
         actual=read(closed.record)
@@ -46,6 +48,9 @@ const T=TddESCat
         elapsed=T.next_window_diagnosis(store,last_event,"settled",second,
             Dict("self_diagnosis"=>T.parse_json(T.JSON.json(closed))),"completed",run,nothing)
         @test elapsed["record"]==closed.record
+        changed=T.write_blob(store,T.JSON.json(Vector{UInt8},merge(adjudication,(check="other",))))
+        state.intervention_closure.verdicts["e-7"]=(verdict="L",proof=changed)
+        @test_throws ErrorException T.diagnosis_intervention(store,last_event,state,second)
     end
 end
 

@@ -1,0 +1,152 @@
+"""Finite proof objects only. These are neither environment traces nor rewards."""
+
+from copy import deepcopy
+import unittest
+
+from scripts.v14_public_validation import minimal_distinction_cover
+from scripts.v19_discovery import (
+    checked_delayed_route, checked_discovery_sources, checked_discovery_step, checked_discovery_window,
+    checked_peer_census, checked_suffix_offers,
+)
+from tests.bench.v14_computation_process import canonical, digest
+
+
+class PairedRouteTests(unittest.TestCase):
+    def setUp(self):
+        early, test = [6, 17, 22], [2, -1, -1]
+        observations = [dict(frame=key, shape=[2, 2], actions=[2]) for key in ("same", "first", "second")]
+        common, left, right = ([canonical(o)] for o in observations)
+        steps = [
+            dict(left=1, right=2, left_successor=3, right_successor=4, left_output=common, right_output=common,
+                 action=early, left_reads=["a"], right_reads=["b"]),
+            dict(left=3, right=4, left_successor=5, right_successor=6, left_output=left, right_output=right,
+                 action=test, left_reads=["c"], right_reads=["d"]),
+        ]
+        versions = {k: k+"1" for k in "abcd"}
+        future = dict(steps=steps, distinction=dict(kind="output", left=left, right=right, label=test),
+                      reads=list(versions), versions=versions, qualification="declared_model")
+        delayed = dict(version=1, side="left", start=1, future=future, readout="final_frame_shape_and_menu")
+        self.proof = dict(delayed=delayed, target=3, root=1, level=0)
+        self.nodes = {
+            1: dict(id=1, belief=[1], rank=1, action=early, scopes=[dict(versions={"a": "a1"})],
+                    branches=[dict(next=2, label=common[0])]),
+            2: dict(id=2, belief=[3], rank=0, branches=[], action=None),
+        }
+        self.note = dict(command=test, comparisons=[
+            dict(complete=True, state=i, versions={k: versions[k]}, successors=[o])
+            for i, k, o in zip((3, 4), "cd", observations[1:], strict=True)])
+        self.prior = dict(available_actions=[6])
+        self.edge = dict(source=dict(id=2, actions=[6]), action=early, receipts=[],
+                         target=dict(id=4, **observations[0], labels=common))
+
+    def test_ordered_full_click_command(self):
+        self.assertEqual(checked_delayed_route(self.proof, self.note, self.nodes, self.prior), set())
+        for field, replacement in (("action", [6, 17, 23]), ("belief", [2]), ("rank", 0),
+                                   ("scopes", [dict(versions={"a": "replaced"})])):
+            bad = deepcopy(self.nodes)
+            bad[1][field] = replacement
+            with self.subTest(field), self.assertRaises(ValueError):
+                checked_delayed_route(self.proof, self.note, bad, self.prior)
+
+    def test_no_alias_of_selected_prediction(self):
+        for field, replacement in (("complete", False), ("state", 3), ("successors", [])):
+            note = deepcopy(self.note)
+            note["comparisons"][1][field] = replacement
+            with self.subTest(field), self.assertRaises(ValueError):
+                checked_delayed_route(self.proof, note, self.nodes, self.prior)
+
+    def test_unknown_legality_and_version(self):
+        for action in ([7, -1, -1], [6, 64, 2], [6, -1, 3]):
+            proof = deepcopy(self.proof)
+            proof["delayed"]["future"]["steps"][0]["action"] = action
+            with self.subTest(action), self.assertRaises(ValueError):
+                checked_delayed_route(proof, self.note, self.nodes, dict(available_actions=[6, 7]))
+        self.proof["delayed"]["future"]["versions"]["b"] = None
+        with self.assertRaises(ValueError):
+            checked_delayed_route(self.proof, self.note, self.nodes, self.prior)
+
+    def test_competing_preparation_requires_public_evidence(self):
+        self.proof["delayed"]["peer"] = [self.edge]
+        with self.assertRaises(ValueError):
+            checked_peer_census(self.proof, None, None, frozen=True)
+
+    def test_unregistered_offer_stays_blocked(self):
+        arb = dict(candidates=[dict(reason="test_context_suffix", question="q")], served=["q"])
+        with self.assertRaises(ValueError):
+            checked_suffix_offers(dict(task_arbitration=arb), None, None, (), 0)
+
+
+class TransferTests(unittest.TestCase):
+    def setUp(self):
+        pairs = [[[1, 1], [2, 0]], [[1, 0], [2, 2]]]
+        self.sources = [
+            dict(family="numeric_guard", event="first", reads=["x", "y"], pairs=pairs,
+                 proof=minimal_distinction_cover([[2], [1]], ["x", "y"])),
+            dict(family="count_decoder", event="second", reads=[], pairs=pairs,
+                 proof=minimal_distinction_cover([[2], [1]], [[1, 2], [1, 3]])),
+        ]
+        base = dict(op="different", outer="all", inner="any")
+        method = dict(version=1, programs=[base], sources=sorted(map(digest, self.sources)))
+        chosen = dict(**base, left=["action", "id"], right=["menu"], recovery="requirement", quantifier="all")
+        flags = [(False, False, False), (False, True, False), (True, False, False),
+                 (True, True, False), (True, False, True)]
+        arms = [dict(method=m, lower=l, reverse_order=r, elapsed_ns=1, work=1, attempts=1, executions=1,
+                     status="verified", transfer=[], chosen=chosen) for m, l, r in flags]
+        paths = [dict(accepted=True, program=chosen, source=None)]
+        self.audit = dict(method=method, definition=digest(method), status="verified", comparison=arms,
+                          work=1, executions=1, paths=paths)
+        discovery = dict(version=1, sources=self.sources, learning="generated", obligations=[],
+                         methods=[dict(cohort="held", audit=self.audit)])
+        problem = dict(cohort="held", needs=[dict(action=dict(id=1))], strategies=[dict(menu=[2])])
+        self.body = dict(phase="settled", frozen=False, discovery=discovery,
+                         interventions=[], preservation_problems=[problem])
+
+    def test_source_omission_and_cutoff(self):
+        self.assertEqual(checked_discovery_sources(self.sources, ()), self.audit["method"]["sources"])
+        with self.assertRaises(ValueError):
+            checked_discovery_sources(self.sources, ["x"])
+        for field in ("deletion", "selected", "requirements"):
+            bad = deepcopy(self.sources)
+            bad[0]["proof"][field] = bad[0]["proof"][field][1:]
+            with self.subTest(field), self.assertRaises(ValueError):
+                checked_discovery_sources(bad, ())
+
+    def test_cannot_count_same_use_twice(self):
+        self.sources[1]["event"] = self.sources[0]["event"]
+        with self.assertRaises(ValueError):
+            checked_discovery_window(self.body)
+
+    def test_solver_trace_identity_cannot_move_to_a_later_intervention(self):
+        material = self.sources[0]
+        source = dict(material=material, definition=digest(material))
+        check = dict(discovery_sources=[source])
+        evidence = dict(recursive_discovery_version=1)
+        audit = checked_discovery_step(evidence, check, dict(event_id="first", action=None), {}, 1)
+        self.assertEqual(audit["sources"], [source["definition"]])
+        with self.assertRaises(ValueError):
+            checked_discovery_step(evidence, check, dict(event_id="second", action=None), {}, 1)
+
+    def test_joint_port_obstruction_and_redundant_port(self):
+        probe = dict(ports=[1, 2], bindings=[[0, 1, 2], [1, 0, 2]], mixed=[1, 1, 2],
+                     requested=[1, 1], admissible=[[0, 1], [1, 0]])
+        evidence = dict(recursive_discovery_version=1, discovery_obligations=[dict(witness=dict(probe=probe))])
+        audit = checked_discovery_step(evidence, evidence, dict(event_id="label", action=None), {}, 1)
+        self.assertEqual(audit["role_obligations"], 1)
+        probe.update(ports=[1, 2, 3], requested=probe["mixed"], admissible=probe["bindings"])
+        with self.assertRaises(ValueError):
+            checked_discovery_step(evidence, evidence, dict(event_id="label", action=None), {}, 1)
+
+    def test_transfer_arms_and_recovery(self):
+        checked_discovery_window(self.body)
+        self.audit["comparison"].pop()
+        with self.assertRaises(ValueError):
+            checked_discovery_window(self.body)
+
+    def test_hidden_strategy_is_not_a_new_requirement(self):
+        self.audit["paths"][0]["program"]["recovery"] = "strategy"
+        with self.assertRaises(ValueError):
+            checked_discovery_window(self.body)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1111,7 +1111,13 @@ function count_key_cover(rows,fixed,available,target)
             collision=(j,i)
             break
         end
-        isnothing(collision) && return (;selected,proof)
+        if isnothing(collision)
+            capture_cover_trace!(:count_decoder,proof) do
+                length(available)>64 ? nothing :
+                    [[(rows[a][c+1],rows[b][c+1]) for c in available] for (a,b) in sources]
+            end
+            return (;selected,proof)
+        end
         length(clauses)<64 || return nothing
         a,b=collision
         push!(sources,collision)

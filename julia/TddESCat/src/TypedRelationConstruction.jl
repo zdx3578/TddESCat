@@ -279,6 +279,40 @@ function construction_image(f,rule,children)
     return isempty(uses) ? result : merge(result,(;method_applications=uses))
 end
 
+function generation_path(f,image,route)
+    applications=get(image,:method_applications,())
+    methods=sort!(unique(String[id for use in applications for id in construction_method_calls(use.term)]))
+    sources=sort!(unique(String[ref for s in f.sources for ref in (get(s,:before,nothing),get(s,:event,nothing))
+                               if ref isa AbstractString]))
+    material=(;f.question,f.catalog,program=image.program,route,applications,methods,sources)
+    return (;definition=response_digest(material),material...)
+end
+
+function remember_generation!(f,image)
+    haskey(f.tested,image.program) || return false
+    row=f.tested[image.program]
+    paths=get(row,:generation_paths,NamedTuple[])
+    for path in get(image,:generation_paths,())
+        any(p->p.definition==path.definition,paths) && continue
+        paths=[paths;path]
+        f.tested[image.program]=merge(row,(generation_paths=paths,))
+    end
+    return true
+end
+
+function store_generation_result!(f,image,observation)
+    prior=get(f.tested,image.program,(;))
+    paths=get(prior,:generation_paths,NamedTuple[])
+    f.tested[image.program]=isempty(paths) ? observation : merge(observation,(generation_paths=paths,))
+    remember_generation!(f,image)
+    return observation
+end
+
+function live_generation_paths(row,withdrawn)
+    return [p for p in get(row,:generation_paths,()) if p.catalog ∉ withdrawn &&
+        isdisjoint(p.methods,withdrawn) && isdisjoint(p.sources,withdrawn)]
+end
+
 """Visit exactly one grammar position. Return a new executable image when its derivation is complete."""
 function next_construction_image!(f)
     operator,size=f.operator,f.size
@@ -290,7 +324,13 @@ function next_construction_image!(f)
         isempty(f.introduced) || novel || return nothing
         image=construction_image(f,rule,children)
         isnothing(image) && return nothing
-        return haskey(f.tested,image.program) ? nothing : image
+        if !isnothing(DISCOVERY_TRACES[])
+            # Expansion can erase a method call. Record its unexpanded
+            # derivation before deduplicating the executable program.
+            route=(;operator,arguments=[constructed_wire(f,i) for i in children])
+            image=merge(image,(generation_paths=NamedTuple[generation_path(f,image,route)],))
+        end
+        return remember_generation!(f,image) ? nothing : image
     end
     push!(f.terms,(;operator,children,novel))
     push!(get!(Vector{Int},f.buckets,(rule.result,size)),length(f.terms))
@@ -304,7 +344,7 @@ function advance_relation_construction!(judge,f::RelationConstructionFrontier,wo
         image=next_construction_image!(f)
         isnothing(image) && continue
         observation=judge(image,f.sources)
-        f.tested[image.program]=observation
+        store_generation_result!(f,image,observation)
         push!(found,(;image,observation))
     end
     return found

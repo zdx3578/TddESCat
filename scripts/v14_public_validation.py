@@ -7374,6 +7374,10 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                                              *ordered_controls,decision_at,check_at)
         elif (c.get("public_query") or {}).get("kind") == "ordered_control":
             raise ValueError("Unexpected ordered preparation in a different service or session")
+        elif source == "relation" and c["reason"] == "test_context_suffix":
+            from scripts.v19_discovery import checked_suffix_answer
+
+            expected = checked_suffix_answer(c, row, event, prior, response, receipt, prediction, history_groups)
         elif (c.get("public_query") or {}).get("kind") == "history_projection":
             if history_transfers is not None:
                 expected = checked_history_transfer_answer(c,row,event,prior,response,prediction,history_transfers,history_groups)
@@ -12075,6 +12079,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     sequence_phase_confirmations = []
     history_partitions = []
     history_bases, history_projection_reads = {}, []
+    discovery_steps = []
     frontier_visits = defaultdict(list)
     frontier_scopes = {}
     context_comparisons = {}
@@ -12137,6 +12142,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     deadline_version = closure_session.get("experiment_deadline_version", 0)
     joint_count_version = closure_session.get("joint_count_reads_version", 0)
     rebound_version = closure_session.get("rebound_refinement_version", 0)
+    discovery_version = closure_session.get("recursive_discovery_version", 0)
+    if type(discovery_version) is not int or discovery_version not in (0, 1):
+        raise ValueError("Unknown recursive discovery contract")
     future_version = closure_session.get("future_distinction_version", 0)
     if (any(type(v) is not int or v not in (0, 1) for v in (joint_count_version, rebound_version, future_version))
             or joint_count_version and closure_session.get("count_dependency_version") != 2
@@ -12572,6 +12580,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     raise ValueError("Confirmed binding changed its frozen frontier scope")
                 binding_gain=frontier_coverage.consume(event,decision,check,prior,response)
             visits = frontier_visits[raw_context]
+            from scripts.v19_discovery import checked_suffix_offers
+            checked_suffix_offers(decision, event, receipt, visits, discovery_version)
             visits.append(ref)
             if (carrier_version==2 or "history_input_carrier_version" in decision) and (carrier_version!=2 or
                     type(decision.get("history_input_carrier_version")) is not int or
@@ -13015,6 +13025,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     elif context_gain is None and outcome == ("resolved","context_response_observed"):
                         context_gain = dict(event=ref,question=question["question"],consumer="changed_context_probes",
                                             comparison=check["public_outcome_facts"]["context_comparison"])
+            from scripts.v19_discovery import checked_discovery_step
+            discovery_step = checked_discovery_step(decision, check, event, verified_questions, discovery_version)
+            if discovery_step is not None:
+                discovery_steps.append(discovery_step)
             if action_object_version:
                 decision_sha=hashlib.sha256(decision_bytes).hexdigest()
                 action_object_counts.update(checked_action_object_unit(check,decision,previous,event,response,
@@ -13133,6 +13147,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     window_rows[ref]["preservation_context"] = control_digest(ctx)
                 if history_transfers:
                     window_rows[ref]["history_projection_reads"] = history_projection_reads[-len(history_transfers):]
+                if discovery_step is not None:
+                    window_rows[ref]["recursive_discovery"] = discovery_step
                 if ref in forecasts:
                     window_rows[ref]["binary_forecasts"] = forecasts[ref]
                 if probe_audit["problems"] or probe_audit.get("open_problems") or probe_audit["selected"] or probe_audit["reread"]:
@@ -13261,6 +13277,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
         "projected_receipt_learning":projected_learning_history,
         "history_input_recomputations":history_partitions,
         "history_projection_reads":history_projection_reads,
+        **({"recursive_discovery": discovery_steps} if discovery_version else {}),
         "cognitive_closure":dict(counts=dict(closure_counts),fixed_cut=action_closure_totals(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),
         "confirmed_resets": reset_count, "observed_public_contexts": len(available),
@@ -13436,6 +13453,7 @@ def checked_capture(directory):
     summary = {"game_id": audited["game_id"], "build": identity, "effective_strategy_sha256": strategy, "origin": origin,
         "capability_evidence": audited["capability_evidence"], "distinction_uses": audited["distinction_uses"],
         "source_unchanged": identity["solver_sources"] == result["solver_sources_at_end"], "cost": cost,
+        **({"recursive_discovery": audited["recursive_discovery"]} if "recursive_discovery" in audited else {}),
         "numeric_revisions": audited.get("numeric_revisions"),
         **({"numeric_guards": audited["numeric_guards"], "numeric_dispatch": audited["numeric_dispatch"]}
            if "numeric_guards" in audited else {}),

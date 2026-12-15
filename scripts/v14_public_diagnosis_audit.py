@@ -84,6 +84,9 @@ def successor_menu(action):
 
 
 def checked_preservation_proposals(actions, body, adjudicated, requests):
+    if "discovery" in body:
+        from scripts.v19_discovery import checked_discovery_window
+        checked_discovery_window(body)
     cohorts = {}
     unavailable = []
     for action in actions if body["phase"] == "settled" else ():
@@ -784,6 +787,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
     outcomes = {row["event"]: row["verdict"] for row in snapshot["confirmed_actions"]}
     indexed_contract = session.get("indexed_residual_version", 0) >= 1 and not session.get("frozen")
     names = report["windows"]
+    source_windows = {}
     for window in names:
         actions = window["actions"]
         first,last = actions[0]["event"],actions[-1]["event"]
@@ -878,6 +882,11 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     raise ValueError("Published window changed its session diagnosis contract")
                 rows = {r["event"]: r for r in body["interventions"]}
                 events = [r["event"] for r in actions]
+                if "discovery" in body:
+                    from tests.bench.v14_computation_process import digest
+                    for source in body["discovery"].get("sources", ()):
+                        if source_windows.get(digest(source)) != source["event"]:
+                            raise ValueError("Transferred method lacks its independently checked prior window")
                 if (body["start_step"] != window["start"] or body["end_step"] != window["end"]
                         or len(rows) != len(body["interventions"])
                         or list(rows) != [event for event in events if event in rows]):
@@ -905,6 +914,17 @@ def compare_runtime_diagnosis(public, snapshot, report):
                             and row.get("history_wait") != checked.get("window_history_wait")):
                         raise ValueError("Runtime diagnosis changed the recorded waiting decision")
                     if action["event"] in adjudicated and checked is not None:
+                        step = checked.get("recursive_discovery") or {}
+                        reported = row.get("discovery") or {}
+                        if ([r["definition"] for r in reported.get("sources", ())] != step.get("sources", [])
+                                or reported.get("history") != step.get("history")
+                                or len(reported.get("roles", ())) != step.get("role_obligations", 0)
+                                or reported.get("offers", []) != [
+                                    {k: v for k, v in p.items() if k != "settlement"}
+                                    for p in step.get("offers", ())]):
+                            raise ValueError("Window changed the independently audited discovery record")
+                        for definition in step.get("sources", ()):
+                            source_windows[definition] = action["event"]
                         for field in ("action_object_unit", "abstract_query_obligations"):
                             if row.get(field) != checked.get(field):
                                 raise ValueError(f"Runtime diagnosis changed the settled {field}")

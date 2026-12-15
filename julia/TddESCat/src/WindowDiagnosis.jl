@@ -67,6 +67,16 @@ function diagnosis_intervention(store,event,state,progress;version=1)
         old=q["old"],new=q["new"]) for q in get(relation,"residual_questions",())]
     qualifications=[r for r in get(check,"control_qualifications",()) if get(r,"representative",r["question"])==r["question"]]
     version>=3 && (result=merge(result,(role_withdrawals=get(check,"role_control_withdrawals",()),)))
+    if haskey(check,"discovery_offers") || haskey(check,"discovery_obligations") ||
+            haskey(check,"discovery_sources") || haskey(relation,"delayed_history")
+        questions=get(something(get(check,"question_settlement",nothing),Dict()),"questions",())
+        offers=get(check,"discovery_offers",())
+        settlements=[(;question=q["question"],status=q["status"],reason=q["reason"]) for q in questions
+            if any(p->p["question"]==q["question"],offers)]
+        discovery=(;offers,settlements,roles=get(check,"discovery_obligations",()),
+            history=get(relation,"delayed_history",nothing),sources=get(check,"discovery_sources",()))
+        result=merge(result,(;discovery))
+    end
     if haskey(check,"abstract_query_obligations")
         result=merge(result,(;abstract_query_obligations=check["abstract_query_obligations"]))
     end
@@ -136,7 +146,7 @@ function preservation_problem(needs,strategies)
     return (;status=cover.status==:covered ? "new_requirement" : "reuse_available",cover)
 end
 
-function diagnosis_preservation_requests(store,interventions,window)
+function diagnosis_preservation_requests(store,interventions,window;learned=nothing)
     scopes=Dict{String,Vector{NamedTuple}}()
     for row in interventions
         r=diagnosed_preparation(store,row)
@@ -146,18 +156,26 @@ function diagnosis_preservation_requests(store,interventions,window)
     end
     problems=NamedTuple[]
     requests=NamedTuple[]
+    methods=NamedTuple[]
     for cohort in sort!(collect(keys(scopes)))
         rows=scopes[cohort]
         (;goal,context,needs)=first(rows)
         strategies=[(;r.event,r.action,r.scope,r.group,r.menu) for r in rows]
-        (;status,cover)=preservation_problem(needs,strategies)
+        solution=if isnothing(learned)
+            preservation_problem(needs,strategies)
+        else
+            found=discover_preservation(learned,needs,strategies)
+            push!(methods,(;cohort,found.audit))
+            found.result
+        end
+        (;status,cover)=solution
         problem=(;cohort,goal,context,needs,strategies,status,cover)
         push!(problems,problem)
         status=="new_requirement" || continue
         id=response_digest(["preserve_legal_commands",window,problem])
         push!(requests,(;id,window,owner="preservation",goal,context,cohort,requirements=needs[cover.selected]))
     end
-    return (;problems,requests)
+    return (;problems,requests,methods)
 end
 
 # A postcondition may break an exact tie only. A missing branch, a
@@ -507,6 +525,14 @@ function diagnosis_pressure(interventions)
         computation)
 end
 
+function discovery_window(interventions)
+    return [(;r.event,r.action,r.verdict,observed=get(r,:discovery,nothing),
+        delayed_gaps=[(;goal=o["goal"],state=o["gap"]["state"],other=o["gap"]["other"],
+            future=o["gap"]["query"]["future"]) for o in get(r,:abstract_query_obligations,())
+            if o["gap"]["reason"]=="no_public_distinguishing_command" && haskey(o["gap"]["query"],"future")])
+        for r in interventions]
+end
+
 function next_window_diagnosis(store,event,phase,progress,prior,parent,run,release)
     isnothing(progress) && return nothing
     version=get(run,:diagnosis_version,0)
@@ -535,9 +561,19 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     enabled=get(run,:enforce_ordinary_closure,false)
     proposed=NamedTuple[]
     problems=NamedTuple[]
+    discovery=nothing
     if phase=="settled"
         if version>=3
-            invention=diagnosis_preservation_requests(store,interventions,identity)
+            learned=if get(run,:recursive_discovery_version,0)==1 && enabled
+                sources=available_discovery_sources(run.state.knowledge.dependencies,[r.event for r in interventions];
+                    groups=run.state.confirmations.seen)
+                discover_cover_method(sources)
+            end
+            invention=diagnosis_preservation_requests(store,interventions,identity;learned)
+            if !isnothing(learned)
+                discovery=(;version=1,learning=learned.status,sources,invention.methods,
+                    obligations=discovery_window(interventions))
+            end
             problems=invention.problems
             append!(proposed,invention.requests)
         end
@@ -560,6 +596,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
         previous_record=isnothing(old) ? nothing : old["record"], revision,
         frozen=!enabled,collection_ns=Int(time_ns()-start_ns))
     version>=3 && (record=merge(record,(;preservation_problems=problems,preservation_retirements=removed)))
+    isnothing(discovery) || (record=merge(record,(;discovery)))
     serialized=JSON.json(Vector{UInt8},record)
     written=time_ns()
     ref=write_blob(store,serialized)
