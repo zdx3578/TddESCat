@@ -2652,13 +2652,15 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
             answer=relation_truth(program,predicate.signature,observed,record["connectivity"];
                 library=predicate.library,read_set,count_reads=capture)
             (isnothing(capture) || answer.verdict==unknown_truth) && return answer
-            reads=frozen_count_reads(capture,before,program)
+            # Keep operation receipts local to this closure. The enclosing
+            # prediction cache stores a dictionary of RelationRead dependencies.
+            count_links=frozen_count_reads(capture,before,program)
             joins=frozen_join_reads(capture,before,program)
-            if (!isempty(joins) || !isempty(reads)) && program!=record["program"]
+            if (!isempty(joins) || !isempty(count_links)) && program!=record["program"]
                 answer=merge(answer,(guard_program=frozen_guard_program(predicate,program),))
             end
             isempty(joins) || (answer=merge(answer,(join_reads=joins,)))
-            return isempty(reads) ? answer : merge(answer,(count_reads=reads,))
+            return isempty(count_links) ? answer : merge(answer,(count_reads=count_links,))
         end
         if isnothing(COMPRESSION_RUN[]) || !haskey(observed,:predictions)
             return ref=>direct()
