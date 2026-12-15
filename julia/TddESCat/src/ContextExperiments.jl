@@ -1,0 +1,172 @@
+# A query on ordered public screen edits. Equality of this readout is not
+# equality of scenes, of object identities or of hidden states.
+function context_readout(pattern)
+    isnothing(pattern) && return nothing
+    prior,current=pattern.public_before,pattern.public_after
+    pattern.boundary==:continuous && !isnothing(prior) && !isempty(pattern.windows) &&
+        prior.state==current.state=="NOT_FINISHED" && prior.levels_completed==current.levels_completed ||
+        return nothing
+    phases=Tuple[]
+    moments=Vector{NTuple{4,Int}}[]
+    for w in pattern.windows
+        w.alignment==:aligned && w.before_size==w.after_size || return nothing
+        stats=Dict{Tuple{Int,Int},NTuple{3,Int}}()
+        for i in 1:4:length(w.edits)
+            x,y,a,b=Int.(w.edits[i:i+3])
+            count,sx,sy=get(stats,(a,b),(0,0,0))
+            stats[(a,b)]=(count+1,sx+x,sy+y)
+        end
+        counts=NTuple{3,Int}[]
+        signed=NTuple{4,Int}[]
+        for (a,b) in sort!(collect(keys(stats)))
+            count,sx,sy=stats[(a,b)]
+            push!(counts,(a,b,count))
+            other,tx,ty=get(stats,(b,a),(0,0,0))
+            # Subtraction cancels translation only for equal multiplicities.
+            a<b && count==other && push!(signed,(a,b,sx-tx,sy-ty))
+        end
+        push!(phases,(w.after_size,counts))
+        push!(moments,signed)
+    end
+    summary=semantic_hash((prior.levels_completed,prior.available_actions,current.available_actions,phases))
+    return (;summary,detail=semantic_hash((summary,moments)))
+end
+
+const CONTEXT_SPAN=16
+
+function context_prefix(agenda,before)
+    rows=NamedTuple[]
+    i=agenda.previous
+    while i>0 && length(rows)<CONTEXT_SPAN
+        row=agenda.samples[i]
+        effect=row.effects
+        effect.event_id==before && effect.action["id"] in 1:6 || break
+        readout=context_readout(effect.pattern)
+        isnothing(readout) && break
+        effect.pattern.event==before && effect.pattern.before==effect.before_id || return NamedTuple[]
+        push!(rows,(;event=before,before=effect.before_id,command=action_key(effect.action),readout...))
+        i,before=row.preceding,effect.before_id
+    end
+    return reverse!(rows)
+end
+
+# On mixed answers compile a finite predicate for every possible answer.
+# Only the selected public columns enter the predicate. No event identifier
+# or held-out value is part of the encoding or branch search.
+function context_classifier(cases,key;max_work)
+    answers=unique(getproperty.(cases,:answer))
+    if length(answers)==1
+        return (;status=:predicted,expected=only(answers),program=nothing)
+    end
+    atoms=[(;port,value) for port in eachindex(key) for value in unique([c.key[port] for c in cases])[2:end]]
+    bits(k)=Tuple(Int(k[a.port]==a.value) for a in atoms)
+    language=[(;name="zero",allowed=[(0,)]),(;name="one",allowed=[(1,)]),(;name="ne",allowed=[(0,1),(1,0)])]
+    programs=NamedTuple[]
+    matches=String[]
+    work=DiscoveryWork(max_work)
+    for answer in answers
+        positive=unique([bits(c.key) for c in cases if c.answer==answer])
+        negative=unique([bits(c.key) for c in cases if c.answer!=answer])
+        work.remaining>0 || return (;status=:work_limit)
+        result=discover_branches([0,1],positive,negative,language;max_work=work.remaining)
+        result.status==:solved || return (;status=result.status)
+        work.remaining-=result.work
+        branches=only(result.frontier).branches
+        push!(programs,(;answer,groups=[b.examples for b in branches]))
+        for b in branches
+            check=evaluate_product(b.query,[0,1],language,bits(key),work)
+            check===:work_limit && return (;status=:work_limit)
+            check===:conflict && continue
+            push!(matches,answer)
+            break
+        end
+    end
+    length(matches)==1 || return (;status=:ambiguous)
+    return (;status=:predicted,expected=only(matches),program=(;atoms,programs))
+end
+
+"""Learn from the observed right contexts, then bind the left contexts at
+a new input. Refit on every use so that a contradiction cannot leave a
+previous definition active. The finite horizon is part of the contract."""
+function context_experiment(rows,command;max_work=20000)
+    n=length(rows)
+    3<=n<=CONTEXT_SPAN || return (;status=:insufficient_history)
+    input=last(rows).summary
+    image=[i<n && rows[i+1].command==command ? i+1 : nothing for i in 1:n]
+    targets=[i for i in 1:n-2 if rows[i].summary==input && !isnothing(image[i])]
+    isempty(targets) && return (;status=:no_witness)
+    work=DiscoveryWork(max_work)
+    right=contextual_closure([getproperty.(rows,:detail)],[(;image)];max_depth=1,work)
+    right.status==:work_limit && return (;status=:work_limit)
+    follow=only(t.values for t in right.tests if t.path==[1])
+    width=min(3,first(targets)-1)
+    fields=(:command,:detail)
+    left=contextual_closure([getproperty.(rows,f) for f in fields],
+        [(;image=[i==1 ? nothing : i-1 for i in 1:n])];max_depth=width,work)
+    left.status==:work_limit && return (;status=:work_limit)
+    columns=[(;lag=length(t.path),field=string(fields[t.test])) for t in left.tests]
+    values(i)=Tuple(t.values[i] for t in left.tests)
+    answers=[follow[i] for i in targets]
+    reads=[(;values=[t.values[i] for i in targets],cost=1+length(t.path),updatable=true) for t in left.tests]
+    joint=discover_section([[a] for a in answers],();public_keys=values.(targets),
+        summaries=fill(input,length(targets)),reads,work)
+    joint.status==:solved || return (;status=joint.status)
+    binding(i)=Tuple(left.tests[j].values[i] for j in joint.selected)
+    cases=[(;lead=rows[i].event,event=rows[i+1].event,key=binding(i),answer=follow[i]) for i in targets]
+    key=binding(n)
+    any(c->c.key==key,cases) || return (;status=:new_key)
+    # The last input is held out of training. If it is also a response
+    # in this cohort, never ignore a fresh contradiction at that boundary.
+    if rows[n-1].summary==input && !isnothing(image[n-1])
+        n-1>width && any(c->c.key==binding(n-1) && c.answer==follow[n-1],cases) ||
+            return (;status=:new_response)
+    end
+    work.remaining>0 || return (;status=:work_limit)
+    classifier=context_classifier(cases,key;max_work=work.remaining)
+    classifier.status==:predicted || return classifier
+    training=sort!(unique!([r for i in targets for j in i-width:i+1 for r in (rows[j].before,rows[j].event)]))
+    material=(;version=1,span=CONTEXT_SPAN,input,command,width,selected=columns[joint.selected],
+        cases,training,classifier.program)
+    dependencies=sort!([first(rows).before;getproperty.(rows,:event)])
+    obligation=(;before=last(rows).event,definition=semantic_hash(material),material,key,
+        classifier.expected,reads=dependencies)
+    return (;status=:predicted,obligation)
+end
+
+function context_transfer_offers(agenda,obs,decision,before)
+    offers=NamedTuple[]
+    rows=context_prefix(agenda,before)
+    length(rows)>=3 || return offers
+    agenda.samples[agenda.previous].next_context==relation_context(obs) || return offers
+    commands=Set(r.command for r in rows[2:end-1])
+    for item in decision.ranked
+        command=action_key(item.action)
+        command in commands && first(command) in obs.available_actions || continue
+        result=context_experiment(rows,command)
+        result.status==:predicted || continue
+        o=result.obligation
+        push!(offers,(;item.action,intent=:test_context_transfer,tests=NamedTuple[],o.reads,obligation=o))
+    end
+    return offers
+end
+
+function context_transfer_readings(contracts,pattern,groups,event,action)
+    results=Dict{String,NamedTuple}()
+    for c in contracts
+        q=get(c,:public_query,nothing)
+        get(something(q,(;)),:kind,nothing)==:context_transfer || continue
+        o=q.obligation
+        o.before==c.before_ref && c.action==action && action_key(action)==o.material.command &&
+            o.definition==semantic_hash(o.material) || error("Context experiment changed after dispatch")
+        !isnothing(pattern) && (pattern.event!=event || pattern.before!=o.before) &&
+            error("Context experiment changed its public source")
+        observed=context_readout(pattern)
+        actual=isnothing(observed) ? nothing : observed.detail
+        outside=outside_confirmation_sources(groups,event,o.material.training)
+        reason=isnothing(actual) ? :context_unread : !outside ? :context_training_group :
+            actual==o.expected ? :context_supported : :context_refuted
+        results[c.question]=(;status=isnothing(actual) ? :pending : :resolved,reason,
+            observed=(;o.definition,actual,outside))
+    end
+    return results
+end

@@ -564,7 +564,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     discovery=nothing
     if phase=="settled"
         if version>=3
-            learned=if get(run,:recursive_discovery_version,0)==1 && enabled
+            learned=if get(run,:recursive_discovery_version,0)>=1 && enabled
                 sources=available_discovery_sources(run.state.knowledge.dependencies,[r.event for r in interventions];
                     groups=run.state.confirmations.seen)
                 discover_cover_method(sources)

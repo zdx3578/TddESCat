@@ -1634,7 +1634,7 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
             end
         end
     end
-    if observable_successors && get(decision,:recursive_discovery_version,0)==1
+    if observable_successors && get(decision,:recursive_discovery_version,0)>=1
         delayed=NamedTuple[]
         for gap in projection.gaps
             gap.reason=="no_public_distinguishing_command" && hasproperty(gap.query,:future) || continue

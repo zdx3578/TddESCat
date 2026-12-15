@@ -176,7 +176,8 @@ end
 """Close finite tests under all supplied one-hole contexts, in breadth-first
 order. Both left and right insertions are ordinary maps on the fragment
 domain. Keep missing entries open, never use them as observed differences."""
-function contextual_closure(tests,contexts;max_work=100000,work=DiscoveryWork(max_work))
+function contextual_closure(tests,contexts;max_depth=nothing,max_work=100000,work=DiscoveryWork(max_work))
+    isnothing(max_depth) || (strict_integer(max_depth) && max_depth>=0) || throw(ArgumentError("Invalid context depth"))
     isempty(tests) && return (;status=:empty_domain)
     n=length(first(tests))
     n>0 || return (;status=:empty_domain)
@@ -219,6 +220,7 @@ function contextual_closure(tests,contexts;max_work=100000,work=DiscoveryWork(ma
             updated[i]=get!(groups,key,length(groups)+1)
         end
         classes=updated
+        !isnothing(max_depth) && length(q.path)>=max_depth && continue
         for (k,c) in pairs(contexts)
             discovery_step!(work) || return result(:work_limit)
             # Precomposition inserts the new hole nearest the argument.
@@ -230,7 +232,7 @@ function contextual_closure(tests,contexts;max_work=100000,work=DiscoveryWork(ma
             enqueue(q.test,[k;q.path],values)
         end
     end
-    return result(isempty(pending) ? :closed : :incomplete)
+    return result(!isempty(pending) ? :incomplete : isnothing(max_depth) ? :closed : :bounded)
 end
 
 """A mixed projection can pass every single-port check and still be

@@ -247,9 +247,9 @@ function discovery_offers(arbitration,goal_offers)
     offers=NamedTuple[]
     for p in arbitration.candidates
         marker=get(p,:projected_distinction,nothing)
-        if p.source==:relation && p.reason=="test_context_suffix"
+        if p.source==:relation && p.reason in ("test_context_suffix","test_context_transfer")
             obligation=last(p.subject)
-            kind=:ordered_suffix
+            kind=p.reason=="test_context_suffix" ? :ordered_suffix : :context_transfer
             definition=obligation.definition
             dependencies=obligation.reads
         elseif !isnothing(marker)

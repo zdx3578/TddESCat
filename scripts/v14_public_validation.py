@@ -7374,6 +7374,10 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                                              *ordered_controls,decision_at,check_at)
         elif (c.get("public_query") or {}).get("kind") == "ordered_control":
             raise ValueError("Unexpected ordered preparation in a different service or session")
+        elif source == "relation" and c["reason"] == "test_context_transfer":
+            from scripts.v19_context import checked_answer
+
+            expected = checked_answer(c, row, event, prior, response, receipt, prediction, history_groups)
         elif source == "relation" and c["reason"] == "test_context_suffix":
             from scripts.v19_discovery import checked_suffix_answer
 
@@ -12143,7 +12147,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     joint_count_version = closure_session.get("joint_count_reads_version", 0)
     rebound_version = closure_session.get("rebound_refinement_version", 0)
     discovery_version = closure_session.get("recursive_discovery_version", 0)
-    if type(discovery_version) is not int or discovery_version not in (0, 1):
+    if type(discovery_version) is not int or discovery_version not in (0, 1, 2):
         raise ValueError("Unknown recursive discovery contract")
     future_version = closure_session.get("future_distinction_version", 0)
     if (any(type(v) is not int or v not in (0, 1) for v in (joint_count_version, rebound_version, future_version))

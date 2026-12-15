@@ -104,7 +104,7 @@ def checked_suffix_prediction(query, before, action, receipt, visits=None):
 
 def checked_suffix_offers(decision, event, receipt, visits, version):
     def suffix(p):
-        return p.get("reason") == "test_context_suffix"
+        return p.get("reason") in ("test_context_suffix", "test_context_transfer")
 
     arbitration = decision.get("task_arbitration") or {}
     offers = [p for p in arbitration.get("candidates", ()) if suffix(p)]
@@ -112,13 +112,20 @@ def checked_suffix_offers(decision, event, receipt, visits, version):
     if not offers and not contracts:
         return
     served = {p["question"] for p in offers} & set(arbitration["served"])
-    if (version != 1 or decision.get("recursive_discovery_version") != version
+    if (version not in (1, 2) or decision.get("recursive_discovery_version") != version
             or {c["question"] for c in contracts} != served or len(contracts) != len(served)
             or any(not any(all(c[k] == p[k] for k in ("source", "action", "subject", "question"))
                            for p in offers) for c in contracts)):
         raise ValueError("Unregistered ordered suffix or missing contract")
     for p in offers:
         query = p["subject"][-1]
+        if p["reason"] == "test_context_transfer":
+            from scripts.v19_context import checked_prediction
+            if (version != 2 or p["source"] != "relation" or p["control"] is not False
+                    or p["question"] != canonical(["relation", ["context_transfer", query["definition"], query["key"]]])):
+                raise ValueError("Invalid or unregistered public context experiment")
+            checked_prediction(query, event["before_ref"], p["action"], receipt)
+            continue
         if (p["source"] != "relation" or p["control"] is not False
                 or p["question"] != canonical(["relation", ["ordered_suffix", query["definition"], query["key"]]])):
             raise ValueError("Ordered suffix changed its question or claimed control")
@@ -318,7 +325,7 @@ def checked_discovery_step(decision, check, event, verified, version):
     basis = (check.get("public_relation_feedback") or {}).get("delayed_history")
     if not (offers or roles or sources or basis):
         return None
-    if (version != 1 or decision.get("recursive_discovery_version") != version
+    if (version not in (1, 2) or decision.get("recursive_discovery_version") != version
             or offers != check.get("discovery_offers", []) or roles != check.get("discovery_obligations", [])):
         raise ValueError("Discovery changed the frozen candidate list")
     for source in sources:
@@ -352,8 +359,9 @@ def checked_discovery_step(decision, check, event, verified, version):
         if (p["same_command"] != same or p["served"] != served or p["selected"] != selected
                 or not candidates or served and q not in verified):
             raise ValueError("Discovery changed the actual dispatch or its settlement")
-        if p["kind"] == "ordered_suffix":
-            valid = any(c["reason"] == "test_context_suffix" and c["subject"][-1]["definition"] == p["definition"]
+        if p["kind"] in ("ordered_suffix", "context_transfer"):
+            reason = "test_context_suffix" if p["kind"] == "ordered_suffix" else "test_context_transfer"
+            valid = any(c["reason"] == reason and c["subject"][-1]["definition"] == p["definition"]
                         and c["subject"][-1]["reads"] == p["dependencies"] for c in candidates)
         else:
             valid = p["kind"] == "projected_suffix" and any(

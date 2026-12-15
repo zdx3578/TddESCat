@@ -61,6 +61,8 @@ function public_relation_question(proposal)
         hasproperty(something(obligation,(;)),:prefix_before) || return nothing
         return (;kind=:delayed_response,window=:ordered_receipts,obligation.prefix,obligation.prefix_before,
             input=obligation.action,followup=proposal.action)
+    elseif reason=="test_context_transfer"
+        return (;kind=:context_transfer,window=:ordered_receipt,proposal.question,obligation=last(proposal.subject))
     elseif reason=="test_context_suffix"
         return (;kind=:ordered_suffix,window=:ordered_receipt,proposal.question,obligation=last(proposal.subject))
     elseif reason=="test_history_response"
@@ -428,6 +430,9 @@ function public_relation_answer(query,receipt,event)
             return (;status=:resolved,reason=:rebound_windows_observed,observed)
         end
         return (;status=:pending,reason=:rebound_window_unresolved,observed)
+    elseif query.kind==:context_transfer
+        !isnothing(receipt) && receipt.event==event || error("Context transfer lost its original receipt")
+        return receipt.context_transfers[query.question]
     elseif query.kind==:ordered_suffix
         !isnothing(receipt) && receipt.event==event || error("Ordered suffix lost its original receipt")
         return receipt.suffix_readings[query.question]

@@ -481,7 +481,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
                 dynamic_interpretations=get(ticket,:action_object_contract_version,0)>=5,
                 minimal_history=get(decision_record,"history_input_carrier_version",0)==2,
                 project_history=get(decision_record,"history_projection_version",0)>=1)
-            if !frozen && get(decision_record,"recursive_discovery_version",0)==1
+            if !frozen && get(decision_record,"recursive_discovery_version",0)>=1
                 delayed=observe_delayed_history!(relations)
                 isnothing(delayed) || (observation=merge(observation,(delayed_history=delayed,)))
             end
@@ -930,6 +930,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(ordered_controls) || (public_results=merge(public_results,(;ordered_controls)))
     rebound_responses=rebound_response_readings(relations,contracts,after_regions.pattern;endpoint_view)
     isempty(rebound_responses) || (public_results=merge(public_results,(;rebound_responses)))
+    transfers=context_transfer_readings(contracts,after_regions.pattern,confirmations.seen,event["event_id"],resulting.observation.action)
+    isempty(transfers) || (public_results=merge(public_results,(;context_transfers=transfers)))
     suffix_readings=delayed_history_readings(contracts,resulting.observation,confirmations.seen,event["event_id"],boundary)
     isempty(suffix_readings) || (public_results=merge(public_results,(;suffix_readings)))
     history_transfers=history_transfer_readings(contracts,resulting.observation,confirmations.seen,event["event_id"],boundary)
@@ -1221,7 +1223,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     event = resulting.event
     settled,fit = try
         verify_cognitive_decision(store,ticket)
-        traces=!frozen && get(ticket.decision_record,"recursive_discovery_version",0)==1 ?
+        traces=!frozen && get(ticket.decision_record,"recursive_discovery_version",0)>=1 ?
             Dict{Symbol,NamedTuple}() : nothing
         result=Base.ScopedValues.with(INGESTION_JOIN_REUSE=>Ref{Any}(nothing),DISCOVERY_TRACES=>traces) do
             ingest_confirmed_intervention!(store,before,resulting,state,ticket,config,responses,backends;
@@ -1444,7 +1446,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
     action_domain_version==1 && (record["action_domain_coverage_version"]=1)
     history_input_carrier_version==2 && (record["history_input_carrier_version"]=2)
     history_projection_version>=1 && (record["history_projection_version"]=history_projection_version)
-    recursive_discovery_version==1 && (record["recursive_discovery_version"]=1)
+    recursive_discovery_version>=1 && (record["recursive_discovery_version"]=recursive_discovery_version)
     action_object_contract_version>=5 && (record["action_object_contract_version"]=action_object_contract_version)
     action_object_stability_version==1 && (record["action_object_stability_version"]=1)
     receipt_endpoint_reuse_version!=0 && (record["receipt_endpoint_reuse_version"]=receipt_endpoint_reuse_version)
@@ -1676,7 +1678,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     rebound_refinement_version===0 || (rebound_refinement_version===1 && effect_preparation_version==4) ||
         error("Unknown effect recheck contract")
     recursive_discovery_version=get(session_contract,"recursive_discovery_version",0)
-    recursive_discovery_version===0 || recursive_discovery_version===1 || error("Unknown recursive discovery contract")
+    recursive_discovery_version===0 || recursive_discovery_version===1 || recursive_discovery_version===2 || error("Unknown recursive discovery contract")
     future_distinction_version=get(session_contract,"future_distinction_version",0)
     future_distinction_version===0 || future_distinction_version===1 || error("Unknown shared-command conflict contract")
     action_domain_version=relation_tasks ? get(session_contract,"action_domain_coverage_version",0) : 0
@@ -1874,7 +1876,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             role_index=Ref{Union{Nothing,Dict{String,Vector{String}}}}(nothing))
         decision = merge(decision,(;condition_view,program_binding_history,projected_effect_evidence,projected_prefix_version,
                                     future_distinction_version,recursive_discovery_version=frozen ? 0 : recursive_discovery_version))
-        if recursive_discovery_version==1 && !frozen
+        if recursive_discovery_version>=1 && !frozen
             decision=merge(decision,(discovery_obligations=NamedTuple[],))
         end
         click_sites=click_evidence && 6 in obs.available_actions ?
@@ -2159,8 +2161,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 click_sites,joint_roles=role_version>=3,phase_responses=phase_version>=1,phase_reader,
                 role_interpretation_index=action_object_contract_version>=5 ? knowledge.dependencies : nothing,
                 before_ref=rec.before_ref)
-            if !frozen && recursive_discovery_version==1 && !isnothing(exploration_frontier)
+            if !frozen && recursive_discovery_version>=1 && !isnothing(exploration_frontier)
                 append!(proposed,delayed_history_offers(relations,obs,decision,rec.before_ref))
+                recursive_discovery_version>=2 &&
+                    append!(proposed,context_transfer_offers(relations,obs,decision,rec.before_ref))
             end
             append!(proposed,partition_experiments(relations,click_scene,obs,context,knowledge.receipt))
         end
@@ -2421,7 +2425,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         end
         for p in arbitration.candidates
             p.source==:relation && p.action==item.action && p.question in arbitration.served || continue
-            if p.reason in ("distinguish_changed_context","test_context_suffix")
+            if p.reason in ("distinguish_changed_context","test_context_suffix","test_context_transfer")
                 union!(plan_reads,last(p.subject).reads)
             elseif p.reason=="prepare_history_response"
                 union!(plan_reads,history_preparation_reads(last(p.subject),rec.before_ref))
@@ -2606,8 +2610,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         end
         isempty(reviews) || (decision_record["projected_successor_reviews"]=reviews)
         isnothing(public_goal_bindings) || (decision_record["public_goal_bindings"]=public_goal_bindings)
-        if recursive_discovery_version==1 && !frozen
-            decision_record["recursive_discovery_version"]=1
+        if recursive_discovery_version>=1 && !frozen
+            decision_record["recursive_discovery_version"]=recursive_discovery_version
             candidates=discovery_offers(arbitration,goal_offers)
             isempty(candidates) || (decision_record["discovery_offers"]=candidates)
         end
