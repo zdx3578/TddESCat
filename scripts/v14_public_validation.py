@@ -13467,6 +13467,9 @@ def checked_capture(directory):
         "dispatch_sources": audited["dispatch_sources"], "cross_level_revisions": audited["P45_confirmed_revisions"],
         "obligation_ledger": audited["P46_current_ledger"], "coverage": audited["action_parameter_reach"]}
 
+    if any(step.get("contexts") for step in audited.get("recursive_discovery", ())):
+        from scripts.v19_context import experiment_report
+        summary["context_experiments"] = experiment_report(audited["recursive_discovery"])
     return dict(public=public, trace=material, receipts=audited["receipt_hashes"], summary=summary)
 
 

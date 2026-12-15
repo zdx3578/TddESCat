@@ -183,3 +183,77 @@ def checked_answer(contract, row, event, prior, response, receipt, prediction, g
     if not outside:
         return "resolved", "context_training_group"
     return "resolved", "context_supported" if actual == expected else "context_refuted"
+
+
+def experiment_report(steps):
+    """Separate a repeated test of one definition from refitting after new evidence."""
+    from collections import Counter
+
+    by_use, by_scope = {}, {}
+    rows, results = [], Counter()
+    for step in steps:
+        for use in step.get("contexts", ()):
+            scope = use["scope"]
+            result = use["outcome"]
+            previous = by_use.get(use["binding"])
+            former = by_scope.get(scope)
+            row = dict(event=step["event"], **use)
+            if previous is None:
+                row["reuse"] = "first_binding"
+            elif previous["definition"] == use["definition"]:
+                row["reuse"] = "same_definition"
+            elif previous["expected"] == use["expected"]:
+                row["reuse"] = "refit_same_prediction"
+            else:
+                row["reuse"] = "refit_changed_prediction"
+            row["previous_dispatch"] = previous and previous["event"]
+            row["after_refutation"] = bool(former and former["outcome"] == "context_refuted")
+            rows.append(row)
+            results[result] += 1
+            if result != "not_served":
+                by_use[use["binding"]] = row
+                by_scope[scope] = row
+    paid = [r for r in rows if r["outcome"] != "not_served"]
+    ranked = [dict(event=step["event"], **step["context_ranking"]) for step in steps if step.get("context_ranking")]
+    compared = [r for r in ranked if r["status"] == "compared"]
+    return dict(offers=len(rows), served=len(paid), selected=sum(r["selected"] for r in rows),
+                rank_tests=len(compared), command_changes=sum(r["command_changed"] for r in compared), rankings=ranked,
+                outcomes=dict(results), repeated_bindings=sum(r["previous_dispatch"] is not None for r in paid),
+                same_definition=sum(r["reuse"] == "same_definition" for r in paid),
+                refined=sum(bool(r["columns"]) for r in paid), observations=rows)
+
+
+def rank_dependency(arb):
+    """Remove the whole experiment family only from this frozen ranking."""
+    from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking
+
+    if arb.get("action_comparison_version") != 3 or arb.get("service_vote_version") != 1:
+        return None
+    offers = [p for p in arb["candidates"] if p["ready"]]
+    excluded = {p["question"] for p in offers if p["reason"] == "test_context_transfer"}
+    ready = set(arb["ranking_ready"])
+    if not excluded:
+        return None
+    priority = frozen_history_priority(arb)
+
+    def rank(candidates, eligible, check):
+        choice, scope, _ = frozen_offer_ranking(candidates, eligible, arb["service_index"], priority=priority,
+                                                compatible=True, arbitration=arb, check_report=check)
+        if check and choice != arb["choice"]:
+            raise ValueError("Could not reproduce the original context experiment ranking")
+        return dict(action=choice["action"], question=choice["question"], reason=choice["reason"], scope=scope)
+
+    actual = rank(offers, ready, True)
+    if not ready - excluded:
+        return dict(status="no_remaining_question", actual=actual)
+    rest = [p for p in offers if p["question"] not in excluded]
+    try:
+        other = rank(rest, ready - excluded, False)
+    except ValueError:
+        # A mandatory service may itself require a withdrawn ticket. There
+        # is no alternative decision in that fixed service domain.
+        return dict(status="incomparable_service", actual=actual)
+    return dict(status="compared", actual=actual, without_context=other,
+                command_changed=actual["action"] != other["action"],
+                leader_changed=actual["question"] != other["question"],
+                scope_changed=actual["scope"] != other["scope"])

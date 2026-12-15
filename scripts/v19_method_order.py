@@ -1,0 +1,97 @@
+"""Reconstruct method-order learning from two independently recorded windows."""
+from itertools import product
+
+from tests.bench.v14_computation_process import canonical
+
+
+def ports(row, collection=False, path=()):
+    if isinstance(row, dict):
+        for k, v in row.items():
+            yield from ports(v, collection, path + (k,))
+    elif collection:
+        if isinstance(row, list) and all(type(x) is int for x in row):
+            yield path
+    elif type(row) is int:
+        yield path
+
+
+def read(row, path):
+    for k in path:
+        row = row[k]
+    return row
+
+
+def replay_order(problem, preferences):
+    """Rebuild every attempted port pair and count equivalent lower problems once."""
+    needs, strategies = problem["needs"], problem["strategies"]
+    left = sorted(set.intersection(*(set(ports(r)) for r in needs)))
+    right = sorted(set.intersection(*(set(ports(r, True)) for r in strategies)))
+    folds, recoveries = ["any", "all"], ["strategy", "requirement"]
+    for field, order in (("quantifier", folds), ("recovery", recoveries)):
+        if field in preferences and preferences[field] != order[0]:
+            order.reverse()
+    work, seen, paths = 0, set(), []
+    for a, b, fold in product(left, right, folds):
+        work += len(needs)*len(strategies)
+        if work > 10000:
+            return "work_limit", paths, len(seen), 10000
+        reducer = all if fold == "all" else any
+        clauses = tuple(tuple(i for i, r in enumerate(needs) if reducer(read(r, a) != y for y in read(s, b)))
+                        for s in strategies)
+        for recovery in recoveries:
+            program = dict(op="different", outer="all", inner="any", left=list(a), right=list(b),
+                           quantifier=fold, recovery=recovery)
+            accepted = (a == ("action", "id") and b == ("menu",) and fold == "all" and recovery == "requirement")
+            paths.append(dict(program=program, reused=clauses in seen, source=None, accepted=accepted))
+            seen.add(clauses)
+            if accepted:
+                return "verified", paths, len(seen), work
+    return "unresolved" if paths else "missing_ports", paths, len(seen), work
+
+
+def checked_method_order(previous, body):
+    current = body["discovery"]
+    for task, method in zip(body["preservation_problems"], current["methods"], strict=True):
+        audit = method["audit"]
+        if "rewrite" not in audit:
+            continue
+        if (previous is None or previous["id"] == body["id"] or previous["end_step"] >= body["start_step"]
+                or audit["status"] == "not_triggered"):
+            raise ValueError("A method rewrite has no earlier independent window")
+        rewrite = audit["rewrite"]
+        blocked = {s[k] for s in task["strategies"] for k in ("event", "group")}
+        preferences, witnesses = {}, []
+        old = previous.get("discovery") or {}
+        if old.get("learning") == "generated" and previous["phase"] == "settled":
+            for prior, item in zip(previous["preservation_problems"], old["methods"], strict=True):
+                last, strategies = item["audit"], prior["strategies"]
+                if (prior["cohort"] == task["cohort"] or not strategies or last["status"] != "verified"
+                        or last["definition"] != audit["definition"]
+                        or any(s[k] in blocked for s in strategies for k in ("event", "group"))):
+                    continue
+                _, paths, _, _ = replay_order(prior, {})
+                if paths != last["paths"] or not paths[-1]["accepted"]:
+                    raise ValueError("Unverified attempt used to learn a search order")
+                winner = paths[-1]["program"]
+                for field in ("quantifier", "recovery"):
+                    rejected = next((i for i, p in enumerate(paths, 1) if not p["accepted"]
+                                     and dict(p["program"], **{field: winner[field]}) == winner), None)
+                    if rejected is None:
+                        continue
+                    preferences[field] = winner[field]
+                    witnesses.append(dict(cohort=prior["cohort"], events=[s["event"] for s in strategies],
+                                          field=field, accepted=len(paths), rejected=rejected, preferred=winner[field]))
+        if not witnesses:
+            if rewrite != dict(status="insufficient_history"):
+                raise ValueError("No paired successes and rejections for method rewriting")
+            continue
+        material = dict(version=1, method=audit["definition"], window=previous["id"], witnesses=witnesses)
+        order = dict(status="generated", material=material, definition=canonical(material))
+        if (rewrite["order"] != order or type(rewrite["elapsed_ns"]) is not int or rewrite["elapsed_ns"] < 0):
+            raise ValueError("Changed method rewrite or invalid measurement")
+        for run, pref in ((audit, {}), (rewrite, preferences)):
+            if (run["status"], run["paths"], run["executions"], run["work"]) != replay_order(task, pref):
+                raise ValueError("Method comparison no longer starts with the same raw inputs")
+        same = True if rewrite["status"] == audit["status"] == "verified" else None
+        if rewrite["same_result"] is not same:
+            raise ValueError("Different recovery in the method rewrite")

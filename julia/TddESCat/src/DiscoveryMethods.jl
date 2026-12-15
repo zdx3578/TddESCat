@@ -82,37 +82,72 @@ function solver_template(t)
             intersect(r.columns,t.proof.selected)==[d.column],requirements)) for d in t.proof.deletion])
 end
 
-# Keep a replayable lower solution separate from the problem conversion.
-# Rebinding is conditional on identical ordered clauses and fresh private
-# witnesses. Never copy the old evidence identifiers into the new proof.
-function reuse_cover_template(templates,clauses,sources)
-    for t in templates
-        t.clauses==clauses && all(row->!isdisjoint(t.selected,row),clauses) || continue
-        [d.column for d in t.deletion]==t.selected && all(d->d.row isa Int &&
-            1<=d.row<=length(clauses) && intersect(clauses[d.row],t.selected)==[d.column],t.deletion) || continue
-        requirements=[(;source,columns) for (source,columns) in zip(sources,clauses)]
-        deletion=[(;d.column,source=sources[d.row]) for d in t.deletion]
-        return (;source=t.source,cover=(;status=:covered,selected=copy(t.selected),requirements,
-                                       deletion,unresolved=eltype(sources)[]))
+# The row map preserves the full multiset, including repeated obligations.
+# A permutation of training rows does not authorize a column permutation.
+function cover_transport(t,clauses)
+    length(t.clauses)==length(clauses) || return nothing
+    positions=Dict{Tuple,Vector{Int}}()
+    for i in reverse(eachindex(clauses))
+        push!(get!(Vector{Int},positions,Tuple(clauses[i])),i)
     end
-    return nothing
+    mapping=Int[]
+    for row in t.clauses
+        ids=get(positions,Tuple(row),nothing)
+        (isnothing(ids) || isempty(ids)) && return nothing
+        push!(mapping,pop!(ids))
+    end
+    issorted(t.selected) && allunique(t.selected) && [d.column for d in t.deletion]==t.selected &&
+        all(row->!isdisjoint(t.selected,row),clauses) || return nothing
+    for d in t.deletion
+        d.row isa Int && 1<=d.row<=length(mapping) &&
+            intersect(clauses[mapping[d.row]],t.selected)==[d.column] || return nothing
+    end
+    return mapping
+end
+
+# A common answer must survive every applicable transport. Incompatible
+# source answers fall back to a fresh lower solve, never first-source wins.
+function reuse_cover_template(templates,clauses,sources)
+    isempty(templates) && return nothing
+    routes=NamedTuple[]
+    for t in templates
+        mapping=cover_transport(t,clauses)
+        isnothing(mapping) || push!(routes,(;t.source,mapping,answer=Tuple(t.selected)))
+    end
+    isempty(routes) && return nothing
+    paths=[(;generator=i,target=1,images=[r.answer]) for (i,r) in pairs(routes)]
+    extension=extend_generators(getproperty.(paths,:images),[unique(getproperty.(routes,:answer))],paths)
+    extension.status==:extended || return nothing
+    selected=collect(Int,only(extension.answers))
+    requirements=[(;source,columns) for (source,columns) in zip(sources,clauses)]
+    deletion=[(;column,source=sources[findfirst(row->intersect(row,selected)==[column],clauses)])
+              for column in selected]
+    return (;source=first(routes).source,routes,cover=(;status=:covered,selected,requirements,
+                                                     deletion,unresolved=eltype(sources)[]))
 end
 
 function discover_cover_method(traces)
     missing=(;status=:insufficient_sources,programs=NamedTuple[])
-    length(Set(t.family for t in traces))>=2 && length(Set(t.event for t in traces))>=2 || return missing
-    sources=sort!(unique(response_digest.(traces)))
-    programs=NamedTuple[]
-    for op in (:equal,:different), outer in (:any,:all), inner in (:all,:any)
-        sample=(;op,outer,inner)
-        all(t->explains_cover(sample,t),traces) && push!(programs,sample)
+    Set(t.family for t in traces)==Set(("numeric_guard","count_decoder")) || return missing
+    seen=Set{String}()
+    for t in traces
+        reads=unique([t.event;get(t,:reads,String[])])
+        isdisjoint(seen,reads) || return missing
+        union!(seen,reads)
     end
-    # Only this quantifier form can be lowered to the existing cover solver.
-    # Retain other compatible descriptions as unresolved alternatives.
-    usable=filter(p->p.outer==:all && p.inner==:any,programs)
-    isempty(usable) && return (;status=:no_verified_lowering,programs,sources)
-    method=(;version=1,programs=usable,sources)
-    return (;status=:generated,programs,method,definition=response_digest(method),lower=solver_template.(traces))
+    sources=sort!(unique(response_digest.(traces)))
+    grammar=[(;op,outer,inner) for op in (:equal,:different) for outer in (:any,:all) for inner in (:all,:any)]
+    local_answers=[filter(p->explains_cover(p,t),grammar) for t in traces]
+    programs=reduce(intersect,local_answers)
+    # Each trace can have more than one explanation. Require a *shared*
+    # interpretation at the new task, under the fixed solver interface.
+    lowerable=filter(p->p.outer==:all && p.inner==:any,grammar)
+    paths=[(;generator=i,target=1,images=answers) for (i,answers) in pairs(local_answers)]
+    transport=extend_generators(local_answers,[lowerable],paths)
+    transport.status==:extended || return (;status=:no_verified_lowering,programs,sources,transport)
+    method=(;version=1,programs=intersect(programs,lowerable),sources)
+    return (;status=:generated,programs,method,definition=response_digest(method),
+        lower=solver_template.(traces),transport)
 end
 
 # Discover candidate port paths from the supplied raw values, including
@@ -137,7 +172,7 @@ read_method_port(row,path)=foldl(getindex,path;init=row)
 """Synthesize a problem conversion from raw records. The independent
 checker sees a finished proposal and returns only a Boolean. It supplies
 no matrix, program, accepted branch or expected result to the generator."""
-function generate_cover_program(check,learned,columns,rows,sources;max_work=10000,lower=(),reverse_order=false)
+function generate_cover_program(check,learned,columns,rows,sources;max_work=10000,lower=(),reverse_order=false,order=nothing)
     learned.status==:generated || return (;status=:no_method)
     response_digest(learned.method)==learned.definition || return (;status=:withdrawn)
     !isempty(rows) && !isempty(columns) || return (;status=:empty_domain)
@@ -149,7 +184,8 @@ function generate_cover_program(check,learned,columns,rows,sources;max_work=1000
     work=DiscoveryWork(max_work)
     finish(status;solution=nothing)=(;status,solution,paths,
         executions=count(r->isnothing(r.source),values(evaluated)),work=work.used)
-    folds=reverse_order ? (:all,:any) : (:any,:all)
+    folds=ordered_productions(order,"quantifier",reverse_order ? (:all,:any) : (:any,:all))
+    recoveries=ordered_productions(order,"recovery",(:strategy,:requirement))
     for base in learned.method.programs, a in left, b in right, quantifier in folds
         losses=Vector{Int}[]
         for row in rows
@@ -163,7 +199,7 @@ function generate_cover_program(check,learned,columns,rows,sources;max_work=1000
             push!(losses,choices)
         end
         key=Tuple(Tuple(row) for row in losses)
-        for recovery in (:strategy,:requirement)
+        for recovery in recoveries
             program=(;base...,left=string.(a),right=string.(b),quantifier,recovery)
             reused=haskey(evaluated,key)
             result=get!(evaluated,key) do
@@ -172,7 +208,9 @@ function generate_cover_program(check,learned,columns,rows,sources;max_work=1000
             end
             candidate=(;program,result.cover)
             accepted=check(candidate)===true
-            push!(paths,(;program,reused,result.source,accepted))
+            path=(;program,reused,result.source,accepted)
+            hasproperty(result,:routes) && (path=merge(path,(;result.routes)))
+            push!(paths,path)
             accepted && return finish(:verified;solution=candidate)
         end
     end
@@ -223,14 +261,14 @@ function compare_discovery_transfer(learned,needs,strategies;max_work=10000)
         elapsed_ns=Int(time_ns()-start)
         method && !lower && !reverse_order && (primary=run)
         chosen=isnothing(run.solution) ? nothing : run.solution.program
-        transfer=unique([p.source for p in run.paths if !isnothing(p.source)])
+        transfer=unique([r.source for p in run.paths for r in get(p,:routes,())])
         push!(results,(;method,lower,reverse_order,run.status,run.work,run.executions,
             attempts=length(run.paths),transfer,chosen,elapsed_ns))
     end
     return (;primary,results)
 end
 
-function discover_preservation(learned,needs,strategies)
+function discover_preservation(learned,needs,strategies;previous=nothing,cohort=nothing)
     fallback()=preservation_problem(needs,strategies)
     if learned.status!=:generated || isempty(needs) || isempty(strategies) || any(s->isnothing(s.menu),strategies)
         return (;result=fallback(),audit=(;status=:not_triggered,reason=learned.status))
@@ -239,6 +277,11 @@ function discover_preservation(learned,needs,strategies)
     proof=comparison.primary
     audit=(;learned.definition,learned.method,proof.status,proof.paths,proof.executions,proof.work,
         comparison=comparison.results)
+    if !isnothing(previous)
+        order=learn_method_order(learned,previous,cohort,strategies)
+        rewrite=compare_method_order(learned,order,needs,strategies,proof)
+        audit=merge(audit,(;rewrite))
+    end
     proof.status==:verified || return (;result=fallback(),audit)
     cover=proof.solution.cover
     result=(;status=cover.status==:covered ? "new_requirement" : "reuse_available",cover)

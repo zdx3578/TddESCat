@@ -323,6 +323,14 @@ def checked_discovery_step(decision, check, event, verified, version):
     roles = decision.get("discovery_obligations", [])
     sources = check.get("discovery_sources", [])
     basis = (check.get("public_relation_feedback") or {}).get("delayed_history")
+    arb = decision.get("task_arbitration") or {}
+    contexts = {}
+    for candidate in arb.get("candidates", ()):
+        if candidate["reason"] == "test_context_transfer":
+            contexts[candidate["question"]] = candidate
+    reported = [p["question"] for p in offers if p["kind"] == "context_transfer"]
+    if (contexts and version != 2 or sorted(contexts) != sorted(reported)):
+        raise ValueError("Context discovery omitted or duplicated an actual candidate")
     if not (offers or roles or sources or basis):
         return None
     if (version not in (1, 2) or decision.get("recursive_discovery_version") != version
@@ -348,8 +356,8 @@ def checked_discovery_step(decision, check, event, verified, version):
                 or any(not any(row[:i]+row[i+1:] == wanted[:i]+wanted[i+1:] for row in projected)
                        for i in range(len(ports)))):
             raise ValueError("Joint probe is realizable or contains a redundant port")
-    arb = decision.get("task_arbitration") or {}
     results = []
+    uses = []
     for p in offers:
         q = p["question"]
         same = p["action"] == event["action"]
@@ -368,11 +376,27 @@ def checked_discovery_step(decision, check, event, verified, version):
                 (c.get("projected_distinction") or {}).get("digest") == p["definition"] for c in candidates)
         if not valid:
             raise ValueError("Delayed experiment changed its frozen definition")
+        if p["kind"] == "context_transfer":
+            proposal = contexts[q]
+            if proposal["ready"] != p["ready"] or (selected and not served):
+                raise ValueError("Invalid context service or readiness")
+            query = proposal["subject"][-1]
+            material = query["material"]
+            scope = canonical([material["version"], material["span"], material["input"], material["command"]])
+            uses.append(dict(scope=scope, definition=p["definition"], before=query["before"],
+                             binding=canonical([scope, material["selected"], query["key"]]),
+                             command=material["command"], expected=query["expected"],
+                             columns=material["selected"], training_cases=len(material["cases"]),
+                             selected=selected, outcome=verified[q][1] if served else "not_served"))
         results.append(dict(**p, settlement=verified[q] if served else None))
     if basis:
         if basis.get("cutoff", (basis.get("material") or {}).get("cutoff")) != event["event_id"]:
             raise ValueError("Suffix refinement changed its cutoff")
         if basis["status"] == "proposed" and canonical(basis["material"]) != basis["definition"]:
             raise ValueError("Changed suffix definition")
-    return dict(event=event["event_id"], action=event["action"], offers=results, role_obligations=len(roles),
+    step = dict(event=event["event_id"], action=event["action"], offers=results, role_obligations=len(roles),
                 sources=[s["definition"] for s in sources], history=basis)
+    if uses:
+        from scripts.v19_context import rank_dependency
+        step.update(contexts=uses, context_ranking=rank_dependency(arb))
+    return step

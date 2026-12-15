@@ -1,0 +1,81 @@
+"""Finite domains only. No emulator, dispatches or game evidence."""
+
+import unittest
+from itertools import product
+
+from scripts.v19_context import accepts, change_readout, check_program, experiment_report, minimum_columns
+from scripts.v19_discovery import checked_discovery_step
+from tests.bench.v14_computation_process import canonical
+
+
+class ContextTests(unittest.TestCase):
+    def test_translation_and_direction(self):
+        def grid(*rows):
+            return dict(state="NOT_FINISHED", levels_completed=1, available_actions=[1], frame=[[r] for r in rows])
+
+        a, b, c = [1, 0, 0], [0, 1, 0], [0, 0, 1]
+        f = change_readout(grid(a), grid(b))
+        self.assertEqual(f, change_readout(grid(b), grid(c)))
+        self.assertEqual(f["summary"], change_readout(grid(b), grid(a))["summary"])
+        self.assertNotEqual(f["detail"], change_readout(grid(b), grid(a))["detail"])
+        self.assertNotEqual(change_readout(grid(b), grid(a, b)), change_readout(grid(b), grid(c, b)))
+        self.assertIsNone(change_readout(grid(a), grid([1])))
+
+    def test_column_cost_and_conflict(self):
+        def row(a, d):
+            return dict(command=a, detail=d)
+
+        rows = [row(0, "x"), row(1, "b"), row(2, "A"), row(1, "y"), row(1, "b"), row(2, "B")]
+        self.assertEqual(minimum_columns(rows, [1, 4], 1), [dict(lag=1, field="command")])
+        with self.assertRaises(ValueError):
+            minimum_columns(rows, [1, 4], 0)
+        rows[1]["detail"] = "c"
+        self.assertEqual(minimum_columns(rows, [1, 4], 1), [dict(lag=0, field="detail")])
+
+    def test_boolean_product_against_all_homomorphisms(self):
+        for n in range(1, 4):
+            domain = list(product(range(2), repeat=n))
+            representatives = domain[1:len(domain)//2]
+            for output in product(range(2), repeat=4):
+                examples = list(zip(domain[0], domain[1], domain[-2], domain[-1]))
+                answers = []
+                for bits in product(range(2), repeat=len(representatives)):
+                    interpretation = {domain[0]: 0, domain[-1]: 1}
+                    for x, b in zip(representatives, bits):
+                        interpretation[x] = b
+                        interpretation[tuple(1-i for i in x)] = 1-b
+                    answers.append(tuple(interpretation[x] for x in zip(*examples)))
+                self.assertEqual(accepts(examples, output), output in answers)
+
+    def test_branch_rejects_rival_and_lost_witness(self):
+        cases = [dict(key=[i, j], answer=str(i ^ j)) for i, j in product(range(2), repeat=2)]
+        atoms = [dict(port=i, value=1) for i in (1, 2)]
+        programs = [dict(answer=a, groups=[[1, 2]]) for a in ("0", "1")]
+        for case in cases:
+            self.assertEqual(check_program(cases, case["key"], dict(atoms=atoms, programs=programs)),
+                             case["answer"])
+        programs[0]["groups"] = [[1], [1]]
+        with self.assertRaises(ValueError):
+            check_program(cases, [1, 0], dict(atoms=atoms, programs=programs))
+        cases[-1]["answer"] = "1"
+        programs[0]["groups"], programs[1]["groups"] = [[1]], [[1, 2, 3]]
+        with self.assertRaises(ValueError):
+            check_program(cases, [0, 0], dict(atoms=atoms, programs=programs))
+
+    def test_no_credit_for_an_unserved_proposal_or_a_refit(self):
+        def step(i, served, definition="a", outcome="context_supported"):
+            return dict(event=i, contexts=[dict(scope="scope", binding="binding", definition=definition,
+                                                expected="value", selected=served, columns=[],
+                                                outcome=outcome if served else "not_served")])
+
+        results = experiment_report([step(1, False), step(2, True), step(3, True, outcome="context_refuted"),
+                                     step(4, True, "b")])
+        self.assertEqual([results[k] for k in ("offers", "served", "repeated_bindings", "same_definition")],
+                         [4, 3, 2, 1])
+        self.assertTrue(results["observations"][-1]["after_refutation"])
+        self.assertEqual(results["observations"][-1]["reuse"], "refit_same_prediction")
+
+    def test_omitted_candidate_is_not_an_empty_audit(self):
+        arb = dict(candidates=[dict(reason="test_context_transfer", question=canonical("test"))])
+        with self.assertRaises(ValueError):
+            checked_discovery_step(dict(task_arbitration=arb), {}, {}, {}, 2)

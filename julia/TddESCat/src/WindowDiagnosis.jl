@@ -146,7 +146,7 @@ function preservation_problem(needs,strategies)
     return (;status=cover.status==:covered ? "new_requirement" : "reuse_available",cover)
 end
 
-function diagnosis_preservation_requests(store,interventions,window;learned=nothing)
+function diagnosis_preservation_requests(store,interventions,window;learned=nothing,previous=nothing)
     scopes=Dict{String,Vector{NamedTuple}}()
     for row in interventions
         r=diagnosed_preparation(store,row)
@@ -164,7 +164,7 @@ function diagnosis_preservation_requests(store,interventions,window;learned=noth
         solution=if isnothing(learned)
             preservation_problem(needs,strategies)
         else
-            found=discover_preservation(learned,needs,strategies)
+            found=discover_preservation(learned,needs,strategies;previous,cohort)
             push!(methods,(;cohort,found.audit))
             found.result
         end
@@ -569,7 +569,11 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
                     groups=run.state.confirmations.seen)
                 discover_cover_method(sources)
             end
-            invention=diagnosis_preservation_requests(store,interventions,identity;learned)
+            previous=if get(run,:recursive_discovery_version,0)>=2 && !isnothing(learned) &&
+                         learned.status==:generated && !isnothing(old) && !revision
+                parse_json(String(read_blob(store,old["record"])))
+            end
+            invention=diagnosis_preservation_requests(store,interventions,identity;learned,previous)
             if !isnothing(learned)
                 discovery=(;version=1,learning=learned.status,sources,invention.methods,
                     obligations=discovery_window(interventions))

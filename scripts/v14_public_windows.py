@@ -869,6 +869,12 @@ def public_action_window_report(public, audit_game):
             for row in evidence["readings"]:
                 w = by_event[row["event"]]
                 w["distinction_uses"].setdefault(domain, []).append(row)
+    if audit is not None and audit.get("recursive_discovery"):
+        from scripts.v19_context import experiment_report
+        for w in report["windows"]:
+            steps = [(a.get("audit") or {}).get("recursive_discovery") or {} for a in w["actions"]]
+            if any(r.get("contexts") for r in steps):
+                w["context_experiments"] = experiment_report(steps)
     if audit is not None and audit.get("join_consumers") is not None:
         readings = {r["event"]:r["counts"] for r in audit["join_consumers"]}
         for w in report["windows"]:
@@ -1045,6 +1051,14 @@ def public_window_summary(report):
                              f'比较域变化 {reads["rotated_scopes"]} 次，命令变化 {reads["changed_commands"]} 次。')
         lines.append("  " + "  ".join(f'{COLORS[f["color"]]} {labels[k]}' for k, f in w["claims"].items()
                                       if k in labels))
+        if experiments := w.get("context_experiments"):
+            outcomes = experiments["outcomes"]
+            lines.append(f'  V19 局部变化实验提出 {experiments["offers"]} 项，'
+                         f'主导派发 {experiments["selected"]} 项，含同命令伴随共结算 {experiments["served"]} 项。'
+                         f'支持 {outcomes.get("context_supported", 0)} 项，反驳 {outcomes.get("context_refuted", 0)} 项，'
+                         f'训练同组 {outcomes.get("context_training_group", 0)} 项，未读 {outcomes.get("context_unread", 0)} 项。')
+            lines.append(f'  从冻结候选中移除这组实验并重排 {experiments["rank_tests"]} 次，'
+                         f'其中命令变化 {experiments["command_changes"]} 次。其他命令的回执未知。')
         example = w["deepest"]
         lines.append(f'  进展证据 {example["request"]}  {example["descriptor"]}')
         if w["earliest_failure"]:

@@ -788,6 +788,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
     indexed_contract = session.get("indexed_residual_version", 0) >= 1 and not session.get("frozen")
     names = report["windows"]
     source_windows = {}
+    prior_diagnoses = {}
     for window in names:
         actions = window["actions"]
         first,last = actions[0]["event"],actions[-1]["event"]
@@ -883,7 +884,10 @@ def compare_runtime_diagnosis(public, snapshot, report):
                 rows = {r["event"]: r for r in body["interventions"]}
                 events = [r["event"] for r in actions]
                 if "discovery" in body:
+                    from scripts.v19_method_order import checked_method_order
                     from tests.bench.v14_computation_process import digest
+                    checked_method_order(prior_diagnoses.get(body["previous_record"]), body)
+                    prior_diagnoses[ref] = body
                     for source in body["discovery"].get("sources", ()):
                         if source_windows.get(digest(source)) != source["event"]:
                             raise ValueError("Transferred method lacks its independently checked prior window")
@@ -923,6 +927,11 @@ def compare_runtime_diagnosis(public, snapshot, report):
                                     {k: v for k, v in p.items() if k != "settlement"}
                                     for p in step.get("offers", ())]):
                             raise ValueError("Window changed the independently audited discovery record")
+                        receipts = sorted((p["question"], *p["settlement"]) for p in step.get("offers", ())
+                                          if p["served"])
+                        if receipts != sorted((r["question"], r["status"], r["reason"])
+                                              for r in reported.get("settlements", ())):
+                            raise ValueError("Window changed the outcome of a discovery experiment")
                         for definition in step.get("sources", ()):
                             source_windows[definition] = action["event"]
                         for field in ("action_object_unit", "abstract_query_obligations"):
