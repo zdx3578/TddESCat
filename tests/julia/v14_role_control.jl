@@ -177,6 +177,27 @@ const T = TddESCat
         @test answer.status==:ambiguous && answer.compatible==[left]
         @test answer.possible==[left,edge] && answer.refuted==[right]
         @test isnothing(partial.control) && isempty(partial.output)
+    else
+        neighbor=(12,7)
+        broad(points...)=hcat(scene(points...,neighbor),zeros(UInt8,12,4))
+        before_frame=broad(left,right)
+        moved=broad((4,2),right)
+        parent=dispatch("vacancy-parent",moved;wanted=("distinguish_role_bindings",2),before_frame)
+        @test only(values(parent.answers)).status==:ambiguous
+        child=dispatch("vacancy-first",moved;wanted=("distinguish_role_bindings",2),before_frame)
+        @test !only(values(child.answers)).current.distinct_groups
+        sibling=dispatch("vacancy-repeat",moved;wanted=("revalidate_role_binding",2),before_frame,group="vacancy-parent")
+        @test !only(values(sibling.answers)).current.distinct_groups
+        fresh=dispatch("vacancy-second",moved;wanted=("revalidate_role_binding",2),before_frame)
+        @test only(values(fresh.answers)).current.distinct_groups && isnothing(fresh.control)
+        validation=dispatch("vacancy-grant",moved;wanted=("validate_role_control",2),before_frame)
+        grant=validation.control.admitted
+        @test !isnothing(grant) && isempty(validation.output)
+        use=dispatch("vacancy-use",moved;wanted=("apply_role_control",2),before_frame)
+        @test use.output==[grant.scope]
+        counter=dispatch("vacancy-refute",before_frame;wanted=("apply_role_control",2),before_frame)
+        @test counter.control.withdrawal.grant==grant.id && isempty(counter.output)
+        @test isnothing(T.active_control_grant(index,grant.scope))
     end
     path = get(ENV,joint ? "TD_TEST_JOINT_ROLE_CONTROL" : "TD_TEST_ROLE_CONTROL",nothing)
     isnothing(path) || write(path,T.JSON.json(rows))

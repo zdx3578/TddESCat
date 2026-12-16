@@ -93,13 +93,20 @@ def role_candidate(row):
 
 def main():
     rows = json.loads(Path(sys.argv[1]).read_bytes())
-    expected = dict(role_binding_unread=1, role_binding_distinguished=3, awaiting_distinct_role_confirmation=1,
-        role_binding_confirmed=1, role_binding_conflicted=1, role_binding_ambiguous=3, role_motion_refuted=1)
+    expected = dict(role_binding_unread=1, role_binding_distinguished=3, awaiting_distinct_role_confirmation=2,
+        role_binding_confirmed=2, role_binding_conflicted=1, role_binding_ambiguous=3, role_motion_refuted=1)
     counts = replay(rows)
     if counts != expected:
         raise AssertionError(counts)
     first = next(i for i, row in enumerate(rows) if row["event"]["event_id"] == "first")
     child = next(i for i, row in enumerate(rows) if row["event"]["event_id"] == "measure-vacancy")
+    fresh = next(i for i, row in enumerate(rows) if row["event"]["event_id"] == "fresh-vacancy")
+
+    def credit_ambiguous(row):
+        role_candidate(row)["role_binding_probe"]["validation"]["reads"].append("prior-ambiguous")
+
+    def lose_refinement(row):
+        del role_candidate(row)["role_binding_probe"]["residual"]
 
     def replace_parent(row):
         role_candidate(row)["role_binding_probe"]["residual"]["material"]["parents"] = ["first"]
@@ -130,6 +137,7 @@ def main():
         (inflate_rank, first), (replace_training, None), (replace_observation, None),
         (drop_reader, first), (duplicate_rank, first), (remove_prediction_reads, first),
         (replace_parent, child), (replace_location, child), (remove_prediction_reads, child),
+        (credit_ambiguous, fresh), (lose_refinement, fresh), (remove_prediction_reads, fresh),
     )
     for mutate, index in mutations:
         tampered = deepcopy(rows)

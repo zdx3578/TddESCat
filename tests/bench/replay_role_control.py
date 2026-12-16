@@ -18,6 +18,11 @@ def main():
         verified_grants=2, verified_role_control_uses=2, verified_withdrawals=2)
     if joint:
         expected["role_binding_ambiguous"] = 1
+    else:
+        expected.update(role_binding_ambiguous=1, role_binding_distinguished=3,
+                        awaiting_distinct_role_confirmation=1, role_binding_confirmed=3,
+                        verified_grants=3, verified_role_control_uses=3, verified_withdrawals=3,
+                        control_use_supported=7, control_use_refuted=2)
     if counts != expected:
         raise AssertionError(counts)
     original = {row["event"]["event_id"]: row for row in rows}
@@ -71,6 +76,9 @@ def main():
     if joint:
         mutations += (("train-2", drop_joint_source), ("refute-selected", replace_mixed_read),
                       ("partly-unread", change_unread_case))
+    else:
+        mutations += (("vacancy-grant", lambda r: control(r)["training"].remove("vacancy-parent")),
+                      ("vacancy-use", lambda r: control(r)["definition"]["target"].pop("residual")))
     for ref, mutate in mutations:
         tampered = deepcopy(rows)
         mutate(next(row for row in tampered if row["event"]["event_id"] == ref))

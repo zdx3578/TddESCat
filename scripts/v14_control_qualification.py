@@ -1077,8 +1077,8 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
         role=(role_bindings or {}).get(c["question"])
         if role is None or role["scope"]!=t["binding"] or d["ports"]:
             raise ValueError("Role control lost its independently measured joint output")
-        status="unread" if not role["window"]["readable"] else (
-            "supported" if role["anchors"]==t["expected"] else "refuted")
+        matches = role["anchors"] == t["expected"] and role.get("residual") == t.get("residual")
+        status="unread" if not role["window"]["readable"] else ("supported" if matches else "refuted")
         result=dict(status=status,window=role["window"],anchors=role["anchors"])
     else:
         raise ValueError("Unsupported scoped control owner")

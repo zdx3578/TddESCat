@@ -144,7 +144,21 @@ const T = TddESCat
     @test child.material.origins==[left,right] && child.material.cover.selected==[1]
     @test result.answer.residual.actual==[true,false] && result.answer.current.possible==[left]
     @test !result.answer.current.distinct_groups && !hasproperty(result.offer,:control_use)
-    observed_case("no-repeated-read",moved;before_frame=near,expect_offer=false)
+    @test result.answer.current.status==:distinguished
+    agenda = T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(agenda))))
+    same=observed_case("same-vacancy",moved;before_frame=near,group="measure-vacancy")
+    @test same.measured.reason==:awaiting_distinct_role_confirmation
+    @test same.offer.role_binding_probe.validation.reads==["measure-vacancy"]
+    @test same.offer.role_binding_probe.residual==child && !same.answer.current.distinct_groups
+    fresh=observed_case("fresh-vacancy",moved;before_frame=near)
+    @test fresh.measured.reason==:role_binding_confirmed && fresh.answer.current.distinct_groups
+    probe=fresh.offer.role_binding_probe
+    target=T.role_control_target(probe)
+    @test target.residual==fresh.answer.residual
+    @test T.role_control_result(target,fresh.answer).status==:supported
+    wrong=merge(fresh.answer,(;residual=(;child.definition,actual=[false,true])))
+    @test T.role_control_result(target,wrong).status==:refuted
+    observed_case("role-confirmed",moved;before_frame=near,expect_offer=false)
 
     stationary = scene(left,right;width=16)
     rejected = observed_case("no-motion",stationary;before_frame=stationary)

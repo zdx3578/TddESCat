@@ -64,13 +64,25 @@ def checked_single_cases(premise, frame, before, after):
     return cases, (template, tuple(delta), tuple(palette))
 
 
-def residual_role_probe(premise, scope, trials, state, frame):
+def residual_role_probe(premise, scope, trials, state, frame, version=1):
     """Rebuild public colour-loss questions from the still competing anchors."""
     from scripts.v14_public_validation import minimal_distinction_cover, semantic_digest
 
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError("Unknown role refinement contract")
+    start = next((i for i, t in enumerate(trials) if "residual" in t), None)
+    if start is not None:
+        if not start or state["status"] != "distinguished" or version != 2:
+            return None
+        initial = [c["origin"] for c in premise["cases"] if c["forecast"] != "outside_entry_scope"]
+        parents = trials[:start]
+        child = residual_role_probe(premise, scope, parents, role_state(parents, initial), frame, version)
+        if not child or any(t.get("residual_version") != 2 or t.get("residual") != child["definition"]
+                            for t in trials[start:]):
+            return None
+        return child
     origins = sorted(state["possible"])
-    if (state["status"] != "ambiguous" or len(origins) < 2 or "joint" in premise
-            or any("residual" in r for r in trials)):
+    if state["status"] != "ambiguous" or len(origins) < 2 or "joint" in premise:
         return None
     template = premise["template"]
     colors = {p[2] for p in template}
@@ -95,7 +107,15 @@ def residual_role_probe(premise, scope, trials, state, frame):
     material = dict(parent=scope, parents=[r["event"] for r in trials], origins=origins,
                     locations=locations, color=colors.pop(), answers=predictions,
                     cover=minimal_distinction_cover(columns, pairs))
+    if version == 2:
+        material["version"] = version
     return dict(definition=semantic_digest(material), material=material)
+
+
+def role_evidence(trials):
+    start = next((i for i, r in enumerate(trials) if r.get("residual_version") == 2), 0)
+    blocked = {r["group"] for r in trials[:start]}
+    return [r for r in trials[start:] if r["group"] not in blocked]
 
 
 def role_state(trials, initial):
@@ -106,10 +126,11 @@ def role_state(trials, initial):
     if not points and any(choices):
         union = sorted(set.union(*choices))
         return dict(status="conflicted", possible=list(map(list, union)), distinct_groups=False)
-    distinguished = len(points) == 1 and all(r["status"] == "distinguished" for r in trials)
+    evidence = role_evidence(trials)
+    distinguished = len(points) == 1 and all(r["status"] == "distinguished" for r in evidence)
     status = "distinguished" if distinguished else ("ambiguous" if points else "refuted")
     return dict(status=status, possible=list(map(list, points)),
-                distinct_groups=distinguished and len({r["group"] for r in trials}) > 1)
+                distinct_groups=distinguished and len({r["group"] for r in evidence}) > 1)
 
 
 def role_outcome(probe, answer):
@@ -133,13 +154,13 @@ def role_validation(trials, state):
     if state["status"] != "distinguished":
         return None
     groups, reads = set(), []
-    for row in trials:
+    for row in role_evidence(trials):
         if row["status"] == "distinguished" and row["group"] not in groups:
             groups.add(row["group"])
             reads.append(row["event"])
         if len(reads) == 2:
             break
-    return dict(origin=state["possible"][0], reads=reads)
+    return dict(origin=state["possible"][0], reads=reads) if reads else None
 
 
 def role_control_definition(probe, prior, previous_action):
@@ -152,8 +173,13 @@ def role_control_definition(probe, prior, previous_action):
     context = dict(game_id=prior["game_id"], guid=prior["guid"], scene=premise["context"],
                    previous=[previous_action["id"], previous_action.get("x", -1), previous_action.get("y", -1)],
                    history=None)
-    return dict(owner="relation", context=context, action=premise["action"],
-                target=dict(binding=probe["scope"], origin=origin, expected=expected), ports=[])
+    target = dict(binding=probe["scope"], origin=origin, expected=expected)
+    if "residual" in probe:
+        child = probe["residual"]
+        material = child["material"]
+        target["residual"] = dict(definition=child["definition"],
+                                  actual=material["answers"][material["origins"].index(origin)])
+    return dict(owner="relation", context=context, action=premise["action"], target=target, ports=[])
 
 
 def checked_role_bindings(decision, check, event, prior, response, receipt, check_at, coverage, scopes, history, *,
@@ -251,7 +277,10 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
         trials = history.get(key, [])
         previous = role_state(trials, initial)
         validation = role_validation(trials, previous)
-        residual = residual_role_probe(premise, key, trials, previous, frame)
+        version = probe.get("residual", {}).get("material", {}).get("version", 1)
+        residual = residual_role_probe(premise, key, trials, previous, frame, version)
+        if residual is None and any("residual" in t for t in trials):
+            raise ValueError("Role revalidation lost its distinguishing read")
         parents = residual["material"]["parents"] if residual else []
         if (probe["validation"] != validation or probe.get("residual") != residual
                 or probe["reads"] != list(dict.fromkeys([parent["event_id"], source["event_id"], *reads, *parents]))
@@ -299,7 +328,8 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
         use = contract.get("control_use")
         chosen = arbitration["choice"]["question"] == question
         if definition is not None and chosen:
-            expected_training = sorted({premise["training"], *validation["reads"]})
+            expected_training = sorted({premise["training"], *validation["reads"],
+                                        *(probe["reads"] if residual else ())})
             if (use is None or use["definition"] != definition or use["grant"] != grant or
                     use["training"] != expected_training):
                 raise ValueError("Motion-role control changed its two validation groups or joint output")
@@ -352,15 +382,16 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
         known_match = previous["distinct_groups"] and status == "distinguished" and possible == previous["possible"]
         new_read = status != "unread" and not known_match and not any(
             (r["group"], r["status"], r["possible"]) == (group, status, possible) for r in trials)
-        current = role_state([*trials, row] if new_read else trials, initial)
+        trial = dict(row)
+        if residual:
+            trial.update(residual=residual["definition"], residual_version=version)
+        current = role_state([*trials, trial] if new_read else trials, initial)
         answer = dict(**row, scope=key, window=window, anchors=after, compatible=compatible, refuted=refuted,
                       previous=previous, current=current, **observation)
         if answer != reported[question]:
             raise ValueError("Motion-role answer differs from its original public observation")
         if new_read:
-            if residual:
-                row["residual"] = residual["definition"]
-            history.setdefault(key, []).append(row)
+            history.setdefault(key, []).append(trial)
         answers[question] = answer
     return answers
 

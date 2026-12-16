@@ -91,28 +91,39 @@ end
 
 motion_role_trials(producer,scope) = get(producer.competition_trials,(:motion_role_binding,scope),())
 
+# A refined reader gets its own positive evidence. Original ambiguous
+# observations still constrain its answer but can never confirm it.
+function motion_role_evidence(trials)
+    start=findfirst(r->get(r,:residual_version,1)==2,trials)
+    isnothing(start) && return trials
+    parents=Set(t.group for t in trials[1:start-1])
+    return [t for t in trials[start:end] if t.group ∉ parents]
+end
+
 function motion_role_state(trials,initial)
     isempty(trials) && return (;status=:unobserved,possible=initial,distinct_groups=false)
     possible=reduce(intersect,[row.possible for row in trials])
     if isempty(possible) && any(row->!isempty(row.possible),trials)
         return (;status=:conflicted,possible=sort!(unique([p for r in trials for p in r.possible])),distinct_groups=false)
     end
-    status=isempty(possible) ? :refuted : length(possible)==1 && all(r->r.status==:distinguished,trials) ?
+    evidence=motion_role_evidence(trials)
+    status=isempty(possible) ? :refuted : length(possible)==1 && all(r->r.status==:distinguished,evidence) ?
         :distinguished : :ambiguous
-    return (;status,possible,distinct_groups=status==:distinguished && !allequal(row.group for row in trials))
+    return (;status,possible,distinct_groups=status==:distinguished && length(evidence)>=2 &&
+        !allequal(row.group for row in evidence))
 end
 
 function motion_role_validation(agenda,trials,state)
     state.status==:distinguished || return nothing
     groups=Set{String}()
     reads=String[]
-    for row in trials
+    for row in motion_role_evidence(trials)
         row.status==:distinguished && row.group ∉ groups || continue
         push!(groups,row.group)
         push!(reads,relation_ref(agenda.samples[row.index]))
         length(reads)==2 && break
     end
-    return (;origin=only(state.possible),reads)
+    return isempty(reads) ? nothing : (;origin=only(state.possible),reads)
 end
 
 # A component census can miss a translated shape that touches another
@@ -120,8 +131,20 @@ end
 # single-translation hypothesis. Never project an out-of-frame target.
 function residual_role_probe(agenda,design,trials,state,frame)
     m=design.premise
+    first_child=findfirst(t->hasproperty(t,:residual),trials)
+    if !isnothing(first_child)
+        state.status==:distinguished && first_child>1 || return nothing
+        parents=trials[1:first_child-1]
+        initial=[c.origin for c in m.cases if c.forecast!="outside_entry_scope"]
+        child=residual_role_probe(agenda,design,parents,motion_role_state(parents,initial),frame)
+        isnothing(child) && return nothing
+        for row in trials[first_child:end]
+            get(row,:residual_version,1)==2 && row.residual==child.definition &&
+                relation_ref(agenda.samples[row.index]) ∉ agenda.transitions.dependencies.invalid || return nothing
+        end
+        return child
+    end
     state.status==:ambiguous && length(state.possible)>1 && !hasproperty(m,:joint) || return nothing
-    any(t->hasproperty(t,:residual),trials) && return nothing
     origins=sort(state.possible)
     colors=unique(last.(m.template))
     length(colors)==1 || return nothing
@@ -146,7 +169,7 @@ function residual_role_probe(agenda,design,trials,state,frame)
     parents=[relation_ref(agenda.samples[t.index]) for t in trials]
     reads=union(design.reads,parents)
     isdisjoint(reads,agenda.transitions.dependencies.invalid) || return nothing
-    material=(;parent=design.scope,parents,origins,locations,color,answers,
+    material=(;version=2,parent=design.scope,parents,origins,locations,color,answers,
         cover=merge(cover,(;status=string(cover.status))))
     return (;definition=semantic_hash(material),material)
 end
@@ -160,13 +183,19 @@ function role_control_target(probe)
     else
         sort!(push!(setdiff(premise.anchors,[origin]),motion.destination))
     end
-    return (;binding=probe.scope,origin,expected)
+    target=(;binding=probe.scope,origin,expected)
+    hasproperty(probe,:residual) || return target
+    child=probe.residual
+    actual=child.material.answers[only(findall(==(origin),child.material.origins))]
+    return (;target...,residual=(;child.definition,actual))
 end
 
 function motion_role_control(index,obs,probe)
     definition=(owner=:relation,context=control_use_context(obs),action=probe.premise.action,
         target=role_control_target(probe),ports=())
-    use=proposed_control_use(index,definition,[probe.premise.training;probe.validation.reads])
+    training=[probe.premise.training;probe.validation.reads]
+    hasproperty(probe,:residual) && union!(training,probe.reads)
+    use=proposed_control_use(index,definition,training)
     haskey(index.owners,use.scope) && isnothing(use.grant) && return nothing
     return use
 end
@@ -237,6 +266,7 @@ function role_binding_offers(agenda,obs,decision;control_index=nothing,click_sit
             state=motion_role_state(trials,possible)
             validation=motion_role_validation(agenda,trials,state)
             residual=residual_role_probe(agenda,design,trials,state,last(obs.frames))
+            isnothing(residual) && any(t->hasproperty(t,:residual),trials) && continue
             state.status==:unobserved || !isnothing(validation) || !isnothing(residual) || continue
             probe=(;design...,validation)
             if !isnothing(residual)
@@ -342,6 +372,8 @@ function settle_role_binding_probes!(agenda,contracts,before,after,index;groups,
         motion_role_validation(agenda,trials,previous)==probe.validation ||
             error("Role experiment did not read the original binding evidence")
         residual=residual_role_probe(agenda,design,trials,previous,last(before.observation.frames))
+        isnothing(residual) && any(t->hasproperty(t,:residual),trials) &&
+            error("Lost the refined role reader or its evidence")
         expected_reads=isnothing(residual) ? design.reads : union(design.reads,residual.material.parents)
         residual==get(probe,:residual,nothing) && probe.reads==expected_reads ||
             error("Role subproblem changed the original ambiguity")
@@ -353,7 +385,7 @@ function settle_role_binding_probes!(agenda,contracts,before,after,index;groups,
                 r.possible==measured.possible,trials)
             trials=get!(Vector{NamedTuple},producer.competition_trials,(:motion_role_binding,probe.scope))
             trial=(;index,group,measured.status,measured.possible)
-            push!(trials,isnothing(residual) ? trial : merge(trial,(;residual=residual.definition)))
+            push!(trials,isnothing(residual) ? trial : merge(trial,(;residual=residual.definition,residual_version=2)))
         end
         current=motion_role_state(trials,possible)
         answer=(;event=ref,scope=probe.scope,group,measured...,previous,current)
@@ -367,7 +399,8 @@ end
 
 function role_control_result(target,answer)
     answer.scope==target.binding || error("Role control lost its original comparison")
-    status=!answer.window.readable ? :unread : answer.anchors==target.expected ? :supported : :refuted
+    matches=answer.anchors==target.expected && get(answer,:residual,nothing)==get(target,:residual,nothing)
+    status=!answer.window.readable ? :unread : matches ? :supported : :refuted
     return (;status,answer.window,answer.anchors)
 end
 
