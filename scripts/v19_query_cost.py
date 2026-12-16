@@ -339,10 +339,52 @@ def declaration_pressure(row):
     return results
 
 
+def action_frame_cost(event, prior, response):
+    """One actual intervention. Indexed frames share this intervention's evidence."""
+    from scripts.v14_public_prefix import window_public_observation
+    from tests.bench.v14_numeric_process import components, shape
+    observed = window_public_observation(event, response, prior, include_residuals=True)
+    status = observed["indexed_residuals"]["status"]
+    if status == "readable" and response["state"] != "NOT_FINISHED":
+        status = "terminal"
+    before, after = prior["frame"][-1], response["frame"][-1]
+    regions = components(before)
+    # A missing comparison must not look like zero motion or a stable object.
+    changes = [p["changed"] if status == "readable" else None for p in observed["phases"]]
+    return dict(status=status, width=len(before[0]), height=len(before), frames=len(changes),
+                colors=len({c for c, _ in regions}), before_regions=len(regions),
+                before_shapes=len({shape(c, cells) for c, cells in regions}),
+                after_regions=len(components(after)), changed_from_before=changes,
+                final_changed_pixels=changes[-1],
+                max_changed_over_predecessor=max(changes) if status == "readable" else None)
+
+
+def frame_evidence(public, row):
+    """Reopen only the two content-addressed responses in the verified ledger."""
+    from scripts.v14_public_prefix import check_event_names, public_blob
+    event = json.loads(read_public_file(public, Path("events") / (row["event"] + ".json"))[0])
+    check_event_names(event)
+    prior = json.loads(read_public_file(public, Path("events") / (row["before"] + ".json"))[0])
+    check_event_names(prior)
+    seal = row["evidence"]["seal"]
+    if (event["event_id"] != row["event"] or event["command_ref"] != row["command"]
+            or event["action"] != row["evidence"]["action"] or event["response_blob"] != row["response"]
+            or event["before_ref"] != row["before"] or prior["event_id"] != row["before"]
+            or seal is not None and seal["before_response"] != prior["response_blob"]):
+        raise ValueError("Frame comparison left the verified intervention")
+    before = json.loads(public_blob(public, prior["response_blob"]))
+    after = json.loads(public_blob(public, row["response"]))
+    if [len(after["frame"]), event["frame_shapes"]] != [event["frame_count"], row["evidence"]["frame_shapes"]]:
+        raise ValueError("Frame count or dimensions changed")
+    return dict(before_response=prior["response_blob"], response=row["response"],
+                **action_frame_cost(event, before, after))
+
+
 def diagnose_expansion(rows):
     """Rank actual work and route it for review. A repeated value cannot authorize merging claims."""
     findings = []
     previous = 0
+    previous_frame = None
     for step, row in enumerate(rows, 1):
         queries = row["queries"]
         expansion = row["expansion"]
@@ -355,8 +397,19 @@ def diagnose_expansion(rows):
         display = sources.get("queries", {}).get("display", 0)
         if display * 2 > queries:
             review.append("review_meter_and_discrete_count_overlap")
-        if sources.get("absent_display_queries", 0) * 2 > queries:
+        absent = sources.get("absent_display_queries", 0)
+        if absent * 2 > queries:
             review.append("review_repeated_zero_counts_of_prior_meter_shapes")
+        frame = row.get("frame_evidence")
+        if frame and frame["status"] == "readable":
+            if frame["final_changed_pixels"] == 0 and frame["max_changed_over_predecessor"] > 0:
+                review.append("verify_transient_return")
+            if (previous_frame and previous_frame["status"] == "readable"
+                    and previous_frame["response"] == frame["before_response"]
+                    and previous > 0 and queries > previous and absent * 2 > queries
+                    and queries * previous_frame["before_regions"] > previous * frame["before_regions"]):
+                review.append("trace_absent_inputs_growing_faster_than_regions")
+        previous_frame = frame
         if expansion["single_prediction_queries"] * 2 > queries:
             review.append("check_exact_frozen_inputs_before_sharing")
         elif queries:
@@ -415,6 +468,7 @@ def cost_row(public, row, *, groups=None, predecessors=None):
     if work["before"] != row["before"]:
         raise ValueError("Unverified scalar ranking totals")
     return dict(event=row["event"], before=row["before"], action=evidence["action"],
+                frame_evidence=frame_evidence(public, row),
                 motion=motion_evidence(decision, check, row["event"]),
                 decision_sha256=evidence["decision_sha256"], check_sha256=evidence["check_sha256"],
                 checkpoints=checkpoint_profile(public, row["event"]),
@@ -443,6 +497,7 @@ def ranking_profile(public, progress, actions):
             raise ValueError("No candidate accounting for this execution")
         counts = candidate_pressure(ranking, evidence["action"])
         rows.append(dict(step=step, event=row["event"], decision_sha256=evidence["decision_sha256"],
+                         frame_evidence=frame_evidence(public, row),
                          action=evidence["action"], decision_seconds=decision["decision_seconds"],
                          timing_seconds=decision["timing_seconds"], candidates=counts, physical=ranking["physical"],
                          checkpoints=checkpoint_profile(public, row["event"])))

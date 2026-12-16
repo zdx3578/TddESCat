@@ -4,7 +4,7 @@ import unittest
 
 from scripts.v19_meter_roles import partition_inputs
 from scripts.v19_query_cost import (GroupEvidence, PortExpansion, check_query_composition, checkpoint_profile,
-                                    declaration_pressure, diagnose_expansion,
+                                    action_frame_cost, declaration_pressure, diagnose_expansion,
                                     motion_evidence, query_counts, wire)
 from tests.bench.v14_computation_process import canonical
 
@@ -90,6 +90,32 @@ class QueryCostTests(unittest.TestCase):
         expansion.observe(dict(q, value=None, phase=2), wire(expression), wire(q["operand"]))
         self.assertEqual(expansion.report()["scoped_ports"], 2)
         self.assertEqual(expansion.report()["single_prediction_queries"], 4)
+
+    def test_single_action_uses_last_predecessor_and_all_reply_phases(self):
+        base = [[2, 0, 2], [0, 0, 0]]
+        flash = [[0, 0, 2], [0, 0, 0]]
+        before = dict(game_id="g", guid="a", state="NOT_FINISHED", available_actions=[1],
+                      levels_completed=2, frame=[flash, base])
+        event = dict(action=self.action, before_ref="a", event_id="b", response_blob="r",
+                     frame_shapes=[[2, 3], [2, 3]])
+        reply = dict(before, frame=[flash, base])
+        row = action_frame_cost(event, before, reply)
+        self.assertEqual(row["changed_from_before"], [1, 0])
+        self.assertEqual((row["before_regions"], row["before_shapes"]), (3, 2))
+        self.assertEqual((row["final_changed_pixels"], row["max_changed_over_predecessor"]), (0, 1))
+        single = action_frame_cost(dict(event, frame_shapes=[[2, 3]]), before, dict(reply, frame=[flash]))
+        self.assertEqual(single["changed_from_before"], [1])
+        for changed, status in [(dict(full_reset=True), "reset"), (dict(guid="b"), "different_session"),
+                                (dict(levels_completed=3), "level_boundary"), (dict(state="WIN"), "terminal"),
+                                (dict(game_id="c"), "different_game")]:
+            row = action_frame_cost(event, before, dict(reply, **changed))
+            self.assertEqual(row["status"], status)
+            self.assertEqual(row["changed_from_before"], [None, None])
+            self.assertIsNone(row["max_changed_over_predecessor"])
+        row = action_frame_cost(dict(event, frame_shapes=[[1, 1], [2, 3]]), before,
+                                dict(reply, frame=[[[1]], base]))
+        self.assertEqual(row["status"], "unaligned")
+        self.assertIsNone(row["final_changed_pixels"])
 
     def test_spatial_evidence_keeps_missing_and_companion_offers_separate(self):
         decision = dict(action=self.action, spatial_experiment=dict(id=1, destination=[5, 0]))
@@ -186,6 +212,15 @@ class QueryCostTests(unittest.TestCase):
                                          "check_role_binding_and_motion_conditions"])
         b["count_role_sources"] = dict(queries=dict(display=2, mixed=1))
         self.assertIn("review_meter_and_discrete_count_overlap", diagnose_expansion([b])[0]["review"])
+        b["count_role_sources"].update(absent_display_queries=2)
+        a["frame_evidence"] = dict(status="readable", before_regions=4, response="a", final_changed_pixels=1)
+        b["frame_evidence"] = dict(status="readable", before_regions=5, before_response="a", response="b",
+                                   final_changed_pixels=0, max_changed_over_predecessor=2)
+        review = diagnose_expansion([a, b])[0]["review"]
+        self.assertIn("verify_transient_return", review)
+        self.assertIn("trace_absent_inputs_growing_faster_than_regions", review)
+        b["frame_evidence"]["before_response"] = "reset"
+        self.assertNotIn("trace_absent_inputs_growing_faster_than_regions", diagnose_expansion([a, b])[0]["review"])
 
     def test_count_factors_require_the_entire_product_and_match_the_selected_command(self):
         grid = dict(channel="count-key", queries=8, guards=2, expressions=2,
