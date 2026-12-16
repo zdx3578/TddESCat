@@ -747,6 +747,12 @@ end
     decision=Dict("adopted_proofs"=>NamedTuple[])
     settle()=T.settle_construction_consumers!(knowledge,[(;claims=[claim])],checks,event,"new",decision,();
         groups=Dict("train"=>"training","later"=>"new"))
+    for groups in (Dict("later"=>"new"),Dict("later"=>"wrong","train"=>"training"),
+                   Dict("later"=>"new","train"=>"renamed"))
+        probe=deepcopy(knowledge)
+        row=only(T.settle_construction_consumers!(probe,[(;claims=[claim])],checks,event,"new",decision,();groups))
+        @test !row.independent && probe.dependencies.owners["original-conflict"].origin.status==:awaiting_independent_receipt
+    end
     use=only(settle())
     @test use.independent && use.purpose==:prediction && use.status==:refuted
     registered=knowledge.dependencies.owners["original-conflict"].origin

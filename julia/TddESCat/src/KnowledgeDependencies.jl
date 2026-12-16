@@ -72,6 +72,11 @@ function forget_consumer!(index,id)
 end
 
 function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=String[])
+    paths=get(origin,:proof_paths,())
+    if !isempty(paths)
+        any(isempty,paths) && throw(ArgumentError("Empty alternative proof"))
+        reads=union(String[reads...],Iterators.flatten(paths))
+    end
     entry=(;origin,reads=sort!(unique(String[reads...])),watches=unique(collect(NamedTuple,watches)),
         proofs=sort!(unique(String[proofs...])))
     delete!(index.invalid,id)
@@ -87,6 +92,31 @@ function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=Str
     index.owners[id]=entry
     index.generation+=1
     return id
+end
+
+# Flat proofs remain mandatory. Only explicitly recorded, complete paths
+# are alternatives. An unknown path cannot keep an authorization live.
+function dependency_proof_status(index,id,record,proof_live)
+    id in index.invalid && return :withdrawn
+    isnothing(proof_live) && return :recheck
+    paths=get(record.origin,:proof_paths,())
+    vote(ref)=ref in index.invalid ? false : proof_live(ref)
+    if isempty(paths)
+        isempty(record.proofs) && return :recheck
+        votes=map(vote,record.proofs)
+        return any(isequal(false),votes) ? :withdrawn : all(isequal(true),votes) ? :preserved : :recheck
+    end
+    required=setdiff(union(record.reads,record.proofs),Iterators.flatten(paths))
+    common=map(vote,required)
+    any(isequal(false),common) && return :withdrawn
+    pending=false
+    for path in paths
+        votes=map(vote,path)
+        any(isequal(false),votes) && continue
+        all(isequal(true),common) && all(isequal(true),votes) && return :preserved
+        pending=true
+    end
+    return pending ? :recheck : :withdrawn
 end
 
 """Return original owners. Only an owner's own proof reader may withdraw its qualification."""
@@ -120,8 +150,7 @@ function affected_by(index;changed=(),updates=(),proof_live=nothing)
     end
     return map(sort!(collect(keys(hits)))) do id
         record=index.owners[id]
-        votes=isnothing(proof_live) ? () : map(proof_live,record.proofs)
-        status=any(==(false),votes) ? :withdrawn : !isempty(votes) && all(==(true),votes) ? :preserved : :recheck
+        status=dependency_proof_status(index,id,record,proof_live)
         (;id,record.origin,status,causes=unique(hits[id]))
     end
 end

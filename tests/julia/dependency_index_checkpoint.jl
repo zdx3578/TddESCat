@@ -84,3 +84,22 @@ const TC = TddESCat
     @test isempty(earlier.owners) && isempty(earlier.watches) && earlier.generation == 0
     @test earlier.readers == index.readers && earlier.invalid == index.invalid
 end
+
+@testset "不同完整证明可替代，缺证与共同依赖撤销分别处理" begin
+    index=TC.DependencyIndex()
+    paths=[["left","shared"],["right","shared"]]
+    TC.register_consumer!(index,"reader",(;kind=:test,proof_paths=paths);reads=["direct"])
+    TC.track_reads!(index,"downstream",["reader"])
+    @test_throws ArgumentError TC.register_consumer!(index,"empty",(;kind=:test,proof_paths=[String[]]))
+    state(idx,live)=only(TC.affected_by(idx;changed=["left"],proof_live=live)).status
+    @test state(index,r->r!="left")==:preserved
+    @test state(index,r->r=="right" ? nothing : r!="left")==:recheck
+    @test state(index,r->r!="direct")==:withdrawn
+    @test state(index,r->r!="shared")==:withdrawn
+    @test TC.invalidate_dependents!(index,["left"])==["left"]
+    restored=TC.unpack_cognition(TC.parse_json(TC.JSON.json(TC.pack_cognition(index))))
+    @test state(restored,r->true)==:preserved
+    @test state(restored,r->r!="right")==:withdrawn
+    @test TC.invalidate_dependents!(restored,["right"])==["downstream","reader","right"]
+    @test TC.invalidate_dependents!(index,["direct"])==["direct","downstream","reader"]
+end

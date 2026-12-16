@@ -1495,6 +1495,8 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     all(in(good),get(task,:extended_sources,())) || return nothing
     # Constant answers and duplicate readings do not establish this open relation.
     rows=[s for s in task.front.sources if s.event in good]
+    Set(s.event for s in rows)==good || return nothing
+    all(s->s.readable && !isempty(s.rows) && !isnothing(s.expected),rows) || return nothing
     length(unique(s.expected for s in rows))>=2 || return nothing
     partition=get(image,:input_partition,nothing)
     isnothing(partition) || length(rows)==length(task.front.sources) || return nothing
@@ -1504,7 +1506,6 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     compact=(;vocabulary...,image.program)
     compiled=relation_definition(image.program,compact.signature,compact.library)
     id=compiled["stable_id"]
-    id in task.accepted && return nothing
     parents=[e["stable_id"] for e in compact.library]
     uses=get(image,:method_applications,())
     invoked=unique(String[id for use in uses for id in construction_method_calls(use.term)])
@@ -1622,17 +1623,27 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     end
     primary=construction_source_schema(compiled,compiled["definition"]["body"],sources,["SceneBefore"],1)
     push!(schemas,merge(primary,(typed_evidence=proof,)))
+    # A stable definition can have more than one complete proof. Compare the
+    # whole published record, including its question, samples and derivation.
+    known=get(task,:accepted_proofs,nothing)
+    proof_key=semantic_hash(constructed_source_record(last(schemas)))
+    !isnothing(known) && proof_key in known && return nothing
     publication=publish_constructed_definitions!(directory,schemas,compact.signature)
+    added=get(publication,:new_evidence,0)
+    isnothing(known) || push!(known,proof_key)
+    id in task.accepted && iszero(added) && return nothing
     stage_output_methods!(knowledge,publication,get(publication,:new_methods,()))
     bind_partition_publication!(knowledge,task,partition,id,evidence_ref,compact)
     bind_method_publication!(knowledge,task,rows,id,evidence_ref,invoked)
-    if !any(r->r.id==rid,knowledge.rules)
+    model_added=!any(r->r.id==rid,knowledge.rules)
+    if model_added
         active=fit_joint_condition(rule,knowledge.trials,limits;knowledge)
         push!(knowledge.rules,rule)
         push!(knowledge.active,active)
     end
     push!(task.accepted,id)
-    return (;definition=id,model=rid,question=task.base_question,evidence)
+    return (;definition=id,model=rid,question=task.base_question,evidence,model_added,
+        definition_added=id in get(publication,:new_definitions,()),new_evidence=added)
 end
 
 """Evaluate one candidate on the frozen comparison domain, retaining the exact unfinished query."""

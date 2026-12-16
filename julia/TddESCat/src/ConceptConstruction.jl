@@ -3314,8 +3314,9 @@ function settle_construction_consumers!(knowledge,forecasts,checks,event,group,d
             isnothing(at) && continue
             proof=publications[at]
             get(reading,:methods,())==get(proof,:methods,()) || error("Construction method changed its frozen definition")
-            independent=!isnothing(group) && all(r.receipts) do s
+            independent=!isempty(r.receipts) && !isnothing(group) && confirmation_group(groups,event["event_id"])==group && all(r.receipts) do s
                 !isnothing(s.cutoff) && s.cutoff<event["sequence"] && !isnothing(s.group) &&
+                    confirmation_group(groups,s.event)==s.group &&
                     s.group!=group && s.event!=event["event_id"] && s.before!=event["before_ref"]
             end
             ancestors=[v for v in q.reads if v!=event["before_ref"]]
@@ -3351,7 +3352,8 @@ function register_output_task!(knowledge,source_schema,model,family,root,selecto
     front=typed_relation_catalog(question,language.sig,language.entries,output_atoms(family),language.output,sources;
         methods=get(language,:methods,()),share_catalog=true)
     seeds=output_construction_seeds(front,family)
-    bank.tasks[question]=(;front,selector,role_layout=layout,root,family,model,parent=source_schema,accepted=Set{String}(),seeds,
+    bank.tasks[question]=(;front,selector,role_layout=layout,root,family,model,parent=source_schema,accepted=Set{String}(),
+        accepted_proofs=Set{String}(),seeds,
         inherited=Set{String}(),base_question=question,domain=knowledge.trial_scope,
         prediction_catalog_version=library_ready ? language.version : 0)
     push!(bank.queue,question)

@@ -37,7 +37,7 @@ from scripts.v14_click_binding import checked_click_binding
 from scripts.v14_effect_control_evidence import EffectControlEvidence
 from scripts.v14_effect_alternatives import (
     alternate_validation, effect_basis_witnesses, frozen_effect_alternatives, frozen_effect_primary, joint_effect_proof,
-    outside_confirmation_sources, surviving_effect_basis, confirmation_groups, record_confirmation_group,
+    outside_confirmation_sources, surviving_effect_basis, confirmation_groups, record_confirmation_group, source_group,
 )
 from tests.bench.check_public25 import source_manifest
 from tests.bench.v14_computation_process import response_context
@@ -1720,7 +1720,7 @@ def checked_parent_comparison(query, row, parents, observed, groups, training):
             else:
                 status = "derived_supported" if observed == query["value"] else "both_refuted"
         outcomes.append(dict(definition=parent["definition"],outcome=status))
-    outside = outside_confirmation_sources(groups or {},row["event"],training)
+    outside = outside_confirmation_sources({} if groups is None else groups,row["event"],training)
     if row.get("parent_comparison") != dict(observed=observed,outside=outside,comparisons=outcomes):
         raise ValueError("Parent comparison did not follow the original confirmed output")
     return [r["definition"] for r in outcomes if outside and r["outcome"]=="derived_supported"]
@@ -1758,7 +1758,7 @@ def checked_typed_control_source(query, frozen, head, evidence, adopted, predict
         active = active_effect_control(evidence)
         if (not active or not validation or validation != active or validation["event"] not in earlier
                 or validation["event"] not in prediction["event_reads"] or validation["sequence"] >= event["sequence"]
-                or validation["group"] != groups.get(validation["event"], validation["event"])
+                or validation["group"] != source_group(groups, validation["event"])
                 or not outside_confirmation_sources(groups, validation["event"], training)):
             raise ValueError("Typed control lacks its earlier source-qualified receipt")
     return training
@@ -3477,14 +3477,14 @@ def checked_construction_consumers(decision,check,prediction,event,verified,rece
         training=use["training"]
         if {s["event"] for s in training}!={s["event"] for s in published["samples"]} or len(training)!=len(published["samples"]):
             raise ValueError("Construction use silently changed the contested source population")
-        independent=True
         ref=event["event_id"]
-        group=groups.get(ref,ref)
+        group=source_group(groups,ref)
+        independent=bool(training) and group is not None
         for source in training:
             original=receipt(source["event"])[0]
             if (source["before"]!=original["before_ref"] or source["response"] not in (None,original["response_blob"])
                     or source["cutoff"] not in (None,original["sequence"]) or original["sequence"]>=event["sequence"]
-                    or source["group"] not in (None,groups.get(source["event"],source["event"]))):
+                    or source["group"] not in (None,source_group(groups,source["event"]))):
                 raise ValueError("Published construction changed an original intervention")
             independent &= (source["cutoff"] is not None and source["group"] is not None and source["group"]!=group
                             and source["event"]!=ref and source["before"]!=event["before_ref"])
@@ -10074,7 +10074,7 @@ class EffectDependencyAudit:
                     eligible = (status == "supported" and q["holds"] is True and (row["independent"] or joint)
                                 and outside_confirmation_sources(groups, ref, training))
                 if eligible:
-                    validation = dict(event=ref, query=q["query_ref"], sequence=sequence, group=groups.get(ref, ref))
+                    validation = dict(event=ref, query=q["query_ref"], sequence=sequence, group=source_group(groups, ref))
                     distinctions = checked_parent_comparison(q,row,q.get("parent_predictions",()),row["raw_value"],groups,training)
                     if distinctions:
                         validation["parent_distinctions"] = distinctions
@@ -13189,7 +13189,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 if discovery_step is not None:
                     window_rows[ref]["recursive_discovery"] = discovery_step
                 if discovery_version >= 4:
-                    window_rows[ref]["discovery_group"] = control_groups.get(ref, ref)
+                    window_rows[ref]["discovery_group"] = source_group(control_groups, ref)
                 if discovery_version >= 5:
                     window_rows[ref]["effect_query_checks"] = check["effect_query_checks"]
                 if ref in forecasts:

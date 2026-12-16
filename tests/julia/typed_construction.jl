@@ -2096,3 +2096,42 @@ end
     T.bind_residual_image!(k,"incomplete",rule,(residuals=["flash"],),view,merge(image,(missing=[(0,1)],)))
     @test !haskey(k.residual_claims,"incomplete")
 end
+
+@testset "同一构造定义补充完整证明，重复证明不增加模型和世界证据" begin
+    limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
+    k=T.OnlineKnowledge()
+    examples=[motion_source("proof-$marker-$d",d;marker,residual=marker-2) for marker in (4,6) for d in (3,5)]
+    append!(k.trials,[r.trial for r in examples])
+    pairs=[(r.origin,r.result) for r in examples]
+    corpus=T.relation_corpus(pairs;library=T.LibrarySnapshot())
+    mktempdir() do dir
+        library=T.publish_constructed_definitions!(dir,corpus.schemas,corpus.signature)
+        T.activate_constructed_schemas!(k,corpus,pairs,limits;library)
+        q=first(filter(k.constructions.queue) do key
+            task=k.constructions.tasks[key]
+            task.family==:translation && !isempty(T.residual_output_seeds(task.front,task.family))
+        end)
+        task=k.constructions.tasks[q]
+        image=only(T.residual_output_seeds(task.front,:translation))
+        ids=getproperty.(task.front.sources,:event)
+        submit(t,sources)=T.accept_constructed_output!(k,t,(;image,observation=(supported=sources,refuted=(),errors=())),dir,limits)
+        @test isnothing(submit(task,[ids;"not-a-source"]))
+        one=submit(task,ids)
+        @test one.model_added && one.definition_added && one.new_evidence>0
+        old=T.current_learning_library(dir)
+        n=length(k.rules)
+        @test isnothing(submit(task,ids))
+        @test T.current_learning_library(dir).ref==old.ref
+        # The same samples in a later catalog give a new derivation, not new receipts.
+        other=deepcopy(task)
+        other.front.catalog=T.semantic_hash([task.front.catalog,"next"])
+        two=submit(other,ids)
+        @test two.definition==one.definition && two.model==one.model && length(k.rules)==n
+        @test !two.model_added && !two.definition_added && two.new_evidence==1
+        later=T.current_learning_library(dir)
+        @test later.snapshot.version==old.snapshot.version && later.ref!=old.ref
+        @test length(later.evidence)==length(old.evidence)+1
+        @test two.evidence.supported==one.evidence.supported
+        @test isnothing(submit(other,ids))
+    end
+end

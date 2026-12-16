@@ -1356,9 +1356,11 @@ function publish_constructed_definitions!(directory,schemas,signature)
         content=JSON.json(record)
         ref=content_hash(content)
         atomic_write(store_path(store,"construction-"*ref*".json"),content)
-        stage_library_block!(store.public_dir,"construction",ref,setdiff(registered,Set(e["stable_id"] for e in base.snapshot.entries)))
+        new_definitions=setdiff(registered,Set(e["stable_id"] for e in base.snapshot.entries))
+        stage_library_block!(store.public_dir,"construction",ref,new_definitions)
         new_methods=methods[length(base.methods)+1:end]
-        return (;snapshot=LibrarySnapshot(library_version(entries),entries),signature=merged,evidence,methods,new_methods,ref)
+        return (;snapshot=LibrarySnapshot(library_version(entries),entries),signature=merged,evidence,methods,new_methods,ref,
+            new_definitions,new_evidence=length(evidence)-length(base.evidence))
     end
 end
 
