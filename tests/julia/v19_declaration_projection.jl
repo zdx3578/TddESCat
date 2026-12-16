@@ -1,0 +1,64 @@
+using Test,TddESCat
+const T=TddESCat
+
+@testset "从冲突见证生成、迁移和缩减投影程序" begin
+    mem=T.DeclarationProjectionMemory()
+    constant=fill((0,1,2),9)
+    @test isempty(T.discover_projection!(mem,constant).columns)
+    rows=[(0,1,2),(1,1,3),(0,1,2),(1,1,3)]
+    first=T.discover_projection!(mem,rows)
+    @test first.columns==[1] && first.refinements==[(1,2,1)]
+    @test T.discover_projection!(mem,reverse(rows)).transferred
+    push!(rows,(0,1,3))
+    revision=T.discover_projection!(mem,rows)
+    @test !revision.transferred && revision.columns==[1,3]
+    @test rows[revision.leaders[revision.slots]]==rows
+    @test isempty(T.discover_projection!(mem,constant).columns)
+end
+
+@testset "先压缩声明，再精确恢复预测、反例、资格和排序" begin
+    frame=zeros(UInt8,8,8)
+    action=Dict("id"=>1)
+    support=T.ColorCell[(2,2,0x03)]
+    effect=T.EffectModel(:count,support,nothing,[1,2],T.ColorCell[],false)
+    rule=T.JointMechanism("count-rule",1,[effect],["definition"],"training",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
+    condition=T.GuardSearch(T.MotionPredicate[T.RecentAction(2)],["training"],String[],String[],true,true,1)
+    active=T.ActiveMechanism(rule,condition,String[],String[])
+    function generate(project,values;feedback=Dict(),history=[2],eligible=i->T.proven)
+        images=[(;expression=(;code=string(i),ports=("source",),guard=(("visible",i),)),
+            value=v,applicable=eligible(i),reads=["signal-$i"],definitions=["source-$i"]) for (i,v) in enumerate(values)]
+        part=(;family=:count,basis=1,instance="visible",token_support=support,expected=2,images)
+        selected=(;fragments=[part],reason="published_joint_effects")
+        retired=NamedTuple[]
+        claims=T.frozen_effect_queries(active,selected,frame,history,"scene",feedback;
+            source="old",action,retired,transients=nothing,version="v",digest="meaning",project_declarations=project)
+        return claims,retired
+    end
+    @test generate(true,1:8)[1] isa Vector
+    values=repeat([2,2,3,nothing],8)
+    baseline=generate(false,values)[1]
+    refused=first(baseline)
+    feedback=Dict((refused.definition,refused.qualification)=>(;status=:refuted,event="failed"))
+    for history in ([2],[3]), eligible in (i->T.proven,i->isodd(i) ? T.disproven : T.unknown_truth)
+        raw,bans=generate(false,values;history,eligible,feedback)
+        projected,retired=generate(true,values;history,eligible,feedback)
+        @test projected isa T.ProjectedClaims
+        @test length(projected.bodies)<length(raw)
+        @test collect(projected)==raw
+        @test T.JSON.json(projected)==T.JSON.json(raw)
+        @test retired==bans
+        @test !any(q->q.definition==refused.definition,projected)
+        full=[(;claims=raw)]
+        groups=[(;claims=projected)]
+        work=T.ScalarWork("old",2)
+        @test T.ranking_disagreement(groups;work,action)==T.query_disagreement(raw,q->q.definition,String)
+        stats=only(work.competition).projection
+        @test stats.bodies+stats.aliases==length(raw) && stats.verified==length(values)
+        expected=Dict(first(raw).channel=>2)
+        @test T.surviving_control_proofs(expected,projected,retired,nothing,nothing)==
+            T.surviving_control_proofs(expected,raw,bans,nothing,nothing)
+        @test T.disputed_control_channels([(;expected)],groups)==T.disputed_control_channels([(;expected)],full)
+        T.add_history_reads!(projected,["training","delayed"])
+        @test collect(projected)==[merge(q,(reads=union(q.reads,["training","delayed"]),)) for q in raw]
+    end
+end

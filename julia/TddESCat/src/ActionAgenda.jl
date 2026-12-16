@@ -1309,6 +1309,10 @@ function open_effect_questions(decision,feedback;residual_observations=nothing,p
     questions = NamedTuple[]
     residual_questions=Dict{String,NamedTuple}()
     for row in decision.ranked, forecast in row.forecasts
+        if forecast.claims isa ProjectedClaims &&
+                all(q->!hasproperty(q,:open_owner) && !hasproperty(q,:joint_prediction),forecast.claims.bodies)
+            continue
+        end
         claims=[q for q in forecast.claims if q.semantics==:sufficient && q.guard=="proven"]
         isempty(claims) && continue
         joint=get(first(claims),:joint_prediction,nothing)

@@ -11,7 +11,7 @@ function board(width; switch=0)
 end
 function receipt(i,frames,action=A; available=[2,6],state="NOT_FINISHED",level=0)
     obs = C.PublicObservation("test","session",frames,state,level,4,action,available,nothing)
-    (;event=Dict("event_id"=>"e$i","before_ref"=>"e$(i-1)"),observation=obs)
+    (;event=Dict("event_id"=>"e$i","before_ref"=>"e$(i-1)","response_blob"=>C.content_hash(C.JSON.json(frames))),observation=obs)
 end
 groups(e) = C.public_components(last(e.observation.frames))
 function confirmation_token(m)
@@ -22,8 +22,11 @@ function confirmation_token(m)
 end
 choose(m,e) = C.next_effect_comparison(m,e.observation,groups(e);
     context=C.relation_context(e.observation),confirmation=confirmation_token(m))
+# This fixture supplies the lifecycle ticket above and closes its two-repeat
+# study even for negative responses. Completion alone never grants transfer.
+study_done(p)=!isnothing(p) && p.stage==:repeat && p.ordinal==2
 settle(m,a,b,p=nothing;remaining=10) = C.settle_effect_comparison!(m,a,b,p;
-    remaining,context=C.relation_context(a.observation))
+    remaining,confirmation_done=study_done(p),context=C.relation_context(a.observation))
 
 @testset "Two receipts before changing a condition or binding" begin
     m = C.EffectComparisons()
@@ -76,6 +79,10 @@ end
     c=receipt(3,[board(1)],MOVE)
     @test settle(m,b,c,choose(m,b)).verdict == :no_change
     d=receipt(4,[board(2)],MOVE)
+    pending=deepcopy(m)
+    decision=C.settle_effect_comparison!(pending,c,d,choose(pending,c);remaining=10,
+        context=C.relation_context(c.observation))
+    @test decision.status==:pending && !isnothing(pending.pending) && isempty(pending.completed)
     result=settle(m,c,d,choose(m,c))
     @test result.status == :completed && result.judgments == [:no_change,:different]
     @test isnothing(m.pending)
@@ -84,7 +91,11 @@ end
     lost=receipt(2,[board(2)],MOVE;available=[6])
     @test settle(m,a,lost).status == :action_unavailable && isnothing(m.pending)
     settle(m,a,b)
-    win=receipt(3,[board(3)],MOVE;state="WIN")
+    ended=deepcopy(m)
+    terminal=receipt(3,[board(3)],MOVE;state="GAME_OVER")
+    @test settle(ended,b,terminal,choose(ended,b)).status==:terminal_observation && isnothing(ended.pending)
+    @test length(ended.completed)==1
+    win=receipt(3,[board(3)],MOVE;state="WIN",level=4)
     @test settle(m,b,win,choose(m,b)).status == :scene_boundary && isnothing(m.pending)
     @test isempty(m.completed)
     @test settle(m,a,receipt(2,[board(1)],MOVE;available=[2])).status == :pending
@@ -122,17 +133,28 @@ end
     for i in 1:3
         left,right=es[i],es[i+1]
         compare=choose(m,left)
-        task=C.bind_transition_trials(agenda,nothing,left.observation,A,groups(left))
+        task=C.bind_transition_trials(agenda,nothing,left.observation,A,groups(left);before_ref=left.event["event_id"])
         observed=C.observe_relations!(agenda,left,right,C.observed_effects(left,right),nothing,NamedTuple[],
-            task;groups=groups(left),after_groups=groups(right))
+            task;confirmation_group=right.event["event_id"],groups=groups(left),after_groups=groups(right))
         checks=C.comparison_local_checks(task,observed)
         feedback=C.settle_effect_comparison!(m,left,right,compare;context=C.relation_context(left.observation),
-            remaining=9,local_checks=checks)
+            remaining=9,confirmation_done=study_done(compare),local_checks=checks)
         if i==3
             @test feedback.judgments == [:different,:different]
             @test !isempty(feedback.twice_supported_local)
             rules=[agenda.transitions.candidates[k].rule for k in feedback.twice_supported_local]
-            @test any(r->r isa C.EdgeDisplacement && r.color==3 && r.delta==1,rules)
+            # An equivalent learned expression must move the same edge by
+            # exactly one on every observed width and on the next width.
+            function grows(r)
+                r isa C.EdgeTransform && r.color==3 || return false
+                for entry in es
+                    view=C.EndpointView(last(entry.observation.frames),groups(entry))
+                    input=C.endpoint_input(r,view,(1,1))
+                    !isnothing(input) && C.edge_value(r,input)==input[r.edge]+1 || return false
+                end
+                return true
+            end
+            @test any(grows,rules)
         end
     end
 end
@@ -206,7 +228,7 @@ end
     for (index,trial) in enumerate((grow,shrink))
         model = C.controlled_response(m,first(trial).observation,action)
         observed,_ = C.confirmation_response(trial[1].observation,trial[2].observation)
-        @test model.distinct && model.expected == observed
+        @test model.distinct && model.expected == merge(observed,(window=:ordered,))
         @test model.branch == (index == 1 ? :original : :variant)
         @test C.controlled_response(m,first(trial).observation,Dict("id"=>6,"x"=>1,"y"=>1)) === nothing
     end
@@ -280,7 +302,7 @@ end
                 p = choose(m,here)
                 checks = (;witnessed=["edge"],matched=Set(["edge"]),outcomes=Dict(("edge",version)=>:supported))
                 C.settle_effect_comparison!(m,here,after,p;remaining=7,
-                    context=C.relation_context(here.observation),local_checks=checks)
+                    context=C.relation_context(here.observation),confirmation_done=study_done(p),local_checks=checks)
             end
         end
         p = choose(m,receipt(9,[board(1;switch=6)]))

@@ -235,11 +235,12 @@ mutable struct EffectDefinitionMemo
     owner::Task
     previous::EffectDefinitionPass
     current::EffectDefinitionPass
+    projection::DeclarationProjectionMemory
     budget::Int
     remaining::Int
 end
 EffectDefinitionMemo(;budget=16*1024^2) =
-    EffectDefinitionMemo(current_task(),EffectDefinitionPass(),EffectDefinitionPass(),budget,budget)
+    EffectDefinitionMemo(current_task(),EffectDefinitionPass(),EffectDefinitionPass(),DeclarationProjectionMemory(),budget,budget)
 
 const EFFECT_DEFINITION_MEMO = Base.ScopedValues.ScopedValue{Union{Nothing,EffectDefinitionMemo}}(nothing)
 
@@ -320,17 +321,38 @@ function effect_definition_ids!(memo::EffectDefinitionMemo,groups,prefix,encoded
     return ids
 end
 
+function port_applicability(scoped,truth,applicability)
+    return !scoped ? unknown_truth : disproven in (truth,applicability) ? disproven :
+        unknown_truth in (truth,applicability) ? unknown_truth : proven
+end
+
+function port_projection(queries,p,truth,memo)
+    queries isa ProjectedClaims && length(p.alternatives)>1 && isnothing(p.open_owner) &&
+        isnothing(p.joint_prediction) && isempty(p.output_reads) || return nothing
+    rows=Tuple{Union{Int,Nothing},Truth}[]
+    for o in p.alternatives
+        o.expression isa ScalarEffectExpression && o.value isa Union{Int,Nothing} || return nothing
+        push!(rows,(o.value,port_applicability(p.scoped,truth,o.applicability)))
+    end
+    memory=isnothing(memo) ? DeclarationProjectionMemory() : memo.projection
+    plan=discover_projection!(memory,rows)
+    # A full body plus per-alias columns must cost less than the unshared layout.
+    2length(plan.leaders)<=length(rows) || return nothing
+    push!(queries.programs,(;plan.columns,plan.transferred,plan.refinements,verified=length(rows)))
+    return (;plan.slots,bindings=zeros(Int,2,length(plan.leaders)))
+end
+
 function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,truth,
                                     relation_reads,scope)
     (;version,digest,context,before_ref,action,qualification_prefix,definition_memo) = scope
     definition_prefix = query_hash_prefix(p.definition_head,guard_bytes,",")
     definition_groups=effect_definition_groups(definition_memo,p.definition_head,guard_bytes)
-    for outcome in p.alternatives
+    plan=port_projection(queries,p,truth,definition_memo)
+    for (position,outcome) in enumerate(p.alternatives)
         definitions=effect_definition_ids!(definition_memo,definition_groups,definition_prefix,outcome.encoding)
         all_reads = isnothing(outcome.reads) || all(ref->ref in reads,outcome.reads) ?
             reads : union(reads,outcome.reads)
-        combined = !p.scoped ? unknown_truth : disproven in (truth,outcome.applicability) ? disproven :
-            unknown_truth in (truth,outcome.applicability) ? unknown_truth : proven
+        combined=port_applicability(p.scoped,truth,outcome.applicability)
         guard = string(combined)
         qualification_origin=isnothing(p.output_origin) ? nothing :
             (;p.output_origin...,read_count=length(all_reads),read_sha256=semantic_hash(all_reads))
@@ -342,6 +364,14 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
             holds = isnothing(outcome.value) || joint_alternatives(p.joint_prediction) ? nothing : combined==proven ? true :
                 combined==disproven && semantics==:total ? false : nothing
             query_ref = frozen_query_ref(p.frozen_scope,definition)
+            if !revoked && !isnothing(plan)
+                slot=plan.bindings[semantics==:total ? 2 : 1,plan.slots[position]]
+                if slot!=0
+                    alias=DeclarationAlias(definition,qualification,query_ref,outcome.expression,all_reads,outcome.definitions)
+                    append_alias!(queries,slot,alias)
+                    continue
+                end
+            end
             query = (;definition,definition_version=version,semantic_digest=digest,qualification,query_ref,before_ref,
                 action,p.operand,window=:final,phase=-1,predicate,semantics,p.channel,context,guard,holds,
                 value=outcome.value,reads=all_reads,port=p.slot,source_slice=p.slice,binding=p.witness,p.numeric_scope,
@@ -370,6 +400,9 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
                 push!(retired,(;query,cause))
             else
                 push!(queries,query)
+                if !isnothing(plan)
+                    plan.bindings[semantics==:total ? 2 : 1,plan.slots[position]]=length(queries.bodies)
+                end
             end
         end
     end
@@ -381,7 +414,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                                origin=nothing,source_frame=nothing,slice_cache=nothing,action=nothing,
                                retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active),
                                output_domain=nothing,output_plans=Dict(),sequences=nothing,typed_control_sources=false,
-                               prediction_training=nothing)
+                               prediction_training=nothing,project_declarations=false)
     parts, rule = selected.fragments, active.rule
     joint=selected.reason=="competing_joint_outputs"
     (active.condition.feasible || joint) && length(parts)==length(rule.effects) || return NamedTuple[]
@@ -402,7 +435,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
     channels = [isnothing(p) ? nothing : scope_key(p) for p in parts]
     operands = [isnothing(p) ? nothing : program_input(p) for p in parts]
     before_ref = source isa GuardQueryFrame ? source.event : source isa AbstractString ? source : nothing
-    queries = NamedTuple[]
+    queries = project_declarations && !joint ? ProjectedClaims() : NamedTuple[]
     history_cell = history_read_binding(state_history)
     scope=(;version,digest,context,before_ref,action,sequences,typed_control_sources,
         revalidate_output_head=REVALIDATE_TYPED_OUTPUT_HEAD[],
@@ -493,14 +526,14 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
             end
         end
     end
-    return queries
+    return queries isa ProjectedClaims && isempty(queries.programs) ? queries.bodies : queries
 end
 
 """Record only the necessary ports actually read by the winning controller."""
 function surviving_control_proofs(expected,claims,retired,source,sequences)
     proofs = Dict{String,NamedTuple}()
     matches(q) = q.holds===true && haskey(expected,q.channel) && isequal(q.value,expected[q.channel])
-    for q in claims
+    for q in comparison_bodies(claims)
         matches(q) && get!(proofs,q.channel,q)
     end
     rejected = filter(r->matches(r.query),retired)
@@ -681,7 +714,7 @@ function disputed_ranking_channels(forecasts)
     asserted=Dict{String,Int}()
     excluded=Set{Tuple{String,Int}}()
     disputed=Set{String}()
-    for group in forecasts, q in group.claims
+    for group in forecasts, q in comparison_bodies(group.claims)
         (isnothing(q.holds) || q.channel in disputed) && continue
         if !(q.value isa Int)
             push!(disputed,q.channel)
@@ -701,7 +734,7 @@ function ranking_disagreement(forecasts;work=nothing,action=nothing)
     domains=Dict(c=>Dict{String,Union{Nothing,Tuple{Any,Any}}}() for c in channels)
     expanded=0
     if !isempty(channels)
-        for group in forecasts, q in group.claims
+        for group in forecasts, q in contested_claims(group.claims,channels)
             statements=get(domains,q.channel,nothing)
             isnothing(statements) && continue
             record_statement!(statements,q.definition,q)
@@ -710,8 +743,12 @@ function ranking_disagreement(forecasts;work=nothing,action=nothing)
     end
     if !isnothing(work) && work.version==2
         total=sum(length(g.claims) for g in forecasts;init=0)
-        push!(work.competition,(;action=action_key(action),total,expanded,deferred=total-expanded,
-            disputed=length(channels)))
+        report=(;action=action_key(action),total,expanded,deferred=total-expanded,disputed=length(channels))
+        summary=declaration_summary(forecasts)
+        if summary.programs>0
+            report=merge(report,(projection=merge(summary,(bodies=total-summary.aliases,)),))
+        end
+        push!(work.competition,report)
     end
     return isempty(channels) ? 0 : worst_disagreement(domains)
 end
@@ -783,7 +820,7 @@ function disputed_control_channels(supports,forecasts)
         known = get!(values,channel,value)
         isequal(known,value) || push!(disputed,channel)
     end
-    for group in forecasts, claim in group.claims
+    for group in forecasts, claim in comparison_bodies(group.claims)
         haskey(values,claim.channel) || continue
         if isnothing(claim.holds)
             # A sufficient condition can abstain. An unresolved total
@@ -1007,14 +1044,17 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 origin=get(knowledge.observations,model.rule.training_event,nothing),
                 source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
                 version=version(model),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event,
-                typed_control_sources=!isnothing(confirmation_groups),prediction_training)
+                typed_control_sources=!isnothing(confirmation_groups),prediction_training,
+                project_declarations=scalar_work_version==2)
             if !isnothing(qualified_state_history)
                 with_history(q) = merge(q,(;reads=union(q.reads,qualified_state_history.reads)))
-                claims = with_history.(claims)
+                claims = claims isa ProjectedClaims ? add_history_reads!(claims,qualified_state_history.reads) :
+                    with_history.(claims)
                 retired = [merge(r,(;query=with_history(r.query))) for r in retired]
             end
             if !isempty(recheck_scopes)
-                for q in Iterators.flatten((claims,(r.query for r in retired)))
+                relevant=any(q->effect_read_scope(q) in recheck_scopes,comparison_bodies(claims)) ? claims : ()
+                for q in Iterators.flatten((relevant,(r.query for r in retired)))
                     effect_read_scope(q) in recheck_scopes || continue
                     if !isnothing(q.numeric_scope)
                         numeric=numeric_read_contract(model.rule.effects[q.port],selected.fragments[q.port];

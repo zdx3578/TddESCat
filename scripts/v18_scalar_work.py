@@ -127,6 +127,17 @@ def check_scalar_summary(work, totals):
                 and row["expanded"] + row["deferred"] == row["total"]
                 and row["disputed"] <= row["expanded"] and bool(row["expanded"]) == bool(row["disputed"]),
                 "Competition expansion lost declarations")
+        if "projection" in row:
+            plan = row["projection"]
+            require(isinstance(plan, dict) and set(plan) == {
+                "version", "programs", "transferred", "refinements", "verified", "aliases", "usage", "bodies"
+            } and all(natural(v) for k, v in plan.items() if k != "usage") and plan["version"] == 1 and
+                isinstance(plan["usage"], list) and len(plan["usage"]) == 4 and all(map(natural, plan["usage"])) and
+                sum(plan["usage"]) == plan["programs"] > 0 and plan["transferred"] <= plan["programs"] and
+                plan["refinements"] <= 2 * (plan["programs"] - plan["transferred"]) and
+                2 * plan["programs"] <= plan["verified"] and 0 < plan["bodies"] <= row["total"] and
+                plan["aliases"] + plan["bodies"] == row["total"] and plan["aliases"] < 2 * plan["verified"],
+                "Declaration projection lost aliases, verification or program lineage")
     return dict(physical=physical, projection=projection, route=route, competition=work["competition"],
                 replayed=totals["requests"])
 
