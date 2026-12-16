@@ -22,6 +22,10 @@ root = normpath(joinpath(@__DIR__, "../.."))
             write(path, replace(base, before => after))
             @test_throws ArgumentError load_run_config(path)
         end
+        for level in ("-1","4","true","0.0")
+            write(path,replace(base,"[execution]"=>"[execution]\njulia_opt_level = $level"))
+            @test_throws ArgumentError load_run_config(path)
+        end
         write(path, base * "\nunknown_field = 1\n")
         @test_throws ArgumentError load_run_config(path)
     end

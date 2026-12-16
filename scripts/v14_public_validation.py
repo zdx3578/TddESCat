@@ -129,6 +129,11 @@ def run_diagnostic(root, args, suite, out):
         lines[options[0]] = f"max_ordinary_actions = {args.budget}"
     else:
         lines.insert(lines.index("[execution]") + 1, f"max_ordinary_actions = {args.budget}")
+    level = getattr(args, "julia_opt_level", None)
+    if level is not None:
+        if "julia_opt_level" in tomllib.loads(cfg.read_text())["execution"]:
+            raise ValueError("Julia optimization already specified by the agent")
+        lines.insert(lines.index("[execution]") + 1, f"julia_opt_level = {level}")
     cfg.write_text("\n".join(lines) + "\n")
     identity["case_sha256"] = sha256_file(cfg)
     write_json(out / "identity.json", identity)
@@ -12182,6 +12187,14 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     tracked = tracks_source_semantics(public)
     closure_tracked = tracks_cognitive_closure(public)
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
+    if closure_tracked and (public / "agent.toml").is_file():
+        runtime_options = tomllib.loads((public / "agent.toml").read_text()).get("execution", {})
+        if "julia_opt_level" in runtime_options:
+            configured = runtime_options["julia_opt_level"]
+            seen_level = closure_session.get("julia_opt_level")
+            if (type(configured) is not int or configured not in range(4)
+                    or type(seen_level) is not int or seen_level != configured):
+                raise ValueError("Julia optimization level changed at solver launch")
     control_groups=confirmation_groups(closure_session)
     capabilities = CapabilityEvidence(closure_session)
     distinctions = DistinctionUses(closure_session.get("distinction_cover_version", 0))
@@ -13619,6 +13632,8 @@ def main():
     small.add_argument("--output", required=True, type=Path)
     small.add_argument("--agent", required=True, type=Path)
     small.add_argument("--bundle", required=True, type=Path)
+    small.add_argument("--julia-opt-level", type=int, choices=range(4),
+                       help="Override native Julia optimization for this bounded diagnostic only")
     small.add_argument("--v19-report", type=Path,
                        help="Verify windows against the terminal replay and write a compact V19 report outside the run")
     full = sub.add_parser("audit")
