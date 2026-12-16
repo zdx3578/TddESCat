@@ -83,7 +83,7 @@ def successor_menu(action):
     return sorted(public["after"]["available_actions"])
 
 
-def checked_preservation_proposals(actions, body, adjudicated, requests):
+def checked_preservation_proposals(actions, body, adjudicated, requests, groups=None):
     if "discovery" in body:
         from scripts.v19_discovery import checked_discovery_window
         checked_discovery_window(body)
@@ -126,8 +126,12 @@ def checked_preservation_proposals(actions, body, adjudicated, requests):
                 unavailable.append(ref)
             key = digest([goal, context, ordered])
             scope = cohorts.setdefault(key, dict(cohort=key, goal=goal, context=context, needs=ordered, strategies=[]))
-            scope["strategies"].append(dict(event=ref, action=choice["action"], scope=use["scope"],
-                                            group=answer["group"], menu=successor_menu(action)))
+            strategy = dict(event=ref, action=choice["action"], scope=use["scope"],
+                            group=answer["group"], menu=successor_menu(action))
+            if body.get("discovery", {}).get("version") == 2:
+                before = action["before"]
+                strategy.update(before=before, prior_group=(groups or {}).get(before, before))
+            scope["strategies"].append(strategy)
     problems, proposals = [], []
     for key in sorted(cohorts):
         row = cohorts[key]
@@ -901,8 +905,10 @@ def compare_runtime_diagnosis(public, snapshot, report):
                         checked_menu_transfer(body, discovery_groups)
                     prior_diagnoses[ref] = body
                     for source in body["discovery"].get("sources", ()):
-                        if source_windows.get(digest(source)) != source["event"]:
+                        if source_windows.get(digest(source), (None, None))[0] != source["event"]:
                             raise ValueError("Transferred method lacks its independently checked prior window")
+                        if body["discovery"]["version"] == 2 and source_windows[digest(source)][1] not in source["reads"]:
+                            raise ValueError("Transferred method omitted its public predecessor")
                 if (body["start_step"] != window["start"] or body["end_step"] != window["end"]
                         or len(rows) != len(body["interventions"])
                         or list(rows) != [event for event in events if event in rows]):
@@ -954,7 +960,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                                               for r in reported.get("settlements", ())):
                             raise ValueError("Window changed the outcome of a discovery experiment")
                         for definition in step.get("sources", ()):
-                            source_windows[definition] = action["event"]
+                            source_windows[definition] = (action["event"], action["before"])
                         for field in ("action_object_unit", "abstract_query_obligations"):
                             if row.get(field) != checked.get(field):
                                 raise ValueError(f"Runtime diagnosis changed the settled {field}")
@@ -963,7 +969,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                         check_history_sources(public,offer,body)
                 consumed.update(checked_diagnosis_consumptions(body, requests, unpublished, order, cutoff))
                 if version>=3:
-                    comparison["preservation"] = checked_preservation_proposals(actions,body,adjudicated,requests)
+                    comparison["preservation"] = checked_preservation_proposals(actions,body,adjudicated,requests,discovery_groups)
                     if "discovery" in body:
                         from scripts.v19_discovery import discovery_window_report
                         comparison["discovery"] = discovery_window_report(body)

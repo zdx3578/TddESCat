@@ -1044,7 +1044,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     if !isnothing(DISCOVERY_TRACES[])
         get(decision_record,"recursive_discovery_version",0)>=4 &&
             receipt_cover_traces!(DISCOVERY_TRACES[],after_regions.pattern)
-        sources=publish_discovery_traces!(knowledge.dependencies,DISCOVERY_TRACES[],event["event_id"])
+        sources=publish_discovery_traces!(knowledge.dependencies,DISCOVERY_TRACES[],event["event_id"];
+            before=event["before_ref"])
         isempty(sources) || (check_record["discovery_sources"]=sources)
     end
     reuse_capture=INGESTION_JOIN_REUSE[]

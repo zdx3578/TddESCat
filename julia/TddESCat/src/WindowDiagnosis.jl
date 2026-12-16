@@ -141,7 +141,7 @@ function diagnosed_preparation(store,row)
         all(p->!isnothing(p.changed),row.public_observation.phases)
     menu=comparable ? sort(after["available_actions"]) : nothing
     return (;goal,context=response_digest(d["context"]),needs=[needs[k] for k in sort!(collect(keys(needs)))],
-        row.event,row.action,scope=use["scope"],group=answer["group"],menu)
+        row.event,row.before,row.action,scope=use["scope"],group=answer["group"],menu)
 end
 
 function preservation_problem(needs,strategies)
@@ -184,7 +184,7 @@ function menu_transfer(interventions,learned,previous,groups)
     return (;problems,methods)
 end
 
-function diagnosis_preservation_requests(store,interventions,window;learned=nothing,previous=nothing)
+function diagnosis_preservation_requests(store,interventions,window;learned=nothing,previous=nothing,groups=nothing)
     scopes=Dict{String,Vector{NamedTuple}}()
     for row in interventions
         r=diagnosed_preparation(store,row)
@@ -199,6 +199,9 @@ function diagnosis_preservation_requests(store,interventions,window;learned=noth
         rows=scopes[cohort]
         (;goal,context,needs)=first(rows)
         strategies=[(;r.event,r.action,r.scope,r.group,r.menu) for r in rows]
+        if !isnothing(learned)
+            strategies=[(;s...,r.before,prior_group=confirmation_group(groups,r.before)) for (s,r) in zip(strategies,rows)]
+        end
         solution=if isnothing(learned)
             preservation_problem(needs,strategies)
         else
@@ -613,9 +616,10 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
                          learned.status==:generated && !isnothing(old) && !revision
                 parse_json(String(read_blob(store,old["record"])))
             end
-            invention=diagnosis_preservation_requests(store,interventions,identity;learned,previous)
+            invention=diagnosis_preservation_requests(store,interventions,identity;learned,previous,
+                groups=isnothing(learned) ? nothing : run.state.confirmations.seen)
             if !isnothing(learned)
-                discovery=(;version=1,learning=learned.status,sources,invention.methods,
+                discovery=(;version=2,learning=learned.status,sources,invention.methods,
                     obligations=discovery_window(interventions))
                 if get(run,:recursive_discovery_version,0)>=4
                     menu=menu_transfer(interventions,learned,previous,run.state.confirmations.seen)

@@ -55,3 +55,24 @@ class TransferOrderTests(unittest.TestCase):
         self.previous["discovery"]["methods"][0]["audit"]["paths"][1]["accepted"] = True
         with self.assertRaises(ValueError):
             checked_method_order(self.previous, self.current)
+
+    def test_primary_order_and_predecessors_cannot_be_substituted(self):
+        for window in (self.previous, self.current):
+            window["discovery"]["version"] = 2
+            s = window["preservation_problems"][0]["strategies"][0]
+            s.update(before="pre-"+s["event"], prior_group="ancestor-"+s["event"])
+        audit = self.current["discovery"]["methods"][0]["audit"]
+        self.rewrite["reference_paths"] = audit["paths"]
+        audit.update(primary="learned_order", producer="learned_order",
+                     **{k: self.rewrite[k] for k in ("paths", "status", "work", "executions", "elapsed_ns")})
+        checked_method_order(self.previous, self.current)
+        for change in (dict(primary="default_order"), dict(work=0), dict(paths=self.rewrite["reference_paths"])):
+            bad = deepcopy(self.current)
+            bad["discovery"]["methods"][0]["audit"].update(change)
+            with self.assertRaises(ValueError):
+                checked_method_order(self.previous, bad)
+        for change in (dict(before=None), dict(prior_group="ancestor-a"), dict(before="a")):
+            bad = deepcopy(self.current)
+            bad["preservation_problems"][0]["strategies"][0].update(change)
+            with self.assertRaises(ValueError):
+                checked_method_order(self.previous, bad)

@@ -6,7 +6,9 @@ function learn_method_order(learned,previous,cohort,strategies)
     learned.status==:generated && !isnothing(previous) && haskey(previous,"discovery") || return missing
     earlier=previous["discovery"]
     earlier["learning"]=="generated" && previous["phase"]=="settled" || return missing
-    blocked=Set(v for s in strategies for v in (s.event,s.group,get(s,:before,s.event),get(s,:prior_group,s.group)))
+    fields=(:event,:group,:before,:prior_group)
+    all(s->all(k->!isnothing(get(s,k,nothing)),fields),strategies) || return missing
+    blocked=Set(getproperty(s,k) for s in strategies for k in fields)
     preferences=Dict{String,String}()
     witnesses=NamedTuple[]
     grammar=Dict("quantifier"=>("any","all"),"recovery"=>("strategy","requirement"))
@@ -16,9 +18,11 @@ function learn_method_order(learned,previous,cohort,strategies)
         audit=item["audit"]
         audit["status"]=="verified" && audit["definition"]==learned.definition || continue
         sources=problem["strategies"]
-        (isempty(sources) || any(s->any(k->get(s,k,nothing) in blocked,
+        (isempty(sources) || any(s->any(k->isnothing(get(s,k,nothing)) || s[k] in blocked,
             ("event","group","before","prior_group")),sources)) && continue
-        paths=audit["paths"]
+        # A first-try success cannot supply a rejected neighbor. In that
+        # case learn only from the paired trials of its measured control.
+        paths=get(audit,"primary",nothing)=="learned_order" ? audit["rewrite"]["reference_paths"] : audit["paths"]
         accepted=findall(p->p["accepted"]===true,paths)
         length(accepted)==1 && only(accepted)==length(paths) || continue
         winner=last(paths)["program"]
@@ -52,20 +56,14 @@ function ordered_productions(order,field,choices)
     return (choices[at],(x for x in choices if x!=choices[at])...)
 end
 
-# Run the rewritten enumerator on a different, source-separated task.
-# No lower solution, previous target, or prior incidence matrix is supplied.
-function compare_method_order(learned,order,needs,strategies,baseline;max_work=10000)
+function order_comparison(order,measured,baseline)
     order.status==:generated || return (;order.status)
-    order.material.method==learned.definition || return (;status=:withdrawn)
-    start=time_ns()
-    run=generate_cover_program(learned,needs,strategies,[s.event for s in strategies];max_work,order) do candidate
-        check_preservation_program(candidate,needs,strategies)
-    end
-    elapsed_ns=Int(time_ns()-start)
+    run=measured.proof
     same_result=if isnothing(baseline.solution) || isnothing(run.solution)
         nothing
     else
         baseline.solution.cover==run.solution.cover
     end
-    return (;order,run.status,run.paths,run.executions,run.work,elapsed_ns,same_result)
+    return (;order,run.status,run.paths,run.executions,run.work,measured.elapsed_ns,same_result,
+        reference_paths=baseline.paths)
 end

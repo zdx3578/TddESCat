@@ -63,43 +63,54 @@ function capture_cover_trace!(build,family,proof;reads=())
     traces[family]=(;family=string(family),pairs,proof,reads=sort!(unique(String[r for r in reads if r isa AbstractString])))
 end
 
-method_owner(family)="discovery-source/"*string(family)
+method_owner(family,definition)="discovery-source/"*string(family)*"/"*definition
 
-function publish_discovery_traces!(index,traces,event)
+function publish_discovery_traces!(index,traces,event;before=nothing)
     sources=NamedTuple[]
     for family in sort!(collect(keys(traces)))
         trace=traces[family]
-        id=method_owner(family)
-        # Two traces from the same receipt cannot teach each other. Allow
-        # a later use to replace one of them, keeping independent pairs stable.
-        other=method_owner(family==:numeric_guard ? :count_decoder : :numeric_guard)
-        if haskey(index.owners,id) && id ∉ index.invalid
-            (!haskey(index.owners,other) || other in index.invalid ||
-                isdisjoint(index.owners[id].reads,index.owners[other].reads) ||
-                !isdisjoint([event;trace.reads],index.owners[other].reads)) && continue
+        if !isnothing(before)
+            trace=merge(trace,(;reads=sort!(unique([before;trace.reads]))))
         end
         material=(;event,trace...)
         definition=response_digest(material)
-        register_consumer!(index,id,(;kind=:discovery_source,definition,material);reads=[event;trace.reads])
+        id=method_owner(family,definition)
+        haskey(index.owners,id) && continue
+        reads=[event;trace.reads]
+        isdisjoint(reads,index.invalid) || continue
+        origin=(;kind=:discovery_source,definition,material,published=index.generation+1)
+        register_consumer!(index,id,origin;reads)
         push!(sources,(;definition,material))
     end
     return sources
 end
 
 function available_discovery_sources(index,excluded;groups=nothing)
-    result=NamedTuple[]
-    blocked=collect(String,excluded)
-    for family in (:numeric_guard,:count_decoder)
-        id=method_owner(family)
-        row=get(index.owners,id,nothing)
-        (isnothing(row) || id in index.invalid ||
-            any(ref->!outside_confirmation_sources(groups,ref,blocked),row.reads)) && continue
-        source=row.origin.material
-        response_digest(source)==row.origin.definition || error("Discovery source changed after publication")
-        push!(result,source)
-        append!(blocked,row.reads)
+    # Choose a pair only after excluding the held-out window and grouping
+    # repeated confirmations. A locally oldest source need not admit a mate.
+    families=Dict("numeric_guard"=>NamedTuple[],"count_decoder"=>NamedTuple[])
+    footprint(refs)=Set(confirmation_group(groups,r) for r in refs)
+    blocked=footprint(excluded)
+    for (id,row) in index.owners
+        get(row.origin,:kind,nothing)==:discovery_source || continue
+        (id in index.invalid || !isdisjoint(row.reads,index.invalid)) && continue
+        used=footprint(row.reads)
+        isdisjoint(used,blocked) || continue
+        push!(families[row.origin.material.family],(;row.origin,used))
     end
-    return result
+    for pool in values(families)
+        sort!(pool;by=t->(get(t.origin,:published,0),t.origin.definition))
+    end
+    function original(t)
+        response_digest(t.origin.material)==t.origin.definition || error("Discovery source changed after publication")
+        return t.origin.material
+    end
+    left,right=families["numeric_guard"],families["count_decoder"]
+    for a in left, b in right
+        isdisjoint(a.used,b.used) && return NamedTuple[original(a),original(b)]
+    end
+    pool=isempty(left) ? right : left
+    return isempty(pool) ? NamedTuple[] : NamedTuple[original(first(pool))]
 end
 
 reduce_answers(mode,answers)=mode==:all ? all(answers) : any(answers)
@@ -294,29 +305,35 @@ function check_preservation_program(candidate,needs,strategies)
     end
 end
 
-"""Compare the frozen converter and the lower solver independently. All
-arms consume the same raw records. Only the method-only arm feeds diagnosis.
-These are computation comparisons, not counterfactual game trajectories."""
-function compare_discovery_transfer(learned,needs,strategies;max_work=10000)
+function run_preservation(learned,needs,strategies;kwargs...)
+    start=time_ns()
+    proof=generate_cover_program(learned,needs,strategies,[s.event for s in strategies];kwargs...) do candidate
+        check_preservation_program(candidate,needs,strategies)
+    end
+    return (;proof,elapsed_ns=Int(time_ns()-start))
+end
+
+"""Run controls only after freezing the primary result. Reuse the exact
+measurement if the default-order arm was already the primary computation."""
+function compare_discovery_transfer(learned,needs,strategies;max_work=10000,reference=nothing)
     grammar=(;version=1,programs=[(;op,outer=:all,inner=:any) for op in (:equal,:different)],sources=String[])
     cold=(;status=:generated,method=grammar,definition=response_digest(grammar))
     results=NamedTuple[]
-    primary=nothing
+    baseline=nothing
     for (method,lower,reverse_order) in ((false,false,false),(false,true,false),(true,false,false),
                                          (true,true,false),(true,false,true))
-        start=time_ns()
-        run=generate_cover_program(method ? learned : cold,needs,strategies,[s.event for s in strategies];
-                max_work,lower=lower ? learned.lower : (),reverse_order) do candidate
-            check_preservation_program(candidate,needs,strategies)
-        end
-        elapsed_ns=Int(time_ns()-start)
-        method && !lower && !reverse_order && (primary=run)
+        standard=method && !lower && !reverse_order
+        measured=standard && !isnothing(reference) ? reference :
+            run_preservation(method ? learned : cold,needs,strategies;
+                max_work,lower=lower ? learned.lower : (),reverse_order)
+        run=measured.proof
+        standard && (baseline=run)
         chosen=isnothing(run.solution) ? nothing : run.solution.program
         transfer=unique([r.source for p in run.paths for r in get(p,:routes,())])
         push!(results,(;method,lower,reverse_order,run.status,run.work,run.executions,
-            attempts=length(run.paths),transfer,chosen,elapsed_ns))
+            attempts=length(run.paths),transfer,chosen,measured.elapsed_ns))
     end
-    return (;primary,results)
+    return (;baseline,results)
 end
 
 function discover_preservation(learned,needs,strategies;previous=nothing,cohort=nothing)
@@ -324,17 +341,23 @@ function discover_preservation(learned,needs,strategies;previous=nothing,cohort=
     if learned.status!=:generated || isempty(needs) || isempty(strategies) || any(s->isnothing(s.menu),strategies)
         return (;result=fallback(),audit=(;status=:not_triggered,reason=learned.status))
     end
-    comparison=compare_discovery_transfer(learned,needs,strategies)
-    proof=comparison.primary
+    order=learn_method_order(learned,previous,cohort,strategies)
+    use_order=order.status==:generated
+    primary=use_order ? :learned_order : :default_order
+    measured=run_preservation(learned,needs,strategies;order=use_order ? order : nothing)
+    proof=measured.proof
+    result=if proof.status==:verified
+        cover=proof.solution.cover
+        (;status=cover.status==:covered ? "new_requirement" : "reuse_available",cover)
+    else
+        fallback()
+    end
+    comparison=compare_discovery_transfer(learned,needs,strategies;reference=use_order ? nothing : measured)
     audit=(;learned.definition,learned.method,proof.status,proof.paths,proof.executions,proof.work,
-        comparison=comparison.results)
+        primary,measured.elapsed_ns,producer=proof.status==:verified ? primary : :fallback,comparison=comparison.results)
     if !isnothing(previous)
-        order=learn_method_order(learned,previous,cohort,strategies)
-        rewrite=compare_method_order(learned,order,needs,strategies,proof)
+        rewrite=order_comparison(order,measured,comparison.baseline)
         audit=merge(audit,(;rewrite))
     end
-    proof.status==:verified || return (;result=fallback(),audit)
-    cover=proof.solution.cover
-    result=(;status=cover.status==:covered ? "new_requirement" : "reuse_available",cover)
     return (;result,audit)
 end

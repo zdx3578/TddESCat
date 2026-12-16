@@ -155,6 +155,21 @@ class TransferTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             checked_discovery_window(self.body)
 
+    def test_verified_primary_cannot_be_replaced_by_the_comparison_arm(self):
+        self.body["discovery"]["version"] = 2
+        self.audit.update(primary="default_order", producer="default_order", elapsed_ns=1)
+        checked_discovery_window(self.body)
+        self.audit["producer"] = "learned_order"
+        with self.assertRaises(ValueError):
+            checked_discovery_window(self.body)
+        self.audit.update(primary="learned_order", rewrite=dict(order={}, elapsed_ns=1, status="verified",
+                          work=1, executions=1, paths=self.audit["paths"]))
+        self.audit["comparison"][2].update(work=2, attempts=4)
+        checked_discovery_window(self.body)
+        self.audit["work"] = 2
+        with self.assertRaises(ValueError):
+            checked_discovery_window(self.body)
+
     def test_hidden_strategy_is_not_a_new_requirement(self):
         self.audit["paths"][0]["program"]["recovery"] = "strategy"
         with self.assertRaises(ValueError):

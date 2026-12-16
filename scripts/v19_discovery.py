@@ -385,7 +385,8 @@ def checked_discovery_window(body):
     if discovery is None:
         return
     rows = body["interventions"]
-    if (discovery["version"] != 1 or body["phase"] != "settled" or body["frozen"]
+    if (type(discovery["version"]) is not int or discovery["version"] not in (1, 2)
+            or body["phase"] != "settled" or body["frozen"]
             or len(rows) != len(discovery["obligations"])):
         raise ValueError("Discovery is outside a settled learning window")
     for original, reported in zip(rows, discovery["obligations"], strict=True):
@@ -399,7 +400,7 @@ def checked_discovery_window(body):
     sources = checked_discovery_sources(discovery.get("sources", []), {r["event"] for r in rows})
     if (discovery["learning"] == "generated") != (len(sources) == 2):
         raise ValueError("Insufficient prior source families for a discovery claim")
-    checked_transfers(body["preservation_problems"], discovery["methods"], sources)
+    checked_transfers(body["preservation_problems"], discovery["methods"], sources, discovery["version"])
 
 
 def checked_menu_transfer(body, groups):
@@ -433,7 +434,7 @@ def checked_menu_transfer(body, groups):
                             status=status, cover=cover))
     if targets != menu["problems"]:
         raise ValueError("The held-out tasks no longer enumerate the public menus")
-    checked_transfers(targets, menu["methods"], sources)
+    checked_transfers(targets, menu["methods"], sources, discovery.get("version", 1))
     for lane, methods in ((targets, menu["methods"]), (body["preservation_problems"], discovery["methods"])):
         for target, result in zip(lane, methods, strict=True):
             proof = result["audit"]
@@ -441,7 +442,7 @@ def checked_menu_transfer(body, groups):
                 checked_ablation(target, proof, discovery["sources"])
 
 
-def checked_transfers(problems, methods, sources):
+def checked_transfers(problems, methods, sources, version=1):
     from tests.bench.v14_computation_process import digest
 
     for row, result in zip(problems, methods, strict=True):
@@ -451,7 +452,7 @@ def checked_transfers(problems, methods, sources):
         triggered = bool(len(sources) == 2 and row["needs"] and row["strategies"]
                          and all(s["menu"] is not None for s in row["strategies"]))
         if not triggered:
-            if audit["status"] != "not_triggered":
+            if audit["status"] != "not_triggered" or "primary" in audit or "producer" in audit:
                 raise ValueError("Claimed a discovery without a readable target")
             continue
         expected = dict(op="different", outer="all", inner="any")
@@ -459,13 +460,27 @@ def checked_transfers(problems, methods, sources):
         if audit["method"] != method or audit["definition"] != digest(method):
             raise ValueError("Transferred method changed its sources or quantifiers")
         arms = audit["comparison"]
+        reference = arms[2] if len(arms) == 5 else {}
+        if version == 2:
+            rewritten = "order" in audit.get("rewrite", {})
+            primary = "learned_order" if rewritten else "default_order"
+            producer = primary if audit["status"] == "verified" else "fallback"
+            if rewritten:
+                reference = audit["rewrite"]
+            if (audit.get("primary") != primary or audit.get("producer") != producer
+                    or type(audit.get("elapsed_ns")) is not int or audit["elapsed_ns"] < 0
+                    or audit["elapsed_ns"] != reference.get("elapsed_ns")):
+                raise ValueError("The measured primary search lost its producer")
+        elif "primary" in audit or "producer" in audit:
+            raise ValueError("Legacy comparisons cannot claim primary adoption")
         design = [(False, False, False), (False, True, False), (True, False, False),
                   (True, True, False), (True, False, True)]
         if ([(a["method"], a["lower"], a["reverse_order"]) for a in arms] != design
                 or any(a["elapsed_ns"] < 0 or a["work"] < 0 or a["executions"] > a["attempts"]
                        or not set(a["transfer"]) <= (set(sources) if a["lower"] else set()) for a in arms)
-                or arms[2]["status"] != audit["status"] or arms[2]["work"] != audit["work"]
-                or arms[2]["attempts"] != len(audit["paths"]) or arms[2]["executions"] != audit["executions"]):
+                or reference["status"] != audit["status"] or reference["work"] != audit["work"]
+                or reference.get("attempts", len(reference.get("paths", ()))) != len(audit["paths"])
+                or reference["executions"] != audit["executions"]):
             raise ValueError("Invalid transfer comparison or missing control arm")
         program = dict(**expected, left=["action", "id"], right=["menu"], quantifier="all", recovery="requirement")
         accepted = [p["program"] for p in audit["paths"] if p["accepted"]]
@@ -496,6 +511,10 @@ def discovery_window_report(body):
                             rewrite=dict(Counter(r["status"] for r in rewrites)),
                             same_recovery=sum(r.get("same_result") is True for r in rewrites),
                             rewritten_work=sum(r.get("work", 0) for r in rewrites))
+        if d.get("version") == 2:
+            result[name].update(producers=dict(Counter(a.get("producer", "not_triggered") for a in audits)),
+                                primary_work=sum(a.get("work", 0) for a in audits),
+                                primary_elapsed_ns=sum(a.get("elapsed_ns", 0) for a in audits))
     rows = [r.get("discovery") or {} for r in body["interventions"]]
     categories = [r["category"] for r in rows if "category" in r]
     if categories:

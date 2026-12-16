@@ -24,6 +24,11 @@ using TddESCat, Test
     method=T.discover_cover_method(sources)
     @test method.status==:generated && only(method.method.programs)==(;op=:different,outer=:all,inner=:any)
     @test T.discover_cover_method(T.available_discovery_sources(index,["second"])).status==:insufficient_sources
+    trace=Base.structdiff(only(second_use).material,(;event="second"))
+    copied=T.DependencyIndex()
+    published=T.publish_discovery_traces!(copied,Dict(:count_decoder=>trace),"fresh";before="pre")
+    @test only(published).material.reads==["pre"]
+    @test isempty(T.available_discovery_sources(copied,["pre"]))
     @test T.discover_cover_method([sources[1],merge(sources[2],(;event="first"))]).status==:insufficient_sources
     needs=[(;action=Dict("id"=>i),scope="unseen") for i in 1:3]
     strategies=[(;menu=[1,2],event="a"),(;menu=[2,3],event="b")]
@@ -121,11 +126,23 @@ end
     index=T.DependencyIndex()
     @test length(capture(1))==2
     @test length(T.available_discovery_sources(index,[]))==1
-    @test isempty(capture(2))
-    @test length(capture(3))==1
+    @test length(capture(2))==2
+    @test length(capture(3))==2
+    @test isempty(capture(3))
     traces=T.available_discovery_sources(index,[])
     @test length(traces)==2 && isempty(intersect(traces[1].reads,traces[2].reads))
     @test length(traces[1].proof.selected)==1 && length(traces[2].proof.selected)==2
     @test T.discover_cover_method(traces).status==:generated
     @test length(T.available_discovery_sources(index,["s0"]))==1
+    groups=Dict("s0"=>"same","s3"=>"same")
+    @test length(T.available_discovery_sources(index,[];groups))==1
+    @test length(capture(4))==2
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(index))))
+    pair=T.available_discovery_sources(restored,[];groups)
+    @test [s.event for s in pair]==["s2","s4"]
+    @test length(T.available_discovery_sources(restored,["s2"];groups))==1
+    T.invalidate_dependents!(restored,["s0"])
+    @test T.available_discovery_sources(restored,[];groups)==pair
+    T.invalidate_dependents!(restored,["s2"])
+    @test length(T.available_discovery_sources(restored,[];groups))==1
 end

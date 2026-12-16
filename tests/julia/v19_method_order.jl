@@ -17,15 +17,29 @@ using Test, TddESCat
     @test method.transport.status==:extended
     @test T.discover_cover_method([sources[1],merge(sources[2],(;reads=["l"]))]).status==:insufficient_sources
     needs=[(;action=Dict("id"=>i)) for i in 1:3]
-    strategies=[(;menu=[1,2],event="a",group="A"),(;menu=[2,3],event="b",group="B")]
+    strategy(menu,event)=(;menu,event,group=uppercase(event),before="pre"*event,prior_group="prior"*event)
+    strategies=[strategy([1,2],"a"),strategy([2,3],"b")]
     training=T.discover_preservation(method,needs,strategies)
     previous=T.parse_json(T.JSON.json((;id="window",phase="settled",preservation_problems=[(;cohort="past",strategies)],
         discovery=(;learning="generated",methods=[(;cohort="past",training.audit)]))))
-    held=[(;menu=[2,3],event="c",group="C"),(;menu=[1,3],event="d",group="D")]
+    held=[strategy([2,3],"c"),strategy([1,3],"d")]
     test=T.discover_preservation(method,needs,held;previous,cohort="held")
     rewrite=test.audit.rewrite
     @test rewrite.status==:verified && rewrite.same_result
-    @test rewrite.work<test.audit.work && rewrite.executions<=test.audit.executions
+    @test training.audit.producer==training.audit.primary==:default_order
+    @test test.audit.producer==test.audit.primary==:learned_order
+    @test test.audit.work==rewrite.work<test.audit.comparison[3].work
+    @test test.audit.paths==rewrite.paths && test.audit.elapsed_ns==rewrite.elapsed_ns
+    @test test.result==T.preservation_problem(needs,held)
+    @test length(rewrite.reference_paths)==4 && only(test.audit.paths).accepted
+    missing=[(;event="free",group="free")]
+    @test T.learn_method_order(method,previous,"held",missing).status==:insufficient_history
+    overlap=[merge(first(held),(;prior_group="A"))]
+    @test T.learn_method_order(method,previous,"held",overlap).status==:insufficient_history
+    third=T.parse_json(T.JSON.json((;id="second",phase="settled",preservation_problems=[(;cohort="held",strategies=held)],
+        discovery=(;learning="generated",methods=[(;cohort="held",test.audit)]))))
+    next=T.discover_preservation(method,needs,[strategy([2],"e")];previous=third,cohort="later")
+    @test next.audit.producer==:learned_order && next.audit.rewrite.order.material.window=="second"
     @test only(rewrite.paths).accepted && isnothing(only(rewrite.paths).source)
     @test Set(r.field for r in rewrite.order.material.witnesses)==Set(["quantifier","recovery"])
     @test T.learn_method_order(method,previous,"past",held).status==:insufficient_history

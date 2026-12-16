@@ -8,7 +8,7 @@ function measure_window(interventions,groups,source_index,previous,number)
     sources=T.available_discovery_sources(source_index,excluded;groups)
     learned=T.discover_cover_method(sources)
     menu=T.menu_transfer(interventions,learned,previous,groups)
-    discovery=(;menu,sources,learning=learned.status,methods=[])
+    discovery=(;version=2,menu,sources,learning=learned.status,methods=[])
     return (;id=last(interventions).event,phase="settled",start_step=number-length(interventions)+1,
         end_step=number,discovery,interventions,preservation_problems=[])
 end
