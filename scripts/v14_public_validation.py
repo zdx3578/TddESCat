@@ -13468,7 +13468,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 if discovery_step is None:
                     raise ValueError("The typed binding reader lacks an audited action category")
                 discovery_step["recursive_service"] = recursive_service_step(
-                    decision, check, event, binding_methods.audit[-1])
+                    decision, check, event, binding_methods.audit[-1], prior=prior, response=response)
             if discovery_step is not None:
                 discovery_steps.append(discovery_step)
             if action_object_version:

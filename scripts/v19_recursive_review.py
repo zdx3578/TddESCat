@@ -85,7 +85,7 @@ def retry_priority_comparison(arb):
                 command_changed=other["action"] != leader["action"])
 
 
-def contact_use(decision, check, event):
+def contact_use(decision, check, event, *, prior=None, response=None):
     """Use only after checked_contact_candidates has reconstructed the complete training relation."""
     arb = decision.get("task_arbitration") or {}
     model = decision.get("contact_candidate")
@@ -108,6 +108,21 @@ def contact_use(decision, check, event):
                   paid=paid, endpoint=endpoint, destination=model["destination"], first_landing=observed,
                   matched=None if observed is None else observed == model["destination"],
                   outcome=sample.get("outcome"), selected_at=model["contact"]["selected_at"])
+    if prior is not None and response is not None:
+        before = event["before_ref"]
+        origin = model["role"]
+        terminal_from = origin if model["executes_contact"] else model["terminal_contact_step"]["from"]
+        if sample and (sample["event"] != event["event_id"] or sample["before"] != before
+                       or sample["point"] != result["point"] or sample["origin"] != origin
+                       or sample["action"] != trial["terminal"] or sample["role"] != trial["role"]
+                       or sample["context"] != model["contact"]["context"]
+                       or sample["site"]["value"] != model["contact"]["site"]["value"]
+                       or sample["site"]["field"] != model["contact"]["site"]["field"]
+                       or sample["field"] != model["contact"]["field"]):
+            raise ValueError("Contact result belongs to another intervention or visual binding")
+        result.update(before=before, origin=origin, current=trial["current"], terminal_from=terminal_from,
+                      after=actual.get("after") if actual else None, level=prior["levels_completed"],
+                      level_after=response["levels_completed"])
     if retry:
         rows = [r for r in conditions["occurrences"] if r["event"] in retry["sources"]]
         if (not rows or sorted(r["event"] for r in rows) != retry["sources"] or
@@ -120,7 +135,66 @@ def contact_use(decision, check, event):
     return result
 
 
-def recursive_service_step(decision, check, event, binding):
+def follow_contact_retries(events, contacts):
+    """Follow one paid launch across its contiguous, independently checked receipts."""
+    results = []
+    path = start = last = None
+    fixed = ("binding", "point", "terminal", "terminal_from", "selected_at", "signature", "level")
+    for step, ref in enumerate(events, 1):
+        c = contacts.get(ref)
+        if path is not None and (not c or not c["paid"] or not c.get("current") or
+                                 c["before"] != last["event"] or c["origin"] != last["after"] or
+                                 any(c[k] != start[k] for k in fixed)):
+            path.update(status="interrupted", stopped_at=step)
+            path = None
+        if c and "priority" in c and c["paid"] and "before" in c:
+            if path is not None or c["before"] != c["selected_at"] or not c["current"] or not c.get("rejections"):
+                raise ValueError("Retry launch is not a new paid condition")
+            start = c
+            path = dict(start=step, event=ref, binding=c["binding"], selected_at=c["selected_at"],
+                        sources=[r["event"] for r in c["rejections"]], point=c["point"], signature=c["signature"],
+                        terminal=c["terminal"], terminal_from=c["terminal_from"], preparation=[], status="open")
+            results.append(path)
+        if path is None:
+            continue
+        if c["event"] != ref or c["step"] != step:
+            raise ValueError("Retry lost the order of paid actions")
+        if c["endpoint"]:
+            if (c["action"] != {"id": start["terminal"]} or c["origin"] != start["terminal_from"]
+                    or c["destination"] != start["point"]):
+                raise ValueError("Terminal retry changed its frozen intervention")
+            if c["outcome"] is not None and (c["outcome"] not in ("entered", "blocked", "progress")
+                                              or (c["outcome"] == "progress") != (c["level_after"] > c["level"])):
+                raise ValueError("Terminal retry contradicts the public result")
+            path.update(endpoint=step, endpoint_event=ref, level=c["level"], level_after=c["level_after"],
+                        status=c["outcome"] or "unobserved")
+            path = None
+        elif c["matched"] is True and c["after"] == c["destination"] and c["level_after"] == c["level"]:
+            path["preparation"].append(step)
+            last = c
+        else:
+            path.update(status="preparation_failed", stopped_at=step)
+            path = None
+    return results
+
+
+def retry_summary(events, contacts):
+    retries = [c for c in contacts.values() if "priority" in c]
+    paths = follow_contact_retries(events, contacts)
+    summary = dict(priority_changes=sum(c["priority"]["command_changed"] for c in retries),
+                   paid_retries=sum(c["paid"] for c in retries),
+                   terminal_retries=sum("endpoint" in p for p in paths) +
+                   sum(c["endpoint"] for c in retries if "before" not in c))
+    # Do not retrofit a route onto a historical summary without frame and
+    # predecessor witnesses. Its original counters remain reproducible.
+    if paths:
+        summary.update(retry_paths=paths, verified_terminal_retries=sum(
+            p["status"] in ("entered", "blocked", "progress") for p in paths),
+            retry_progress=sum(p["status"] == "progress" for p in paths))
+    return summary
+
+
+def recursive_service_step(decision, check, event, binding, *, prior=None, response=None):
     if binding["event"] != event["event_id"] or event["completion"] != "confirmed":
         raise ValueError("Recursive service lost its confirmed intervention")
     key = action_key(event["action"])
@@ -144,7 +218,7 @@ def recursive_service_step(decision, check, event, binding):
                           candidates=len(witness["origins"]), readouts=len(receipts),
                           outcomes=[a["status"] for a in receipts]))
     return dict(binding=binding, eligible=eligible, previous=prior, role_readouts=roles,
-                contact=contact_use(decision, check, event))
+                contact=contact_use(decision, check, event, prior=prior, response=response))
 
 
 def recursive_report(steps):
@@ -208,10 +282,8 @@ def recursive_report(steps):
             stage[r["stage"]] += 1
             families.append(dict(step=i, **r))
     held = [r for r in comparisons if r["phase"] == "holdout"]
-    retries = [c for c in contacts.values() if "priority" in c]
     return dict(actions=len(events), trials=dict(trials), phases=dict(phases), methods=list(methods.values()),
-                contacts=list(contacts.values()), priority_changes=sum(c["priority"]["command_changed"] for c in retries),
-                paid_retries=sum(c["paid"] for c in retries), terminal_retries=sum(c["endpoint"] for c in retries),
+                contacts=list(contacts.values()), **retry_summary(events, contacts),
                 comparisons=comparisons, holdouts=len(held), new_on_holdout=sum(r["new_solution"] for r in held),
                 lost_on_holdout=sum(r["lost"] for r in held), comparison_work=dict(work),
                 withdrawals=withdrawals, coverage_reads=consumption,

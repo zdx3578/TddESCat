@@ -1,6 +1,6 @@
 import unittest
 
-from scripts.v19_recursive_review import recursive_report, recursive_service_step
+from scripts.v19_recursive_review import recursive_report, recursive_service_step, retry_summary
 
 
 class RecursiveReview(unittest.TestCase):
@@ -43,6 +43,34 @@ class RecursiveReview(unittest.TestCase):
         self.assertEqual(step["role_readouts"][0]["readouts"], 0)
         with self.assertRaises(ValueError):
             recursive_service_step(decision, self.check, dict(event, completion="pending"), self.binding)
+
+    def test_terminal_receipt_is_linked_through_exact_preparations(self):
+        start = dict(event="start", before="signal", selected_at="signal", step=2, binding="x", current=True,
+                     signature=15, point=[1, 0], terminal_from=[1, 1], terminal=1, priority=dict(command_changed=False),
+                     rejections=[dict(event="blocked", signature=13)], paid=True, endpoint=False, level=0,
+                     level_after=0, matched=True, origin=[2, 2], after=[2, 1], destination=[2, 1], action={"id": 1})
+        hop = dict(start, event="hop", before="start", step=3, origin=[2, 1], after=[1, 1], destination=[1, 1])
+        del hop["priority"], hop["rejections"]
+        end = dict(hop, event="end", before="hop", step=4, endpoint=True, origin=[1, 1], destination=[1, 0],
+                   after=None, matched=None, outcome="progress", level_after=1)
+        events = ["signal", "start", "hop", "end"]
+
+        def run(last=end, middle=hop, order=events):
+            return retry_summary(order, dict(start=start, hop=middle, end=last))
+
+        self.assertEqual(run(order=events[:3])["retry_paths"][0]["status"], "open")
+        result = run()
+        self.assertEqual(result["terminal_retries"], 1)
+        self.assertEqual(result["retry_paths"][0]["preparation"], [2, 3])
+        self.assertEqual(result["retry_progress"], 1)
+        self.assertEqual(run(dict(end, outcome=None))["verified_terminal_retries"], 0)
+        self.assertEqual(run(dict(end, outcome="blocked", level_after=0))["retry_progress"], 0)
+        for change in (dict(paid=False), dict(selected_at="x"), dict(origin=[5, 5]), dict(current=False),
+                       dict(before="old"), dict(binding="y"), dict(signature=13), dict(after=[4, 5])):
+            self.assertEqual(run(middle=dict(hop, **change))["terminal_retries"], 0)
+        for change in (dict(action={"id": 2}), dict(level_after=0), dict(destination=[9, 9])):
+            with self.assertRaises(ValueError):
+                run(dict(end, **change))
 
     def test_changed_priority_is_not_a_second_terminal_receipt(self):
         contact = dict(binding="binding", signature=1, point=[2, 3], terminal=1, event="first",
