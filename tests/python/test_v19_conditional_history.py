@@ -3,10 +3,52 @@
 from copy import deepcopy
 import unittest
 
-from scripts.v19_conditional_history import checked_tree, paid_history_continuation
+from scripts.v19_conditional_history import checked_tree, history_record, history_report, paid_history_continuation
 
 
 class ConditionalHistoryTests(unittest.TestCase):
+    def test_consecutive_branch_and_held_out_leaf_are_one_trial(self):
+        first = dict(definition="same", before="root", paid=[], node=1, rank=2, next=2, next_rank=1, confirmation_group="g1",
+                     training=["earlier"], key="a", outside=True, actual="shared", served=True,
+                     selected=False, outcome="history_branch_observed", action=dict(id=1), dispatched=dict(id=1))
+        last = dict(first, before="e1", paid=["e1"], node=2, rank=1, next=3, next_rank=0, confirmation_group="g2",
+                    selected=True, outcome="history_program_supported", actual="identified")
+        a = dict(event="e1", conditional_history=first)
+        b = dict(event="e2", conditional_history=last)
+        pending = history_report([a])
+        self.assertEqual(pending["trials"][0]["status"], "pending")
+        self.assertEqual(pending["supported_trials"], 0)
+        solved = history_report([a, b])
+        self.assertEqual([solved[k] for k in ("offered_nodes", "served_nodes", "selected_nodes",
+                         "paid_continuations", "supported_trials")], [2, 2, 1, 1, 1])
+        self.assertEqual(history_report([a, {}])["interrupted_trials"], 1)
+        missed = dict(last, outcome="not_served", selected=False, served=False, outside=None, actual=None,
+                      next=None, next_rank=None, dispatched=dict(id=2))
+        interrupted = history_report([a, dict(b, conditional_history=missed)])
+        self.assertEqual((interrupted["interrupted_trials"], interrupted["paid_continuations"]), (1, 0))
+        for change in (dict(definition="other"), dict(paid=["older"]), dict(training=[]),
+                       dict(outside=False), dict(next_rank=1), dict(actual=None), dict(key="b"),
+                       dict(before="older"), dict(node=3), dict(dispatched=dict(id=3)), dict(confirmation_group="g1")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                history_report([a, dict(b, conditional_history=dict(last, **change))])
+        with self.assertRaises(ValueError):
+            history_report([a, {}, b])
+
+    def test_accompanying_observation_cannot_claim_another_node(self):
+        o = dict(material=self.program, paid=[], node=1, definition="tree", before="e13", key="k")
+        trial = dict(question="q", action=dict(id=2), subject=[o], control=False)
+        arb = dict(choice=dict(question="different"), served=["q"], ready=["q"])
+        event = dict(action=trial["action"], before_ref="e13")
+        observed = dict(definition="tree", node=1, next=2, outside=True, actual="a")
+        settlement = ("resolved", "history_branch_observed")
+        row = history_record(arb, trial, event, settlement, observed)
+        self.assertTrue(row["served"] and not row["selected"])
+        self.assertNotIn("comparison", row)
+        with self.assertRaises(ValueError):
+            history_record(arb, trial, event, settlement, dict(observed, node=2))
+        with self.assertRaises(ValueError):
+            history_record(arb, trial, event, None, None)
+
     def setUp(self):
         rows = []
 

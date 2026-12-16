@@ -123,3 +123,89 @@ def checked_history_answer(contract, row, event, prior, response, prediction, gr
     if row.get("observed") != observed:
         raise ValueError("History settlement followed an unobserved response")
     return ("resolved" if actual else "pending"), reason
+
+
+def history_record(arb, candidate, event, settlement, observed):
+    """Record one tested node only after its public contract and answer have been checked."""
+    from scripts.v19_context import rank_dependency
+
+    q = candidate["question"]
+    o = candidate["subject"][-1]
+    nodes = {n["id"]: n for n in o["material"]["nodes"]}
+    served = q in arb["served"] and candidate["action"] == event["action"]
+    selected = q == arb["choice"]["question"]
+    ranked = q in arb.get("ranking_ready", arb["ready"])
+    if (selected and not served or served != (settlement is not None) or served != (observed is not None)
+            or o["before"] != event["before_ref"] or candidate["control"] is not False):
+        raise ValueError("History test changed its actual participation")
+    if served and (observed["definition"] != o["definition"] or observed["node"] != o["node"]):
+        raise ValueError("History receipt belongs to a different program or node")
+    successor = observed["next"] if served else None
+    result = settlement[1] if served else "not_served"
+    record = dict(definition=o["definition"], before=o["before"], question=q, key=o["key"],
+                  training=o["material"]["training"], paid=o["paid"], node=o["node"],
+                  rank=nodes[o["node"]]["rank"], next=successor,
+                  next_rank=nodes[successor]["rank"] if successor is not None else None,
+                  action=candidate["action"], dispatched=event["action"], ranking_ready=ranked,
+                  protected=q in arb.get("branch_continuations", ()), selected=selected, served=served,
+                  outcome=result, outside=observed["outside"] if served else None,
+                  actual=observed["actual"] if served else None)
+    if selected:
+        record["comparison"] = rank_dependency(arb, history_question=q)
+    elif not served:
+        record["interruption"] = "different_command" if ranked else "outside_round"
+        if ranked and candidate["action"] == event["action"]:
+            record["interruption"] = "incompatible_service"
+    return record
+
+
+def history_report(steps):
+    """Link consecutive paid branches across windows. A tested leaf is still an experiment."""
+    trials = []
+    active = None
+    for step in steps:
+        row = step.get("conditional_history")
+        if active is not None and not (row and row["paid"]):
+            active["status"] = "interrupted"
+            active = None
+        if not row:
+            continue
+        event = step["event"]
+        current = dict(event=event, **row)
+        if not row["paid"]:
+            if row["node"] != 1 or row["rank"] < 2:
+                raise ValueError("History trial did not start at its original root")
+            active = dict(definition=row["definition"], before=row["before"], nodes=[])
+            trials.append(active)
+        else:
+            if active is None:
+                raise ValueError("History child has no preceding paid branch")
+            previous = active["nodes"][-1]
+            if (row["definition"] != active["definition"] or row["paid"] != [p["event"] for p in active["nodes"]]
+                    or row["key"] != previous["key"] or row["training"] != previous["training"]
+                    or row["before"] != previous["event"] or row["node"] != previous["next"]
+                    or row["rank"] != previous["next_rank"] or event in row["paid"]
+                    or row["outside"] is True and any(row["confirmation_group"] == p["confirmation_group"]
+                                                    for p in active["nodes"])):
+                raise ValueError("History continuation changed its paid path")
+        active["nodes"].append(current)
+        result = row["outcome"]
+        if (row["served"] != (result != "not_served") or row["selected"] and not row["served"]
+                or row["served"] and row["action"] != row["dispatched"]
+                or row["next_rank"] is not None and not 0 <= row["next_rank"] < row["rank"]):
+            raise ValueError("History node changed dispatch or remaining rank")
+        if result in ("history_branch_observed", "history_program_supported"):
+            if (row["outside"] is not True or row["actual"] is None or row["next_rank"] is None
+                    or (row["next_rank"] == 0) != (result == "history_program_supported")):
+                raise ValueError("A training result or intermediate branch was credited as a completed test")
+        if result == "history_branch_observed":
+            active["status"] = "pending"
+        else:
+            active["status"] = "interrupted" if row["paid"] and not row["served"] else result
+            active = None
+    nodes = [n for trial in trials for n in trial["nodes"]]
+    return dict(offered_nodes=len(nodes), served_nodes=sum(r["served"] for r in nodes),
+                selected_nodes=sum(r["selected"] for r in nodes),
+                paid_continuations=sum(bool(r["paid"]) and r["served"] for r in nodes),
+                supported_trials=sum(t["status"] == "history_program_supported" for t in trials),
+                interrupted_trials=sum(t["status"] == "interrupted" for t in trials), trials=trials)

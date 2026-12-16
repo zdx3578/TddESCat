@@ -1236,7 +1236,10 @@ def verify_capture_windows(capture, audit_game, *, compact=False):
         raise ValueError("Revised numerical uses differ from their original window")
     if compact:
         from scripts.v19_action_category import compact_windows
+        from scripts.v19_conditional_history import history_report
         output = compact_windows(capture["public"], report)
+        if output["conditional_history"] != history_report(summary.get("recursive_discovery", ())):
+            raise ValueError("Window and launch audits disagree on the conditional experiment path")
     else:
         output = dict(scope="same_confirmed_prefix", through=report["audited_head"],
                       receipt_chain_sha256=origin["receipt_chain_sha256"],

@@ -686,6 +686,7 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
             raise ValueError("Joint probe is realizable or contains a redundant port")
     results = []
     uses = []
+    history = None
     for p in offers:
         q = p["question"]
         same = p["action"] == event["action"]
@@ -705,10 +706,14 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
                 (c.get("projected_distinction") or {}).get("digest") == p["definition"] for c in candidates)
         if not valid:
             raise ValueError("Delayed experiment changed its frozen definition")
-        if p["kind"] == "conditional_history" and served and verified[q][1] == "history_branch_observed":
-            record = check["question_settlement"]["questions"]
-            observed = next(r["observed"] for r in record if r["question"] == q)
-            if registry is not None:
+        if p["kind"] == "conditional_history":
+            from scripts.v19_conditional_history import history_record
+            observed = (next(r["observed"] for r in check["question_settlement"]["questions"]
+                             if r["question"] == q) if served else None)
+            history = history_record(arb, candidates[0], event, verified[q] if served else None, observed)
+            if served:
+                history["confirmation_group"] = check["coverage"]["confirmation_group"]
+            if registry is not None and history["outcome"] == "history_branch_observed":
                 ref = event["event_id"]
                 registry["conditional_history"] = (p["definition"], observed["next"], ref,
                                                    [*candidates[0]["subject"][-1]["paid"], ref])
@@ -764,6 +769,8 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
                 sources=[s["definition"] for s in sources], history=basis)
     if category is not None:
         step["category"] = category
+    if history is not None:
+        step["conditional_history"] = history
     if policies:
         step.update(family_control=policies)
     if withdrawals:

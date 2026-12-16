@@ -327,15 +327,21 @@ def revision_continuations(offers, eligible, version):
             and p["subject"][-1].get("revision_review") is True}
 
 
-def rank_dependency(arb, *, rebound_only=False):
+def rank_dependency(arb, *, rebound_only=False, history_question=None):
     """Remove the family, or only the selected rebound ticket, before reranking."""
     from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking
 
     if arb.get("action_comparison_version") != 3 or arb.get("service_vote_version") != 1:
         return None
     offers = [p for p in arb["candidates"] if p["ready"]]
-    excluded = {p["question"] for p in offers if p["reason"] == "test_context_transfer"}
-    if rebound_only:
+    if history_question is not None:
+        excluded = {p["question"] for p in offers if p["reason"] == "test_conditional_history"
+                    and p["question"] == history_question == arb["choice"]["question"]}
+        label = "without_history_test"
+    else:
+        excluded = {p["question"] for p in offers if p["reason"] == "test_context_transfer"}
+        label = "without_rebound" if rebound_only else "without_context"
+    if rebound_only and history_question is None:
         excluded &= {p["question"] for p in offers if p["question"] == arb["choice"]["question"]
                      and p["question"] in excluded and "rebound" in p["subject"][-1]}
     ready = set(arb["ranking_ready"])
@@ -347,7 +353,7 @@ def rank_dependency(arb, *, rebound_only=False):
         choice, scope, _ = frozen_offer_ranking(candidates, eligible, arb["service_index"], priority=priority,
                                                 compatible=True, arbitration=arb, check_report=check)
         if check and choice != arb["choice"]:
-            raise ValueError("Could not reproduce the original context experiment ranking")
+            raise ValueError("Could not reproduce the original experiment ranking")
         return dict(action=choice["action"], question=choice["question"], reason=choice["reason"], scope=scope)
 
     actual = rank(offers, ready, True)
@@ -360,7 +366,7 @@ def rank_dependency(arb, *, rebound_only=False):
         # A mandatory service may itself require a withdrawn ticket. There
         # is no alternative decision in that fixed service domain.
         return dict(status="incomparable_service", actual=actual)
-    alternative = {"without_rebound" if rebound_only else "without_context": other}
+    alternative = {label: other}
     return dict(status="compared", actual=actual, **alternative,
                 command_changed=actual["action"] != other["action"],
                 leader_changed=actual["question"] != other["question"],

@@ -1,0 +1,143 @@
+{
+  "scope": "checked_conditional_receipts",
+  "game": "ls20-9607627b",
+  "commit": "9f00a92fa11954d8704cb078fff1eae1a2d203c3",
+  "public": "/home/zdx/github/VSAHDC/.runtime/TddESCat/v19-20261216-114221/ls20-9f00a92/ls20-9607627b/public",
+  "files": {
+    "events/e-b320eabc88f75de1-c000000013.json": "156acc548e214a005c81f6787bbdb413c9bbbd837bad08b323909c054be3d493",
+    "commands/c000000013.json": "c3cdb316fb12ddcbe330f39fa6c8e923b83d5c1b6e84b465a455c4faac384800",
+    "checks/c000000013.json": "3ba86fcae8a427429431853198500b72c5f1dfabae518e2dc24a17a0ae45841b",
+    "decisions/c000000013.json": "64a421b60974f4e204229065fa60a0d9a5e560b62acb431db5fc9ff67cc5b556",
+    "predictions/c000000013.json": "9dbfd141279bc7c4acd4456489fd98b32452e8aaf0ca5c67518aa2fba94a2e29",
+    "events/e-b320eabc88f75de1-c000000014.json": "035c81f3c9a9eacd1f0592d02b67bfaf351cc1fdcfa360d3faed854cd39e90cb",
+    "commands/c000000014.json": "b1ec6e7e56efc8e354be1de9c09fd6840524ff75130498a48ee2eed09da11228",
+    "checks/c000000014.json": "2bed9fa9ab34fb86eaeb7057de8899423fa24a47ca7c3fc053b24ea00d8612a5",
+    "decisions/c000000014.json": "bb86eeefc82278295d6b0c75694cc5eb3da7bda04a6121f299ccae7366900dc5",
+    "predictions/c000000014.json": "a457f39398793ad8d94075ad05bcab1c4fce7568875a0be4379db9c2efae2b08"
+  },
+  "history": {
+    "interrupted_trials": 0,
+    "offered_nodes": 2,
+    "paid_continuations": 1,
+    "selected_nodes": 1,
+    "served_nodes": 2,
+    "supported_trials": 1,
+    "trials": [
+      {
+        "before": "e-b320eabc88f75de1-c000000012",
+        "definition": "b10f3ecdbd827cf236b0f060e2e8b1c9226151cc2614cd93a495ae524db53d9f",
+        "nodes": [
+          {
+            "action": {
+              "id": 1
+            },
+            "actual": "3f8fbdf61a3253c453836101dc85fdcfa905f7c46001ecc8395c30765a5c6029",
+            "before": "e-b320eabc88f75de1-c000000012",
+            "confirmation_group": "e-b320eabc88f75de1-c000000013",
+            "definition": "b10f3ecdbd827cf236b0f060e2e8b1c9226151cc2614cd93a495ae524db53d9f",
+            "dispatched": {
+              "id": 1
+            },
+            "event": "e-b320eabc88f75de1-c000000013",
+            "key": [
+              2,
+              -1,
+              -1
+            ],
+            "next": 2,
+            "next_rank": 1,
+            "node": 1,
+            "outcome": "history_branch_observed",
+            "outside": true,
+            "paid": [],
+            "protected": false,
+            "question": "4769ce6fb5d5e022987e0c4a767cb496d144b6caeddfc460aa4b368924176e12",
+            "rank": 2,
+            "ranking_ready": true,
+            "selected": false,
+            "served": true,
+            "training": [
+              "e-b320eabc88f75de1-c000000002",
+              "e-b320eabc88f75de1-c000000003",
+              "e-b320eabc88f75de1-c000000004",
+              "e-b320eabc88f75de1-c000000005",
+              "e-b320eabc88f75de1-c000000006",
+              "e-b320eabc88f75de1-c000000007",
+              "e-b320eabc88f75de1-c000000008",
+              "e-b320eabc88f75de1-c000000009",
+              "e-b320eabc88f75de1-c000000010",
+              "e-b320eabc88f75de1-c000000011"
+            ]
+          },
+          {
+            "action": {
+              "id": 3
+            },
+            "actual": "892003ef86f0161b569e6ef4355630e191723335e2f418a83d64f01d43b9b282",
+            "before": "e-b320eabc88f75de1-c000000013",
+            "comparison": {
+              "actual": {
+                "action": {
+                  "id": 3
+                },
+                "question": "35fb42571dbb13ad27f1150b85a8082035b65644d4e02712a5dbe288589fc949",
+                "reason": "test_conditional_history",
+                "scope": "d1a26112f2f8a9224ceb4fd32885f667d66c0e557d8ca8301ae6102fa120a435"
+              },
+              "command_changed": true,
+              "leader_changed": true,
+              "scope_changed": true,
+              "status": "compared",
+              "without_history_test": {
+                "action": {
+                  "id": 1
+                },
+                "question": "8e7d0beff56eadffa82b538d802036e2a6ce7c34bdc670facf71c87d8be46bef",
+                "reason": "experiment_on_unknown_visual_effect",
+                "scope": "d88d912422f64fbd3d7f4238821f52de056bd9c0665c6450e79cc0ccd259212f"
+              }
+            },
+            "confirmation_group": "e-b320eabc88f75de1-c000000014",
+            "definition": "b10f3ecdbd827cf236b0f060e2e8b1c9226151cc2614cd93a495ae524db53d9f",
+            "dispatched": {
+              "id": 3
+            },
+            "event": "e-b320eabc88f75de1-c000000014",
+            "key": [
+              2,
+              -1,
+              -1
+            ],
+            "next": 3,
+            "next_rank": 0,
+            "node": 2,
+            "outcome": "history_program_supported",
+            "outside": true,
+            "paid": [
+              "e-b320eabc88f75de1-c000000013"
+            ],
+            "protected": true,
+            "question": "35fb42571dbb13ad27f1150b85a8082035b65644d4e02712a5dbe288589fc949",
+            "rank": 1,
+            "ranking_ready": true,
+            "selected": true,
+            "served": true,
+            "training": [
+              "e-b320eabc88f75de1-c000000002",
+              "e-b320eabc88f75de1-c000000003",
+              "e-b320eabc88f75de1-c000000004",
+              "e-b320eabc88f75de1-c000000005",
+              "e-b320eabc88f75de1-c000000006",
+              "e-b320eabc88f75de1-c000000007",
+              "e-b320eabc88f75de1-c000000008",
+              "e-b320eabc88f75de1-c000000009",
+              "e-b320eabc88f75de1-c000000010",
+              "e-b320eabc88f75de1-c000000011"
+            ]
+          }
+        ],
+        "status": "history_program_supported"
+      }
+    ]
+  }
+}
