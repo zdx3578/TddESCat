@@ -10,7 +10,10 @@ import json
 from pathlib import Path
 
 from scripts.v14_effect_alternatives import ConfirmationGroups, source_assessment
-from scripts.v14_public_validation import checked_contact_candidates, checked_contact_receipt, public_response
+from scripts.v14_public_validation import (
+    checked_contact_candidates, checked_contact_receipt, checked_terminal_visual_offers,
+    checked_visual_continuations, checked_visual_preparation, public_response,
+)
 from scripts.v19_query_cost import verified_bytes
 from scripts.v19_recursive_review import contact_use, retry_summary
 from scripts.v19_spatial_replication import checked_replication
@@ -31,6 +34,7 @@ def audit(public, rows):
         return e, public_response(public, e)
 
     known = set()
+    confirmation = None
     for i, row in enumerate(rows, 1):
         ref = row["event"]
         event, response = receipt(ref)
@@ -50,6 +54,16 @@ def audit(public, rows):
         checked_contact_candidates(decision, prior, known, samples, receipt)
         if check.get("contact_feedback"):
             checked_contact_receipt(samples, event, prior, response, check["contact_feedback"], receipt)
+        if event["prediction_ref"] != event["command_ref"]:
+            raise ValueError("Unexpected prediction for the contact")
+        prediction = json.loads(verified_bytes(public, Path("predictions") / name, event["dispatch"]["prediction_sha256"]))
+        if prior_event["action"]["id"] == 0:
+            confirmation = None
+        checked_visual_continuations(decision, event, prior_event, prior, confirmation,
+                                     required=True, frontier_experiments=True)
+        checked_terminal_visual_offers(decision, event, prior, confirmation)
+        confirmation = checked_visual_preparation(decision, check, prediction, event, prior, response, receipt,
+                                                   frontier_experiments=True)
         c = contact_use(decision, check, event, prior=prior, response=response)
         if c:
             for rejection in c.get("rejections", []):

@@ -491,6 +491,8 @@ end
 # a second observation. It must not silently divert the retry to a third action.
 function contact_retry_witness(spatial,scope;require_binding=false)
     spatial.reason=="experiment_on_contact_relation" || return nothing
+    # Finishing a previously paid preparation cannot launch a second retry.
+    hasproperty(spatial,:visual_terminal_continuation) && return nothing
     contact=get(spatial,:contact,nothing)
     before=get(something(scope,(;)),:before_ref,nothing)
     (isnothing(contact) || isnothing(before) || contact.point!=spatial.frontier ||

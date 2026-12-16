@@ -283,6 +283,18 @@ end
     bound=T.bind_contact_trial(spatial,step,obs)
     retry(s)=T.contact_retry_witness(s,scope;require_binding=true)
     @test retry(bound).sources==["blocked"] && retry(bound).terminal==3
+    @test_throws ErrorException T.bind_contact_trial(spatial,merge(step,(reads=["stale"],)),obs)
+    visual=T.VisualControl()
+    path=T.VisualStep((1,1),point,value,nothing,3,(),:unknown)
+    visual.continuation=T.VisualContinuation([path],step.reason,point,["original";conditions.reads],contact,0)
+    refreshed=T.take_visual_step!(visual,(1,1);checked=["original"])
+    @test count(==("paid"),refreshed.reads)==count(==("original"),refreshed.reads)==1
+    @test refreshed.executes_contact && refreshed.contact==contact
+    direct=T.bind_contact_trial(spatial,refreshed,obs)
+    @test retry(direct).sources==["blocked"]
+    next=T.visual_preparation_step(path)
+    resumed=merge(direct,(visual_terminal_continuation=(;previous=(;event="paid",next),next),))
+    @test isnothing(retry(resumed))
     @test isnothing(T.bind_contact_trial(spatial,merge(step,(terminal_contact_step=(action=1,),)),obs))
     for identity in ("other-role","other-level",nothing)
         modified=merge(only(conditions.occurrences),(binding=identity,))

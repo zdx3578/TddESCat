@@ -5292,6 +5292,12 @@ def checked_contact_candidates(decision, prior, known, samples, receipt):
     reads = set(model["reads"])
     current = decode_value(frame, field) == plan["context"]
     subject = [model["reason"], point] + ([model.get("probe_scope")] if executing else [])
+    continuation = model.get("visual_terminal_continuation")
+    if (offer.get("visual_terminal_continuation") != continuation
+            or continuation is not None and (not executing or plan["selected_at"] != before
+                or continuation["previous"]["event"] != before
+                or continuation["previous"]["next"] != continuation["next"])):
+        raise ValueError("Terminal continuation changed its selection receipt")
     if (kind != "observed" or origin["point"] != model["role"] or point != model["frontier"]
             or trial["terminal"] != terminal or trial["binding"] != binding or trial["current"] is not current
             or terminal not in prior["available_actions"] or terminal != plan["progress"]["action"]
@@ -5320,7 +5326,8 @@ def checked_contact_candidates(decision, prior, known, samples, receipt):
         proof = sorted({ref, s["before"], s["site"]["event"], s["motion_event"]})
         rows.append(dict(event=ref, action=s["action"], point=s["point"], binding=key,
                          signature=previous, admitted=s["outcome"] != "blocked", proofs=[proof]))
-        if (not offer["control"] and model["reason"] == reasons[0] and current and plan["selected_at"] == before
+        if (continuation is None and not offer["control"] and model["reason"] == reasons[0]
+                and current and plan["selected_at"] == before
                 and judgment == "unknown" and ref != before and key == binding
                 and s["outcome"] == "blocked" and previous != now):
             eligible.append(ref)

@@ -86,6 +86,18 @@ class RecursiveReview(unittest.TestCase):
         self.assertEqual(result["retry_paths"][0]["preparation"], [2, 3])
         self.assertEqual(result["retry_progress"], 1)
         self.assertEqual(run(dict(end, outcome=None))["verified_terminal_retries"], 0)
+        refreshed = dict(end, selected_at="hop", continued="confirmation2")
+        linked = dict(hop, continued="confirmation1", prepared="confirmation2")
+        self.assertEqual(run(refreshed, linked)["terminal_retries"], 0)
+        start.update(prepared="confirmation1")
+        verified = run(refreshed, linked)
+        self.assertEqual(verified["retry_progress"], 1)
+        self.assertEqual(verified["retry_paths"][0]["verified_preparation_links"], 2)
+        self.assertEqual(verified["retry_paths"][0]["terminal_selected_at"], "hop")
+        for other in (dict(continued="wrong"), dict(selected_at="old"), dict(current=False)):
+            self.assertEqual(run(dict(refreshed, **other), linked)["terminal_retries"], 0)
+        for other in (dict(prepared="wrong"), dict(selected_at="start"), dict(continued=None)):
+            self.assertEqual(run(refreshed, dict(linked, **other))["terminal_retries"], 0)
         self.assertEqual(run(dict(end, outcome="blocked", level_after=0))["retry_progress"], 0)
         for change in (dict(paid=False), dict(selected_at="x"), dict(origin=[5, 5]), dict(current=False),
                        dict(before="old"), dict(binding="y"), dict(signature=13), dict(after=[4, 5])):

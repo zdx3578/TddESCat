@@ -94,6 +94,7 @@ function bind_contact_trial(model,proposal,observation)
         get(proposal,:executes_contact,false) && return nothing
         return proposal
     end
+    contact.selected_at in proposal.reads || error("Contact selection missing from frozen reads")
     frame=last(observation.frames)
     role=spatial_binding(frame,model)
     role isa NamedTuple && role.point==proposal.role && length(unique(model.role_reads))>=2 || return nothing

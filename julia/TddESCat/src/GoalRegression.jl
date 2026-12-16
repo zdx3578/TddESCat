@@ -266,7 +266,7 @@ function feasible_contact(domain,frame,previous,event;target=nothing,available_a
             continue
         end
         plan = (point,site,context=signal,field=control.field,conditions,progress,selected_at=event)
-        reads = unique([spatial.role_reads;first(range_reads);edge.reads;site.event;conditions.reads;progress.reads])
+        reads = unique([spatial.role_reads;first(range_reads);edge.reads;site.event;conditions.reads;progress.reads;event])
         rank = progress.judgment == :progress ? 0 : 1
         push!(candidates,(;here,action,point,plan,reads,rank))
     end

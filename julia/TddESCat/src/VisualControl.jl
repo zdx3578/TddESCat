@@ -692,7 +692,12 @@ function take_visual_step!(control, here; checked=String[])
     continuation = control.continuation
     step = popfirst!(continuation.steps)
     isempty(continuation.steps) && (control.continuation = nothing)
-    return (id=step.action,reason=continuation.reason,reads=unique([continuation.reads;checked]),role=here,
+    # The terminal plan is refitted on the newly confirmed frame. The old
+    # route evidence alone does not include that selection observation.
+    reads = [continuation.reads;checked]
+    plan = continuation.contact_plan
+    isnothing(plan) || push!(reads,plan.selected_at)
+    return (id=step.action,reason=continuation.reason,reads=unique!(reads),role=here,
         destination=step.to,frontier=continuation.frontier,expected=step.signal_after,
         contact=continuation.contact_plan,executes_contact=!isnothing(step.contact),
         effect_gain=continuation.effect_gain)

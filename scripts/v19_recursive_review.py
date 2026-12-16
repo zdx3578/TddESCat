@@ -3,6 +3,7 @@
 from collections import Counter
 
 from tests.bench.v14_computation_process import action_key
+from tests.bench.v14_numeric_process import digest
 
 
 def window_request_report(windows):
@@ -123,6 +124,24 @@ def contact_use(decision, check, event, *, prior=None, response=None):
         result.update(before=before, origin=origin, current=trial["current"], terminal_from=terminal_from,
                       after=actual.get("after") if actual else None, level=prior["levels_completed"],
                       level_after=response["levels_completed"])
+        # A terminal action refreshes its contact plan at the confirmed site.
+        # Keep both selection identities. Only the sealed visual continuation
+        # may bridge the change, never a coincidentally equal action or point.
+        if paid:
+            confirmation = check.get("visual_preparation_confirmation")
+            if confirmation is not None:
+                result["prepared"] = digest(confirmation)
+            label = "visual_terminal_continuation" if endpoint else "visual_continuation"
+            link = model.get(label)
+            if link is not None:
+                previous, step = link["previous"], link["next"]
+                if (link != offer.get(label) or previous["event"] != before or previous["next"] != step
+                        or step["action"] != event["action"] or step["before"] != origin
+                        or step["landing"] != model["destination"] or step["prepares"] == endpoint
+                        or previous["landing"] != origin or previous["frontier"] != model["frontier"]):
+                    raise ValueError("Contact continuation changed its frozen next step")
+                if offer["ready"] and arb["choice"]["question"] == offer["question"]:
+                    result["continued"] = digest(previous)
     if retry:
         rows = [r for r in conditions["occurrences"] if r["event"] in retry["sources"]]
         if (not rows or sorted(r["event"] for r in rows) != retry["sources"] or
@@ -139,10 +158,15 @@ def follow_contact_retries(events, contacts):
     """Follow one paid launch across its contiguous, independently checked receipts."""
     results = []
     path = start = last = None
-    fixed = ("binding", "point", "terminal", "terminal_from", "selected_at", "signature", "level")
+    fixed = ("binding", "point", "terminal", "terminal_from", "signature", "level")
+    linked = False
     for step, ref in enumerate(events, 1):
         c = contacts.get(ref)
+        if path is not None:
+            linked = bool(linked and c and c.get("continued") and c["continued"] == last.get("prepared"))
+            refreshed = bool(linked and c["endpoint"] and "priority" not in c and c["selected_at"] == c["before"])
         if path is not None and (not c or not c["paid"] or not c.get("current") or
+                                 (c["selected_at"] != start["selected_at"] and not refreshed) or
                                  c["before"] != last["event"] or c["origin"] != last["after"] or
                                  any(c[k] != start[k] for k in fixed)):
             path.update(status="interrupted", stopped_at=step)
@@ -151,6 +175,7 @@ def follow_contact_retries(events, contacts):
             if path is not None or c["before"] != c["selected_at"] or not c["current"] or not c.get("rejections"):
                 raise ValueError("Retry launch is not a new paid condition")
             start = c
+            linked = bool(c.get("prepared"))
             path = dict(start=step, event=ref, binding=c["binding"], selected_at=c["selected_at"],
                         sources=[r["event"] for r in c["rejections"]], point=c["point"], signature=c["signature"],
                         terminal=c["terminal"], terminal_from=c["terminal_from"], preparation=[], status="open")
@@ -166,6 +191,8 @@ def follow_contact_retries(events, contacts):
             if c["outcome"] is not None and (c["outcome"] not in ("entered", "blocked", "progress")
                                               or (c["outcome"] == "progress") != (c["level_after"] > c["level"])):
                 raise ValueError("Terminal retry contradicts the public result")
+            if c["selected_at"] != start["selected_at"]:
+                path.update(terminal_selected_at=c["selected_at"], verified_preparation_links=len(path["preparation"]))
             path.update(endpoint=step, endpoint_event=ref, level=c["level"], level_after=c["level_after"],
                         status=c["outcome"] or "unobserved")
             path = None
