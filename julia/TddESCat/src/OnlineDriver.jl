@@ -1601,6 +1601,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             stationary_spatial_effects,joint_control_receipt,track_joint_validation=effect_dependency_version==8,
             learn_projected_changes=projected_distinction_version>=5,
             history_protocol_learning=get(session_contract,"history_protocol_learning_version",0),
+            context_source_version=get(session_contract,"context_source_version",0),
             effect_read_grouping=get(session_contract,"effect_read_grouping_version",0)==1,
             decision=decision_input,action_object_contract_version,action_object_stability_version,visual_preparation_version,
             arbitration=service_ticket,cognitive_independence,dispatch_scope)

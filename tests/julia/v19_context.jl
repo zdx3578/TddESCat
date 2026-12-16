@@ -62,6 +62,42 @@ using Test, TddESCat
     @test_throws ErrorException T.context_transfer_readings(contracts,nothing,nothing,"res",Dict("id"=>1))
     genuine=T.ReceiptPattern("res",refined.before,0,:continuous,[edits],counts,counts)
     group=Dict("res"=>"test",last(refined.material.training)=>"test")
+    record=Dict{String,Any}("context_source_version"=>1,"recursive_discovery_version"=>6,
+        "future_protocol_version"=>3,"mechanism_version"=>"unrelated")
+    choice=(;action,source=:relation,question=scheduled.question,control=false)
+    bytes=T.JSON.json(Vector{UInt8},record)
+    for content in (bytes,T.content_hash(bytes))
+        dispatch=T.receipt_dispatch_inputs(record,content,refined.before,nothing,choice)
+        ticket=(;dispatch.decision_record,context_source_version=1)
+        raw=T.pack_cognition(ticket)
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(raw)))
+        for original in (ticket,restored)
+            @test T.ticket_context_review(original)
+            @test original.decision_record["future_protocol_version"]==3
+            @test !haskey(original.decision_record,"mechanism_version")
+            for groups in (group,Dict("res"=>"test"))
+                answer=T.context_transfer_readings(contracts,genuine,groups,"res",action;
+                    source_review=T.ticket_context_review(original))[scheduled.question]
+                @test answer.status==:pending && !answer.observed.outside
+                @test answer.reason==(groups===group ? :context_overlap : :context_missing_sources)
+            end
+            @test_throws ErrorException T.ticket_context_review(merge(original,(;decision_record=Dict())))
+            @test_throws ErrorException T.ticket_context_review(merge(original,(;context_source_version=0)))
+        end
+    end
+    @test !T.ticket_context_review((;decision_record=Dict()))
+    mktempdir() do dir
+        store=T.RunStore(dir)
+        id="c000000016"
+        record["command_id"]=id
+        data=T.JSON.json(Vector{UInt8},record)
+        T.atomic_write(T.store_path(store,"decisions",id*".json"),data)
+        digest=T.content_hash(data)
+        frozen=T.receipt_dispatch_inputs(record,digest,refined.before,nothing,choice)
+        @test T.verify_cognitive_decision(store,merge(frozen,(;context_source_version=1));verify_storage=true)===nothing
+        lost=merge(frozen,(;decision_record=Dict("command_id"=>id)))
+        @test_throws ErrorException T.verify_cognitive_decision(store,lost;verify_storage=true)
+    end
     conflict=T.context_transfer_readings(contracts,genuine,group,"res",action)[scheduled.question]
     @test conflict.status==:pending && conflict.reason==:context_overlap
     @test conflict.observed.outcome==:conflict && conflict.observed.review==:recheck_conflict

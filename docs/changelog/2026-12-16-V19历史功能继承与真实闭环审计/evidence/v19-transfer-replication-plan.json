@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "registered": "2026-12-17T01:24:48.267182+08:00",
+  "scope": "independent_offline_projection_transfer",
+  "source": "ticket-0126",
+  "target": "point-retest",
+  "source_column": "context",
+  "target_column": "point",
+  "witnesses": "first two independent induction repairs of source, verify selection then require certified source",
+  "transfer": "each typed column follows the same variable on both sides, restore witnessed binding",
+  "scoring": "all first-use holdout trials of the target point type according to its frozen production groups, never train the transferred program from target verdicts",
+  "baselines": [
+    "cold",
+    "order",
+    "reuse",
+    "unadapted_source"
+  ],
+  "include_revision": "no re-ranking after failure",
+  "withdrawal": "remove a necessary source in a separate derived negative control, demand no output or use",
+  "prior_sha256": "8e8b4e8c53863151628371b351f4270bb4c8271abc2f459b397fd301e6586928",
+  "prior_outcome": "source launch rejected at audit_game, no registered result",
+  "selection": "first two context induction trials from exactly 11 source actions. Publish their frozen prefix before starting target. Never replace an unusable trial.",
+  "build_rule": "same clean ticket fix revision for both, full origin verification required",
+  "source_game": "ls20-9607627b",
+  "target_game": "ft09-0d8bbf25",
+  "source_budget": 20,
+  "target_budget": 16,
+  "exposure": "Previous runs of both games have been inspected. New sessions test reproducibility, not generalization to unseen games."
+}

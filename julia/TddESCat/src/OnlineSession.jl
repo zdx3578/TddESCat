@@ -224,9 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage",
-                 "action_domain_coverage_version", "abstract_query_obligations", "receipt_endpoint_reuse_version",
-                 "action_object_contract_version", "action_object_stability_version",
-                 "history_input_carrier_version", "history_projection_version", "recursive_discovery_version", "discovery_obligations", "discovery_offers")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -234,10 +232,22 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     review=response_field(arbitration_record,:window_history_review,nothing)
     window_history_request=isnothing(review) ? nothing : response_field(review,:request)
     window_history_wait=response_field(arbitration_record,:window_history_wait,nothing)
-    return (;decision_record=Dict(k=>record[k] for k in keys_read if haskey(record,k)),
+    # Preserve protocol selectors even when their consumers are added after
+    # this projection. A mechanism's string identifier is not a protocol.
+    retained=Dict{String,Any}(k=>v for (k,v) in record if k in keys_read ||
+        (endswith(k,"_version") && v isa Int))
+    return (;decision_record=retained,
             decision_sha256=compact ? String(content) : content_hash(content),fit_format=compact ? 2 : 1,
             read_events=isnothing(prediction) ? [before] : prediction.payload["event_reads"],
             choice=chosen,window_history_request,window_history_wait)
+end
+
+function ticket_context_review(ticket)
+    version=get(ticket,:context_source_version,0)
+    version isa Int && version in (0,1) &&
+        get(ticket.decision_record,"context_source_version",0)===version ||
+        error("Context source protocol differs from its frozen ticket")
+    return version==1
 end
 
 struct FrozenReceiptClaims{T} <: AbstractVector{T}
@@ -446,6 +456,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     learned_preparation=get(ticket,:learned_preparation,nothing)
     id = event["command_ref"]
     compact_fit=get(ticket,:fit_format,1)==2
+    review_context_sources=ticket_context_review(ticket)
     learning_changes=compact_fit ? NamedTuple[] : nothing
     decision_record["command_id"] == id && decision_record["action"] == event["action"] &&
         before.event["event_id"] == decision_record["before_ref"] == event["before_ref"] ||
@@ -1119,7 +1130,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     transfers=context_transfer_readings(contracts,after_regions.pattern,confirmations.seen,event["event_id"],
         resulting.observation.action;agenda=get(decision_record,"recursive_discovery_version",0)>=3 ? relations : nothing,
         retain=get(decision_record,"recursive_discovery_version",0)>=4,
-        source_review=get(decision_record,"context_source_version",0)==1)
+        source_review=review_context_sources)
     isempty(transfers) || (public_results=merge(public_results,(;context_transfers=transfers)))
     if get(decision_record,"recursive_discovery_version",0)>=5 && !frozen
         programs=history_program_readings!(relations.transitions.dependencies,contracts,after_regions.pattern,

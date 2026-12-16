@@ -1088,7 +1088,15 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
         path = store_path(store,"decisions",id * ".json")
         content_hash_file(path) == ticket.decision_sha256 ||
             error("Public decision differs from its frozen cognitive ticket")
-        verify_storage && check_decision_blobs(store,read_json(path))
+        if verify_storage
+            record=read_json(path)
+            version=get(record,"context_source_version",0)
+            version isa Int && version in (0,1) &&
+                get(ticket,:context_source_version,0)===version &&
+                get(ticket.decision_record,"context_source_version",0)===version ||
+                error("Recovered context protocol differs from the public decision")
+            check_decision_blobs(store,record)
+        end
     end
     return nothing
 end
