@@ -111,6 +111,7 @@ end
     dispatch(s=retry,c=pending,v=2)=T.task_arbitration(item,s,nothing,nothing,same_command;
         common...,confirmation=c,spatial_start_version=v)
     attempt=dispatch()
+    @test dispatch(retry,pending,3).choice.source==:spatial
     @test attempt.choice.source==:spatial && !attempt.choice.control
     @test attempt.choice.contact_retry.source=="rejected"
     @test only(p.question for p in attempt.candidates if p.source==:repeat_confirmation) ∉ attempt.served
@@ -230,4 +231,29 @@ end
     ordinary=Base.structdiff(resumed.proposal,(visual_continuation=nothing,))
     baseline=T.task_arbitration(current,ordinary,nothing,nothing,nothing;common...,confirmation=repeat)
     @test committed.choice.action==baseline.choice.action==current.action
+end
+
+@testset "最终接触行动前绑定角色，按落点独立结算" begin
+    before=visual_observation(1,2)
+    spatial=T.SpatialLearning()
+    spatial.role=T.ColorCell[(0,0,0x07),(1,0,0x08)]
+    append!(spatial.role_reads,["prior","moved"])
+    step=(;id=1,reason="experiment_on_contact_relation",role=(1,1),destination=(2,1),
+        frontier=(2,1),contact=(point=(2,1),),reads=["now","prior"],executes_contact=true)
+    offer=T.scope_contact_probe(spatial,step,before)
+    @test offer.reads==["prior","moved","now"]
+    @test isnothing(T.spatial_control_use(nothing,spatial,offer,nothing,before))
+    probe=T.spatial_probe_contract(spatial,offer,before,"now")
+    @test probe.forecast.role_reads==spatial.role_reads
+    @test probe.forecast.destination==step.frontier
+    missed=T.spatial_probe_answer(probe,before,visual_observation(1,1))
+    @test (missed.status,missed.reason)==(:resolved,:spatial_destination_refuted)
+    @test missed.observed.final==probe.binding
+    @test T.spatial_probe_answer(probe,before,visual_observation(2,1)).reason==:spatial_destination_supported
+    @test_throws ErrorException T.spatial_probe_answer(probe,before,visual_observation(2,2))
+    @test_throws ErrorException T.scope_contact_probe(spatial,merge(step,(role=(0,0),)),before)
+    @test_throws ErrorException T.scope_contact_probe(spatial,merge(step,(destination=(5,7),)),before)
+    preparation=merge(step,(executes_contact=false,))
+    @test T.scope_contact_probe(spatial,preparation,before)===preparation
+    @test T.scope_contact_probe(spatial,nothing,before)===nothing
 end

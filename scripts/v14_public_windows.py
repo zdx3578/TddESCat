@@ -1158,7 +1158,7 @@ def verify_terminal_diagnoses(report, version):
     return dict(version=version, final_verdicts=len(actions), settled_windows=records)
 
 
-def verify_capture_windows(capture, audit_game, *, compact=False):
+def verify_capture_windows(capture, audit_game, *, compact=False, include_compact=False):
     """Reopen the committed snapshot separately from the terminal case audit."""
     summary = capture["summary"]
     origin = summary["origin"]
@@ -1247,7 +1247,7 @@ def verify_capture_windows(capture, audit_game, *, compact=False):
                            diagnosis=diagnosis.get("id"), publication=diagnosis.get("state")))
     if observed != (summary["numeric_revisions"] or []):
         raise ValueError("Revised numerical uses differ from their original window")
-    if compact:
+    if compact or include_compact:
         from scripts.v19_action_category import compact_windows
         from scripts.v19_conditional_history import history_report
         from scripts.v19_control_lineages import control_report
@@ -1256,11 +1256,15 @@ def verify_capture_windows(capture, audit_game, *, compact=False):
             raise ValueError("Window and launch audits disagree on the conditional experiment path")
         if output["scoped_control"] != control_report(summary.get("recursive_discovery", ())):
             raise ValueError("Window and launch audits disagree on control adoption or withdrawal")
-    else:
-        output = dict(scope="same_confirmed_prefix", through=report["audited_head"],
-                      receipt_chain_sha256=origin["receipt_chain_sha256"],
-                      final_verdicts=report["origin"]["final_verdicts"],
-                      resets=len(report["confirmed_resets"]), windows=result)
+        if completeness:
+            output["terminal_diagnosis"] = completeness
+        if compact:
+            return output
+        compact_report = output
+    output = dict(scope="same_confirmed_prefix", through=report["audited_head"],
+                  receipt_chain_sha256=origin["receipt_chain_sha256"],
+                  final_verdicts=report["origin"]["final_verdicts"],
+                  resets=len(report["confirmed_resets"]), windows=result)
     if completeness:
         output["terminal_diagnosis"] = completeness
-    return output
+    return (output, compact_report) if include_compact else output

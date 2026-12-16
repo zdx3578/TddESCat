@@ -211,7 +211,7 @@ def frozen_history_priority(arbitration):
         if starting!=sorted(opportunities) or not opportunities<=ready:
             raise ValueError("Prospective history opportunity disagrees with the ready public round")
     version=arbitration.get("spatial_start_version",0)
-    if type(version) is not int or version not in (0,1,2) or bool(version)!=("spatial_starts" in arbitration):
+    if type(version) is not int or version not in (0,1,2,3) or bool(version)!=("spatial_starts" in arbitration):
         raise ValueError("Unknown or incomplete spatial experiment start contract")
 
     def service_priority(history):
@@ -235,7 +235,7 @@ def frozen_history_priority(arbitration):
             return history
         commands=[p["action"] for p in offered if p["question"] in (visual or launch)]
         retries={p["contact_retry"]["before"] for p in offered if p["question"] in (visual or launch)
-                 and "contact_retry" in p and version==2}
+                 and "contact_retry" in p and version>=2}
 
         def explicit_control(p):
             if p["source"]=="repeat_confirmation":

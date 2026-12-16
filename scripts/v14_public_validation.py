@@ -5234,7 +5234,7 @@ def checked_spatial_starts(decision, prior, known, version):
         models=[m for m in (decision.get("spatial_experiment"),decision.get("spatial_baseline")) if m and
                 p["action"]=={"id":m["id"]} and p["reason"]==m["reason"] and
                 p.get("subject",[])[:2]==[m["reason"],m.get("frontier")]]
-        if (version!=2 or p["source"]!="spatial" or p.get("control") or not isinstance(witness,dict) or
+        if (version not in (2,3) or p["source"]!="spatial" or p.get("control") or not isinstance(witness,dict) or
                 not any(contact_retry_witness(m,decision["before_ref"],known)==witness for m in models)):
             raise ValueError("Unverified change of contact conditions")
     if not version:
@@ -5342,6 +5342,70 @@ def checked_visual_continuation_answer(contract, row, event, prior, response):
     return ("pending" if status=="unread" else "resolved",prefix+status)
 
 
+def checked_legacy_contact(contract, row, decision, check, prediction, event, prior, response, receipt):
+    """Verify the old unscoped observation's *pending* result. No retrospective forecast."""
+    from scripts.v14_control_qualification import visual_value
+
+    arb = decision.get("task_arbitration") or {}
+    model = decision.get("spatial_experiment") or {}
+    contact = model.get("contact") or {}
+    feedback = check.get("contact_feedback") or {}
+    before = event["before_ref"]
+    point = contact.get("point")
+    subject = ["experiment_on_contact_relation", point]
+    question = semantic_digest(["spatial", subject])
+    action = event["action"]
+    if (arb.get("spatial_start_version") not in (1, 2) or not feedback or not contact
+            or question not in arb.get("spatial_starts", ()) or question not in arb.get("served", ())
+            or model.get("executes_contact") is not True or model.get("probe_scope") is not None):
+        return None
+    if (contract != dict(source="spatial", question=question, subject=subject, reason=subject[0],
+                         before_ref=before, action=action, queries=[], model=None)
+            or set(row) != {"event", "before_ref", "question", "source", "action", "queries",
+                            "status", "reason", "attempted"}
+            or model != prediction.get("spatial_experiment") or model.get("reason") != subject[0]
+            or prediction["predicted_values"].get("question-" + question) != contract
+            or model.get("destination") != point or model.get("frontier") != point
+            or action != {"id": model.get("id")} or action["id"] not in prior["available_actions"]
+            or contact.get("selected_at") != before or before not in model["reads"]
+            or not set(model["reads"]) <= set(prediction["event_reads"])):
+        raise ValueError("Unscoped contact changed its original command or acquisition request")
+    sources = {ref: receipt(ref) for ref in model["reads"]}
+    if any(e["sequence"] >= event["sequence"] for e, _ in sources.values()):
+        raise ValueError("Contact was offered with subsequent observations")
+    templates = [feedback["role"]]
+    checked_spatial_templates(templates, sources)
+    motion = sources.get(feedback["motion_event"])
+    if not motion or motion[0]["before_ref"] not in sources or motion[0]["action"] != action:
+        raise ValueError("Contact lost the original observed motion")
+    def position(frame):
+        bound = spatial_role_binding(frame, templates)[1]
+        return None if bound is None else bound["point"]
+    first = position(sources[motion[0]["before_ref"]][1]["frame"][-1])
+    last = position(motion[1]["frame"][-1])
+    frame = prior["frame"][-1]
+    origin = position(frame)
+    if (not first or not last or first == last or origin != model["role"] or origin is None
+            or [o + b - a for o, a, b in zip(origin, first, last, strict=True)] != point
+            or any(feedback[k] != contact[k] for k in ("point", "field", "site", "context"))
+            or feedback["origin"] != origin or feedback["action"] != action["id"]
+            or feedback["level"] != prior["levels_completed"] or feedback["before"] != before
+            or feedback["event"] != event["event_id"] or feedback["public_state"] != response["state"]):
+        raise ValueError("Contact position or feedback differs from the prior role and command")
+    for field, value in ((contact["field"], contact["context"]), (contact["site"]["field"], contact["site"]["value"])):
+        if visual_value(frame, field) != dict(value, mask=str(value["mask"])):
+            raise ValueError("Contact field differs from the actual predecessor")
+    # No role was bound to the old question. Only recognize the independently
+    # observable, fully stationary continuous trace. It grants no support.
+    if receipt_boundary(event, prior, response) != "continuous" or not response["frame"]:
+        return None
+    if not all(position(f) == origin for f in response["frame"]):
+        return None
+    if feedback["outcome"] != "blocked":
+        raise ValueError("Contact did not report the stationary outcome")
+    return "pending", "needs_observation"
+
+
 def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,receipt):
     from tests.bench.v14_computation_process import action_key, frame_identity
 
@@ -5378,6 +5442,13 @@ def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,
         subject=[reason,frontier,scope]
         question=semantic_digest(["spatial",[*subject,action_key(action)]])
         expected_reason="test_unbound_spatial_action" if forecast is None else "experiment_at_learned_spatial_frontier"
+        if reason in ("experiment_on_contact_relation", "learned_visual_contact"):
+            if ((decision.get("task_arbitration") or {}).get("spatial_start_version") != 3 or
+                    not model or model.get("executes_contact") is not True or not forecast or
+                    (model.get("contact") or {}).get("point") != frontier or forecast["destination"] != frontier
+                    or frontier == q["binding"]["point"] or prediction.get("spatial_experiment") != model):
+                raise ValueError("Contact probe lost its original landing or observation contract")
+            expected_reason=reason
     if (contract["source"]!="spatial" or reason!=expected_reason or
             contract["question"]!=question or contract["subject"]!=subject or q["scope"]!=scope or
             q!=row.get("spatial_probe") or q["before_ref"]!=event["before_ref"] or q["action"]!=action or
@@ -7395,6 +7466,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             expected = checked_spatial_probe(c,row,decision,prediction,event,prior,response,receipt)
         elif visual_answer is not None:
             expected = visual_answer
+        elif (source == "spatial" and c["reason"] == "experiment_on_contact_relation" and
+              receipt is not None and prediction is not None and legal):
+            expected = checked_legacy_contact(c,row,decision,check,prediction,event,prior,response,receipt)
         elif c.get("program_binding") and receipt is not None:
             expected = checked_program_binding(c,program_bindings[c["question"]],event,prior,receipt)
         elif trial := c.get("program_validation"):
@@ -12369,7 +12443,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if action_object_version == 6 and closure_session.get("cognitive_closure_version", 0) < 28:
         raise ValueError("Separated learning evidence requires signed change ledgers")
     spatial_start_version=closure_session.get("spatial_start_version",0)
-    if type(spatial_start_version) is not int or spatial_start_version not in (0,1,2):
+    if type(spatial_start_version) is not int or spatial_start_version not in (0,1,2,3):
         raise ValueError("Unsupported spatial experiment start protocol")
     visual_preparation_version=closure_session.get("visual_preparation_version",0)
     if type(visual_preparation_version) is not int or visual_preparation_version not in (0,1,2):
@@ -13665,6 +13739,10 @@ def publish_v19_report(capture, output):
 
     summary = capture["summary"]
     verified = verify_capture_windows(capture, audit_game, compact=True)
+    write_json(output, verified_v19_report(summary, verified))
+
+
+def verified_v19_report(summary, verified):
     if (verified["recorded_categories"] != summary["actual_actions"]
             or not verified.get("terminal_diagnosis") or summary["learning_discovery_version"] < 5):
         raise ValueError("V19 classification did not cover all ordinary actions")
@@ -13673,7 +13751,7 @@ def publish_v19_report(capture, output):
                     strategy_sha256=summary["effective_strategy_sha256"], progress=summary["observed_progress"],
                     cold_seconds=summary["cost"]["cold_capture_through_close_seconds"],
                     cost={k: v for k, v in summary["cost"].items() if k != "physical_evidence"})
-    write_json(output, verified)
+    return verified
 
 
 def compare(args):
@@ -13760,6 +13838,8 @@ def main():
     verify = sub.add_parser("verify-diagnostic", help="Reopen a completed bounded capture including physical evidence")
     verify.add_argument("--capture", type=Path, required=True)
     verify.add_argument("--output", type=Path, required=True)
+    verify.add_argument("--v19-report", type=Path,
+                        help="Also produce the compact V19 report from the same independent window read")
     verify.add_argument("--recheck-context", action="store_true",
                         help="Recompute refuted context predictions and their repairs on the original public rows")
     verify.add_argument("--recheck-categories", action="store_true",
@@ -13780,11 +13860,20 @@ def main():
             parser.error("Write the independent report outside the original captures")
         if args.operation == "compare":
             return compare(args)
+        target = args.v19_report
+        if target is not None and (target.resolve().is_relative_to(args.capture.resolve()) or
+                                   target.resolve() == args.output.resolve() or target.exists()):
+            parser.error("Choose a distinct new V19 report path outside the original capture")
         capture = checked_capture(args.capture)
         summary = capture["summary"]
-        if args.check_windows or summary["learning_discovery_version"] >= 5:
+        if args.check_windows or target is not None or summary["learning_discovery_version"] >= 5:
             from scripts.v14_public_windows import verify_capture_windows
-            summary["window_verification"] = verify_capture_windows(capture, audit_game)
+            if target is not None:
+                windows, brief = verify_capture_windows(capture, audit_game, include_compact=True)
+                report = verified_v19_report(summary, brief)
+            else:
+                windows = verify_capture_windows(capture, audit_game)
+            summary["window_verification"] = windows
         if args.recheck_context:
             from scripts.v19_context import replay_refutations
             summary["read_only_context_revisions"] = replay_refutations(capture)
@@ -13797,6 +13886,8 @@ def main():
                                                                  extended=summary["learning_discovery_version"] >= 6)
             summary["category_verification"] = verify_category_views(summary)
         publish_diagnostic(args.output, diagnostic_chunks(summary))
+        if target is not None:
+            write_json(target, report)
         return 0 if summary["origin"]["status"] == "verified_bounded_launch" else 1
     if args.operation == "action-categories":
         from scripts.v19_action_category import public_action_categories

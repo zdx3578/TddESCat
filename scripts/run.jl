@@ -110,7 +110,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "count_dependency_version"=>2,"join_dependency_version"=>2,"query_cost_version"=>1,
                 "distinction_cover_version"=>TddESCat.DISTINCTION_COVER_VERSION,
                 "numeric_guard_cover_version"=>1,"scalar_work_version"=>2,
-                "sequence_phase_dependency_version"=>1,"visual_preparation_version"=>2,"spatial_start_version"=>2,
+                "sequence_phase_dependency_version"=>1,"visual_preparation_version"=>2,"spatial_start_version"=>3,
                 "open_query_rechecks_version"=>2,"frontier_preparation_version"=>2,"projected_distinction_version"=>7,
                 "action_comparison_version"=>3,"control_use_collection_version"=>2,"history_protocol_learning_version"=>2,
                 "action_domain_coverage_version"=>1,"coverage_service_version"=>1,

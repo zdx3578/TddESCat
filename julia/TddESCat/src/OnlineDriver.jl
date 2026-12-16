@@ -62,7 +62,7 @@ using ..TddESCat:
     residual_omission_probe, response_artifact_refs, response_digest, restore_online_job,
     restore_response_artifacts!, resume_closed_source_fits!, resume_public_goal,
     save_learning_input, scheduled_experiments, semantic_hash, service_response_fitting!,
-    settle_cognitive_reset!, spatial_control_use, spatial_experiment, spatial_probe_contract,
+    settle_cognitive_reset!, scope_contact_probe, spatial_control_use, spatial_experiment, spatial_probe_contract,
     start_effect_confirmations!, start_policy_synthesis, store_path, summarize_learning!,
     sync_support_language!, take_site_surveys!, task_arbitration, terminal_residual_omission_route,
     timed_dispatch_exception, train_program_corpus!, transition_experiments,
@@ -434,6 +434,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             peek_visual_plan(visual,spatial,obs,decision,rec.before_ref;goal=learned_goal,
                 preparation_version=visual_preparation_version,
                 relationship=isnothing(selected_policy) ? nothing : selected_policy.relation,refuted=policy_counterexample)
+        end
+        if spatial_start_version>=3 && !isnothing(visual_ticket)
+            proposal=scope_contact_probe(spatial,visual_ticket.proposal,obs)
+            visual_ticket=merge(visual_ticket,(;proposal))
         end
         spatial_choice = if !isnothing(visual_ticket)
             isnothing(visual_ticket.proposal) ? spatial_experiment(spatial,obs,decision;regions=knowledge.receipt) :

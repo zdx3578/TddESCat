@@ -69,6 +69,23 @@ end
 
 spatial_binding(frame,model::SpatialLearning) = spatial_binding(frame,model.role,model.orientations)
 
+# A final contact predicts a landing. It does not predict goal attainment or
+# qualify a control use. Preparation steps retain their own continuation.
+function scope_contact_probe(model,proposal,observation)
+    isnothing(proposal) && return nothing
+    get(proposal,:executes_contact,false) &&
+        proposal.reason in ("experiment_on_contact_relation","learned_visual_contact") || return proposal
+    contact=get(proposal,:contact,nothing)
+    !isnothing(contact) && contact.point==proposal.destination==proposal.frontier &&
+        proposal.role!=proposal.destination || error("Contact lost its declared destination")
+    binding=spatial_binding(last(observation.frames),model)
+    binding isa NamedTuple && binding.point==proposal.role && length(unique(model.role_reads))>=2 ||
+        error("Contact requires a bound predecessor and observed motion")
+    scope=spatial_probe_scope(observation,binding.point)
+    probe_scope=spatial_probe_version(scope,model.role,model.orientations)
+    return merge(proposal,(;probe_scope,reads=unique([model.role_reads;proposal.reads])))
+end
+
 function spatial_probe_contract(model,proposal,observation,before_ref)
     isnothing(proposal) && return nothing
     survey_scope=get(proposal,:survey_scope,nothing)

@@ -81,6 +81,69 @@ class VisualPreparationTest(unittest.TestCase):
                 dict(game_id="constructed", guid="constructed", frame=[frame], state="NOT_FINISHED",
                      levels_completed=0, available_actions=[1,2,3,4], full_reset=False))
 
+    def test_contact_stationary_pending_legacy_and_frozen_refutation(self):
+        from scripts.v14_public_validation import checked_question_outcomes, semantic_digest
+        from tests.bench.v14_computation_process import action_key, frame_identity
+
+        packets = {"event-1": self.packet(1, 0), "event-2": self.packet(2, 1)}
+        event, response = self.packet(3, 1)
+        prior = packets["event-2"][1]
+        reason = "experiment_on_contact_relation"
+        role, point, start = [[0, 0, 7], [1, 0, 8]], [2, 1], [1, 1]
+        action, reads = event["action"], list(packets)
+        field = dict(box=dict(x=6, y=6, width=1, height=1), background=0, scale=1)
+        value = dict(width=1, height=1, mask=1, pigment=5)
+        contact = dict(point=point, context=value, field=field, site=dict(field=field, value=value))
+        model = dict(reason=reason, id=1, role=start, destination=point, frontier=point, reads=reads,
+                     executes_contact=True, contact=dict(contact, selected_at="event-2"))
+        feedback = dict(contact, role=role, event="event-3", before="event-2", level=0, public_state="NOT_FINISHED",
+                        outcome="blocked", motion_event="event-2", action=1, origin=start)
+        subject = [reason, point]
+        context = semantic_digest([0, *frame_identity(prior["frame"][-1]), prior["available_actions"], action_key(action)])
+        scope = semantic_digest([context, role, []])
+        binding = dict(point=start, orientation=1)
+        forecast = dict(destination=point, frontier=point, orientation=None, role_reads=reads)
+        probe = dict(before_ref="event-2", action=action, reads=reads, binding=binding, role=role, orientations=[],
+                     scope=scope, forecast=forecast)
+        observed = dict(boundary="continuous", phases=[dict(phase=0, status="observed", binding=binding)],
+                        first_landing=start, final=binding, forecast_agreement="refuted")
+
+        def review(version, *, frozen, status="pending", result="needs_observation"):
+            site = subject + [scope] if frozen else subject
+            identity = site + [action_key(action)] if frozen else site
+            q = semantic_digest(["spatial", identity])
+            base = dict(source="spatial", question=q, before_ref="event-2", action=action, queries=[])
+            contract = dict(base, subject=site, model=None, reason=reason)
+            row = dict(base, event="event-3", status=status, reason=result, attempted=True)
+            experiment = model
+            if frozen:
+                experiment = dict(model, probe_scope=scope)
+                row.update(spatial_probe=probe, observed=observed)
+                contract["spatial_probe"] = probe
+            pred = dict(event_reads=reads, spatial_experiment=experiment, predicted_values={"question-" + q: contract})
+            arb = dict(spatial_start_version=version, spatial_starts=[q], served=[q])
+            decision = dict(spatial_experiment=experiment, question_contracts=[contract], task_arbitration=arb)
+            check = dict(contact_feedback=feedback, question_settlement=dict(questions=[row]))
+            return checked_question_outcomes(decision, check, event, prior, response, [], [],
+                                             prediction=pred, receipt=packets.__getitem__).get(q)
+
+        self.assertEqual(review(2, frozen=False), ("pending", "needs_observation"))
+        self.assertIsNone(review(3, frozen=False))
+        with self.assertRaises(ValueError):
+            review(2, frozen=False, status="resolved")
+        self.assertEqual(review(3, frozen=True, status="resolved", result="spatial_destination_refuted"),
+                         ("resolved", "spatial_destination_refuted"))
+        with self.assertRaises(ValueError):
+            review(3, frozen=True, status="resolved", result="spatial_destination_supported")
+        with self.assertRaises(ValueError):
+            review(2, frozen=True)
+        feedback["point"] = [3, 1]
+        with self.assertRaises(ValueError):
+            review(2, frozen=False)
+        observed["first_landing"] = point
+        with self.assertRaises(ValueError):
+            review(3, frozen=True, status="resolved", result="spatial_destination_refuted")
+
     def test_ordinary_preparation_is_scoped_to_confirmed_role_and_field(self):
         packets={f"event-{i}":self.packet(i,i-1) for i in range(1,5)}
         first,second = packets["event-2"],packets["event-3"]

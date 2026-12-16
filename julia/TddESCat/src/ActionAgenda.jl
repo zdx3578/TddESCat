@@ -800,7 +800,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
         add(:spatial,action,spatial.reason,subject;identity,
             control,contrast=observe_frontier || !isnothing(spatial_use) && !control)
-        if spatial_start_version==2 && !control
+        if spatial_start_version>=2 && !control
             retry=contact_retry_witness(spatial,science_scope)
             isnothing(retry) || (proposals[end]=merge(last(proposals),(contact_retry=retry,)))
         end
@@ -1065,7 +1065,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     active_science=Set(vote_domain(p) for p in available if hasproperty(p,:scientific_question) && p.question in round_ready)
     union!(round_ready,(p.question for p in available if hasproperty(p,:scientific_question) && vote_domain(p) in active_science))
     priority=isempty(history_continuations) ? history_starts : history_continuations
-    spatial_start_version in (0,1,2) || error("Unknown spatial experiment start contract")
+    spatial_start_version in (0,1,2,3) || error("Unknown spatial experiment start contract")
     spatial_starts=Set{String}()
     if spatial_start_version>=1 && isempty(priority) && isempty(branch_continuations)
         union!(spatial_starts,(p.question for p in available if spatial_start_candidate(p)))
@@ -1076,7 +1076,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         retries=Set(p.contact_retry.before for p in available if p.question in visual_service && hasproperty(p,:contact_retry))
         function explicit_control(p)
             if p.source==:repeat_confirmation
-                return !(spatial_start_version==2 && p.subject[1] in retries &&
+                return !(spatial_start_version>=2 && p.subject[1] in retries &&
                     p.subject[2]==:reproduce_response && p.subject[3]==:sequential)
             end
             return p.control && (p.source!=:base ||
