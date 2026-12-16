@@ -1087,13 +1087,23 @@ def verify_join_pair_material(left, right, pairs):
                   for side,counts in (("left",left_counts),("right",right_counts))}
 
 
+def exact_join_routes(left, right, version):
+    if version not in ("exact-row-pairs/v1", "exact-row-pairs/v2"):
+        raise ValueError("Unknown physical join contract")
+    if not left or not right:
+        return "empty_input", None
+    if version == "exact-row-pairs/v2":
+        return ("index", "scan") if left * right <= 4096 else ("galley", "index")
+    return ("index", "galley") if max(left, right) <= 32 else ("galley", "index")
+
+
 def checked_join_compression(row, context, direct, alternate):
     left,right=context["left_keys"],context["right_keys"]
-    if (context["version"]!="exact-row-pairs/v1" or not left or not right or context["consumer"]!=row["consumer"]
+    if (not left or not right or context["consumer"]!=row["consumer"]
             or any(len(k)!=len(context["types"]["left"]) for k in left)
             or any(len(k)!=len(context["types"]["right"]) for k in right)
-            or context["direct"]!=("index" if max(len(left),len(right))<=32 else "galley")
-            or {context["direct"],context["alternative"]}!={"index","galley"}):
+            or context["version"] == "exact-row-pairs/v2" and "schedule" not in context
+            or (context["direct"], context["alternative"]) != exact_join_routes(len(left),len(right),context["version"])):
         raise ValueError("Join comparison changed its frozen key layout or physical routes")
     if "schedule" in context and (context["schedule"]!="default" or not context.get("galley") or
             row["scope"]!=digest([context["consumer"],context["version"],context["galley"],
@@ -1124,7 +1134,9 @@ def checked_join_account(snapshot, decisions, operation_deliveries):
         if identity in cases or any(type(v)!=int or v<0 for v in counts.values()):
             raise ValueError("Physical join counts are duplicated or unsigned")
         cases.add(identity)
-        if (backend not in ("empty_input","index","galley","resumable-index","result_cache","failed")
+        if (backend not in ("empty_input","index","galley","scan","resumable-index","result_cache","failed")
+                or backend == "scan" and (not 0 < workload["left"] * workload["right"] <= 4096
+                                         or lane not in ("paired_alternative", "request", "ordinary"))
                 or min(workload["left"],workload["right"],workload["columns"])<0
                 or counts["lock_wait_ns"]>counts["wall_ns"] or counts["verified_reuses"]>counts["deliveries"]
                 or counts["exclusive_ns"]+counts["nested_ns"]+counts["bridge_ns"]>counts["wall_ns"]

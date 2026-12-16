@@ -947,7 +947,7 @@ function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,reques
         selected.sha256==output || error("Three-input delivery changed its selected operand")
     end
     delivery=(;ordinal=decision.uses,paired,binary=route,output,operands=paired ? decision.operands : nothing)
-    fragment=(;version=THREE_JOIN_VERSION,generation,request,term,delivery,shape.names,shape.selection,full_third,plan.galley,scheduler="adaptive",plan.previous,
+    fragment=(;version=THREE_JOIN_VERSION,pair_version=EXACT_JOIN_VERSION,generation,request,term,delivery,shape.names,shape.selection,full_third,plan.galley,scheduler="adaptive",plan.previous,
         plan.repeats,plan.scope,plan.dependencies,plan.path.middle,plan.sizes_join,plan.rows,triples=triples[])
     fragment_ref=Ref{Union{Nothing,String}}(nothing)
     backend=choice.alternate ? "galley" : "binary"

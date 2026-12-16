@@ -3,12 +3,29 @@ import Galley
 const GALLEY_QUERY_LOCK = ReentrantLock()
 const GALLEY_JOIN_SCHEDULER = Galley.galley_scheduler(;cache=true)
 const EXACT_RELATION_JOIN_SCHEDULER = Galley.default_scheduler()
-const EXACT_JOIN_VERSION = "exact-row-pairs/v1"
+const EXACT_JOIN_VERSION = "exact-row-pairs/v2"
+const SMALL_JOIN_PAIR_LIMIT = 4096
 const THREE_JOIN_VERSION = "exact-row-triples/v2"
 const JOIN_DEFINITION_CONTEXT = Base.ScopedValues.ScopedValue{Tuple}(())
 const GALLEY_JOIN_WAIT = Base.ScopedValues.ScopedValue{Union{Nothing,Ref{Int}}}(nothing)
 
 join_backend_version()=string(Base.pkgversion(Galley))
+
+# Bound the entire candidate rectangle, including the cost of a second
+# physical trial. Division also works for dimensions whose product overflows.
+function exact_join_routes(left::Int,right::Int)
+    (iszero(left) || iszero(right)) && return ("empty_input",nothing)
+    return left<=div(SMALL_JOIN_PAIR_LIMIT,right) ? ("index","scan") : ("galley","index")
+end
+
+function ordered_join_result(result,left,right)
+    # The old sparse contraction enumerates by right row, then left row.
+    # Preserve that order on the small domains moving to an index or scan.
+    if result.backend in ("index","scan") && max(left,right)>32 && first(exact_join_routes(left,right))=="index"
+        sort!(result.pairs;by=reverse)
+    end
+    return result
+end
 
 function exact_join_digests(consumer,galley,schedule,types,layout,left_keys,right_keys)
     scope=semantic_hash([consumer,EXACT_JOIN_VERSION,galley,schedule,types,compression_wire(layout)])
@@ -100,9 +117,18 @@ function execute_join_backend(left_keys,right_keys,backend,schedule)
         return ExactJoinPairResult(Tuple{Int,Int}[],backend)
     end
     backend=="index" && return ExactJoinPairResult(indexed_join_pairs(left_keys,right_keys),backend)
+    if backend=="scan"
+        last(exact_join_routes(length(left_keys),length(right_keys)))=="scan" ||
+            throw(ArgumentError("Unbounded pair scan"))
+        pairs=Tuple{Int,Int}[(i,j) for (i,l) in enumerate(left_keys)
+                                  for (j,r) in enumerate(right_keys) if isequal(l,r)]
+        return ExactJoinPairResult(pairs,backend)
+    end
     backend=="galley" || throw(ArgumentError("Unsupported exact join backend: $backend"))
     scheduler=schedule=="default" ? EXACT_RELATION_JOIN_SCHEDULER : GALLEY_JOIN_SCHEDULER
-    return ExactJoinPairResult(galley_join_pairs(left_keys,right_keys;scheduler),backend)
+    # Keep tensor lowering outside the compilation of a first index/scan.
+    pairs=Base.invokelatest(galley_join_pairs,left_keys,right_keys;scheduler)::Vector{Tuple{Int,Int}}
+    return ExactJoinPairResult(pairs,backend)
 end
 
 function measured_join_backend(ledger,workload,left_keys,right_keys,backend,lane;index_layout=nothing)
@@ -112,11 +138,12 @@ function measured_join_backend(ledger,workload,left_keys,right_keys,backend,lane
     waiting=Ref(0)
     measured=try
         measure_physical() do
-            if backend=="index" && lane=="ordinary" && !isnothing(index_layout)
+            physical=if backend=="index" && lane=="ordinary" && !isnothing(index_layout)
                 incrementally_indexed_pairs(ledger,index_layout,left_keys,right_keys,waiting)
             else
                 Base.ScopedValues.with(() -> execute_join_backend(left_keys,right_keys,backend,workload.schedule),GALLEY_JOIN_WAIT=>waiting)
             end
+            ordered_join_result(physical,length(left_keys),length(right_keys))
         end
     catch
         elapsed=Int(time_ns()-started)
@@ -168,10 +195,11 @@ end
 function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
     ledger=COMPRESSION_RUN[]
     empty_input=isempty(left_keys) || isempty(right_keys)
-    direct=empty_input ? "empty_input" : max(length(left_keys),length(right_keys))<=32 ? "index" : "galley"
+    direct,alternative=exact_join_routes(length(left_keys),length(right_keys))
     schedule=consumer=="exact-relation-join" ? "default" : "adaptive"
     if isnothing(ledger)
-        result=execute_join_backend(left_keys,right_keys,direct,schedule)
+        result=ordered_join_result(execute_join_backend(left_keys,right_keys,direct,schedule),
+            length(left_keys),length(right_keys))
         return (;result.pairs,result.backend,request=nothing)
     end
     started=time_ns()
@@ -199,7 +227,6 @@ function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
         if !adaptive || request.first
             measured_join_backend(ledger,workload,left_keys,right_keys,direct,"ordinary";index_layout)
         else
-            alternative=direct=="index" ? "galley" : "index"
             function backend(name)
                 stage=COMPRESSION_TRIAL[]
                 paired[] |= !isnothing(stage)

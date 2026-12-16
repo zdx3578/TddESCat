@@ -254,7 +254,8 @@ def checked_join_operation(info):
     tables, output, layout=info["inputs"],info["output"],info["layout"]
     left,right=join["left"],join["right"]
     backend=info["backend"]
-    if (backend not in ("index","galley","empty_input") or (backend=="empty_input")!=(not left or not right)
+    if (backend not in ("index","galley","scan","empty_input") or (backend=="empty_input")!=(not left or not right)
+            or backend=="scan" and len(left)*len(right)>4096
             or any(t["scope"]!=info["scope"] for t in [*tables,output])):
         raise ValueError("Exact join route or evaluation scope differs from its input")
     ordered=[left,right]
@@ -479,7 +480,8 @@ def three_join_output_digest(table):
         ("columns", "enumerated", "domain_complete", "witnesses_complete", "completion_ref")}))
 
 
-def checked_three_join_routes(delivery, backend, sizes, contracted, output):
+def checked_three_join_routes(delivery, backend, sizes, contracted, output, pair_version="exact-row-pairs/v1"):
+    from tests.bench.v14_construction_process import exact_join_routes
     n, m, projected, k = sizes
     paired = delivery["paired"]
     binary = delivery["binary"]
@@ -488,8 +490,8 @@ def checked_three_join_routes(delivery, backend, sizes, contracted, output):
            isinstance(binary, list) and len(binary) == (2 if paired or backend == "binary" else 0) and
            delivery["output"] == output, "Three-input join did not deliver the recorded physical result")
     for route, (left, right) in zip(binary, [(n,m), (projected,k)]):
-        expected = "empty_input" if not left or not right else "index" if max(left,right) <= 32 else "galley"
-        verify(route == expected if paired or expected == "empty_input" else route in ("index", "galley"),
+        expected, alternate = exact_join_routes(left, right, pair_version)
+        verify(route == expected if paired or expected == "empty_input" else route in (expected, alternate),
                "Three-input join changed a binary stage")
     operands = delivery["operands"]
     if paired:
@@ -587,7 +589,9 @@ def checked_three_join(info, cutoff):
     verify(root == fragment["term"] and root in request["program"], "Three-input join escaped the executed typed expression")
     binary = [dict(key=name, value=inner[name]) for name in sorted(inner)]
     types = dict(left=[a[i][0] for i,_ in inner["shared"]], right=[b[j][0] for _,j in inner["shared"]])
-    previous = dict(scope=semantic_digest(["exact-relation-join","exact-row-pairs/v1",fragment["galley"],"default",types,binary]),
+    pair_version = fragment.get("pair_version", "exact-row-pairs/v1")
+    verify(pair_version in ("exact-row-pairs/v1", "exact-row-pairs/v2"), "Unknown binary stage version")
+    previous = dict(scope=semantic_digest(["exact-relation-join",pair_version,fragment["galley"],"default",types,binary]),
                     left=semantic_digest([[row[i] for i,_ in inner["shared"]] for row in rows[0]]),
                     right=semantic_digest([[row[j] for _,j in inner["shared"]] for row in rows[1]]))
     verify(fragment["previous"] == semantic_digest(previous) and type(fragment["repeats"]) is int and fragment["repeats"]>0 and
@@ -618,7 +622,7 @@ def checked_three_join(info, cutoff):
            "Three-input join changed a projected result, alternative proof, or completion")
     if modern:
         checked_three_join_routes(fragment["delivery"], info["backend"], (n,m,len(groups),k), contracted,
-                                  three_join_output_digest(output))
+                                  three_join_output_digest(output), pair_version)
 
 
 def finite_relation(info, op, state, ref):

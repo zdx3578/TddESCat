@@ -26,6 +26,13 @@ class ThreeJoinPaths(unittest.TestCase):
             outputs = dict(direct=dict(sha256="a"),alternative=dict(sha256="a")) if paired else None
             plan = dict(ordinal=1 if paired else 3,paired=paired,binary=binary,operands=outputs,output="a")
             checked_three_join_routes(plan, backend, sizes, contracted, "a")
+            if paired:
+                small = dict(plan, binary=["index", "index"])
+                checked_three_join_routes(small, backend, sizes, contracted, "a", "exact-row-pairs/v2")
+                with self.assertRaises(ValueError):
+                    checked_three_join_routes(plan, backend, sizes, contracted, "a", "exact-row-pairs/v2")
+                with self.assertRaises(ValueError):
+                    checked_three_join_routes(small, backend, sizes, contracted, "a")
             for invalid in (dict(plan, ordinal=0), dict(plan, binary=["index"]), dict(plan, output="b")):
                 with self.assertRaises(ValueError):
                     checked_three_join_routes(invalid, backend, sizes, contracted, "a")

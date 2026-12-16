@@ -1,6 +1,30 @@
 using Test, TddESCat
 const T=TddESCat
 
+@testset "按两侧键的组合规模调度精确连接并保留稀疏遍历顺序" begin
+    @test T.exact_join_routes(0,typemax(Int))==("empty_input",nothing)
+    @test T.exact_join_routes(64,64)==("index","scan")
+    @test T.exact_join_routes(4097,1)==("galley","index")
+    @test T.exact_join_routes(typemax(Int),2)==("galley","index")
+    @test_throws ArgumentError T.execute_join_backend(fill((1,),65),fill((1,),64),"scan","default")
+    for (left,right) in (([(i%10,) for i in 1:54],[(2,),(1,),(2,)]),
+                         ([(1,),(1,)],[(i%10,) for i in 1:54]),(fill((),33),fill((),2)))
+        expected=[(i,j) for j in eachindex(right) for i in eachindex(left) if left[i]==right[j]]
+        @test T.exact_join_pairs(left,right)==expected
+        mktempdir() do dir
+            T.with_compression_run(T.RunStore(dir)) do _
+                for _ in 1:4
+                    trial=T.execute_exact_join(left,right;consumer="exact-relation-join")
+                    @test trial.backend in ("index","scan") && trial.pairs==expected
+                end
+                charges=T.COMPRESSION_RUN[].exact_joins.totals
+                @test all(k->k[2]!="galley",keys(charges))
+                @test any(k->k[2:3]==("scan","paired_alternative"),keys(charges))
+            end
+        end
+    end
+end
+
 @testset "An ordinary indexed join advances its right input without changing pair semantics" begin
     mktempdir() do dir
         T.with_compression_run(T.RunStore(dir)) do _

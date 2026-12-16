@@ -102,6 +102,22 @@ end
     @test partial.coverage == "unknown" && length(partial.rows) == 2
 end
 
+function separate_neighbor_counts(rows)
+    # Cardinality counts every adjacent role, including the background.
+    # Only a pigment-specific construction binds a color column.
+    totals=filter(r->"role_cardinality" in r["generators"],rows)
+    @test Set(row["connectivity"] for row in totals)==Set([4,8])
+    @test all(r->r["role_cardinality"] && r["neighbor_count"]==3 &&
+        !haskey(r,"pigment") && !haskey(r,"pigments"),totals)
+    return filter(r->!("role_cardinality" in r["generators"]),rows)
+end
+
+function check_neighbor_counts(rows)
+    colored=separate_neighbor_counts(rows)
+    @test Set(row["connectivity"] for row in colored)==Set([4,8])
+    @test all(r->"distinct_count" in r["generators"] && r["neighbor_count"]==2 && r["pigment"]==2,colored)
+end
+
 @testset "An exact count can separate a mechanism guard with the same neighbor colors" begin
     base = fill(UInt8(0),24,24)
     base[10:12,10:12] .= 4
@@ -117,8 +133,7 @@ end
     positive = witness(two,"two",TC.proven)
     predicate = TC.construct_relation([negative,positive])
     @test !isnothing(predicate)
-    @test all(candidate["neighbor_count"] == 2 && candidate["pigment"] == 2
-        for candidate in predicate.certificate["candidates"])
+    check_neighbor_counts(predicate.certificate["candidates"])
     @test TC.evaluate_predicate(predicate,two,positive.binding,(0,0),[0]) == TC.proven
     @test TC.evaluate_predicate(predicate,base,negative.binding,(0,0),[0]) == TC.disproven
 end
@@ -152,8 +167,7 @@ end
 
     predicate = TC.construct_relation([negative,positive])
     @test !isnothing(predicate)
-    @test all(candidate["neighbor_count"] == 2 && candidate["pigment"] == 2
-        for candidate in predicate.certificate["candidates"])
+    check_neighbor_counts(predicate.certificate["candidates"])
     held = witness(12,15,2,"compound-held",TC.proven)
     @test TC.evaluate_predicate(predicate,held.sample.before,held.binding,(0,0),[0]) == TC.proven
     @test TC.evaluate_predicate(predicate,negative.sample.before,negative.binding,(0,0),[0]) == TC.disproven
@@ -183,7 +197,7 @@ end
     minimal = filter(row->"minimal_conjunction" in row["generators"],rows)
     @test Set(row["connectivity"] for row in minimal) == Set([4,8])
     @test all(row["pigments"] == [2,3] for row in minimal)
-    @test all(row->[2,3] ⊆ row["pigments"],rows)
+    @test all(row->[2,3] ⊆ row["pigments"],separate_neighbor_counts(rows))
     @test length(unique(row["entry"]["stable_id"] for row in rows)) == length(rows)
     withheld = copy(base)
     withheld[9,11] = 2
