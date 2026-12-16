@@ -123,7 +123,7 @@ def check_program(cases, key, program):
     return matches.pop()
 
 
-def checked_prediction(query, before, action, receipt):
+def checked_prediction(query, before, action, receipt, *, version=3):
     rows = prefix(before, receipt)
     command = action_key(action)
     if (len(rows) < 3 or action["id"] not in receipt(before)[1]["available_actions"]
@@ -146,18 +146,40 @@ def checked_prediction(query, before, action, receipt):
     cases = [dict(lead=rows[i]["event"], event=rows[i+1]["event"], key=binding(i),
                   answer=rows[i+1]["detail"]) for i in ids]
     key = binding(len(rows)-1)
-    if (not any(c["key"] == key for c in cases)
+    known = any(c["key"] == key for c in cases)
+    if (not known and version < 4
             or eligible(-2) and not any(c["key"] == binding(-2) and c["answer"] == rows[-1]["detail"]
                                         for c in cases)):
         raise ValueError("Unseen binding or an unexamined contradicting response")
+    rebound = query.get("rebound")
+    if rebound is not None:
+        reason, cutoff = rebound["reason"], rebound["cutoff"]
+        paid = next((i for i, r in enumerate(rows) if r["event"] == cutoff), -1)
+        if (version != 4 or set(rebound) != {"reason", "cutoff"} or paid < 1
+                or reason not in ("context_supported", "context_refuted", "context_measured")
+                or not eligible(paid-1) or paid == len(rows)-1):
+            raise ValueError("Rebinding has no applicable earlier test")
+        # The supported definition was trained BEFORE dispatch, the repaired
+        # definition after it. New rows may verify but cannot silently retrain it.
+        stop = paid - 2 if reason == "context_supported" else paid
+        old = [(i, c) for i, c in zip(ids, cases, strict=True) if i < stop]
+        if (not old or any(not any(c["key"] == p["key"] and c["answer"] == p["answer"]
+                                  for _, p in old) for c in cases)):
+            raise ValueError("An intervening answer invalidates the frozen definition")
+        ids, cases = zip(*old)
     training = sorted({r[f] for i in ids for r in rows[i-width:i+2] for f in ("before", "event")})
     program = query["material"]["program"]
-    expected = check_program(cases, key, program)
+    for c in cases:
+        if check_program(cases, c["key"], program) != c["answer"]:
+            raise ValueError("Invalid program on its training domain")
+    expected = check_program(cases, key, program) if known else None
     material = dict(version=1, span=16, input=current, command=command, width=width,
                     selected=columns, cases=cases, training=training, program=program)
     reads = sorted([rows[0]["before"], *(r["event"] for r in rows)])
     rebuilt = dict(before=before, definition=canonical(material), material=material,
                    key=key, expected=expected, reads=reads)
+    if rebound is not None:
+        rebuilt["rebound"] = rebound
     if canonical(query) != canonical(rebuilt):
         raise ValueError("Context experiment does not reconstruct from the available prefix")
     return expected
@@ -172,7 +194,7 @@ def checked_answer(contract, row, event, prior, response, receipt, prediction, g
             or not set(query["reads"]) <= set(prediction["event_reads"])
             or q != canonical(["relation", ["context_transfer", query["definition"], query["key"]]])):
         raise ValueError("Unfrozen context prediction")
-    expected = checked_prediction(query, event["before_ref"], event["action"], receipt)
+    expected = checked_prediction(query, event["before_ref"], event["action"], receipt, version=version)
     reading = change_readout(prior, response) if receipt_boundary(event, prior, response) == "continuous" else None
     actual = reading and reading["detail"]
     outside = outside_confirmation_sources(groups, event["event_id"], query["material"]["training"])
@@ -187,6 +209,8 @@ def checked_answer(contract, row, event, prior, response, receipt, prediction, g
         return "pending", "context_unread"
     if not outside:
         return "resolved", "context_training_group"
+    if expected is None:
+        return "resolved", "context_measured"
     return "resolved", "context_supported" if actual == expected else "context_refuted"
 
 
@@ -215,7 +239,7 @@ def experiment_report(steps):
             row["after_refutation"] = bool(former and former["outcome"] == "context_refuted")
             rows.append(row)
             results[result] += 1
-            if result != "not_served":
+            if result in ("context_supported", "context_refuted", "context_measured"):
                 by_use[use["binding"]] = row
                 by_scope[scope] = row
     paid = [r for r in rows if r["outcome"] != "not_served"]
@@ -225,6 +249,9 @@ def experiment_report(steps):
                 rank_tests=len(compared), command_changes=sum(r["command_changed"] for r in compared), rankings=ranked,
                 outcomes=dict(results), repeated_bindings=sum(r["previous_dispatch"] is not None for r in paid),
                 same_definition=sum(r["reuse"] == "same_definition" for r in paid),
+                measured=sum(r["outcome"] == "context_measured" for r in paid),
+                rebound=sum("rebound" in r for r in paid),
+                repaired_rebound=sum(r.get("rebound", {}).get("reason") == "context_refuted" for r in paid),
                 refined=sum(bool(r["columns"]) for r in paid), observations=rows)
 
 
@@ -384,7 +411,7 @@ def replay_refutations(capture):
         for ref in refs:
             source, _ = receipt(ref)
             records.append(dict(event=source, response=public_blob(public, source["response_blob"]).decode()))
-        tasks.append(dict(game=summary["game_id"], prefix=records))
+        tasks.append(dict(game=summary["game_id"], prefix=records, rebound=offers[0].get("rebound")))
     if not tasks:
         return []
     root = Path(__file__).resolve().parents[1]

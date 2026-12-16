@@ -931,7 +931,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     rebound_responses=rebound_response_readings(relations,contracts,after_regions.pattern;endpoint_view)
     isempty(rebound_responses) || (public_results=merge(public_results,(;rebound_responses)))
     transfers=context_transfer_readings(contracts,after_regions.pattern,confirmations.seen,event["event_id"],
-        resulting.observation.action;agenda=get(decision_record,"recursive_discovery_version",0)>=3 ? relations : nothing)
+        resulting.observation.action;agenda=get(decision_record,"recursive_discovery_version",0)>=3 ? relations : nothing,
+        retain=get(decision_record,"recursive_discovery_version",0)>=4)
     isempty(transfers) || (public_results=merge(public_results,(;context_transfers=transfers)))
     suffix_readings=delayed_history_readings(contracts,resulting.observation,confirmations.seen,event["event_id"],boundary)
     isempty(suffix_readings) || (public_results=merge(public_results,(;suffix_readings)))
@@ -1032,6 +1033,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
     if !isnothing(DISCOVERY_TRACES[])
+        get(decision_record,"recursive_discovery_version",0)>=4 &&
+            receipt_cover_traces!(DISCOVERY_TRACES[],after_regions.pattern)
         sources=publish_discovery_traces!(knowledge.dependencies,DISCOVERY_TRACES[],event["event_id"])
         isempty(sources) || (check_record["discovery_sources"]=sources)
     end
@@ -1680,7 +1683,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         error("Unknown effect recheck contract")
     recursive_discovery_version=get(session_contract,"recursive_discovery_version",0)
     recursive_discovery_version===0 || recursive_discovery_version===1 || recursive_discovery_version===2 ||
-        recursive_discovery_version===3 || error("Unknown recursive discovery contract")
+        recursive_discovery_version===3 || recursive_discovery_version===4 || error("Unknown recursive discovery contract")
     future_distinction_version=get(session_contract,"future_distinction_version",0)
     future_distinction_version===0 || future_distinction_version===1 || error("Unknown shared-command conflict contract")
     action_domain_version=relation_tasks ? get(session_contract,"action_domain_coverage_version",0) : 0
@@ -2618,6 +2621,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             isempty(candidates) || (decision_record["discovery_offers"]=candidates)
         end
         obligations=get(decision,:discovery_obligations,())
+        if recursive_discovery_version>=4 && !isempty(obligations)
+            filter!(r->get(r,:kind,nothing)!=:family_control || haskey(arbitration.planning_proofs,r.projection),obligations)
+        end
         isempty(obligations) || (decision_record["discovery_obligations"]=obligations)
         isempty(query_obligations) || (decision_record["abstract_query_obligations"]=unique(query_obligations))
         if relation_tasks

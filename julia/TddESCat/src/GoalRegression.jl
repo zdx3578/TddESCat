@@ -534,6 +534,10 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
             before_ref,goal_ref=goal.definition,max_work=projection.work+length(actions)+1,
             projected_inputs=projection_inputs(projection;prefix_depth))
         isnothing(compared) && continue
+        if !isnothing(result.family) && hasproperty(decision,:discovery_obligations)
+            push!(decision.discovery_obligations,(;kind=:family_control,goal=goal.definition,
+                projection=compared.domain.projection,result.family))
+        end
         present=Set(action_key(offers[i].item.action) for i in first_offer:length(offers)
             if haskey(offers[i].note,"goal_plan"))
         for action in sort!(collect(keys(compared.policies)))

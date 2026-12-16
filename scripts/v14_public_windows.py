@@ -1057,6 +1057,9 @@ def public_window_summary(report):
                          f'主导派发 {experiments["selected"]} 项，含同命令伴随共结算 {experiments["served"]} 项。'
                          f'支持 {outcomes.get("context_supported", 0)} 项，反驳 {outcomes.get("context_refuted", 0)} 项，'
                          f'训练同组 {outcomes.get("context_training_group", 0)} 项，未读 {outcomes.get("context_unread", 0)} 项。')
+            if experiments.get("measured") or experiments.get("rebound"):
+                lines.append(f'  新条件测量 {experiments["measured"]} 项，已结算定义重绑 {experiments["rebound"]} 项，'
+                             f'其中反例修订后重绑 {experiments["repaired_rebound"]} 项。')
             lines.append(f'  从冻结候选中移除这组实验并重排 {experiments["rank_tests"]} 次，'
                          f'其中命令变化 {experiments["command_changes"]} 次。其他命令的回执未知。')
         example = w["deepest"]

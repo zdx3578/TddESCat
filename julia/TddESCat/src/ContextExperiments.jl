@@ -97,7 +97,7 @@ function context_revision(rows,command;max_work=20000)
     return fit_context(rows,command,true,max_work)
 end
 
-function fit_context(rows,command,revision,max_work)
+function fit_context(rows,command,revision,max_work;probe=false)
     n=length(rows)
     3<=n<=CONTEXT_SPAN || return (;status=:insufficient_history)
     bind_at=revision ? n-1 : n
@@ -126,7 +126,8 @@ function fit_context(rows,command,revision,max_work)
     binding(i)=Tuple(left.tests[j].values[i] for j in joint.selected)
     cases=[(;lead=rows[i].event,event=rows[i+1].event,key=binding(i),answer=follow[i]) for i in targets]
     key=binding(bind_at)
-    any(c->c.key==key,cases) || return (;status=:new_key)
+    known=any(c->c.key==key,cases)
+    known || probe || return (;status=:new_key)
     # The last input is held out of training. If it is also a response
     # in this cohort, never ignore a fresh contradiction at that boundary.
     if !revision && rows[n-1].summary==input && !isnothing(image[n-1])
@@ -134,7 +135,9 @@ function fit_context(rows,command,revision,max_work)
             return (;status=:new_response)
     end
     work.remaining>0 || return (;status=:work_limit)
-    classifier=context_classifier(cases,key;max_work=work.remaining)
+    # For an unobserved key, compile on the training domain only. A Boolean
+    # encoding could otherwise identify a new value with its default bit.
+    classifier=context_classifier(cases,known ? key : first(cases).key;max_work=work.remaining)
     classifier.status==:predicted || return classifier
     training=sort!(unique!([r for i in targets for j in i-width:i+1 for r in (rows[j].before,rows[j].event)]))
     material=(;version=1,span=CONTEXT_SPAN,input,command,width,selected=columns[joint.selected],
@@ -144,9 +147,61 @@ function fit_context(rows,command,revision,max_work)
         return (;status=:refined,definition=semantic_hash(material),material)
     end
     dependencies=sort!([first(rows).before;getproperty.(rows,:event)])
-    obligation=(;before=last(rows).event,definition=semantic_hash(material),material,key,
-        classifier.expected,reads=dependencies)
-    return (;status=:predicted,obligation)
+    expected=known ? classifier.expected : nothing
+    obligation=(;before=last(rows).event,definition=semantic_hash(material),material,key,expected,reads=dependencies)
+    return (;status=known ? :predicted : :probe,obligation)
+end
+
+context_owner(input,command)="change-context/"*semantic_hash((input,command))
+
+# The last paid test, never an unserved offer, can establish a reusable
+# definition. Recheck its entire scope at every use, including observations
+# made for other questions. Invalidation wins over the local cache.
+function register_context!(index,o,reason,event,revision)
+    id=context_owner(o.material.input,o.material.command)
+    if reason==:context_supported
+        hasproperty(o,:rebound) && return
+        definition,material=o.definition,o.material
+    elseif reason in (:context_refuted,:context_measured)
+        forget_consumer!(index,id)
+        revision.status==:refined || return
+        definition,material=revision.definition,revision.material
+    else
+        return
+    end
+    reads=unique([o.reads;event;material.training])
+    isdisjoint(reads,index.invalid) || return
+    origin=(;kind=:change_context,definition,material,cutoff=event,reason)
+    register_consumer!(index,id,origin;reads)
+end
+
+function active_context(index,rows,command;max_work=20000)
+    id=context_owner(last(rows).summary,command)
+    entry=get(index.owners,id,nothing)
+    if id in index.invalid || any(r->r.event in index.invalid || r.before in index.invalid,rows)
+        return (;status=:withdrawn)
+    end
+    result=fit_context(rows,command,false,max_work;probe=true)
+    isnothing(entry) && return result
+    prior=entry.origin
+    m=prior.material
+    semantic_hash(m)==prior.definition && m.input==last(rows).summary && m.command==command ||
+        error("Published context changed")
+    # Do not carry a definition across a reset, an expired window, an
+    # intervening contradiction or an input outside its trained language.
+    if result.status in (:predicted,:probe)
+        o=result.obligation
+        current=o.material
+        if prior.cutoff!=o.before && prior.cutoff in o.reads && issubset(entry.reads,o.reads) &&
+                m.width==current.width && m.selected==current.selected &&
+                issubset(m.cases,current.cases) && all(current.cases) do c
+                    any(p->p.key==c.key && p.answer==c.answer,m.cases)
+                end
+            rebound=(;prior.cutoff,prior.reason)
+            return (;result.status,obligation=merge(o,(;material=m,prior.definition,rebound)))
+        end
+    end
+    return result
 end
 
 function context_transfer_offers(agenda,obs,decision,before)
@@ -158,15 +213,22 @@ function context_transfer_offers(agenda,obs,decision,before)
     for item in decision.ranked
         command=action_key(item.action)
         command in commands && first(command) in obs.available_actions || continue
-        result=context_experiment(rows,command)
-        result.status==:predicted || continue
+        live=get(decision,:recursive_discovery_version,0)>=4
+        result=live ? active_context(agenda.transitions.dependencies,rows,command) : context_experiment(rows,command)
+        if result.status ∉ (:predicted,:probe)
+            if live && result.status!=:no_witness
+                push!(decision.discovery_obligations,(;kind=:context_gap,before,command,
+                    input=last(rows).summary,status=result.status,reads=getproperty.(rows,:event)))
+            end
+            continue
+        end
         o=result.obligation
         push!(offers,(;item.action,intent=:test_context_transfer,tests=NamedTuple[],o.reads,obligation=o))
     end
     return offers
 end
 
-function context_transfer_readings(contracts,pattern,groups,event,action;agenda=nothing)
+function context_transfer_readings(contracts,pattern,groups,event,action;agenda=nothing,retain=false)
     results=Dict{String,NamedTuple}()
     for c in contracts
         q=get(c,:public_query,nothing)
@@ -180,13 +242,16 @@ function context_transfer_readings(contracts,pattern,groups,event,action;agenda=
         actual=isnothing(observed) ? nothing : observed.detail
         outside=outside_confirmation_sources(groups,event,o.material.training)
         reason=isnothing(actual) ? :context_unread : !outside ? :context_training_group :
+            isnothing(o.expected) && retain ? :context_measured :
             actual==o.expected ? :context_supported : :context_refuted
         evidence=(;o.definition,actual,outside)
-        if reason==:context_refuted && !isnothing(agenda)
+        revision=nothing
+        if reason in (:context_refuted,:context_measured) && !isnothing(agenda)
             rows=context_prefix(agenda,event)
             revision=context_revision(rows,o.material.command)
             evidence=merge(evidence,(revision=(;retired=o.definition,cutoff=event,revision...),))
         end
+        retain && register_context!(agenda.transitions.dependencies,o,reason,event,revision)
         results[c.question]=(;status=isnothing(actual) ? :pending : :resolved,reason,observed=evidence)
     end
     return results

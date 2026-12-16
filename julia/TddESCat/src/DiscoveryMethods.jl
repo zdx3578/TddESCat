@@ -3,6 +3,56 @@
 # acquire a reference to the recorder or modify a receipt through it.
 const DISCOVERY_TRACES=Base.ScopedValues.ScopedValue{Union{Nothing,Dict{Symbol,NamedTuple}}}(nothing)
 
+# Two additional lower tasks on a confirmed, ordered edit relation. The
+# guard is conditional on membership in the changed pixels of this phase.
+# Neither it nor an injective count key predicts which pixels will change.
+function receipt_cover_traces!(traces,pattern)
+    (isnothing(pattern) || pattern.boundary!=:continuous || isnothing(pattern.before)) && return
+    reads=[pattern.before]
+    for (phase,w) in pairs(pattern.windows)
+        w.alignment==:aligned && w.before_size==w.after_size || return
+        2<=length(w.edits)÷4<=64 || continue
+        rows=[Tuple(Int.(w.edits[i:i+3])) for i in 1:4:length(w.edits)]
+        if !haskey(traces,:count_decoder)
+            # Can the distinct position count in *each* transition group
+            # be reconstructed using fewer coordinates?
+            result=Base.ScopedValues.with(DISCOVERY_TRACES=>nothing) do
+                count_key_cover(rows,(2,3),(0,1),(0,1))
+            end
+            if !isnothing(result) && length(result.proof.selected)>1
+                proof=result.proof
+                values=[[(rows[a][j],rows[b][j]) for j in 1:2] for r in proof.requirements for (a,b) in (r.source,)]
+                traces[:count_decoder]=(;family="count_decoder",pairs=values,proof,reads,receipt=(;phase))
+            end
+        end
+        if !haskey(traces,:numeric_guard)
+            features(r)=Dict("x"=>r[1],"y"=>r[2])
+            for (anchor,r) in pairs(rows)
+                negative=findall(p->p[3]==r[3] && p[4]!=r[4],rows)
+                isempty(negative) && continue
+                guards=Base.ScopedValues.with(DISCOVERY_TRACES=>nothing) do
+                    numeric_guard_distinctions(features(r),features.(rows[negative]),negative)
+                end
+                isempty(guards) && continue
+                g=first(guards)
+                fields=first.(g.literals)
+                values=[[(v,features(rows[j])[k]) for (k,v) in g.literals] for j in negative]
+                proof=merge(g.cover,(;status=:covered))
+                # Reconstruct the original implication over the entire
+                # changed-cell domain, not just the negative examples.
+                all(p->p[3]!=r[3] || p[4]==r[4] || any(i->begin
+                    k,v=g.literals[i]
+                    features(p)[k]!=v
+                end,proof.selected),rows) || error("Invalid receipt guard")
+                traces[:numeric_guard]=(;family="numeric_guard",pairs=values,proof,reads,
+                    receipt=(;phase,anchor,fields))
+                break
+            end
+        end
+        haskey(traces,:numeric_guard) && haskey(traces,:count_decoder) && break
+    end
+end
+
 function capture_cover_trace!(build,family,proof;reads=())
     traces=DISCOVERY_TRACES[]
     (isnothing(traces) || haskey(traces,family) || proof.status!=:covered ||
@@ -59,7 +109,8 @@ compare_ports(op,x,y)=op==:different ? !isequal(x,y) : isequal(x,y)
 # AND their deletion counterexamples. Never infer a negative from an absent row.
 function explains_cover(program,trace)
     (;proof,pairs)=trace
-    proof.status==:covered && length(proof.selected)>1 || return false
+    proof.status==:covered && (length(proof.selected)>1 ||
+        (trace.family=="numeric_guard" && hasproperty(trace,:receipt) && length(proof.selected)==1)) || return false
     length(proof.requirements)==length(pairs)>0 || return false
     width=length(first(pairs))
     all(r->length(r)==width,pairs) || return false

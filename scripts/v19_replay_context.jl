@@ -23,7 +23,19 @@ function replay_refutation(task)
         prior=entry
     end
     final=last(rows)
-    proposal=T.context_experiment(rows[1:end-1],final.command)
+    index=T.DependencyIndex()
+    source=get(task,"rebound",nothing)
+    if !isnothing(source)
+        k=only(findall(r->r.event==source["cutoff"],rows))
+        1<k<length(rows)-1 || error("Invalid context cutoff")
+        old=T.active_context(index,rows[1:k-1],final.command).obligation
+        reading=rows[k]
+        reason=isnothing(old.expected) ? :context_measured :
+            old.expected==reading.detail ? :context_supported : :context_refuted
+        string(reason)==source["reason"] || error("Replay changed the earlier test")
+        T.register_context!(index,old,reason,reading.event,T.context_revision(rows[1:k],final.command))
+    end
+    proposal=T.active_context(index,rows[1:end-1],final.command)
     proposal.status==:predicted || error("Could not recover the prediction before the refuting action")
     o=proposal.obligation
     o.expected!=final.detail || error("Unrefuted forecast cannot train a repair")

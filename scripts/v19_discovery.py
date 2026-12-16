@@ -102,7 +102,7 @@ def checked_suffix_prediction(query, before, action, receipt, visits=None):
     return expected
 
 
-def checked_suffix_offers(decision, event, receipt, visits, version):
+def checked_suffix_offers(decision, event, receipt, visits, version, registry=None):
     def suffix(p):
         return p.get("reason") in ("test_context_suffix", "test_context_transfer")
 
@@ -113,7 +113,7 @@ def checked_suffix_offers(decision, event, receipt, visits, version):
     if not offers and not contracts:
         return evidence
     served = {p["question"] for p in offers} & set(arbitration["served"])
-    if (version not in (1, 2, 3) or decision.get("recursive_discovery_version") != version
+    if (version not in (1, 2, 3, 4) or decision.get("recursive_discovery_version") != version
             or {c["question"] for c in contracts} != served or len(contracts) != len(served)
             or any(not any(all(c[k] == p[k] for k in ("source", "action", "subject", "question"))
                            for p in offers) for c in contracts)):
@@ -122,10 +122,14 @@ def checked_suffix_offers(decision, event, receipt, visits, version):
         query = p["subject"][-1]
         if p["reason"] == "test_context_transfer":
             from scripts.v19_context import binding_evidence, checked_prediction
-            if (version not in (2, 3) or p["source"] != "relation" or p["control"] is not False
+            if (version not in (2, 3, 4) or p["source"] != "relation" or p["control"] is not False
                     or p["question"] != canonical(["relation", ["context_transfer", query["definition"], query["key"]]])):
                 raise ValueError("Invalid or unregistered public context experiment")
-            checked_prediction(query, event["before_ref"], p["action"], receipt)
+            checked_prediction(query, event["before_ref"], p["action"], receipt, version=version)
+            if "rebound" in query:
+                scope = canonical([query["material"]["input"], query["material"]["command"]])
+                if (registry or {}).get(scope) != (query["definition"], query["rebound"]):
+                    raise ValueError("Rebinding did not come from the last settled definition")
             evidence[p["question"]] = binding_evidence(query, receipt, visits)
             continue
         if (p["source"] != "relation" or p["control"] is not False
@@ -240,6 +244,51 @@ def checked_delayed_route(proof, note, nodes, prior):
     return {k for k, v in versions.items() if k == v}
 
 
+def checked_receipt_source(material, event, receipt):
+    """Rebuild the complete phase relation, then repeat the lower solver's collisions."""
+    from scripts.v14_public_validation import minimal_distinction_cover
+    from scripts.v14_public_prefix import receipt_boundary
+
+    _, prior = receipt(event["before_ref"])
+    _, after = receipt(event["event_id"])
+    source = material["receipt"]
+    phase = source["phase"]
+    if (type(phase) is not int or not 1 <= phase <= len(after["frame"])
+            or material["reads"] != [event["before_ref"]]
+            or receipt_boundary(event, prior, after) != "continuous"):
+        raise ValueError("Illegal receipt source or phase")
+    old = prior["frame"][-1] if phase == 1 else after["frame"][phase-2]
+    new = after["frame"][phase-1]
+    rows = sorted((x, y, a, b) for y, (r, s) in enumerate(zip(old, new, strict=True))
+                  for x, (a, b) in enumerate(zip(r, s, strict=True)) if a != b)
+    if not 2 <= len(rows) <= 64:
+        raise ValueError("Receipt task outside the declared finite edit domain")
+    if material["family"] == "numeric_guard":
+        i, fields = source["anchor"], source["fields"]
+        if type(i) is not int or not 1 <= i <= len(rows) or fields not in (["x"], ["y"], ["x", "y"]):
+            raise ValueError("Invalid anchor or columns")
+        anchor = rows[i-1]
+        origins = [k for k, r in enumerate(rows, 1) if r[2] == anchor[2] and r[3] != anchor[3]]
+        pairs = [[[anchor[j], rows[k-1][j]] for j in ["xy".index(f) for f in fields]] for k in origins]
+    else:
+        origins, pairs, clauses = [], [], []
+        while True:
+            key = minimal_distinction_cover(clauses, origins)["selected"]
+            positions = {}
+            for j, r in enumerate(rows, 1):
+                prefix = (r[2:], *(r[k-1] for k in key))
+                i = positions.setdefault(prefix, j)
+                if i != j:
+                    origins.append([i, j])
+                    pairs.append([[rows[i-1][k], r[k]] for k in range(2)])
+                    clauses.append([k for k in (1, 2) if rows[i-1][k-1] != r[k-1]])
+                    break
+            else:
+                break
+    if (pairs != material["pairs"] or origins != [r["source"] for r in material["proof"]["requirements"]]):
+        raise ValueError("Discovery solver input differs from the paid public edits")
+
+
 def checked_discovery_sources(sources, excluded):
     """Replay prior solver traces and their private deletion witnesses."""
     from scripts.v14_public_validation import minimal_distinction_cover
@@ -249,10 +298,11 @@ def checked_discovery_sources(sources, excluded):
     families, definitions = set(), set()
     for material in sources:
         family, rows, proof = material["family"], material["pairs"], material["proof"]
+        minimum = 1 if family == "numeric_guard" and "receipt" in material else 2
         reads = {material["event"], *material["reads"]}
         if (not reads.isdisjoint(blocked) or family in families or family not in ("numeric_guard", "count_decoder")
                 or not rows or len(rows) > 64 or len({len(row) for row in rows}) != 1
-                or not 2 <= len(rows[0]) <= 64 or len(proof["selected"]) < 2):
+                or not minimum <= len(rows[0]) <= 64 or len(proof["selected"]) < minimum):
             raise ValueError("Invalid or overlapping discovery source family")
         clauses = [[i for i, (a, b) in enumerate(row, 1) if a != b] for row in rows]
         origins = [r["source"] for r in proof["requirements"]]
@@ -287,7 +337,52 @@ def checked_discovery_window(body):
     sources = checked_discovery_sources(discovery.get("sources", []), {r["event"] for r in rows})
     if (discovery["learning"] == "generated") != (len(sources) == 2):
         raise ValueError("Insufficient prior source families for a discovery claim")
-    for row, result in zip(body["preservation_problems"], discovery["methods"], strict=True):
+    checked_transfers(body["preservation_problems"], discovery["methods"], sources)
+
+
+def checked_menu_transfer(body, groups):
+    from scripts.v14_public_diagnosis_audit import preservation_problem
+    from tests.bench.v14_computation_process import digest
+    from scripts.v19_method_order import replay_order
+
+    discovery = body["discovery"]
+    menu = discovery["menu"]
+    refs = {r[k] for r in body["interventions"] for k in ("event", "before")}
+    sources = checked_discovery_sources(discovery["sources"], refs)
+    blocked = {groups.get(k, k) for k in refs}
+    for source in discovery["sources"]:
+        cohort = {groups.get(k, k) for k in [source["event"], *source["reads"]]}
+        if blocked & cohort:
+            raise ValueError("The held-out menu and learning sources share a confirmation group")
+        blocked.update(cohort)
+    targets = []
+    for r in body["interventions"]:
+        view = r["public_observation"]
+        ids = sorted(a for a in view["before"]["available_actions"] if 1 <= a <= 6 and a != r["action"]["id"])
+        if (not ids or view["after"]["state"] != "NOT_FINISHED"
+                or any(p["changed"] is None for p in view["phases"])):
+            continue
+        needs = [dict(action=dict(id=a)) for a in ids]
+        event, prior = r["event"], r["before"]
+        strategies = [dict(event=event, before=prior, group=groups.get(event, event),
+                           prior_group=groups.get(prior, prior), menu=sorted(view["after"]["available_actions"]))]
+        status, cover = preservation_problem(needs, strategies)
+        targets.append(dict(cohort=digest(["menu", prior, event]), needs=needs, strategies=strategies,
+                            status=status, cover=cover))
+    if targets != menu["problems"]:
+        raise ValueError("The held-out tasks no longer enumerate the public menus")
+    checked_transfers(targets, menu["methods"], sources)
+    for target, result in zip(targets, menu["methods"], strict=True):
+        proof = result["audit"]
+        if proof["status"] != "not_triggered" and (
+                proof["status"], proof["paths"], proof["executions"], proof["work"]) != replay_order(target, {}):
+            raise ValueError("Menu converter did not start from the raw target")
+
+
+def checked_transfers(problems, methods, sources):
+    from tests.bench.v14_computation_process import digest
+
+    for row, result in zip(problems, methods, strict=True):
         audit = result["audit"]
         if row["cohort"] != result["cohort"]:
             raise ValueError("Discovery changed its transfer target")
@@ -318,7 +413,62 @@ def checked_discovery_window(body):
             raise ValueError("Discovery promoted a strategy instead of restoring a requirement")
 
 
-def checked_discovery_step(decision, check, event, verified, version, bindings=None, receipt=None):
+def checked_family_control(row, arbitration):
+    """Recompute minimax ranks without the runtime's world-tagged graph."""
+    from tests.bench.check_real_public import projection_guarantees
+
+    proof = arbitration.get("planning_proofs", {}).get(row["projection"])
+    if (not proof or canonical(proof) != row["projection"] or not any(
+            (p.get("root_consequence") or {}).get("domain", {}).get("projection") == row["projection"]
+            and p["root_consequence"]["domain"]["goal_ref"] == row["goal"]
+            for p in arbitration["candidates"])):
+        raise ValueError("Family policy is not bound to the original planning domain")
+    result = row["family"]
+    if (result["scope"] != "declared_model" or not 0 <= result["work"] <= 10000
+            or type(result["chosen"]) is not bool or result["elapsed_ns"] < 0):
+        raise ValueError("Invalid joint planning audit")
+    if result["status"] != "solved":
+        if result["chosen"] or result["status"] not in ("no_policy_in_scope", "incomplete", "uncertified", "work_limit"):
+            raise ValueError("An unverified policy was adopted")
+        return
+    # The full projected inputs and all raw transitions are separately
+    # verified by checked_projected_sources. Only the root set varies here.
+    wire = {k: v for k, v in proof.items() if k != "projected_inputs"}
+    wire["max_work"] = 10000
+    root = frozenset(proof["belief"])
+    successors, ranks, missing, interrupted = projection_guarantees(wire)
+    if interrupted or root not in ranks or ranks[root] != result["rank"]:
+        raise ValueError("Unreconstructed common-policy rank")
+    common = set.intersection(*(set(map(tuple, r["actions"])) for r in proof["enabled"] if r["state"] in root))
+    costs = []
+    if ranks[root]:
+        for action in sorted(common, key=repr):
+            branches, _ = successors(root, action)
+            if not branches:
+                continue
+            merged = frozenset().union(*branches.values())
+            _, pooled, gap, cut = projection_guarantees(dict(wire, belief=list(merged)))
+            if cut:
+                raise ValueError("Masked family search exceeded its proven budget")
+            missing |= gap
+            visible = 1 + max(ranks[s] for s in branches.values()) if all(s in ranks for s in branches.values()) else None
+            costs.append((action, visible, pooled.get(merged)))
+    if result["complete"] and missing:
+        raise ValueError("Unknown successors are not a complete family")
+    unavailable = "infeasible" if result["complete"] else "unresolved"
+    expected = []
+    for action, visible, pooled in costs:
+        hidden = 1 + pooled if pooled is not None else unavailable
+        gain = None
+        if result["complete"] and visible is not None:
+            gain = hidden-visible if pooled is not None else "enables_completion"
+        expected.append(dict(action=list(action), visible=visible or unavailable, hidden=hidden, gain=gain))
+    chosen = next((r["action"] for r in expected if r["visible"] == ranks[root]), None)
+    if result["front"] != expected or result["command"] != chosen:
+        raise ValueError("Family policy changed the common command or its masked continuation")
+
+
+def checked_discovery_step(decision, check, event, verified, version, bindings=None, receipt=None, registry=None):
     """Attribute an opportunity, the chosen command and the paid result separately."""
     from tests.bench.v14_computation_process import digest
 
@@ -332,27 +482,49 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
         if candidate["reason"] == "test_context_transfer":
             contexts[candidate["question"]] = candidate
     reported = [p["question"] for p in offers if p["kind"] == "context_transfer"]
-    if (contexts and version not in (2, 3) or sorted(contexts) != sorted(reported) or set(contexts) != set(bindings or ())):
+    if (contexts and version not in (2, 3, 4) or sorted(contexts) != sorted(reported) or set(contexts) != set(bindings or ())):
         raise ValueError("Context discovery omitted or duplicated an actual candidate")
     if not (offers or roles or sources or basis):
         return None
-    if (version not in (1, 2, 3) or decision.get("recursive_discovery_version") != version
+    if (version not in (1, 2, 3, 4) or decision.get("recursive_discovery_version") != version
             or offers != check.get("discovery_offers", []) or roles != check.get("discovery_obligations", [])):
         raise ValueError("Discovery changed the frozen candidate list")
     for source in sources:
         material = source["material"]
+        if "receipt" in material:
+            if version != 4 or receipt is None:
+                raise ValueError("Receipt solver evidence requires the recorded public inputs")
+            checked_receipt_source(material, event, receipt)
         if (material["event"] != event["event_id"] or digest(material) != source["definition"]
                 or checked_discovery_sources([material], ()) != [source["definition"]]):
             raise ValueError("Discovery substituted another solver trace")
+    gaps, policies = [], []
     for role in roles:
+        if role.get("kind") == "family_control":
+            if version != 4:
+                raise ValueError("Unregistered family policy")
+            checked_family_control(role, arb)
+            policies.append(role)
+            continue
+        if role.get("kind") == "context_gap":
+            from scripts.v19_context import prefix
+            rows = prefix(event["before_ref"], receipt)
+            if (version != 4 or role["before"] != event["before_ref"] or len(rows) < 3
+                    or role["reads"] != [r["event"] for r in rows] or role["input"] != rows[-1]["summary"]
+                    or not any(r["command"] == role["command"] for r in rows[1:-1])
+                    or role["status"] not in ("withdrawn", "new_response", "work_limit", "fixed_conflict",
+                                              "insufficient_reads", "ambiguous", "incomplete")):
+                raise ValueError("Changed the public basis of a pending context")
+            gaps.append(role)
+            continue
         probe = role["witness"].get("probe")
         if probe is None:
             continue
-        ports, bindings = probe["ports"], probe["bindings"]
-        if (not ports or not bindings or sorted(set(ports)) != ports
+        ports, joint = probe["ports"], probe["bindings"]
+        if (not ports or not joint or sorted(set(ports)) != ports
                 or any(type(i) is not int or not 1 <= i <= len(probe["mixed"]) for i in ports)):
             raise ValueError("Invalid joint role domain")
-        projected = [[r[i-1] for i in ports] for r in bindings]
+        projected = [[r[i-1] for i in ports] for r in joint]
         wanted = [probe["mixed"][i-1] for i in ports]
         if (wanted != probe["requested"] or wanted in projected
                 or set(map(canonical, projected)) != set(map(canonical, probe["admissible"]))
@@ -387,11 +559,22 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
             material = query["material"]
             scope = canonical([material["version"], material["span"], material["input"], material["command"]])
             details = dict(bindings[q])
-            if served and verified[q][1] == "context_refuted":
+            if "rebound" in query:
+                details.update(rebound=query["rebound"])
+            owner = canonical([material["input"], material["command"]])
+            if (registry is not None and served and verified[q][1] == "context_supported"
+                    and "rebound" not in query):
+                registry[owner] = (query["definition"], dict(cutoff=event["event_id"], reason="context_supported"))
+            if served and verified[q][1] in ("context_refuted", "context_measured"):
                 from scripts.v19_context import revision_basis, separation_witnesses
                 revision = revision_basis(query, event, receipt)
                 record = (check["question_settlement"] or {})["questions"]
                 reading = next(r["observed"] for r in record if r["question"] == q)
+                if registry is not None:
+                    registry.pop(owner, None)
+                    if reading.get("revision", {}).get("status") == "refined":
+                        registry[owner] = (reading["revision"]["definition"],
+                                           dict(cutoff=event["event_id"], reason=verified[q][1]))
                 diagnostic = dict(status=revision["status"], runtime=reading.get("revision", {}).get("status"))
                 if revision["status"] == "refined":
                     diagnostic.update(selected=revision["material"]["selected"],
@@ -408,8 +591,13 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
             raise ValueError("Suffix refinement changed its cutoff")
         if basis["status"] == "proposed" and canonical(basis["material"]) != basis["definition"]:
             raise ValueError("Changed suffix definition")
-    step = dict(event=event["event_id"], action=event["action"], offers=results, role_obligations=len(roles),
+    step = dict(event=event["event_id"], action=event["action"], offers=results,
+                role_obligations=len(roles)-len(gaps)-len(policies),
                 sources=[s["definition"] for s in sources], history=basis)
+    if policies:
+        step.update(family_control=policies)
+    if gaps:
+        step.update(context_gaps=gaps)
     if uses:
         from scripts.v19_context import rank_dependency
         step.update(contexts=uses, context_ranking=rank_dependency(arb))

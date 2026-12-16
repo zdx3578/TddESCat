@@ -98,3 +98,50 @@ end
     add(5,"A","end")
     @test T.context_revision(rows,cmd).status==:fixed_conflict
 end
+
+@testset "已结算定义重绑，未知值只申请测量，受影响来源撤销" begin
+    T=TddESCat
+    rows=NamedTuple[]
+    function add(a,d,input)
+        i=length(rows)
+        push!(rows,(;event="p$(i+1)",before="p$i",command=(a,-1,-1),summary=input,detail=d))
+    end
+    function lead(a)
+        add(a,"same","previous")
+        add(4,"lead","shared")
+    end
+    index=T.DependencyIndex()
+    cmd=(5,-1,-1)
+    ask()=T.active_context(index,rows,cmd)
+    lead(1)
+    add(5,"A","end")
+    lead(2)
+    first=ask().obligation
+    add(5,"A","end")
+    T.register_context!(index,first,:context_supported,"p6",nothing)
+    lead(1)
+    supported=ask().obligation
+    @test supported.rebound==(;cutoff="p6",reason=:context_supported)
+    @test supported.definition==first.definition && supported.expected=="A"
+    @test length(supported.material.cases)==1
+    add(5,"A","end")
+    lead(2)
+    # Contradict the constant prediction using a genuinely new precursor.
+    rows[end-1]=merge(rows[end-1],(;command=(3,-1,-1)))
+    old=ask().obligation
+    add(5,"B","end")
+    revision=T.context_revision(rows,cmd)
+    @test revision.status==:refined
+    T.register_context!(index,old,:context_refuted,"p12",revision)
+    lead(3)
+    fixed=ask().obligation
+    @test fixed.rebound.reason==:context_refuted
+    @test fixed.definition==revision.definition && fixed.expected=="B"
+    rows[end-1]=merge(rows[end-1],(;command=(6,2,4)))
+    @test ask().status==:probe
+    @test isnothing(ask().obligation.expected)
+    @test T.context_experiment(rows,cmd).status==:new_key
+    @test T.active_context(index,rows,cmd;max_work=1).status==:work_limit
+    T.invalidate_dependents!(index,["p6"])
+    @test ask().status==:withdrawn
+end

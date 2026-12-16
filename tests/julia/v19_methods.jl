@@ -97,3 +97,25 @@ end
     @test witness.probe.ports==[1,2] && witness.probe.requested ∉ bindings
     @test all(t->t in bindings,witness.probe.admissible)
 end
+
+@testset "有序差分上条件修订与计数读数的独立证据" begin
+    T=TddESCat
+    obs=(;state="NOT_FINISHED",levels_completed=0,available_actions=(1,2))
+    edits=T.ReceiptWindow((2,3),(2,3),:aligned,[0,0,1,2,0,1,1,2,1,0,1,2,2,1,1,3])
+    function capture(i)
+        traces=Dict{Symbol,NamedTuple}()
+        pattern=T.ReceiptPattern("s$i","s$(i-1)",0,:continuous,[edits],obs,obs)
+        T.receipt_cover_traces!(traces,pattern)
+        T.publish_discovery_traces!(index,traces,"s$i")
+    end
+    index=T.DependencyIndex()
+    @test length(capture(1))==2
+    @test length(T.available_discovery_sources(index,[]))==1
+    @test isempty(capture(2))
+    @test length(capture(3))==1
+    traces=T.available_discovery_sources(index,[])
+    @test length(traces)==2 && isempty(intersect(traces[1].reads,traces[2].reads))
+    @test length(traces[1].proof.selected)==1 && length(traces[2].proof.selected)==2
+    @test T.discover_cover_method(traces).status==:generated
+    @test length(T.available_discovery_sources(index,["s0"]))==1
+end

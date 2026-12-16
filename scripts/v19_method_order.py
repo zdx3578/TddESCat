@@ -50,6 +50,19 @@ def replay_order(problem, preferences):
 
 
 def checked_method_order(previous, body):
+    def menu_view(record):
+        if not record or "menu" not in record.get("discovery", {}):
+            return None
+        menu = record["discovery"]["menu"]
+        return dict(record, preservation_problems=menu["problems"],
+                    discovery=dict(record["discovery"], methods=menu["methods"]))
+
+    checked_lane(previous, body)
+    if (current := menu_view(body)) is not None:
+        checked_lane(menu_view(previous), current)
+
+
+def checked_lane(previous, body):
     current = body["discovery"]
     for task, method in zip(body["preservation_problems"], current["methods"], strict=True):
         audit = method["audit"]
@@ -59,7 +72,8 @@ def checked_method_order(previous, body):
                 or audit["status"] == "not_triggered"):
             raise ValueError("A method rewrite has no earlier independent window")
         rewrite = audit["rewrite"]
-        blocked = {s[k] for s in task["strategies"] for k in ("event", "group")}
+        fields = ("event", "group", "before", "prior_group")
+        blocked = {s[k] for s in task["strategies"] for k in fields if k in s}
         preferences, witnesses = {}, []
         old = previous.get("discovery") or {}
         if old.get("learning") == "generated" and previous["phase"] == "settled":
@@ -67,7 +81,7 @@ def checked_method_order(previous, body):
                 last, strategies = item["audit"], prior["strategies"]
                 if (prior["cohort"] == task["cohort"] or not strategies or last["status"] != "verified"
                         or last["definition"] != audit["definition"]
-                        or any(s[k] in blocked for s in strategies for k in ("event", "group"))):
+                        or any(s[k] in blocked for s in strategies for k in fields if k in s)):
                     continue
                 _, paths, _, _ = replay_order(prior, {})
                 if paths != last["paths"] or not paths[-1]["accepted"]:

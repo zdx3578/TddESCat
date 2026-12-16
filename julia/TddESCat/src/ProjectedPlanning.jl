@@ -831,6 +831,10 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
     solved = solve_policy(projection.model,projection.roots,projection.goals;
         on_revision=w->record_projection_abstraction_gap!(projection,role_maps,w),
         observation=o->role_maps[o].observation,queries=learned.queries,query_reads=learned.reads)
+    if !isnothing(root_decision) && get(root_decision,:recursive_discovery_version,0)>=4 &&
+            (length(projection.roots)>1 || any(t->length(t.states)>1,values(projection.model.effects)))
+        solved=joint_goal_policy(projection.model,projection.roots,projection.goals,solved)
+    end
     cursor = nothing
     certified = isnothing(solved.policy) || isnothing(solved.policy.action) ||
         finite_policy_certificate(projection.model,solved.policy,projection.roots,projection.goals)
@@ -886,7 +890,7 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
             push!(projection.gaps,(;state=minimum(projection.roots),action=nothing,reason="open_policy_contrast",query))
         end
     end
-    return (;cursor,projection,status,search_work=solved.work,role_maps,learned=learned.reads,
+    return (;cursor,projection,status,search_work=solved.work,family=get(solved,:family,nothing),role_maps,learned=learned.reads,
         abstraction=get(solved,:abstraction,nothing))
 end
 
@@ -1340,7 +1344,7 @@ function public_projection_record(result)
     p=result.projection
     view=get(result,:abstraction,nothing)
     mapping=isnothing(view) ? nothing : public_mapping_record(view,get(result,:role_maps,Dict()),get(result,:learned,String[]))
-    return Dict("status"=>result.status,"scope"=>"observed_frame_patches","abstraction"=>mapping,
+    record=Dict{String,Any}("status"=>result.status,"scope"=>"observed_frame_patches","abstraction"=>mapping,
         "roots"=>sort!(collect(p.roots)),"projected_inputs"=>projection_inputs(p),"projection_work"=>p.work,"search_work"=>result.search_work,"gaps"=>p.gaps,
         "expanded_states"=>sort!(collect(setdiff(keys(p.model.enabled),p.goals))),
         "frontier_states"=>sort!(collect(setdiff(p.model.states,keys(p.model.enabled)))),
@@ -1354,6 +1358,8 @@ function public_projection_record(result)
         "steps"=>isnothing(result.cursor) ? [] : projected_trace(result.cursor),
         "readers"=>isnothing(result.cursor) ? Dict() :
             Dict(key=>sort!(collect(value)) for (key,value) in result.cursor.index.readers))
+    isnothing(get(result,:family,nothing)) || (record["family_control"]=result.family)
+    return record
 end
 
 function experiment_state(projection,index)

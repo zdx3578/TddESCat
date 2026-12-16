@@ -6,7 +6,7 @@ function learn_method_order(learned,previous,cohort,strategies)
     learned.status==:generated && !isnothing(previous) && haskey(previous,"discovery") || return missing
     earlier=previous["discovery"]
     earlier["learning"]=="generated" && previous["phase"]=="settled" || return missing
-    blocked=Set(v for s in strategies for v in (s.event,s.group))
+    blocked=Set(v for s in strategies for v in (s.event,s.group,get(s,:before,s.event),get(s,:prior_group,s.group)))
     preferences=Dict{String,String}()
     witnesses=NamedTuple[]
     grammar=Dict("quantifier"=>("any","all"),"recovery"=>("strategy","requirement"))
@@ -16,7 +16,8 @@ function learn_method_order(learned,previous,cohort,strategies)
         audit=item["audit"]
         audit["status"]=="verified" && audit["definition"]==learned.definition || continue
         sources=problem["strategies"]
-        (isempty(sources) || any(s->s["event"] in blocked || s["group"] in blocked,sources)) && continue
+        (isempty(sources) || any(s->any(k->get(s,k,nothing) in blocked,
+            ("event","group","before","prior_group")),sources)) && continue
         paths=audit["paths"]
         accepted=findall(p->p["accepted"]===true,paths)
         length(accepted)==1 && only(accepted)==length(paths) || continue

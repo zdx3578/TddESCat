@@ -788,9 +788,12 @@ def compare_runtime_diagnosis(public, snapshot, report):
     indexed_contract = session.get("indexed_residual_version", 0) >= 1 and not session.get("frozen")
     names = report["windows"]
     source_windows = {}
+    discovery_groups = {}
     prior_diagnoses = {}
     for window in names:
         actions = window["actions"]
+        discovery_groups.update((a["event"], (a.get("audit") or {}).get("discovery_group", a["event"]))
+                                for a in actions)
         first,last = actions[0]["event"],actions[-1]["event"]
         game = report["game"] or report["startup"]["game"]
         identity = window_identity(game,first,last)
@@ -887,6 +890,9 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     from scripts.v19_method_order import checked_method_order
                     from tests.bench.v14_computation_process import digest
                     checked_method_order(prior_diagnoses.get(body["previous_record"]), body)
+                    if session.get("recursive_discovery_version") == 4:
+                        from scripts.v19_discovery import checked_menu_transfer
+                        checked_menu_transfer(body, discovery_groups)
                     prior_diagnoses[ref] = body
                     for source in body["discovery"].get("sources", ()):
                         if source_windows.get(digest(source)) != source["event"]:
@@ -922,7 +928,12 @@ def compare_runtime_diagnosis(public, snapshot, report):
                         reported = row.get("discovery") or {}
                         if ([r["definition"] for r in reported.get("sources", ())] != step.get("sources", [])
                                 or reported.get("history") != step.get("history")
-                                or len(reported.get("roles", ())) != step.get("role_obligations", 0)
+                                or [r for r in reported.get("roles", ()) if r.get("kind") == "context_gap"]
+                                != step.get("context_gaps", [])
+                                or [r for r in reported.get("roles", ()) if r.get("kind") == "family_control"]
+                                != step.get("family_control", [])
+                                or sum(r.get("kind") not in ("context_gap", "family_control")
+                                       for r in reported.get("roles", ())) != step.get("role_obligations", 0)
                                 or reported.get("offers", []) != [
                                     {k: v for k, v in p.items() if k != "settlement"}
                                     for p in step.get("offers", ())]):

@@ -40,3 +40,33 @@ using Test,TddESCat
     mapped=[merge(prepared[i],(;commands=Dict(:go=>(:first,:second)[i]))) for i in 1:2]
     @test T.solve_public_family(mapped).rank==1
 end
+
+@testset "真实规划入口恢复共同策略，首个可见回执决定后续动作" begin
+    T=TddESCat
+    a,b,c=(1,-1,-1),(2,-1,-1),(3,-1,-1)
+    enabled=Dict(1=>Set([a]),2=>Set([a]),3=>Set([b]),4=>Set([c]))
+    edge(s)=T.SuccessorScope(Set([s]),T.proven,true,Set(["d$s"]))
+    effects=Dict((1,a)=>edge(3),(2,a)=>edge(4),(3,b)=>edge(5),(4,c)=>edge(5))
+    labels=Dict(s=>Set([s<=2 ? "same" : string(s)]) for s in 1:5)
+    model=T.PlanningModel(Set(1:5),enabled,effects,labels,Dict("d$i"=>"v$i" for i in 3:5))
+    roots,goal=Set([1,2]),Set([5])
+    control()=T.family_control(model,roots,goal)
+    result=control()
+    @test result.status==:solved && result.rank==2 && result.complete
+    @test only(result.front).gain==:enables_completion
+    @test T.finite_policy_certificate(model,result.policy,roots,goal)
+    @test T.continue_policy(model,result.policy,"3",Set([3])).policy.action==b
+    @test T.continue_policy(model,result.policy,"4",Set([4])).policy.action==c
+    @test T.continue_policy(model,result.policy,"3",Set([4])).status=="belief_changed"
+    old=T.solve_policy(model,roots,goal;abstract=false)
+    @test T.joint_goal_policy(model,roots,goal,old).family.chosen
+    limited=T.joint_goal_policy(model,roots,goal,old;max_work=1)
+    @test !limited.family.chosen && limited.policy===old.policy
+    model.versions["d5"]="new"
+    @test T.revalidate_policy(model,result.policy,roots)=="dependency_changed"
+    delete!(model.versions,"d5")
+    @test control().status==:incomplete
+    model.versions["d5"]="v5"
+    labels[4]=Set(["3"])
+    @test control().status==:no_policy_in_scope
+end

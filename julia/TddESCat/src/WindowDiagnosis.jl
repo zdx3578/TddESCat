@@ -146,6 +146,37 @@ function preservation_problem(needs,strategies)
     return (;status=cover.status==:covered ? "new_requirement" : "reuse_available",cover)
 end
 
+# A second, purely observational use of the converter. It asks which other
+# menu entries survive one *paid* transition. It cannot issue a control
+# grant, amend a preparation proof, or promote a menu id to a click site.
+function menu_transfer(interventions,learned,previous,groups)
+    problems=NamedTuple[]
+    methods=NamedTuple[]
+    prior=nothing
+    if !isnothing(previous)
+        discovery=get(previous,"discovery",nothing)
+        menu=isnothing(discovery) ? nothing : get(discovery,"menu",nothing)
+        if !isnothing(menu)
+            prior=merge(previous,Dict("preservation_problems"=>menu["problems"],
+                "discovery"=>merge(discovery,Dict("methods"=>menu["methods"]))))
+        end
+    end
+    for r in interventions
+        view=r.public_observation
+        view.after["state"]=="NOT_FINISHED" && all(p->!isnothing(p.changed),view.phases) || continue
+        ids=sort!([a for a in view.before["available_actions"] if a in 1:6 && a!=r.action["id"]])
+        isempty(ids) && continue
+        needs=[(;action=Dict("id"=>a)) for a in ids]
+        strategies=[(;r.event,r.before,group=confirmation_group(groups,r.event),
+            prior_group=confirmation_group(groups,r.before),menu=sort(view.after["available_actions"]))]
+        cohort=response_digest(["menu",r.before,r.event])
+        found=discover_preservation(learned,needs,strategies;previous=prior,cohort)
+        push!(problems,(;cohort,needs,strategies,found.result...))
+        push!(methods,(;cohort,found.audit))
+    end
+    return (;problems,methods)
+end
+
 function diagnosis_preservation_requests(store,interventions,window;learned=nothing,previous=nothing)
     scopes=Dict{String,Vector{NamedTuple}}()
     for row in interventions
@@ -565,7 +596,9 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     if phase=="settled"
         if version>=3
             learned=if get(run,:recursive_discovery_version,0)>=1 && enabled
-                sources=available_discovery_sources(run.state.knowledge.dependencies,[r.event for r in interventions];
+                excluded=[r.event for r in interventions]
+                get(run,:recursive_discovery_version,0)>=4 && append!(excluded,[r.before for r in interventions])
+                sources=available_discovery_sources(run.state.knowledge.dependencies,excluded;
                     groups=run.state.confirmations.seen)
                 discover_cover_method(sources)
             end
@@ -577,6 +610,10 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
             if !isnothing(learned)
                 discovery=(;version=1,learning=learned.status,sources,invention.methods,
                     obligations=discovery_window(interventions))
+                if get(run,:recursive_discovery_version,0)>=4
+                    menu=menu_transfer(interventions,learned,previous,run.state.confirmations.seen)
+                    discovery=merge(discovery,(;menu))
+                end
             end
             problems=invention.problems
             append!(proposed,invention.requests)

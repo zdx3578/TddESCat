@@ -150,3 +150,30 @@ class TransferTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FamilyControlTests(unittest.TestCase):
+    def test_all_worlds_must_follow_the_same_first_action_and_pooled_read(self):
+        from scripts.v19_discovery import checked_family_control
+        from tests.bench.v14_computation_process import canonical
+
+        commands = [[i, -1, -1] for i in (1, 1, 2, 3)]
+        wire = dict(states=list(range(1, 6)), goal=[5], belief=[1, 2], max_work=None, versions={},
+                    enabled=[dict(state=i, actions=[a] if a else [])
+                             for i, a in enumerate([*commands, None], 1)],
+                    observations=[dict(state=i, labels=["start" if i < 3 else str(i)]) for i in range(1, 6)],
+                    transitions=[dict(state=i, action=a, successors=[s], domain="proven", complete=True,
+                                      failed=False, reads=[])
+                                 for i, (a, s) in enumerate(zip(commands, [3, 4, 5, 5]), 1)])
+        proof = canonical(wire)
+        domain = dict(projection=proof, goal_ref="g")
+        arbitration = dict(candidates=[dict(root_consequence=dict(domain=domain))], planning_proofs={proof: wire})
+        frontier = dict(action=commands[0], visible=2, hidden="infeasible", gain="enables_completion")
+        family = dict(status="solved", command=commands[0], scope="declared_model", chosen=True, elapsed_ns=1,
+                      work=15, complete=True, prior_rank=2, rank=2, front=[frontier])
+        query = dict(projection=proof, goal="g", family=family)
+        checked_family_control(query, arbitration)
+        for change in (dict(command=commands[2]), dict(rank=1), dict(scope="all_worlds"),
+                       dict(front=[dict(frontier, hidden=2)]), dict(status="incomplete")):
+            with self.assertRaises(ValueError):
+                checked_family_control(dict(query, family=dict(family, **change)), arbitration)

@@ -139,7 +139,7 @@ function solve_public_family(tasks;purpose=:control,suffix=nothing,mask=nothing,
         v=vertices[i]
         if ranks[i]==0
             done(v.belief) || error("Invalid public terminal")
-            policy[i]=(;rank=0,action=nothing,children=Dict(),reads=[])
+            policy[i]=(;rank=0,action=nothing,children=Dict(),reads=[],v.belief)
             continue
         end
         e=choices[i]
@@ -147,8 +147,73 @@ function solve_public_family(tasks;purpose=:control,suffix=nothing,mask=nothing,
         !isnothing(original) && original.reads==e.reads && keys(original.branches)==keys(e.children) &&
             all(vertices[j].belief==original.branches[label] && ranks[j]<ranks[i] for (label,j) in e.children) ||
             error("Failed to reconstruct the common policy")
-        policy[i]=(;rank=ranks[i],e.action,e.children,reads=sort!(collect(e.reads)))
+        policy[i]=(;rank=ranks[i],e.action,e.children,reads=sort!(collect(e.reads)),v.belief)
         append!(pending,values(e.children))
     end
     return (;status=:solved,policy,front,rank=ranks[1],complete=!missing,work=work.used)
+end
+
+# Return to the existing concrete cursor. Labels of the original worlds
+# may constrain the proof, but cannot be used to route a real observation.
+function restore_family_policy(model::PlanningModel{S,A,O},solution,roots,goal) where {S,A,O}
+    nodes=Dict{Int,PolicyNode{S,A,O}}()
+    for i in sort!(collect(keys(solution.policy));by=i->solution.policy[i].rank)
+        rule=solution.policy[i]
+        belief=Set{S}(s for (_,s) in rule.belief)
+        children=Dict{O,PolicyNode{S,A,O}}()
+        deps=Dict{String,String}()
+        for (_,ref,version) in rule.reads
+            get(model.versions,ref,nothing)==version || return nothing
+            deps[ref]=version
+        end
+        if isnothing(rule.action)
+            rule.rank==0 && issubset(belief,goal) && isempty(rule.children) || return nothing
+        else
+            view=observable_successors(model,belief,rule.action)
+            view.complete && keys(view.branches)==keys(rule.children) &&
+                Set(view.dependencies)==keys(deps) || return nothing
+            for (label,j) in rule.children
+                haskey(nodes,j) && nodes[j].belief==view.branches[label] && solution.policy[j].rank<rule.rank ||
+                    return nothing
+                children[label]=nodes[j]
+                merge!(deps,nodes[j].dependencies)
+            end
+        end
+        nodes[i]=PolicyNode{S,A,O}(belief,rule.action,children,deps)
+    end
+    root=nodes[1]
+    root.belief==roots && finite_policy_certificate(model,root,roots,goal) || return nothing
+    return root
+end
+
+"""Jointly plan across the original projected roots. Measure the need for
+the first observation by solving again with its answers pooled, keeping
+the physical command fixed. Only the unmasked, recertified tree can run."""
+function family_control(model,roots,goal;max_work=10000)
+    tasks=[(;model,roots=(s,),goal) for s in sort!(collect(roots);by=repr)]
+    plan=solve_public_family(tasks;purpose=:control,mask=_ -> :unobserved,max_work)
+    plan.status==:solved || return (;plan.status,plan.work,policy=nothing)
+    policy=restore_family_policy(model,plan,roots,goal)
+    isnothing(policy) && return (;status=:uncertified,plan.work,policy)
+    return (;status=:solved,plan.rank,plan.work,plan.complete,plan.front,policy)
+end
+
+# Retain the certified incumbent on an equal rank if calibrated weights
+# are available. An incomplete search can never exclude an old solution.
+function joint_goal_policy(model,roots,goal,incumbent;max_work=10000)
+    start=time_ns()
+    joint=family_control(model,roots,goal;max_work)
+    chosen=false
+    outcome=(;scope=:declared_model,joint.status,joint.work)
+    if joint.status==:solved
+        old=incumbent.policy
+        rank=isnothing(old) ? nothing : projected_rank(old)
+        chosen=isnothing(old) || joint.rank<rank ||
+            (joint.rank==rank && all(isnothing(t.weights) for t in values(model.effects))) ||
+            !finite_policy_certificate(model,old,roots,goal)
+        outcome=merge(outcome,(;joint.rank,joint.front,joint.complete,prior_rank=rank,command=joint.policy.action))
+    end
+    evidence=merge(outcome,(;chosen,elapsed_ns=Int(time_ns()-start)))
+    result=chosen ? merge(incumbent,(;status=joint.rank==0 ? "achieved" : "policy",joint.policy,joint.rank)) : incumbent
+    return merge(result,(;work=incumbent.work+joint.work,family=evidence))
 end

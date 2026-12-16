@@ -12085,6 +12085,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     history_partitions = []
     history_bases, history_projection_reads = {}, []
     discovery_steps = []
+    context_registry = {}
     frontier_visits = defaultdict(list)
     frontier_scopes = {}
     context_comparisons = {}
@@ -12148,7 +12149,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     joint_count_version = closure_session.get("joint_count_reads_version", 0)
     rebound_version = closure_session.get("rebound_refinement_version", 0)
     discovery_version = closure_session.get("recursive_discovery_version", 0)
-    if type(discovery_version) is not int or discovery_version not in (0, 1, 2, 3):
+    if type(discovery_version) is not int or discovery_version not in (0, 1, 2, 3, 4):
         raise ValueError("Unknown recursive discovery contract")
     future_version = closure_session.get("future_distinction_version", 0)
     if (any(type(v) is not int or v not in (0, 1) for v in (joint_count_version, rebound_version, future_version))
@@ -12586,7 +12587,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 binding_gain=frontier_coverage.consume(event,decision,check,prior,response)
             visits = frontier_visits[raw_context]
             from scripts.v19_discovery import checked_suffix_offers
-            context_bindings = checked_suffix_offers(decision, event, receipt, visits, discovery_version)
+            context_bindings = checked_suffix_offers(decision, event, receipt, visits, discovery_version, context_registry)
             visits.append(ref)
             if (carrier_version==2 or "history_input_carrier_version" in decision) and (carrier_version!=2 or
                     type(decision.get("history_input_carrier_version")) is not int or
@@ -13032,7 +13033,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                                             comparison=check["public_outcome_facts"]["context_comparison"])
             from scripts.v19_discovery import checked_discovery_step
             discovery_step = checked_discovery_step(decision, check, event, verified_questions, discovery_version,
-                                                    context_bindings, receipt)
+                                                    context_bindings, receipt, context_registry)
             if discovery_step is not None:
                 discovery_steps.append(discovery_step)
             if action_object_version:
@@ -13155,6 +13156,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     window_rows[ref]["history_projection_reads"] = history_projection_reads[-len(history_transfers):]
                 if discovery_step is not None:
                     window_rows[ref]["recursive_discovery"] = discovery_step
+                if discovery_version == 4:
+                    window_rows[ref]["discovery_group"] = control_groups.get(ref, ref)
                 if ref in forecasts:
                     window_rows[ref]["binary_forecasts"] = forecasts[ref]
                 if probe_audit["problems"] or probe_audit.get("open_problems") or probe_audit["selected"] or probe_audit["reread"]:
