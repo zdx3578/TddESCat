@@ -200,9 +200,9 @@ def recursive_service_step(decision, check, event, binding, *, prior=None, respo
     key = action_key(event["action"])
     eligible = (binding["scope"] if key[1:] == [-1, -1] else
                 binding["parameters"] and (binding["scope"] or binding.get("version", 1) >= 2))
-    prior = next((r["events"] for r in binding["matches"] if r["key"] == key), [])
+    previous = next((r["events"] for r in binding["matches"] if r["key"] == key), [])
     domain = check["coverage"]["domain"]["context_coverage"]
-    if eligible and (domain["new_binding"] != (not prior) or domain["confirmed_key"] != key):
+    if eligible and (domain["new_binding"] != (not previous) or domain["confirmed_key"] != key):
         raise ValueError("Certified index and the actual coverage consumer disagree")
     roles = []
     answers = (check.get("public_relation_feedback") or {}).get("role_bindings", {})
@@ -217,7 +217,7 @@ def recursive_service_step(decision, check, event, binding, *, prior=None, respo
         roles.append(dict(scope=r["scope"], reason=witness["reason"], stage=service["stage"],
                           candidates=len(witness["origins"]), readouts=len(receipts),
                           outcomes=[a["status"] for a in receipts]))
-    return dict(binding=binding, eligible=eligible, previous=prior, role_readouts=roles,
+    return dict(binding=binding, eligible=eligible, previous=previous, role_readouts=roles,
                 contact=contact_use(decision, check, event, prior=prior, response=response))
 
 

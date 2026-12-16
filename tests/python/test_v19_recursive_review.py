@@ -34,6 +34,28 @@ class RecursiveReview(unittest.TestCase):
             recursive_report([self.first, {}])
         self.assertIsNone(recursive_report([{}]))
 
+    def test_prior_public_frame_survives_the_binding_lookup(self):
+        action, key = dict(id=1), [1, -1, -1]
+        event = dict(event_id="second", before_ref="first", action=action, completion="confirmed")
+        binding = dict(self.binding, event="second", scope=True, matches=[dict(key=key, events=["first"])])
+        self.check["coverage"]["domain"]["context_coverage"]["new_binding"] = False
+        candidate = dict(reason="retry", role=[1, 2], frontier=[1, 0], destination=[1, 1],
+                         executes_contact=False, terminal_contact_step={"from": [1, 1]},
+                         contact_trial=dict(binding="b", terminal=1, current=True),
+                         contact=dict(conditions=dict(signature=2), selected_at="first"))
+        arb = dict(spatial_start_version=4, served=["q"],
+                   candidates=[dict(source="spatial", reason="retry", question="q", action=action)])
+        decision = dict(task_arbitration=arb, contact_candidate=candidate, spatial_experiment=candidate)
+        check = dict(self.check, spatial_feedback=dict(event="second", first_landing=[1, 1], after=[1, 1]))
+        context = dict(levels_completed=3)
+        service = recursive_service_step(decision, check, event, binding, prior=context, response=context)
+        self.assertEqual(service["previous"], ["first"])
+        self.assertEqual(service["contact"]["level"], 3)
+        self.assertTrue(service["contact"]["matched"])
+        # Independent transfer reviews without public frames remain supported.
+        service = recursive_service_step(decision, check, event, binding)
+        self.assertNotIn("level", service["contact"])
+
     def test_preparation_never_counts_as_reading_the_object(self):
         request = dict(kind="role_readout", scope="s", witness=dict(reader=None, reason="outside_frame", origins=[[]]),
                        service=dict(stage="preparation_scheduled", served=["prep"]))
