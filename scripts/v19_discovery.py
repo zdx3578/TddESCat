@@ -500,7 +500,7 @@ def checked_transfers(problems, methods, sources, version=1):
             raise ValueError("Discovery promoted a strategy instead of restoring a requirement")
 
 
-def discovery_window_report(body):
+def discovery_window_report(body, *, checked_answers=None):
     """Summarize only independently reconstructed window records."""
     from collections import Counter
 
@@ -530,7 +530,10 @@ def discovery_window_report(body):
     if categories:
         from scripts.v19_action_category import category_report
         result["action_category"] = category_report(categories)
-        answers = [r["effect_queries"] for r in body["interventions"] if "effect_queries" in r]
+        if checked_answers is None:
+            answers = [r["effect_queries"] for r in body["interventions"] if "effect_queries" in r]
+        else:
+            answers = [checked_answers[r["event"]] for r in body["interventions"] if r["event"] in checked_answers]
         if len(answers) == len(body["interventions"]):
             result["effect_queries"] = dict(per_action=list(map(len, answers)), total=sum(map(len, answers)),
                                             status=dict(Counter(q["status"] for group in answers for q in group)))

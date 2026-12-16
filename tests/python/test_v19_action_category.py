@@ -42,6 +42,35 @@ class ActionCategoryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 checked_effect_query_table(dict(effect_queries=altered), audit)
 
+    def test_window_reference_is_bound_to_the_verified_check_and_ordinal(self):
+        from scripts.v14_public_diagnosis_audit import checked_effect_query_table
+        from scripts.v19_discovery import discovery_window_report
+
+        action = dict(command="c", event="e", receipt=dict(check_sha256="a" * 64))
+        audit = dict(effect_query_checks=[dict(status="unknown")])
+        ref = dict(version=1, check="a" * 64, field="effect_query_checks", count=1)
+        row = dict(command="c", event="e", check=ref["check"], effect_query_ref=ref,
+                   discovery=dict(category=dict(target="e", command=[1, -1, -1], status="initial", phases=1)))
+        def resolve(record):
+            return checked_effect_query_table(record, audit, action=action, reference_version=1)
+        answers = resolve(row)
+        self.assertIs(answers, audit["effect_query_checks"])
+        body = dict(interventions=[row], preservation_problems=[],
+                    discovery=dict(learning="insufficient_sources", sources=[], methods=[]))
+        report = discovery_window_report(body, checked_answers={"e": answers})
+        self.assertEqual(report["effect_queries"], dict(per_action=[1], total=1, status={"unknown": 1}))
+        self.assertNotIn("effect_queries", discovery_window_report(body, checked_answers={}))
+        for change in (dict(count=True), dict(count=0), dict(check="b"*64), dict(version=2),
+                       dict(field="coverage"), dict(extra=False)):
+            with self.assertRaises(ValueError):
+                resolve(dict(row, effect_query_ref={**ref, **change}))
+        for change in (dict(event="f"), dict(command="d"), dict(check="b"*64), dict(effect_queries=answers),
+                       dict(effect_query_ref=None)):
+            with self.assertRaises(ValueError):
+                resolve({**row, **change})
+        with self.assertRaises(ValueError):
+            checked_effect_query_table(row, audit)
+
     def test_spatial_refinement_needs_a_real_collision_and_a_pre_action_difference(self):
         rows = [dict(event=str(i+1), before=str(i), command=[1+i%2, -1, -1], summary="base",
                      detail=d, spatial="same") for i, d in enumerate(["x", "a", "x", "b"])]

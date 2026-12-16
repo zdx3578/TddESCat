@@ -43,7 +43,7 @@ function diagnosis_public_observation(store,event)
             after=Dict(k=>get(after,k,nothing) for k in fields),phases)
 end
 
-function diagnosis_intervention(store,event,state,progress;version=1)
+function diagnosis_intervention(store,event,state,progress;version=1,reference_version=0)
     ref=event["event_id"]
     path=store_path(store,"checks",event["command_ref"]*".json")
     result=(;event=ref,command=event["command_ref"],before=event["before_ref"],response=event["response_blob"],
@@ -98,10 +98,21 @@ function diagnosis_intervention(store,event,state,progress;version=1)
         learning["event"]==ref || error("Window diagnosis changed the original learning event")
         result=merge(result,(;learning_effects=learning["effects"]))
     end
+    if reference_version===1
+        # The verdict proof already commits to the exact bytes of the ordered answers.
+        answers=get(check,"effect_query_checks",nothing)
+        answers isa AbstractVector || error("Missing ordered effect answers")
+        result=merge(result,(effect_query_ref=(version=1,check=check_digest,
+            field="effect_query_checks",count=length(answers)),))
+    elseif reference_version===0
+        result=merge(result,(effect_queries=get(check,"effect_query_checks",()),))
+    else
+        error("Unknown window effect reference")
+    end
     return merge(result,(;verdict=verdict.verdict,check=check_digest,residuals,
         public_domain=get(coverage,"domain",nothing),unexplained_pixels=get(coverage,"unexplained_pixels",nothing),
         qualifications,goal=get(check,"policy",nothing),
-        effect_queries=get(check,"effect_query_checks",()),history=get(check,"history_prediction_feedback",nothing),
+        history=get(check,"history_prediction_feedback",nothing),
         construction_uses=get(relation,"construction_uses",()),
         history_wait=get(check,"window_history_wait",nothing),
         construction_feedback=get(check,"window_construction_feedback",nothing)))
@@ -594,7 +605,8 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     revision && (prior_step=old["start_step"]-1)
     start_ns=time_ns()
     receipts=n==0 ? Dict{String,Any}[] : diagnosis_receipts(store,event,n-prior_step)
-    interventions=[diagnosis_intervention(store,e,run.state,progress;version) for e in receipts]
+    reference_version=get(run,:window_effect_reference_version,0)
+    interventions=[diagnosis_intervention(store,e,run.state,progress;version,reference_version) for e in receipts]
     first_event=isempty(receipts) ? event["event_id"] : first(receipts)["event_id"]
     last_event=isempty(receipts) ? event["event_id"] : last(receipts)["event_id"]
     game=event["version_refs"]["game"]

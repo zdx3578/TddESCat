@@ -48,12 +48,21 @@ const T=TddESCat
         current=merge(run,(;recursive_discovery_version=5))
         published=T.next_window_diagnosis(store,last_event,"settled",second,prior,"timeout-root",current,nothing)
         @test last(read(published.record)["interventions"])["effect_queries"]==effect_checks
+        compact=T.next_window_diagnosis(store,last_event,"settled",second,prior,"timeout-root",
+            merge(current,(window_effect_reference_version=1,)),nothing)
+        rows=read(compact.record)["interventions"]
+        @test !any(r->haskey(r,"effect_queries"),rows)
+        @test count(r->haskey(r,"effect_query_ref"),rows)==1
+        @test last(rows)["effect_query_ref"]==Dict("version"=>1,"field"=>"effect_query_checks",
+            "count"=>length(effect_checks),"check"=>T.content_hash(raw_check))
+        @test_throws ErrorException T.diagnosis_intervention(store,last_event,state,second;reference_version=2)
         elapsed=T.next_window_diagnosis(store,last_event,"settled",second,
             Dict("self_diagnosis"=>T.parse_json(T.JSON.json(closed))),"completed",run,nothing)
         @test elapsed["record"]==closed.record
         changed=T.write_blob(store,T.JSON.json(Vector{UInt8},merge(adjudication,(check="other",))))
         state.intervention_closure.verdicts["e-7"]=(verdict="L",proof=changed)
         @test_throws ErrorException T.diagnosis_intervention(store,last_event,state,second)
+        @test_throws ErrorException T.diagnosis_intervention(store,last_event,state,second;reference_version=1)
     end
 end
 

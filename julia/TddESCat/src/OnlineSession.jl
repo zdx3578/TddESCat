@@ -1701,6 +1701,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     recursive_discovery_version=get(session_contract,"recursive_discovery_version",0)
     recursive_discovery_version isa Int && recursive_discovery_version in 0:6 ||
         error("Unknown recursive discovery contract")
+    window_effect_reference_version=get(session_contract,"window_effect_reference_version",0)
+    window_effect_reference_version===0 || (window_effect_reference_version===1 &&
+        get(session_contract,"self_diagnosis_version",0)===3 && recursive_discovery_version>=5) ||
+        error("Unknown window effect reference contract")
     revision_service_version=get(session_contract,"revision_service_version",2)
     revision_service_version===2 || ((revision_service_version===3 || revision_service_version===4) &&
         recursive_discovery_version>=6) ||
@@ -1774,7 +1778,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     function checkpoint(entry,ticket=nothing;state=current_state(),intervention=nothing,diagnosis_final=false)
         checkpoint_cognition!(rec.store,entry.event,(;run=(;state,jobs=current_jobs(),ticket,intervention,
             track_source_prefix=true,enforce_ordinary_closure=!frozen,
-            diagnosis_version=get(session_contract,"self_diagnosis_version",0),preservation_feedback_version,recursive_discovery_version,diagnosis_final)),
+            diagnosis_version=get(session_contract,"self_diagnosis_version",0),preservation_feedback_version,
+            recursive_discovery_version,window_effect_reference_version,diagnosis_final)),
             build;response_refs=response_artifact_refs(responses),epoch)
     end
     commit_intervention(entry,state,work) = checkpoint(entry;state,intervention=work)

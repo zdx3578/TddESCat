@@ -764,16 +764,30 @@ def native_window_feedback(public, notice, ledger, *, build, consumer):
     return ledger.publish(window, findings, consumer=consumer)
 
 
-def checked_effect_query_table(row, checked):
+def checked_effect_query_table(row, checked, *, action=None, reference_version=0):
     expected = checked["effect_query_checks"]
-    if not isinstance(expected, list) or canonical(row.get("effect_queries")) != canonical(expected):
+    if not isinstance(expected, list):
+        raise ValueError("Missing checked effect answers")
+    if reference_version == 1:
+        digest = action["receipt"].get("check_sha256")
+        expected_ref = dict(version=1, check=digest, field="effect_query_checks", count=len(expected))
+        if (not digest or row.get("check") != digest or row.get("event") != action["event"]
+                or row.get("command") != action["command"] or "effect_queries" in row
+                or canonical(row.get("effect_query_ref")) != canonical(expected_ref)):
+            raise ValueError("Window effect reference does not match the adjudicated receipt")
+    elif reference_version != 0 or "effect_query_ref" in row or canonical(row.get("effect_queries")) != canonical(expected):
         raise ValueError("Window changed the original effect queries or their answers")
+    return expected
 
 
 def compare_runtime_diagnosis(public, snapshot, report):
     session_path = Path("learning/session.json")
     session = json.loads(read_public_file(public, session_path)[0]) if (public / session_path).is_file() else {}
     version = session.get("self_diagnosis_version", 0)
+    reference_version = session.get("window_effect_reference_version", 0)
+    if (type(reference_version) is not int or reference_version not in (0, 1)
+            or reference_version and (version != 3 or session.get("recursive_discovery_version", 0) < 5)):
+        raise ValueError("Unsupported window effect reference contract")
     feedback_version = session.get("preservation_feedback_version", 0)
     if type(feedback_version) is not int or feedback_version not in (0, 1) or (feedback_version and version != 3):
         raise ValueError("Unsupported preservation feedback protocol")
@@ -918,6 +932,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                                and order[verdicts[event]["manifest"]] >= cutoff}
                 comparison = window_residual_comparison(rows, actions, adjudicated, indexed_contract=indexed_contract)
                 comparison.update(construction_projection_comparison(rows, actions, adjudicated))
+                answers = {}
                 for action in actions:
                     row = rows.get(action["event"])
                     if row is None:
@@ -925,6 +940,9 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     if row["response"]!=action["response"] or row["before"]!=action["before"]:
                         raise ValueError("Runtime diagnosis changed its original public receipt")
                     checked = action.get("audit")
+                    if (action["event"] not in adjudicated or checked is None) and (
+                            "effect_query_ref" in row or reference_version and "effect_queries" in row):
+                        raise ValueError("Window referenced answers before adjudication")
                     if session.get("action_object_contract_version")==6:
                         if action["event"] not in adjudicated:
                             if "learning_effects" in row:
@@ -937,7 +955,8 @@ def compare_runtime_diagnosis(public, snapshot, report):
                         raise ValueError("Runtime diagnosis changed the recorded waiting decision")
                     if action["event"] in adjudicated and checked is not None:
                         if session.get("recursive_discovery_version", 0) >= 5:
-                            checked_effect_query_table(row, checked)
+                            answers[action["event"]] = checked_effect_query_table(
+                                row, checked, action=action, reference_version=reference_version)
                         step = checked.get("recursive_discovery") or {}
                         reported = row.get("discovery") or {}
                         if ([r["definition"] for r in reported.get("sources", ())] != step.get("sources", [])
@@ -972,7 +991,8 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     comparison["preservation"] = checked_preservation_proposals(actions,body,adjudicated,requests,discovery_groups)
                     if "discovery" in body:
                         from scripts.v19_discovery import discovery_window_report
-                        comparison["discovery"] = discovery_window_report(body)
+                        comparison["discovery"] = discovery_window_report(
+                            body, checked_answers=answers if reference_version else None)
                 checked_history_admissions(body,requests,consumed,history_traces)
                 physical = checked_computation_consumptions(body, requests)
                 scope["consumers"].extend(physical)

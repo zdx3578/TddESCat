@@ -113,6 +113,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "action_comparison_version"=>3,"control_use_collection_version"=>2,"history_protocol_learning_version"=>2,
                 "action_domain_coverage_version"=>1,"coverage_service_version"=>1,
                 "self_diagnosis_version"=>3,"window_history_routing_version"=>2,"construction_use_audit_version"=>1,
+                "window_effect_reference_version"=>1,
                 "guard_method_generation_version"=>1,
                 "guard_method_search_version"=>3,"guard_repair_cover_version"=>1,"guard_attribution_version"=>1,
                 "projected_prefix_version"=>1,"experiment_deadline_version"=>1,"future_distinction_version"=>1,"recursive_discovery_version"=>6,
