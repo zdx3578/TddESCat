@@ -9,7 +9,8 @@ def recursive_service_step(decision, check, event, binding):
     if binding["event"] != event["event_id"] or event["completion"] != "confirmed":
         raise ValueError("Recursive service lost its confirmed intervention")
     key = action_key(event["action"])
-    eligible = binding["scope"] and (key[1:] == [-1, -1] or binding["parameters"])
+    eligible = (binding["scope"] if key[1:] == [-1, -1] else
+                binding["parameters"] and (binding["scope"] or binding.get("version", 1) >= 2))
     prior = next((r["events"] for r in binding["matches"] if r["key"] == key), [])
     domain = check["coverage"]["domain"]["context_coverage"]
     if eligible and (domain["new_binding"] != (not prior) or domain["confirmed_key"] != key):
@@ -67,7 +68,7 @@ def recursive_report(steps):
         for epoch in audit["epochs"]:
             if epoch["definition"] is not None:
                 methods[epoch["definition"]] = epoch
-        if audit["scope"]:
+        if audit["scope"] or audit.get("version", 1) >= 2 and audit["parameters"]:
             consumption.append(dict(step=i, event=step["event"], action=step["action"],
                                     eligible=run["eligible"], earlier=run["previous"],
                                     matches=len(audit["matches"]), index_work=audit["work"],

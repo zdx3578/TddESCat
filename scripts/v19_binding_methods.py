@@ -41,7 +41,8 @@ def four_answers(column, fact, contrast):
 
 
 class BindingReplay:
-    def __init__(self):
+    def __init__(self, version=2):
+        self.version = version
         self.epochs = {}
         self.pending = None
         self.paid = []
@@ -123,18 +124,21 @@ class BindingReplay:
         active = {r["column"] for r in epochs if r["status"] == "certified"}
         ready, point = "context" in active, "point" in active
         work, matches = 0, {}
-        if ready:
-            work = sum(point or key[1:] == [-1, -1] for key in self.paid[self.indexed:])
+        def eligible(key):
+            return ready if key[1:] == [-1, -1] else point and (ready or self.version >= 2)
+        active = ready or self.version >= 2 and point
+        if active:
+            work = sum(eligible(key) for key in self.paid[self.indexed:])
             self.indexed = len(self.paid)
             history = coverage.suffix(coverage.previous, scope)[0]
             for event in coverage.contexts[context]:
                 parent, key, _ = coverage.rows[event]
-                if point or key[1:] == [-1, -1]:
+                if eligible(key):
                     work += 1
                     if coverage.suffix(parent, scope)[0] == history:
                         matches.setdefault(tuple(key), []).append(event)
-        return dict(version=1, trials=trials, withdrawals=withdrawals, epochs=epochs, work=work,
-                    scope=ready, parameters=point, consumer="frontier_coverage" if ready else None,
+        return dict(version=self.version, trials=trials, withdrawals=withdrawals, epochs=epochs, work=work,
+                    scope=ready, parameters=point, consumer="frontier_coverage" if active else None,
                     matches=[dict(key=list(k), events=v) for k, v in sorted(matches.items())])
 
     def verify(self, coverage, groups, scope, decision, prior, event, response):
@@ -143,9 +147,9 @@ class BindingReplay:
         if decision.get("binding_method") != expected:
             raise ValueError("Binding method changed its ancestor partition, held-out answer or coverage")
         tried = decision["context_coverage"]["previous"]
-        if expected["scope"]:
+        if expected["consumer"]:
             uses = [dict(key=m["key"], event=m["events"][0]) for m in expected["matches"]]
-            if uses != [p for p in tried if expected["parameters"] or p["key"][1:] == [-1, -1]]:
+            if uses != [p for p in tried if (expected["scope"] if p["key"][1:] == [-1, -1] else expected["parameters"])]:
                 raise ValueError("The ordinary reader lost the certified binding results")
         self.audit.append(dict(event=event["event_id"], **expected))
         key = action_key(event["action"])

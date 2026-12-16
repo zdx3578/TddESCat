@@ -79,7 +79,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     service = ServiceRound()
     intervention_closure = InterventionClosure()
     intervention_memory = InterventionMemory()
-    binding_methods=get(session_contract,"binding_method_version",0)==1 && !frozen ?
+    binding_methods=get(session_contract,"binding_method_version",0)==2 && !frozen ?
         (isnothing(restored) ? BindingMethodState() : restored.state.binding_methods) : nothing
     relations = RelationAgenda()
     relations.transitions.dependencies=knowledge.dependencies

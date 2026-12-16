@@ -12388,7 +12388,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     history_bases, history_projection_reads = {}, []
     discovery_steps = []
     from scripts.v19_binding_methods import BindingReplay
-    binding_methods = BindingReplay()
+    binding_methods = None
     context_registry = {}
     frontier_visits = defaultdict(list)
     frontier_scopes = {}
@@ -12931,7 +12931,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             history_transfers={}
             method_version = closure_session.get("binding_method_version", 0)
             study = bool(method_version and not closure_session["frozen"])
-            if (type(method_version) is not int or method_version not in (0, 1)
+            if (type(method_version) is not int or method_version not in (0, 1, 2)
                     or study != ("binding_method" in decision) or study and frontier_coverage is None):
                 raise ValueError("Binding discovery lost its original public scope")
             if frontier_coverage is not None:
@@ -12949,6 +12949,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                         or decision.get("coverage_predecessor_version", 0) != split):
                     raise ValueError("Changed coverage predecessor protocol")
                 if study:
+                    if binding_methods is None:
+                        binding_methods = BindingReplay(method_version)
                     binding_methods.verify(frontier_coverage, control_groups, scope, decision, prior, event, response)
                 binding_gain=frontier_coverage.consume(event,decision,check,prior,response)
             visits = frontier_visits[raw_context]

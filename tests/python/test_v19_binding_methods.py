@@ -66,3 +66,23 @@ class BindingMethods(unittest.TestCase):
             del d["binding_method"][key]
             with self.assertRaises(ValueError):
                 deepcopy(prefix).verify(self.coverage, self.groups, self.scope, d, obs, event, obs)
+
+    def test_point_only_is_consumed_in_its_own_exact_cell(self):
+        old = BindingReplay(version=1)
+        self.coverage.rows["old"] = (None, [6, 2, 3], None)
+        self.coverage.rows["other"] = (None, [1, -1, -1], None)
+        self.coverage.contexts["same"].extend(["old", "other"])
+        for i in range(4):
+            sources = [f"p{2*i}", f"p{2*i+1}"]
+            self.groups.update({s: s for s in sources})
+            fact = dict(id=6, point=[i, 2], context="same")
+            self.reader.pending = old.pending = dict(event=sources[-1], refs=sources, usable=True,
+                fact=fact, probes=[fact, fact, dict(fact, point=[i, 3])])
+            current = self.reader.expected(self.coverage, self.groups, "same", self.scope)
+            previous = old.expected(self.coverage, self.groups, "same", self.scope)
+        self.assertEqual(current["epochs"], previous["epochs"])
+        self.assertIsNone(previous["consumer"])
+        self.assertEqual(current["consumer"], "frontier_coverage")
+        self.assertEqual(current["matches"], [dict(key=[6, 2, 3], events=["old"])])
+        self.reader.pending = None
+        self.assertFalse(self.reader.expected(self.coverage, self.groups, "other", self.scope)["matches"])

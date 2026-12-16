@@ -58,3 +58,37 @@ using Test, TddESCat
     @test_throws ErrorException T.binding_key(merge(T.binding_op(:point),(input=:public_context,)),f)
     @test T.binding_coverage((audit=(scope=true,parameters=false),index=Dict()),Dict((6,1,2)=>[1]))==Dict((6,1,2)=>[1])
 end
+
+@testset "同一公开输入的点击参数独立取得资格" begin
+    T=TddESCat
+    board=fill(UInt8(0),6,6)
+    function entry(i)
+        command=i==0 ? Dict("id"=>0) : T.click_action((i%2,1))
+        observation=T.PublicObservation("click","live",[board],"NOT_FINISHED",0,2,command,[1,6],false)
+        (;event=Dict("event_id"=>"p$i","before_ref"=>"p$(i-1)"),observation)
+    end
+    search=T.PublicFrontier()
+    agenda=T.RelationAgenda()
+    memory=T.BindingMethodState()
+    groups=Dict{String,String}()
+    for i in 1:13
+        before,after=entry(i-1),entry(i)
+        group=groups["p$i"]="g$i"
+        T.observe_relations!(agenda,before,after,T.observed_effects(before,after),nothing,NamedTuple[],nothing;
+            confirmation_group=group)
+        T.frontier_observe!(search,agenda)
+        look=T.binding_probe_index!(memory,agenda,groups,Set{String}(),after.observation)
+        @test !look.audit.scope
+        @test look.audit.parameters==(i>=12)
+        @test T.frozen_context_coverage(search,agenda,after.observation;lookup=look)==
+            T.frozen_context_coverage(search,agenda,after.observation)
+        if i==12
+            @test look.audit.consumer==:frontier_coverage
+            @test only(look.audit.epochs).sources==["p3","p6","p9","p12"]
+            @test only(keys(look.index))==(6,1,1)
+            mixed=T.binding_coverage(look,Dict((1,-1,-1)=>[1],(6,0,1)=>[2]))
+            @test haskey(mixed,(1,-1,-1)) && !haskey(mixed,(6,0,1))
+            memory=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(memory))))
+        end
+    end
+end

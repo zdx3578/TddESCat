@@ -202,10 +202,10 @@ function binding_probe_index!(memory,agenda,groups,invalid,obs)
     # A missing parameter program never turns a kind into a concrete click.
     scope=any(e->e.column==:context,qualified)
     parameters=any(e->e.column==:point,qualified)
-    eligible(key)=scope && (key[2:3]==(-1,-1) || parameters)
+    eligible(key)=key[2:3]==(-1,-1) ? scope : parameters
     index=Dict{NTuple{3,Int},Vector{Int}}()
     work=0
-    if scope
+    if scope || parameters
         # Reopen the index if the constructor learned a new parameter.
         if any(t->any(s->get(s,:phase,nothing)==:holdout && s.status==:certified,get(t,:steps,())),trials)
             empty!(memory.index)
@@ -216,7 +216,9 @@ function binding_probe_index!(memory,agenda,groups,invalid,obs)
             key=action_key(r.effects.action)
             eligible(key) || continue
             f=binding_fields(r.context,key)
-            k=Tuple(binding_key(o,f) for o in ops if o.left==:context)
+            # Without a learned context key the original public context
+            # remains a mandatory partition. Only the parameter join is new.
+            k=(scope ? binding_key(first(ops),f) : r.context,)
             table=get!(Dict{NTuple{3,Int},Vector{Int}},memory.index,k)
             args=parameters ? binding_key(only(o for o in ops if o.left==:point),f) : (-1,-1)
             push!(get!(Vector{Int},table,(f.id,args...)),j)
@@ -224,7 +226,7 @@ function binding_probe_index!(memory,agenda,groups,invalid,obs)
         end
         memory.indexed=length(agenda.samples)
         context=relation_context(obs)
-        key=(binding_key(first(ops),binding_fields(context,(0,-1,-1))),)
+        key=(scope ? binding_key(first(ops),binding_fields(context,(0,-1,-1))) : context,)
         history=relation_history_key(agenda,context,agenda.previous)
         for (k,ids) in get(memory.index,key,())
             hits=filter(ids) do j
@@ -236,13 +238,16 @@ function binding_probe_index!(memory,agenda,groups,invalid,obs)
         end
     end
     matches=[(;key,events=relation_ref.(agenda.samples[index[key]])) for key in sort!(collect(keys(index)))]
-    audit=(;version=1,trials,withdrawals,epochs,matches,work,scope,parameters,
-        consumer=scope ? :frontier_coverage : nothing)
+    audit=(;version=2,trials,withdrawals,epochs,matches,work,scope,parameters,
+        consumer=scope || parameters ? :frontier_coverage : nothing)
     return (;index,audit)
 end
 
 function binding_coverage(lookup,existing)
-    (isnothing(lookup) || !lookup.audit.scope) && return existing
-    lookup.audit.parameters && return lookup.index
-    return merge(lookup.index,Dict(k=>v for (k,v) in something(existing,()) if k[2:3]!=(-1,-1)))
+    isnothing(lookup) && return existing
+    (;scope,parameters)=lookup.audit
+    scope || parameters || return existing
+    (scope && parameters || isnothing(existing)) && return lookup.index
+    fallback=Dict(k=>v for (k,v) in existing if !(k[2:3]==(-1,-1) ? scope : parameters))
+    return merge(lookup.index,fallback)
 end
