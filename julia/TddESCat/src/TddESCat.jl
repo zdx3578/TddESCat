@@ -102,6 +102,8 @@ include("ConditionalHistory.jl")
 include("GoalRegression.jl")
 include("WindowDiagnosis.jl")
 include("CognitiveStore.jl")
+include("OnlineDriver.jl")
+using .OnlineDriver: run_online_recorded!
 
 const PRECOMPILE_ONLINE = Preferences.@load_preference("precompile_online",false)
 
