@@ -13414,6 +13414,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if decision.get("family_audit_version") == 1:
                 from scripts.v19_family_audit import link_reuse
                 link_reuse(discovery_steps, decision, event)
+            if study:
+                from scripts.v19_recursive_review import recursive_service_step
+                if discovery_step is None:
+                    raise ValueError("The typed binding reader lacks an audited action category")
+                discovery_step["recursive_service"] = recursive_service_step(
+                    decision, check, event, binding_methods.audit[-1])
             if discovery_step is not None:
                 discovery_steps.append(discovery_step)
             if action_object_version:
@@ -13680,7 +13686,6 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "history_input_recomputations":history_partitions,
         "history_projection_reads":history_projection_reads,
         **({"recursive_discovery": discovery_steps} if discovery_version else {}),
-        **({"binding_methods": binding_methods.audit} if binding_methods.audit else {}),
         **({"learning_discovery_version": discovery_version} if discovery_version and not closure_session["frozen"] else {}),
         "cognitive_closure":dict(counts=dict(closure_counts),fixed_cut=action_closure_totals(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),

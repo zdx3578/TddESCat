@@ -171,6 +171,7 @@ def compact_windows(public, report):
     from scripts.v19_context import experiment_report
     from scripts.v19_conditional_history import history_report
     from scripts.v19_control_lineages import control_report
+    from scripts.v19_recursive_review import recursive_report
 
     if report["audit_status"] != "audited_prefix" or report["supervision"]["launch_identity"] != "verified":
         raise ValueError("The V19 summary requires a verified public prefix")
@@ -206,7 +207,9 @@ def compact_windows(public, report):
                             adjudicated=len(runtime.get("adjudicated", ())), discovery=discovery))
     provenance = {k: report["supervision"][k] for k in
                   ("implementation_commit", "solver_source_sha256", "config_sha256", "launch_identity")}
+    recursion = recursive_report(steps)
     return dict(scope="audited_public_prefix", game=report["game"], through=report["audited_head"],
+                **({"recursive_service": recursion} if recursion is not None else {}),
                 provenance=provenance, resets=len(report["confirmed_resets"]), windows=windows,
                 state=report["independent_audit"]["state"], win=report["independent_audit"]["win"],
                 recorded_categories=recorded, read_only_categories=projected, context_experiments=summary,
