@@ -84,7 +84,7 @@ class DispatchPageMath(unittest.TestCase):
         with self.assertRaises(ValueError):
             decoded_page(page, storage.__getitem__)
 
-    def test_shared_schema_survives_page_eviction_without_losing_record_type(self):
+    def test_alternating_pages_read_each_once_and_check_each_slot(self):
         page = json.dumps([["tuple", [i]] for i in range(128)]).encode()
         store = {"types": b"[]", **{str(i): page for i in range(13)}}
         manifest = dict(root=["ref", 1], nodes=13*128, page_size=128,
@@ -92,10 +92,15 @@ class DispatchPageMath(unittest.TestCase):
         reader = DispatchGraph(manifest, store.__getitem__)
         for i in range(13):
             reader.node(["ref", 128*i+1])
+        # A second pass visits different nodes from every page.
+        for i in range(13):
+            self.assertEqual(reader.value(["ref", 128*i+2]), [1])
         self.assertEqual([0], reader.value(reader.root))
         self.assertEqual(reader.decodes, 13)
         with self.assertRaises(ValueError):
             reader.node(reader.root, "struct")
-        other = DispatchGraph(manifest, store.__getitem__)
-        self.assertEqual(other.value(other.root), [0])
+        store["changed"] = json.dumps([["tuple", [i+1]] for i in range(128)]).encode()
+        other = DispatchGraph(dict(manifest, pages=["changed", *manifest["pages"][1:]]), store.__getitem__)
+        self.assertEqual(other.value(other.root), [1])
+        self.assertEqual(reader.value(reader.root), [0])
         self.assertEqual(other.decodes, 1)

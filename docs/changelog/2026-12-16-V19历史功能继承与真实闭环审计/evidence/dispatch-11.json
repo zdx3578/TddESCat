@@ -1,0 +1,74 @@
+{
+  "ordinary_step": 11,
+  "game": "ls20-9607627b",
+  "capture_commit": "104078c5a9d6ec92fe8790f9981e91fb894ada06",
+  "manifest": "7f5e9314abafe9004348d84009985b289cb98b1d4ac211882e21bb3bfbc78b26",
+  "decision_sha256": "2c7f78176dd2fd3e2169b264c1b172be6597bb2784468efb32eda210260d00ad",
+  "check_sha256": "0c3acd5720b16f8a564df448cd47ce1d21e0ff8686eaf87bb7e8eba3505be41a",
+  "auditor_base": "01b65c0ebd10ac57ba38fcb7fa959d76612c6004",
+  "auditor_sha256": "f5f980deff3b5bf4b9f80b95ffb2f1c65f55906085ef10ebc7f78efcbbf4fd5e",
+  "scope": "NumericDispatchAudit.check",
+  "peak_unit": "KiB",
+  "time_unit": "s",
+  "repetitions": 1,
+  "machine": "zdx-2070",
+  "log_root": "/home/zdx/github/VSAHDC/.runtime/TddESCat/v19-20261216-114221",
+  "driver": "measure_graph.py",
+  "driver_sha256": "82975521f6ae7326e43528d95e184a92578f97d209de8fda833c38c67ff7b196",
+  "original": {
+    "event": "e-b5e0b5bb3d9f2519-c000000013",
+    "wall": 192.63180737999937,
+    "stats": {
+      "gc_0": 5.998880487997667,
+      "gc_1": 19.420921348093543,
+      "decode_s": 167.0865219220068,
+      "gc_2": 115.0854338690333
+    },
+    "peak": 1181700,
+    "report": {
+      "version": 1,
+      "scope": "dispatched_frontiers",
+      "counts": {
+        "scalar_declarations": 197874,
+        "bound_training_rows": 95,
+        "voted_proofs": 6293,
+        "dispatches": 1,
+        "scopes": 19,
+        "pages_read": 805,
+        "page_decodes": 9626,
+        "pages_available": 1636
+      },
+      "empty_scopes": {}
+    },
+    "max_decodes": 190,
+    "domains": "34a39f33c0d274253aae7da36128a4350a20974508e5057a1bdd7c65d0dc5673"
+  },
+  "cached": {
+    "event": "e-b5e0b5bb3d9f2519-c000000013",
+    "wall": 25.55686534299457,
+    "stats": {
+      "gc_0": 0.3502955698349979,
+      "gc_1": 1.2943753620129428,
+      "decode_s": 9.572464117030904,
+      "gc_2": 10.29711713999859
+    },
+    "peak": 2230228,
+    "report": {
+      "version": 1,
+      "scope": "dispatched_frontiers",
+      "counts": {
+        "scalar_declarations": 197874,
+        "bound_training_rows": 95,
+        "voted_proofs": 6293,
+        "dispatches": 1,
+        "scopes": 19,
+        "pages_read": 805,
+        "page_decodes": 805,
+        "pages_available": 1636
+      },
+      "empty_scopes": {}
+    },
+    "max_decodes": 1,
+    "domains": "34a39f33c0d274253aae7da36128a4350a20974508e5057a1bdd7c65d0dc5673"
+  }
+}

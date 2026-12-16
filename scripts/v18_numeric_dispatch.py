@@ -4,7 +4,7 @@ Only the ticket and its selected forecast ports are traversed. The original
 frontier supplies the training domain, including its insertion order. This
 cannot show that every eligible public trial was offered to that frontier.
 """
-from collections import Counter, OrderedDict, defaultdict
+from collections import Counter, defaultdict
 from hashlib import sha256
 import json
 import zlib
@@ -48,12 +48,10 @@ class DispatchGraph:
                 len(self.directory) == (self.size + self.width - 1) // self.width,
                 "Invalid dispatch checkpoint directory")
         self.types = json.loads(blob(graph["types"]))
-        self.pages = OrderedDict()
-        # A frontier may alternate between thousands of term pages and
-        # the same few named schemas. Keep only small, already validated
-        # rows, scoped to this immutable checkpoint. Never share the cache
-        # across dispatches or key it by an expression's apparent value.
-        self.recent = OrderedDict()
+        # Forecasts, schemas and expressions revisit the same pages in
+        # different orders. A graph belongs to exactly one sealed dispatch.
+        # Decode each touched page once, then discard it with this graph.
+        self.pages = {}
         self.visited = set()
         self.decodes = 0
 
@@ -61,29 +59,16 @@ class DispatchGraph:
         require(isinstance(ref, list) and len(ref) == 2 and ref[0] == "ref" and
                 type(ref[1]) is int and 0 < ref[1] <= self.size, "Invalid cognitive node reference")
         number = ref[1]
-        if number in self.recent:
-            row = self.recent[number]
-            require(kind is None or row[0] == kind, "Unexpected dispatch node")
-            self.recent.move_to_end(number)
-            return row
         page, slot = divmod(number - 1, self.width)
         if page not in self.pages:
             rows = decoded_page(self.directory[page], self.blob)
             require(isinstance(rows, list) and len(rows) == min(self.width, self.size - page * self.width),
                     "Wrong dispatch page length")
-            if len(self.pages) >= 12:
-                self.pages.popitem(last=False)
             self.pages[page] = rows
             self.visited.add(page)
             self.decodes += 1
-        self.pages.move_to_end(page)
         row = self.pages[page][slot]
         require(isinstance(row, list) and row and (kind is None or row[0] == kind), "Unexpected dispatch node")
-        if (row[0] in ("tuple", "struct", "named", "array") and len(row) <= 6
-                and all(len(v) <= 24 for v in row if isinstance(v, list))):
-            if len(self.recent) >= 16384:
-                self.recent.popitem(last=False)
-            self.recent[number] = row
         return row
 
     def type_name(self, number):
