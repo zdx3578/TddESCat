@@ -875,6 +875,10 @@ def public_action_window_report(public, audit_game):
             steps = [(a.get("audit") or {}).get("recursive_discovery") or {} for a in w["actions"]]
             if any(r.get("contexts") for r in steps):
                 w["context_experiments"] = experiment_report(steps)
+            categories = [s["category"] for s in steps if "category" in s]
+            if categories:
+                from scripts.v19_action_category import category_report
+                w["action_category"] = category_report(categories)
     if audit is not None and audit.get("join_consumers") is not None:
         readings = {r["event"]:r["counts"] for r in audit["join_consumers"]}
         for w in report["windows"]:
@@ -1051,6 +1055,14 @@ def public_window_summary(report):
                              f'比较域变化 {reads["rotated_scopes"]} 次，命令变化 {reads["changed_commands"]} 次。')
         lines.append("  " + "  ".join(f'{COLORS[f["color"]]} {labels[k]}' for k, f in w["claims"].items()
                                       if k in labels))
+        if category := w.get("action_category"):
+            states = category["status"]
+            unresolved = category["actions"] - sum(states.get(k, 0) for k in
+                ("initial", "new_input", "repeated", "refined"))
+            lines.append(f'  V19 范畴记录覆盖 {category["actions"]}/{len(w["actions"])} 步，共 {category["phases"]} 帧。'
+                         f'起点 {states.get("initial", 0)}，新输入 {states.get("new_input", 0)}，'
+                         f'重复 {states.get("repeated", 0)}，细分 {states.get("refined", 0)}，'
+                         f'隔离、边界或未决 {unresolved}。')
         if experiments := w.get("context_experiments"):
             outcomes = experiments["outcomes"]
             lines.append(f'  V19 局部变化实验提出 {experiments["offers"]} 项，'
@@ -1074,6 +1086,13 @@ def public_window_summary(report):
             lines.append(f'  回执 {production["transport_confirmed"]}  '
                          f'已吸收 {production["cognition_absorbed"] or "待吸收"}  '
                          f'已裁决 {len(production["adjudicated"])}/{len(w["actions"])}')
+            if production.get("revisions") and (discovery := production["revisions"][-1].get("discovery")):
+                control, menu = discovery["control"], discovery["menu"]
+                lines.append(f'  V19 来源 {len(discovery["sources"])} 项，条件实验 {discovery["conditional_tests"]} 项，'
+                             f'未决上下文 {sum(discovery["context_gaps"].values())} 项。')
+                lines.append(f'  转换验证通过的控制任务 {control["generation"].get("verified", 0)}/{control["tasks"]}，'
+                             f'菜单任务 {menu["generation"].get("verified", 0)}/{menu["tasks"]}，'
+                             f'改写后恢复相同结果 {control["same_recovery"] + menu["same_recovery"]} 项。')
             for waiting in production.get("waiting", ()):
                 lines.append(f'  历史诊断待消费，第 {waiting["step"]} 步 {waiting["reason"]}，实际选择 {waiting["winner"]}')
     return "\n".join(lines)
@@ -1092,7 +1111,7 @@ def checked_window_ranges(steps, total):
     return expected
 
 
-def verify_capture_windows(capture, audit_game):
+def verify_capture_windows(capture, audit_game, *, compact=False):
     """Reopen the committed snapshot separately from the terminal case audit."""
     summary = capture["summary"]
     origin = summary["origin"]
@@ -1168,11 +1187,18 @@ def verify_capture_windows(capture, audit_game):
             if group["policy_conflicts"] != conflicts:
                 raise ValueError("Future distinctions changed at the window boundary")
             extra["policy_conflicts"] = conflicts
+        if diagnosis.get("revisions") and "discovery" in diagnosis["revisions"][-1]:
+            extra["discovery"] = diagnosis["revisions"][-1]["discovery"]
+            if extra["discovery"].get("action_category") != group.get("action_category"):
+                raise ValueError("Action category differs between the original and audited window")
         result.append(dict(start=start, end=end, primary=group["audited_learning"]["primary"], **numerical, **extra,
                            numeric_followups=group.get("numeric_followups"),
                            diagnosis=diagnosis.get("id"), publication=diagnosis.get("state")))
     if observed != (summary["numeric_revisions"] or []):
         raise ValueError("Revised numerical uses differ from their original window")
+    if compact:
+        from scripts.v19_action_category import compact_windows
+        return compact_windows(capture["public"], report)
     return dict(scope="same_confirmed_prefix", through=report["audited_head"],
                 receipt_chain_sha256=origin["receipt_chain_sha256"], final_verdicts=report["origin"]["final_verdicts"],
                 resets=len(report["confirmed_resets"]), windows=result)

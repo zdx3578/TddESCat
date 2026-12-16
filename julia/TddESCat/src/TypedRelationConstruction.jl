@@ -309,8 +309,46 @@ function store_generation_result!(f,image,observation)
 end
 
 function live_generation_paths(row,withdrawn)
-    return [p for p in get(row,:generation_paths,()) if p.catalog ∉ withdrawn &&
+    return [p for p in get(row,:generation_paths,()) if p.definition ∉ withdrawn &&
+        p.question ∉ withdrawn && p.catalog ∉ withdrawn &&
         isdisjoint(p.methods,withdrawn) && isdisjoint(p.sources,withdrawn)]
+end
+
+# The executable result is shared, its proofs are alternatives. Do not
+# withdraw a separately supported result or keep a derived forecast after
+# the last supporting derivation disappears.
+function revalidate_generation(row,withdrawn,changes,stage)
+    paths=get(row,:generation_paths,())
+    (isempty(paths) || isempty(withdrawn)) && return row
+    live=live_generation_paths(row,withdrawn)
+    length(live)==length(paths) && return row
+    kept=[p.definition for p in live]
+    for p in paths
+        p.definition in kept && continue
+        causes=sort!(unique(intersect([p.definition;p.question;p.catalog;p.methods;p.sources],withdrawn)))
+        push!(changes,(;stage,path=p,causes,kept))
+    end
+    isempty(live) && return nothing
+    result=merge(row,(;generation_paths=live))
+    if hasproperty(row,:program)
+        all(p->p.program==row.program,live) || error("Alternative path changed its executable")
+        result=merge(result,(method_applications=first(live).applications,))
+    end
+    return result
+end
+
+function revalidate_generation_cache!(front,withdrawn,changes)
+    isempty(withdrawn) && return
+    for program in collect(keys(front.tested))
+        old=front.tested[program]
+        result=revalidate_generation(old,withdrawn,changes,:cached)
+        result===old && continue
+        if isnothing(result)
+            delete!(front.tested,program)
+        else
+            front.tested[program]=result
+        end
+    end
 end
 
 """Visit exactly one grammar position. Return a new executable image when its derivation is complete."""

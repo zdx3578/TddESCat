@@ -1,7 +1,7 @@
 """Reconstruct method-order learning from two independently recorded windows."""
 from itertools import product
 
-from tests.bench.v14_computation_process import canonical
+from tests.bench.v14_computation_process import canonical, digest
 
 
 def ports(row, collection=False, path=()):
@@ -21,7 +21,7 @@ def read(row, path):
     return row
 
 
-def replay_order(problem, preferences):
+def replay_order(problem, preferences, *, cold=False, lower=()):
     """Rebuild every attempted port pair and count equivalent lower problems once."""
     needs, strategies = problem["needs"], problem["strategies"]
     left = sorted(set.intersection(*(set(ports(r)) for r in needs)))
@@ -30,23 +30,48 @@ def replay_order(problem, preferences):
     for field, order in (("quantifier", folds), ("recovery", recoveries)):
         if field in preferences and preferences[field] != order[0]:
             order.reverse()
-    work, seen, paths = 0, set(), []
-    for a, b, fold in product(left, right, folds):
+    templates = [(digest(t), sorted(tuple(r["columns"]) for r in t["proof"]["requirements"]),
+                  t["proof"]["selected"]) for t in lower]
+    work, seen, paths = 0, {}, []
+    operations = ("equal", "different") if cold else ("different",)
+    for op, a, b, fold in product(operations, left, right, folds):
         work += len(needs)*len(strategies)
         if work > 10000:
-            return "work_limit", paths, len(seen), 10000
+            return "work_limit", paths, sum(not v for v in seen.values()), 10000
         reducer = all if fold == "all" else any
-        clauses = tuple(tuple(i for i, r in enumerate(needs) if reducer(read(r, a) != y for y in read(s, b)))
+        clauses = tuple(tuple(i for i, r in enumerate(needs, 1)
+                              if reducer((read(r, a) == y) == (op == "equal") for y in read(s, b)))
                         for s in strategies)
+        matches = [(source, result) for source, rows, result in templates if rows == sorted(clauses)]
+        routes = [s for s, _ in matches] if matches and all(r == matches[0][1] for _, r in matches) else []
         for recovery in recoveries:
-            program = dict(op="different", outer="all", inner="any", left=list(a), right=list(b),
+            program = dict(op=op, outer="all", inner="any", left=list(a), right=list(b),
                            quantifier=fold, recovery=recovery)
-            accepted = (a == ("action", "id") and b == ("menu",) and fold == "all" and recovery == "requirement")
-            paths.append(dict(program=program, reused=clauses in seen, source=None, accepted=accepted))
-            seen.add(clauses)
+            accepted = (op == "different" and a == ("action", "id") and b == ("menu",)
+                        and fold == "all" and recovery == "requirement")
+            path = dict(program=program, reused=clauses in seen, source=routes[0] if routes else None, accepted=accepted)
+            if routes:
+                path["sources"] = routes
+            paths.append(path)
+            seen[clauses] = routes
             if accepted:
-                return "verified", paths, len(seen), work
-    return "unresolved" if paths else "missing_ports", paths, len(seen), work
+                return "verified", paths, sum(not v for v in seen.values()), work
+    return "unresolved" if paths else "missing_ports", paths, sum(not v for v in seen.values()), work
+
+
+def checked_ablation(problem, audit, sources):
+    """Recompute every arm including cold polarity, transported answers and the order-only arm."""
+    for arm in audit["comparison"]:
+        order = {"quantifier": "all"} if arm["reverse_order"] else {}
+        status, paths, executions, work = replay_order(problem, order, cold=not arm["method"],
+                                                      lower=sources if arm["lower"] else ())
+        transferred = list(dict.fromkeys(s for p in paths for s in p.get("sources", ())))
+        chosen = paths[-1]["program"] if status == "verified" else None
+        if (arm["status"], arm["executions"], arm["work"], arm["attempts"], arm["transfer"], arm["chosen"]) != (
+                status, executions, work, len(paths), transferred, chosen):
+            raise ValueError("Method ablation no longer reconstructs the frozen tasks")
+        if arm["method"] and not arm["lower"] and not arm["reverse_order"] and paths != audit["paths"]:
+            raise ValueError("The adopted converter omitted a generation path")
 
 
 def checked_method_order(previous, body):

@@ -849,12 +849,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     observed_condition_revisions = !frozen && !new_scene && !isnothing(relation_feedback) ?
         revise_observed_conditions!(knowledge,relations,relation_proposal,relation_feedback,limits) : NamedTuple[]
     window_construction_feedback=nothing
+    path_changes=!frozen && get(decision_record,"recursive_discovery_version",0)>=5 ? NamedTuple[] : nothing
     if !frozen
         continue_numeric_construction!(knowledge,synthesis_work;visual_meters=visual.meters)
         diagnosis=get(decision_record,"window_construction_request",nothing)
         feedback=isnothing(diagnosis) ? nothing : Ref{Any}(nothing)
         recognized=advance_output_constructions!(knowledge,synthesis_work,store_path(store,"publication"),limits;
-            diagnosis=new_scene ? nothing : diagnosis,feedback)
+            diagnosis=new_scene ? nothing : diagnosis,feedback,path_changes)
         if !isnothing(diagnosis)
             window_construction_feedback=isnothing(feedback[]) ? (id=diagnosis["id"],window=diagnosis["window"],
                 question=diagnosis["question"],catalog=diagnosis["catalog"],
@@ -934,6 +935,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         resulting.observation.action;agenda=get(decision_record,"recursive_discovery_version",0)>=3 ? relations : nothing,
         retain=get(decision_record,"recursive_discovery_version",0)>=4)
     isempty(transfers) || (public_results=merge(public_results,(;context_transfers=transfers)))
+    if get(decision_record,"recursive_discovery_version",0)>=5 && !frozen
+        programs=history_program_readings!(relations.transitions.dependencies,contracts,after_regions.pattern,
+            confirmations.seen,event["event_id"],resulting.observation.action)
+        isempty(programs) || (public_results=merge(public_results,(;history_programs=programs)))
+    end
     suffix_readings=delayed_history_readings(contracts,resulting.observation,confirmations.seen,event["event_id"],boundary)
     isempty(suffix_readings) || (public_results=merge(public_results,(;suffix_readings)))
     history_transfers=history_transfer_readings(contracts,resulting.observation,confirmations.seen,event["event_id"],boundary)
@@ -1032,6 +1038,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_transitions"=>site_transitions,
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
+    if !isnothing(path_changes) && !isempty(path_changes)
+        check_record["generation_withdrawals"]=path_changes
+    end
     if !isnothing(DISCOVERY_TRACES[])
         get(decision_record,"recursive_discovery_version",0)>=4 &&
             receipt_cover_traces!(DISCOVERY_TRACES[],after_regions.pattern)
@@ -1063,6 +1072,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         phase_response=get(something(relation_feedback,(;)),:phase_response,nothing)
         reuse=receipt_endpoint_reuse(endpoint_view,phase_response,check_record["action_object_unit"])
         isnothing(reuse) || (check_record["receipt_endpoint_reuse"]=reuse)
+        if !frozen && get(decision_record,"recursive_discovery_version",0)>=5
+            check_record["action_category"]=action_category(relations,check_record["action_object_unit"])
+        end
     end
     isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
     if multiple_controls
@@ -1682,8 +1694,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     rebound_refinement_version===0 || (rebound_refinement_version===1 && effect_preparation_version==4) ||
         error("Unknown effect recheck contract")
     recursive_discovery_version=get(session_contract,"recursive_discovery_version",0)
-    recursive_discovery_version===0 || recursive_discovery_version===1 || recursive_discovery_version===2 ||
-        recursive_discovery_version===3 || recursive_discovery_version===4 || error("Unknown recursive discovery contract")
+    recursive_discovery_version isa Int && recursive_discovery_version in 0:5 ||
+        error("Unknown recursive discovery contract")
     future_distinction_version=get(session_contract,"future_distinction_version",0)
     future_distinction_version===0 || future_distinction_version===1 || error("Unknown shared-command conflict contract")
     action_domain_version=relation_tasks ? get(session_contract,"action_domain_coverage_version",0) : 0
@@ -2170,6 +2182,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 append!(proposed,delayed_history_offers(relations,obs,decision,rec.before_ref))
                 recursive_discovery_version>=2 &&
                     append!(proposed,context_transfer_offers(relations,obs,decision,rec.before_ref))
+                if recursive_discovery_version>=5
+                    program=history_program_offer(relations,obs,decision,rec.before_ref,remaining)
+                    isnothing(program) || push!(proposed,program)
+                end
             end
             append!(proposed,partition_experiments(relations,click_scene,obs,context,knowledge.receipt))
         end
@@ -2430,7 +2446,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         end
         for p in arbitration.candidates
             p.source==:relation && p.action==item.action && p.question in arbitration.served || continue
-            if p.reason in ("distinguish_changed_context","test_context_suffix","test_context_transfer")
+            if p.reason in ("distinguish_changed_context","test_context_suffix","test_context_transfer","test_conditional_history")
                 union!(plan_reads,last(p.subject).reads)
             elseif p.reason=="prepare_history_response"
                 union!(plan_reads,history_preparation_reads(last(p.subject),rec.before_ref))

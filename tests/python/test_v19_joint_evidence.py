@@ -32,6 +32,15 @@ class JointEvidenceTests(unittest.TestCase):
                        scope=self.scope, mass=F(9, 10)) for a, b in [(0, 1), (0, 2), (1, 2)]]
         result = public_guarantee(worlds, tables, scope=self.scope, complete=True)
         self.assertEqual(result["status"], "inconsistent_marginals")
+        self.assertEqual(result["core"], [0, 1, 2])
+        for i, weights in result["deletion"].items():
+            self.assertEqual(sum(weights), 1)
+            self.assertGreaterEqual(min(weights), 0)
+            for j, row in enumerate(tables):
+                self.assertEqual(sum(weights[k] for k in row["indices"]) == row["mass"], i != j)
+        duplicate = public_guarantee(worlds, [*tables, tables[0]], scope=self.scope, complete=True)
+        self.assertEqual(duplicate["core"], [1, 2, 3])
+        self.assertEqual(set(duplicate["deletion"]), {1, 2, 3})
         for row in tables:
             row["mass"] = F(2, 3)
         self.assertEqual(public_guarantee(worlds, tables, scope=self.scope, complete=True)["status"], "solved")

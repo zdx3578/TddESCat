@@ -78,6 +78,16 @@ end
     @test length(f.tested["same"].generation_paths)==2
     @test only(T.live_generation_paths(f.tested["same"],["a"])).methods==["b"]
     @test isempty(T.live_generation_paths(f.tested["same"],["b","a"]))
+    changes=NamedTuple[]
+    cache=merge(f,(tested=copy(f.tested),))
+    T.revalidate_generation_cache!(cache,Set(["a"]),changes)
+    @test cache.tested["same"].score==1
+    @test only(changes).kept==[only(b.generation_paths).definition]
+    both=merge(a,(generation_paths=[a.generation_paths;b.generation_paths],))
+    @test T.revalidate_generation(both,Set(["a"]),changes,:candidate).method_applications==b.method_applications
+    @test isnothing(T.revalidate_generation(both,Set(["base"]),changes,:candidate))
+    T.revalidate_generation_cache!(cache,Set(["b"]),changes)
+    @test isempty(cache.tested) && isempty(last(changes).kept)
     @test isempty(T.live_generation_paths(f.tested["same"],["e"]))
     T.store_generation_result!(f,b,(;score=2))
     @test f.tested["same"].score==2 && length(f.tested["same"].generation_paths)==2

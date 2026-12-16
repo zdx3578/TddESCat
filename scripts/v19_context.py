@@ -155,7 +155,7 @@ def checked_prediction(query, before, action, receipt, *, version=3):
     if rebound is not None:
         reason, cutoff = rebound["reason"], rebound["cutoff"]
         paid = next((i for i, r in enumerate(rows) if r["event"] == cutoff), -1)
-        if (version != 4 or set(rebound) != {"reason", "cutoff"} or paid < 1
+        if (version not in (4, 5) or set(rebound) != {"reason", "cutoff"} or paid < 1
                 or reason not in ("context_supported", "context_refuted", "context_measured")
                 or not eligible(paid-1) or paid == len(rows)-1):
             raise ValueError("Rebinding has no applicable earlier test")
@@ -245,24 +245,31 @@ def experiment_report(steps):
     paid = [r for r in rows if r["outcome"] != "not_served"]
     ranked = [dict(event=step["event"], **step["context_ranking"]) for step in steps if step.get("context_ranking")]
     compared = [r for r in ranked if r["status"] == "compared"]
+    rebound_only = [dict(event=step["event"], **step["rebound_ranking"]) for step in steps
+                    if step.get("rebound_ranking")]
     return dict(offers=len(rows), served=len(paid), selected=sum(r["selected"] for r in rows),
                 rank_tests=len(compared), command_changes=sum(r["command_changed"] for r in compared), rankings=ranked,
                 outcomes=dict(results), repeated_bindings=sum(r["previous_dispatch"] is not None for r in paid),
                 same_definition=sum(r["reuse"] == "same_definition" for r in paid),
                 measured=sum(r["outcome"] == "context_measured" for r in paid),
+                rebound_rankings=rebound_only,
+                rebound_command_changes=sum(r.get("command_changed") is True for r in rebound_only),
                 rebound=sum("rebound" in r for r in paid),
                 repaired_rebound=sum(r.get("rebound", {}).get("reason") == "context_refuted" for r in paid),
                 refined=sum(bool(r["columns"]) for r in paid), observations=rows)
 
 
-def rank_dependency(arb):
-    """Remove the whole experiment family only from this frozen ranking."""
+def rank_dependency(arb, *, rebound_only=False):
+    """Remove the family, or only the selected rebound ticket, before reranking."""
     from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking
 
     if arb.get("action_comparison_version") != 3 or arb.get("service_vote_version") != 1:
         return None
     offers = [p for p in arb["candidates"] if p["ready"]]
     excluded = {p["question"] for p in offers if p["reason"] == "test_context_transfer"}
+    if rebound_only:
+        excluded &= {p["question"] for p in offers if p["question"] == arb["choice"]["question"]
+                     and p["question"] in excluded and "rebound" in p["subject"][-1]}
     ready = set(arb["ranking_ready"])
     if not excluded:
         return None
@@ -285,7 +292,8 @@ def rank_dependency(arb):
         # A mandatory service may itself require a withdrawn ticket. There
         # is no alternative decision in that fixed service domain.
         return dict(status="incomparable_service", actual=actual)
-    return dict(status="compared", actual=actual, without_context=other,
+    alternative = {"without_rebound" if rebound_only else "without_context": other}
+    return dict(status="compared", actual=actual, **alternative,
                 command_changed=actual["action"] != other["action"],
                 leader_changed=actual["question"] != other["question"],
                 scope_changed=actual["scope"] != other["scope"])
@@ -378,9 +386,8 @@ def replay_refutations(capture):
     import json
     from functools import lru_cache
     from pathlib import Path
-    import subprocess
-
     from scripts.v14_public_prefix import public_blob, read_public_file
+    from scripts.v19_retrospective import run_discovery_julia
 
     summary = capture["summary"]
     if summary["origin"]["status"] != "verified_bounded_launch":
@@ -414,13 +421,9 @@ def replay_refutations(capture):
         tasks.append(dict(game=summary["game_id"], prefix=records, rebound=offers[0].get("rebound")))
     if not tasks:
         return []
-    root = Path(__file__).resolve().parents[1]
-    process = subprocess.run(
-        ["julia", "+1.12.6", "--startup-file=no", "--compile=min", "-O0", "--project=julia/TddESCat",
-         "-t1", "scripts/v19_replay_context.jl"], cwd=root, input=json.dumps(tasks), text=True,
-        stdout=subprocess.PIPE, check=True)
+    replay = run_discovery_julia("v19_replay_context.jl", tasks)
     evidence = []
-    for query, task, result in zip(queries, tasks, json.loads(process.stdout), strict=True):
+    for query, task, result in zip(queries, tasks, replay, strict=True):
         event = task["prefix"][-1]["event"]
         if result["event"] != event["event_id"] or canonical(result["query"]) != canonical(query):
             raise ValueError("Replay changed the forecast before seeing the counterexample")

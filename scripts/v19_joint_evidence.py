@@ -151,7 +151,24 @@ def public_guarantee(worlds, marginals, *, scope, complete=False, mixed=False, m
     try:
         distributions = list(dict.fromkeys(_vertices(count, equations, nonnegative(count, count), charge)))
         if not distributions:
-            return result("inconsistent_marginals")
+            # The unit mass constraint is fixed. Delete only supplied
+            # equations, and keep a concrete coupling for every necessary
+            # one. A budget cut is not a certificate of minimality.
+            active = list(range(len(marginals)))
+            witnesses = {}
+            for i in tuple(active):
+                charge()
+                reduced = [equations[0], *(equations[j+1] for j in active if j != i)]
+                point = next(_vertices(count, reduced, nonnegative(count, count), charge), None)
+                if point is None:
+                    active.remove(i)
+                else:
+                    witnesses[i] = point
+            for i in active:
+                point = witnesses[i]
+                if any((_dot(equations[j+1][0], point) == equations[j+1][1]) != (i != j) for j in active):
+                    raise ValueError("A marginal deletion did not restore the other constraints")
+            return result("inconsistent_marginals", core=active, deletion=witnesses)
         signals = [w["signal"] for w in worlds]
         observed = solve(signals, distributions)
         if observed is None:

@@ -7,11 +7,11 @@ from fractions import Fraction
 from functools import lru_cache
 import gzip
 import hashlib
+from io import TextIOWrapper
 import json
 import math
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import statistics
 import sys
@@ -65,7 +65,10 @@ def read_diagnostic_report(directory):
 
 
 def write_diagnostic_report(directory, report):
-    data = (json.dumps(report,ensure_ascii=False,indent=2)+"\n").encode()
+    def encode(stream):
+        with TextIOWrapper(stream, encoding="utf-8", newline="\n") as text:
+            json.dump(report, text, ensure_ascii=False, indent=2)
+            text.write("\n")
 
     def publish(path, *, compressed=False):
         temporary = None
@@ -74,21 +77,20 @@ def write_diagnostic_report(directory, report):
                 temporary=Path(stream.name)
                 if compressed:
                     with gzip.GzipFile(filename="",fileobj=stream,mode="wb",compresslevel=3,mtime=0) as zipped:
-                        zipped.write(data)
+                        encode(zipped)
                 else:
-                    stream.write(data)
+                    encode(stream)
             temporary.replace(path)
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
 
-    if len(data) <= shutil.disk_usage(directory).free:
-        try:
-            publish(directory/"diagnostic.json")
-            return
-        except OSError as exc:
-            if exc.errno not in (errno.ENOSPC,errno.EDQUOT):
-                raise
+    try:
+        publish(directory/"diagnostic.json")
+        return
+    except OSError as exc:
+        if exc.errno not in (errno.ENOSPC,errno.EDQUOT):
+            raise
     publish(directory/"diagnostic.json.gz",compressed=True)
 
 
@@ -97,6 +99,9 @@ def diagnostic(root, args):
     if args.game not in suite["game_ids"] or args.budget < 1:
         raise ValueError("Unknown game or invalid action budget")
     out = args.output.resolve()
+    target = getattr(args, "v19_report", None)
+    if target is not None and (target.resolve().is_relative_to(out) or target.exists()):
+        raise ValueError("Choose a new V19 report path outside the original capture")
     out.mkdir(parents=True, exist_ok=False)
     with record_disk_usage(out):
         return run_diagnostic(root, args, suite, out)
@@ -171,6 +176,10 @@ def run_diagnostic(root, args, suite, out):
     finished = origin["status"] == "verified_bounded_launch" and origin["attempt_completed_or_won"]
     report["budget_completed_or_won"] = finished
     write_diagnostic_report(out, report)
+    if finished and getattr(args, "v19_report", None) is not None:
+        capture = summarize_capture(out, identity, report, public, actual)
+        del report, actual
+        publish_v19_report(capture, args.v19_report)
     return 0 if finished else 1
 
 
@@ -7374,6 +7383,10 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                                              *ordered_controls,decision_at,check_at)
         elif (c.get("public_query") or {}).get("kind") == "ordered_control":
             raise ValueError("Unexpected ordered preparation in a different service or session")
+        elif source == "relation" and c["reason"] == "test_conditional_history":
+            from scripts.v19_conditional_history import checked_history_answer
+
+            expected = checked_history_answer(c, row, event, prior, response, prediction, history_groups)
         elif source == "relation" and c["reason"] == "test_context_transfer":
             from scripts.v19_context import checked_answer
 
@@ -12149,7 +12162,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     joint_count_version = closure_session.get("joint_count_reads_version", 0)
     rebound_version = closure_session.get("rebound_refinement_version", 0)
     discovery_version = closure_session.get("recursive_discovery_version", 0)
-    if type(discovery_version) is not int or discovery_version not in (0, 1, 2, 3, 4):
+    if type(discovery_version) is not int or discovery_version not in (0, 1, 2, 3, 4, 5):
         raise ValueError("Unknown recursive discovery contract")
     future_version = closure_session.get("future_distinction_version", 0)
     if (any(type(v) is not int or v not in (0, 1) for v in (joint_count_version, rebound_version, future_version))
@@ -12492,7 +12505,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             checked_action_object_contract_version(decision, action_object_version)
             check_stability_dispatch(decision, stability_version)
             verify_endpoint_reuses = receipt_endpoint_reuse_at_dispatch(decision, closure_session)
-            check = json.loads((public / "checks" / (command + ".json")).read_bytes())
+            raw_check = (public / "checks" / (command + ".json")).read_bytes()
+            check = json.loads(raw_check)
+            if discovery_version >= 5 and window_rows is not None:
+                query_table = dict(version=1, check=hashlib.sha256(raw_check).hexdigest(),
+                                   field="effect_query_checks", count=len(check["effect_query_checks"]))
+            del raw_check
             query_obligations=decision.get("abstract_query_obligations")
             if query_obligations != check.get("abstract_query_obligations"):
                 raise ValueError("Receipt settlement changed the frozen abstraction queries")
@@ -13032,6 +13050,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                         context_gain = dict(event=ref,question=question["question"],consumer="changed_context_probes",
                                             comparison=check["public_outcome_facts"]["context_comparison"])
             from scripts.v19_discovery import checked_discovery_step
+            categorizing = discovery_version >= 5 and action_object_version and not closure_session["frozen"]
+            if bool(categorizing) != ("action_category" in check):
+                raise ValueError("Action category does not cover exactly the paid learning actions")
             discovery_step = checked_discovery_step(decision, check, event, verified_questions, discovery_version,
                                                     context_bindings, receipt, context_registry)
             if discovery_step is not None:
@@ -13156,8 +13177,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     window_rows[ref]["history_projection_reads"] = history_projection_reads[-len(history_transfers):]
                 if discovery_step is not None:
                     window_rows[ref]["recursive_discovery"] = discovery_step
-                if discovery_version == 4:
+                if discovery_version >= 4:
                     window_rows[ref]["discovery_group"] = control_groups.get(ref, ref)
+                if discovery_version >= 5:
+                    window_rows[ref]["effect_query_table"] = query_table
                 if ref in forecasts:
                     window_rows[ref]["binary_forecasts"] = forecasts[ref]
                 if probe_audit["problems"] or probe_audit.get("open_problems") or probe_audit["selected"] or probe_audit["reread"]:
@@ -13429,7 +13452,7 @@ def audit(root, args):
 
 def checked_capture(directory):
     """Reopen the selected original attempt and replay every charged command."""
-    from scripts.v18_public_pair import bounded_origin, observed_trace, selected_public, strategy_digest
+    from scripts.v18_public_pair import selected_public
 
     root = directory.resolve()
     identity = json.loads(read_public_file(root, "identity.json")[0])
@@ -13438,7 +13461,15 @@ def checked_capture(directory):
     if not isinstance(env, dict):
         raise ValueError("The original diagnostic has no completed environment run")
     public = selected_public(root, identity, env)
+    result.pop("independent_verification", None)
     audited = audit_game(public, identity["game"], measure_costs=True)
+    return summarize_capture(root, identity, result, public, audited)
+
+
+def summarize_capture(root, identity, result, public, audited):
+    from scripts.v18_public_pair import bounded_origin, observed_trace, strategy_digest
+
+    env = result["environment_run"]
     origin = bounded_origin(root, identity, result, audited)
     if origin["status"] == "verified_bounded_launch" and (
             result.get("v18_origin") != origin or result.get("budget_completed_or_won") is not True):
@@ -13475,7 +13506,25 @@ def checked_capture(directory):
     if any(step.get("contexts") for step in audited.get("recursive_discovery", ())):
         from scripts.v19_context import experiment_report
         summary["context_experiments"] = experiment_report(audited["recursive_discovery"])
+    categories = [step["category"] for step in audited.get("recursive_discovery", ()) if "category" in step]
+    if categories:
+        from scripts.v19_action_category import category_report
+        summary["action_category"] = category_report(categories)
     return dict(public=public, trace=material, receipts=audited["receipt_hashes"], summary=summary)
+
+
+def publish_v19_report(capture, output):
+    from scripts.v14_public_windows import verify_capture_windows
+
+    summary = capture["summary"]
+    verified = verify_capture_windows(capture, audit_game, compact=True)
+    if verified["recorded_categories"] != summary["actual_actions"]:
+        raise ValueError("V19 classification did not cover all ordinary actions")
+    verified.update(scope="verified_bounded_launch", origin=summary["origin"],
+                    ordinary_action_budget=summary["build"]["ordinary_action_budget"],
+                    strategy_sha256=summary["effective_strategy_sha256"], progress=summary["observed_progress"],
+                    cold_seconds=summary["cost"]["cold_capture_through_close_seconds"])
+    write_json(output, verified)
 
 
 def compare(args):
@@ -13511,6 +13560,8 @@ def main():
     small.add_argument("--output", required=True, type=Path)
     small.add_argument("--agent", required=True, type=Path)
     small.add_argument("--bundle", required=True, type=Path)
+    small.add_argument("--v19-report", type=Path,
+                       help="Verify windows against the terminal replay and write a compact V19 report outside the run")
     full = sub.add_parser("audit")
     full.add_argument("--campaign", required=True, type=Path)
     full.add_argument("--bundle", type=Path)
@@ -13521,6 +13572,8 @@ def main():
     windows = sub.add_parser("windows", help="Independently audit groups of five confirmed ordinary actions")
     windows.add_argument("--public", required=True, type=Path)
     windows.add_argument("--output", type=Path, help="Write the machine-readable report to this file")
+    windows.add_argument("--v19-summary", action="store_true",
+                         help="Publish only audited V19 actions, classes, experiment outcomes and method totals")
     windows.add_argument("--audit-dir", type=Path, help="Record independent findings for Codex")
     windows.add_argument("--consumer", help="Notify this Codex execution session")
     feedback = sub.add_parser("codex-feedback", help="Read and update the durable Codex handoff")
@@ -13553,6 +13606,10 @@ def main():
     verify.add_argument("--output", type=Path, required=True)
     verify.add_argument("--recheck-context", action="store_true",
                         help="Recompute refuted context predictions and their repairs on the original public rows")
+    verify.add_argument("--recheck-categories", action="store_true",
+                        help="Rebuild the ordered action categories from the original paid public frames")
+    verify.add_argument("--recheck-discovery", action="store_true",
+                        help="Evaluate frozen-command context revisions and held-out menu transfers without dispatch")
     verify.add_argument("--check-windows", action="store_true",
                         help="Reopen the committed snapshot and match the terminal receipt chain step by step")
     pair = sub.add_parser("compare")
@@ -13575,6 +13632,12 @@ def main():
         if args.recheck_context:
             from scripts.v19_context import replay_refutations
             summary["read_only_context_revisions"] = replay_refutations(capture)
+        if args.recheck_categories:
+            from scripts.v19_action_category import project_categories
+            summary["read_only_categories"] = project_categories(capture["public"], capture["receipts"])
+        if args.recheck_discovery:
+            from scripts.v19_retrospective import replay_discovery
+            summary["read_only_discovery"] = replay_discovery(capture)
         write_json(args.output, summary)
         return 0 if summary["origin"]["status"] == "verified_bounded_launch" else 1
     if args.operation == "windows":
@@ -13584,12 +13647,16 @@ def main():
         if args.output is not None and args.output.resolve().is_relative_to(args.public.resolve()):
             parser.error("Window output must be outside the original public evidence directory")
         result = public_action_window_report(args.public, audit_game)
+        output = result
+        if args.v19_summary:
+            from scripts.v19_action_category import compact_windows
+            output = compact_windows(args.public, result)
         if args.audit_dir is not None:
             project_window_report(args.audit_dir, result, consumer=args.consumer)
         if args.output is None:
-            print(json.dumps(result, ensure_ascii=False, indent=2))
+            print(json.dumps(output, ensure_ascii=False, indent=2))
         else:
-            write_json(args.output, result)
+            write_json(args.output, output)
             print(public_window_summary(result))
         return 0
     if args.operation == "codex-feedback":

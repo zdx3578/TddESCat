@@ -1757,7 +1757,8 @@ function extend_joint_output_construction!(knowledge,rule,probe,observations,dir
     return key
 end
 
-function advance_output_constructions!(knowledge,work,directory,limits;query_work=64,diagnosis=nothing,feedback=nothing)
+function advance_output_constructions!(knowledge,work,directory,limits;query_work=64,diagnosis=nothing,feedback=nothing,
+                                       path_changes=nothing)
     positive_integer(query_work) || throw(ArgumentError("Invalid output evaluation slice"))
     bank=knowledge.constructions
     activated=NamedTuple[]
@@ -1765,11 +1766,16 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
     suggestions=!isnothing(ledger) && lock(() -> !isempty(ledger.exact_joins.suggestions),ledger.lock)
     library=suggestions ? current_learning_library(directory) : nothing
     suggestions && stage_join_attribute_suggestions!(knowledge,library)
+    checked=Set{String}()
     for slice in 1:work
         isempty(bank.queue) && break
         key=slice==1 ? window_construction_slice(bank,diagnosis,feedback) : popfirst!(bank.queue)
         push!(bank.queue,key)
         task=bank.tasks[key]
+        if !isnothing(path_changes) && key ∉ checked
+            revalidate_generation_cache!(task.front,knowledge.dependencies.invalid,path_changes)
+            push!(checked,key)
+        end
         diagnostics=NamedTuple[]
         if get(task,:prediction_catalog_version,0)!=OUTPUT_PREDICTION_CATALOG_VERSION && !haskey(bank.evaluations,key)
             key==task.base_question && register_output_construction_interest!(knowledge,task)
@@ -1802,6 +1808,17 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
             route=(;kind="seed",probe=output_probe(image),attribute=get(image,:attribute_probe,nothing))
             image=merge(image,(generation_paths=NamedTuple[generation_path(task.front,image,route)],))
             remember_generation!(task.front,image)
+        end
+        if !isnothing(path_changes)
+            live=revalidate_generation(image,knowledge.dependencies.invalid,path_changes,:candidate)
+            if isnothing(live)
+                delete!(bank.evaluations,key)
+                continue
+            end
+            image=live
+            if haskey(bank.evaluations,key)
+                bank.evaluations[key]=merge(bank.evaluations[key],(;image))
+            end
         end
         cached=get(task.front.tested,image.program,(;))
         candidate=if !isnothing(output_probe(image)) && !haskey(bank.evaluations,key) && hasproperty(cached,:forecasts)

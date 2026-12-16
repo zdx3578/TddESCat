@@ -486,7 +486,8 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     end
     prior = agenda.previous == 0 ? nothing : agenda.samples[agenda.previous]
     dependency = !isnothing(prior) && !isnothing(proposal) &&
-        proposal.intent in (:distinguish_changed_context,:test_delayed_effect,:test_history_response,:test_context_suffix,:test_context_transfer,:prepare_history_response,
+        proposal.intent in (:distinguish_changed_context,:test_delayed_effect,:test_history_response,:test_context_suffix,
+            :test_context_transfer,:test_conditional_history,:prepare_history_response,
             :complete_preparation,:continue_outcome_preparation,:continue_outcome_relation) ?
         relation_ref(prior) : nothing
     next_context = relation_context(next)

@@ -104,7 +104,7 @@ function fit_context(rows,command,revision,max_work;probe=false)
     input=rows[bind_at].summary
     image=[i<n && rows[i+1].command==command ? i+1 : nothing for i in 1:n]
     cutoff=revision ? n-1 : n-2
-    targets=[i for i in 1:cutoff if rows[i].summary==input && !isnothing(image[i])]
+    targets=action_contexts(rows,command,bind_at,cutoff)
     isempty(targets) && return (;status=:no_witness)
     work=DiscoveryWork(max_work)
     right=contextual_closure([getproperty.(rows,:detail)],[(;image)];max_depth=1,work)
@@ -146,7 +146,8 @@ function fit_context(rows,command,revision,max_work;probe=false)
         classifier.expected==last(rows).detail || error("Refinement lost its counterexample")
         return (;status=:refined,definition=semantic_hash(material),material)
     end
-    dependencies=sort!([first(rows).before;getproperty.(rows,:event)])
+    path=action_path(rows)
+    dependencies=sort!([path.source;first.(path.edges)])
     expected=known ? classifier.expected : nothing
     obligation=(;before=last(rows).event,definition=semantic_hash(material),material,key,expected,reads=dependencies)
     return (;status=known ? :predicted : :probe,obligation)

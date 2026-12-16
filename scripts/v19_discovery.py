@@ -104,7 +104,7 @@ def checked_suffix_prediction(query, before, action, receipt, visits=None):
 
 def checked_suffix_offers(decision, event, receipt, visits, version, registry=None):
     def suffix(p):
-        return p.get("reason") in ("test_context_suffix", "test_context_transfer")
+        return p.get("reason") in ("test_context_suffix", "test_context_transfer", "test_conditional_history")
 
     arbitration = decision.get("task_arbitration") or {}
     offers = [p for p in arbitration.get("candidates", ()) if suffix(p)]
@@ -113,16 +113,23 @@ def checked_suffix_offers(decision, event, receipt, visits, version, registry=No
     if not offers and not contracts:
         return evidence
     served = {p["question"] for p in offers} & set(arbitration["served"])
-    if (version not in (1, 2, 3, 4) or decision.get("recursive_discovery_version") != version
+    if (version not in (1, 2, 3, 4, 5) or decision.get("recursive_discovery_version") != version
             or {c["question"] for c in contracts} != served or len(contracts) != len(served)
             or any(not any(all(c[k] == p[k] for k in ("source", "action", "subject", "question"))
                            for p in offers) for c in contracts)):
         raise ValueError("Unregistered ordered suffix or missing contract")
     for p in offers:
         query = p["subject"][-1]
+        if p["reason"] == "test_conditional_history":
+            from scripts.v19_conditional_history import checked_history_offer
+
+            if version != 5:
+                raise ValueError("Unregistered conditional test")
+            checked_history_offer(p, event["before_ref"], receipt, registry, arbitration["remaining_actions"])
+            continue
         if p["reason"] == "test_context_transfer":
             from scripts.v19_context import binding_evidence, checked_prediction
-            if (version not in (2, 3, 4) or p["source"] != "relation" or p["control"] is not False
+            if (version not in (2, 3, 4, 5) or p["source"] != "relation" or p["control"] is not False
                     or p["question"] != canonical(["relation", ["context_transfer", query["definition"], query["key"]]])):
                 raise ValueError("Invalid or unregistered public context experiment")
             checked_prediction(query, event["before_ref"], p["action"], receipt, version=version)
@@ -343,7 +350,7 @@ def checked_discovery_window(body):
 def checked_menu_transfer(body, groups):
     from scripts.v14_public_diagnosis_audit import preservation_problem
     from tests.bench.v14_computation_process import digest
-    from scripts.v19_method_order import replay_order
+    from scripts.v19_method_order import checked_ablation
 
     discovery = body["discovery"]
     menu = discovery["menu"]
@@ -372,11 +379,11 @@ def checked_menu_transfer(body, groups):
     if targets != menu["problems"]:
         raise ValueError("The held-out tasks no longer enumerate the public menus")
     checked_transfers(targets, menu["methods"], sources)
-    for target, result in zip(targets, menu["methods"], strict=True):
-        proof = result["audit"]
-        if proof["status"] != "not_triggered" and (
-                proof["status"], proof["paths"], proof["executions"], proof["work"]) != replay_order(target, {}):
-            raise ValueError("Menu converter did not start from the raw target")
+    for lane, methods in ((targets, menu["methods"]), (body["preservation_problems"], discovery["methods"])):
+        for target, result in zip(lane, methods, strict=True):
+            proof = result["audit"]
+            if proof["status"] != "not_triggered":
+                checked_ablation(target, proof, discovery["sources"])
 
 
 def checked_transfers(problems, methods, sources):
@@ -411,6 +418,41 @@ def checked_transfers(problems, methods, sources):
                 or any(p["source"] is not None for p in audit["paths"])
                 or any(a["chosen"] != (program if a["status"] == "verified" else None) for a in arms)):
             raise ValueError("Discovery promoted a strategy instead of restoring a requirement")
+
+
+def discovery_window_report(body):
+    """Summarize only independently reconstructed window records."""
+    from collections import Counter
+
+    d = body["discovery"]
+    result = dict(learning=d["learning"], sources=[s["event"] for s in d["sources"]])
+    for name, tasks, methods in (("control", body["preservation_problems"], d["methods"]),
+                                 ("menu", d.get("menu", {}).get("problems", ()), d.get("menu", {}).get("methods", ()))):
+        audits = [m["audit"] for m in methods]
+        arms = []
+        for i in range(5):
+            runs = [a["comparison"][i] for a in audits if "comparison" in a]
+            if runs:
+                arms.append(dict(design=[runs[0][k] for k in ("method", "lower", "reverse_order")],
+                                 **{k: sum(r[k] for r in runs) for k in ("work", "executions", "attempts", "elapsed_ns")}))
+        rewrites = [a["rewrite"] for a in audits if "rewrite" in a]
+        result[name] = dict(tasks=len(tasks), results=dict(Counter(p["status"] for p in tasks)),
+                            generation=dict(Counter(a["status"] for a in audits)), comparison=arms,
+                            rewrite=dict(Counter(r["status"] for r in rewrites)),
+                            same_recovery=sum(r.get("same_result") is True for r in rewrites),
+                            rewritten_work=sum(r.get("work", 0) for r in rewrites))
+    rows = [r.get("discovery") or {} for r in body["interventions"]]
+    categories = [r["category"] for r in rows if "category" in r]
+    if categories:
+        from scripts.v19_action_category import category_report
+        result["action_category"] = category_report(categories)
+    result.update(context_gaps=dict(Counter(g["status"] for r in rows for g in r.get("roles", ())
+                                            if g.get("kind") == "context_gap")),
+                  joint_plans=dict(Counter(g["family"]["status"] for r in rows for g in r.get("roles", ())
+                                           if g.get("kind") == "family_control")),
+                  conditional_tests=sum(p["kind"] == "conditional_history" for r in rows for p in r.get("offers", ())),
+                  settlements=dict(Counter(s["reason"] for r in rows for s in r.get("settlements", ()))))
+    return result
 
 
 def checked_family_control(row, arbitration):
@@ -475,33 +517,55 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
     offers = decision.get("discovery_offers", [])
     roles = decision.get("discovery_obligations", [])
     sources = check.get("discovery_sources", [])
+    withdrawals = check.get("generation_withdrawals", [])
     basis = (check.get("public_relation_feedback") or {}).get("delayed_history")
     arb = decision.get("task_arbitration") or {}
+    programs = [p["question"] for p in arb.get("candidates", ()) if p["reason"] == "test_conditional_history"]
+    if len(programs) > 1 or programs != [p["question"] for p in offers if p["kind"] == "conditional_history"]:
+        raise ValueError("Conditional history program changed before dispatch")
+    if registry is not None:
+        registry.pop("conditional_history", None)
     contexts = {}
     for candidate in arb.get("candidates", ()):
         if candidate["reason"] == "test_context_transfer":
             contexts[candidate["question"]] = candidate
     reported = [p["question"] for p in offers if p["kind"] == "context_transfer"]
-    if (contexts and version not in (2, 3, 4) or sorted(contexts) != sorted(reported) or set(contexts) != set(bindings or ())):
+    if (contexts and version not in (2, 3, 4, 5) or sorted(contexts) != sorted(reported) or set(contexts) != set(bindings or ())):
         raise ValueError("Context discovery omitted or duplicated an actual candidate")
-    if not (offers or roles or sources or basis):
+    category = check.get("action_category")
+    if category is not None:
+        from scripts.v19_action_category import checked_category
+        if version != 5 or receipt is None:
+            raise ValueError("Unregistered action category")
+        checked_category(event, receipt, check)
+    if not (offers or roles or sources or basis or withdrawals or category):
         return None
-    if (version not in (1, 2, 3, 4) or decision.get("recursive_discovery_version") != version
+    if (version not in (1, 2, 3, 4, 5) or decision.get("recursive_discovery_version") != version
             or offers != check.get("discovery_offers", []) or roles != check.get("discovery_obligations", [])):
         raise ValueError("Discovery changed the frozen candidate list")
     for source in sources:
         material = source["material"]
         if "receipt" in material:
-            if version != 4 or receipt is None:
+            if version not in (4, 5) or receipt is None:
                 raise ValueError("Receipt solver evidence requires the recorded public inputs")
             checked_receipt_source(material, event, receipt)
         if (material["event"] != event["event_id"] or digest(material) != source["definition"]
                 or checked_discovery_sources([material], ()) != [source["definition"]]):
             raise ValueError("Discovery substituted another solver trace")
+    for withdrawal in withdrawals:
+        path = withdrawal["path"]
+        causes = withdrawal["causes"]
+        kept = withdrawal["kept"]
+        refs = {path["definition"], path["question"], path["catalog"], *path["sources"], *path["methods"]}
+        if (version != 5 or withdrawal["stage"] not in ("cached", "candidate")
+                or digest({k: v for k, v in path.items() if k != "definition"}) != path["definition"]
+                or not causes or sorted(set(causes)) != causes or not set(causes) <= refs
+                or path["definition"] in kept or len(kept) != len(set(kept))):
+            raise ValueError("Changed a withdrawn derivation or the reason for its removal")
     gaps, policies = [], []
     for role in roles:
         if role.get("kind") == "family_control":
-            if version != 4:
+            if version not in (4, 5):
                 raise ValueError("Unregistered family policy")
             checked_family_control(role, arb)
             policies.append(role)
@@ -509,7 +573,7 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
         if role.get("kind") == "context_gap":
             from scripts.v19_context import prefix
             rows = prefix(event["before_ref"], receipt)
-            if (version != 4 or role["before"] != event["before_ref"] or len(rows) < 3
+            if (version not in (4, 5) or role["before"] != event["before_ref"] or len(rows) < 3
                     or role["reads"] != [r["event"] for r in rows] or role["input"] != rows[-1]["summary"]
                     or not any(r["command"] == role["command"] for r in rows[1:-1])
                     or role["status"] not in ("withdrawn", "new_response", "work_limit", "fixed_conflict",
@@ -542,8 +606,9 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
         if (p["same_command"] != same or p["served"] != served or p["selected"] != selected
                 or not candidates or served and q not in verified):
             raise ValueError("Discovery changed the actual dispatch or its settlement")
-        if p["kind"] in ("ordered_suffix", "context_transfer"):
-            reason = "test_context_suffix" if p["kind"] == "ordered_suffix" else "test_context_transfer"
+        if p["kind"] in ("ordered_suffix", "context_transfer", "conditional_history"):
+            reason = {"ordered_suffix": "test_context_suffix", "context_transfer": "test_context_transfer",
+                      "conditional_history": "test_conditional_history"}[p["kind"]]
             valid = any(c["reason"] == reason and c["subject"][-1]["definition"] == p["definition"]
                         and c["subject"][-1]["reads"] == p["dependencies"] for c in candidates)
         else:
@@ -551,6 +616,13 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
                 (c.get("projected_distinction") or {}).get("digest") == p["definition"] for c in candidates)
         if not valid:
             raise ValueError("Delayed experiment changed its frozen definition")
+        if p["kind"] == "conditional_history" and served and verified[q][1] == "history_branch_observed":
+            record = check["question_settlement"]["questions"]
+            observed = next(r["observed"] for r in record if r["question"] == q)
+            if registry is not None:
+                ref = event["event_id"]
+                registry["conditional_history"] = (p["definition"], observed["next"], ref,
+                                                   [*candidates[0]["subject"][-1]["paid"], ref])
         if p["kind"] == "context_transfer":
             proposal = contexts[q]
             if proposal["ready"] != p["ready"] or (selected and not served):
@@ -594,11 +666,17 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
     step = dict(event=event["event_id"], action=event["action"], offers=results,
                 role_obligations=len(roles)-len(gaps)-len(policies),
                 sources=[s["definition"] for s in sources], history=basis)
+    if category is not None:
+        step["category"] = category
     if policies:
         step.update(family_control=policies)
+    if withdrawals:
+        step.update(withdrawals=withdrawals)
     if gaps:
         step.update(context_gaps=gaps)
     if uses:
         from scripts.v19_context import rank_dependency
         step.update(contexts=uses, context_ranking=rank_dependency(arb))
+        if any(u["selected"] and "rebound" in u for u in uses):
+            step.update(rebound_ranking=rank_dependency(arb, rebound_only=True))
     return step

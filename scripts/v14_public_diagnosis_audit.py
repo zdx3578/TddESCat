@@ -890,7 +890,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     from scripts.v19_method_order import checked_method_order
                     from tests.bench.v14_computation_process import digest
                     checked_method_order(prior_diagnoses.get(body["previous_record"]), body)
-                    if session.get("recursive_discovery_version") == 4:
+                    if session.get("recursive_discovery_version", 0) >= 4:
                         from scripts.v19_discovery import checked_menu_transfer
                         checked_menu_transfer(body, discovery_groups)
                     prior_diagnoses[ref] = body
@@ -924,10 +924,16 @@ def compare_runtime_diagnosis(public, snapshot, report):
                             and row.get("history_wait") != checked.get("window_history_wait")):
                         raise ValueError("Runtime diagnosis changed the recorded waiting decision")
                     if action["event"] in adjudicated and checked is not None:
+                        if session.get("recursive_discovery_version", 0) >= 5:
+                            table = checked["effect_query_table"]
+                            if row.get("check") != table["check"] or row.get("effect_queries") != table:
+                                raise ValueError("Window changed the original effect query table or count")
                         step = checked.get("recursive_discovery") or {}
                         reported = row.get("discovery") or {}
                         if ([r["definition"] for r in reported.get("sources", ())] != step.get("sources", [])
                                 or reported.get("history") != step.get("history")
+                                or reported.get("category") != step.get("category")
+                                or reported.get("withdrawals", []) != step.get("withdrawals", [])
                                 or [r for r in reported.get("roles", ()) if r.get("kind") == "context_gap"]
                                 != step.get("context_gaps", [])
                                 or [r for r in reported.get("roles", ()) if r.get("kind") == "family_control"]
@@ -954,6 +960,9 @@ def compare_runtime_diagnosis(public, snapshot, report):
                 consumed.update(checked_diagnosis_consumptions(body, requests, unpublished, order, cutoff))
                 if version>=3:
                     comparison["preservation"] = checked_preservation_proposals(actions,body,adjudicated,requests)
+                    if "discovery" in body:
+                        from scripts.v19_discovery import discovery_window_report
+                        comparison["discovery"] = discovery_window_report(body)
                 checked_history_admissions(body,requests,consumed,history_traces)
                 physical = checked_computation_consumptions(body, requests)
                 scope["consumers"].extend(physical)
