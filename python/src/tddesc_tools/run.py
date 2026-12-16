@@ -14,7 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .contracts import Contracts, schema_id
-from .toolchain import run_output_root, runtime_config_environment
+from .toolchain import run_output_root
 
 # Only tasks with a real public source and a native checker are executable.
 # Coverage declarations have no checker or subprocess entry point.
@@ -159,7 +159,6 @@ def clean_environment():
         "HOME": str(Path.home()),
         "LANG": "C.UTF-8",
         "PYTHONDONTWRITEBYTECODE": "1",
-        **runtime_config_environment(),
     }
 
 

@@ -56,11 +56,12 @@ function runtime_home(root)
     return joinpath(dirname(root),".runtime","TddESCat")
 end
 
-function runtime_config(root)
-    selected = get(ENV,"TDDESC_RUNTIME_CONFIG","")
-    isempty(selected) || return abspath(selected)
-    shared = joinpath(runtime_home(root),"runtime.local.toml")
+function runtime_config(root,path=nothing)
+    isnothing(path) || return abspath(path)
+    root=realpath(root)
     local_path = joinpath(root,"config","runtime.local.toml")
+    !ispath(joinpath(root,".git")) && isfile(local_path) && return local_path
+    shared = joinpath(runtime_home(root),"runtime.local.toml")
     return ispath(shared) || !ispath(local_path) ? shared : local_path
 end
 

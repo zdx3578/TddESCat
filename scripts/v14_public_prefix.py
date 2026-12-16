@@ -1060,8 +1060,8 @@ def replay_as_solver(args):
         if not hasattr(os, "sched_setaffinity"):
             raise RuntimeError("Paired replay requires native CPU affinity on the measurement host")
         os.sched_setaffinity(0, {int(cpu)})
-        env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", TMPDIR=str(work),
-                   TDDESC_RUNTIME_CONFIG=str(source/"config/runtime.local.toml"))
+        env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", TMPDIR=str(work))
+        env.pop("TDDESC_RUNTIME_CONFIG", None)
         # Each arm loads a different temporary source path. Let it read the
         # pinned dependency depots without updating their shared package cache.
         depot = work / "julia-depot"

@@ -16,7 +16,7 @@ from .isolation import NativeAccessUnavailable, NativeAccessViolation, check_bui
 from .run import (MODULES, STATUS_EXIT, aggregate_status, expected_assertions, read_task,
                   run_task, worktree_digest, worktree_files, write_json)
 from .stitch import LEARNING_PROTOCOL, build_identity
-from .toolchain import native_python, native_python_path
+from .toolchain import native_python, native_python_path, runtime_identity
 
 
 def learning_source_digest(root):
@@ -60,6 +60,7 @@ def learning_build_identity(root, runtime, *, compute_paths=None):
         pins[name] = known[command]
     return {
         "compute_backends": pins,
+        "runtime_config": runtime_identity(root, runtime),
         "source_sha256": learning_source_digest(root),
         "worker": build_identity(root, root / "target/release/tddesc-stitch")
         if (root / "target/release/tddesc-stitch").is_file() else None,

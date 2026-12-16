@@ -1,4 +1,5 @@
 import errno
+from hashlib import sha256
 import os
 from pathlib import Path
 import subprocess
@@ -8,7 +9,7 @@ from unittest.mock import patch
 
 from scripts.v14_public_prefix import frozen_replay_tree
 from tddesc_tools.native_build import WORKERS, cargo_target, pin_workers
-from tddesc_tools.toolchain import RUNTIME_CONFIG, run_output_root, runtime_config, runtime_home
+from tddesc_tools.toolchain import run_output_root, runtime_config, runtime_home, runtime_identity
 
 
 class NativeWorkerStorage(unittest.TestCase):
@@ -38,8 +39,13 @@ class NativeWorkerStorage(unittest.TestCase):
             self.assertEqual(run_output_root(checkout, agent, "../runs"), home / "runs")
             self.assertEqual(run_output_root(checkout, agent, checkout / "runs"), checkout / "runs")
             self.assertEqual(run_output_root(checkout, agent, "custom"), config.parent / "custom")
-            with patch.dict(os.environ, {RUNTIME_CONFIG: str(config), "CARGO_TARGET_DIR": "different-build"}):
-                self.assertEqual(runtime_config(checkout), config)
+            with patch.dict(os.environ, {"TDDESC_RUNTIME_CONFIG": str(config), "CARGO_TARGET_DIR": "different-build"}):
+                self.assertEqual(runtime_config(checkout), shared)
+                self.assertEqual(runtime_identity(checkout, {"native": True}),
+                                 dict(path=str(shared), sha256=sha256(shared.read_bytes()).hexdigest()))
+                self.assertEqual(runtime_identity(checkout, {"legacy": True}, config)["path"], str(config))
+                with self.assertRaisesRegex(ValueError, "changed after loading"):
+                    runtime_identity(checkout, {"native": False})
                 self.assertEqual(cargo_target(checkout), checkout / "different-build")
             for name in ("config/toolchains.toml", "config/circuit-posterior.toml",
                          "julia/TddESCat/Project.toml", "julia/TddESCat/Manifest.toml",
@@ -52,6 +58,9 @@ class NativeWorkerStorage(unittest.TestCase):
             shared.write_text("native = false\n")
             self.assertTrue(unchanged())
             self.assertEqual(pinned.read_text(), "native = true\n")
+            other = runtime_home(frozen) / "runtime.local.toml"
+            other.parent.mkdir(parents=True, exist_ok=True)
+            other.write_text("native = false\n")
             self.assertEqual(runtime_config(frozen), pinned)
             (checkout / "julia/TddESCat/Project.toml").write_text("changed source")
             self.assertFalse(unchanged())

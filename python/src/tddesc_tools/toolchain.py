@@ -1,6 +1,7 @@
 """Read the native deployment toolchain without package dependencies or discovery."""
 
 import json
+from hashlib import sha256
 import os
 from pathlib import Path
 import subprocess
@@ -10,7 +11,6 @@ import tomllib
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 COMPUTE_PYTHON = "@compute_python"
-RUNTIME_CONFIG = "TDDESC_RUNTIME_CONFIG"
 PYTHON_IDENTITY = (
     "import json, sys, sysconfig; "
     "print(json.dumps([sys.executable, sys.prefix, sys.base_prefix, "
@@ -32,17 +32,23 @@ def runtime_home(root=REPOSITORY):
 
 
 def runtime_config(root=REPOSITORY, path=None):
-    if selected := path or os.environ.get(RUNTIME_CONFIG):
-        return Path(selected).resolve()
+    if path is not None:
+        return Path(path).resolve()
+    root = Path(root).resolve()
+    local = root / "config/runtime.local.toml"
+    if not (root / ".git").exists() and local.is_file():
+        return local
     shared = runtime_home(root) / "runtime.local.toml"
-    local = Path(root) / "config/runtime.local.toml"
     return shared if shared.exists() or not local.exists() else local
 
 
-def runtime_config_environment():
-    if selected := os.environ.get(RUNTIME_CONFIG):
-        return {RUNTIME_CONFIG: str(Path(selected).resolve())}
-    return {}
+def runtime_identity(root, runtime, path=None):
+    """Check the loaded configuration against its on-disk source without copying credentials."""
+    selected = runtime_config(root, path).resolve(strict=True)
+    data = selected.read_bytes()
+    if tomllib.loads(data.decode("utf-8")) != runtime:
+        raise ValueError("Native runtime configuration changed after loading")
+    return {"path": str(selected), "sha256": sha256(data).hexdigest()}
 
 
 def run_output_root(root, config=None, setting=None):
