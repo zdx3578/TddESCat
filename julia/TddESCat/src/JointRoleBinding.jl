@@ -73,3 +73,63 @@ function joint_role_cases(rule,frame,groups;bindings=nothing)
     sort!(cases;by=c->c.origin)
     return (;joint=(;cohorts,ports),cases)
 end
+
+# Condition each hypothetical assignment on its first anchor. Each other
+# port can start at any anchor of its cohort, but their choices must extend
+# to ONE observed spacing. A change of colour is an experiment, not proof
+# of object identity. Failure to recover the whole census remains unknown.
+function joint_vacancy_reader(premise,origins,frame;max_work=20000)
+    (;ports,cohorts)=premise.joint
+    width=length(ports)
+    locations=Pixel[]
+    bindings=Tuple[]
+    projections=NamedTuple[]
+    for origin in origins
+        binding=Tuple(origin .+ p.offset for p in ports)
+        first(binding)==origin && allunique(binding) || return nothing
+        push!(bindings,binding)
+        departing=Set{Pixel}[]
+        arriving=Dict{Pixel,Int}()
+        for (p,anchor) in zip(ports,binding)
+            cohort=cohorts[p.cohort]
+            anchor in cohort.anchors || return nothing
+            support=Set{Pixel}()
+            for (x,y,c) in cohort.template
+                old=(x,y) .+ anchor
+                next=old .+ p.delta
+                checkbounds(Bool,frame,next[2]+1,next[1]+1) && !haskey(arriving,next) || return nothing
+                push!(support,old)
+                arriving[next]=Int(c)
+            end
+            push!(departing,support)
+        end
+        prior=union(departing...)
+        entering=setdiff(keys(arriving),prior)
+        sort!(unique([frame[y+1,x+1] for (x,y) in entering]))==premise.entry_colors || return nothing
+        for support in departing
+            vacated=setdiff(support,keys(arriving))
+            isempty(vacated) || push!(locations,minimum(vacated))
+        end
+        push!(projections,(;prior,arriving))
+    end
+    sort!(unique!(locations))
+    isempty(locations) && return nothing
+    colors=[Int(frame[y+1,x+1]) for (x,y) in locations]
+    answers=[[haskey(p.arriving,point) ? p.arriving[point]!=color : point in p.prior
+              for (point,color) in zip(locations,colors)] for p in projections]
+    # Equal summaries force a common choice for each role until a visible
+    # column separates two hypotheses. Do not combine incompatible ports.
+    domains=[j==1 ? [origin] : cohorts[ports[j].cohort].anchors for origin in origins for j in 1:width]
+    tables=[(;ports=Tuple((i-1)*width+j for j in 1:width),allowed=bindings) for i in eachindex(origins)]
+    reads=[(;values=[row[k] for row in answers for _ in ports],cost=1) for k in eachindex(locations)]
+    public_keys=[(binding,j) for binding in bindings for j in 1:width]
+    section=discover_section(domains,tables;public_keys,summaries=last.(public_keys),reads,max_work)
+    section.status==:solved || return nothing
+    section.assignment==[a for binding in bindings for a in binding] || error("Mixed motion binding")
+    selected=section.selected
+    pairs=[(i,j) for i in eachindex(origins) for j in i+1:length(origins)]
+    requirements=[(;source=(i,j),columns=findall(answers[i].!=answers[j])) for (i,j) in pairs]
+    deletion=[(;column,source=first(r.source for r in requirements if intersect(selected,r.columns)==[column]))
+              for column in selected]
+    return (;bindings,locations,colors,answers,cover=(;status="covered",selected,requirements,deletion,unresolved=Int[]))
+end

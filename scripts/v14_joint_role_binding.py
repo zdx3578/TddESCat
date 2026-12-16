@@ -48,6 +48,64 @@ def joint_palette(frame, original, moved):
     return sorted({frame[y][x] for x, y in entering})
 
 
+def vacancy_cover(answers):
+    """Find the shortest lexicographic set that separates every pair of layouts."""
+    requirements = [
+        dict(source=[i+1, j+1], columns=[k for k, (a, b) in enumerate(zip(left, right, strict=True), 1) if a != b])
+        for i, left in enumerate(answers) for j, right in enumerate(answers[i+1:], i+1)]
+    if not requirements or any(not r["columns"] for r in requirements):
+        return None
+    clauses = sorted({tuple(r["columns"]) for r in requirements}, key=lambda c: (len(c), c))
+    pending, visited, best = [frozenset()], set(), None
+    while pending:
+        chosen = pending.pop()
+        if chosen in visited or best is not None and len(chosen) > len(best):
+            continue
+        visited.add(chosen)
+        missing = next((c for c in clauses if chosen.isdisjoint(c)), None)
+        if missing is None:
+            candidate = sorted(chosen)
+            if best is None or (len(candidate), candidate) < (len(best), best):
+                best = candidate
+        elif best is None or len(chosen) < len(best):
+            pending.extend(chosen | {k} for k in reversed(missing))
+    deletion = [dict(column=k, source=next(r["source"] for r in requirements
+                                           if set(best).intersection(r["columns"]) == {k})) for k in best]
+    return dict(status="covered", selected=best, requirements=requirements, deletion=deletion, unresolved=[])
+
+
+def joint_vacancy_reader(premise, origins, frame):
+    joint = premise["joint"]
+    ports = joint["ports"]
+    cohorts = [joint["cohorts"][p["cohort"]-1] for p in ports]
+    templates = [c["template"] for c in cohorts]
+    bindings, sites, moves = [], set(), []
+    for x, y in origins:
+        bound = [[x + p["offset"][0], y + p["offset"][1]] for p in ports]
+        if bound[0] != [x, y] or len(set(map(tuple, bound))) != len(ports) or any(
+                anchor not in c["anchors"] for anchor, c in zip(bound, cohorts, strict=True)):
+            return None
+        original, moved = moved_supports(templates, bound, [p["delta"] for p in ports])
+        arriving = {(u, v): color for group in moved for u, v, color in group}
+        if (len(arriving) != sum(map(len, moved)) or not all(visible(frame, p) for p in arriving)
+                or joint_palette(frame, original, moved) != premise["entry_colors"]):
+            return None
+        for group in original:
+            released = pixels([group]) - arriving.keys()
+            if released:
+                sites.add(min(released))
+        bindings.append(bound)
+        moves.append((pixels(original), arriving))
+    points = sorted(sites)
+    colors = [frame[y][x] for x, y in points]
+    answers = [[at[point] != old if point in at else point in prior
+                for point, old in zip(points, colors, strict=True)] for prior, at in moves]
+    cover = vacancy_cover(answers)
+    if cover is None:
+        return None
+    return dict(bindings=bindings, locations=list(map(list, points)), colors=colors, answers=answers, cover=cover)
+
+
 def separate(frame, original, moved, tracked):
     vacated = pixels(original)
     occupied = {}

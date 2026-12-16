@@ -13,16 +13,12 @@ def main():
     rows = json.loads(Path(sys.argv[1]).read_bytes())
     joint = "--joint" in sys.argv[2:]
     counts = replay(rows, controls=True, joint_roles=joint)
-    expected = dict(role_binding_distinguished=2, role_binding_confirmed=2, control_use_supported=5,
-        control_use_unread=2, control_use_refuted=1, role_binding_conflicted=1,
-        verified_grants=2, verified_role_control_uses=2, verified_withdrawals=2)
-    if joint:
-        expected["role_binding_ambiguous"] = 1
-    else:
-        expected.update(role_binding_ambiguous=1, role_binding_distinguished=3,
-                        awaiting_distinct_role_confirmation=1, role_binding_confirmed=3,
-                        verified_grants=3, verified_role_control_uses=3, verified_withdrawals=3,
-                        control_use_supported=7, control_use_refuted=2)
+    expected = dict(role_binding_distinguished=3, role_binding_confirmed=3, control_use_supported=7,
+                    control_use_unread=2, control_use_refuted=2, role_binding_conflicted=1,
+                    verified_grants=3, verified_role_control_uses=3, verified_withdrawals=3,
+                    role_binding_ambiguous=2 if joint else 1)
+    if not joint:
+        expected["awaiting_distinct_role_confirmation"] = 1
     if counts != expected:
         raise AssertionError(counts)
     original = {row["event"]["event_id"]: row for row in rows}
@@ -68,17 +64,26 @@ def main():
         probe = next(p["role_binding_probe"] for p in arb["candidates"] if "role_binding_probe" in p)
         next(c for c in probe["premise"]["cases"] if c["forecast"] == "unread")["forecast"] = "predicted"
 
+    def residual_material(row):
+        arb = row["decision"]["task_arbitration"]
+        return next(p["role_binding_probe"]["residual"]["material"] for p in arb["candidates"]
+                    if "residual" in p.get("role_binding_probe", {}))
+
+    def mix_ports(row):
+        bindings = residual_material(row)["bindings"]
+        bindings[0][1] = bindings[1][1]
+
     mutations = (
         ("grant-2", drop_witness), ("apply-before-counterexample", move_grant),
         ("grant-2", omit_holding_role), ("refute-shared", omit_shared_reader),
         ("refute-shared", omit_shared_withdrawal), ("choose-alternative", change_next_winner),
+        ("vacancy-grant", lambda r: control(r)["training"].remove("vacancy-parent")),
+        ("vacancy-use", lambda r: control(r)["definition"]["target"].pop("residual")),
     )
     if joint:
         mutations += (("train-2", drop_joint_source), ("refute-selected", replace_mixed_read),
-                      ("partly-unread", change_unread_case))
-    else:
-        mutations += (("vacancy-grant", lambda r: control(r)["training"].remove("vacancy-parent")),
-                      ("vacancy-use", lambda r: control(r)["definition"]["target"].pop("residual")))
+                      ("partly-unread", change_unread_case), ("vacancy-first", mix_ports),
+                      ("vacancy-first", lambda r: residual_material(r)["cover"]["selected"].clear()))
     for ref, mutate in mutations:
         tampered = deepcopy(rows)
         mutate(next(row for row in tampered if row["event"]["event_id"] == ref))

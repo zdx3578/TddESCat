@@ -3,7 +3,8 @@
 from tests.bench.v14_numeric_process import components, shape
 from tests.bench.v14_computation_process import digest
 from scripts.v14_click_binding import click_partition, click_site
-from scripts.v14_joint_role_binding import checked_joint_cases, joint_census_changes, joint_projected_census
+from scripts.v14_joint_role_binding import (checked_joint_cases, joint_census_changes, joint_projected_census,
+                                            joint_vacancy_reader)
 
 
 ROLE_REASONS = ("distinguish_role_bindings", "revalidate_role_binding")
@@ -82,8 +83,14 @@ def residual_role_probe(premise, scope, trials, state, frame, version=1):
             return None
         return child
     origins = sorted(state["possible"])
-    if state["status"] != "ambiguous" or len(origins) < 2 or "joint" in premise:
+    if state["status"] != "ambiguous" or len(origins) < 2:
         return None
+    if "joint" in premise:
+        reader = joint_vacancy_reader(premise, origins, frame) if version == 2 else None
+        if reader is None:
+            return None
+        material = dict(version=version, parent=scope, parents=[r["event"] for r in trials], origins=origins, **reader)
+        return dict(definition=semantic_digest(material), material=material)
     template = premise["template"]
     colors = {p[2] for p in template}
     if len(colors) != 1:
@@ -369,7 +376,8 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
             unknown = [c["origin"] for c in cases if c["forecast"] == "unread"]
             if residual:
                 m = residual["material"]
-                actual = [frames[-1][y][x] != m["color"] for x, y in m["locations"]]
+                actual = [frames[-1][y][x] != (m["colors"][k] if joint else m["color"])
+                          for k, (x, y) in enumerate(m["locations"])]
                 survivors = [p for p, v in zip(m["origins"], m["answers"], strict=True) if v == actual]
                 refuted = [list(p) for p in sorted({tuple(p) for p in refuted} |
                            {tuple(p) for p in m["origins"] if p not in survivors})]

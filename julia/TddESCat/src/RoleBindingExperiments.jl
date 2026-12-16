@@ -144,8 +144,17 @@ function residual_role_probe(agenda,design,trials,state,frame)
         end
         return child
     end
-    state.status==:ambiguous && length(state.possible)>1 && !hasproperty(m,:joint) || return nothing
+    state.status==:ambiguous && length(state.possible)>1 || return nothing
     origins=sort(state.possible)
+    parents=[relation_ref(agenda.samples[t.index]) for t in trials]
+    reads=union(design.reads,parents)
+    isdisjoint(reads,agenda.transitions.dependencies.invalid) || return nothing
+    if hasproperty(m,:joint)
+        reader=joint_vacancy_reader(m,origins,frame)
+        isnothing(reader) && return nothing
+        material=(;version=2,parent=design.scope,parents,origins,reader...)
+        return (;definition=semantic_hash(material),material)
+    end
     colors=unique(last.(m.template))
     length(colors)==1 || return nothing
     color=Int(only(colors))
@@ -166,9 +175,6 @@ function residual_role_probe(agenda,design,trials,state,frame)
     pairs=[(i,j) for i in eachindex(origins) for j in i+1:length(origins)]
     cover=minimal_distinction_cover([Int[i,j] for (i,j) in pairs];sources=pairs)
     cover.status==:covered || return nothing
-    parents=[relation_ref(agenda.samples[t.index]) for t in trials]
-    reads=union(design.reads,parents)
-    isdisjoint(reads,agenda.transitions.dependencies.invalid) || return nothing
     material=(;version=2,parent=design.scope,parents,origins,locations,color,answers,
         cover=merge(cover,(;status=string(cover.status))))
     return (;definition=semantic_hash(material),material)
@@ -341,7 +347,7 @@ function role_binding_observation(probe,boundary,groups;frame=nothing)
     if hasproperty(probe,:residual)
         extra=probe.residual
         m=extra.material
-        actual=[frame[y+1,x+1]!=m.color for (x,y) in m.locations]
+        actual=[frame[y+1,x+1]!=(isnothing(joint) ? m.color : m.colors[k]) for (k,(x,y)) in enumerate(m.locations)]
         survivors=[origin for (origin,answer) in zip(m.origins,m.answers) if answer==actual]
         append!(refuted,setdiff(m.origins,survivors))
         sort!(unique!(refuted))

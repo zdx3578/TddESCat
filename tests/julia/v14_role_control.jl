@@ -177,7 +177,8 @@ const T = TddESCat
         @test answer.status==:ambiguous && answer.compatible==[left]
         @test answer.possible==[left,edge] && answer.refuted==[right]
         @test isnothing(partial.control) && isempty(partial.output)
-    else
+    end
+    if !joint
         neighbor=(12,7)
         broad(points...)=hcat(scene(points...,neighbor),zeros(UInt8,12,4))
         before_frame=broad(left,right)
@@ -198,6 +199,28 @@ const T = TddESCat
         counter=dispatch("vacancy-refute",before_frame;wanted=("apply_role_control",2),before_frame)
         @test counter.control.withdrawal.grant==grant.id && isempty(counter.output)
         @test isnothing(T.active_control_grant(index,grant.scope))
+    else
+        neighbor=(12,7)
+        before_frame=scene(left,right,neighbor)
+        moved=scene((4,2),right,neighbor;secondary=[(2,8),(8,11),(12,11)])
+        parent=dispatch("vacancy-parent",moved;wanted=("distinguish_role_bindings",2),before_frame)
+        @test only(values(parent.answers)).possible==[left,right]
+        child=dispatch("vacancy-first",moved;wanted=("distinguish_role_bindings",2),before_frame)
+        probe=only(c.role_binding_probe for c in child.contracts if hasproperty(c,:role_binding_probe))
+        m=probe.residual.material
+        @test m.bindings==[(left,(2,6)),(right,(8,11))]
+        @test m.cover.selected==[1] && only(m.cover.deletion).source==(1,2)
+        @test isnothing(T.joint_vacancy_reader(probe.premise,m.origins,before_frame;max_work=1))
+        @test only(values(child.answers)).current.possible==[left] && isnothing(child.control)
+        fresh=dispatch("vacancy-second",moved;wanted=("revalidate_role_binding",2),before_frame)
+        @test only(values(fresh.answers)).current.distinct_groups
+        qualified=dispatch("vacancy-grant",moved;wanted=("validate_role_control",2),before_frame)
+        grant=qualified.control.admitted
+        @test !isnothing(grant) && isempty(qualified.output)
+        use=dispatch("vacancy-use",moved;wanted=("apply_role_control",2),before_frame)
+        @test use.output==[grant.scope]
+        counter=dispatch("vacancy-refute",before_frame;wanted=("apply_role_control",2),before_frame)
+        @test counter.control.withdrawal.grant==grant.id && isempty(counter.output)
     end
     path = get(ENV,joint ? "TD_TEST_JOINT_ROLE_CONTROL" : "TD_TEST_ROLE_CONTROL",nothing)
     isnothing(path) || write(path,T.JSON.json(rows))
