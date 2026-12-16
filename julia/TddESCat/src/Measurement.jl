@@ -248,7 +248,7 @@ function frozen_numeric_guard_covers(f,claims,port,instance)
             f.rows[first(f.order)].guard_input.instance!=instance
         return (;version=1,rows=NamedTuple[],proofs=NamedTuple[])
     end
-    requested=Set(q.expression for q in claims if q.port==port && !isnothing(q.numeric_scope))
+    requested=Set(id.expression for (q,id) in claim_parts(claims) if q.port==port && !isnothing(q.numeric_scope))
     proofs=NamedTuple[]
     for claim in values(f.claims)
         proof=get(claim,:numeric_cover,nothing)

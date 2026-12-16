@@ -954,8 +954,9 @@ end
 
 function freeze_effect_values!(values,forecasts;inline_claims=true)
     for group in forecasts
-        for port in unique(q.port for q in group.claims if !isnothing(q.numeric_scope))
-            q=first(q for q in group.claims if q.port==port && !isnothing(q.numeric_scope))
+        bodies=comparison_bodies(group.claims)
+        for port in unique(q.port for q in bodies if !isnothing(q.numeric_scope))
+            q=first(q for q in bodies if q.port==port && !isnothing(q.numeric_scope))
             m,part=group.choice.model.effects[port],group.choice.fragments[port]
             scope=numeric_read_contract(m,part;value_only=!isnothing(m.output_relation))
             if NUMERIC_GUARD_COVER[] && !isnothing(m.numeric) && isnothing(m.output_relation)

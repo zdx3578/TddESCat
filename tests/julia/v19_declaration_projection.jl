@@ -42,6 +42,27 @@ end
     fast=only(T.receipt_action_item(sealed).forecasts).claims
     @test fast isa T.SharedReceiptClaims
     @test length(fast.templates)==6
+    mixed=T.forecast_claims([(;claims=NamedTuple[]),(;claims=grouped),(;claims=NamedTuple[]),
+        (;claims=[merge(grouped[1],(output_reads=("typed",),))])])
+    @test mixed isa T.ForecastClaims && mixed.groups[2]===grouped
+    @test collect(mixed)[1:end-1]==collect(grouped)
+    @test only(T.output_readers(mixed))==last(mixed)
+    @test_throws BoundsError mixed[0]
+    @test_throws BoundsError mixed[length(mixed)+1]
+    reads,expected=String[],String[]
+    @test T.append_forecast_reads!(reads,mixed)==T.append_forecast_reads!(expected,collect(mixed))
+    @test reads==expected
+    @test collect(T.claim_definitions(mixed))==getproperty.(collect(mixed),:definition)
+    @test collect(T.claim_references(mixed))==getproperty.(collect(mixed),:query_ref)
+    many=first(generate(true,fill(3,1200);shared=true))
+    rows=T.forecast_claims([(;claims=many)])
+    @test T.prospective_effect_claim_keys(Dict(),rows)==T.prospective_effect_claim_keys(Dict(),collect(rows))
+    mktempdir() do path
+        store=T.RunStore(path)
+        T.write_public_decision(store,"lazy.json",Dict{String,Any}("effect_declarations"=>rows))
+        T.write_public_decision(store,"full.json",Dict{String,Any}("effect_declarations"=>collect(rows)))
+        @test read(joinpath(path,"decisions","lazy.json"))==read(joinpath(path,"decisions","full.json"))
+    end
     ordinary=only(T.receipt_action_item(make_item(collect(grouped))).forecasts).claims
     @test collect(fast)==collect(ordinary)
     @test allunique(fast.references)

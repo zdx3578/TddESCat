@@ -7,6 +7,15 @@ const FIELDS=(:definition,:definition_version,:semantic_digest,:qualification,:q
     :port,:source_slice,:binding,:numeric_scope,:expression,:relation_reads,:definition_reads)
 const NAMES=Set(string.(FIELDS))
 
+function inspect_projection(projected,lazy)
+    votes=[(;claims=projected)]
+    declarations=lazy ? T.forecast_claims(votes) : [q for f in votes for q in f.claims]
+    reads=String[]
+    composition=T.append_forecast_reads!(reads,declarations)
+    return (;reads,composition,definitions=collect(T.claim_definitions(declarations)),
+        references=collect(T.claim_references(declarations)))
+end
+
 function replay_chunk(rows,memory)
     # Never join separate ports, guards or typed readers. Withdrawals are already
     # excluded from the historical dispatch. Branch boundaries can split a class.
@@ -58,7 +67,10 @@ function replay_chunk(rows,memory)
     @assert length(fast)==length(original) && all(isequal(a,b) for (a,b) in zip(fast,original))
     direct=T.projected_receipt_claims(projected,IdDict())
     templates=isnothing(direct) ? length(queries) : length(direct.templates)
-    return merge(summary,(;logical=length(queries),bodies=length(projected.bodies),templates))
+    @assert inspect_projection(projected,false)==inspect_projection(projected,true)
+    eager_bytes=@allocated inspect_projection(projected,false)
+    lazy_bytes=@allocated inspect_projection(projected,true)
+    return merge(summary,(;logical=length(queries),bodies=length(projected.bodies),templates,eager_bytes,lazy_bytes))
 end
 
 function replay(store,inventory,name,memory)
@@ -78,7 +90,8 @@ function replay(store,inventory,name,memory)
         @assert length(rows)==chunk["count"]
         push!(stats,replay_chunk(rows,memory))
     end
-    fields=(:logical,:bodies,:aliases,:programs,:verified,:refinements,:transferred,:usage,:templates)
+    fields=(:logical,:bodies,:aliases,:programs,:verified,:refinements,:transferred,:usage,:templates,
+        :eager_bytes,:lazy_bytes)
     totals=(;(k=>sum(getproperty.(stats,k)) for k in fields)...)
     @assert totals.logical==length(read_indexed("checks")["effect_query_checks"])
     println(T.JSON.json((;name,digest,chunks=length(stats),totals...)))

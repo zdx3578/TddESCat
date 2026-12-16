@@ -3253,7 +3253,7 @@ function freeze_construction_use_lineage(knowledge,claims)
     lineage=NamedTuple[]
     seen=Set{Tuple{String,String,String}}()
     by_definition=Dict{String,Any}()
-    for q in claims, read in get(q,:output_reads,())
+    for q in output_readers(claims), read in get(q,:output_reads,())
         origin=get(q,:qualification_origin,nothing)
         isnothing(origin) && continue
         hits=get!(()->affected_by(index;changed=(read.definition,)),by_definition,read.definition)

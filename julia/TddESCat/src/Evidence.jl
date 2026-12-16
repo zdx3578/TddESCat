@@ -161,7 +161,7 @@ end
 function prospective_effect_claim_keys(values,declarations)
     length(declarations)>EFFECT_DECLARATIONS_CHUNK_ROWS && !any(effect_claim_key,keys(values)) ||
         return nothing
-    claims=String["claim-"*response_field(q,:query_ref) for q in declarations]
+    claims=String["claim-"*ref for ref in claim_references(declarations)]
     return allunique(claims) ? claims : nothing
 end
 
@@ -175,8 +175,7 @@ function bind_prospective_effect_claims(prediction,declarations,claim_keys,decis
     rows=length(declarations)
     !isnothing(prediction) && rows>EFFECT_DECLARATIONS_CHUNK_ROWS && rows==length(claim_keys) ||
         error("Prospective effect claim inventory no longer matches the sealed decision")
-    for (key,q) in zip(claim_keys,declarations)
-        ref=response_field(q,:query_ref)
+    for (key,ref) in zip(claim_keys,claim_references(declarations))
         effect_claim_key(key) && ncodeunits(key)==ncodeunits(ref)+ncodeunits("claim-") && endswith(key,ref) ||
             error("Prospective effect claim inventory no longer matches the sealed decision")
     end

@@ -112,12 +112,56 @@ end
 
 comparison_bodies(c)=c
 comparison_bodies(c::ProjectedClaims)=c.bodies
+
+# Keep projected ports intact until a reader actually asks for a complete row.
+# Cumulative ends retain the original order, including empty port groups.
+struct ForecastClaims <: AbstractVector{NamedTuple}
+    groups::Vector{Any}
+    ends::Vector{Int}
+end
+Base.size(c::ForecastClaims)=(last(c.ends),)
+Base.IndexStyle(::Type{ForecastClaims})=IndexLinear()
+function forecast_column(f,c::ForecastClaims,i::Int)
+    @boundscheck checkbounds(c,i)
+    j=searchsortedfirst(c.ends,i)
+    return f(c.groups[j],j==1 ? i : i-c.ends[j-1])
+end
+Base.getindex(c::ForecastClaims,i::Int)=forecast_column(getindex,c,i)
+function forecast_claims(forecasts)
+    groups=Any[g.claims for g in forecasts]
+    any(c->c isa ProjectedClaims,groups) || return [q for c in groups for q in c]
+    return ForecastClaims(groups,cumsum(Int[length(c) for c in groups]))
+end
+
+# Column readers must distinguish the common body from the per-expression
+# evidence and identity, even for two expressions giving the same answer.
+claim_body(c,i)=c[i]
+claim_body(c::ProjectedClaims,i)=c.bodies[c.slots[i]]
+claim_body(c::ForecastClaims,i)=forecast_column(claim_body,c,i)
+claim_identity(c,i)=c[i]
+claim_identity(c::ForecastClaims,i)=forecast_column(claim_identity,c,i)
+function claim_identity(c::ProjectedClaims,i)
+    a=c.aliases[i]
+    return isnothing(a) ? claim_body(c,i) : a
+end
+claim_parts(c)=((q,q) for q in c)
+claim_parts(c::Union{ForecastClaims,ProjectedClaims})=((claim_body(c,i),claim_identity(c,i)) for i in eachindex(c))
+claim_references(c)=(response_field(q,:query_ref) for q in c)
+claim_references(c::Union{ForecastClaims,ProjectedClaims})=(claim_identity(c,i).query_ref for i in eachindex(c))
+claim_definitions(c)=(claim_identity(c,i).definition for i in eachindex(c))
+
+function output_readers(c::ProjectedClaims)
+    # Projection excludes typed output readers. Such rows are always full bodies.
+    return (q for q in c.bodies if hasproperty(q,:output_reads))
+end
+output_readers(c::ForecastClaims)=Iterators.flatten(output_readers(g) for g in c.groups)
+output_readers(c)=c
+
 function contested_claims(c,channels)
     return (q for q in c if q.channel in channels)
 end
 function contested_claims(c::ProjectedClaims,channels)
-    relevant=map(q->q.channel in channels,c.bodies)
-    return (c[i] for i in eachindex(c.slots) if relevant[c.slots[i]])
+    return ((;q.channel,q.holds,q.value,id.definition) for (q,id) in claim_parts(c) if q.channel in channels)
 end
 function declaration_summary(forecasts)
     programs=transferred=refinements=verified=aliases=0

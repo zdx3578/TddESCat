@@ -307,19 +307,20 @@ function append_forecast_reads!(plan_reads,claims)
     # keep each individual claim's read sequence intact for proof recovery.
     seen=Set{String}(plan_reads)
     blocks=Base.IdSet{Any}()
-    for q in claims
-        if q.reads ∉ blocks
-            push!(blocks,q.reads)
-            for ref in q.reads
+    for group in (claims isa ForecastClaims ? claims.groups : (claims,)), i in eachindex(group)
+        id=claim_identity(group,i)
+        if id.reads ∉ blocks
+            push!(blocks,id.reads)
+            for ref in id.reads
                 ref in seen && continue
                 push!(plan_reads,ref)
                 push!(seen,ref)
             end
         end
-        channel=q.channel
+        channel=claim_body(group,i).channel
         if startswith(channel,"count-") || startswith(channel,"count:") || channel=="count"
             count_queries+=1
-            expression=get(q,:expression,nothing)
+            expression=hasproperty(id,:expression) ? id.expression : nothing
             expression isa Union{NamedTuple,AbstractDict} || continue
             ports=response_field(expression,:ports)
             ports isa Union{Tuple,AbstractVector} || continue

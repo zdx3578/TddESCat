@@ -15,6 +15,7 @@ using ..TddESCat:
     atomic_json, attach_phase_response, available_window_requests, bind_observed_goal,
     bind_public_goal_commands!, bind_relation_reads, bind_transition_trials, binding_view,
     certified_condition_change, checkpoint_cognition!, choose_observed_goal_step, circuit_change_process,
+    claim_definitions, forecast_claims,
     circuit_comparison_receipt, circuit_design_scores, circuit_information_proposals, click_binding_view,
     close_confirmation_boundary!, close_scorecard!, cognitive_build, collect_history_model!,
     collect_online_job!, command_id, compact_effect_prediction, comparable_circuit_design_scores,
@@ -1038,7 +1039,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         control_collection && (item=control_observation_forecasts(item,arbitration.control_offers))
         residual_omissions && (item=freeze_residual_omissions(item,knowledge,obs,decision.groups))
         compare_parent_predictions && (item=freeze_parent_predictions(item,prediction_training))
-        claims = [q for group in item.forecasts for q in group.claims]
+        claims = forecast_claims(item.forecasts)
         query_composition=append_forecast_reads!(plan_reads,claims)
         prediction = predict_public(rec,item;plan_reads,intervention_goal)
         if program_selected && hasproperty(item,:program_probe)
@@ -1052,7 +1053,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         claim_keys=if !isempty(claims)
             if isnothing(prediction)
                 prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}(
-                    "model_version"=>"competing-effects-" * content_hash(JSON.json(sort!(unique(q.definition for q in claims)))),
+                    "model_version"=>"competing-effects-" * content_hash(JSON.json(sort!(unique(claim_definitions(claims))))),
                     "binding"=>[],"action"=>item.action,"guard_truth"=>"unknown","query_scope"=>String[],
                     "predicted_values"=>Dict{String,Any}(),"event_reads"=>unique([rec.before_ref;plan_reads]),
                     "enumeration_complete"=>false,"assumptions"=>["unverified_competing_effects"]))
