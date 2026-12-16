@@ -1190,6 +1190,10 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 get(ticket,:context_source_version,0)===version &&
                 get(ticket.decision_record,"context_source_version",0)===version ||
                 error("Recovered context protocol differs from the public decision")
+            replication=get(record,"spatial_replication_version",0)
+            replication isa Int && replication in (0,1) &&
+                get(ticket.decision_record,"spatial_replication_version",0)===replication ||
+                error("Recovered spatial proof protocol differs from the public decision")
             check_decision_blobs(store,record)
         end
     end

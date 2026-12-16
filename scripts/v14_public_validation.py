@@ -12866,6 +12866,13 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     type(decision.get("control_object_proof_version", 0)) is not int or
                     decision.get("control_object_proof_version", 0) != proof_version or proof_version and not stability_version):
                 raise ValueError("Invalid object control proof version")
+            replication = closure_session.get("spatial_replication_version", 0)
+            if (type(replication) is not int or replication not in (0, 1)
+                    or type(decision.get("spatial_replication_version", 0)) is not int
+                    or decision.get("spatial_replication_version", 0) != replication
+                    or replication and (not proof_version or closure_session.get("confirmation_source_version") != 1
+                                        or closure_session.get("control_use_collection_version") != 2)):
+                raise ValueError("Invalid spatial replication protocol")
             verify_endpoint_reuses = receipt_endpoint_reuse_at_dispatch(decision, closure_session)
             check = json.loads((public / "checks" / (command + ".json")).read_bytes())
             check = expand_effect_verdicts(check, decision.get("effect_declarations", ()),

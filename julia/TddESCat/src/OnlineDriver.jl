@@ -27,7 +27,7 @@ using ..TddESCat:
     effect_preparation_reads, endpoint_preparation_note, evaluate_circuit_designs, executed_intervention,
     experiment_entry, experiment_event, failure_retry!, family_control, finalize_learning!, finish_startup!,
     frame_key, freeze_circuit_prediction, freeze_construction_use_lineage, freeze_control_use,
-    freeze_control_uses, freeze_effect_choice_adoptions, freeze_effect_values!, freeze_history_prediction,
+    freeze_control_uses, freeze_spatial_replications!, freeze_effect_choice_adoptions, freeze_effect_values!, freeze_history_prediction,
     freeze_parent_predictions, freeze_policy_inputs, freeze_prefix_responses, freeze_program_probe,
     freeze_question_contracts, freeze_residual_omissions, frontier_preparation, frontier_preparation_reads,
     frozen_click_domain, frozen_context_coverage, frozen_effect_alternatives, frozen_effect_primary,
@@ -1271,6 +1271,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             spatial_probe_contract(spatial,spatial_offer,obs,rec.before_ref)
         frozen_controls=control_collection ? freeze_control_uses(arbitration.control_offers,item,rec.before_ref,
             entry.event["sequence"],relation_task) : nothing
+        replication_version=get(session_contract,"spatial_replication_version",0)
+        if replication_version==1 && control_collection
+            freeze_spatial_replications!(frozen_controls.uses,rec.store)
+        end
         control_use=control_collection ? nothing :
             freeze_control_use(arbitration.control_use,selected,item,rec.before_ref,entry.event["sequence"],relation_task)
         prefix_queries=freeze_prefix_responses(rec.store,relations,experiment,item,obs,rec.before_ref;cell=live_history)
@@ -1552,6 +1556,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         action_object_contract_version>=5 && (decision_record["action_object_contract_version"]=action_object_contract_version)
         action_object_stability_version==1 && (decision_record["action_object_stability_version"]=1)
         get(session_contract,"context_source_version",0)==1 && (decision_record["context_source_version"]=1)
+        replication_version==1 && (decision_record["spatial_replication_version"]=1)
         get(session_contract,"control_object_proof_version",0)==1 && (decision_record["control_object_proof_version"]=1)
         history_input_carrier_version==2 && (decision_record["history_input_carrier_version"]=2)
         history_projection_version>=1 && (decision_record["history_projection_version"]=history_projection_version)

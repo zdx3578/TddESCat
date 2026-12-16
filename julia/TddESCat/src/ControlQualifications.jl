@@ -514,6 +514,9 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
         replay=!isnothing(previous) && any(r->!isnothing(r) && r.event==ref,(previous.grant,previous.withdrawal))
         (replay || use.grant==active_control_grant(index,use.scope)) || error("Control qualification changed after dispatch")
         evidence=evaluate_control_use(use,before,after,event,prior_sequence,groups;options...)
+        if hasproperty(use,:replication)
+            evidence=merge(evidence,(replication_proof=isnothing(use.replication) ? nothing : response_digest(use.replication),))
+        end
         push!(get!(Vector{NamedTuple},scopes,use.scope),(;use,evidence,replay,previous))
     end
     results=Dict{String,NamedTuple}()
@@ -524,6 +527,15 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
         aliases=[r.use.question for r in rows]
         training=sort!(unique([ref for r in rows for ref in r.use.training]))
         outside=control_source_outside(groups,event["event_id"],training,primary.use.grant,aliases,stability)
+        if !outside && all(r->!isnothing(get(r.use,:replication,nothing)),rows)
+            # Keep the original plan as a dependency. The fallback must reproduce
+            # the entire frozen target for every alias from ordinary pairs alone.
+            outside=all(rows) do r
+                sources=replicated_motion_sources(r.use)
+                isnothing(confirmation_group(groups,r.use.replication.boundary)) &&
+                    control_source_outside(groups,event["event_id"],sources,r.use.grant,aliases,stability)
+            end
+        end
         object_paths=[control_object_path(index,r.use,event,stability) for r in rows]
         outside &= all(!isnothing,object_paths)
         alternatives=[union(r.use.training,something(path,String[])) for (r,path) in zip(rows,object_paths)]

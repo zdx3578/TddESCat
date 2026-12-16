@@ -1171,7 +1171,16 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         strict_joint_receipt=control_version>=2)
     control_answers_by_question=Dict{String,NamedTuple}()
     if multiple_controls
+        replication_version=get(ticket.decision_record,"spatial_replication_version",0)
         for c in control_contracts
+            use=c.control_use
+            required=replication_version===1 && use.definition.owner==:spatial
+            required==hasproperty(use,:replication) || error("Spatial proof missing or out of scope")
+            if required
+                expected=replicated_spatial_transition(use,r->experiment_event(store,r),
+                    e->experiment_entry(store,e).observation)
+                expected==use.replication || error("Spatial proof changed after dispatch")
+            end
             get(c.control_use,:object_requirement,nothing)==control_object_requirement(c) ||
                 error("Missing frozen object requirement for control")
         end

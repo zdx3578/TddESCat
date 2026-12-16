@@ -1108,6 +1108,8 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
     outside=outside_confirmation_sources(groups,ref,training)
     outcome=dict(event=ref,scope=scope,question=c["question"],result=result,ports=ports,
                  status=status,group=group,source_outside=outside)
+    from scripts.v19_spatial_replication import checked_replication
+    outcome.update(checked_replication(use, decision.get("spatial_replication_version", 0), receipt))
     verified=prior_verified and independently_read and ports_verified
     if evaluation is not None:
         if "successor" in t and use["participation"]=="dispatch":
@@ -1245,6 +1247,10 @@ def checked_control_uses(decision, check, prediction, event, prior, response, fa
         training=sorted({source for r in rows for source in r[0]["training"]})
         outside=outside_confirmation_sources(groups,ref,training)
         if isinstance(groups, ConfirmationGroups):
+            if not outside and all(u.get("replication") for u, _, _ in rows):
+                outside = all(groups.get(u["replication"]["boundary"]) is None
+                              and outside_confirmation_sources(groups, ref, u["replication"]["reads"])
+                              for u, _, _ in rows)
             issued = use["grant"]
             if issued is not None:
                 outside = (outside and groups.get(issued["event"]) == issued["group"]
