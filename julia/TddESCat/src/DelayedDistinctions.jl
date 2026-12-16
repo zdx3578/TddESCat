@@ -118,11 +118,87 @@ function suffix_column(history,column)
 end
 
 function suffix_prefix(agenda,row,width)
-    scope=RelationHistoryScope(width,true)
-    prior=frontier_prior(agenda,row.preceding,width)
-    history=relation_history_key(agenda,row.context,row.preceding;scope)
-    reads=relation_ref.(agenda.samples[prior])
-    return (;history,reads)
+    history=Tuple{PublicActionKey,String}[]
+    reads=String[]
+    cursor=row
+    while length(history)<width
+        if cursor.preceding==0
+            cursor.history_depth==1 || return nothing
+            break
+        end
+        checkbounds(Bool,agenda.samples,cursor.preceding) || return nothing
+        prior=agenda.samples[cursor.preceding]
+        prior.history_depth+1==cursor.history_depth || return nothing
+        prior.effects.action["id"] in 1:6 || break
+        prior.attempt==row.attempt && prior.level==row.level && !prior.advanced &&
+            prior.state=="NOT_FINISHED" && prior.next_context==cursor.context &&
+            relation_ref(prior)==cursor.effects.before_id || return nothing
+        push!(history,(action_key(prior.effects.action),prior.receipt))
+        push!(reads,relation_ref(prior))
+        cursor=prior
+    end
+    return (;history=reverse!(history),reads)
+end
+
+suffix_field(i)=(;lag=cld(i,2),field=isodd(i) ? :command : :receipt)
+suffix_rank(ids)=(sum(i->cld(i,2),ids;init=0),length(ids),Tuple(ids))
+
+"""Find the first unresolved pair in the full row set. A solution must
+separate that pair, so only its differing columns need to be branched on."""
+function suffix_collision(prefixes,answers,selected)
+    seen=Dict{Tuple,Int}()
+    for (i,prefix) in pairs(prefixes)
+        key=Tuple(suffix_column(prefix.history,suffix_field(k)) for k in selected)
+        j=get!(seen,key,i)
+        answers[i]==answers[j] || return (j,i)
+    end
+    return nothing
+end
+
+function minimum_suffix_reads(prefixes,answers,width,max_work;cursor=nothing)
+    work=DiscoveryWork(max_work)
+    if isnothing(cursor)
+        stack=NamedTuple[(;selected=Int[],pair=nothing,lag=1)]
+        visited=Set{Vector{Int}}()
+        best=nothing
+    else
+        (;stack,visited,best)=deepcopy(cursor)
+    end
+    while !isempty(stack)
+        discovery_step!(work) || return (;status=:work_limit,work=work.used,cursor=(;stack,visited,best))
+        (;selected,pair,lag)=pop!(stack)
+        if isnothing(pair)
+            selected in visited && continue
+            push!(visited,selected)
+            !isnothing(best) && suffix_rank(selected)>=suffix_rank(best) && continue
+            pair=suffix_collision(prefixes,answers,selected)
+            if isnothing(pair)
+                best=selected
+                continue
+            end
+        end
+        # A later lag costs at least its own depth. Ties remain eligible.
+        lag>width && continue
+        !isnothing(best) && first(suffix_rank(selected))+lag>first(suffix_rank(best)) && continue
+        push!(stack,(;selected,pair,lag=lag+1))
+        a,b=pair
+        for k in (2lag,2lag-1)
+            col=suffix_field(k)
+            suffix_column(prefixes[a].history,col)==suffix_column(prefixes[b].history,col) && continue
+            push!(stack,(;selected=sort!([selected;k]),pair=nothing,lag=1))
+        end
+    end
+    isnothing(best) && return (;status=:fixed_conflict,work=work.used)
+    conflicts=map(best) do omitted
+        selected=filter(!=(omitted),best)
+        pair=suffix_collision(prefixes,answers,selected)
+        isnothing(pair) && error("Redundant suffix column")
+        a,b=pair
+        cut=[k for k in 1:2width if suffix_column(prefixes[a].history,suffix_field(k))!=
+            suffix_column(prefixes[b].history,suffix_field(k))]
+        return (;selected,cut,ports=[pair])
+    end
+    return (;status=:solved,selected=best,conflicts,work=work.used)
 end
 
 function suffix_visits(agenda,input,command)
@@ -154,6 +230,10 @@ function observe_delayed_history!(agenda;max_work=20000)
     matches=suffix_visits(agenda,input,command)
     length(matches)>=2 || return nothing
     last(matches)==length(agenda.samples) || return nothing
+    return fit_delayed_history!(agenda,input,command,matches,max_work)
+end
+
+function fit_delayed_history!(agenda,input,command,matches,max_work)
     rows=agenda.samples[matches]
     answers=ordered_answer.(rows)
     allequal(answers) && return nothing
@@ -162,33 +242,35 @@ function observe_delayed_history!(agenda;max_work=20000)
     index=agenda.transitions.dependencies
     previous=get(index.owners,owner,nothing)
     forget_consumer!(index,owner)
-    cutoff=relation_ref(row)
+    cutoff=relation_ref(last(rows))
     retired=isnothing(previous) ? nothing : previous.origin.definition
     pending(status)=(;status,cutoff,retired,input,command)
     any(r->r.advanced || r.state!="NOT_FINISHED",rows) && return pending(:boundary)
     leads=agenda.samples[[r.preceding for r in rows]]
-    width=maximum(r->r.history_depth-1,leads)
-    (length(rows)>64 || width>64) && return pending(:work_limit)
-    prefixes=[suffix_prefix(agenda,r,width) for r in leads]
-    columns=[(;lag,field) for lag in 1:width for field in (:command,:receipt)]
-    reads=[(;values=[suffix_column(p.history,c) for p in prefixes],cost=c.lag,updatable=true) for c in columns]
-    joint=discover_section([[answer] for answer in answers],();public_keys=getproperty.(prefixes,:history),
-        summaries=fill(input,length(rows)),reads,max_work)
+    prefixes=[suffix_prefix(agenda,r,r.history_depth-1) for r in leads]
+    any(isnothing,prefixes) && return pending(:unreadable_input)
+    width=maximum(p->length(p.history),prefixes)
     sources=relation_ref.(rows)
-    if joint.status!=:solved
-        return (;pending(joint.status)...,sources)
-    end
-    selected=columns[joint.selected]
-    keys=[Tuple(suffix_column(p.history,c) for c in selected) for p in prefixes]
-    cases=[(;event=sources[i],lead=relation_ref(leads[i]),key=keys[i],answer=answers[i]) for i in eachindex(rows)]
     training=sort!(unique!(reduce(vcat,([relation_refs(a);relation_refs(b);p.reads]
         for (a,b,p) in zip(leads,rows,prefixes));init=String[])))
-    material=(;version=1,readout="ordered_receipt_state_and_progress",input,command,width,
+    isdisjoint(training,index.invalid) || return pending(:withdrawn)
+    saved=isnothing(previous) ? nothing : previous.origin
+    cursor=!isnothing(saved) && saved.kind==:ordered_suffix_search && saved.sources==sources ? saved.cursor : nothing
+    joint=minimum_suffix_reads(prefixes,answers,width,max_work;cursor)
+    if joint.status==:work_limit
+        search=(;kind=:ordered_suffix_search,definition=retired,sources,joint.cursor)
+        register_consumer!(index,owner,search;reads=training)
+        return (;pending(:work_limit)...,sources,joint.work,remaining=length(joint.cursor.stack))
+    end
+    joint.status==:solved || return (;pending(joint.status)...,sources)
+    selected=suffix_field.(joint.selected)
+    keys=[Tuple(suffix_column(p.history,c) for c in selected) for p in prefixes]
+    cases=[(;event=sources[i],lead=relation_ref(leads[i]),key=keys[i],answer=answers[i]) for i in eachindex(rows)]
+    material=(;version=2,readout="ordered_receipt_state_and_progress",input,command,width,
         selected=[(;c.lag,field=string(c.field)) for c in selected],cases,training,cutoff)
     definition=semantic_hash(material)
     register_consumer!(index,owner,(;kind=:ordered_suffix,definition,material,selected);reads=training)
-    return (;status=:proposed,definition,retired,material,work=joint.work,
-        conflicts=[(;r.selected,r.cut,ports=[t.ports for t in r.core]) for r in joint.rounds])
+    return (;status=:proposed,definition,retired,material,work=joint.work,joint.conflicts)
 end
 
 function delayed_history_offers(agenda,obs,decision,before)
@@ -206,18 +288,28 @@ function delayed_history_offers(agenda,obs,decision,before)
         owner=suffix_owner(input,command)
         entry=get(index.owners,owner,nothing)
         (isnothing(entry) || owner in index.invalid) && continue
+        if entry.origin.kind==:ordered_suffix_search
+            matches=suffix_visits(agenda,input,command)
+            entry.origin.sources==relation_ref.(agenda.samples[matches]) || continue
+            result=fit_delayed_history!(agenda,input,command,matches,20000)
+            !isnothing(result) && result.status==:proposed || continue
+            entry=index.owners[owner]
+        end
+        entry.origin.kind==:ordered_suffix || continue
         (;definition,material,selected)=entry.origin
         material.input==input && material.command==command && before ∉ material.training || continue
         ids=suffix_visits(agenda,input,command)
         length(ids)==length(material.cases) && all(i->relation_ref(agenda.samples[ids[i]])==material.cases[i].event,
             eachindex(ids)) || continue
         prefix=suffix_prefix(agenda,lead,material.width)
+        isnothing(prefix) && continue
         key=Tuple(suffix_column(prefix.history,c) for c in selected)
         matches=filter(r->r.key==key,material.cases)
         isempty(matches) && continue
         answers=unique(getproperty.(matches,:answer))
         length(answers)==1 || continue
         reads=sort!(unique([entry.reads;relation_refs(lead);prefix.reads]))
+        isdisjoint(reads,index.invalid) || continue
         obligation=(;before,definition,material,key,expected=only(answers),reads)
         push!(offers,(;item.action,intent=:test_context_suffix,tests=NamedTuple[],reads,obligation))
     end

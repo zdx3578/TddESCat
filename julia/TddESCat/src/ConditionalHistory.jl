@@ -39,7 +39,7 @@ function history_program(rows,command,remaining;max_work=10000)
         end
         # Only a terminal branch is an answer. The key is a past public
         # reading and never a model, row or event identifier.
-        material=(;version=1,scope="observed_continuations",before=last(rows).event,input,
+        material=(;version=2,scope="observed_continuations",before=last(rows).event,input,
             command,lag,field=string(field),leads,labels=values_at_start,training,nodes)
         definition=semantic_hash(material)
         obligation=(;definition,material,key=key(n),before=material.before,node=1,paid=String[],
@@ -52,6 +52,23 @@ end
 function history_program_node(o)
     semantic_hash(o.material)==o.definition || error("Conditional history program changed")
     return only(r for r in o.material.nodes if r.id==o.node)
+end
+
+function paid_history_continuation(o,before)
+    isempty(o.paid) && return false
+    o.before==before==last(o.paid) && allunique(o.paid) && o.node!=1 &&
+        isdisjoint(o.paid,o.material.training) && issubset(o.paid,o.reads) &&
+        0<history_program_node(o).rank<only(n.rank for n in o.material.nodes if n.id==1) ||
+        error("Conditional history continuation lost its branch")
+    return true
+end
+
+function live_history_continuation(index,before)
+    saved=get(index.owners,HISTORY_PROGRAM_OWNER,nothing)
+    (isnothing(saved) || HISTORY_PROGRAM_OWNER in index.invalid) && return nothing
+    o=saved.origin.obligation
+    o.before==before && isdisjoint(o.reads,index.invalid) && paid_history_continuation(o,before) || return nothing
+    return o
 end
 
 function history_program_offer(agenda,obs,decision,before,remaining)
@@ -67,10 +84,8 @@ function history_program_offer(agenda,obs,decision,before,remaining)
         isnothing(j) && return nothing
         return (;decision.ranked[j].action,intent=:test_conditional_history,tests=NamedTuple[],o.reads,obligation=o)
     end
-    saved=get(index.owners,HISTORY_PROGRAM_OWNER,nothing)
-    if !isnothing(saved) && HISTORY_PROGRAM_OWNER ∉ index.invalid && saved.origin.obligation.before==before
-        return propose(saved.origin.obligation)
-    end
+    saved=live_history_continuation(index,before)
+    isnothing(saved) || return propose(saved)
     rows=context_prefix(agenda,before)
     length(rows)>=4 || return nothing
     options=NamedTuple[]

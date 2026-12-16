@@ -2708,6 +2708,10 @@ class Fairness:
         expected.update(priority)
         continued=set(projected_continuations)
         for p in offers:
+            if p["source"]=="relation" and p["reason"]=="test_conditional_history":
+                from scripts.v19_conditional_history import paid_history_continuation
+                if paid_history_continuation(p["subject"][-1],event["before_ref"]):
+                    continued.add(p["question"])
             if p["source"]=="relation" and p["reason"] in ("complete_preparation","complete_reversed_preparation"):
                 plan=p["subject"][4] or {}
                 if "trial" in plan:

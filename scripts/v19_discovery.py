@@ -10,12 +10,50 @@ def ordered_answer(raw):
             raw["state"], False]
 
 
+def check_suffix_minimum(histories, answers, columns):
+    """Recompute the optimum from conflicting row pairs and the claimed upper bound."""
+    width = max(map(len, histories))
+    chosen = tuple(2 * (c["lag"] - 1) + (c["field"] == "receipt") for c in columns)
+    costs = [k // 2 + 1 for k in range(2 * width)]
+
+    def rank(ids):
+        return sum(costs[i] for i in ids), len(ids), ids
+
+    def read(row, col):
+        return row[col // 2][col % 2] if col // 2 < len(row) else []
+
+    bound = rank(chosen)
+    if chosen != tuple(sorted(set(chosen))):
+        raise ValueError("Noncanonical ordered suffix columns")
+    cuts = set()
+    for i, left in enumerate(histories):
+        for j in range(i):
+            if answers[i] == answers[j]:
+                continue
+            right = histories[j]
+            cut = frozenset(k for k in range(2 * min(width, bound[0])) if read(left, k) != read(right, k))
+            if cut.isdisjoint(chosen):
+                raise ValueError("Suffix columns do not separate the original conflicting answers")
+            cuts.add(cut)
+    pending, visited = [()], set()
+    while pending:
+        ids = pending.pop()
+        if ids in visited or rank(ids) >= bound:
+            continue
+        visited.add(ids)
+        missing = [cut for cut in cuts if cut.isdisjoint(ids)]
+        if not missing:
+            raise ValueError("A cheaper or earlier suffix representation exists")
+        pending.extend(tuple(sorted((*ids, k))) for k in min(missing, key=len))
+
+
 def checked_suffix_prediction(query, before, action, receipt, visits=None):
     """Rebuild both the historical support and the new binding before looking at its answer."""
     material = query["material"]
     width, columns = material["width"], material["selected"]
-    if (material["version"] != 1 or material["readout"] != "ordered_receipt_state_and_progress"
-            or type(width) is not int or not 1 <= width <= 64 or not columns
+    version = material["version"]
+    if (type(version) is not int or version not in (1, 2) or material["readout"] != "ordered_receipt_state_and_progress"
+            or type(width) is not int or width < 1 or (version == 1 and width > 64) or not columns
             or any(type(c["lag"]) is not int or not 1 <= c["lag"] <= width
                    or c["field"] not in ("command", "receipt") for c in columns)
             or query["definition"] != canonical(material) or query["before"] != before
@@ -37,7 +75,9 @@ def checked_suffix_prediction(query, before, action, receipt, visits=None):
             raise ValueError("Ordered suffix crossed a public boundary")
         return event, prior, after
 
-    def binding(ref, reads):
+    histories = []
+
+    def binding(ref, reads, *, training=False):
         lead, start, answer = row(ref)
         if (lead["action"]["id"] not in range(1, 7)
                 or [response_context(start), action_key(lead["action"]), ordered_answer(answer)[0],
@@ -46,16 +86,27 @@ def checked_suffix_prediction(query, before, action, receipt, visits=None):
         reads.update((ref, lead["before_ref"]))
         cursor = lead["before_ref"]
         history = []
-        while len(history) < width:
+        visited = {ref}
+        while (training and version == 2) or len(history) < width:
+            if cursor in visited:
+                raise ValueError("Cyclic ordered suffix")
+            visited.add(cursor)
             prior, raw = receipt(cursor)
-            if not prior["action"]["id"] or not prior["before_ref"]:
+            if not prior["action"]["id"] or (version == 2 and prior["action"]["id"] == 7):
                 break
+            if not prior["before_ref"]:
+                raise ValueError("Missing predecessor in ordered suffix")
             _, previous = receipt(prior["before_ref"])
             if receipt_boundary(prior, previous, raw) != "continuous":
                 break
+            if version == 2 and (prior["event_id"] != cursor or raw["state"] != "NOT_FINISHED"
+                                 or prior["action"]["id"] not in previous["available_actions"]):
+                raise ValueError("Invalid ordered suffix predecessor")
             reads.add(cursor)
             history.append([action_key(prior["action"]), ordered_answer(raw)[0]])
             cursor = prior["before_ref"]
+        if training:
+            histories.append(history)
         return [history[c["lag"]-1][c["field"] == "receipt"] if c["lag"] <= len(history) else []
                 for c in columns]
 
@@ -65,7 +116,7 @@ def checked_suffix_prediction(query, before, action, receipt, visits=None):
     for case in cases:
         ref = case["event"]
         target, _, raw = row(ref)
-        key = binding(case["lead"], training)
+        key = binding(case["lead"], training, training=True)
         answer = ordered_answer(raw)
         if (target["action"] != action or target["before_ref"] != case["lead"] or ref in seen
                 or case["key"] != key or case["answer"] != answer or table.setdefault(canonical(key), answer) != answer
@@ -77,6 +128,10 @@ def checked_suffix_prediction(query, before, action, receipt, visits=None):
     if (len({tuple(v) for v in table.values()}) < 2 or material["cutoff"] != cases[-1]["event"]
             or material["training"] != sorted(training) or before in training):
         raise ValueError("Ordered suffix lacks a source-separated distinction")
+    if version == 2:
+        if max(map(len, histories)) != width:
+            raise ValueError("Changed the ordered suffix history width")
+        check_suffix_minimum(histories, [c["answer"] for c in cases], columns)
     if visits is not None:
         required = set()
         for ref in visits:

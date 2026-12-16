@@ -1398,6 +1398,7 @@ function interleaving_blocked(state,before,obs,remaining;rebound_preparation=fal
     !isnothing(state.exploration_frontier) && !isnothing(state.exploration_frontier.route) && return true
     !isnothing(state.relations.preparing) && return true
     !isnothing(state.relations.restart) && return true
+    !isnothing(live_history_continuation(state.relations.transitions.dependencies,before)) && return true
     !isnothing(state.visual) && !isnothing(state.visual.continuation) && return true
     any(r->r.reason==:awaiting_next_input,values(state.service.pending)) && return true
     context=relation_context(obs)

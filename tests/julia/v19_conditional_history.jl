@@ -42,6 +42,31 @@ using Test, TddESCat
         continuing_contact=false,conditional=false,object_probes=false)
     p=only(T.discovery_offers(arb,()))
     @test p.kind==:conditional_history && p.served
+    @test p.question ∉ arb.branch_continuations
+    # An unrelated open round must not park the child of an already paid test.
+    child=step.continuation
+    child_action=T.concrete_action(T.history_program_node(child).action)
+    nexttask=merge(task,(;action=child_action,reads=child.reads,obligation=child))
+    base=merge(item,(;action=child_action))
+    function reoffer(service)
+        T.task_arbitration(base,nothing,nothing,[nexttask],nothing;program=false,
+            continuing_contact=false,conditional=false,object_probes=false,service)
+    end
+    service=T.ServiceRound()
+    push!(service.remaining,reoffer(service).baseline.question)
+    active=reoffer(service)
+    continuation=only(T.discovery_offers(active,()))
+    @test continuation.question in active.branch_continuations && continuation.question in active.ready
+    @test continuation.served && continuation.same_command && continuation.question!=p.question
+    frozen=T.freeze_question_contracts(active,base,child.before,(),nothing)
+    @test only(c for c in frozen if c.question==continuation.question).public_query.obligation==child
+    index=T.DependencyIndex()
+    T.register_consumer!(index,T.HISTORY_PROGRAM_OWNER,(;kind=:conditional_history,obligation=child);reads=child.reads)
+    @test T.live_history_continuation(index,"e14")==child
+    @test isnothing(T.live_history_continuation(index,"e15"))
+    @test_throws ErrorException T.paid_history_continuation(merge(child,(;node=1)),"e14")
+    push!(index.invalid,"e14")
+    @test isnothing(T.live_history_continuation(index,"e14"))
     contracts=T.freeze_question_contracts(arb,item,o.before,(),nothing)
     @test only(c for c in contracts if c.question==p.question).public_query.kind==:conditional_history
     @test T.history_program_readings!(T.DependencyIndex(),contracts,nothing,nothing,"e14",action)[p.question].reason==:history_program_unread

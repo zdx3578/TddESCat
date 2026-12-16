@@ -961,6 +961,10 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     history_continuations=Set(p.question for p in available if continues_history(p))
     visual_continuations=Set(p.question for p in available if hasproperty(p,:visual_continuation))
     function continues_branch(p)
+        if p.source==:relation && p.reason=="test_conditional_history"
+            o=last(p.subject)
+            return paid_history_continuation(o,o.before)
+        end
         protect_opportunities && hasproperty(p,:receipt_goal) && return true
         p.question in visual_continuations && return true
         p.source==:relation && p.reason in ("complete_preparation","complete_reversed_preparation") &&

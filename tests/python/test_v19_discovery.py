@@ -12,6 +12,19 @@ from tests.bench.v14_computation_process import canonical, digest
 
 
 class PairedRouteTests(unittest.TestCase):
+    def test_independent_suffix_minimum_beyond_64_and_tie_break(self):
+        from scripts.v19_discovery import check_suffix_minimum
+
+        rows = [[([1], "same")]*68 + [([k], str(k))] for k in (3, 4)]
+        answer = ["a", "b"]
+        check_suffix_minimum(rows, answer, [dict(lag=69, field="command")])
+        with self.assertRaises(ValueError):
+            check_suffix_minimum(rows, answer, [dict(lag=69, field="receipt")])
+        rows[1][0] = ([2], "same")
+        with self.assertRaises(ValueError):
+            check_suffix_minimum(rows, answer, [dict(lag=69, field="command")])
+        check_suffix_minimum(rows, answer, [dict(lag=1, field="command")])
+
     def setUp(self):
         early, test = [6, 17, 22], [2, -1, -1]
         observations = [dict(frame=key, shape=[2, 2], actions=[2]) for key in ("same", "first", "second")]

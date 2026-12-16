@@ -10,7 +10,8 @@ def checked_tree(program, rows):
     """Follow all continuations in parallel. A missing edge cannot be pooled."""
     lag, field = program["lag"], program["field"]
     command, leads = program["command"], program["leads"]
-    if (program["scope"] != "observed_continuations" or program["version"] != 1
+    if (program["scope"] != "observed_continuations" or type(program["version"]) is not int
+            or program["version"] not in (1, 2)
             or len(rows) < 4 or rows[-1]["event"] != program["before"] or rows[-1]["summary"] != program["input"]
             or type(lag) is not int or not 0 <= lag <= 3 or field not in ("command", "detail")
             or len(leads) < 2 or leads[0] <= lag or leads != [i+1 for i in range(len(rows)-2)
@@ -57,6 +58,18 @@ def checked_tree(program, rows):
     return nodes, rows[-1-lag][field]
 
 
+def paid_history_continuation(o, before):
+    paid, m = o["paid"], o["material"]
+    if not paid:
+        return False
+    nodes = {n["id"]: n for n in m["nodes"]}
+    if (o["before"] != before or paid[-1] != before or len(paid) != len(set(paid))
+            or not set(paid).isdisjoint(m["training"]) or not set(paid) <= set(o["reads"])
+            or not 0 < nodes[o["node"]]["rank"] < nodes[1]["rank"]):
+        raise ValueError("Invalid paid history continuation")
+    return m["version"] == 2
+
+
 def checked_history_offer(candidate, before, receipt, registry, remaining):
     o = candidate["subject"][-1]
     m = o["material"]
@@ -66,6 +79,7 @@ def checked_history_offer(candidate, before, receipt, registry, remaining):
     number = o["node"]
     paid = o["paid"]
     source = (registry or {}).get("conditional_history")
+    paid_history_continuation(o, before)
     if (paid and source != (definition, number, before, paid) or not paid and (number != 1 or before != m["before"])):
         raise ValueError("An unserved or interrupted history program was resumed")
     node = nodes[number]

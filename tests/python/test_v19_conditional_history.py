@@ -3,7 +3,7 @@
 from copy import deepcopy
 import unittest
 
-from scripts.v19_conditional_history import checked_tree
+from scripts.v19_conditional_history import checked_tree, paid_history_continuation
 
 
 class ConditionalHistoryTests(unittest.TestCase):
@@ -47,6 +47,17 @@ class ConditionalHistoryTests(unittest.TestCase):
             program["nodes"][node-1].update(change)
             with self.assertRaises(ValueError):
                 checked_tree(program, self.rows)
+
+    def test_only_a_paid_nonterminal_child_rejoins_the_round(self):
+        m = dict(self.program, version=2)
+        checked_tree(m, self.rows)
+        o = dict(material=m, before="e14", node=3, paid=["e14"], reads=["e14"])
+        self.assertTrue(paid_history_continuation(o, "e14"))
+        self.assertFalse(paid_history_continuation(dict(o, material=self.program), "e14"))
+        self.assertFalse(paid_history_continuation(dict(o, paid=[]), "e14"))
+        for change in [dict(before="e15"), dict(node=1), dict(node=7), dict(reads=[]), dict(paid=["e14", "e14"])]:
+            with self.assertRaises(ValueError):
+                paid_history_continuation(dict(o, **change), "e14")
 
     def test_unknown_continuations_are_not_another_paid_answer(self):
         for change in [dict(leads=[1, 7, 10]), dict(labels=[1, 2, 3, 4]), dict(training=["e13"]), dict(lag=1)]:

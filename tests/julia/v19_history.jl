@@ -63,4 +63,51 @@ using Test, TddESCat
     @test observe().status==:fixed_conflict
     start(3)
     @test isempty(propose())
+
+    # More than 64 rows and more than 64 paid predecessors. Only the
+    # nearest command is necessary, and a partial search grants no use.
+    agenda=T.RelationAgenda()
+    function deep(k;distance=1)
+        i=0
+        for lag in 70:-1:1
+            i=insert("x","x","previous",lag==distance ? k : 5,i)
+        end
+        return insert("x",context,"same",1,i)
+    end
+    for k in 1:65
+        finish(deep(isodd(k) ? 3 : 4),isodd(k) ? "A" : "B")
+    end
+    paused=T.observe_delayed_history!(agenda;max_work=1)
+    @test paused.status==:work_limit && paused.remaining>0
+    index=agenda.transitions.dependencies
+    owner=T.suffix_owner(paused.input,paused.command)
+    @test index.owners[owner].origin.kind==:ordered_suffix_search
+    saved=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(index))))
+    @test saved.owners==index.owners
+    agenda.transitions.dependencies=saved
+    deep(4)
+    resumed=only(propose()).obligation
+    @test resumed.material.width==70 && length(resumed.material.cases)==65
+    @test resumed.material.selected==[(lag=1,field="command")]
+    @test first(resumed.expected)=="B"
+    push!(saved.invalid,T.relation_ref(last(agenda.samples)))
+    @test isempty(propose())
+    @test isnothing(T.suffix_prefix(agenda,(;preceding=0,history_depth=5),4))
+    agenda=T.RelationAgenda()
+    finish(deep(3;distance=69),"A")
+    finish(deep(4;distance=69),"B")
+    remote=observe()
+    @test remote.material.selected==[(lag=69,field="command")]
+    @test only(only(remote.conflicts).ports)==(1,2)
+    agenda=T.RelationAgenda()
+    finish(deep(3;distance=2),"A")
+    finish(deep(4;distance=2),"B")
+    @test observe().status==:proposed
+    agenda=T.RelationAgenda()
+    for k in 3:4
+        earlier=insert("x","x","different",k,0)
+        barrier=insert("x","x","barrier",7,earlier)
+        finish(insert("x",context,"same",1,barrier),"A$k")
+    end
+    @test observe().status==:fixed_conflict
 end
