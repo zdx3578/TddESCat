@@ -821,6 +821,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 end
                 effect_feedback_changed!(dependency_updates,knowledge.dependencies,key,previous,evidence;track_joint)
                 knowledge.query_feedback[key]=evidence
+                index_effect_feedback!(effect_definition_memo(),key,q)
             end
         end
     end

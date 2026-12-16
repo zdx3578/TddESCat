@@ -12364,7 +12364,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         raise ValueError("Unsupported projection horizon or guard repair contract")
     scalar_version = closure_session.get("scalar_work_version", 0)
     activation = closure_session.get("meter_activation_version", 0)
-    if type(activation) is not int or activation not in (0, 1) or activation and scalar_version != 2:
+    if type(activation) is not int or activation not in (0, 1, 2) or activation and scalar_version != 2:
         raise ValueError("Unsupported meter activation protocol")
     guard_cover_version = closure_session.get("numeric_guard_cover_version", 0)
     if (type(scalar_version) is not int or scalar_version not in (0, 1, 2)
@@ -13046,8 +13046,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             scalar_work = checked_scalar_work(decision, prediction, event, 0 if raw_dispatch else scalar_version,
                                               prior=prior, previous_action=previous[0]["action"]["id"])
             if scalar_work is not None:
-                if (not activation or closure_session.get("frozen", False)) and any(
-                        "meter_activation" in r for r in decision["scalar_work"].get("competition", ())):
+                if any("meter_activation" in r and (not activation or closure_session.get("frozen", False)
+                        or r["meter_activation"]["version"] != activation)
+                        for r in decision["scalar_work"].get("competition", ())):
                     raise ValueError("Unversioned reduction of new meter declarations")
                 wall_times[-1]["scalar_work"] = scalar_work
             declared_scalars = (declared_scalar_inputs(decision, prediction, event, prior, previous[0]["action"]["id"])

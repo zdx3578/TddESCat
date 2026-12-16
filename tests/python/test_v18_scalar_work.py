@@ -32,6 +32,11 @@ class ScalarColumns(TestCase):
         for update in (dict(ports=0), dict(protected=1), dict(before_filter=10), dict(dormant=True), dict(version=2)):
             with self.assertRaisesRegex(ValueError, "meter activation"):
                 check_activation(dict(activation, **update))
+        classes = dict(activation, version=2, mixed=8, prefiltered=6)
+        check_activation(classes)
+        for update in (dict(mixed=11), dict(prefiltered=12), dict(prefiltered=5), dict(version=1)):
+            with self.assertRaisesRegex(ValueError, "meter activation"):
+                check_activation(dict(classes, **update))
         shared = dict(plan, version=2, reuses=3, reused_rows=6)
         check_scalar_summary(dict(summary, competition=[dict(row, projection=shared)]), totals)
         for invalid in (dict(shared, reuses=0), dict(shared, reused_rows=13), dict(shared, reused_rows=True),

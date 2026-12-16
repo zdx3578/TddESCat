@@ -238,11 +238,14 @@ mutable struct EffectDefinitionMemo
     previous::EffectDefinitionPass
     current::EffectDefinitionPass
     projection::DeclarationProjectionMemory
+    feedback_keys::Set{Tuple{String,String}}
+    feedback_digests::Set{String}
     budget::Int
     remaining::Int
 end
 EffectDefinitionMemo(;budget=16*1024^2) =
-    EffectDefinitionMemo(current_task(),EffectDefinitionPass(),EffectDefinitionPass(),DeclarationProjectionMemory(),budget,budget)
+    EffectDefinitionMemo(current_task(),EffectDefinitionPass(),EffectDefinitionPass(),DeclarationProjectionMemory(),
+        Set{Tuple{String,String}}(),Set{String}(),budget,budget)
 
 const EFFECT_DEFINITION_MEMO = Base.ScopedValues.ScopedValue{Union{Nothing,EffectDefinitionMemo}}(nothing)
 
@@ -334,8 +337,89 @@ mutable struct MeterActivation
     candidates::Int
     protected::Int
     dormant::Int
+    version::Int
+    digests::Union{Nothing,Set{String}}
+    mixed::Int
+    prefiltered::Int
 end
-MeterActivation(plan,channels)=MeterActivation(plan,channels,Dict(),0,0,0,0)
+MeterActivation(plan,channels;version=1,digests=nothing)=
+    MeterActivation(plan,channels,Dict(),0,0,0,0,version,digests,0,0)
+
+# Record only keys that were actually adjudicated. A missing cache, a
+# restored or foreign key, or the size bound disables the shortcut. No
+# feedback answer or withdrawal is ever read from this transient index.
+function index_effect_feedback!(memo,key,query)
+    isnothing(memo) && return
+    hasproperty(query,:semantic_digest) && hasproperty(query,:qualification) || return
+    length(memo.feedback_keys)<memo.budget÷128 || return
+    push!(memo.feedback_keys,key)
+    push!(memo.feedback_digests,query.semantic_digest)
+end
+
+function covered_feedback_digests(feedback,memo)
+    isempty(feedback) && return Set{String}()
+    isnothing(memo) && return nothing
+    length(feedback)<=length(memo.feedback_keys) && all(in(memo.feedback_keys),keys(feedback)) || return nothing
+    return memo.feedback_digests
+end
+
+# Classify once per proposal, not once per predicate. An empty string in a
+# numeric port list denotes the current primary input. Only the other,
+# named operands can be verified absences. A mixed expression is eligible
+# only when every named operand is such an absence.
+function meter_value_classes(a,options,inactive,digest)
+    ordinary=Dict{Int,Vector{Int}}()
+    flags=falses(length(options))
+    mixed=falses(length(options))
+    for (i,o) in enumerate(options)
+        o.expression isa ScalarEffectExpression || return nothing
+        o.applicability===proven && o.value isa Int || continue
+        ports=o.expression.ports
+        has_old=false
+        other=false
+        for name in ports
+            isempty(name) && continue
+            if inactive(name)
+                has_old=true
+            else
+                other=true
+            end
+        end
+        if !has_old
+            push!(get!(Vector{Int},ordinary,o.value),i)
+        elseif !other
+            flags[i]=true
+            mixed[i]=any(isempty,ports)
+        end
+    end
+    for i in eachindex(flags)
+        flags[i] && !haskey(ordinary,options[i].value) && (flags[i]=false)
+    end
+    any(flags) || return nothing
+    a.ports+=1
+    # The qualification hash includes the semantic digest. In a new scope
+    # we can omit entire expression columns before entering the guard loop.
+    fresh=!isnothing(a.digests) && digest ∉ a.digests
+    return (;flags,account=a,ordinary,mixed,active=fresh ? findall(!,flags) : nothing,
+        mixed_count=count(flags .& mixed),size=count(flags))
+end
+
+function available_meter_proofs(dormant,p,feedback,memo,groups,prefix,qualification_prefix)
+    result=Dict{Int,Int}()
+    for (value,positions) in dormant.ordinary
+        bits=0
+        for pos in positions
+            ids=effect_definition_ids!(memo,groups,prefix,p.alternatives[pos].encoding)
+            for (i,definition) in enumerate(ids)
+                qualification=complete_query_hash(qualification_prefix,definition,p.qualification_tail)
+                isnothing(effect_qualification_withdrawal(feedback,definition,qualification)) && (bits |= i)
+            end
+            bits==3 && break
+        end
+        result[value]=bits
+    end
+    return result
+end
 
 function uniquely_absent_meter_role(plan,name)
     record=get(plan.names,name,nothing)
@@ -355,18 +439,19 @@ function uniquely_absent_meter_role(plan,name)
     end == 1
 end
 
-function dormant_meter_inputs(a,part,channel,options)
+function dormant_meter_inputs(a,part,channel,options,digest)
     isnothing(a) && return nothing
     !isnothing(part) && part.family==:count && get(a.channels,channel,0)==1 &&
         hasproperty(part,:numeric_state) && length(options)>1 || return nothing
-    target=first(options).value
-    target isa Int && all(o->o.value===target && o.applicability===proven &&
-        o.expression isa ScalarEffectExpression,options) || return nothing
     slots=part.numeric_state.slots
     function inactive(name)
         get(slots,name,nothing)===0 || return false
         return get!(() -> uniquely_absent_meter_role(a.projection,name),a.eligible,name)
     end
+    a.version==2 && return meter_value_classes(a,options,inactive,digest)
+    target=first(options).value
+    target isa Int && all(o->o.value===target && o.applicability===proven &&
+        o.expression isa ScalarEffectExpression,options) || return nothing
     # An ordinary, independently readable alternative must remain available.
     # Empty or implicit primary inputs are not dormant roles.
     flags=BitVector(!isempty(o.expression.ports) && all(inactive,o.expression.ports) for o in options)
@@ -375,7 +460,7 @@ function dormant_meter_inputs(a,part,channel,options)
     return (;flags,account=a)
 end
 
-function action_meter_activation(models,work,frame,groups,meters)
+function action_meter_activation(models,work,frame,groups,meters,version,digests)
     isempty(meters) && return nothing
     channels=Dict{String,Int}()
     for model in models, effect in model.rule.effects
@@ -385,7 +470,7 @@ function action_meter_activation(models,work,frame,groups,meters)
     end
     isempty(channels) && return nothing
     plan=get(work.projections,(frame,groups,meters),nothing)
-    return isnothing(plan) ? nothing : MeterActivation(plan,channels)
+    return isnothing(plan) ? nothing : MeterActivation(plan,channels;version,digests)
 end
 
 function port_applicability(scoped,truth,applicability)
@@ -428,9 +513,29 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
     definition_prefix = query_hash_prefix(p.definition_head,guard_bytes,",")
     definition_groups=effect_definition_groups(definition_memo,p.definition_head,guard_bytes)
     plan=port_projection(queries,p,truth,definition_memo)
-    dormant=isnothing(plan) || !p.scoped || truth==unknown_truth ? nothing : get(p,:dormant,nothing)
+    dormant=isnothing(plan) || !p.scoped ? nothing : get(p,:dormant,nothing)
     represented=0
-    for (position,outcome) in enumerate(p.alternatives)
+    available=nothing
+    positions=eachindex(p.alternatives)
+    if !isnothing(dormant)
+        a=dormant.account
+        if a.version==1
+            truth==unknown_truth && (dormant=nothing)
+        elseif isnothing(dormant.active)
+            available=available_meter_proofs(dormant,p,feedback,definition_memo,definition_groups,
+                definition_prefix,qualification_prefix)
+        else
+            # An unresolved outer predicate stays unresolved for its
+            # representative. No positive answer is inferred from it.
+            positions=dormant.active
+            a.candidates+=2*dormant.size
+            a.dormant+=2*dormant.size
+            a.prefiltered+=2*dormant.size
+            a.mixed+=2*dormant.mixed_count
+        end
+    end
+    for position in positions
+        outcome=p.alternatives[position]
         definitions=effect_definition_ids!(definition_memo,definition_groups,definition_prefix,outcome.encoding)
         all_reads = isnothing(outcome.reads) || all(ref->ref in reads,outcome.reads) ?
             reads : union(reads,outcome.reads)
@@ -443,11 +548,13 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
             if !isnothing(dormant) && dormant.flags[position]
                 a=dormant.account
                 a.candidates+=1
-                # Keep the original first proof of each semantic and every
-                # existing feedback key. Previous refutations stay in retired.
+                # Protected keys remain distinct. A revoked replacement can
+                # cover neither its own semantic nor a different prediction.
                 bit=semantics==:total ? 2 : 1
-                if (represented & bit)!=0 && !haskey(feedback,(definition,qualification))
+                proofs=isnothing(available) ? represented : available[outcome.value]
+                if (proofs & bit)!=0 && !haskey(feedback,(definition,qualification))
                     a.dormant+=1
+                    a.version==2 && dormant.mixed[position] && (a.mixed+=1)
                     continue
                 end
                 a.protected+=1
@@ -587,7 +694,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         isnothing(training) || isempty(training.reads) || (reads=union(reads,training.reads))
         partitions=queries isa ProjectedClaims && length(alternatives)>1 ? Dict{Truth,Union{Nothing,NamedTuple}}() : nothing
         dormant=isnothing(partitions) || !scoped || !isempty(output_reads) || !isnothing(rule.effects[slot].output_relation) ?
-            nothing : dormant_meter_inputs(activation,part,channel,alternatives)
+            nothing : dormant_meter_inputs(activation,part,channel,alternatives,digest)
         return (;slot,channel,slice,witness,scoped,operand,alternatives,partitions,dormant,output_reads,output_count_reads,output_origin,
             joint_prediction=isnothing(part) ? nothing : get(part,:joint_prediction,nothing),
             open_owner=isnothing(rule.effects[slot].output_relation) ? nothing : rule.id,
@@ -850,8 +957,9 @@ function ranking_disagreement(forecasts;work=nothing,action=nothing,activation=n
         end
         if !isnothing(activation)
             a=activation
-            report=merge(report,(meter_activation=(;version=1,a.ports,a.candidates,a.protected,a.dormant,
-                before_filter=total+a.dormant),))
+            record=(;a.version,a.ports,a.candidates,a.protected,a.dormant,before_filter=total+a.dormant)
+            a.version==2 && (record=merge(record,(;a.mixed,a.prefiltered)))
+            report=merge(report,(meter_activation=record,))
         end
         push!(work.competition,report)
     end
@@ -1093,6 +1201,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         end
         return get(source_frames[],rule.training_event,nothing)
     end
+    feedback_digests=meter_activation==2 ? covered_feedback_digests(knowledge.query_feedback,effect_definition_memo()) : nothing
     function evaluate_action(action,numeric_cache=nothing,shared_work=nothing)
         action["id"] in observation.available_actions || error("Unavailable public action")
         supports = []
@@ -1118,7 +1227,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         first_comparison = length(role_index.comparisons)+1
         models = get(models_by_action,action["id"],no_models)
         activation=nothing
-        can_activate=meter_activation && !isnothing(shared_work) && isempty(pending_choices) && !isempty(meters)
+        can_activate=meter_activation!=0 && !isnothing(shared_work) && isempty(pending_choices) && !isempty(meters)
         observed_click = action["id"] == 6 && any(model->!isnothing(model.rule.click),models) ?
             role_at_click(values.groups,(action["x"],action["y"]),frame_regions,click_bindings) : nothing
         for model in models
@@ -1147,7 +1256,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             selected.truth == disproven || append!(meter_predictions,measurement_trials(model.rule,selected.fragments;freeze_read=true))
             retired = NamedTuple[]
             if can_activate && isnothing(activation) && !isempty(shared_work.projections)
-                activation=action_meter_activation(models,shared_work,values.frame,values.groups,meters)
+                activation=action_meter_activation(models,shared_work,values.frame,values.groups,meters,Int(meter_activation),feedback_digests)
                 can_activate=false
             end
             claims = frozen_effect_queries(model,selected,values.frame,history,context,knowledge.query_feedback;

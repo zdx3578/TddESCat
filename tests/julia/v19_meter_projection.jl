@@ -85,7 +85,8 @@ end
     condition=T.GuardSearch(T.MotionPredicate[T.RecentAction(2)],["training"],String[],String[],true,true,1)
     model=T.ActiveMechanism(rule,condition,String[],String[])
     function generate(;level=7,conflict=false,missing=false,copy_elsewhere=false,activation=true,
-            feedback=Dict(),duplicate=false,channels=1,reverse=false)
+            feedback=Dict(),duplicate=false,channels=1,reverse=false,version=1,mixed=false,
+            paired=false,unreadable=false,unknown_guard=false,fast=false,digest="meaning")
         frame=zeros(UInt8,20,20)
         frame[3:4,3:12].=0x05
         @test T.render_meter!(frame,meter,level)
@@ -98,13 +99,20 @@ end
         state=(;slots=Dict("old"=>seen))
         images=[(;expression=(code=string(i),ports=i==1 ? () : ("old",),guard=()),value=Int(conflict && i==7))
             for i in 1:12]
+        if mixed
+            images=[(;expression=(code=string(i),ports=i==1 || paired && i==2 ? () :
+                iseven(i) ? ("","old") : ("old",),guard=()),
+                value=unreadable && i==3 ? nothing : Int(paired && i==2 || conflict && i==7),
+                applicable=unreadable && i==4 ? T.unknown_truth : T.proven) for i in 1:12]
+        end
         reverse && reverse!(images)
         part=(;family=:count,basis=1,instance="visible",token_support=support,expected=0,images,numeric_state=state)
         selected=(;fragments=[part],reason="published_joint_effects")
-        stats=T.MeterActivation(plan,Dict(T.scope_key(part)=>channels))
+        digests=fast ? T.covered_feedback_digests(feedback,T.effect_definition_memo()) : nothing
+        stats=T.MeterActivation(plan,Dict(T.scope_key(part)=>channels);version,digests)
         retired=NamedTuple[]
-        claims=T.frozen_effect_queries(model,selected,frame,[2],"scene",feedback;source="old",action,retired,
-            transients=nothing,version="v",digest="meaning",project_declarations=true,
+        claims=T.frozen_effect_queries(model,selected,frame,unknown_guard ? Int[] : [2],"scene",feedback;source="old",action,retired,
+            transients=nothing,version="v",digest,project_declarations=true,
             activation=activation ? stats : nothing)
         return (;claims,stats,retired)
     end
@@ -126,4 +134,49 @@ end
     @test only(reviewed.retired)==(;query=negative,cause="n")
     @test reviewed.stats.protected==2
     @test generate().stats.dormant==22
+
+    v2=(;version=2,mixed=true)
+    @testset "以端口、当前值和两种语义分别替代，不依赖枚举次序" begin
+        for reverse in (false,true), fast in (false,true), unknown_guard in (false,true)
+            compact=generate(;v2...,conflict=true,paired=true,reverse,fast,unknown_guard)
+            @test length(compact.claims)==4
+            @test Set(q.value for q in compact.claims)==Set([0,1])
+            @test all(q->isempty(q.expression.ports),compact.claims)
+            @test compact.stats.dormant==20 && compact.stats.mixed==10
+            @test compact.stats.prefiltered==(fast ? 20 : 0)
+            @test all(q->(q.guard=="unknown_truth")==unknown_guard,compact.claims)
+        end
+        # A unique contrary outcome and an unreadable program cannot be removed.
+        compact=generate(;v2...,conflict=true,unreadable=true)
+        @test length(compact.claims)==8
+        @test Set(q.expression.code for q in compact.claims)==Set(["1","3","4","7"])
+        for option in ((level=3,),(copy_elsewhere=true,),(missing=true,),(duplicate=true,),(channels=2,))
+            @test collect(generate(;v2...,option...,fast=true).claims)==collect(generate(;v2...,option...,activation=false).claims)
+        end
+    end
+    @testset "旧资格、单侧撤证、未纳入索引的历史和重新绑定" begin
+        baseline=generate(;v2...,activation=false)
+        memo=T.EffectDefinitionMemo()
+        Base.ScopedValues.with(T.EFFECT_DEFINITION_MEMO=>memo) do
+            table=Dict{Tuple{String,String},NamedTuple}()
+            for (index,status) in ((1,:refuted),(6,:supported),(10,:refuted))
+                q=baseline.claims[index]
+                key=(q.definition,q.qualification)
+                table[key]=(;status,event="past")
+                T.index_effect_feedback!(memo,key,q)
+            end
+            reviewed=generate(;v2...,feedback=table,fast=true)
+            @test reviewed.stats.prefiltered==0
+            @test count(q->q.semantics==:sufficient,reviewed.claims)==11
+            @test count(q->q.semantics==:total,reviewed.claims)==2
+            @test [r.query for r in reviewed.retired]==[baseline.claims[1],baseline.claims[10]]
+            @test generate(;v2...,feedback=table,fast=true,digest="changed").stats.prefiltered==22
+            foreign=copy(table)
+            delete!(foreign,first(keys(foreign)))
+            foreign[("unknown","key")]=(;status=:refuted,event="extra")
+            @test isnothing(T.covered_feedback_digests(foreign,memo))
+            @test generate(;v2...,feedback=foreign,fast=true,digest="changed").stats.prefiltered==0
+            @test generate(;v2...,level=3,fast=true).stats.dormant==0
+        end
+    end
 end

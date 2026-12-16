@@ -129,8 +129,12 @@ def check_scalar_summary(work, totals):
                 "Competition expansion lost declarations")
         if "meter_activation" in row:
             a = row["meter_activation"]
-            require(isinstance(a, dict) and set(a) == {"version", "ports", "candidates", "protected",
-                    "dormant", "before_filter"} and all(natural(v) for v in a.values()) and a["version"] == 1
+            fields = {"version", "ports", "candidates", "protected", "dormant", "before_filter"}
+            if isinstance(a, dict) and a.get("version") == 2:
+                fields.update(("mixed", "prefiltered"))
+            require(isinstance(a, dict) and set(a) == fields and all(natural(v) for v in a.values())
+                    and a["version"] in (1, 2) and a.get("mixed", 0) <= a["dormant"]
+                    and a.get("prefiltered", 0) <= a["dormant"] and not a.get("prefiltered", 0) % 2
                     and a["dormant"] + a["protected"] == a["candidates"]
                     and a["before_filter"] == row["total"] + a["dormant"]
                     and (a["candidates"] == 0 or a["ports"] > 0 and "projection" in row)

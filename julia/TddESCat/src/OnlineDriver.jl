@@ -160,9 +160,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     scalar_work_version=get(session_contract,"scalar_work_version",0)
     scalar_work_version===0 || scalar_work_version===1 || scalar_work_version===2 || error("Unknown scalar work contract")
     meter_activation_version=get(session_contract,"meter_activation_version",0)
-    meter_activation_version===0 || meter_activation_version===1 && scalar_work_version===2 ||
+    meter_activation_version===0 || (meter_activation_version===1 || meter_activation_version===2) && scalar_work_version===2 ||
         error("Unsupported meter activation contract")
-    meter_activation=meter_activation_version===1 && !frozen
+    meter_activation=frozen ? 0 : meter_activation_version
     compact_version=get(session_contract,"joint_distinction_version",0)
     compact_version===0 || compact_version===1 || error("Unsupported joint distinction contract")
     compact_distinction=action_comparison && compact_version==1
