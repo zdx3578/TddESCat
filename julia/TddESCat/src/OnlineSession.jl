@@ -29,6 +29,31 @@ end
 OnlineKnowledge() = OnlineKnowledge(JointMechanism[],ActiveMechanism[],Dict(),PublicTrial[],0,Dict{String,Int}(),
     Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing,Dict(),Dict(),Dict(),Tuple{Symbol,String,Int}[],Dict(),Dict(),DependencyIndex(),RelationConstructionBank(),KnowledgeAccess())
 
+# Keep the checks type-specialized even when a dispatch contains multiple
+# claim layouts. A shared template need not be expanded into a wide row here.
+function verify_coverage_row!(seen,bindings,q,c,ref,definition)
+    ref==c.query_ref && definition==c.definition && q.definition_version==c.definition_version &&
+        q.context==c.context && q.channel==c.channel || error("Coverage verdict changed its frozen declaration")
+    bindings[q.port]==effect_operand_digest(q) || error("Coverage binding changed after dispatch")
+    push!(seen,ref)
+    return nothing
+end
+
+function verify_coverage_group!(seen,bindings,claims,checks,offset)
+    offset+length(claims)<=length(checks) || error("Missing coverage verdict")
+    for j in eachindex(claims)
+        c=checks[offset+j]
+        if claims isa SharedReceiptClaims
+            q=claims.templates[claims.slots[j]]
+            verify_coverage_row!(seen,bindings,q,c,claims.references[j],claims.definitions[j])
+        else
+            q=claims[j]
+            verify_coverage_row!(seen,bindings,q,c,q.query_ref,q.definition)
+        end
+    end
+    return offset+length(claims)
+end
+
 # The dispatched declaration already contains the full operand, guard,
 # prediction and source order. Reuse it only after checking the concrete
 # binding and the exact one-to-one settlement order. Never omit a verdict.
@@ -40,18 +65,10 @@ function coverage_queries(forecasts,checks,decision_sha256)
         i=0
         for f in forecasts
             bindings=[semantic_hash(isnothing(part) ? nothing : program_input(part)) for part in f.choice.fragments]
-            for q in f.claims
-                i+=1
-                i<=length(checks) || error("Missing coverage verdict")
-                c=checks[i]
-                q.query_ref==c.query_ref && q.definition==c.definition && q.definition_version==c.definition_version &&
-                    q.context==c.context && q.channel==c.channel && q.query_ref ∉ refs ||
-                    error("Coverage verdict changed its frozen declaration")
-                bindings[q.port]==effect_operand_digest(q) || error("Coverage binding changed after dispatch")
-                push!(refs,q.query_ref)
-            end
+            i=verify_coverage_group!(refs,bindings,f.claims,checks,i)
         end
         i==length(checks) || error("Extra coverage verdict")
+        length(refs)==i || error("Repeated coverage verdict")
         return (;format="sealed-effect-coverage/v1",decision_sha256,count=i)
     end
     verdicts = Dict(get(c,:query_ref,nothing)=>c.status for c in checks)

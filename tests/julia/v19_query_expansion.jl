@@ -59,6 +59,13 @@ end
     @test T.coverage_queries(forecasts,checks,digest)==
         (format="sealed-effect-coverage/v1",decision_sha256=digest,count=n)
     @test length(T.coverage_queries(forecasts,checks,nothing))==n
+    template=merge(rows[1],(;definition="",qualification="",query_ref=""))
+    shared=T.SharedReceiptClaims(NamedTuple[template],ones(Int,n),getproperty.(rows,:definition),
+        fill("qualified",n),getproperty.(rows,:query_ref))
+    compact=[merge(first(forecasts),(;claims=shared))]
+    @test T.coverage_queries(compact,checks,digest)==T.coverage_queries(forecasts,checks,digest)
+    shared.definitions[2]="other"
+    @test_throws ErrorException T.coverage_queries(compact,checks,digest)
     @test_throws ErrorException T.coverage_queries(forecasts,reverse(checks),digest)
     @test_throws ErrorException T.coverage_queries(forecasts,checks,"unsealed")
     rows[1]=merge(rows[1],(;operand_digest="different"))

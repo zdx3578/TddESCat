@@ -12,11 +12,14 @@ function Base.getindex(p::Pages,i::Int)
         T.parse_json(String(T.read_cognitive_owner(p.store,p.graph["pages"][page+1])))
     end[k+1]
 end
-function compare(store,row)
+function frozen_forecasts(store,row)
     g=T.parse_json(String(T.read_blob(store,row["manifest"])))["graph"]
     pages=Pages(g,store,Dict())
     types=T.parse_json(String(T.read_blob(store,g["types"])))
-    fs=T.unpack_cognition(Dict("schema_version"=>1,"types"=>types,"nodes"=>pages,"root"=>row["forecasts"]);store)
+    return T.unpack_cognition(Dict("schema_version"=>1,"types"=>types,"nodes"=>pages,"root"=>row["forecasts"]);store)
+end
+function compare(store,row)
+    fs=frozen_forecasts(store,row)
     step=row["step"]
     cmd=T.read_json(joinpath(store.public_dir,"commands",T.command_id(step+1)*".json"))
     prior=T.checked_receipt(store,cmd)
@@ -69,6 +72,8 @@ function compare(store,row)
         write(joinpath(ARGS[3],"replay-$step-$version.json"),T.JSON.json(s))
     end
 end
-for line in eachline(ARGS[2])
-    compare(T.RunStore(ARGS[1]),T.parse_json(line))
+if abspath(PROGRAM_FILE)==@__FILE__
+    for line in eachline(ARGS[2])
+        compare(T.RunStore(ARGS[1]),T.parse_json(line))
+    end
 end
