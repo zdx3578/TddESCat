@@ -171,9 +171,16 @@ function numeric_guard_distinctions(anchor,negative_features,negatives;origin=no
         all(r->r[k]!=v,negative_features)
     end
     proofs=NamedTuple[]
+    # All individually sufficient literals have exactly the same one-column
+    # incidence matrix over the same ordered negative events. Its proof is
+    # read-only. The literal and the expression are still retained separately.
+    shared=nothing
     for atoms in (isempty(singleton) ? (literals,) : ([atom] for atom in singleton))
-        clauses=[BitSet(i for (i,(k,v)) in pairs(atoms) if row[k]!=v) for row in negative_features]
-        cover=minimal_distinction_cover(clauses;sources=negatives)
+        if isnothing(shared)
+            clauses=[BitSet(i for (i,(k,v)) in pairs(atoms) if row[k]!=v) for row in negative_features]
+            shared=minimal_distinction_cover(clauses;sources=negatives)
+        end
+        cover=shared
         cover.status==:covered || continue
         capture_cover_trace!(:numeric_guard,cover;reads=isnothing(origin) ? negatives : [origin;negatives]) do
             length(atoms)>64 ? nothing : [[(v,row[k]) for (k,v) in atoms] for row in negative_features]
@@ -184,34 +191,51 @@ function numeric_guard_distinctions(anchor,negative_features,negatives;origin=no
     return proofs
 end
 
-function seed_numeric_covers!(f,term,answers;source=nothing)
+# A batch belongs to one stable set of rows on one frontier. Never carry
+# partitions across observation, backfill, or continuation boundaries.
+numeric_partition_batch() = Dict{Tuple,NamedTuple}()
+
+function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
     length(answers)==length(f.order) && all(e->answers[e] in (:positive,:counterexample) &&
         f.rows[e].phase==:final && !isnothing(get(f.rows[e],:guard_input,nothing)),f.order) || return
     instance=f.rows[first(f.order)].guard_input.instance
     all(e->f.rows[e].guard_input.instance==instance &&
         all(k->haskey(f.rows[e].state.features,k),keys(f.role_language)),f.order) || return
     negatives=[e for e in f.order if answers[e]==:counterexample]
-    negative_features=[f.rows[e].state.features for e in negatives]
+    isempty(negatives) && return
     for anchor in f.order
         answers[anchor]==:positive || continue
-        for proof in numeric_guard_distinctions(f.rows[anchor].state.features,negative_features,negatives;origin=anchor)
-            guard=Tuple(proof.literals[proof.cover.selected])
-            all(in(f.literals),guard) || continue
+        keyset=(anchor,Tuple(negatives))
+        partition=isnothing(batch) ? nothing : get(batch,keyset,nothing)
+        if isnothing(partition)
+            features=[f.rows[e].state.features for e in negatives]
+            proofs=numeric_guard_distinctions(f.rows[anchor].state.features,features,negatives;origin=anchor)
+            alternatives=NamedTuple[]
+            for proof in proofs
+                guard=Tuple(proof.literals[proof.cover.selected])
+                all(in(f.literals),guard) || continue
+                # The mask lane enumerates in vocabulary order. Check it
+                # once per proof, not again for every expression sharing it.
+                mask_order=length(guard)==1 ? guard : Tuple(x for x in f.literals if x in guard)
+                push!(alternatives,(;proof,guard,mask_order))
+            end
+            partition=(;negatives,alternatives)
+            isnothing(batch) || (batch[keyset]=partition)
+        end
+        for (;proof,guard,mask_order) in partition.alternatives
             key=(term,guard)
             existing=get(f.claims,key,nothing)
             !isnothing(existing) && !isnothing(get(existing,:numeric_cover,nothing)) && continue
-            if isnothing(existing)
-                # The mask lane uses vocabulary order. Never duplicate an
-                # earlier conjunction with its arguments merely permuted.
-                mask_order=Tuple(x for x in f.literals if x in guard)
-                haskey(f.claims,(term,mask_order)) && continue
+            isnothing(existing) && mask_order!=guard && haskey(f.claims,(term,mask_order)) && continue
+            claim=existing
+            if isnothing(existing) || length(existing.answers)<length(f.order)
+                schedule_numeric!(f,term,guard;immediate=true,source,cover_only=true)
+                claim=f.claims[key]
             end
-            schedule_numeric!(f,term,guard;immediate=true,source,cover_only=true)
-            claim=f.claims[key]
             claim.answers[anchor]==:positive && all(e->claim.answers[e]==:outside,negatives) ||
                 error("Numerical cover did not separate its original conflict")
             expression=(;code=string(term.code),ports=term.ports,guard)
-            numeric_cover=(;expression,anchor,negatives,proof...)
+            numeric_cover=(;expression,anchor,partition.negatives,proof...)
             f.claims[key]=merge(claim,(;numeric_cover))
         end
     end
@@ -249,7 +273,7 @@ end
 
 # An unconditional counterexample may define a narrower scope of the same
 # expression. Each positive row can seed its own sufficient condition.
-function seed_numeric_guards!(f,term;source=nothing)
+function seed_numeric_guards!(f,term;source=nothing,batch=nothing)
     claim = f.claims[(term,())]
     any(==(:counterexample),values(claim.answers)) || return
     positives = [f.rows[e] for (e,v) in claim.answers if v==:positive]
@@ -263,7 +287,7 @@ function seed_numeric_guards!(f,term;source=nothing)
             schedule_numeric!(f,term,(atom,);immediate=true,source)
         end
     end
-    NUMERIC_GUARD_COVER[] && seed_numeric_covers!(f,term,claim.answers;source)
+    NUMERIC_GUARD_COVER[] && seed_numeric_covers!(f,term,claim.answers;source,batch)
 end
 
 """Append one real, domain-aligned measurement. Missing readings remain explicit."""
@@ -317,8 +341,9 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
             remember_term!(f,ScalarProgram(scalar_binary(op,big(0),big(0)),("",name));immediate=true)
         end
     end
+    batch=NUMERIC_GUARD_COVER[] ? numeric_partition_batch() : nothing
     for term in f.terms
-        seed_numeric_guards!(f,term)
+        seed_numeric_guards!(f,term;batch)
     end
     return true
 end
@@ -351,6 +376,7 @@ function numeric_ports(index,count,slots)
 end
 
 function advance_numeric!(f,work;source=nothing)
+    batch=NUMERIC_GUARD_COVER[] && work>1 ? numeric_partition_batch() : nothing
     work >= 0 || throw(ArgumentError("Invalid numeric construction work"))
     for _ in 1:work
         # Enumerate terms, guard conjunctions and original row checks in
@@ -383,7 +409,7 @@ function advance_numeric!(f,work;source=nothing)
         claim = writable_claim!(f,key,source)
         assess_numeric_row!(claim,key...,event,f.rows[event])
         length(claim.answers) < length(f.order) && push!(f.work,key)
-        length(claim.answers)==length(f.order) && isempty(key[2]) && seed_numeric_guards!(f,key[1];source)
+        length(claim.answers)==length(f.order) && isempty(key[2]) && seed_numeric_guards!(f,key[1];source,batch)
     end
     return f
 end

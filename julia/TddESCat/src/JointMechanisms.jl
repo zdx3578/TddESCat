@@ -478,8 +478,9 @@ function backfill_numeric_guard!(f,event,before_id,row,capacity)
     f.rows[event]=merge(prior,(guard_input=input,))
     # Previously the missing row ruled out every cover. Ordinary seeded
     # guards and scheduled searches keep their own answers and positions.
+    batch=numeric_partition_batch()
     for term in f.terms
-        seed_numeric_covers!(f,term,f.claims[(term,())].answers)
+        seed_numeric_covers!(f,term,f.claims[(term,())].answers;batch)
     end
     return true
 end
