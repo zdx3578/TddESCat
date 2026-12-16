@@ -133,10 +133,11 @@ function writable_claim!(frontier,key,source)
     return claim
 end
 
-function schedule_numeric!(frontier,term,guard;immediate=false,source=nothing,cover_only=false)
+function schedule_numeric!(frontier,term,guard;immediate=false,source=nothing,cover_only=false,initial_answers=nothing)
     key = (term,guard)
     if !haskey(frontier.claims,key)
-        frontier.claims[key] = (answers=Dict{String,Symbol}(),)
+        answers=isnothing(initial_answers) ? Dict{String,Symbol}() : copy(initial_answers)
+        frontier.claims[key] = (;answers)
         # A cover seed is assessed now. It must not displace scheduled work.
         if cover_only
             immediate || error("A numerical cover must check its original rows")
@@ -271,11 +272,35 @@ function remember_term!(f,term;immediate=false)
     return schedule_numeric!(f,term,();immediate)
 end
 
-# An unconditional counterexample may define a narrower scope of the same
-# expression. Each positive row can seed its own sufficient condition.
-function seed_numeric_guards!(f,term;source=nothing,batch=nothing)
-    claim = f.claims[(term,())]
-    any(==(:counterexample),values(claim.answers)) || return
+# On a fixed frontier the guard only reads the row. On a proven row
+# numeric_verdict is exactly the unconditional answer, and otherwise it is
+# outside or unresolved for every term. Share the discovery and assessment,
+# never the mutable dictionaries or the terms' future counterexamples.
+const NumericSeed = Tuple{NumericAtom,Dict{String,Symbol}}
+mutable struct NumericSeedBatch
+    patterns::Dict{Vector{Pair{String,Symbol}},Vector{NumericSeed}}
+    reuses::Int
+    projected::Int
+end
+NumericSeedBatch()=NumericSeedBatch(Dict(),0,0)
+
+function seed_singletons!(f,term,claim,source,seeds)
+    keyset=if !isnothing(seeds) && length(claim.answers)==length(f.order) && all(e->haskey(claim.answers,e),f.order)
+        # Preserve the order of positive witnesses and hence of scheduled work.
+        collect(claim.answers)
+    end
+    if !isnothing(keyset)
+        cached=get(seeds.patterns,keyset,nothing)
+        if !isnothing(cached)
+            seeds.reuses+=1
+            for (atom,answers) in cached
+                !haskey(f.claims,(term,(atom,))) && (seeds.projected+=1)
+                schedule_numeric!(f,term,(atom,);immediate=true,source,initial_answers=answers)
+            end
+            return
+        end
+    end
+    planned=isnothing(keyset) ? nothing : NumericSeed[]
     positives = [f.rows[e] for (e,v) in claim.answers if v==:positive]
     negatives = [f.rows[e] for (e,v) in claim.answers if v==:counterexample]
     for row in positives
@@ -284,9 +309,20 @@ function seed_numeric_guards!(f,term;source=nothing,batch=nothing)
             atom in f.literals || continue
             all(r->get(r.state.features,atom[1],nothing) !== nothing &&
                 r.state.features[atom[1]] != atom[2],negatives) || continue
-            schedule_numeric!(f,term,(atom,);immediate=true,source)
+            key=schedule_numeric!(f,term,(atom,);immediate=true,source)
+            isnothing(planned) || push!(planned,(atom,f.claims[key].answers))
         end
     end
+    isnothing(planned) || (seeds.patterns[keyset]=unique!(first,planned))
+    return
+end
+
+# An unconditional counterexample may define a narrower scope of the same
+# expression. Each positive row can seed its own sufficient condition.
+function seed_numeric_guards!(f,term;source=nothing,batch=nothing,seeds=nothing)
+    claim = f.claims[(term,())]
+    any(==(:counterexample),values(claim.answers)) || return
+    seed_singletons!(f,term,claim,source,seeds)
     NUMERIC_GUARD_COVER[] && seed_numeric_covers!(f,term,claim.answers;source,batch)
 end
 
@@ -342,8 +378,9 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
         end
     end
     batch=NUMERIC_GUARD_COVER[] ? numeric_partition_batch() : nothing
+    seeds=length(f.terms)>1 ? NumericSeedBatch() : nothing
     for term in f.terms
-        seed_numeric_guards!(f,term;batch)
+        seed_numeric_guards!(f,term;batch,seeds)
     end
     return true
 end
@@ -377,6 +414,7 @@ end
 
 function advance_numeric!(f,work;source=nothing)
     batch=NUMERIC_GUARD_COVER[] && work>1 ? numeric_partition_batch() : nothing
+    seeds=work>1 ? NumericSeedBatch() : nothing
     work >= 0 || throw(ArgumentError("Invalid numeric construction work"))
     for _ in 1:work
         # Enumerate terms, guard conjunctions and original row checks in
@@ -409,7 +447,7 @@ function advance_numeric!(f,work;source=nothing)
         claim = writable_claim!(f,key,source)
         assess_numeric_row!(claim,key...,event,f.rows[event])
         length(claim.answers) < length(f.order) && push!(f.work,key)
-        length(claim.answers)==length(f.order) && isempty(key[2]) && seed_numeric_guards!(f,key[1];source,batch)
+        length(claim.answers)==length(f.order) && isempty(key[2]) && seed_numeric_guards!(f,key[1];source,batch,seeds)
     end
     return f
 end

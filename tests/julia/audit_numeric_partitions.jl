@@ -48,6 +48,41 @@ function generate(items,shared)
     return (;batch_count,calls,all_proofs)
 end
 
+function seed_assessments!(items,shared)
+    patterns=projected=reuses=0
+    for item in items
+        f=item.f
+        seeds=shared ? T.NumericSeedBatch() : nothing
+        batch=T.numeric_partition_batch()
+        for term in f.terms
+            T.seed_numeric_guards!(f,term;seeds,batch)
+        end
+        if shared
+            patterns+=length(seeds.patterns)
+            reuses+=seeds.reuses
+            projected+=seeds.projected
+        end
+    end
+    return (;patterns,reuses,projected)
+end
+
+function compare_seeding(items)
+    comparisons=NamedTuple[]
+    for shared_first in (false,true)
+        a,b=deepcopy(items),deepcopy(items)
+        for shared in (shared_first,!shared_first)
+            seed_assessments!(deepcopy(items[1:1]),shared)
+            result=@timed seed_assessments!(shared ? b : a,shared)
+            push!(comparisons,(;shared,result.time,result.bytes,result.value...))
+        end
+        for (u,v) in zip(a,b)
+            @assert u.f.claims==v.f.claims && u.f.work==v.f.work
+            @assert allunique(objectid(q.answers) for q in values(v.f.claims))
+        end
+    end
+    return comparisons
+end
+
 function audit(store,name)
     file=T.store_path(store,"predictions",name)
     sha=T.content_hash_file(file)
@@ -68,7 +103,10 @@ function audit(store,name)
         data=T.pack_cognition(r.all_proofs;epoch)
         push!(results,(;shared,r.batch_count,r.calls,computation.time,computation.bytes,data.reachable))
     end
-    println(T.JSON.json((;name,sha,matched=length(originals),scopes=length(items),results)))
+    seeds=Base.ScopedValues.with(T.NUMERIC_GUARD_COVER=>true) do
+        compare_seeding(items)
+    end
+    println(T.JSON.json((;name,sha,matched=length(originals),scopes=length(items),results,seeds)))
     flush(stdout)
 end
 for name in ARGS[2:end]

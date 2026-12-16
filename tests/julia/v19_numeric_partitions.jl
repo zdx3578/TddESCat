@@ -34,3 +34,44 @@ using Test,TddESCat
         @test isnothing(f.claims[key(0,"a")].numeric_cover)
     end
 end
+
+@testset "相同训练判决推导守卫，未来反例仍可拆分" begin
+    T=TddESCat
+    function prepared()
+        f=T.ScalarFrontier()
+        for (e,x,y,features) in (("left",0,0,Dict("a"=>0,"b"=>0)),("right",0,1,Dict("a"=>1,"b"=>1)),
+                ("missing",0,0,Dict("a"=>0)))
+            push!(f.order,e)
+            state=(;features,slots=Dict{String,Int}())
+            f.rows[e]=(;state,before=x,after=y,phase=:final,guard_input=(instance="g",meters=()))
+        end
+        push!(f.literals,("a",0),("b",0))
+        for code in (0,1,2)
+            T.remember_term!(f,T.ScalarProgram(code);immediate=true)
+        end
+        return f
+    end
+    Base.ScopedValues.with(T.NUMERIC_GUARD_COVER=>true) do
+        f,ref=prepared(),prepared()
+        seeds=T.NumericSeedBatch()
+        batch=T.numeric_partition_batch()
+        for term in f.terms
+            T.seed_numeric_guards!(ref,term)
+            T.seed_numeric_guards!(f,term;batch,seeds)
+        end
+        @test f.claims==ref.claims && f.work==ref.work
+        @test seeds.reuses==2 && seeds.projected==4
+        key(i,k)=(T.ScalarProgram(i),((k,0),))
+        @test f.claims[key(0,"b")].answers["missing"]==:unresolved
+        @test f.claims[key(0,"a")].answers!==f.claims[key(1,"a")].answers
+        T.observe_numeric!(f,"split",1,1,(features=Dict("a"=>0),slots=Dict{String,Int}());
+            guard_input=(instance="g",meters=()))
+        @test f.claims[key(0,"a")].answers["split"]==:positive
+        @test f.claims[key(1,"a")].answers["split"]==:counterexample
+        partial=prepared()
+        delete!(partial.claims[(first(partial.terms),())].answers,"missing")
+        isolated=T.NumericSeedBatch()
+        T.seed_numeric_guards!(partial,first(partial.terms);seeds=isolated)
+        @test isempty(isolated.patterns)
+    end
+end
