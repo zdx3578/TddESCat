@@ -5,6 +5,54 @@ from collections import Counter
 from tests.bench.v14_computation_process import action_key
 
 
+def window_request_report(windows):
+    """Link a verified promotion to its own later feedback, once per request.
+
+    An intervention-wide construction count cannot certify that a specific
+    request yielded a new construction. Only attribute the selected slice.
+    """
+    promoted = {}
+    totals = Counter()
+    rows = []
+    for w in windows:
+        runtime = w.get("runtime_diagnosis") or {}
+        for revision in runtime.get("revisions", []):
+            schedule = revision.get("scheduling")
+            if schedule is None:
+                continue
+            record = revision["record"]
+            pending = {p["id"]: p for p in schedule["pending"]}
+            if len(pending) != len(schedule["pending"]):
+                raise ValueError("A request has multiple positions")
+            for response in schedule["settled"]:
+                key = response["id"]
+                if key in pending:
+                    raise ValueError("A consumed request is still scheduled")
+                totals[response["owner"]] += 1
+                if key in promoted:
+                    held = promoted[key]
+                    if (held["window"] != response["window"] or response["owner"] != "construction"
+                            or "feedback" in held or not response.get("event")):
+                        raise ValueError("Promotion feedback is missing, duplicated or out of scope")
+                    held.update(feedback=response, recorded_by=record)
+            for key in schedule["promoted"]:
+                offer = pending.get(key)
+                if not offer or offer["owner"] != "construction" or offer["window"] != runtime["id"]:
+                    raise ValueError("Promotion has no pending local construction request")
+                held = promoted.setdefault(key, dict(offer, issued_by=record))
+                if "feedback" in held or held["window"] != offer["window"]:
+                    raise ValueError("A promotion was reissued after settlement or outside its window")
+            rows.append(dict(start=w["start"], end=w["end"], record=record, **schedule))
+    if not rows:
+        return None
+    observed = [r["feedback"] for r in promoted.values() if "feedback" in r]
+    selected = [r for r in observed if r["status"] in ("construction_slice_reordered", "ordinary_slice_already_due")]
+    return dict(revisions=rows, settled_by_owner=dict(totals), promotions=list(promoted.values()),
+                unique_promoted=len(promoted), reported_back=len(observed), selected_slices=len(selected),
+                changed_slices=sum(r["status"] == "construction_slice_reordered" for r in selected),
+                promotion_completion=None)
+
+
 def retry_priority_comparison(arb):
     """Remove only the repeat exemption. Keep offers, ready set and service index frozen."""
     from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking

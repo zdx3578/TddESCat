@@ -222,24 +222,35 @@ def checked_preservation_consumer(action, requests):
     return dict(owner="preservation", event=action["event"], step=action["step"], verified=verified, **feedback)
 
 
-def checked_window_consumer(action, requests):
+def checked_window_consumer(action, requests, *, require_feedback=False):
     checked = action.get("audit") or {}
     consumer = checked.get("window_construction_feedback")
     if consumer is None:
+        if require_feedback and checked.get("window_construction_request") is not None:
+            raise ValueError("Settled construction request lost its feedback")
         return None
     frozen = checked["window_construction_request"]
     offer = requests.get(consumer["id"])
-    if offer is None or offer!=frozen or any(consumer[k]!=offer[k] for k in ("id","window","question","catalog")):
+    if (offer is None or offer != frozen or offer["owner"] != "construction"
+            or any(consumer[k] != offer[k] for k in ("id", "window", "question", "catalog"))):
         raise ValueError("Construction used a diagnosis absent from the frozen request")
     status = consumer["status"]
     if status in {"construction_slice_reordered","ordinary_slice_already_due","stale_construction_scope"}:
         candidates = consumer["candidates"]
-        if len(set(candidates))!=len(candidates) or consumer["original"]!=candidates[0]:
+        if not candidates or len(set(candidates))!=len(candidates) or consumer["original"]!=candidates[0]:
             raise ValueError("Construction changed the normal queue used for the comparison")
+        if require_feedback and (type(consumer.get("constructed_in_intervention")) is not int
+                                 or consumer["constructed_in_intervention"] < 0
+                                 or status == "stale_construction_scope" and consumer["selected"] != candidates[0]):
+            raise ValueError("Invalid construction slice accounting")
         if status!="stale_construction_scope" and (consumer["selected"]!=offer["question"]
                 or consumer["selected"] not in candidates or (consumer["original"]!=consumer["selected"]) !=
                 (status=="construction_slice_reordered")):
             raise ValueError("Construction misstated its change in normal scheduling")
+    elif require_feedback and (status not in {"public_scope_changed", "no_construction_work"}
+                               or {"candidates", "original", "selected", "program", "constructed_in_intervention"}
+                               .intersection(consumer)):
+        raise ValueError("Unsupported or contradictory construction feedback")
     return dict(event=action["event"], step=action["step"], **consumer)
 
 
@@ -937,7 +948,9 @@ def compare_runtime_diagnosis(public, snapshot, report):
             if checked is None and verdict is not None and any(r["owner"] != "computation" for r in available.values()):
                 readings = sealed_window_readings(public, action, verdict["proof"])
             else:
-                readings = (checked_window_consumer(action,available), checked_window_history_consumer(public,action,available),
+                readings = (checked_window_consumer(action, available, require_feedback=verdict is not None
+                            and session.get("request_order_version") == 1 and not session.get("frozen")),
+                            checked_window_history_consumer(public,action,available),
                             checked_preservation_consumer(action,available) if version>=3 else None)
             for read in readings:
                 if read is None:
@@ -1046,6 +1059,14 @@ def compare_runtime_diagnosis(public, snapshot, report):
                         comparison["discovery"] = discovery_window_report(
                             body, checked_answers=answers if reference_version else None)
                 checked_request_routing(body, discovery_groups)
+                if session.get("request_order_version") == 1 and "request_routing" in body:
+                    routing_record = body["request_routing"]
+                    comparison["scheduling"] = dict(
+                        pending=[{k: r[k] for k in ("id", "owner", "window")} for r in body["pending_requests"]],
+                        promoted=list(dict.fromkeys(m["preferred"] for m in routing_record["moves"])),
+                        moves=len(routing_record["moves"]),
+                        settled=[{k: r[k] for k in ("id", "owner", "window", "event", "status") if k in r}
+                                 for r in body["previous_consumptions"]])
                 checked_history_admissions(body,requests,consumed,history_traces)
                 physical = checked_computation_consumptions(body, requests)
                 scope["consumers"].extend(physical)
