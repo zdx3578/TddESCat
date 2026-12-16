@@ -20,7 +20,7 @@ MIB = 1024 * 1024
 FLOORS = dict(cpu_percent=40, rss_bytes=64*MIB, threads=4, read_bps=MIB, write_bps=MIB,
               available_bytes=128*MIB, free_bytes=128*MIB, rx_bps=65536, tx_bps=65536,
               gpu_percent=20, gpu_mib=64, queries=128, decision_seconds=1, check_bytes=MIB,
-              nodes=1024, checkpoint_seconds=1)
+              nodes=1024, checkpoint_seconds=1, operations=32, reads=32, templates=1)
 
 
 class Changes:
@@ -50,6 +50,12 @@ def review_targets(changes):
         metric = row["metric"]
         if metric.startswith("action.") and metric.endswith(".queries"):
             targets.add("compare_role_inputs_guards_and_distinct_predictions")
+        elif metric.startswith("ranking.") and metric.endswith(".queries"):
+            targets.add("inspect_competing_predictions")
+        elif metric.startswith("ranking.") and metric.endswith((".reads", ".templates")):
+            targets.add("inspect_meter_projection_and_rejections")
+        elif metric.startswith("ranking.") and metric.endswith(".operations"):
+            targets.add("inspect_scalar_evaluation_and_verification")
         elif metric.endswith((".nodes", ".checkpoint_seconds", ".check_bytes")):
             targets.add("compare_checkpoint_traversal_and_serialized_evidence")
         elif metric == "action.decision_seconds":
@@ -133,6 +139,22 @@ def query_metrics(decision):
             raise ValueError("Invalid query composition at resource observation")
         metrics.update({"action.count.queries": counts, "action.role_count.queries": roles,
                         "action.translation.queries": moves})
+    work = decision.get("scalar_work") or {}
+    if work.get("version") == 2:
+        physical, projection = work["physical"], work["projection"]
+        metrics.update({"ranking.evaluation.operations": physical["evaluations"],
+                        "ranking.saved.operations": physical["saved"],
+                        "ranking.verification.operations": physical["checks"],
+                        "ranking.meter.reads": projection["covered"],
+                        "ranking.reused.reads": projection["reused"],
+                        "ranking.rejected.templates": projection["rejected"]})
+        for field in ("expanded", "deferred"):
+            metrics[f"ranking.{field}.queries"] = sum(row[field] for row in work["competition"])
+        if (any(type(v) is not int or v < 0 for k, v in metrics.items() if k.startswith("ranking."))
+                or physical["evaluations"] + physical["saved"] != physical["calls"]
+                or projection["verified"] + projection["reused"] != projection["covered"]
+                or any(r["expanded"] + r["deferred"] != r["total"] for r in work["competition"])):
+            raise ValueError("Invalid physical costs at resource observation")
     return metrics
 
 
@@ -190,6 +212,13 @@ class SolverPressure:
                     raise ValueError("Changed decision at resource observation")
                 decision = json.loads(raw)
                 metrics.update(query_metrics(decision))
+                if "ranking.meter.reads" in metrics:
+                    work = decision["scalar_work"]
+                    info["ranking"] = dict(route=work["route"], physical=work["physical"],
+                                           projection=work["projection"], candidates=len(work["competition"]))
+                    if metrics["ranking.rejected.templates"]:
+                        self.write("alert", reason="meter_projection_rejected",
+                                   review=["inspect_meter_projection_and_rejections"], **info)
                 if "query_composition" in decision:
                     info["query_composition"] = decision["query_composition"]
                 metrics["action.decision_seconds"] = decision["decision_seconds"]
@@ -206,7 +235,7 @@ class SolverPressure:
         changes = self.changes.observe(metrics)
         if changes:
             review = review_targets(changes)
-            if (any(c["metric"].endswith(".queries") for c in changes)
+            if (any(c["metric"].startswith("action.") and c["metric"].endswith(".queries") for c in changes)
                     and 2 * metrics.get("action.role_count.queries", 0) > metrics.get("action.queries", 0)):
                 review.append("inspect_role_count_expansion")
             self.write("alert", reason="solver_work_change", changes=changes, review=review, **info)

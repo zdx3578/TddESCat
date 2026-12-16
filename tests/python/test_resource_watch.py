@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tddesc_tools.resource_watch import (Changes, ResourceWatch, SolverPressure, process_metrics, query_metrics,
+from tddesc_tools.resource_watch import (Changes, ResourceWatch, SolverPressure, process_metrics, query_metrics, review_targets,
                                          watch_resources)
 
 
@@ -55,6 +55,29 @@ class ResourceWatchTests(unittest.TestCase):
         self.assertEqual(alert["changes"][0]["metric"], "action.role_count.queries")
         self.assertIn("inspect_role_count_expansion", alert["review"])
         self.assertEqual(alert["query_composition"]["translations"], 100)
+
+    def test_projection_and_competition_are_separate_from_receipt_counts(self):
+        work = dict(version=2, physical=dict(calls=200, evaluations=16, checks=2, saved=184),
+                    projection=dict(covered=96, verified=6, reused=90, rejected=0),
+                    competition=[dict(total=2000, expanded=12, deferred=1988)])
+        decision = dict(effect_declarations_storage=dict(count=1000), scalar_work=work)
+        values = query_metrics(decision)
+        self.assertEqual(values["action.queries"], 1000)
+        self.assertEqual(values["ranking.expanded.queries"], 12)
+        self.assertEqual(values["ranking.deferred.queries"], 1988)
+        self.assertEqual(values["ranking.reused.reads"], 90)
+        self.assertEqual(values["ranking.evaluation.operations"], 16)
+        tracker = Changes()
+        tracker.observe(values)
+        work["competition"] = [dict(total=2000, expanded=2000, deferred=0)]
+        work["physical"].update(evaluations=200, saved=0, checks=0)
+        work["projection"].update(covered=0, verified=0, reused=0, rejected=2)
+        changes = tracker.observe(query_metrics(decision))
+        self.assertEqual(set(review_targets(changes)), {"inspect_competing_predictions",
+                         "inspect_meter_projection_and_rejections", "inspect_scalar_evaluation_and_verification"})
+        work["projection"]["covered"] = 1
+        with self.assertRaises(ValueError):
+            query_metrics(decision)
 
     def test_reused_pid_never_inherits_physical_io(self):
         old = {(1, 20): dict(rss=200, threads=1, ticks=2, read=24, write=1)}
