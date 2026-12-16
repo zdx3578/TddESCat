@@ -331,6 +331,68 @@ function append_forecast_reads!(plan_reads,claims)
     return (;queries=length(claims),count_queries,role_count_queries,translations)
 end
 
+function receipt_claim(q,operands)
+    compact=(;q.definition,q.definition_version,q.semantic_digest,q.context,q.qualification,q.query_ref,
+        before_ref=get(q,:before_ref,nothing),action=get(q,:action,nothing),
+        q.window,q.phase,q.predicate,q.semantics,q.channel,q.guard,q.holds,q.value,q.reads,q.port,
+        definition_reads=get(q,:definition_reads,()),relation_reads=get(q,:relation_reads,()),
+        independent_port=independent_effect_port(q))
+    joint_effect_proof(q) && (compact=merge(compact,(joint_effect_proof=true,)))
+    isnothing(get(q,:open_owner,nothing)) && return merge(compact,(operand_digest=effect_operand_digest(q,operands),))
+    open=merge(compact,(;q.open_owner,q.operand,output_interface=effect_query_interface(q)))
+    hasproperty(q,:joint_prediction) && (open=merge(open,(;q.joint_prediction)))
+    hasproperty(q,:qualification_origin) && (open=merge(open,(;q.qualification_origin,q.output_revalidation)))
+    hasproperty(q,:parent_predictions) && (open=merge(open,(;q.parent_predictions)))
+    hasproperty(q,:residual_omissions) && (open=merge(open,(;q.residual_omissions)))
+    hasproperty(q,:output_count_reads) && (open=merge(open,(;q.output_count_reads)))
+    return hasproperty(q,:output_reads) ? merge(open,(;q.output_reads)) : open
+end
+
+# Project directly into the settlement view. Scope, semantics, predicate and
+# operand belong to the body. The per-expression evidence columns may vary.
+# Preserve ordinal identities and independent withdrawals without allocating
+# (or deep-copying) one complete receipt record per Cartesian-product cell.
+function projected_receipt_claims(c::ProjectedClaims,operands)
+    n=length(c)
+    n>=8 && 2length(c.bodies)<=n || return nothing
+    skeletons=NamedTuple[receipt_claim(q,operands) for q in c.bodies]
+    all(q->plain_scalar_receipt(q) && !hasproperty(q,:joint_effect_proof),skeletons) || return nothing
+    reads=Dict{Vector{String},Vector{String}}()
+    intern(v)=v isa Vector{String} ? get!(reads,v,v) : v
+    templates=NamedTuple[]
+    positions=IdDict{Any,Int}()
+    slots=Vector{Int}(undef,n)
+    definitions=Vector{String}(undef,n)
+    qualifications=similar(definitions)
+    references=similar(definitions)
+    for i in 1:n
+        body=c.slots[i]
+        template=skeletons[body]
+        alias=c.aliases[i]
+        identity=isnothing(alias) ? template : alias
+        # A typed reader may need extra expression-dependent fields. In that
+        # case recover every ordinary record with the established reader.
+        if !isnothing(alias) && !isnothing(response_field(alias.expression,:joint_output))
+            return nothing
+        end
+        r=intern(identity.reads)
+        d=intern(identity.definition_reads)
+        key=(body,r,d)
+        index=get(positions,key,0)
+        if iszero(index)
+            2(length(templates)+1)<=n || return nothing
+            push!(templates,merge(template,(definition="",qualification="",query_ref="",reads=r,definition_reads=d)))
+            index=length(templates)
+            positions[key]=index
+        end
+        slots[i]=index
+        definitions[i]=identity.definition
+        qualifications[i]=identity.qualification
+        references[i]=identity.query_ref
+    end
+    return SharedReceiptClaims(templates,slots,definitions,qualifications,references)
+end
+
 """The original decision carries the full declaration. Retain the fields read by receipt settlement."""
 function receipt_action_item(item;contracts=())
     fields = (:state_history,:projected_choices,:program_choice,:program_ports,:program_probe,
@@ -338,27 +400,17 @@ function receipt_action_item(item;contracts=())
     kept = (;(name=>getproperty(item,name) for name in fields if hasproperty(item,name))...)
     operands = IdDict{Any,String}()
     claim_groups = map(item.forecasts) do group
-        map(group.claims) do q
-            compact=(;q.definition,q.definition_version,q.semantic_digest,q.context,q.qualification,q.query_ref,
-                before_ref=get(q,:before_ref,nothing),action=get(q,:action,nothing),
-                q.window,q.phase,q.predicate,q.semantics,q.channel,q.guard,q.holds,q.value,q.reads,q.port,
-                definition_reads=get(q,:definition_reads,()),relation_reads=get(q,:relation_reads,()),
-                independent_port=independent_effect_port(q))
-            joint_effect_proof(q) && (compact=merge(compact,(joint_effect_proof=true,)))
-            isnothing(get(q,:open_owner,nothing)) && return merge(compact,(operand_digest=effect_operand_digest(q,operands),))
-            open=merge(compact,(;q.open_owner,q.operand,output_interface=effect_query_interface(q)))
-            hasproperty(q,:joint_prediction) && (open=merge(open,(;q.joint_prediction)))
-            hasproperty(q,:qualification_origin) && (open=merge(open,(;q.qualification_origin,q.output_revalidation)))
-            hasproperty(q,:parent_predictions) && (open=merge(open,(;q.parent_predictions)))
-            hasproperty(q,:residual_omissions) && (open=merge(open,(;q.residual_omissions)))
-            hasproperty(q,:output_count_reads) && (open=merge(open,(;q.output_count_reads)))
-            return hasproperty(q,:output_reads) ? merge(open,(;q.output_reads)) : open
+        if group.claims isa ProjectedClaims
+            shared=projected_receipt_claims(group.claims,operands)
+            isnothing(shared) || return shared
         end
+        map(q->receipt_claim(q,operands),group.claims)
     end
     # Snapshot the retained data once for the whole dispatch. One copy preserves
     # sharing between claims and detaches their evidence from live bindings.
     forecasts = map(item.forecasts,deepcopy(claim_groups)) do group,claims
-        (;group.choice,group.qualification,claims=freeze_receipt_claims(claims))
+        frozen=claims isa SharedReceiptClaims ? claims : freeze_receipt_claims(claims)
+        (;group.choice,group.qualification,claims=frozen)
     end
     observations=[o for o in get(item,:output_observations,())
         if any(c->get(c,:output_observation,nothing)==o.probe,contracts)]

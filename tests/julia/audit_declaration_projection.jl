@@ -15,7 +15,9 @@ function replay_chunk(rows,memory)
     for (i,r) in enumerate(rows)
         @assert keys(r)==NAMES
         q=NamedTuple{FIELDS}(Tuple(r[string(k)] for k in FIELDS))
-        push!(queries,q)
+        # Parsed read vectors hold strings with erased element type. Restore
+        # the same typed, ordered evidence used by the online projection.
+        push!(queries,merge(q,(reads=String.(q.reads),definition_reads=String.(q.definition_reads))))
         if q.expression isa AbstractDict && keys(q.expression)==Set(("code","ports","guard")) &&
                 q.value isa Union{Int,Nothing}
             group=(q.definition_version,q.port,q.channel,q.predicate,q.semantics)
@@ -46,7 +48,17 @@ function replay_chunk(rows,memory)
     summary=T.declaration_summary([(;claims=projected)])
     @assert length(queries)==length(projected)==length(projected.bodies)+summary.aliases
     @assert T.ranking_disagreement([(;claims=projected)])==T.query_disagreement(queries,q->q.definition,String)
-    return merge(summary,(;logical=length(queries),bodies=length(projected.bodies)))
+    function snapshot(claims)
+        item=(;action=first(claims).action,chosen=nothing,reason="receipt",
+            forecasts=[(;claims,choice=nothing,qualification=nothing)])
+        return only(T.receipt_action_item(item).forecasts).claims
+    end
+    original=snapshot(queries)
+    fast=snapshot(projected)
+    @assert length(fast)==length(original) && all(isequal(a,b) for (a,b) in zip(fast,original))
+    direct=T.projected_receipt_claims(projected,IdDict())
+    templates=isnothing(direct) ? length(queries) : length(direct.templates)
+    return merge(summary,(;logical=length(queries),bodies=length(projected.bodies),templates))
 end
 
 function replay(store,inventory,name,memory)
@@ -66,7 +78,7 @@ function replay(store,inventory,name,memory)
         @assert length(rows)==chunk["count"]
         push!(stats,replay_chunk(rows,memory))
     end
-    fields=(:logical,:bodies,:aliases,:programs,:verified,:refinements,:transferred,:usage)
+    fields=(:logical,:bodies,:aliases,:programs,:verified,:refinements,:transferred,:usage,:templates)
     totals=(;(k=>sum(getproperty.(stats,k)) for k in fields)...)
     @assert totals.logical==length(read_indexed("checks")["effect_query_checks"])
     println(T.JSON.json((;name,digest,chunks=length(stats),totals...)))

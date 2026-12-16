@@ -24,9 +24,9 @@ end
     rule=T.JointMechanism("count-rule",1,[effect],["definition"],"training",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
     condition=T.GuardSearch(T.MotionPredicate[T.RecentAction(2)],["training"],String[],String[],true,true,1)
     active=T.ActiveMechanism(rule,condition,String[],String[])
-    function generate(project,values;feedback=Dict(),history=[2],eligible=i->T.proven)
+    function generate(project,values;feedback=Dict(),history=[2],eligible=i->T.proven,shared=false)
         images=[(;expression=(;code=string(i),ports=("source",),guard=(("visible",i),)),
-            value=v,applicable=eligible(i),reads=["signal-$i"],definitions=["source-$i"]) for (i,v) in enumerate(values)]
+            value=v,applicable=eligible(i),reads=["signal-$(shared ? i%3 : i)"],definitions=["source-$(shared ? i%3 : i)"]) for (i,v) in enumerate(values)]
         part=(;family=:count,basis=1,instance="visible",token_support=support,expected=2,images)
         selected=(;fragments=[part],reason="published_joint_effects")
         retired=NamedTuple[]
@@ -35,6 +35,24 @@ end
         return claims,retired
     end
     @test generate(true,1:8)[1] isa Vector
+    grouped=first(generate(true,fill(3,60);shared=true))
+    make_item(c)=(;action,chosen=nothing,reason="read",forecasts=[(;claims=c,choice=nothing,qualification="test")])
+    sealed=T.freeze_parent_predictions(make_item(grouped),nothing)
+    @test only(sealed.forecasts).claims===grouped
+    fast=only(T.receipt_action_item(sealed).forecasts).claims
+    @test fast isa T.SharedReceiptClaims
+    @test length(fast.templates)==6
+    ordinary=only(T.receipt_action_item(make_item(collect(grouped))).forecasts).claims
+    @test collect(fast)==collect(ordinary)
+    @test allunique(fast.references)
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(fast))))
+    @test collect(restored)==collect(ordinary)
+    push!(grouped[3].reads,"later")
+    @test collect(fast)==collect(ordinary)
+    independent=first(generate(true,fill(3,60)))
+    @test isnothing(T.projected_receipt_claims(independent,IdDict()))
+    @test collect(only(T.receipt_action_item(make_item(independent)).forecasts).claims)==
+          collect(only(T.receipt_action_item(make_item(collect(independent))).forecasts).claims)
     values=repeat([2,2,3,nothing],8)
     baseline=generate(false,values)[1]
     refused=first(baseline)

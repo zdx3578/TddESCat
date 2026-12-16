@@ -93,6 +93,8 @@ control_training_reads(claim) = view(claim.reads,1:claim.qualification_origin.re
 
 function freeze_parent_predictions(item,training)
     forecasts=map(item.forecasts) do group
+        group.claims isa ProjectedClaims &&
+            all(q->!hasproperty(q,:qualification_origin),group.claims.bodies) && return group
         parents=Dict{Int,Vector{NamedTuple}}()
         claims=map(group.claims) do q
             q.holds===true && !isempty(get(get(q,:qualification_origin,(;)),:ancestor_evidence,())) || return q

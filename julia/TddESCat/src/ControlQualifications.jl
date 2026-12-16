@@ -211,6 +211,7 @@ end
 
 function control_observation_forecasts(item,offers)
     forecasts=collect(NamedTuple,get(item,:forecasts,()))
+    isempty(offers) && return merge(item,(;forecasts))
     known=Set(q.query_ref for f in forecasts for q in f.claims)
     for offer in offers
         ports=filter(p->p.kind==:effect,collect(offer.use.definition.ports))

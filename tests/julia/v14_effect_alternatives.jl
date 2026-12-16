@@ -14,7 +14,7 @@ const T = TddESCat
     result[2,4]=0x07
     result[2,6]=0x05
     result[4,2]=0x08
-    groups=Dict{String,String}()
+    groups=Dict("training"=>"training-group")
     rows=NamedTuple[]
 
     function query(version,port;kind="both",joint=true,heading=nothing,wrong_binding=false,
@@ -138,7 +138,10 @@ const T = TddESCat
     reused=offered("reused")
     step("reused-witness",reused)
     now_training=[merge(q,(reads=["reused-witness"],)) for q in reused]
+    prior_feedback=copy(knowledge.query_feedback)
     original=step("original",[base;clone;other;split;partial;wrong;now_training];used="base")
+    @test isempty(T.frozen_effect_alternatives(original.decision.adopted_proofs,
+        original.decision.effect_declarations,prior_feedback,delete!(copy(groups),"training")))
     alternatives=original.decision.effect_control_alternatives
     @test [a.version for a in alternatives]==["clone","other"]
     @test all(a->a.joint && length(a.ports)==2,alternatives)
@@ -227,6 +230,7 @@ const T = TddESCat
         knowledge=T.OnlineKnowledge()
         empty!(rows)
         empty!(groups)
+        groups["training"]="training-group"
         mixed_version(version)=[query(version,i;joint=i<=2) for i in 1:3]
         original=mixed_version("mixed-original")
         valid=mixed_version("mixed-valid")
@@ -278,6 +282,7 @@ const T = TddESCat
             knowledge=T.OnlineKnowledge()
             empty!(rows)
             empty!(groups)
+            groups["training"]="training-group"
             options=(;consumer,preserve_joint_ports=true,include_planned_control=true)
             step("confirm-original",base)
             step("confirm-dependent-copy",clone)
