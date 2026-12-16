@@ -385,7 +385,7 @@ def checked_discovery_window(body):
     if discovery is None:
         return
     rows = body["interventions"]
-    if (type(discovery["version"]) is not int or discovery["version"] not in (1, 2)
+    if (type(discovery["version"]) is not int or discovery["version"] not in (1, 2, 3)
             or body["phase"] != "settled" or body["frozen"]
             or len(rows) != len(discovery["obligations"])):
         raise ValueError("Discovery is outside a settled learning window")
@@ -439,7 +439,7 @@ def checked_menu_transfer(body, groups):
         for target, result in zip(lane, methods, strict=True):
             proof = result["audit"]
             if proof["status"] != "not_triggered":
-                checked_ablation(target, proof, discovery["sources"])
+                checked_ablation(target, proof, discovery["sources"], discovery["version"])
 
 
 def checked_transfers(problems, methods, sources, version=1):
@@ -461,7 +461,7 @@ def checked_transfers(problems, methods, sources, version=1):
             raise ValueError("Transferred method changed its sources or quantifiers")
         arms = audit["comparison"]
         reference = arms[2] if len(arms) == 5 else {}
-        if version == 2:
+        if version in (2, 3):
             rewritten = "order" in audit.get("rewrite", {})
             primary = "learned_order" if rewritten else "default_order"
             producer = primary if audit["status"] == "verified" else "fallback"
@@ -482,6 +482,15 @@ def checked_transfers(problems, methods, sources, version=1):
                 or reference.get("attempts", len(reference.get("paths", ()))) != len(audit["paths"])
                 or reference["executions"] != audit["executions"]):
             raise ValueError("Invalid transfer comparison or missing control arm")
+        if version == 3:
+            from scripts.v19_method_order import replay_order
+
+            preferences = {w["field"]: w["preferred"] for w in
+                           audit.get("rewrite", {}).get("order", {}).get("material", {}).get("witnesses", ())}
+            result = replay_order(row, preferences, version=version)
+            if result != (audit["status"], audit["paths"], audit["executions"], audit["work"]):
+                raise ValueError("Conversion did not restore the original task on all its rows")
+            continue
         program = dict(**expected, left=["action", "id"], right=["menu"], quantifier="all", recovery="requirement")
         accepted = [p["program"] for p in audit["paths"] if p["accepted"]]
         if (accepted != ([program] if audit["status"] == "verified" else [])
@@ -511,7 +520,7 @@ def discovery_window_report(body):
                             rewrite=dict(Counter(r["status"] for r in rewrites)),
                             same_recovery=sum(r.get("same_result") is True for r in rewrites),
                             rewritten_work=sum(r.get("work", 0) for r in rewrites))
-        if d.get("version") == 2:
+        if d.get("version") in (2, 3):
             result[name].update(producers=dict(Counter(a.get("producer", "not_triggered") for a in audits)),
                                 primary_work=sum(a.get("work", 0) for a in audits),
                                 primary_elapsed_ns=sum(a.get("elapsed_ns", 0) for a in audits))

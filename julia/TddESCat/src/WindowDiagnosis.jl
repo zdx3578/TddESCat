@@ -619,7 +619,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
             invention=diagnosis_preservation_requests(store,interventions,identity;learned,previous,
                 groups=isnothing(learned) ? nothing : run.state.confirmations.seen)
             if !isnothing(learned)
-                discovery=(;version=2,learning=learned.status,sources,invention.methods,
+                discovery=(;version=3,learning=learned.status,sources,invention.methods,
                     obligations=discovery_window(interventions))
                 if get(run,:recursive_discovery_version,0)>=4
                     menu=menu_transfer(interventions,learned,previous,run.state.confirmations.seen)

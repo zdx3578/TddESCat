@@ -128,7 +128,7 @@ def checked_preservation_proposals(actions, body, adjudicated, requests, groups=
             scope = cohorts.setdefault(key, dict(cohort=key, goal=goal, context=context, needs=ordered, strategies=[]))
             strategy = dict(event=ref, action=choice["action"], scope=use["scope"],
                             group=answer["group"], menu=successor_menu(action))
-            if body.get("discovery", {}).get("version") == 2:
+            if body.get("discovery", {}).get("version") in (2, 3):
                 before = action["before"]
                 strategy.update(before=before, prior_group=(groups or {}).get(before, before))
             scope["strategies"].append(strategy)
@@ -907,7 +907,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     for source in body["discovery"].get("sources", ()):
                         if source_windows.get(digest(source), (None, None))[0] != source["event"]:
                             raise ValueError("Transferred method lacks its independently checked prior window")
-                        if body["discovery"]["version"] == 2 and source_windows[digest(source)][1] not in source["reads"]:
+                        if body["discovery"]["version"] in (2, 3) and source_windows[digest(source)][1] not in source["reads"]:
                             raise ValueError("Transferred method omitted its public predecessor")
                 if (body["start_step"] != window["start"] or body["end_step"] != window["end"]
                         or len(rows) != len(body["interventions"])

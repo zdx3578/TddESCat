@@ -21,9 +21,11 @@ def read(row, path):
     return row
 
 
-def replay_order(problem, preferences, *, cold=False, lower=()):
+def replay_order(problem, preferences, *, cold=False, lower=(), version=2):
     """Rebuild every attempted port pair and count equivalent lower problems once."""
     needs, strategies = problem["needs"], problem["strategies"]
+    expected = tuple(tuple(i for i, r in enumerate(needs, 1) if r["action"]["id"] not in s["menu"])
+                     for s in strategies)
     left = sorted(set.intersection(*(set(ports(r)) for r in needs)))
     right = sorted(set.intersection(*(set(ports(r, True)) for r in strategies)))
     folds, recoveries = ["any", "all"], ["strategy", "requirement"]
@@ -49,6 +51,8 @@ def replay_order(problem, preferences, *, cold=False, lower=()):
                            quantifier=fold, recovery=recovery)
             accepted = (op == "different" and a == ("action", "id") and b == ("menu",)
                         and fold == "all" and recovery == "requirement")
+            if version == 3:
+                accepted = recovery == "requirement" and clauses == expected
             path = dict(program=program, reused=clauses in seen, source=routes[0] if routes else None, accepted=accepted)
             if routes:
                 path["sources"] = routes
@@ -59,12 +63,12 @@ def replay_order(problem, preferences, *, cold=False, lower=()):
     return "unresolved" if paths else "missing_ports", paths, sum(not v for v in seen.values()), work
 
 
-def checked_ablation(problem, audit, sources):
+def checked_ablation(problem, audit, sources, version=2):
     """Recompute every arm including cold polarity, transported answers and the order-only arm."""
     for arm in audit["comparison"]:
         order = {"quantifier": "all"} if arm["reverse_order"] else {}
         status, paths, executions, work = replay_order(problem, order, cold=not arm["method"],
-                                                      lower=sources if arm["lower"] else ())
+                                                      lower=sources if arm["lower"] else (), version=version)
         transferred = list(dict.fromkeys(s for p in paths for s in p.get("sources", ())))
         chosen = paths[-1]["program"] if status == "verified" else None
         if (arm["status"], arm["executions"], arm["work"], arm["attempts"], arm["transfer"], arm["chosen"]) != (
@@ -91,7 +95,8 @@ def checked_method_order(previous, body):
 
 def checked_lane(previous, body):
     current = body["discovery"]
-    adopted = current.get("version") == 2
+    version = current.get("version", 1)
+    adopted = version in (2, 3)
     fields = ("event", "group", "before", "prior_group")
     for task, method in zip(body["preservation_problems"], current["methods"], strict=True):
         audit = method["audit"]
@@ -117,7 +122,7 @@ def checked_lane(previous, body):
                         or adopted and any(s.get(k) is None for s in strategies for k in fields)
                         or any(s[k] in blocked for s in strategies for k in fields if k in s)):
                     continue
-                _, paths, _, _ = replay_order(prior, {})
+                _, paths, _, _ = replay_order(prior, {}, version=old.get("version", 1))
                 reference = last["rewrite"]["reference_paths"] if last.get("primary") == "learned_order" else last["paths"]
                 if paths != reference or not paths or not paths[-1]["accepted"]:
                     raise ValueError("Unverified attempt used to learn a search order")
@@ -140,13 +145,13 @@ def checked_lane(previous, body):
             raise ValueError("Changed method rewrite or invalid measurement")
         if adopted:
             if (audit.get("primary") != "learned_order"
-                    or rewrite.get("reference_paths") != replay_order(task, {})[1]
+                    or rewrite.get("reference_paths") != replay_order(task, {}, version=version)[1]
                     or rewrite["elapsed_ns"] != audit.get("elapsed_ns")):
                 raise ValueError("A learned order was recorded but did not run as primary")
         for run, pref in ((audit, preferences if adopted else {}), (rewrite, preferences)):
-            if (run["status"], run["paths"], run["executions"], run["work"]) != replay_order(task, pref):
+            if (run["status"], run["paths"], run["executions"], run["work"]) != replay_order(task, pref, version=version):
                 raise ValueError("Method comparison no longer starts with the same raw inputs")
-        standard = replay_order(task, {})[0] if adopted else audit["status"]
+        standard = replay_order(task, {}, version=version)[0] if adopted else audit["status"]
         same = True if rewrite["status"] == standard == "verified" else None
         if rewrite["same_result"] is not same:
             raise ValueError("Different recovery in the method rewrite")

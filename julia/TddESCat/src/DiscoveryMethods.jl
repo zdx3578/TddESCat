@@ -279,23 +279,48 @@ function generate_cover_program(check,learned,columns,rows,sources;max_work=1000
     return finish(isempty(paths) ? :missing_ports : :unresolved)
 end
 
+# Resolve the submitted path without trusting either the inferred schema
+# or a precomputed incidence table. Ambiguous wire names are not ports.
+function submitted_port(row,path)
+    for name in path
+        row isa Union{NamedTuple,AbstractDict} || return nothing
+        matching=[k for k in keys(row) if string(k)==name]
+        length(matching)==1 || return nothing
+        row=row[only(matching)]
+    end
+    return row
+end
+
 # Replay on the unsimplified task. A hitting set excludes OLD strategies.
 # It is only a new requirement. The controller must still solve that task.
+# An alternative conversion is verified for this finite input only.
 function check_preservation_program(candidate,needs,strategies)
     (;program,cover)=candidate
     program.recovery==:requirement && program.outer==:all && program.inner==:any &&
-        program.left==("action","id") && program.right==("menu",) &&
-        program.quantifier==:all && program.op==:different || return false
-    length(strategies)==length(cover.requirements) || return false
+        program.op in (:equal,:different) && program.quantifier in (:all,:any) || return false
+    !isempty(needs) && !isempty(strategies) && length(strategies)==length(cover.requirements) || return false
+    inputs=[submitted_port(n,program.left) for n in needs]
+    all(strict_integer,inputs) || return false
+    unresolved=Any[]
     for (row,s) in zip(cover.requirements,strategies)
         row.source==s.event || return false
+        options=submitted_port(s,program.right)
+        options isa AbstractVector && all(strict_integer,options) && !isnothing(s.menu) || return false
+        missing=Int[]
         for (j,need) in pairs(needs)
-            (j in row.columns)==(need.action["id"] ∉ s.menu) || return false
+            compare(y) = program.op==:equal ? inputs[j]==y : inputs[j]!=y
+            loss=program.quantifier==:all ? all(compare,options) : any(compare,options)
+            loss==(need.action["id"] ∉ s.menu) || return false
+            loss && push!(missing,j)
         end
+        row.columns==missing || return false
+        isempty(missing) && push!(unresolved,s.event)
     end
     if cover.status==:unseparated
-        return any(s->all(n->n.action["id"] in s.menu,needs),strategies)
+        return !isempty(unresolved) && cover.unresolved==unresolved && isempty(cover.selected) && isempty(cover.deletion)
     end
+    isempty(unresolved) && isempty(cover.unresolved) && issorted(cover.selected) &&
+        allunique(cover.selected) && all(i->i in eachindex(needs),cover.selected) || return false
     cover.status==:covered && all(s->any(j->needs[j].action["id"] ∉ s.menu,cover.selected),strategies) ||
         return false
     getproperty.(cover.deletion,:column)==cover.selected || return false

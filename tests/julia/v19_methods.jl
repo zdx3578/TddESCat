@@ -62,6 +62,23 @@ using TddESCat, Test
         c.program.recovery==:requirement && c.cover.selected==[1,2]
     end
     @test rebound.status==:verified && rebound.solution.program.left==("key",)
+    # The first successful proposal reads two differently named columns
+    # and uses existential comparison on singleton menus.
+    alias_needs=[(;alias=i,action=Dict("id"=>i)) for i in 1:2]
+    alias_strategies=[(;available=[i],menu=[i],event=i) for i in 1:2]
+    direct=T.run_preservation(method,alias_needs,alias_strategies).proof
+    @test direct.status==:verified && direct.solution.program.quantifier==:any
+    @test direct.solution.program.left==("action","id") && direct.solution.program.right==("available",)
+    alternate=merge(direct.solution,(program=merge(direct.solution.program,(left=("alias",),)),))
+    @test T.check_preservation_program(alternate,alias_needs,alias_strategies)
+    @test !T.check_preservation_program(alternate,alias_needs,[(;available=[2],menu=[1],event=1),alias_strategies[2]])
+    @test !T.check_preservation_program(alternate,alias_needs,[(;available=[1],menu=[1,2],event=1),alias_strategies[2]])
+    @test !T.check_preservation_program(alternate,needs[1:2],alias_strategies)
+    bad=deepcopy(alternate)
+    push!(bad.cover.requirements[1].columns,3)
+    @test !T.check_preservation_program(bad,alias_needs,alias_strategies)
+    @test T.discover_preservation(method,alias_needs,alias_strategies).result==
+        T.preservation_problem(alias_needs,alias_strategies)
     T.invalidate_dependents!(index,["first"])
     @test T.discover_cover_method(T.available_discovery_sources(index,[])).status==:insufficient_sources
 end

@@ -8,6 +8,18 @@ from tests.bench.v14_computation_process import canonical
 
 
 class TransferOrderTests(unittest.TestCase):
+    def test_finite_recovery_accepts_aliases_only_on_the_actual_rows(self):
+        problem = dict(needs=[dict(action=dict(id=i)) for i in (1, 2)],
+                       strategies=[dict(menu=[i], available=[i]) for i in (1, 2)])
+        original = replay_order(problem, {})[1][-1]["program"]
+        proposal = replay_order(problem, {}, version=3)[1][-1]["program"]
+        self.assertEqual((original["right"], original["quantifier"]), (["menu"], "all"))
+        self.assertEqual((proposal["right"], proposal["quantifier"]), (["available"], "any"))
+        problem["strategies"][0]["available"] = [2]
+        paths = replay_order(problem, {}, version=3)[1]
+        self.assertEqual(paths[-1]["program"]["right"], ["menu"])
+        self.assertFalse(any(p["accepted"] for p in paths if p["program"]["right"] == ["available"]))
+
     def setUp(self):
         def window(cohort, event, menu):
             problem = dict(cohort=cohort, needs=[dict(action=dict(id=i)) for i in (1, 2, 3)],
