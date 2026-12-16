@@ -240,3 +240,36 @@ class FamilyControlTests(unittest.TestCase):
                        dict(front=[dict(frontier, hidden=2)]), dict(status="incomplete")):
             with self.assertRaises(ValueError):
                 checked_family_control(dict(query, family=dict(family, **change)), arbitration)
+
+
+class WindowRoutingTests(unittest.TestCase):
+    def test_grouped_residuals_and_reordered_reader(self):
+        from scripts.v14_public_diagnosis_audit import checked_request_routing
+
+        def request(key, refs):
+            return dict(id=key, owner="construction", scope=["game", 1, [2, 2]], window="w",
+                        source=dict(kind="retained_input_conflict", events=refs))
+
+        groups = {"u": "one", "v": "two", "again": "one"}
+        q = dict(window="final", phase=1, old=2, new=3)
+        routing = dict(version=1, original=["a", "x", "z"], ordered=["z", "x", "a"],
+                       moves=[dict(before="a", preferred="z", reason="more_independent_residual_groups")],
+                       evidence=[dict(id="a", events=["again", "u"], groups=["one"], missing=[], domains=1),
+                                 dict(id="z", events=["u", "v"], groups=["one", "two"], missing=[], domains=1)])
+        body = dict(id="w", discovery=dict(version=4), request_routing=routing,
+                    interventions=[dict(event=e, residuals=[q, q]) for e in groups],
+                    pressure=dict(cognitive=dict(residual_reads=6, residual_phase_color_domains=1,
+                                                 unread_interventions=0)),
+                    pending_requests=[request("z", ["u", "v"]), dict(id="x", owner="preservation"),
+                                      request("a", ["u", "again"])])
+        checked_request_routing(body, groups)
+        for changed in (dict(groups, v="one"), dict(groups, v=None)):
+            with self.assertRaises(ValueError):
+                checked_request_routing(body, changed)
+        with self.assertRaises(ValueError):
+            checked_request_routing(dict(body, pending_requests=body["pending_requests"][::-1]), groups)
+        with self.assertRaises(ValueError):
+            checked_request_routing(dict(body, request_routing=dict(routing, moves=[])), groups)
+        body["pressure"]["cognitive"]["residual_reads"] += 1
+        with self.assertRaises(ValueError):
+            checked_request_routing(body, groups)

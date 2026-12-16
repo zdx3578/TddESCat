@@ -573,6 +573,48 @@ function diagnosis_pressure(interventions)
         computation)
 end
 
+"""Order only new comparable construction work. Receipts sharing a group count once."""
+function route_window_requests(schedule,interventions,pressure,groups,window)
+    requests=Any[schedule.pending_requests...]
+    ids()=String[response_field(r,:id) for r in requests]
+    original=ids()
+    evidence=NamedTuple[]
+    by_event=Dict(r.event=>r.residuals for r in interventions)
+    positions=Int[]
+    ranked=Dict{String,NamedTuple}()
+    for (pos,request) in pairs(requests)
+        response_field(request,:owner)=="construction" && response_field(request,:window)==window || continue
+        source=response_field(request,:source)
+        id=response_field(request,:id)
+        refs=sort!(unique([ref for ref in response_field(source,:events) if haskey(by_event,ref)]))
+        usable=filter(ref->!isempty(something(by_event[ref],())),refs)
+        witnesses=sort!(unique(String[g for ref in usable for g in (confirmation_group(groups,ref),) if !isnothing(g)]))
+        missing=filter(ref->isnothing(by_event[ref]) || isnothing(confirmation_group(groups,ref)),refs)
+        domains=Set((q.window,q.phase,q.old,q.new) for ref in usable for q in by_event[ref])
+        push!(evidence,(;id,events=usable,groups=witnesses,missing,domains=length(domains)))
+        kind=response_field(source,:kind)
+        scope=response_field(request,:scope)
+        ranked[id]=(;kind,scope,domains,count=length(witnesses),
+            ready=pressure.cognitive.residual_reads>0 && !isempty(witnesses) && isempty(missing))
+        push!(positions,pos)
+    end
+    moves=NamedTuple[]
+    # A tie, an incomparable domain or a missing origin pins the original order.
+    for i in 2:length(positions)
+        for j in i:-1:2
+            a,b=positions[j-1],positions[j]
+            left,right=response_field(requests[a],:id),response_field(requests[b],:id)
+            l,r=ranked[left],ranked[right]
+            l.ready && r.ready && l.scope==r.scope && l.kind==r.kind &&
+                r.count>l.count && issubset(l.domains,r.domains) || break
+            requests[a],requests[b]=requests[b],requests[a]
+            push!(moves,(;before=left,preferred=right,reason="more_independent_residual_groups"))
+        end
+    end
+    routing=(;version=1,original,evidence,moves,ordered=ids())
+    return merge(schedule,(;pending_requests=requests)),routing
+end
+
 function discovery_window(interventions)
     return [(;r.event,r.action,r.verdict,observed=get(r,:discovery,nothing),
         delayed_gaps=[(;goal=o["goal"],state=o["gap"]["state"],other=o["gap"]["other"],
@@ -608,6 +650,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     game=event["version_refs"]["game"]
     identity=content_hash(codeunits(JSON.json([1,game,first_event,last_event])))
     enabled=get(run,:enforce_ordinary_closure,false)
+    pressure=diagnosis_pressure(interventions)
     proposed=NamedTuple[]
     problems=NamedTuple[]
     discovery=nothing
@@ -646,7 +689,10 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     if version>=3 && phase=="settled"
         schedule,removed=prune_preservation_requests(schedule,interventions)
     end
-    pressure=diagnosis_pressure(interventions)
+    routing=nothing
+    if !isnothing(discovery)
+        schedule,routing=route_window_requests(schedule,interventions,pressure,run.state.confirmations.seen,identity)
+    end
     record=(;schema_version=version,id=identity,game,first_event,last_event,start_step=isempty(receipts) ? 0 : prior_step+1,
         end_step=n,final,phase,raw_cutoff=event["event_id"],parent,source_sequence=event["sequence"],
         cognition=(;progress.confirmed,progress.completed,progress.counts,progress.open),
@@ -656,7 +702,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
         previous_record=isnothing(old) ? nothing : old["record"], revision,
         frozen=!enabled,collection_ns=Int(time_ns()-start_ns))
     version>=3 && (record=merge(record,(;preservation_problems=problems,preservation_retirements=removed)))
-    isnothing(discovery) || (record=merge(record,(;discovery)))
+    isnothing(discovery) || (record=merge(record,(;discovery,request_routing=routing)))
     serialized=JSON.json(Vector{UInt8},record)
     written=time_ns()
     ref=write_blob(store,serialized)
@@ -677,6 +723,7 @@ function active_window_construction_request(requests,knowledge,observation)
     for request in requests
         request["owner"]=="construction" || continue
         task=get(knowledge.constructions.tasks,request["question"],nothing)
+        response_digest(request["scope"])==response_digest(domain) || continue
         (isnothing(task) || task.front.catalog!=request["catalog"] || task.domain!=domain) && continue
         request["question"] in knowledge.constructions.queue || continue
         return request

@@ -272,3 +272,34 @@ end
         @test capture.counts[key]==7
     end
 end
+
+@testset "五步内的同类构造压力先分组再调度，并实际进入下次构造" begin
+    q=(window="final",phase=1,old=2,new=3)
+    rows=[(;event,residuals=[q,q],qualifications=[]) for event in ("u","v","again")]
+    groups=Dict("u"=>"one","v"=>"two","again"=>"one")
+    obs=(game_id="g",levels_completed=2,frames=[zeros(Int,2,2)])
+    scope=T.trial_domain(obs)
+    make(id,events;window="w",domain=scope)=(;id,window,question=id,catalog="c",scope=domain,owner="construction",
+        source=(;kind="retained_input_conflict",events))
+    left=make("a",["u","again"])
+    right=make("z",["u","v"])
+    pending=(;pending_requests=Any[left,make("b",["v"];window="old"),(;id="c",owner="preservation"),right])
+    route(p,g=groups)=T.route_window_requests(p,rows,T.diagnosis_pressure(rows),g,"w")
+    result,proof=route(pending)
+    @test proof.ordered==["z","b","c","a"] && proof.original==["a","b","c","z"]
+    @test first(proof.evidence).groups==["one"] && only(proof.moves).preferred=="z"
+    @test isempty(last(route(pending,Dict("u"=>"one","again"=>"one"))).moves)
+    @test isempty(last(route(pending,Dict("u"=>"one","again"=>"one","v"=>"one"))).moves)
+    @test isempty(last(route((;pending_requests=[left,make("z",["u","v"];domain=("g",3,(2,2)))]))).moves)
+    requests=T.parse_json(T.JSON.json(result.pending_requests))
+    tasks=Dict(id=>(;front=(;catalog="c"),domain=scope) for id in ("a","z"))
+    bank=(;queue=["a","z"],tasks)
+    reader()=T.active_window_construction_request(requests,(;constructions=bank),obs)
+    @test reader()["id"]=="z"
+    requests[1]["scope"][2]=3
+    @test reader()["id"]=="a"
+    requests[1]["scope"][2]=2
+    feedback=Ref{Any}(nothing)
+    @test T.window_construction_slice(bank,reader(),feedback)=="z"
+    @test feedback[].status=="construction_slice_reordered"
+end

@@ -785,6 +785,52 @@ def checked_effect_query_table(row, checked, *, action=None, reference_version=0
     return expected
 
 
+def checked_request_routing(body, groups):
+    """Rebuild the ordering from residuals and the independent confirmation ledger."""
+    if (body.get("discovery") or {}).get("version") != 4:
+        if "request_routing" in body:
+            raise ValueError("Unversioned construction scheduling evidence")
+        return
+    requests = sorted(body["pending_requests"], key=lambda r: r["id"])
+    original = [r["id"] for r in requests]
+    residuals = {r["event"]: r["residuals"] for r in body["interventions"]}
+    flat = [q for values in residuals.values() for q in values or ()]
+
+    def scope(q):
+        return q["window"], q["phase"], q["old"], q["new"]
+
+    if body["pressure"]["cognitive"] != dict(residual_reads=len(flat),
+            residual_phase_color_domains=len(set(map(scope, flat))),
+            unread_interventions=sum(x is None for x in residuals.values())):
+        raise ValueError("Cognitive pressure changed before scheduling")
+    indices, evidence, moves, ranks = [], [], [], {}
+    for index, row in enumerate(requests):
+        if row["owner"] != "construction" or row["window"] != body["id"]:
+            continue
+        refs = sorted(set(row["source"]["events"]).intersection(residuals))
+        events = [e for e in refs if residuals[e]]
+        known = sorted({groups[e] for e in events if groups.get(e) is not None})
+        missing = [e for e in refs if residuals[e] is None or groups.get(e) is None]
+        domains = {scope(q) for e in events for q in residuals[e]}
+        evidence.append(dict(id=row["id"], events=events, groups=known, missing=missing, domains=len(domains)))
+        indices.append(index)
+        ranks[row["id"]] = (len(known) if not missing else 0, domains)
+    for stop in range(1, len(indices)):
+        for i in range(stop, 0, -1):
+            a, b = indices[i-1], indices[i]
+            left, right = requests[a], requests[b]
+            n, lower = ranks[left["id"]]
+            m, upper = ranks[right["id"]]
+            if (not 0 < n < m or not lower <= upper or left["scope"] != right["scope"]
+                    or left["source"]["kind"] != right["source"]["kind"]):
+                break
+            moves.append(dict(before=left["id"], preferred=right["id"], reason="more_independent_residual_groups"))
+            requests[a], requests[b] = right, left
+    expected = dict(version=1, original=original, evidence=evidence, moves=moves, ordered=[r["id"] for r in requests])
+    if requests != body["pending_requests"] or body.get("request_routing") != expected:
+        raise ValueError("Construction order does not follow its current independent residual groups")
+
+
 def compare_runtime_diagnosis(public, snapshot, report):
     session_path = Path("learning/session.json")
     session = json.loads(read_public_file(public, session_path)[0]) if (public / session_path).is_file() else {}
@@ -817,12 +863,12 @@ def compare_runtime_diagnosis(public, snapshot, report):
     indexed_contract = session.get("indexed_residual_version", 0) >= 1 and not session.get("frozen")
     names = report["windows"]
     source_windows = {}
-    from scripts.v14_effect_alternatives import confirmation_groups
+    from scripts.v14_effect_alternatives import confirmation_groups, source_group
     discovery_groups = confirmation_groups(session)
     prior_diagnoses = {}
     for window in names:
         actions = window["actions"]
-        discovery_groups.update((a["event"], (a.get("audit") or {}).get("discovery_group", a["event"]))
+        discovery_groups.update((a["event"], (a.get("audit") or {}).get("discovery_group", source_group(discovery_groups, a["event"])))
                                 for a in actions)
         first,last = actions[0]["event"],actions[-1]["event"]
         game = report["game"] or report["startup"]["game"]
@@ -999,6 +1045,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                         from scripts.v19_discovery import discovery_window_report
                         comparison["discovery"] = discovery_window_report(
                             body, checked_answers=answers if reference_version else None)
+                checked_request_routing(body, discovery_groups)
                 checked_history_admissions(body,requests,consumed,history_traces)
                 physical = checked_computation_consumptions(body, requests)
                 scope["consumers"].extend(physical)
