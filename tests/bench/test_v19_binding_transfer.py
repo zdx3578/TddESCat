@@ -1,11 +1,45 @@
 """Transfer has no privilege to borrow a live control or the target's fitted method."""
 from copy import deepcopy
+from datetime import datetime
+from hashlib import sha256
+import json
 import unittest
 
-from tests.bench.v19_binding_transfer import transfer
+from tests.bench.v19_binding_transfer import check_replication, transfer
 
 
 class BindingTransferTests(unittest.TestCase):
+    def test_replication_keeps_the_earlier_freeze_and_both_budgets(self):
+        design = dict(version=2, registered="2026-01-01T00:00:00+08:00", target_column="point",
+                      source_game="a", target_game="b", source_budget=20, target_budget=16)
+        raw = json.dumps(design).encode()
+        reports = dict(source=dict(game="a", ordinary_action_budget=20, recorded_categories=20),
+                       target=dict(game="b", ordinary_action_budget=16, recorded_categories=16))
+        start = int(datetime.fromisoformat(design["registered"]).timestamp())
+        for delay, report in zip((30, 90), reports.values()):
+            report["origin"] = dict(source_sha256="s", agent_template="t", attempt="initial", diagnostic_overrides={})
+            reset = dict(mtime_ns=(start + delay) * 10**9)
+            report["cost"] = dict(cold_supervisor_start=dict(supervisor_lock_to_confirmed_reset_seconds=1,
+                                  first_dispatch=dict(markers=dict(reset=reset))))
+        plan = dict(design, version=1, replication_plan_sha256=sha256(raw).hexdigest(),
+                    source_commit="fixed", target_commit="fixed", frozen_at="2026-01-01T00:01:00+08:00",
+                    source_events=["a1", "a2"])
+        check_replication(plan, raw, {"actions": 11}, reports)
+        for bad in (dict(plan, target_column="context"), dict(plan, target_commit="other"),
+                    dict(plan, replication_plan_sha256=""), dict(plan, source_events=["a1"]),
+                    dict(plan, frozen_at="2026-01-01T00:01:31+08:00"),
+                    dict(plan, frozen_at="2026-01-01T00:00:15+08:00"),
+                    dict(plan, frozen_at="2025-12-31T23:59:00+08:00")):
+            with self.assertRaises(ValueError):
+                check_replication(bad, raw, {"actions": 11}, reports)
+        mismatch = deepcopy(reports)
+        mismatch["target"]["origin"]["agent_template"] = "different"
+        with self.assertRaises(ValueError):
+            check_replication(plan, raw, {"actions": 11}, mismatch)
+        reports["target"]["recorded_categories"] = 15
+        with self.assertRaises(ValueError):
+            check_replication(plan, raw, {"actions": 11}, reports)
+
     def setUp(self):
         self.plan = dict(source_column="context", target_column="point", source_events=["e1", "e3"])
         fact = dict(context="A", point=[-1, -1], id=2)

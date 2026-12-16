@@ -6,6 +6,7 @@ This audit cannot authorize a command, certify a live program or modify a captur
 """
 
 import argparse
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -24,7 +25,7 @@ def require(ok, problem):
         raise ValueError(problem)
 
 
-def read_study(capture, report, commit):
+def read_study(capture, report, commit, *, frozen_prefix=None):
     """Check against a completed verify-diagnostic result. Regenerate each split."""
     origin = report["origin"]
     require(origin["status"] == report["scope"] == "verified_bounded_launch" and
@@ -68,6 +69,10 @@ def read_study(capture, report, commit):
         service = recursive_service_step(decision, check, event, replay.audit[-1])
         steps.append(dict(event=ref, action=event["action"], recursive_service=service))
     audited = recursive_report(steps)
+    if frozen_prefix is not None:
+        n = frozen_prefix["actions"]
+        require(type(n) is int and 0 < n <= len(steps) and recursive_report(steps[:n]) == frozen_prefix,
+                "The registered prefix cannot be reconstructed from the final receipt chain")
     require(audited and previous == report["through"]["event"] and
             canonical(ledger) == origin["receipt_chain_sha256"] and
             len(steps) == report["recorded_categories"] and
@@ -75,6 +80,40 @@ def read_study(capture, report, commit):
                 ("trials", "comparisons", "methods", "withdrawals", "coverage_reads")),
             "The study omitted a receipt or changed a frozen binding result")
     return dict(game=game, chain=canonical(ledger), tasks=tasks, audit=audited)
+
+
+def check_replication(plan, design, prefix, reports):
+    """Check the first registration as well as the later, event-bound freeze."""
+    blueprint = json.loads(design)
+    require(blueprint.get("version") == 2 and plan["replication_plan_sha256"] == sha256(design).hexdigest()
+            and all(plan.get(k) == v for k, v in blueprint.items() if k != "version")
+            and plan["source_commit"] == plan["target_commit"]
+            and datetime.fromisoformat(plan["registered"]) <= datetime.fromisoformat(plan["frozen_at"]),
+            "The replication changed its design or paired builds")
+    require(prefix.get("actions") == 11 and len(plan["source_events"]) == 2,
+            "Unexpected induction cutoff or number of induction sources")
+    registered, frozen = (datetime.fromisoformat(plan[k]) for k in ("registered", "frozen_at"))
+    require(all(t.tzinfo is not None for t in (registered, frozen)), "Ambiguous replication clock")
+    signatures = []
+    launches = {}
+    for side in ("source", "target"):
+        report = reports[side]
+        require(report["game"] == plan[side + "_game"] and
+                report["ordinary_action_budget"] == report["recorded_categories"] == plan[side + "_budget"],
+                "The replication used another game or an incomplete budget")
+        origin = report["origin"]
+        signatures.append([origin[k] for k in ("source_sha256", "agent_template", "diagnostic_overrides")])
+        start = report["cost"]["cold_supervisor_start"]
+        # Use the original verified filesystem clock, never the analysis time.
+        reset = start["first_dispatch"]["markers"]["reset"]["mtime_ns"]
+        delay = start["supervisor_lock_to_confirmed_reset_seconds"]
+        require(type(reset) is int and delay >= 0 and origin["attempt"] == "initial",
+                "No initial supervisor clock for this replication")
+        launches[side] = datetime.fromtimestamp(reset / 1e9 - delay, timezone.utc)
+    require(signatures[0] == signatures[1], "Different deployed solver, template or overrides")
+    require(registered < launches["source"] < frozen < launches["target"],
+            "Registration and event freeze must precede their respective launches")
+    return {k: t.isoformat() for k, t in launches.items()}
 
 
 def abstract_constructor(source, column, sources):
@@ -169,6 +208,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("root", "registration", "source_prefix", "source_report", "target_report", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--replication-plan", type=Path)
     args = parser.parse_args()
     raw = args.registration.read_bytes()
     plan = json.loads(raw)
@@ -179,7 +219,16 @@ if __name__ == "__main__":
             [r["source"] for r in json.loads(prefix)["comparisons"]
              if r["phase"] == "induction" and r["column"] == plan["source_column"]] == plan["source_events"],
             "The registered source prefix changed")
-    studies = [read_study(args.root / plan[name], json.loads(report.read_bytes()), plan[name+"_commit"])
-               for name, report in (("source", args.source_report), ("target", args.target_report))]
+    reports = dict(source=json.loads(args.source_report.read_bytes()), target=json.loads(args.target_report.read_bytes()))
+    require(("replication_plan_sha256" in plan) == (args.replication_plan is not None),
+            "A replication requires both registered commitments")
+    launches = (check_replication(plan, args.replication_plan.read_bytes(), json.loads(prefix), reports)
+                if args.replication_plan else None)
+    studies = [read_study(args.root / plan[name], reports[name], plan[name+"_commit"],
+                          frozen_prefix=json.loads(prefix) if name == "source" else None)
+               for name in ("source", "target")]
     output = dict(transfer(*studies, plan), registration_sha256=sha256(raw).hexdigest())
+    if launches:
+        output.update(supervisor_launches_utc=launches, replication_plan_sha256=plan["replication_plan_sha256"],
+                      prefix_sha256=plan["source_prefix_sha256"])
     args.output.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")

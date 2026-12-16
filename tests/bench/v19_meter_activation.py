@@ -79,9 +79,34 @@ def check_partition(images, slots, retained, usage):
     return mixed
 
 
+def retained_reasons(images, slots, retained, absent):
+    """Classify residual named inputs without treating an outside zero as a meter."""
+    available = {value for key in retained for ports, value, proven in [images[key]]
+                 if proven and type(value) is int and not absent.intersection(ports)}
+    reasons = Counter()
+    for key in retained:
+        ports, value, proven = images[key]
+        roles = {name for name in ports if name.startswith("definition-role/")}
+        if not roles or not roles <= absent:
+            continue
+        if any(type(slots.get(k)) is not int or slots[k] != 0 for k in roles):
+            reason = "unread_or_nonzero_slot"
+        elif any(k and k not in absent for k in ports):
+            reason = "other_named_operand"
+        elif not proven or type(value) is not int:
+            reason = "unproven_value"
+        elif value not in available:
+            reason = "no_same_value_in_partition"
+        else:
+            reason = "same_value_requires_eligibility_review"
+        reasons[reason] += 1
+    return reasons
+
+
 def audit_action(public, row, decision, notice, predecessors):
     domains = count_domains(public, row)
     retained = 0
+    used = Counter()
     for q in effect_declaration_rows(public, decision):
         if not q["channel"].startswith("count-"):
             continue
@@ -92,8 +117,14 @@ def audit_action(public, row, decision, notice, predecessors):
         bucket = groups[q["predicate"], q["semantics"]]
         require(key not in bucket, "Repeated expression in one predicate and semantic")
         bucket[key] = q["value"]
+        roles = tuple(n for n in images[key][0] if n.startswith("definition-role/"))
+        if roles:
+            used[roles] += 1
         retained += 1
     usage = Counter()
+    origins = meter_input_sources(public, row, used, predecessors, include_absent=True) or {}
+    absent = set(origins.get("absent_role_ids", []))
+    reasons = Counter()
     mixed = expected = 0
     for _, slots, images, groups in domains.values():
         predicates = {p for p, _ in groups}
@@ -102,6 +133,10 @@ def audit_action(public, row, decision, notice, predecessors):
         expected += len(images) * len(groups)
         for bucket in groups.values():
             mixed += check_partition(images, slots, bucket, usage)
+            if absent:
+                reasons.update(retained_reasons(images, slots, bucket, absent))
+    require(sum(reasons.values()) == origins.get("absent_display_queries", 0),
+            "Missing retained meter input")
     sources = meter_input_sources(public, row, usage, predecessors)
     omitted = sum(usage.values())
     require(sources and sources["manifest"] == row["evidence"]["dispatch"] and
@@ -111,7 +146,7 @@ def audit_action(public, row, decision, notice, predecessors):
             "Omissions disagree with the actual frame, source or frozen port product")
     return dict(event=row["event"], decision_sha256=row["evidence"]["decision_sha256"], domains=len(domains),
                 expected_count=expected, retained_count=retained, omitted=omitted, mixed=mixed,
-                role_sources=sources, notice=notice)
+                role_sources=sources, notice=notice, retained_absent=dict(reasons))
 
 
 def audit(public):
@@ -120,6 +155,8 @@ def audit(public):
     checked, predecessors = [], {}
     for step, row in enumerate(progress["confirmed_actions"], 1):
         require(row["source"] == "committed_verdict", "Open action")
+        if predecessors and row["before"] != next(reversed(predecessors)):
+            predecessors.clear()
         evidence = row["evidence"]
         raw = verified_bytes(public, Path("decisions") / (row["command"] + ".json"), evidence["decision_sha256"])
         decision = json.loads(raw)
@@ -132,7 +169,7 @@ def audit(public):
                     "Complete-product audit needs an original port product without withdrawals")
             checked.append(dict(step=step, **audit_action(public, row, decision, notice, predecessors)))
         predecessors[row["event"]] = row["before"]
-    require(checked, "No reduced v2 dispatch")
+    require(checked, "No reduced v2 or v3 dispatch")
     return dict(manifest=progress["receipt_verification"]["manifest"], checked=checked,
                 omitted=sum(a["omitted"] for a in checked))
 

@@ -675,7 +675,8 @@ end
 
 function scalar_checkpoint(f)
     scoped = isempty(f.rows) && iszero(f.cursor) ? nothing : pack_cognition((;schema=1,
-        f.rows,f.order,f.terms,f.literals,f.slots,f.claims,f.work,f.cursor,f.grammar_cursor,f.grammar_revision,f.role_language))
+        f.rows,f.order,f.terms,f.literals,f.slots,f.claims,f.work,f.cursor,f.grammar_cursor,f.grammar_revision,f.role_language);
+        canonical_claim_index=f.claims)
     return (;scoped,scoped_digest=isnothing(scoped) ? nothing : semantic_hash(scoped),next_code=string(f.next_code),observations=copy(f.observations),
         compatible=string.(sort!(collect(f.compatible))),excluded=Dict(string(k)=>v for (k,v) in f.excluded))
 end

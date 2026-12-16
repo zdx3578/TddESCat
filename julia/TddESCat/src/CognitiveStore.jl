@@ -346,7 +346,9 @@ function restore_scalar_answers(entry,unpack)
 end
 
 Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing,stable_owners=nothing,
-                                             full_walk=false)
+                                             full_walk=false,canonical_claim_index=nothing)
+    isnothing(canonical_claim_index) || (isnothing(epoch) && canonical_claim_index isa ScalarClaimTable) ||
+        error("Only a standalone scalar checkpoint may reorder its claim index")
     nodes,types = isnothing(epoch) ? (Any[],Any[]) : (epoch.nodes,epoch.types)
     objects = isnothing(epoch) ? IdDict{Any,Int}() : epoch.objects
     type_ids = isnothing(epoch) ? IdDict{Any,Int}() : epoch.type_ids
@@ -456,6 +458,12 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             elseif x isa ScalarAnswerMap && !isnothing(epoch) && 2<=length(x)<=32
                 # Very long histories avoid specializing Julia on a large tuple.
                 Any["answer_map",pack(scalar_answer_snapshot(x))]
+            elseif x === canonical_claim_index
+                # A rehash can permute collision chains, changing all following
+                # node numbers. Assign slots by logical key only for this index.
+                # Register the original objects, including shared answer maps.
+                ordered = sort!(collect(keys(x)); by=k->(k[1].code,k[1].ports,k[2]))
+                ["dict",typeid(typeof(x)),[[pack(k),pack(x[k])] for k in ordered]]
             elseif isnothing(columns)
                 entries = x isa IdDict ? [] : [[pack(k),pack(v)] for (k,v) in x]
                 ["dict",typeid(typeof(x)),entries]

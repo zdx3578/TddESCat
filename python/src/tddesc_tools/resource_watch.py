@@ -69,8 +69,13 @@ def review_targets(changes):
     return sorted(targets)
 
 
+def io_bytes(base):
+    io = dict(line.split(": ") for line in (base/"io").read_text().splitlines())
+    return dict(read=int(io["read_bytes"]), write=int(io["write_bytes"]))
+
+
 def process_tree(root):
-    """Use start ticks for identity. Byte rates cover physical I/O of surviving processes."""
+    """PID-level I/O can inherit reaped children's counters. Keep task counters separately."""
     processes, pending, visited = {}, [root], set()
     missing = set()
     while pending:
@@ -81,31 +86,72 @@ def process_tree(root):
         base = Path("/proc") / str(pid)
         try:
             fields = (base/"stat").read_text().rsplit(")", 1)[1].split()
-            record = dict(ticks=int(fields[11])+int(fields[12]), threads=int(fields[17]),
+            record = dict(ticks=int(fields[11])+int(fields[12]), threads=int(fields[17]), tasks={},
                           rss=int(fields[21])*os.sysconf("SC_PAGE_SIZE"))
             processes[pid, int(fields[19])] = record
             for children in (base/"task").glob("*/children"):
-                pending.extend(map(int, children.read_text().split()))
-            io = dict(line.split(": ") for line in (base/"io").read_text().splitlines())
-            record.update(read=int(io["read_bytes"]), write=int(io["write_bytes"]))
+                try:
+                    pending.extend(map(int, children.read_text().split()))
+                    task = children.parent
+                    started = int((task/"stat").read_text().rsplit(")", 1)[1].split()[19])
+                    record["tasks"][int(task.name), started] = io_bytes(task)
+                except (OSError, IndexError, ValueError, KeyError):
+                    missing.add("task_io_partial")
+            if len(record["tasks"]) != record["threads"]:
+                missing.add("task_io_partial")
+            record.update(io_bytes(base))
         except (OSError, IndexError, ValueError, KeyError):
             missing.add("process_tree_partial")
     return processes, missing
 
 
-def process_metrics(current, previous, seconds):
+def task_io(current, previous, seconds):
+    """Only charge the same task across both samples. Preserve inclusive deltas as diagnostics."""
+    def flatten(processes):
+        return {(pid, tid): io for pid, p in processes.items() for tid, io in p["tasks"].items()}
+
+    now, then = flatten(current), flatten(previous)
+    common = now.keys() & then.keys()
+    live = {}
+    detail = dict(surviving=len(common), entered=len(now) - len(common), left=len(then) - len(common))
+    if seconds <= 0 or not previous:
+        return live, detail
+    pids = current.keys() & previous.keys()
+    for field in ("read", "write"):
+        if pids and all(field in current[i] and field in previous[i] for i in pids):
+            raw = sum(max(0, current[i][field] - previous[i][field]) for i in pids)
+            detail["wait_inclusive_" + field + "_bytes"] = raw
+        if common:
+            amount = sum(max(0, now[i][field] - then[i][field]) for i in common)
+            live["tree." + field + "_bps"] = round(amount / seconds, 2)
+            detail["surviving_" + field + "_bytes"] = amount
+    return live, detail
+
+
+def io_scope_changes(detail, seconds):
+    """Short-lived tasks can also disappear between samples. Preserve large unmatched deltas."""
+    gaps = {}
+    for field in ("read", "write"):
+        raw = detail.get("wait_inclusive_" + field + "_bytes")
+        charged = detail.get("surviving_" + field + "_bytes")
+        if raw is not None and seconds > 0 and raw - (charged or 0) >= seconds * FLOORS[field + "_bps"]:
+            gaps[field] = dict(wait_inclusive=raw, surviving=charged)
+    return gaps
+
+
+def process_metrics(current, previous, seconds, *, io_detail=None):
     if not current:
         return {}
     metrics = dict(rss_bytes=sum(p["rss"] for p in current.values()),
                    threads=sum(p["threads"] for p in current.values()))
     common = current.keys() & previous.keys()
     if common and seconds > 0:
-        for field, name, divisor in (("ticks", "cpu_percent", os.sysconf("SC_CLK_TCK") / 100),
-                                     ("read", "read_bps", 1), ("write", "write_bps", 1)):
-            if all(field in current[i] and field in previous[i] for i in common):
-                delta = sum(max(0, current[i][field] - previous[i][field]) for i in common)
-                metrics[name] = round(delta / seconds / divisor, 2)
-    return {"tree." + key: value for key, value in metrics.items()}
+        delta = sum(max(0, current[i]["ticks"] - previous[i]["ticks"]) for i in common)
+        metrics["cpu_percent"] = round(delta / seconds / (os.sysconf("SC_CLK_TCK") / 100), 2)
+    live, detail = task_io(current, previous, seconds)
+    if io_detail is not None:
+        io_detail.update(detail)
+    return {**{"tree." + key: value for key, value in metrics.items()}, **live}
 
 
 def network_totals():
@@ -314,8 +360,13 @@ class ResourceWatch:
             self.write("alert", reason="sampling_gap", seconds=gap)
         self.last = now
         current, missing = process_tree(self.pid)
-        values = process_metrics(current, self.previous, gap)
+        io_detail = {}
+        values = process_metrics(current, self.previous, gap, io_detail=io_detail)
         self.previous = current
+        ambiguous = io_scope_changes(io_detail, gap)
+        if ambiguous:
+            self.write("alert", reason="io_accounting_scope", interval_seconds=gap, counters_bytes=ambiguous,
+                       review=["check_reaped_children_and_short_lived_tasks_before_attributing_io"])
         try:
             values["host.free_bytes"] = shutil.disk_usage(self.stream.name).free
             info = Path("/proc/meminfo").read_text().split("MemAvailable:")[1]
@@ -356,7 +407,8 @@ class ResourceWatch:
         self.samples += 1
         for key, value in values.items():
             self.peaks[key] = max(value, self.peaks.get(key, value))
-        self.write("sample", interval_seconds=gap, processes=len(current), missing=sorted(missing), values=values)
+        self.write("sample", interval_seconds=gap, processes=len(current), missing=sorted(missing),
+                   io_accounting=io_detail, values=values)
         if missing - self.missing:
             self.write("coverage_gap", unavailable=sorted(missing-self.missing))
         self.missing = missing
@@ -389,7 +441,8 @@ def watch_resources(directory, pid, role, *, public=None, interval=2.0):
         return
     with stream:
         watch = ResourceWatch(pid, stream, interval=interval, public=public)
-        watch.write("start", version=1, root=pid, role=role, interval=interval, platform=sys.platform,
+        watch.write("start", version=2, root=pid, role=role, interval=interval, platform=sys.platform,
+                    tree_io_scope="common task IDs and start ticks only, excluding inherited child I/O",
                     host_scope="all devices and interfaces including loopback", floors=FLOORS)
         thread = Thread(target=watch.run, name="resource-watch", daemon=True)
         thread.start()

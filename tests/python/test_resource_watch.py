@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tddesc_tools.resource_watch import (Changes, ResourceWatch, SolverPressure, process_metrics, query_metrics, review_targets,
-                                         watch_resources)
+from tddesc_tools.resource_watch import (Changes, ResourceWatch, SolverPressure, io_scope_changes,
+                                         process_metrics, query_metrics, review_targets, watch_resources)
 
 
 class ResourceWatchTests(unittest.TestCase):
@@ -111,14 +111,39 @@ class ResourceWatchTests(unittest.TestCase):
         self.assertNotIn("event_fit.checkpoint_seconds", values)
 
     def test_reused_pid_never_inherits_physical_io(self):
-        old = {(1, 20): dict(rss=200, threads=1, ticks=2, read=24, write=1)}
-        now = {(1, 21): dict(rss=80, threads=3, ticks=7, read=48, write=3)}
+        old = {(1, 20): dict(rss=200, threads=1, ticks=2, tasks={(1, 20): dict(read=24, write=1)})}
+        now = {(1, 21): dict(rss=80, threads=3, ticks=7, tasks={(1, 21): dict(read=48, write=3)})}
         self.assertNotIn("tree.read_bps", process_metrics(now, old, 2))
-        now[(1, 20)] = dict(rss=200, threads=1, ticks=3, read=44, write=7)
+        now[(1, 20)] = dict(rss=200, threads=1, ticks=3, tasks={(1, 20): dict(read=44, write=7)})
         metrics = process_metrics(now, old, 2)
         self.assertEqual(metrics["tree.read_bps"], 10)
         self.assertEqual(metrics["tree.write_bps"], 3)
         self.assertEqual(metrics["tree.rss_bytes"], 280)
+
+    def test_wait_does_not_bill_child_bytes_to_parent_twice(self):
+        parent = (3, 17)
+        child = (4, 18)
+        old = {parent: dict(rss=1, threads=1, ticks=7, read=1, write=5, tasks={parent: dict(read=1, write=5)}),
+               child: dict(rss=2, threads=1, ticks=3, read=12, write=80, tasks={child: dict(read=12, write=80)})}
+        now = {parent: dict(rss=1, threads=1, ticks=8, read=17, write=91, tasks={parent: dict(read=5, write=11)})}
+        detail = {}
+        values = process_metrics(now, old, 2, io_detail=detail)
+        self.assertEqual(values["tree.write_bps"], 3)
+        self.assertEqual(values["tree.read_bps"], 2)
+        self.assertEqual(detail, dict(surviving=1, left=1, entered=0, wait_inclusive_read_bytes=16,
+                                      wait_inclusive_write_bytes=86, surviving_read_bytes=4, surviving_write_bytes=6))
+        now[parent]["tasks"] = {(3, 21): dict(read=51, write=110)}
+        self.assertNotIn("tree.write_bps", process_metrics(now, old, 2))
+        now[parent]["tasks"] = {}
+        self.assertNotIn("tree.read_bps", process_metrics(now, old, 2))
+
+    def test_unattributed_bytes_alert_is_separate_from_live_rate(self):
+        detail = dict(wait_inclusive_write_bytes=8388608, surviving_write_bytes=0)
+        self.assertEqual(io_scope_changes(detail, 2), {"write": dict(wait_inclusive=8388608, surviving=0)})
+        self.assertFalse(io_scope_changes(dict(detail, surviving_write_bytes=8388608), 2))
+        del detail["surviving_write_bytes"]
+        self.assertIsNone(io_scope_changes(detail, 2)["write"]["surviving"])
+        self.assertFalse(io_scope_changes({}, 2))
 
     def test_timeout_without_finalization_and_separate_phase_clocks(self):
         records = []

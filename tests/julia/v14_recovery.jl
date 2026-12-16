@@ -1,6 +1,33 @@
 using Test, TddESCat
 const T = TddESCat
 
+function recovery_snapshot(f)
+    # The claim index is unordered. Re-insertion after a second decode can
+    # move colliding keys to different buckets. Verify the actual wire first.
+    raw = T.scalar_checkpoint(f)
+    isnothing(raw.scoped) || T.semantic_hash(raw.scoped)==raw.scoped_digest ||
+        error("Invalid scoped digest before comparison")
+    # Repack only this index in a common insertion order. Keep references
+    # to every program, answer map and proof. In particular never sort the
+    # search queue, observations, guards, or the answers within each row.
+    claims = empty(f.claims)
+    for k in sort!(collect(keys(f.claims)); by=k->(k[1].code,k[1].ports,k[2]))
+        claims[k] = f.claims[k]
+    end
+    normalized = merge((; (key=>getfield(f,key) for key in fieldnames(typeof(f)))...), (;claims))
+    return T.scalar_checkpoint(normalized)
+end
+
+function same_answer_storage(a,b)
+    keys(a)==keys(b) || return false
+    forward,backward=IdDict(),IdDict()
+    for key in keys(a)
+        left,right=a[key].answers,b[key].answers
+        get!(forward,left,right)===right && get!(backward,right,left)===left || return false
+    end
+    return true
+end
+
 function science(state)
     models = Dict(k=>(;version=c.version, reads=Set(c.witnesses), tested=c.checked,
         accepted=c.confirmed_contexts, rejected=c.contradicted_contexts)
@@ -8,7 +35,7 @@ function science(state)
     return (;history=state.history, completed=copy(state.service.receipts), round=state.service.number,
         ready=state.service.remaining, blocked=state.service.blocked, trials=Set(keys(state.knowledge.observations)),
         arena=[T.relation_ref(row) for row in state.relations.samples], models,
-        search=Dict(k=>T.scalar_checkpoint(f) for (k,f) in state.relations.transitions.frontiers),
+        search=Dict(k=>recovery_snapshot(f) for (k,f) in state.relations.transitions.frontiers),
         obligations=(state.experiments.round,state.experiments.cursor,state.experiments.receipts),
         feedback=state.knowledge.query_feedback, programs=state.program_refutations,
         next_step=isnothing(state.program_cursor) ? nothing : state.program_cursor.next_step)
@@ -17,6 +44,39 @@ end
 function immutable_sources(store)
     return Dict((folder,file)=>T.content_hash(read(T.store_path(store,folder,file)))
         for folder in ("events","commands") for file in readdir(T.store_path(store,folder)))
+end
+
+# A live Dict can traverse its buckets differently from its reconstruction.
+# Compare every live field, including ordered work and proof vectors. Separately
+# compare the full serialized search and digest after reopening both roots.
+function check_recovery_state(actual,expected,store,events,build)
+    a,b=science(actual),science(expected)
+    for field in keys(b)
+        field===:search && continue
+        @test isequal(a[field],b[field])
+    end
+    reopened=T.recover_cognition(store,events;build).owners["run"].state
+    checkpoint=science(reopened)
+    for field in keys(b)
+        @test isequal(checkpoint[field],b[field])
+    end
+    right=expected.relations.transitions.frontiers
+    for state in (actual,reopened)
+        left=state.relations.transitions.frontiers
+        @test keys(left)==keys(right)
+        for key in keys(right)
+            f,g=left[key],right[key]
+            @test typeof(f)===typeof(g)
+            for extra in (0,40)
+                x,y=extra==0 ? (f,g) : (T.advanced_numeric_frontier(f,extra),T.advanced_numeric_frontier(g,extra))
+                for field in fieldnames(typeof(g))
+                    @test isequal(getfield(x,field),getfield(y,field))
+                end
+                @test same_answer_storage(x.claims,y.claims)
+                @test T.numeric_meaning(x)==T.numeric_meaning(y)
+            end
+        end
+    end
 end
 
 function exercise_recovery(public,output)
@@ -29,7 +89,8 @@ function exercise_recovery(public,output)
     @test last_event["action"]["id"] != 0
     origin = last_event["before_ref"]
     baseline = T.recover_cognition(store,events;build)
-    original = science(baseline.owners["run"].state)
+    reference = baseline.owners["run"].state
+    original = science(reference)
     @test Set(original.arena) == original.completed
     cp(public,output)
     replica = T.RunStore(output)
@@ -39,19 +100,24 @@ function exercise_recovery(public,output)
     checked = T.store_path(replica,"checks",last_event["command_ref"]*".json")
     expected_check = T.read_json(checked)
     target = T.store_path(replica,"learning","cognitive-current.json")
+    # Each rewind must reopen the library from that exact cognitive root,
+    # just as the native recovery entry does. Never write into the input run.
+    resume(prefix)=T.with_knowledge_run(output) do writer
+        T.recover_cognitive_watermarks!(writer,prefix,config;frozen=false)
+    end
     # A frozen but unsent dispatch has no successor in the raw prefix. The
     # resume entry point may restore the ticket, but may issue no command.
     T.atomic_json(target,ticket)
-    parked = T.recover_cognitive_watermarks!(replica,events[1:previous],config;frozen=false)
+    parked = resume(events[1:previous])
     @test isempty(parked.report.reprocessed) && parked.report.sent == 0 && parked.report.awaiting_receipt
     @test last_event["event_id"] ∉ parked.state.service.receipts
     # Simulate process loss after the durable public receipt and before the
     # per-query checks. Use the same receipt reducer as the online session.
     T.atomic_json(target,ticket)
     rm(checked)
-    first = T.recover_cognitive_watermarks!(replica,events,config;frozen=false)
+    first = resume(events)
     @test first.report.reprocessed == [last_event["event_id"]]
-    @test science(first.state) == original
+    check_recovery_state(first.state,reference,replica,events,build)
     actual = T.read_json(checked)
     for key in ("event_ref","effect_query_checks","assessments","revisions","public_relation_feedback",
             "program","effect_comparison","repeat_confirmation","coverage")
@@ -59,17 +125,41 @@ function exercise_recovery(public,output)
     end
     # This time the individual service and program files already exist.
     T.atomic_json(target,ticket)
-    partial = T.recover_cognitive_watermarks!(replica,events,config;frozen=false)
-    @test science(partial.state) == original
-    resumed = T.recover_cognitive_watermarks!(replica,events,config;frozen=false)
-    @test isempty(resumed.report.reprocessed) && science(resumed.state) == original
+    partial = resume(events)
+    check_recovery_state(partial.state,reference,replica,events,build)
+    resumed = resume(events)
+    @test isempty(resumed.report.reprocessed)
+    check_recovery_state(resumed.state,reference,replica,events,build)
     @test immutable_sources(replica) == before
     @test_throws ErrorException T.recover_cognition(replica,events;build=(different="build",))
+    checks=expected_check["effect_query_checks"]
+    queries=checks isa AbstractDict ? checks["count"] : length(checks)
+    @test all(x->x.report.sent==0,(first,partial,resumed))
     return (;event=last_event["event_id"],prefix=origin,confirmed=length(original.completed),
-        repeated_settlements=2,extra_dispatches=0,queries=length(expected_check["effect_query_checks"]))
+        repeated_settlements=2,extra_dispatches=0,queries)
 end
 
 include("online_effect_confirmation_dispatch.jl")
+
+@testset "Recovery retains queue order and answer identity" begin
+    f=T.ScalarFrontier()
+    f.cursor=1
+    a=(T.ScalarProgram(big(0)),())
+    b=(T.ScalarProgram(big(1)),())
+    f.claims[a]=(;answers=Dict("e"=>:positive))
+    f.claims[b]=(;answers=Dict("e"=>:positive))
+    append!(f.work,(a,b))
+    g=deepcopy(f)
+    @test recovery_snapshot(f)==recovery_snapshot(g)
+    @test same_answer_storage(f.claims,g.claims)
+    reverse!(g.work)
+    @test recovery_snapshot(f)!=recovery_snapshot(g)
+    reverse!(g.work)
+    g.claims[b]=g.claims[a]
+    @test !same_answer_storage(f.claims,g.claims)
+    @test !same_answer_storage(g.claims,f.claims)
+    @test recovery_snapshot(f)!=recovery_snapshot(g)
+end
 
 @testset "Cognitive owners and frozen decisions recover from the raw public ledger" begin
     public,output,report = ARGS

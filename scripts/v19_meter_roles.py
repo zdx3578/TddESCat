@@ -10,7 +10,7 @@ from tests.bench import measurement_audit as meter
 from tests.bench.v14_numeric_process import components, digest, shape
 
 
-def partition_inputs(usage, catalog, bindings, predecessors, frame, current):
+def partition_inputs(usage, catalog, bindings, predecessors, frame, current, *, include_absent=False):
     """Charge a query once. Missing or non-unique source matches cannot establish a display origin."""
     if not usage:
         return None
@@ -64,10 +64,11 @@ def partition_inputs(usage, catalog, bindings, predecessors, frame, current):
     return dict(queries=dict(counts), roles=dict(Counter(roles.values())),
                 absent_display_roles=len(absent_display),
                 absent_display_queries=sum(n for names, n in usage.items() if absent_display.issuperset(names)),
+                **({"absent_role_ids": sorted(absent_display)} if include_absent else {}),
                 distinct_templates={k: len(v) for k, v in templates.items()})
 
 
-def meter_input_sources(public, row, usage, predecessors):
+def meter_input_sources(public, row, usage, predecessors, *, include_absent=False):
     if not usage:
         return None
     before = row["before"]
@@ -98,5 +99,6 @@ def meter_input_sources(public, row, usage, predecessors):
             raise ValueError("Changed source of a display role")
         return json.loads(blob(event["response_blob"]))["frame"][-1]
 
-    result = partition_inputs(usage, catalog, bindings, predecessors, frame, frame(before))
+    result = partition_inputs(usage, catalog, bindings, predecessors, frame, frame(before),
+                              include_absent=include_absent)
     return dict(manifest=manifest, **result)

@@ -98,6 +98,43 @@ end
     @test length(knowledge.numeric_rotation) == 1
 end
 
+@testset "Scalar comparison is stable across rehashes but preserves operations and ownership" begin
+    f=T.ScalarFrontier()
+    f.cursor=1
+    append!(f.terms,T.ScalarProgram.(0:95))
+    for term in f.terms
+        f.claims[(term,())]=(;answers=Dict{String,Symbol}())
+    end
+    append!(f.work,[(term,()) for term in f.terms])
+    previous=T.scalar_checkpoint(f)
+    # Rehash just the index. A deep copy can also duplicate the BigInt
+    # objects shared between a term and its work key.
+    original=f.claims
+    f.claims=empty(original)
+    sizehint!(f.claims,1024)
+    for key in reverse(f.work)
+        f.claims[key]=original[key]
+    end
+    @test collect(keys(original))!=collect(keys(f.claims))
+    @test previous==T.scalar_checkpoint(f)
+    function reload(c)
+        T.restore_scalar(T.parse_json(T.JSON.json(c)))
+    end
+    @test T.scalar_checkpoint(reload(T.scalar_checkpoint(reload(previous))))==previous
+    reverse!(f.work)
+    @test previous!=T.scalar_checkpoint(f)
+    reverse!(f.work)
+    f.claims[f.work[2]]=f.claims[f.work[1]]
+    shared=T.scalar_checkpoint(f)
+    @test previous!=shared
+    restored=reload(shared)
+    @test restored.claims[restored.work[1]].answers===restored.claims[restored.work[2]].answers
+    @test restored.claims[restored.work[1]].answers!==restored.claims[restored.work[3]].answers
+    bad=T.parse_json(T.JSON.json(previous))
+    bad["scoped_digest"]=repeat("0",64)
+    @test_throws ErrorException T.restore_scalar(bad)
+end
+
 @testset "Absent relation subscription invalidates exactly when its table appears" begin
     scope = T.RelationScope("episode","frame","interpretation","public","before")
     context = T.RelationEvaluation(scope,Dict("e"=>1),2)
@@ -217,7 +254,9 @@ end
 @testset "Content-addressed scientific snapshots verify chunks, ordering and full state" begin
     mktempdir() do dir
         store = T.RunStore(dir)
-        bytes = UInt8[mod(div(i,13)+7i,251) for i in 1:800000]
+        # Force multiple chunks even when this periodic input never hits
+        # the rolling boundary before the current one-MiB maximum.
+        bytes = UInt8[mod(div(i,13)+7i,251) for i in 1:1_200_000]
         record=T.parse_json(T.JSON.json(T.write_cognitive_owner(store,bytes)))
         @test T.read_cognitive_owner(store,record)==bytes
         original=Set(readdir(joinpath(dir,"blobs")))
