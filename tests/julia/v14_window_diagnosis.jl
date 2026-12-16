@@ -85,7 +85,7 @@ end
     ticket=T.receipt_dispatch_inputs(decision,"digest","before",nothing,choice)
     compact=Base.structdiff(q,(;output_reads=nothing,qualification_origin=nothing))
     rows=T.settle_construction_consumers!(knowledge,[(claims=[compact],)],[(query_ref="query",status=:supported)],
-        event,"new-group",ticket.decision_record,();groups=Dict())
+        event,"new-group",ticket.decision_record,();groups=Dict("old"=>"old-group","new"=>"new-group"))
     @test only(rows).problem==lineage.problem && only(rows).proof==lineage.proof
     @test only(rows).purpose==:prediction && only(rows).status==:supported
     @test index.owners["problem"].origin.status==:adopted

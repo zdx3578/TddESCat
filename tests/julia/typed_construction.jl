@@ -185,15 +185,21 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=(),tr
     training=first(only(child.rule.effects).output_relation.sources)
     parent_relation=only(parent.rule.effects).output_relation
     parent_source=first(parent_relation.sources)
-    groups=Dict(repeated.example.event=>training,ancestor_repeat.example.event=>parent_source)
+    groups=Dict(ref=>ref for ref in keys(sequences))
+    groups[repeated.example.event]=training
+    groups[ancestor_repeat.example.event]=parent_source
     prediction_training=isnothing(training_directory) ? nothing : T.typed_prediction_training_reader(training_directory)
     if !isnothing(prediction_training)
         check_projected_effect_qualification(child,parent_source,prediction_training)
     end
     function decide(k,r;live=true,attempts=Dict(),ancestry=prediction_training)
-        return T.ranked_public_actions(k,r.origin.observation,[r.example.previous_action],attempts,1;
+        decision=T.ranked_public_actions(k,r.origin.observation,[r.example.previous_action],attempts,1;
             guard_source=r.example.before_ref,sequence_by_event=live ? sequences : nothing,
             confirmation_groups=live ? groups : nothing,prediction_training=live ? ancestry : nothing,trace_effect_choices=true)
+        for item in decision.ranked, f in item.forecasts, q in f.claims, ref in q.reads
+            get!(groups,ref,ref)
+        end
+        return decision
     end
     motion_item(decision)=only(r for r in decision.ranked if r.action==Dict("id"=>1))
     function claims(decision)
@@ -471,13 +477,17 @@ function check_projected_effect_qualification(model,parent_source,prediction_tra
         model.condition,model.counterexamples,model.unknown,model.meter_scopes)
     knowledge=T.OnlineKnowledge()
     knowledge.active=[active]
-    groups=Dict(repeat.example.event=>parent_source)
+    groups=Dict(repeat.example.event=>parent_source,support.example.event=>support.example.event,
+        refutation.example.event=>refutation.example.event)
     sequences=Dict(repeat.example.event=>2,support.example.event=>4,refutation.example.event=>6)
     evidence=(;confirmation_groups=groups,sequence_by_event=sequences,prediction_training)
     rank(r,effect_evidence;composing=false)=T.ranked_public_actions(knowledge,r.origin.observation,history,Dict(),0;
         guard_source=T.GuardQueryFrame(r.example.before_ref,r.example.before),composing,effect_evidence...)
     function settle(r,effect_evidence)
         item=only(rank(r,effect_evidence).ranked)
+        for g in item.forecasts, q in g.claims, ref in q.reads
+            get!(groups,ref,ref)
+        end
         boundary=T.receipt_query_boundary(r.origin.observation,r.result.observation)
         frame=last(r.result.observation.frames)
         T.settle_effect_queries!(knowledge,item.forecasts,frame,r.trial.effects,T.public_components(frame);
@@ -721,9 +731,11 @@ function check_prepared_residual(knowledge,held,examples,proof;branching=false)
     end
     final=observe!(last(held.result.observation.frames),1,[1,2])
     effects=T.observed_effects(after,final)
+    source_groups=Dict(ref=>ref for g in terminal.item.forecasts for q in g.claims for ref in q.reads)
+    source_groups[effects.event_id]="terminal-confirmed"
     checks=T.settle_effect_queries!(knowledge,terminal.item.forecasts,last(final.observation.frames),effects,
         T.public_components(last(final.observation.frames));boundary=T.receipt_query_boundary(after.observation,final.observation),
-        before_frame=target,confirmation_groups=Dict(),residual_omission_queries=Set(terminal.contract.queries),learn=false)
+        before_frame=target,confirmation_groups=source_groups,residual_omission_queries=Set(terminal.contract.queries),learn=false)
     settlement=T.settle_service!(terminal.service,terminal.ticket,final.event;checks,observations=(;public=public_result(final)))
     @test only(r for r in settlement.questions if r.question==terminal.contract.question).reason==:residual_omission_observed
     packet=get(ENV,branching ? "TD_TEST_BRANCHED_RESIDUAL" : "TD_TEST_PREPARED_RESIDUAL",nothing)
@@ -809,7 +821,12 @@ end
             return T.candidate_evaluation(active,before,components,T.enclosure_pairs(components),r.example.command,[0];
                 source=r.example.before_ref,components=T.color_components(before))
         end
-        function feedback(r;confirmation_groups=nothing,learn=true,readable=true)
+        function fixture_sources(forecasts,r,aliases)
+            groups=Dict(ref=>ref for g in forecasts for q in g.claims for ref in q.reads)
+            groups[r.example.event]=r.example.event
+            return merge(groups,aliases)
+        end
+        function feedback(r;confirmation_groups=Dict(),learn=true,readable=true)
             predicted=forecast(r)
             before=r.example.before
             groups=T.public_components(before)
@@ -836,6 +853,7 @@ end
             response=r.result.observation
             boundary=T.receipt_query_boundary(r.origin.observation,response)
             readable || (boundary=merge(boundary,(reason=:level_boundary,)))
+            confirmation_groups=fixture_sources(compact.forecasts,r,confirmation_groups)
             checks=T.settle_effect_queries!(checkpoint,compact.forecasts,last(response.frames),r.trial.effects,
                 T.public_components(last(response.frames));boundary,before_frame=before,confirmation_groups,learn)
             return (;predicted,group,checks,values)
@@ -904,6 +922,7 @@ end
             recovered=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(dispatch))))
             boundary=T.receipt_query_boundary(before,after)
             readable || (boundary=merge(boundary,(reason=:level_boundary,)))
+            groups=fixture_sources(recovered.item.forecasts,r,groups)
             checks=T.settle_effect_queries!(experiments,recovered.item.forecasts,last(after.frames),r.trial.effects,
                 T.public_components(last(after.frames));boundary,before_frame=last(before.frames),
                 residual_omission_queries=Set(contract.queries),remember_residual_omissions=true,confirmation_groups=groups)
