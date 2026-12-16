@@ -266,7 +266,16 @@ function context_transfer_offers(agenda,obs,decision,before;until_observed=false
     return offers
 end
 
-function context_transfer_readings(contracts,pattern,groups,event,action;agenda=nothing,retain=false)
+function context_source_review(groups,event,training,actual,expected)
+    source=assess_source_independence(groups,event,training)
+    outcome=isnothing(actual) ? :unread : isnothing(expected) ? :measurement :
+        expected==actual ? :agreement : :conflict
+    review=outcome==:unread ? :repeat_read : source.status==:separate ? nothing :
+        outcome==:conflict ? :recheck_conflict : source.status==:unknown ? :resolve_sources : :independent_repeat
+    return (;source,outcome,review)
+end
+
+function context_transfer_readings(contracts,pattern,groups,event,action;agenda=nothing,retain=false,source_review=true)
     results=Dict{String,NamedTuple}()
     for c in contracts
         q=get(c,:public_query,nothing)
@@ -278,11 +287,15 @@ function context_transfer_readings(contracts,pattern,groups,event,action;agenda=
             error("Context experiment changed its public source")
         observed=context_readout(pattern)
         actual=isnothing(observed) ? nothing : observed.detail
-        outside=outside_confirmation_sources(groups,event,o.material.training)
-        reason=isnothing(actual) ? :context_unread : !outside ? :context_training_group :
+        assessed=context_source_review(groups,event,o.material.training,actual,o.expected)
+        outside=assessed.source.status==:separate
+        reason=isnothing(actual) ? :context_unread :
+            !outside && source_review ? (assessed.source.status==:unknown ? :context_missing_sources : :context_overlap) :
+            !outside ? :context_training_group :
             isnothing(o.expected) && retain ? :context_measured :
             actual==o.expected ? :context_supported : :context_refuted
         evidence=(;o.definition,actual,outside)
+        source_review && (evidence=merge(evidence,assessed))
         revision=nothing
         if reason in (:context_refuted,:context_measured) && !isnothing(agenda)
             rows=context_prefix(agenda,event)
@@ -290,7 +303,7 @@ function context_transfer_readings(contracts,pattern,groups,event,action;agenda=
             evidence=merge(evidence,(revision=(;retired=o.definition,cutoff=event,revision...),))
         end
         retain && register_context!(agenda.transitions.dependencies,o,reason,event,revision)
-        results[c.question]=(;status=isnothing(actual) ? :pending : :resolved,reason,observed=evidence)
+        results[c.question]=(;status=isnothing(actual) || source_review && !outside ? :pending : :resolved,reason,observed=evidence)
     end
     return results
 end

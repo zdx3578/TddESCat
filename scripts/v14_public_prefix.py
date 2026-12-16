@@ -554,11 +554,36 @@ def tracks_cognitive_closure(public):
     return True
 
 
+def check_pending_order(diagnosis, original, later=None):
+    used = diagnosis.get("last_consumptions", [])
+    retired = {r["id"] for r in used}
+    eligible = {r["id"]: r for r in original}
+    if (diagnosis.get("request_order_version") != 1 or len(retired) != len(used)
+            or len(eligible) != len(original)
+            or any(not all(eligible.get(r["id"], {}).get(k) == r[k] for k in ("window", "owner")) for r in used)
+            or not retired <= set(diagnosis["retired_requests"])
+            or later is not None and later[:len(used)] != used
+            or diagnosis["pending_requests"] != [r for r in original if r["id"] not in retired]):
+        raise ValueError("Changed diagnosis request order or consumption")
+    return used
+
+
 def committed_action_verdicts(public, head, *, observations=None):
     verdicts = {}
     cursor = head
+    path = Path("learning/session.json")
+    stable = json.loads(read_public_file(public, path)[0]).get("request_order_version", 0) if (public/path).is_file() else 0
+    if type(stable) is not int or stable not in (0, 1):
+        raise ValueError("Unknown diagnosis request ordering")
+    prev_ref = later = None
     while cursor is not None:
         epoch = json.loads(public_blob(public,cursor))
+        current = epoch.get("self_diagnosis")
+        if stable and current is not None:
+            if current["record"] != prev_ref:
+                prev_ref, later = current["record"], None
+                original = json.loads(public_blob(public, prev_ref))["pending_requests"]
+            later = check_pending_order(current, original, later)
         progress = epoch.get("cognitive_progress") or {}
         legacy = "closed" not in progress
         rows = progress.get("closed", ())

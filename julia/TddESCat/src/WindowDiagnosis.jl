@@ -484,6 +484,7 @@ function settled_diagnosis_requests(store,progress,old;preservation_feedback_ver
     (isnothing(old) || isempty(old["pending_requests"])) && return old
     consumed=NamedTuple[]
     outstanding=Dict(r["id"]=>r for r in old["pending_requests"])
+    length(outstanding)==length(old["pending_requests"]) || error("Duplicate window request")
     if any(r->r["owner"] in ("construction","history","preservation"),values(outstanding))
         for finished in progress.closed
             summary=finalized_window_request_feedback(store,finished)
@@ -522,7 +523,7 @@ function settled_diagnosis_requests(store,progress,old;preservation_feedback_ver
     isempty(consumed) && return old
     retired=sort!(union(String.(old["retired_requests"]),getproperty.(consumed,:id)))
     unpublished=[get(old,"last_consumptions",())...;consumed]
-    return merge(old,Dict("pending_requests"=>[outstanding[k] for k in sort!(collect(keys(outstanding)))],
+    return merge(old,Dict("pending_requests"=>[r for r in old["pending_requests"] if haskey(outstanding,r["id"])],
         "retired_requests"=>retired,"last_consumptions"=>unpublished))
 end
 
@@ -713,7 +714,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     written=time_ns()
     ref=write_blob(store,serialized)
     return (;version,start_step=record.start_step,last_step=n,phase,record=ref,window=identity,
-        record_bytes=length(serialized),publication_ns=Int(time_ns()-written),schedule...)
+        record_bytes=length(serialized),publication_ns=Int(time_ns()-written),request_order_version=1,schedule...)
 end
 
 function available_window_requests(store,digest,enabled)

@@ -2,7 +2,7 @@
 
 from itertools import combinations
 
-from scripts.v14_effect_alternatives import outside_confirmation_sources
+from scripts.v14_effect_alternatives import ConfirmationGroups, outside_confirmation_sources, source_assessment
 from scripts.v14_public_prefix import receipt_boundary
 from tests.bench.v14_computation_process import action_key, canonical
 
@@ -212,7 +212,21 @@ def checked_prediction(query, before, action, receipt, *, version=3, service_ver
     return expected
 
 
-def checked_answer(contract, row, event, prior, response, receipt, prediction, groups, *, version, service_version=1):
+def source_review(groups, event, training, actual, expected):
+    ledger = groups if isinstance(groups, ConfirmationGroups) else ConfirmationGroups(groups)
+    a = source_assessment(ledger, event, training)
+    source = dict(status=a["source_status"], group=ledger.get(event), source_groups=a["source_groups"],
+                  missing=a["missing_sources"], overlap=a["overlapping_sources"])
+    outcome = ("unread" if actual is None else "measurement" if expected is None else
+               "agreement" if actual == expected else "conflict")
+    review = ("repeat_read" if actual is None else None if a["source_outside"] else
+              "recheck_conflict" if actual != expected and expected is not None else
+              "resolve_sources" if source["missing"] and not source["overlap"] else "independent_repeat")
+    return dict(source=source, outcome=outcome, review=review)
+
+
+def checked_answer(contract, row, event, prior, response, receipt, prediction, groups, *, version,
+                   service_version=1, review_sources=False):
     q = contract["question"]
     query = contract["subject"][-1]
     question = dict(kind="context_transfer", window="ordered_receipt", question=q, obligation=query)
@@ -227,6 +241,9 @@ def checked_answer(contract, row, event, prior, response, receipt, prediction, g
     actual = reading and reading["detail"]
     outside = outside_confirmation_sources(groups, event["event_id"], query["material"]["training"])
     observed = dict(definition=query["definition"], actual=actual, outside=outside)
+    if review_sources:
+        observed.update(source_review(groups, event["event_id"], query["material"]["training"], actual, expected))
+        outside = observed["outside"] = observed["source"]["status"] == "separate"
     if version >= 3 and outside and actual is not None and actual != expected:
         revision = (row.get("observed") or {}).get("revision")
         checked_revision(revision, query, event, receipt)
@@ -236,6 +253,8 @@ def checked_answer(contract, row, event, prior, response, receipt, prediction, g
     if actual is None:
         return "pending", "context_unread"
     if not outside:
+        if review_sources:
+            return "pending", "context_overlap" if observed["source"]["overlap"] else "context_missing_sources"
         return "resolved", "context_training_group"
     if expected is None:
         return "resolved", "context_measured"

@@ -161,6 +161,14 @@ end
         rm(confirmed.path)
         settled=T.settled_diagnosis_requests(store,confirmed.progress,old)
         @test isempty(settled["pending_requests"])
+        left=[Dict("owner"=>"construction","id"=>id,"window"=>"previous-window") for id in ["z","c","a"]]
+        ordered=merge(old,Dict("pending_requests"=>[left[1];old["pending_requests"];left[2:end]]))
+        restored=T.parse_json(T.JSON.json(ordered))
+        for route in (ordered,restored)
+            partial=T.settled_diagnosis_requests(store,confirmed.progress,route)
+            @test partial["pending_requests"]==left
+            @test T.settled_diagnosis_requests(store,(;closed=[]),partial)===partial
+        end
         @test [(r.id,r.status) for r in settled["last_consumptions"]]==[
             (construction.id,construction.status),(history.id,history.status)]
         unrelated_proof=(;closed=[merge(only(confirmed.progress.closed),(event="different-event",))])

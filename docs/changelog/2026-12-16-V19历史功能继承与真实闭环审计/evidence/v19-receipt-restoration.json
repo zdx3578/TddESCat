@@ -1,0 +1,384 @@
+{
+  "route-1908": {
+    "confirmed": 21,
+    "restored": [
+      {
+        "event": "e-ed2883667a3840c6-c000000013",
+        "command": "c000000013",
+        "source": "committed_verdict",
+        "step": 11,
+        "response": "296ee4af7a0caead8998ba6e48e863277d00f9f1ced5dd41f01cf23bedf95487",
+        "changes": [
+          76,
+          76,
+          76,
+          76,
+          76,
+          0
+        ],
+        "restoration": {
+          "status": "full",
+          "returned": 76,
+          "phases": [
+            {
+              "phase": 0,
+              "returned": 76
+            },
+            {
+              "phase": 1,
+              "returned": 76
+            },
+            {
+              "phase": 2,
+              "returned": 76
+            },
+            {
+              "phase": 3,
+              "returned": 76
+            },
+            {
+              "phase": 4,
+              "returned": 76
+            },
+            {
+              "phase": 5,
+              "returned": 0
+            }
+          ],
+          "regions": [
+            {
+              "color": 5,
+              "anchor": [
+                1,
+                53
+              ],
+              "size": 76,
+              "returned": 76,
+              "correspondence": "same_footprint"
+            }
+          ]
+        }
+      },
+      {
+        "event": "e-ed2883667a3840c6-c000000019",
+        "command": "c000000019",
+        "source": "committed_verdict",
+        "step": 17,
+        "response": "97bee1cd971ddf51f4d50c4803bc7ec1bf442183a73e359efa222d2c96e2cc89",
+        "changes": [
+          118,
+          118,
+          118,
+          118,
+          118,
+          58
+        ],
+        "restoration": {
+          "status": "partial",
+          "returned": 60,
+          "phases": [
+            {
+              "phase": 0,
+              "returned": 60
+            },
+            {
+              "phase": 1,
+              "returned": 60
+            },
+            {
+              "phase": 2,
+              "returned": 60
+            },
+            {
+              "phase": 3,
+              "returned": 60
+            },
+            {
+              "phase": 4,
+              "returned": 60
+            },
+            {
+              "phase": 5,
+              "returned": 0
+            }
+          ],
+          "regions": [
+            {
+              "color": 5,
+              "anchor": [
+                1,
+                53
+              ],
+              "size": 76,
+              "returned": 36,
+              "correspondence": "unresolved"
+            },
+            {
+              "color": 5,
+              "anchor": [
+                33,
+                9
+              ],
+              "size": 43,
+              "returned": 24,
+              "correspondence": "same_footprint"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "retry-2100": {
+    "confirmed": 19,
+    "restored": [
+      {
+        "event": "e-a80fdd9eafadfe74-c000000013",
+        "command": "c000000013",
+        "source": "committed_verdict",
+        "step": 11,
+        "response": "0416edb53d698472f96ac998d1e1c7e318e509776668b524695cd21cc21bddf5",
+        "changes": [
+          76,
+          76,
+          76,
+          76,
+          76,
+          0
+        ],
+        "restoration": {
+          "status": "full",
+          "returned": 76,
+          "phases": [
+            {
+              "phase": 0,
+              "returned": 76
+            },
+            {
+              "phase": 1,
+              "returned": 76
+            },
+            {
+              "phase": 2,
+              "returned": 76
+            },
+            {
+              "phase": 3,
+              "returned": 76
+            },
+            {
+              "phase": 4,
+              "returned": 76
+            },
+            {
+              "phase": 5,
+              "returned": 0
+            }
+          ],
+          "regions": [
+            {
+              "color": 5,
+              "anchor": [
+                1,
+                53
+              ],
+              "size": 76,
+              "returned": 76,
+              "correspondence": "same_footprint"
+            }
+          ]
+        }
+      },
+      {
+        "event": "e-a80fdd9eafadfe74-c000000019",
+        "command": "c000000019",
+        "source": "committed_verdict",
+        "step": 17,
+        "response": "494e94acebcbdc88ffa7877ecbf568cd65573ccc67db201feef9040dc96979be",
+        "changes": [
+          118,
+          118,
+          118,
+          118,
+          118,
+          58
+        ],
+        "restoration": {
+          "status": "partial",
+          "returned": 60,
+          "phases": [
+            {
+              "phase": 0,
+              "returned": 60
+            },
+            {
+              "phase": 1,
+              "returned": 60
+            },
+            {
+              "phase": 2,
+              "returned": 60
+            },
+            {
+              "phase": 3,
+              "returned": 60
+            },
+            {
+              "phase": 4,
+              "returned": 60
+            },
+            {
+              "phase": 5,
+              "returned": 0
+            }
+          ],
+          "regions": [
+            {
+              "color": 5,
+              "anchor": [
+                1,
+                53
+              ],
+              "size": 76,
+              "returned": 36,
+              "correspondence": "unresolved"
+            },
+            {
+              "color": 5,
+              "anchor": [
+                33,
+                9
+              ],
+              "size": 43,
+              "returned": 24,
+              "correspondence": "same_footprint"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "active-2216": {
+    "confirmed": 11,
+    "restored": [
+      {
+        "event": "e-77bfa7f1139c6492-c000000013",
+        "command": "c000000013",
+        "source": "committed_verdict",
+        "step": 11,
+        "response": "00c4094e339aafee1263dce2da8be7f9f080a94470cba62578be210d65c78f07",
+        "changes": [
+          76,
+          76,
+          76,
+          76,
+          76,
+          0
+        ],
+        "restoration": {
+          "status": "full",
+          "returned": 76,
+          "phases": [
+            {
+              "phase": 0,
+              "returned": 76
+            },
+            {
+              "phase": 1,
+              "returned": 76
+            },
+            {
+              "phase": 2,
+              "returned": 76
+            },
+            {
+              "phase": 3,
+              "returned": 76
+            },
+            {
+              "phase": 4,
+              "returned": 76
+            },
+            {
+              "phase": 5,
+              "returned": 0
+            }
+          ],
+          "regions": [
+            {
+              "color": 5,
+              "anchor": [
+                1,
+                53
+              ],
+              "size": 76,
+              "returned": 76,
+              "correspondence": "same_footprint"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "compact-2305": {
+    "confirmed": 11,
+    "restored": [
+      {
+        "event": "e-607c6e8f4a0a6c3c-c000000013",
+        "command": "c000000013",
+        "source": "committed_verdict",
+        "step": 11,
+        "response": "42a9922782ad6ea66dece70982de44418505bb29a1d5d97ffed6d1b22b319cf8",
+        "changes": [
+          76,
+          76,
+          76,
+          76,
+          76,
+          0
+        ],
+        "restoration": {
+          "status": "full",
+          "returned": 76,
+          "phases": [
+            {
+              "phase": 0,
+              "returned": 76
+            },
+            {
+              "phase": 1,
+              "returned": 76
+            },
+            {
+              "phase": 2,
+              "returned": 76
+            },
+            {
+              "phase": 3,
+              "returned": 76
+            },
+            {
+              "phase": 4,
+              "returned": 76
+            },
+            {
+              "phase": 5,
+              "returned": 0
+            }
+          ],
+          "regions": [
+            {
+              "color": 5,
+              "anchor": [
+                1,
+                53
+              ],
+              "size": 76,
+              "returned": 76,
+              "correspondence": "same_footprint"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

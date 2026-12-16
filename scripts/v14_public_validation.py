@@ -7555,6 +7555,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
 
             expected = checked_answer(c, row, event, prior, response, receipt, prediction, history_groups,
                                       version=decision.get("recursive_discovery_version", 0),
+                                      review_sources=decision.get("context_source_version") == 1,
                                       service_version=decision["task_arbitration"].get("revision_service_version", 1))
         elif source == "relation" and c["reason"] == "test_context_suffix":
             from scripts.v19_discovery import checked_suffix_answer
@@ -12701,6 +12702,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             decision, prediction = read_public_decision_and_prediction(public, command + ".json", decision_bytes=decision_bytes)
             checked_action_object_contract_version(decision, action_object_version)
             check_stability_dispatch(decision, stability_version)
+            source_review = closure_session.get("context_source_version", 0)
+            if (type(source_review) is not int or source_review not in (0, 1)
+                    or type(decision.get("context_source_version", 0)) is not int
+                    or decision.get("context_source_version", 0) != source_review
+                    or source_review and closure_session.get("confirmation_source_version") != 1):
+                raise ValueError("Unversioned context source review")
             proof_version = closure_session.get("control_object_proof_version", 0)
             if (type(proof_version) is not int or proof_version not in (0, 1) or
                     type(decision.get("control_object_proof_version", 0)) is not int or

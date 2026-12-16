@@ -11,6 +11,21 @@ from tests.bench.v14_computation_process import canonical
 
 
 class ContextTests(unittest.TestCase):
+    def test_sources_and_unpaid_remaining_order(self):
+        from scripts.v19_context import source_review
+        from scripts.v14_public_prefix import check_pending_order
+
+        review = source_review({"e": "g", "x": "g"}, "e", ["initial", "x"], 0, 1)
+        self.assertEqual((review["source"]["status"], review["source"]["missing"], review["review"]),
+                         ("overlap", ["initial"], "recheck_conflict"))
+        self.assertEqual(source_review({"e": "g"}, "e", ["initial"], 0, 0)["review"], "resolve_sources")
+        r = [dict(id=i, owner="construction", window="w") for i in ("z", "done", "a")]
+        state = dict(request_order_version=1, pending_requests=r[::2], retired_requests=["done"], last_consumptions=[r[1]])
+        self.assertEqual(check_pending_order(state, r), [r[1]])
+        for bad in (dict(pending_requests=r[::-2]), dict(last_consumptions=[]), dict(retired_requests=[])):
+            with self.assertRaises(ValueError):
+                check_pending_order(dict(state, **bad), r)
+
     def test_revision_protection_is_limited_to_current_service(self):
         from scripts.v19_context import revision_continuations
 

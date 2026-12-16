@@ -354,6 +354,33 @@ def declaration_pressure(row):
     return results
 
 
+def phase_restoration(before, frames, regions, observed, readable):
+    """Identify a restored public footprint. Occlusion never proves object identity."""
+    if not readable:
+        return dict(status="incomparable", returned=None, phases=None, regions=None)
+    from tests.bench.v14_numeric_process import components
+    final = frames[-1]
+    restored = set()
+    phases = []
+    for frame, phase in zip(frames, observed["phases"], strict=True):
+        hits = {(x, y) for y, (a, b, c) in enumerate(zip(before, frame, final, strict=True))
+                for x, (i, j, k) in enumerate(zip(a, b, c, strict=True)) if i != j and i == k}
+        if len(hits) != phase["returned_by_final"]:
+            raise ValueError("Frame cost disagrees with the indexed receipt")
+        restored.update(hits)
+        phases.append(dict(phase=phase["phase"], returned=len(hits)))
+    end = set(components(final))
+    matches = []
+    for color, cells in regions:
+        recovered = cells & restored
+        if recovered:
+            matches.append(dict(color=color, anchor=min(cells), size=len(cells), returned=len(recovered),
+                                correspondence="same_footprint" if (color, cells) in end else "unresolved"))
+    status = "none" if not restored else "full" if before == final else "partial"
+    return dict(status=status, returned=len(restored), phases=phases,
+                regions=sorted(matches, key=lambda r: r["anchor"]))
+
+
 def action_frame_cost(event, prior, response):
     """One actual intervention. Indexed frames share this intervention's evidence."""
     from scripts.v14_public_prefix import window_public_observation
@@ -370,6 +397,7 @@ def action_frame_cost(event, prior, response):
                 colors=len({c for c, _ in regions}), before_regions=len(regions),
                 before_shapes=len({shape(c, cells) for c, cells in regions}),
                 after_regions=len(components(after)), changed_from_before=changes,
+                restoration=phase_restoration(before, response["frame"], regions, observed, status == "readable"),
                 final_changed_pixels=changes[-1],
                 max_changed_over_predecessor=max(changes) if status == "readable" else None)
 
@@ -419,6 +447,8 @@ def diagnose_expansion(rows):
         if frame and frame["status"] == "readable":
             if frame["final_changed_pixels"] == 0 and frame["max_changed_over_predecessor"] > 0:
                 review.append("verify_transient_return")
+            elif frame.get("restoration", {}).get("status") == "partial":
+                review.append("verify_partial_return")
             if (previous_frame and previous_frame["status"] == "readable"
                     and previous_frame["response"] == frame["before_response"]
                     and previous > 0 and queries > previous and absent * 2 > queries

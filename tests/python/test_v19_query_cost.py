@@ -101,15 +101,25 @@ class QueryCostTests(unittest.TestCase):
         reply = dict(before, frame=[flash, base])
         row = action_frame_cost(event, before, reply)
         self.assertEqual(row["changed_from_before"], [1, 0])
+        self.assertEqual(row["restoration"]["status"], "full")
+        partial = action_frame_cost(dict(event, frame_shapes=[[2, 3]]*3), before,
+                                    dict(reply, frame=[flash, flash, [[2, 0, 1], [0, 0, 0]]]))["restoration"]
+        self.assertEqual((partial["status"], partial["returned"]), ("partial", 1))
+        self.assertEqual([p["returned"] for p in partial["phases"]], [1, 1, 0])
+        self.assertEqual(partial["regions"][0]["correspondence"], "same_footprint")
+        merged = action_frame_cost(event, before, dict(reply, frame=[flash, [[2, 2, 2], [0, 0, 0]]]))
+        self.assertEqual(merged["restoration"]["regions"][0]["correspondence"], "unresolved")
         self.assertEqual((row["before_regions"], row["before_shapes"]), (3, 2))
         self.assertEqual((row["final_changed_pixels"], row["max_changed_over_predecessor"]), (0, 1))
         single = action_frame_cost(dict(event, frame_shapes=[[2, 3]]), before, dict(reply, frame=[flash]))
         self.assertEqual(single["changed_from_before"], [1])
+        self.assertEqual(single["restoration"]["status"], "none")
         for changed, status in [(dict(full_reset=True), "reset"), (dict(guid="b"), "different_session"),
                                 (dict(levels_completed=3), "level_boundary"), (dict(state="WIN"), "terminal"),
                                 (dict(game_id="c"), "different_game")]:
             row = action_frame_cost(event, before, dict(reply, **changed))
             self.assertEqual(row["status"], status)
+            self.assertEqual(row["restoration"]["status"], "incomparable")
             self.assertEqual(row["changed_from_before"], [None, None])
             self.assertIsNone(row["max_changed_over_predecessor"])
         row = action_frame_cost(dict(event, frame_shapes=[[1, 1], [2, 3]]), before,

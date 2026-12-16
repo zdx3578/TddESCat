@@ -1118,7 +1118,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(rebound_responses) || (public_results=merge(public_results,(;rebound_responses)))
     transfers=context_transfer_readings(contracts,after_regions.pattern,confirmations.seen,event["event_id"],
         resulting.observation.action;agenda=get(decision_record,"recursive_discovery_version",0)>=3 ? relations : nothing,
-        retain=get(decision_record,"recursive_discovery_version",0)>=4)
+        retain=get(decision_record,"recursive_discovery_version",0)>=4,
+        source_review=get(decision_record,"context_source_version",0)==1)
     isempty(transfers) || (public_results=merge(public_results,(;context_transfers=transfers)))
     if get(decision_record,"recursive_discovery_version",0)>=5 && !frozen
         programs=history_program_readings!(relations.transitions.dependencies,contracts,after_regions.pattern,

@@ -790,6 +790,8 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
                 record = check["question_settlement"]["questions"]
                 reading = next(r["observed"] for r in record if r["question"] == q)
                 details.update(outside=reading["outside"], actual=reading["actual"])
+                if "source" in reading:
+                    details.update(source=reading["source"], outcome_read=reading["outcome"], review=reading["review"])
             if "rebound" in query:
                 details.update(rebound=query["rebound"])
             owner = canonical([material["input"], material["command"]])

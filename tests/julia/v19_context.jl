@@ -60,6 +60,15 @@ using Test, TddESCat
     @test scheduled.question==T.semantic_hash(["relation",["context_transfer",refined.definition,refined.key]])
     @test T.context_transfer_readings(contracts,nothing,nothing,"res",action)[scheduled.question].reason==:context_unread
     @test_throws ErrorException T.context_transfer_readings(contracts,nothing,nothing,"res",Dict("id"=>1))
+    genuine=T.ReceiptPattern("res",refined.before,0,:continuous,[edits],counts,counts)
+    group=Dict("res"=>"test",last(refined.material.training)=>"test")
+    conflict=T.context_transfer_readings(contracts,genuine,group,"res",action)[scheduled.question]
+    @test conflict.status==:pending && conflict.reason==:context_overlap
+    @test conflict.observed.outcome==:conflict && conflict.observed.review==:recheck_conflict
+    @test !isempty(conflict.observed.source.missing) && !conflict.observed.outside
+    pending=T.context_transfer_readings(contracts,genuine,Dict("res"=>"test"),"res",action)[scheduled.question]
+    @test pending.reason==:context_missing_sources && pending.observed.source.missing==refined.material.training
+    @test T.context_source_review(Dict("res"=>"test","x"=>"t"),"res",["x"],1,1).review===nothing
     empty!(rows)
     for (precursor,answer) in [(1,"A"),(3,"B"),(1,nothing)]
         add(precursor,"pre";input="w")
