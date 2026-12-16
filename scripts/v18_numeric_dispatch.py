@@ -350,7 +350,7 @@ def check_envelope(record, rows, proofs):
             "Numerical guard envelope omitted, reordered or replaced original proofs or training rows")
 
 
-def count_image_reads(view, effect, fragment):
+def count_image_reads(view, effect, fragment, *, lineage=None):
     """Rebuild each formula's inputs from its assessed rows, guard and role definitions."""
     frontier = view.struct(effect[9], "ScalarFrontier", 15)
     language = view.value(frontier[14])
@@ -376,18 +376,31 @@ def count_image_reads(view, effect, fragment):
         require(key not in checked and rows.keys() == answers.keys() and "positive" in answers.values()
                 and "counterexample" not in answers.values(), "Unqualified frozen count expression")
         reads = {r for event, row in rows.items() if answers[event] in ("positive", "outside") for r in row["reads"]}
+        origins = {"training": reads.copy()} if lineage is not None else None
         roles = set(expr["ports"]) | {name for name, _ in expr["guard"]}
         proof = claim.get("numeric_cover")
         if proof is not None and next(iter(rows.values()))["guard_input"]["instance"] == current:
             roles.update(name for name, _ in view.value(view.named(proof)["literals"]))
             for row in rows.values():
                 reads.update(row["reads"])
+                if origins is not None:
+                    origins["training"].update(row["reads"])
                 for meter in row["guard_input"]["meters"]:
-                    reads.update((meter["face"]["source"], meter["calibrated_at"]))
+                    source = meter["face"]["source"], meter["calibrated_at"]
+                    reads.update(source)
+                    if origins is not None:
+                        origins.setdefault("calibration", set()).update(source)
         for name in roles & language.keys():
             reads.update(language[name]["reads"])
+            if origins is not None:
+                origins.setdefault("roles", set()).update(language[name]["reads"])
         require(reads and reads == recorded[key], "Count expression lost or borrowed training evidence")
-        checked[key] = portfolio if any(k.startswith("display/") for k, _ in expr["guard"]) else reads
+        display = any(k.startswith("display/") for k, _ in expr["guard"])
+        checked[key] = portfolio if display else reads
+        if origins is not None:
+            if display:
+                origins["display_portfolio"] = portfolio
+            lineage[key] = origins
     require(recorded.keys() == checked.keys(), "Count expression missing from the dispatched frontier")
     return portfolio, checked
 
