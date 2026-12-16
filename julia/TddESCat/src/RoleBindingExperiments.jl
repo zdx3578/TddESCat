@@ -190,6 +190,8 @@ function role_control_target(probe)
         sort!(push!(setdiff(premise.anchors,[origin]),motion.destination))
     end
     target=(;binding=probe.scope,origin,expected)
+    read=get(get(probe,:action_object,(;)),:read,nothing)
+    isnothing(read) || (target=merge(target,(interpretation=(;read.unit,read.version),)))
     hasproperty(probe,:residual) || return target
     child=probe.residual
     actual=child.material.answers[only(findall(==(origin),child.material.origins))]

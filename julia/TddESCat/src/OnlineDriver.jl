@@ -1502,6 +1502,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         isnothing(diagnosis_request) || (decision_record["window_construction_request"]=diagnosis_request)
         action_object_contract_version>=5 && (decision_record["action_object_contract_version"]=action_object_contract_version)
         action_object_stability_version==1 && (decision_record["action_object_stability_version"]=1)
+        get(session_contract,"control_object_proof_version",0)==1 && (decision_record["control_object_proof_version"]=1)
         history_input_carrier_version==2 && (decision_record["history_input_carrier_version"]=2)
         history_projection_version>=1 && (decision_record["history_projection_version"]=history_projection_version)
         receipt_endpoint_reuse_version!=0 && (decision_record["receipt_endpoint_reuse_version"]=receipt_endpoint_reuse_version)

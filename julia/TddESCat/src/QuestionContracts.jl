@@ -332,7 +332,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
                 error("Survey service changed its original viewpoint or command")
             record=merge(record,(;spatial_probe))
         end
-        push!(result,record)
+        push!(result,freeze_control_object(record))
     end
     check_served_contracts(arbitration.served,result,item.action,before_ref)
     return result

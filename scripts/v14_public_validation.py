@@ -12701,6 +12701,11 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             decision, prediction = read_public_decision_and_prediction(public, command + ".json", decision_bytes=decision_bytes)
             checked_action_object_contract_version(decision, action_object_version)
             check_stability_dispatch(decision, stability_version)
+            proof_version = closure_session.get("control_object_proof_version", 0)
+            if (type(proof_version) is not int or proof_version not in (0, 1) or
+                    type(decision.get("control_object_proof_version", 0)) is not int or
+                    decision.get("control_object_proof_version", 0) != proof_version or proof_version and not stability_version):
+                raise ValueError("Invalid object control proof version")
             verify_endpoint_reuses = receipt_endpoint_reuse_at_dispatch(decision, closure_session)
             check = json.loads((public / "checks" / (command + ".json")).read_bytes())
             check = expand_effect_verdicts(check, decision.get("effect_declarations", ()),
@@ -13287,6 +13292,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 residual_omission_history.update(residual_omission_probe(declared_by_ref[q])["scope"]
                     for q, reading in residual_omission_readings.items() if reading["actual"] is not None)
             role_control_withdrawals=checked_shared_role_control(decision,check,role_bindings,control_grants)
+            if proof_version:
+                from scripts.v14_control_qualification import retire_object_controls
+                retire_object_controls(control_grants, check["action_object_unit"])
             if discovery_version >= 5 and discovery_step is not None and not closure_session.get("frozen"):
                 from scripts.v19_control_lineages import control_step
                 settled_scopes = scoped_controls or ({} if scoped_control is None else

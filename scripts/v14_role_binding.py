@@ -170,7 +170,7 @@ def role_validation(trials, state):
     return dict(origin=state["possible"][0], reads=reads) if reads else None
 
 
-def role_control_definition(probe, prior, previous_action):
+def role_control_definition(probe, prior, previous_action, *, object_version=False):
     premise, origin = probe["premise"], probe["validation"]["origin"]
     case, = [c for c in premise["cases"] if c["origin"] == origin and c["forecast"] == "predicted"]
     if "joint" in premise:
@@ -181,6 +181,9 @@ def role_control_definition(probe, prior, previous_action):
                    previous=[previous_action["id"], previous_action.get("x", -1), previous_action.get("y", -1)],
                    history=None)
     target = dict(binding=probe["scope"], origin=origin, expected=expected)
+    read = (probe.get("action_object") or {}).get("read")
+    if object_version and read is not None:
+        target["interpretation"] = dict(unit=read["unit"], version=read["version"])
     if "residual" in probe:
         child = probe["residual"]
         material = child["material"]
@@ -301,7 +304,8 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
         if previous["distinct_groups"] and (action_object is None or action_object["read"] is not None):
             if control_grants is None:
                 raise ValueError("Motion-role control has no scoped qualification registry")
-            definition = role_control_definition(probe, prior, receipt(before_ref)[0]["action"])
+            definition = role_control_definition(probe, prior, receipt(before_ref)[0]["action"],
+                object_version=decision.get("control_object_proof_version") == 1)
             control_scope = digest(definition)
             old_control = control_grants.get(control_scope)
             if old_control is not None and old_control["withdrawn"]:

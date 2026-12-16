@@ -411,9 +411,9 @@ function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=
         isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases)))
         required=[ref;[p.definition_version for p in d.ports if p.kind==:effect];
             [p.version for p in d.ports if p.kind==:endpoint]]
-        if length(alternatives)>1
+        if !isempty(alternatives)
             paths=unique([sort!(unique([required;source])) for source in alternatives])
-            length(paths)>1 && (owner=merge(owner,(proof_paths=paths,)))
+            owner=merge(owner,(proof_paths=paths,))
         end
         register_consumer!(index,use.scope,owner;reads=[required;training])
         record_learning_change!(changes,ref,"control_qualification",use.question,use.scope,
@@ -435,6 +435,55 @@ function settle_control_use!(index,use,before,after,event,prior_sequence,confirm
     use.grant==active_control_grant(index,use.scope) || error("Control qualification changed after dispatch")
     evidence=evaluate_control_use(use,before,after,event,prior_sequence,confirmation_groups;options...)
     return apply_control_evidence!(index,use,evidence,event;changes=learning_changes,learn)
+end
+
+# A role or phase reader is part of the frozen purpose. Recover its identity
+# from the question, never from the set of answers that happened to arrive.
+function control_object_requirement(c)
+    probe=get(c,:role_binding_probe,nothing)
+    joint=!isnothing(probe) && hasproperty(probe.premise,:joint)
+    read=joint ? get(get(probe,:action_object,(;)),:read,nothing) : get(c,:action_object_read,nothing)
+    if isnothing(read)
+        return joint ? (;kind=:joint_role,missing=true) : nothing
+    end
+    return (;kind=joint ? :joint_role : :phase,missing=false,read.source,read.unit,read.version,
+        read.scope,read.before_ref,read.action)
+end
+
+function freeze_control_object(c)
+    hasproperty(c,:control_use) || return c
+    requirement=control_object_requirement(c)
+    return isnothing(requirement) ? c : merge(c,(control_use=merge(c.control_use,(;object_requirement=requirement)),))
+end
+
+function control_object_path(index,use,event,stability)
+    r=get(use,:object_requirement,nothing)
+    target=use.definition.target
+    if hasproperty(target,:interpretation)
+        (isnothing(r) || r.missing) && return nothing
+        target.interpretation==(;r.unit,r.version) && r.scope==target.binding ||
+            error("Control scope changed its object generation")
+    end
+    isnothing(r) && return String[]
+    (r.missing || isnothing(stability)) && return nothing
+    r.before_ref==use.before_ref==event["before_ref"] && r.action==event["action"] ||
+        error("Control object changed its frozen prefix")
+    rows=filter(row->row.question==use.question,stability.rows)
+    length(rows)==1 || return nothing
+    row=only(rows)
+    row.event==event["event_id"] && row.source==r.source && row.version==r.version &&
+        row.scope==r.scope && row.action==r.action || error("Detached control object interpretation")
+    row.source_outside && row.result=="supported" && isempty(row.missing) || return nothing
+    id="action-object-read/"*semantic_hash([row.event,use.question,r.unit,r.version])
+    row.consumer==id || error("Wrong control object reader")
+    hit=get(index.owners,id,nothing)
+    (isnothing(hit) || id in index.invalid || r.version in index.invalid) && return nothing
+    x=hit.origin
+    x.kind==:action_object_interpretation_read && x.question==use.question && x.event==row.event &&
+        x.response_blob==event["response_blob"] && x.version==r.version && x.unit==r.unit &&
+        x.source==r.source && x.scope==r.scope && x.result=="supported" && !hasproperty(x,:withdrawn_at) &&
+        r.version in hit.reads || error("Broken interpretation proof for control")
+    return [r.version,id]
 end
 
 function control_source_outside(groups,ref,training,grant,aliases,stability)
@@ -475,6 +524,9 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
         aliases=[r.use.question for r in rows]
         training=sort!(unique([ref for r in rows for ref in r.use.training]))
         outside=control_source_outside(groups,event["event_id"],training,primary.use.grant,aliases,stability)
+        object_paths=[control_object_path(index,r.use,event,stability) for r in rows]
+        outside &= all(!isnothing,object_paths)
+        alternatives=[union(r.use.training,something(path,String[])) for (r,path) in zip(rows,object_paths)]
         compatible=all(r->r.use.definition==primary.use.definition && r.use.ports==primary.use.ports &&
             r.evidence.result==primary.evidence.result && r.evidence.ports==primary.evidence.ports,rows)
         evidence=merge(primary.evidence,(;source_outside=outside))
@@ -492,7 +544,7 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
                 withdrawal=isnothing(previous.grant) ? nothing : revoke)
         else
             apply_control_evidence!(index,primary.use,evidence,event;changes=learning_changes,
-                learn=learn && compatible,aliases,training,alternatives=[r.use.training for r in rows])
+                learn=learn && compatible,aliases,training,alternatives)
         end
         changed=something(change.admitted,change.rejection,change.withdrawal,(;))
         change_ref=isempty(changed) ? nothing : response_digest(changed)

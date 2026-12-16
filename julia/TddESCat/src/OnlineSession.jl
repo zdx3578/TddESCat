@@ -1159,6 +1159,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         strict_joint_receipt=control_version>=2)
     control_answers_by_question=Dict{String,NamedTuple}()
     if multiple_controls
+        for c in control_contracts
+            get(c.control_use,:object_requirement,nothing)==control_object_requirement(c) ||
+                error("Missing frozen object requirement for control")
+        end
         control_answers_by_question=settle_control_uses!(knowledge.dependencies,[c.control_use for c in control_contracts],
             obs,resulting.observation,event,entry.event["sequence"],confirmations.seen;
             stability=isnothing(prepared_object) ? nothing : prepared_object.stability,

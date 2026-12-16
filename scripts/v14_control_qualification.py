@@ -1159,6 +1159,60 @@ def check_selected_goal_feedback(decision, check, target, status, ref, result):
         raise ValueError("Public goal invalidated a step without a confirmed counterexample")
 
 
+def object_control_path(contract, check, event):
+    """Independently reconstruct the required binding from a frozen purpose."""
+    use = contract["control_use"]
+    probe = contract.get("role_binding_probe") or {}
+    joint = "joint" in probe.get("premise", {})
+    read = (probe.get("action_object") or {}).get("read") if joint else contract.get("action_object_read")
+    requirement = None
+    if joint or read is not None:
+        requirement = dict(kind="joint_role" if joint else "phase", missing=read is None)
+        if read is not None:
+            requirement.update({k: read[k] for k in ("source", "unit", "version", "scope", "before_ref", "action")})
+    if use.get("object_requirement") != requirement:
+        raise ValueError("Changed mandatory object binding")
+    target = use["definition"]["target"]
+    if requirement is None:
+        if "interpretation" in target:
+            raise ValueError("Missing joint object question")
+        return ()
+    if read is None:
+        return None
+    if (read["before_ref"] != event["before_ref"] or read["action"] != event["action"] or
+            joint and (target.get("interpretation") != dict(unit=read["unit"], version=read["version"])
+                       or read["scope"] != target["binding"])):
+        raise ValueError("Object control changed its prefix or generation")
+    unit = check["action_object_unit"]
+    question = contract["question"]
+    rows = [r for r in unit["stability"]["rows"] if r["question"] == question]
+    if len(rows) != 1:
+        raise ValueError("Missing or repeated required stability answer")
+    row = rows[0]
+    if (row["event"] != event["event_id"] or any(row[k] != read[k] for k in ("source", "scope", "version", "action"))):
+        raise ValueError("Detached stable object answer")
+    if row["missing"] or not row["source_outside"] or row["result"] != "supported":
+        return None
+    consumer = row["consumer"]
+    readers = [r for r in unit["interpretation_uses"] if r["consumer"] == consumer]
+    if (len(readers) != 1 or readers[0]["response_blob"] != event["response_blob"] or
+            any(readers[0][k] != row[k] for k in ("event", "question", "source", "scope", "version", "result")) or
+            readers[0]["unit"] != read["unit"]):
+        raise ValueError("Missing original object reader")
+    return read["version"], consumer
+
+
+def retire_object_controls(registry, unit):
+    withdrawn = {w["consumer"] for r in unit["revisions"] for w in r.get("withdrawals", ())}
+    if not withdrawn:
+        return
+    for row in registry.values():
+        if row.get("object_paths") and not row["withdrawn"]:
+            row["object_paths"] = [p for p in row["object_paths"] if withdrawn.isdisjoint(p)]
+            if not row["object_paths"]:
+                row.update(withdrawn=True, invalidated_by_object=True)
+
+
 def checked_control_uses(decision, check, prediction, event, prior, response, facts, windows, *, receipt,
                          registry, groups, before_typed, typed, role_bindings=None, frozen=False):
     from scripts.v14_effect_alternatives import ConfirmationGroups, outside_confirmation_sources
@@ -1200,6 +1254,10 @@ def checked_control_uses(decision, check, prediction, event, prior, response, fa
                     if reading["event"] != ref or reading["group"] != groups[ref]:
                         raise ValueError("Stale action-object evidence for control")
                     outside = outside and reading["source_outside"] and reading["result"] == "supported"
+        paths = []
+        if decision.get("control_object_proof_version") == 1:
+            paths = [object_control_path(contracts[q], check, event) for q in aliases]
+            outside = outside and None not in paths
         evidence=dict(evaluated["outcome"],source_outside=outside)
         compatible=all(u["definition"]==use["definition"] and u["ports"]==use["ports"] and
                        e["outcome"]["result"]==evidence["result"] and e["outcome"]["ports"]==evidence["ports"]
@@ -1213,6 +1271,8 @@ def checked_control_uses(decision, check, prediction, event, prior, response, fa
                               group=evidence["group"],response=event["response_blob"],proof=digest(evidence))
                 admitted=dict(material,id=digest(material))
                 pending[scope]=dict(grant=admitted,withdrawn=False,verified=verified,definition=use["definition"])
+                if any(paths):
+                    pending[scope]["object_paths"] = paths
             elif old is None and evidence["status"]=="refuted":
                 rejection=dict(event=ref,evidence=digest(evidence))
                 pending[scope]=dict(grant=None,withdrawn=True,verified=verified,definition=use["definition"],refutation=rejection)

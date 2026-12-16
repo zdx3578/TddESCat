@@ -42,7 +42,7 @@ const T = TddESCat
     role_scene = scene(left,right)
     @test T.evaluate_joint_rule(train_rule,role_scene,T.public_components(role_scene),[],action).truth == T.unknown_truth
 
-    function observed_case(ref,pixels;group=nothing,before_frame=role_scene,level=0,expect_offer=true)
+    function observed_case(ref,pixels;group="batch-"*ref,before_frame=role_scene,level=0,expect_offer=true)
         before = entry(ref*"-before",before_frame)
         save(before)
         obs = before.observation
@@ -98,7 +98,7 @@ const T = TddESCat
     @test distinguished.answer.current == (status=:distinguished,possible=[left],distinct_groups=false)
 
     agenda = T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(agenda))))
-    repeated = observed_case("same-group",scene(moved_left,right);group="first")
+    repeated = observed_case("same-group",scene(moved_left,right);group="batch-first")
     @test repeated.offer.role_binding_probe.validation.reads == ["first"]
     @test repeated.measured.reason == :awaiting_distinct_role_confirmation
     @test repeated.answer.previous == repeated.answer.current
@@ -146,7 +146,7 @@ const T = TddESCat
     @test !result.answer.current.distinct_groups && !hasproperty(result.offer,:control_use)
     @test result.answer.current.status==:distinguished
     agenda = T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(agenda))))
-    same=observed_case("same-vacancy",moved;before_frame=near,group="measure-vacancy")
+    same=observed_case("same-vacancy",moved;before_frame=near,group="batch-measure-vacancy")
     @test same.measured.reason==:awaiting_distinct_role_confirmation
     @test same.offer.role_binding_probe.validation.reads==["measure-vacancy"]
     @test same.offer.role_binding_probe.residual==child && !same.answer.current.distinct_groups
