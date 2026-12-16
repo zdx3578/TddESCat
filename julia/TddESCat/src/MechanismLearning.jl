@@ -1196,7 +1196,7 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=not
     if length(knowledge.role_language)>language_size
         for table in (knowledge.active,knowledge.observed_conditions), index in keys(table)
             active=table[index]
-            any(e->!isnothing(e.numeric) && length(e.numeric.role_language)<length(knowledge.role_language),
+            any(e->!isnothing(e.numeric) && needs_numeric_roles(e.numeric,knowledge.role_language),
                 active.rule.effects) || continue
             table[index]=fit_joint_condition(active.rule,knowledge.trials,limits;
                 frontier=active.condition.frontier,knowledge,frame_components)

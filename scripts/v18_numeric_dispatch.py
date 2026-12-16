@@ -350,6 +350,32 @@ def check_envelope(record, rows, proofs):
             "Numerical guard envelope omitted, reordered or replaced original proofs or training rows")
 
 
+def relevance_counts(language, slots, literals, states):
+    """Check the observable basis. A missing row is never a contrasting value."""
+    shapes = [digest(r["template"]) for r in language.values() if r.get("template")]
+    require(len(set(shapes)) == len(shapes), "Repeated identical shape in numerical grammar")
+    require(len(slots) == len(set(slots)) and len(literals) == len(set(map(tuple, literals))),
+            "Duplicated count operand or predicate")
+    visible, values = set(), defaultdict(set)
+    for state in states:
+        visible.update(name for name, n in state["slots"].items() if n != 0)
+        for k, value in state["features"].items():
+            values[k].add(value)
+    observed = {name for state in states for name in state["slots"] if name in language}
+    active = observed & visible
+    require(set(slots) & language.keys() == active, "Count role was unobserved or did not wake up")
+    contrasts = {(k, v) for k, group in values.items() if len(group) > 1 for v in group}
+    # Previously exposed literals are still legal when a row has been
+    # enriched. Only an omitted live distinction is an invalid dispatch.
+    recorded = set(map(tuple, literals))
+    require(contrasts <= recorded, "Missing live contrast from numerical grammar")
+    return dict(role_columns=len(language), observed_operands=len(active),
+                zero_operands_held=len(observed - active), contrasting_literals=len(contrasts),
+                invariant_features_held=sum(len(group) == 1 and (k, next(iter(group))) not in recorded
+                                            for k, group in values.items()),
+                historical_literals=len(recorded - contrasts))
+
+
 def count_image_reads(view, effect, fragment, *, lineage=None):
     """Rebuild each formula's inputs from its assessed rows, guard and role definitions."""
     frontier = view.struct(effect[9], "ScalarFrontier", 15)
@@ -488,6 +514,12 @@ class NumericDispatchAudit:
         view = DispatchGraph(manifest["graph"], lambda key: public_blob(self.public, key))
         forecasts = view.forecasts(event, seal["decision_sha256"])
         declarations = iter(decision.get("effect_declarations") or ())
+        relevance = decision.get("numeric_relevance_version") == 1
+        if relevance:
+            state = view.named(view.named(view.named(view.root)["run"])["state"])
+            catalog = view.struct(state["knowledge"], "OnlineKnowledge", 25)
+            available = view.mapping(catalog[20])
+            self.counts["catalog_roles_by_dispatch"] += len(available)
         domains = {}
         for forecast in forecasts:
             group = view.named(forecast)
@@ -537,6 +569,13 @@ class NumericDispatchAudit:
                             q["definition_version"] == first["definition_version"] for q in claims),
                         "Scalar forecasts do not identify a unique declared scope")
                 rows, reason = check_frontier(view, effect, fragment, claims, scopes[scope])
+                if relevance:
+                    frontier = view.struct(effect[9], "ScalarFrontier", 15)
+                    language = scopes[scope]["language"]
+                    states = [view.value(view.named(row)["state"]) for row in view.mapping(frontier[4]).values()]
+                    self.counts.update(relevance_counts(language, view.value(frontier[8]),
+                                                        view.value(frontier[7]), states))
+                    self.counts["relevance_scopes"] += 1
                 domains[scope] = rows
                 self.counts["scalar_declarations"] += len(claims)
                 self.counts["bound_training_rows"] += len(rows)

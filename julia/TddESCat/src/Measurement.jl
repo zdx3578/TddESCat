@@ -360,18 +360,28 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
     new_role_slots=String[]
     for (name,value) in sort!(collect(state.slots);by=first)
         name in f.slots && continue
-        color_count_feature(name) && iszero(value) && continue
+        # An unobserved shape cannot yet support an operand. Retain the
+        # original rows. Its first nonzero observation activates all three
+        # seed programs, assessed against the complete prior history.
+        if iszero(value)
+            color_count_feature(name) && continue
+            NUMERIC_RELEVANCE[] && haskey(f.role_language,name) && continue
+        end
         push!(f.slots,name)
         haskey(f.role_language,name) && push!(new_role_slots,name)
     end
-    for (k,v) in sort!(collect(state.features);by=first)
-        if color_count_feature(k) && !any(literal->first(literal)==k,f.literals)
-            iszero(v) && continue
-            if any(r->get(r.state.features,k,nothing)==0,values(f.rows))
-                push!(f.literals,(k,0))
+    if NUMERIC_RELEVANCE[]
+        extend_contrasting_literals!(f,state.features)
+    else
+        for (k,v) in sort!(collect(state.features);by=first)
+            if color_count_feature(k) && !any(literal->first(literal)==k,f.literals)
+                iszero(v) && continue
+                if any(r->get(r.state.features,k,nothing)==0,values(f.rows))
+                    push!(f.literals,(k,0))
+                end
             end
+            (k,v) in f.literals || push!(f.literals,(k,v))
         end
-        (k,v) in f.literals || push!(f.literals,(k,v))
     end
     if old_sizes != (length(f.slots),length(f.literals))
         f.grammar_revision += 1

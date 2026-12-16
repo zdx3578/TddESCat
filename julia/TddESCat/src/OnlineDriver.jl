@@ -1562,6 +1562,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         action_object_contract_version>=5 && (decision_record["action_object_contract_version"]=action_object_contract_version)
         action_object_stability_version==1 && (decision_record["action_object_stability_version"]=1)
         get(session_contract,"context_source_version",0)==1 && (decision_record["context_source_version"]=1)
+        get(session_contract,"numeric_relevance_version",0)==1 && (decision_record["numeric_relevance_version"]=1)
         get(session_contract,"count_expression_reads_version",0)==1 && (decision_record["count_expression_reads_version"]=1)
         replication_version==1 && (decision_record["spatial_replication_version"]=1)
         get(session_contract,"control_object_proof_version",0)==1 && (decision_record["control_object_proof_version"]=1)

@@ -1190,6 +1190,10 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 get(ticket,:context_source_version,0)===version &&
                 get(ticket.decision_record,"context_source_version",0)===version ||
                 error("Recovered context protocol differs from the public decision")
+            relevance=get(record,"numeric_relevance_version",0)
+            relevance isa Int && relevance in (0,1) &&
+                get(ticket.decision_record,"numeric_relevance_version",0)===relevance ||
+                error("Recovered numerical grammar differs from the public decision")
             count_version=get(record,"count_expression_reads_version",0)
             count_version isa Int && count_version in (0,1) &&
                 get(ticket.decision_record,"count_expression_reads_version",0)===count_version ||

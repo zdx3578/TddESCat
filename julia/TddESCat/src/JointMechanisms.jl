@@ -492,7 +492,8 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing)
     action=trials[source].action
     refined=map(rule.effects) do model
         isnothing(model.numeric) && return model
-        expanded=!isnothing(language) && any(id->!haskey(model.numeric.role_language,id),keys(language))
+        extension=NUMERIC_RELEVANCE[] ? additional_numeric_roles(model.numeric.role_language,language) : language
+        expanded=!isnothing(extension) && any(id->!haskey(model.numeric.role_language,id),keys(extension))
         backfill=Set{String}()
         pending=filter(trials) do trial
             trial.action["id"]==action["id"] || return false
@@ -518,7 +519,7 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing)
         end
         isempty(pending) && return model
         f=refit_numeric_frontier(model.numeric)
-        expanded && merge!(f.role_language,language)
+        expanded && merge!(f.role_language,extension)
         readings=copy(model.readings)
         capacity=isnothing(model.measurement) ? nothing : meter_length(model.measurement.face.box)
         changed=expanded

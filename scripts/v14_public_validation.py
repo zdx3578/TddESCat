@@ -12517,6 +12517,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             or guard_cover_version and not distinctions.version):
         raise ValueError("Unsupported numerical work or guard derivation contract")
     count_sources = closure_session.get("count_expression_reads_version", 0)
+    relevance_version = closure_session.get("numeric_relevance_version", 0)
+    if (type(relevance_version) is not int or relevance_version not in (0, 1)
+            or relevance_version and count_sources != 1):
+        raise ValueError("Unsupported numeric relevance protocol")
     if (type(count_sources) is not int or count_sources not in (0, 1)
             or count_sources and guard_cover_version != 1):
         raise ValueError("Unsupported count expression source protocol")
@@ -12870,6 +12874,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     type(decision.get("control_object_proof_version", 0)) is not int or
                     decision.get("control_object_proof_version", 0) != proof_version or proof_version and not stability_version):
                 raise ValueError("Invalid object control proof version")
+            if (type(decision.get("numeric_relevance_version", 0)) is not int
+                    or decision.get("numeric_relevance_version", 0) != relevance_version):
+                raise ValueError("Numeric relevance protocol changed during dispatch")
             if (type(decision.get("count_expression_reads_version", 0)) is not int
                     or decision.get("count_expression_reads_version", 0) != count_sources):
                 raise ValueError("Count expression source protocol changed during dispatch")
