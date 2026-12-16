@@ -105,6 +105,63 @@ VERDICT_OUTPUTS = {"actual", "raw_value", "raw_effect", "observable", "observati
                    "agreement", "status", "independent", "joint_status", "phase", "window", "event"}
 
 
+def expand_revision_terms(check):
+    """Restore ordered port/term multiplicities before interpreting any lineage."""
+    if "revision_terms" not in check:
+        for row in check.get("revisions", ()):
+            for field in ("parent_meaning", "replacement_meaning"):
+                meaning = row.get(field)
+                if isinstance(meaning, dict) and isinstance(meaning.get("numeric"), dict):
+                    raise ValueError("Missing numeric revision catalog")
+        return check
+    from copy import deepcopy
+
+    def canonical(value):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+    table = check["revision_terms"]
+    if (not isinstance(table, dict) or set(table) != {"format", "count", "terms"}
+            or table["format"] != "mechanism-numeric-terms/v1" or type(table["count"]) is not int
+            or table["count"] <= 2048 or not isinstance(table["terms"], list)
+            or not 0 < 2 * len(table["terms"]) <= table["count"]):
+        raise ValueError("Invalid numeric revision catalog")
+    terms = table["terms"]
+    if (any(not isinstance(t, dict) or set(t) != {"code", "ports", "guard"} for t in terms)
+            or len(set(map(canonical, terms))) != len(terms)):
+        raise ValueError("Invalid or duplicate numeric revision term")
+    used = total = 0
+    revisions = []
+    for row in check["revisions"]:
+        restored = dict(row)
+        for side in ("parent", "replacement"):
+            field = side + "_meaning"
+            meaning = row[field]
+            ref = meaning["numeric"]
+            if not isinstance(ref, dict) or set(ref) != {"slots"} or not isinstance(ref["slots"], list):
+                raise ValueError("Missing numeric revision slots")
+            numeric = []
+            for slots in ref["slots"]:
+                if not isinstance(slots, list):
+                    raise ValueError("Expected an ordered revision column")
+                column = []
+                for slot in slots:
+                    if type(slot) is not int or not 1 <= slot <= min(used + 1, len(terms)):
+                        raise ValueError("Invalid numeric revision ordinal")
+                    used = max(used, slot)
+                    total += 1
+                    column.append(deepcopy(terms[slot - 1]))
+                numeric.append(column)
+            restored[field] = dict(meaning, numeric=numeric)
+            if hashlib.sha256(canonical(restored[field])).hexdigest() != row[side + "_semantics"]:
+                raise ValueError("Numeric revision meaning changed")
+        revisions.append(restored)
+    if used != len(terms) or total != table["count"]:
+        raise ValueError("Unreferenced or missing numeric revision term")
+    result = dict(check, revisions=revisions)
+    del result["revision_terms"]
+    return result
+
+
 def expand_effect_verdicts(check, declarations, decision_sha256):
     """Recover each ordered verdict only from its own sealed dispatch."""
     table = check.get("effect_query_checks")
@@ -146,7 +203,7 @@ def expand_effect_verdicts(check, declarations, decision_sha256):
         restored.append(row)
     if used != len(templates) or order.hexdigest() != table["query_sha256"]:
         raise ValueError("Changed order or unused verdict templates")
-    return dict(check, effect_query_checks=restored)
+    return dict(expand_revision_terms(check), effect_query_checks=restored)
 
 
 def read_public_check(public, filename, *, raw=None):

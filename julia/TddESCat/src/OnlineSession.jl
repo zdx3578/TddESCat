@@ -1254,7 +1254,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     check_path = store_path(store,"checks",id * ".json")
     stored=pack_effect_verdicts(query_checks,check_record["coverage"]["queries"])
-    wire=stored===query_checks ? check_record : merge(check_record,Dict("effect_query_checks"=>stored))
+    wire=stored===query_checks ? check_record :
+        pack_revision_terms(merge(check_record,Dict("effect_query_checks"=>stored)))
     check_digest = atomic_json(check_path,wire;digest=compact_fit)
     if !frozen && !isempty(revisions)
         recalculation = stitch_refutation_reads(revisions,claims,query_checks,sample.event_id)

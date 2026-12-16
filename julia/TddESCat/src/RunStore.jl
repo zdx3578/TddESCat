@@ -445,6 +445,7 @@ function expand_effect_verdicts!(check,claims,decision_sha256)
     end
     length(refs)==length(claims) && bytes2hex(SHA.digest!(order))==table["query_sha256"] ||
         error("Changed order of sealed effect verdicts")
+    expand_revision_terms!(check)
     check["effect_query_checks"]=restored
     return check
 end
