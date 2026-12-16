@@ -13569,6 +13569,9 @@ def main():
     full.add_argument("--output", required=True, type=Path)
     ledger = sub.add_parser("ledger",help="Read confirmed ordinary actions and effective verdicts from the original records")
     ledger.add_argument("--public",required=True,type=Path)
+    categories = sub.add_parser("action-categories", help="Project verified public actions without loading solver graphs")
+    categories.add_argument("--public", type=Path, required=True)
+    categories.add_argument("--output", type=Path, required=True)
     windows = sub.add_parser("windows", help="Independently audit groups of five confirmed ordinary actions")
     windows.add_argument("--public", required=True, type=Path)
     windows.add_argument("--output", type=Path, help="Write the machine-readable report to this file")
@@ -13640,6 +13643,13 @@ def main():
             summary["read_only_discovery"] = replay_discovery(capture)
         write_json(args.output, summary)
         return 0 if summary["origin"]["status"] == "verified_bounded_launch" else 1
+    if args.operation == "action-categories":
+        from scripts.v19_action_category import public_action_categories
+
+        if args.output.resolve().is_relative_to(args.public.resolve()):
+            parser.error("Write the category report outside the original public evidence directory")
+        write_json(args.output, public_action_categories(args.public.resolve()))
+        return 0
     if args.operation == "windows":
         from scripts.v14_public_windows import public_action_window_report, public_window_summary
         from tddesc_tools.codex_feedback import project_window_report

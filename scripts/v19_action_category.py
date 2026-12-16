@@ -150,3 +150,40 @@ def compact_windows(public, report):
                 provenance=provenance, resets=len(report["confirmed_resets"]), windows=windows,
                 state=report["independent_audit"]["state"], win=report["independent_audit"]["win"],
                 recorded_categories=recorded, read_only_categories=projected, context_experiments=summary)
+
+
+def public_action_categories(public):
+    """Read the confirmed ledger without decoding policy graphs or large effect tables."""
+    from scripts.v14_public_prefix import live_cognitive_progress
+    from scripts.v14_public_windows import action_coverage, original_run_status
+
+    for _ in range(3):
+        snapshot = live_cognitive_progress(public, verify_receipts=True, include_windows=True)
+        if snapshot is not None:
+            break
+    if not snapshot or not snapshot["committed_counts_match"]:
+        raise ValueError("No stable verified action prefix")
+    actions, resets = snapshot["confirmed_actions"], snapshot["confirmed_resets"]
+    proof = snapshot["receipt_verification"]
+    if len(actions) != proof["sealed_dispatches"] or len(actions)+len(resets) != proof["receipts"]:
+        raise ValueError("Incomplete action dispatch evidence")
+    ordered = sorted([*resets, *actions], key=lambda r: r["sequence"])
+    projected = project_categories(public, [dict(event=r["event"], response_sha256=r["response"]) for r in ordered])
+    if len(actions) != projected["actions"]:
+        raise ValueError("Action classification skipped a confirmed receipt")
+    for a, row in zip(actions, projected["observations"], strict=True):
+        if row["target"] != a["event"] or row["command"] != action_key(a["evidence"]["action"]):
+            raise ValueError("A category changed its original command")
+    domain = action_coverage([dict(before=a["before"], receipt=a["evidence"]) for a in actions])
+    coverage = {}
+    # No offer, control or objective claims are available in this projection.
+    fields = ("predecessors", "legal_parameters", "dispatched", "unvisited", "distinct_commands",
+              "public_reads", "public_effects")
+    for k in range(1, 8):
+        item = domain.get(k, {})
+        coverage["ACTION"+str(k)] = {name: item.get(name, 0) for name in fields}
+    launch = original_run_status(public)
+    return dict(scope="read_only_confirmed_actions", receipt_verification=proof,
+                implementation_commit=launch.get("implementation_commit"), launch_identity=launch.get("launch_identity"),
+                resets=len(resets), through=snapshot["confirmed"], action_coverage=coverage,
+                read_only_categories=projected)

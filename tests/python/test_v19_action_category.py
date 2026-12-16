@@ -68,3 +68,32 @@ class ActionCategoryTests(unittest.TestCase):
         with patch("scripts.v14_public_windows.verify_capture_windows", return_value={"recorded_categories": 4}):
             with self.assertRaises(ValueError):
                 publish_v19_report(dict(summary=dict(actual_actions=5)), None)
+
+    def test_ledger_projection_counts_opportunities_separately_from_confirmations(self):
+        from unittest.mock import patch
+        from scripts.v19_action_category import public_action_categories
+
+        raw = dict(before=dict(available_actions=[1, 6]), phases=[dict(changed=1)])
+        event = dict(before="start", sequence=2, event="click", response="sha",
+                     evidence=dict(action=dict(id=6, x=4, y=5), public=raw))
+        snapshot = dict(committed_counts_match=True, confirmed_actions=[event], confirmed="click",
+                        confirmed_resets=[dict(event="start", sequence=1, response="s")],
+                        receipt_verification=dict(receipts=2, sealed_dispatches=1, final_verdicts=0))
+        view = category_report([dict(target="click", command=[6, 4, 5], phases=1, status="initial")])
+        with (patch("scripts.v14_public_prefix.live_cognitive_progress", return_value=snapshot),
+              patch("scripts.v14_public_windows.original_run_status", return_value={}),
+              patch("scripts.v19_action_category.project_categories", return_value=view)):
+            result = public_action_categories(None)
+            self.assertEqual(result["scope"], "read_only_confirmed_actions")
+            self.assertEqual(result["receipt_verification"]["final_verdicts"], 0)
+            coverage = result["action_coverage"]
+            self.assertEqual(coverage["ACTION1"]["unvisited"], 1)
+            self.assertEqual(coverage["ACTION6"]["dispatched"], 1)
+            self.assertEqual(coverage["ACTION6"]["unvisited"], 4095)
+            self.assertEqual(coverage["ACTION7"]["predecessors"], 0)
+            event["evidence"]["action"]["x"] = 3
+            with self.assertRaises(ValueError):
+                public_action_categories(None)
+            snapshot["receipt_verification"]["sealed_dispatches"] = 0
+            with self.assertRaises(ValueError):
+                public_action_categories(None)
