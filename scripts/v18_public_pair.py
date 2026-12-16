@@ -100,6 +100,16 @@ def bounded_origin(directory, identity, report, audited):
     check_original_source(source, game, pin)
     official = installed_source(dict(pin, toolkit=source["toolkit"], engine=source["engine"]), game)
     profile = attempt_profile(case, public, game, budget, remaining)
+    overrides = identity.get("diagnostic_overrides", {})
+    if type(overrides) is not dict:
+        raise ValueError("Invalid diagnostic overrides")
+    if overrides:
+        actual = tomllib.loads(read_public_file(public, "agent.toml")[0].decode())["execution"]
+        for key, value in overrides.items():
+            if (not ((key == "julia_opt_level" and type(value) is int and value in range(4))
+                     or (key == "julia_trace_compile" and value is True))
+                    or type(actual.get(key)) is not type(value) or actual[key] != value):
+                raise ValueError("Unexpected diagnostic override")
     original_run = json.loads(read_public_file(public, "generalization.json")[0])
     if (any(run.get(k) != v for k, v in original_run.items())
             or run.get("budget_ordinary_actions") != remaining
@@ -150,6 +160,7 @@ def bounded_origin(directory, identity, report, audited):
         else:
             status = "verified_bounded_launch"
     return dict(status=status, launch_identity=seal, commit=state.get("implementation_commit"),
+                **({"diagnostic_overrides": overrides} if overrides else {}),
                 source_sha256=state.get("solver_source_sha256"), config_sha256=state.get("config_sha256"),
                 agent_template=identity["agent_template"], receipt_chain_sha256=receipt_hash.hexdigest(),
                 official=official, replay_verified=replay, attempt_completed_or_won=complete,

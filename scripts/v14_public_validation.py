@@ -129,15 +129,20 @@ def run_diagnostic(root, args, suite, out):
         lines[options[0]] = f"max_ordinary_actions = {args.budget}"
     else:
         lines.insert(lines.index("[execution]") + 1, f"max_ordinary_actions = {args.budget}")
+    overrides = {}
     if getattr(args, "julia_trace_compile", False):
         if "julia_trace_compile" in tomllib.loads(cfg.read_text())["execution"]:
             raise ValueError("Compiler tracing already specified by the agent")
+        overrides["julia_trace_compile"] = True
         lines.insert(lines.index("[execution]") + 1, "julia_trace_compile = true")
     level = getattr(args, "julia_opt_level", None)
     if level is not None:
         if "julia_opt_level" in tomllib.loads(cfg.read_text())["execution"]:
             raise ValueError("Julia optimization already specified by the agent")
+        overrides["julia_opt_level"] = level
         lines.insert(lines.index("[execution]") + 1, f"julia_opt_level = {level}")
+    if overrides:
+        identity["diagnostic_overrides"] = overrides
     cfg.write_text("\n".join(lines) + "\n")
     identity["case_sha256"] = sha256_file(cfg)
     write_json(out / "identity.json", identity)
@@ -175,7 +180,8 @@ def run_diagnostic(root, args, suite, out):
     if actions:
         try:
             report["effective_template_match"] = (sha256_file(template) == identity["agent_template"]
-                and same_public_projection(template, public, args.game, ordinary_cap=result["budget_ordinary_actions"]))
+                and same_public_projection(template, public, args.game, ordinary_cap=result["budget_ordinary_actions"],
+                                           diagnostic_overrides=overrides))
             report["v18_origin"] = bounded_origin(out, identity, report, actual)
         except (OSError, KeyError, AssertionError, RuntimeError, TypeError, ValueError) as exc:
             report["v18_origin"] = dict(status="unverified", error=type(exc).__name__, detail=str(exc))
@@ -13404,9 +13410,21 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "durable_timestamp_source": "original event-file publication times; unavailable after reordered or lossy copying"}
 
 
-def same_public_projection(template, public, game, *, ordinary_cap=None):
+def same_public_projection(template, public, game, *, ordinary_cap=None, diagnostic_overrides=None):
     expected = tomllib.loads(template.read_text())
     live = tomllib.loads((public / "agent.toml").read_text())
+    if diagnostic_overrides:
+        if type(ordinary_cap) is not int or ordinary_cap <= 0:
+            return False
+        for key, value in diagnostic_overrides.items():
+            if key in expected["execution"] or type(live["execution"].get(key)) is not type(value):
+                return False
+            if key == "julia_opt_level" and type(value) is int and value in range(4):
+                expected["execution"][key] = value
+            elif key == "julia_trace_compile" and value is True:
+                expected["execution"][key] = value
+            else:
+                return False
     if ordinary_cap is not None:
         expected["execution"]["max_ordinary_actions"] = ordinary_cap
     # The supervisor allocates a new local port, game ID and absolute binary paths for each cold session.

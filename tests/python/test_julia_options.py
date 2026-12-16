@@ -1,10 +1,41 @@
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from tddesc_tools.public_run import _solver_arguments
+from scripts.v14_public_validation import same_public_projection
 
 
 class NativeJuliaOptions(unittest.TestCase):
+    @patch("scripts.v14_public_validation.compute_paths", return_value={})
+    def test_profile_needs_exact_explicit_bounded_options(self, _paths):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            template = root / "template.toml"
+            base = '[learning]\nengine="/a"\npolicy_file="/b"\n[environment]\n'
+            template.write_text(base + '[execution]\n')
+            live = (base + 'game_id="test"\nbase_url="here"\n[compute]\n[execution]\n'
+                    'max_ordinary_actions=3\njulia_opt_level=0\njulia_trace_compile=true\n')
+            (root / "agent.toml").write_text(live)
+
+            def matches(options, cap=3):
+                return same_public_projection(template, root, "test", ordinary_cap=cap,
+                                              diagnostic_overrides=options)
+
+            allowed = dict(julia_opt_level=0, julia_trace_compile=True)
+            self.assertTrue(matches(allowed))
+            for cap in (None, 1, False):
+                self.assertFalse(matches(allowed, cap))
+            for overrides in ({}, {"julia_opt_level": 0}, dict(allowed, julia_opt_level=False),
+                              dict(allowed, julia_opt_level=1), dict(allowed, julia_trace_compile=1),
+                              dict(allowed, max_ordinary_actions=3)):
+                self.assertFalse(matches(overrides))
+            (root / "agent.toml").write_text(live.replace("level=0", "level=false"))
+            self.assertFalse(matches(allowed))
+            (root / "agent.toml").write_text(live + "extra=true\n")
+            self.assertFalse(matches(allowed))
+
     def test_compiler_timing_is_explicit_and_cold_only(self):
         def flags(*, resume=False, recovery=False, **execution):
             return _solver_arguments(Path("."), {"julia": {"executable": "julia"}},
