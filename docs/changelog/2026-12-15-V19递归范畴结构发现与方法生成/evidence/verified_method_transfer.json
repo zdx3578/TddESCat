@@ -1,0 +1,281 @@
+{
+  "scope": "original_settled_method_windows",
+  "game": "ls20-9607627b",
+  "implementation_commit": "0d48d21de032616e97bd3c865b70b24310f12e4e",
+  "solver_source_sha256": "74f4f05dd796b1dd29ce6fbe737cae6bda068955cfe2946731eef757a8882b37",
+  "ordinary_action_budget": 12,
+  "resets": 1,
+  "ordinary_commands": [
+    1,
+    2,
+    1,
+    3,
+    1,
+    2,
+    4,
+    2,
+    3,
+    1,
+    1,
+    1
+  ],
+  "state": "NOT_FINISHED",
+  "levels": 0,
+  "target": 7,
+  "capture_exit": 0,
+  "replay_exit": 0,
+  "replay_verified": true,
+  "receipt_verification": {
+    "manifest": "d3b3c0ee8a4eb582e225ff7d196ff811f94e4a46a3b70c63b3b086225090c46e",
+    "receipts": 13,
+    "sealed_dispatches": 12,
+    "final_verdicts": 12
+  },
+  "counts": {
+    "N": 12,
+    "L": 12,
+    "R": 0,
+    "T": 0,
+    "F": 0,
+    "O": 0
+  },
+  "windows": [
+    {
+      "start": 1,
+      "end": 5,
+      "record": "33990c2e674cf5b0ebd896e4442f8178e0fc7652ad46fe4fed4364f62e417cd1",
+      "manifest": "deb7221b5a44dc8c6c3de3817f54c69d41c77402ea04c57f0c50ba1027ac154d",
+      "discovery": {
+        "learning": "insufficient_sources",
+        "sources": [],
+        "control": {
+          "tasks": 0,
+          "results": {},
+          "generation": {},
+          "comparison": [],
+          "rewrite": {},
+          "same_recovery": 0,
+          "rewritten_work": 0
+        },
+        "menu": {
+          "tasks": 5,
+          "results": {
+            "reuse_available": 5
+          },
+          "generation": {
+            "not_triggered": 5
+          },
+          "comparison": [],
+          "rewrite": {},
+          "same_recovery": 0,
+          "rewritten_work": 0
+        },
+        "context_gaps": {},
+        "joint_plans": {},
+        "conditional_tests": 0,
+        "settlements": {}
+      }
+    },
+    {
+      "start": 6,
+      "end": 10,
+      "record": "6f3758982ccea754dc1809d1ebe47cb611750636a0147077f9f059356b781508",
+      "manifest": "d2518abcff47b8b485c29f73b9f603edbc60f71a8325a944e2cfa1773c24d82b",
+      "discovery": {
+        "learning": "generated",
+        "sources": [
+          "e-e29b81cbbd9e192b-c000000003",
+          "e-e29b81cbbd9e192b-c000000005"
+        ],
+        "control": {
+          "tasks": 0,
+          "results": {},
+          "generation": {},
+          "comparison": [],
+          "rewrite": {},
+          "same_recovery": 0,
+          "rewritten_work": 0
+        },
+        "menu": {
+          "tasks": 5,
+          "results": {
+            "reuse_available": 5
+          },
+          "generation": {
+            "verified": 5
+          },
+          "comparison": [
+            {
+              "design": [
+                false,
+                false,
+                false
+              ],
+              "work": 60,
+              "executions": 10,
+              "attempts": 40,
+              "elapsed_ns": 14553399833
+            },
+            {
+              "design": [
+                false,
+                true,
+                false
+              ],
+              "work": 60,
+              "executions": 10,
+              "attempts": 40,
+              "elapsed_ns": 120629376
+            },
+            {
+              "design": [
+                true,
+                false,
+                false
+              ],
+              "work": 30,
+              "executions": 10,
+              "attempts": 20,
+              "elapsed_ns": 544333
+            },
+            {
+              "design": [
+                true,
+                true,
+                false
+              ],
+              "work": 30,
+              "executions": 10,
+              "attempts": 20,
+              "elapsed_ns": 346125
+            },
+            {
+              "design": [
+                true,
+                false,
+                true
+              ],
+              "work": 15,
+              "executions": 5,
+              "attempts": 10,
+              "elapsed_ns": 182042
+            }
+          ],
+          "rewrite": {
+            "insufficient_history": 5
+          },
+          "same_recovery": 0,
+          "rewritten_work": 0
+        },
+        "context_gaps": {
+          "new_response": 1
+        },
+        "joint_plans": {},
+        "conditional_tests": 0,
+        "settlements": {
+          "context_supported": 3,
+          "context_refuted": 1
+        }
+      }
+    },
+    {
+      "start": 11,
+      "end": 12,
+      "record": "1b4190f21f09b4af86edd128ff194e70ae7c394474e5dcc065632eeb55e9ea2b",
+      "manifest": "d3b3c0ee8a4eb582e225ff7d196ff811f94e4a46a3b70c63b3b086225090c46e",
+      "discovery": {
+        "learning": "generated",
+        "sources": [
+          "e-e29b81cbbd9e192b-c000000003",
+          "e-e29b81cbbd9e192b-c000000005"
+        ],
+        "control": {
+          "tasks": 0,
+          "results": {},
+          "generation": {},
+          "comparison": [],
+          "rewrite": {},
+          "same_recovery": 0,
+          "rewritten_work": 0
+        },
+        "menu": {
+          "tasks": 2,
+          "results": {
+            "reuse_available": 2
+          },
+          "generation": {
+            "verified": 2
+          },
+          "comparison": [
+            {
+              "design": [
+                false,
+                false,
+                false
+              ],
+              "work": 24,
+              "executions": 4,
+              "attempts": 16,
+              "elapsed_ns": 126074875
+            },
+            {
+              "design": [
+                false,
+                true,
+                false
+              ],
+              "work": 24,
+              "executions": 4,
+              "attempts": 16,
+              "elapsed_ns": 2044500
+            },
+            {
+              "design": [
+                true,
+                false,
+                false
+              ],
+              "work": 12,
+              "executions": 4,
+              "attempts": 8,
+              "elapsed_ns": 792417
+            },
+            {
+              "design": [
+                true,
+                true,
+                false
+              ],
+              "work": 12,
+              "executions": 4,
+              "attempts": 8,
+              "elapsed_ns": 826708
+            },
+            {
+              "design": [
+                true,
+                false,
+                true
+              ],
+              "work": 6,
+              "executions": 2,
+              "attempts": 4,
+              "elapsed_ns": 120292
+            }
+          ],
+          "rewrite": {
+            "verified": 2
+          },
+          "same_recovery": 2,
+          "rewritten_work": 6
+        },
+        "context_gaps": {},
+        "joint_plans": {},
+        "conditional_tests": 0,
+        "settlements": {
+          "context_supported": 1
+        }
+      }
+    }
+  ]
+}
