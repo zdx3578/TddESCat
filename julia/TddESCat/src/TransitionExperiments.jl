@@ -994,6 +994,10 @@ end
 
 transition_separation(trials) = maximum((r.separation for r in endpoint_comparisons(trials));init=0)
 
+# Model counts can change at every comparison. Keep the key ordered, including
+# repeated definitions, without specializing hashing and lookup on that count.
+endpoint_offer_identity(predicate,models)=(predicate,String[p.definition for p in models])
+
 function transition_experiments(agenda,obs,decision,context;service=nothing,before_ref=nothing)
     memory=agenda.transitions
     actions=get(memory.actions,obs.levels_completed,Set{PublicActionKey}())
@@ -1038,10 +1042,9 @@ function transition_experiments(agenda,obs,decision,context;service=nothing,befo
             end
             known=[p for p in comparison.options if !isnothing(p.value)]
             isempty(known) && continue
-            identities=Set{Tuple}()
+            identities=Set{Tuple{Any,Vector{String}}}()
             function offer_observation(models,predicate,separation,declared)
-                selected=Tuple(p.definition for p in models)
-                identity=(predicate,selected)
+                identity=endpoint_offer_identity(predicate,models)
                 identity in identities && return
                 push!(identities,identity)
                 obligation=(;endpoint_variable=comparison.scope,predicate,models,context)
@@ -1049,6 +1052,7 @@ function transition_experiments(agenda,obs,decision,context;service=nothing,befo
                     versions=Set(p.version for p in models)
                     unique([ref for m in measurements if m.id in versions for ref in m.reads])
                 else
+                    selected=Set(last(identity))
                     unique([ref for t in trials if t.key in selected for ref in t.reads])
                 end
                 offer=(;action,intent=:test_endpoint_transform,tests=NamedTuple[],separation,
@@ -1089,7 +1093,7 @@ function transition_experiments(agenda,obs,decision,context;service=nothing,befo
             !hasproperty(t,:support_relation),trials)
         separation>0 || other_contrast || unresolved || (!offered && !isempty(contrasting)) || continue
         offered || (other=comparisons; separation=maximum((r.separation for r in other);init=0))
-        reads=unique([ref for t in (trials...,measurements...) for ref in t.reads])
+        reads=unique([ref for t in Iterators.flatten((trials,measurements)) for ref in t.reads])
         push!(offers,(;action,intent=:test_endpoint_transform,tests=NamedTuple[],separation,comparisons=other,
             reads,obligation=nothing,transitions=trials,measurements))
     end
