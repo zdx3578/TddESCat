@@ -53,6 +53,18 @@ using TddESCat, Test
     @test T.discover_cover_method(T.available_discovery_sources(index,["held"];groups=merge(groups,Dict("held"=>"g-l")))).status==:insufficient_sources
     @test all(p->p.program.recovery!=:strategy || !p.accepted,candidate.audit.paths)
     @test T.discover_preservation(method,needs,[(;menu=nothing,event=1)]).audit.status==:not_triggered
+    basic=T.discover_preservation((;status=:insufficient_sources),needs,strategies)
+    @test basic.result==T.preservation_problem(needs,strategies)
+    @test basic.audit.primary==basic.audit.producer==:base_search && isempty(basic.audit.method.sources)
+    @test basic.audit.problem==T.response_digest((;needs,strategies))
+    @test !hasproperty(basic.audit,:comparison)
+    for search in (method,nothing)
+        interrupted=T.discover_preservation(search,needs,strategies;max_work=1)
+        @test interrupted.audit.status==:work_limit && isnothing(interrupted.audit.producer)
+        @test interrupted.result.status=="pending_method" && isnothing(interrupted.result.cover)
+    end
+    removed=T.discover_preservation(merge(method,(;definition="stale")),needs,strategies)
+    @test removed.audit.status==:withdrawn && isnothing(removed.result.cover) && isnothing(removed.audit.producer)
     for i in 0:7, j in 0:7
         rows=[(;menu=[k for k in 1:3 if !iszero(v & (1<<(k-1)))],event=e) for (e,v) in enumerate([i,j])]
         @test T.discover_preservation(method,needs,rows).result==T.preservation_problem(needs,rows)

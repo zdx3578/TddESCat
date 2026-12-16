@@ -51,7 +51,7 @@ def replay_order(problem, preferences, *, cold=False, lower=(), version=2):
                            quantifier=fold, recovery=recovery)
             accepted = (op == "different" and a == ("action", "id") and b == ("menu",)
                         and fold == "all" and recovery == "requirement")
-            if version == 3:
+            if version in (3, 4):
                 accepted = recovery == "requirement" and clauses == expected
             path = dict(program=program, reused=clauses in seen, source=routes[0] if routes else None, accepted=accepted)
             if routes:
@@ -96,10 +96,14 @@ def checked_method_order(previous, body):
 def checked_lane(previous, body):
     current = body["discovery"]
     version = current.get("version", 1)
-    adopted = version in (2, 3)
+    adopted = version in (2, 3, 4)
     fields = ("event", "group", "before", "prior_group")
     for task, method in zip(body["preservation_problems"], current["methods"], strict=True):
         audit = method["audit"]
+        if version == 4 and audit.get("primary") == "base_search":
+            if "rewrite" in audit or current.get("learning") == "generated":
+                raise ValueError("Base search cannot claim a transferred method")
+            continue
         if adopted and any(s.get(k) is None for s in task["strategies"] for k in fields):
             raise ValueError("Missing ancestors for order learning")
         if "rewrite" not in audit:

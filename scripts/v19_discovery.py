@@ -386,7 +386,7 @@ def checked_discovery_window(body):
     if discovery is None:
         return
     rows = body["interventions"]
-    if (type(discovery["version"]) is not int or discovery["version"] not in (1, 2, 3)
+    if (type(discovery["version"]) is not int or discovery["version"] not in (1, 2, 3, 4)
             or body["phase"] != "settled" or body["frozen"]
             or len(rows) != len(discovery["obligations"])):
         raise ValueError("Discovery is outside a settled learning window")
@@ -434,6 +434,8 @@ def checked_menu_transfer(body, groups):
         strategies = [dict(event=event, before=prior, group=source_group(groups, event),
                            prior_group=source_group(groups, prior), menu=sorted(view["after"]["available_actions"]))]
         status, cover = preservation_problem(needs, strategies)
+        if discovery["version"] >= 4 and len(targets) < len(menu["methods"]):
+            status, cover = primary_outcome(status, cover, menu["methods"][len(targets)]["audit"])
         targets.append(dict(cohort=digest(["menu", prior, event]), needs=needs, strategies=strategies,
                             status=status, cover=cover))
     if targets != menu["problems"]:
@@ -442,8 +444,42 @@ def checked_menu_transfer(body, groups):
     for lane, methods in ((targets, menu["methods"]), (body["preservation_problems"], discovery["methods"])):
         for target, result in zip(lane, methods, strict=True):
             proof = result["audit"]
-            if proof["status"] != "not_triggered":
+            if proof["status"] != "not_triggered" and proof.get("primary") != "base_search":
                 checked_ablation(target, proof, discovery["sources"], discovery["version"])
+
+
+def primary_outcome(status, cover, audit):
+    if audit["status"] in ("not_triggered", "verified"):
+        return status, cover
+    return "pending_method", None
+
+
+def checked_primary_problem(row, audit, sources):
+    from scripts.v14_public_diagnosis_audit import preservation_problem
+    from scripts.v19_method_order import replay_order
+    from tests.bench.v14_computation_process import digest
+
+    task = {k: row[k] for k in ("needs", "strategies")}
+    status, cover = preservation_problem(**task)
+    if (row["status"], row["cover"]) != primary_outcome(status, cover, audit):
+        raise ValueError("A non-producing method supplied a preservation result")
+    if cover is None:
+        if audit != dict(status="not_triggered", reason=status):
+            raise ValueError("An unreadable or empty target claimed a primary search")
+        return True
+    if audit.get("problem") != digest(task):
+        raise ValueError("Primary search changed its frozen task")
+    if len(sources) == 2:
+        return False
+    grammar = dict(version=1, programs=[dict(op=op, outer="all", inner="any") for op in ("equal", "different")],
+                   sources=[])
+    replay = replay_order(task, {}, cold=True, version=4)
+    if (audit.get("primary") != "base_search" or audit["method"] != grammar or audit["definition"] != digest(grammar)
+            or "comparison" in audit or "rewrite" in audit or type(audit["elapsed_ns"]) is not int
+            or audit["elapsed_ns"] < 0 or audit["producer"] != ("base_search" if replay[0] == "verified" else None)
+            or replay != (audit["status"], audit["paths"], audit["executions"], audit["work"])):
+        raise ValueError("Base search did not reproduce its original task and cost")
+    return True
 
 
 def checked_transfers(problems, methods, sources, version=1):
@@ -453,6 +489,8 @@ def checked_transfers(problems, methods, sources, version=1):
         audit = result["audit"]
         if row["cohort"] != result["cohort"]:
             raise ValueError("Discovery changed its transfer target")
+        if version == 4 and checked_primary_problem(row, audit, sources):
+            continue
         triggered = bool(len(sources) == 2 and row["needs"] and row["strategies"]
                          and all(s["menu"] is not None for s in row["strategies"]))
         if not triggered:
@@ -465,13 +503,13 @@ def checked_transfers(problems, methods, sources, version=1):
             raise ValueError("Transferred method changed its sources or quantifiers")
         arms = audit["comparison"]
         reference = arms[2] if len(arms) == 5 else {}
-        if version in (2, 3):
+        if version in (2, 3, 4):
             rewritten = "order" in audit.get("rewrite", {})
             primary = "learned_order" if rewritten else "default_order"
-            producer = primary if audit["status"] == "verified" else "fallback"
+            producer = primary if audit["status"] == "verified" else (None if version == 4 else "fallback")
             if rewritten:
                 reference = audit["rewrite"]
-            if (audit.get("primary") != primary or audit.get("producer") != producer
+            if (audit.get("primary") != primary or "producer" not in audit or audit.get("producer") != producer
                     or type(audit.get("elapsed_ns")) is not int or audit["elapsed_ns"] < 0
                     or audit["elapsed_ns"] != reference.get("elapsed_ns")):
                 raise ValueError("The measured primary search lost its producer")
@@ -486,7 +524,7 @@ def checked_transfers(problems, methods, sources, version=1):
                 or reference.get("attempts", len(reference.get("paths", ()))) != len(audit["paths"])
                 or reference["executions"] != audit["executions"]):
             raise ValueError("Invalid transfer comparison or missing control arm")
-        if version == 3:
+        if version in (3, 4):
             from scripts.v19_method_order import replay_order
 
             preferences = {w["field"]: w["preferred"] for w in
@@ -524,7 +562,7 @@ def discovery_window_report(body, *, checked_answers=None):
                             rewrite=dict(Counter(r["status"] for r in rewrites)),
                             same_recovery=sum(r.get("same_result") is True for r in rewrites),
                             rewritten_work=sum(r.get("work", 0) for r in rewrites))
-        if d.get("version") in (2, 3):
+        if d.get("version") in (2, 3, 4):
             result[name].update(producers=dict(Counter(a.get("producer", "not_triggered") for a in audits)),
                                 primary_work=sum(a.get("work", 0) for a in audits),
                                 primary_elapsed_ns=sum(a.get("elapsed_ns", 0) for a in audits))

@@ -156,6 +156,34 @@ class TransferTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             checked_discovery_step(evidence, evidence, dict(event_id="label", action=None), {}, 1)
 
+    def test_base_search_is_a_real_producer_and_has_no_fallback(self):
+        from scripts.v14_public_diagnosis_audit import preservation_problem
+        from scripts.v19_discovery import checked_transfers
+        from scripts.v19_method_order import replay_order
+
+        task = dict(needs=[dict(action=dict(id=1))], strategies=[dict(menu=[2], event="x")])
+        grammar = dict(version=1, programs=[dict(op=op, outer="all", inner="any")
+                                            for op in ("equal", "different")], sources=[])
+        status, paths, executions, work = replay_order(task, {}, cold=True, version=4)
+        audit = dict(method=grammar, definition=digest(grammar), status=status, paths=paths, executions=executions,
+                     work=work, problem=digest(task), primary="base_search", producer="base_search", elapsed_ns=1)
+        result, cover = preservation_problem(**task)
+        row = dict(task, cohort="public", status=result, cover=cover)
+        methods = [dict(cohort="public", audit=audit)]
+        checked_transfers([row], methods, [], 4)
+        for field, value in (("producer", "fallback"), ("status", "unresolved"), ("work", 0), ("problem", "x")):
+            bad = dict(methods[0], audit=dict(audit, **{field: value}))
+            with self.assertRaises(ValueError):
+                checked_transfers([row], [bad], [], 4)
+        task = dict(needs=[dict(action=dict(id=i)) for i in range(1, 102)],
+                    strategies=[dict(menu=[1], event=str(i)) for i in range(101)])
+        status, paths, executions, work = replay_order(task, {}, cold=True, version=4)
+        self.assertEqual(status, "work_limit")
+        audit.update(status=status, paths=paths, executions=executions, work=work, problem=digest(task), producer=None)
+        checked_transfers([dict(task, cohort="public", status="pending_method", cover=None)], methods, [], 4)
+        with self.assertRaises(ValueError):
+            checked_transfers([dict(task, cohort="public", status=result, cover=cover)], methods, [], 4)
+
     def test_transfer_arms_and_recovery(self):
         checked_discovery_window(self.body)
         self.audit["comparison"].pop()

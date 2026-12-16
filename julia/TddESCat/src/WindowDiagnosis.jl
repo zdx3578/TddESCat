@@ -213,13 +213,9 @@ function diagnosis_preservation_requests(store,interventions,window;learned=noth
         if !isnothing(learned)
             strategies=[(;s...,r.before,prior_group=confirmation_group(groups,r.before)) for (s,r) in zip(strategies,rows)]
         end
-        solution=if isnothing(learned)
-            preservation_problem(needs,strategies)
-        else
-            found=discover_preservation(learned,needs,strategies;previous,cohort)
-            push!(methods,(;cohort,found.audit))
-            found.result
-        end
+        found=discover_preservation(learned,needs,strategies;previous,cohort)
+        isnothing(learned) || push!(methods,(;cohort,found.audit))
+        solution=found.result
         (;status,cover)=solution
         problem=(;cohort,goal,context,needs,strategies,status,cover)
         push!(problems,problem)
@@ -631,7 +627,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
             invention=diagnosis_preservation_requests(store,interventions,identity;learned,previous,
                 groups=isnothing(learned) ? nothing : run.state.confirmations.seen)
             if !isnothing(learned)
-                discovery=(;version=3,learning=learned.status,sources,invention.methods,
+                discovery=(;version=4,learning=learned.status,sources,invention.methods,
                     obligations=discovery_window(interventions))
                 if get(run,:recursive_discovery_version,0)>=4
                     menu=menu_transfer(interventions,learned,previous,run.state.confirmations.seen)

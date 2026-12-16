@@ -128,7 +128,7 @@ def checked_preservation_proposals(actions, body, adjudicated, requests, groups=
             scope = cohorts.setdefault(key, dict(cohort=key, goal=goal, context=context, needs=ordered, strategies=[]))
             strategy = dict(event=ref, action=choice["action"], scope=use["scope"],
                             group=answer["group"], menu=successor_menu(action))
-            if body.get("discovery", {}).get("version") in (2, 3):
+            if body.get("discovery", {}).get("version") in (2, 3, 4):
                 before = action["before"]
                 from scripts.v14_effect_alternatives import source_group
                 strategy.update(before=before, prior_group=source_group(groups if groups is not None else {}, before))
@@ -137,6 +137,10 @@ def checked_preservation_proposals(actions, body, adjudicated, requests, groups=
     for key in sorted(cohorts):
         row = cohorts[key]
         status, cover = preservation_problem(row["needs"], row["strategies"])
+        if body.get("discovery", {}).get("version") == 4:
+            from scripts.v19_discovery import primary_outcome
+            audit = body["discovery"]["methods"][len(problems)]["audit"]
+            status, cover = primary_outcome(status, cover, audit)
         row.update(status=status, cover=cover)
         problems.append(row)
         if status == "new_requirement":
@@ -923,7 +927,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     for source in body["discovery"].get("sources", ()):
                         if source_windows.get(digest(source), (None, None))[0] != source["event"]:
                             raise ValueError("Transferred method lacks its independently checked prior window")
-                        if body["discovery"]["version"] in (2, 3) and source_windows[digest(source)][1] not in source["reads"]:
+                        if body["discovery"]["version"] in (2, 3, 4) and source_windows[digest(source)][1] not in source["reads"]:
                             raise ValueError("Transferred method omitted its public predecessor")
                 if (body["start_step"] != window["start"] or body["end_step"] != window["end"]
                         or len(rows) != len(body["interventions"])

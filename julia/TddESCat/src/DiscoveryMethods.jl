@@ -339,11 +339,15 @@ function run_preservation(learned,needs,strategies;kwargs...)
     return (;proof,elapsed_ns=Int(time_ns()-start))
 end
 
+function base_cover_search()
+    grammar=(;version=1,programs=[(;op,outer=:all,inner=:any) for op in (:equal,:different)],sources=String[])
+    return (;status=:generated,method=grammar,definition=response_digest(grammar))
+end
+
 """Run controls only after freezing the primary result. Reuse the exact
 measurement if the default-order arm was already the primary computation."""
 function compare_discovery_transfer(learned,needs,strategies;max_work=10000,reference=nothing)
-    grammar=(;version=1,programs=[(;op,outer=:all,inner=:any) for op in (:equal,:different)],sources=String[])
-    cold=(;status=:generated,method=grammar,definition=response_digest(grammar))
+    cold=base_cover_search()
     results=NamedTuple[]
     baseline=nothing
     for (method,lower,reverse_order) in ((false,false,false),(false,true,false),(true,false,false),
@@ -362,28 +366,43 @@ function compare_discovery_transfer(learned,needs,strategies;max_work=10000,refe
     return (;baseline,results)
 end
 
-function discover_preservation(learned,needs,strategies;previous=nothing,cohort=nothing)
-    fallback()=preservation_problem(needs,strategies)
-    if learned.status!=:generated || isempty(needs) || isempty(strategies) || any(s->isnothing(s.menu),strategies)
-        return (;result=fallback(),audit=(;status=:not_triggered,reason=learned.status))
+function discover_preservation(learned,needs,strategies;previous=nothing,cohort=nothing,max_work=10000)
+    blocked=isempty(strategies) ? "no_success" : isempty(needs) ? "no_other_use" :
+        any(s->isnothing(s.menu),strategies) ? "await_readable_menu" : nothing
+    if !isnothing(blocked)
+        return (;result=(;status=blocked,cover=nothing),audit=(;status=:not_triggered,reason=blocked))
     end
-    order=learn_method_order(learned,previous,cohort,strategies)
-    use_order=order.status==:generated
-    primary=use_order ? :learned_order : :default_order
-    measured=run_preservation(learned,needs,strategies;order=use_order ? order : nothing)
+    # Choose exactly one producer before executing any target-specific work.
+    # An absent transfer still has a typed base grammar. An invalidated
+    # transfer or exhausted generation cannot borrow the comparison answer.
+    base=isnothing(learned) || learned.status!=:generated
+    search=base ? base_cover_search() : learned
+    problem=response_digest((;needs,strategies))
+    order=base ? nothing : learn_method_order(search,previous,cohort,strategies)
+    use_order=!isnothing(order) && order.status==:generated
+    primary=base ? :base_search : use_order ? :learned_order : :default_order
+    measured=run_preservation(search,needs,strategies;max_work,order=use_order ? order : nothing)
     proof=measured.proof
+    if proof.status==:withdrawn
+        return (;result=(;status="pending_method",cover=nothing),
+            audit=(;primary,problem,search.definition,proof.status,producer=nothing,measured.elapsed_ns))
+    end
     result=if proof.status==:verified
         cover=proof.solution.cover
         (;status=cover.status==:covered ? "new_requirement" : "reuse_available",cover)
     else
-        fallback()
+        (;status="pending_method",cover=nothing)
     end
-    comparison=compare_discovery_transfer(learned,needs,strategies;reference=use_order ? nothing : measured)
-    audit=(;learned.definition,learned.method,proof.status,proof.paths,proof.executions,proof.work,
-        primary,measured.elapsed_ns,producer=proof.status==:verified ? primary : :fallback,comparison=comparison.results)
-    if !isnothing(previous)
-        rewrite=order_comparison(order,measured,comparison.baseline)
-        audit=merge(audit,(;rewrite))
+    audit=(;problem,search.definition,search.method,proof.status,proof.paths,proof.executions,proof.work,
+        primary,measured.elapsed_ns,producer=proof.status==:verified ? primary : nothing)
+    if !base
+        comparison=compare_discovery_transfer(search,needs,strategies;max_work,reference=use_order ? nothing : measured)
+        audit=merge(audit,(comparison=comparison.results,))
+        if !isnothing(previous)
+            rewrite=order_comparison(order,measured,comparison.baseline)
+            audit=merge(audit,(;rewrite))
+        end
     end
+    problem==response_digest((;needs,strategies)) || error("Preservation input changed during search")
     return (;result,audit)
 end
