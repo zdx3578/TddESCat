@@ -13,6 +13,33 @@ from tests.bench.check_real_public import frozen_history_priority, frozen_offer_
 
 
 class VisualPreparationTest(unittest.TestCase):
+    def test_start_experiments_require_a_prior_role_and_yield_to_commitments(self):
+        from scripts.v14_public_validation import checked_spatial_starts
+
+        reason="test_unbound_spatial_action"
+        view=dict(id=3,reason=reason,role=[3,4],frontier=[3,4],destination=None,
+                  reads=["reset","moved"],probe_scope="bound")
+        offer=dict(action=dict(id=3),source="spatial",control=False,reason=reason,ready=True,
+                   subject=[reason,[3,4],"bound"],question="bind")
+        arb=dict(spatial_start_version=1,spatial_starts=["bind"],candidates=[offer],ready=["bind"])
+        decision=dict(task_arbitration=arb,spatial_experiment=view)
+        prior=dict(available_actions=[2,3])
+        known={"reset","moved"}
+        self.assertEqual(frozen_history_priority(arb),{"bind"})
+        checked_spatial_starts(decision,prior,known,1)
+        with self.assertRaises(ValueError):
+            checked_spatial_starts(decision,prior,{"reset"},1)
+        with self.assertRaises(ValueError):
+            checked_spatial_starts(decision,prior,known,0)
+        for changed in (dict(spatial_starts=[]),dict(branch_continuations=["paid"]),
+                        dict(candidates=[dict(offer,subject=[reason,[3,4]])]),dict(ready=[])):
+            with self.assertRaises(ValueError):
+                frozen_history_priority(dict(arb,**changed))
+        conflict=dict(source="repeat_confirmation",action=dict(id=2),question="recheck")
+        pending=dict(arb,spatial_starts=[],candidates=[offer,conflict],ready=["bind","recheck"])
+        self.assertEqual(frozen_history_priority(pending),set())
+        self.assertEqual(frozen_history_priority(dict(arb,spatial_starts=[],branch_continuations=["paid"])),set())
+
     def packet(self, index, x):
         frame = [[0 for _ in range(8)] for _ in range(8)]
         frame[6][6] = 5

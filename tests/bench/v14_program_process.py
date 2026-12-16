@@ -2811,7 +2811,7 @@ class Fairness:
         ranked = expected_ranked if retired or compatible else frozen
         if arb.get("coverage_service_version") == 1:
             ready_offers = [p for p in offers if p["question"] in ranked]
-            coverage_start = (not active and not continued and
+            coverage_start = (not active and not continued and not arb.get("spatial_starts") and
                               not arb.get("history_continuations") and not arb.get("history_starts") and
                               not any(p["control"] for p in ready_offers) and
                               any(p["unvisited"] and p["unit"] == "public_coverage" for p in ready_offers))

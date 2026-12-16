@@ -5166,6 +5166,29 @@ def checked_visual_continuations(decision, event, previous_event, prior, confirm
     return expected
 
 
+def checked_spatial_starts(decision, prior, known, version):
+    arb=decision.get("task_arbitration") or {}
+    reported=arb.get("spatial_start_version",0)
+    if (type(reported) is not int or reported!=version or bool(version)!=("spatial_starts" in arb)):
+        raise ValueError("Spatial experiment start protocol changed at dispatch")
+    if not version:
+        return
+    for question in arb["spatial_starts"]:
+        offers=[p for p in arb["candidates"] if p["question"]==question and p["ready"]]
+        if len(offers)!=1 or offers[0]["source"]!="spatial" or offers[0]["control"]:
+            raise ValueError("Spatial experiment start lacks a unique observational offer")
+        p=offers[0]
+        models=[m for m in (decision.get("spatial_experiment"),decision.get("spatial_baseline")) if m and
+                p["action"]=={"id":m["id"]} and p["reason"]==m["reason"] and m["id"] in prior["available_actions"]]
+        if not any(m.get("reads") and set(m["reads"])<=known and m.get("role") is not None and
+                   m.get("frontier") is not None and p["subject"]==[p["reason"],m["frontier"]]+
+                   ([m["probe_scope"]] if m.get("probe_scope") is not None else []) and
+                   (m["role"]==m["frontier"] and m["destination"] is None and m.get("probe_scope")
+                    if p["reason"]=="test_unbound_spatial_action" else
+                    m.get("destination") is not None and m["role"]!=m["destination"]) for m in models):
+            raise ValueError("Spatial experiment start has no matching prior observations")
+
+
 def checked_terminal_visual_offers(decision,event,prior,confirmation):
     from scripts.v14_control_qualification import visual_value
 
@@ -12267,6 +12290,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         raise ValueError("Unsupported action–object contract version")
     if action_object_version == 6 and closure_session.get("cognitive_closure_version", 0) < 28:
         raise ValueError("Separated learning evidence requires signed change ledgers")
+    spatial_start_version=closure_session.get("spatial_start_version",0)
+    if type(spatial_start_version) is not int or spatial_start_version not in (0,1):
+        raise ValueError("Unsupported spatial experiment start protocol")
     visual_preparation_version=closure_session.get("visual_preparation_version",0)
     if type(visual_preparation_version) is not int or visual_preparation_version not in (0,1,2):
         raise ValueError("Unsupported visual preparation version")
@@ -12703,6 +12729,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if (type(joint_contract) is not int
                     or joint_contract != (joint_version if arbitration.get("action_comparison_version") else 0)):
                 raise ValueError("Action comparison changed its joint distinction protocol")
+            checked_spatial_starts(decision,prior,set(transitions),
+                                   0 if raw_dispatch or closure_session.get("frozen",False) else spatial_start_version)
             if visual_preparation_version and not closure_session.get("frozen",False):
                 frontier_experiments=visual_preparation_version>=2
                 continued=checked_visual_continuations(decision,event,previous[0],prior,previous_visual_preparation,

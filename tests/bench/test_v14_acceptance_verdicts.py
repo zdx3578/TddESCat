@@ -72,7 +72,14 @@ class ActionObjectInterpretationTests(unittest.TestCase):
                     with self.subTest(version=version), self.assertRaisesRegex(FileNotFoundError, "original cognitive head"):
                         session.write_text(json.dumps(dict(frozen=False, action_object_contract_version=version)))
                         validation.audit_game(public, "test")
-                for version in (True, 6):
+                session.write_text(json.dumps(dict(frozen=False, action_object_contract_version=6)))
+                with self.assertRaisesRegex(ValueError, "signed change ledgers"):
+                    validation.audit_game(public, "test")
+                session.write_text(json.dumps(dict(frozen=False, action_object_contract_version=6,
+                                                   cognitive_closure_version=28)))
+                with self.assertRaisesRegex(FileNotFoundError, "original cognitive head"):
+                    validation.audit_game(public, "test")
+                for version in (True, 7):
                     with self.subTest(version=version), self.assertRaisesRegex(ValueError, "Unsupported action–object"):
                         session.write_text(json.dumps(dict(frozen=False, action_object_contract_version=version)))
                         validation.audit_game(public, "test")

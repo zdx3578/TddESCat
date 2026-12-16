@@ -210,6 +210,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     history_projection_version=get(session_contract,"history_projection_version",0)
     receipt_endpoint_reuse_version=get(session_contract,"receipt_endpoint_reuse_version",0)
     visual_preparation_version=relation_tasks ? get(session_contract,"visual_preparation_version",0) : 0
+    spatial_start_version=relation_tasks && !frozen ? get(session_contract,"spatial_start_version",0) : 0
     goal = composing && isnothing(restored) ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
     limits = mechanism_limits(config)
     coordinates = isnothing(config.search) ? 4096 : config.search["max_action_coordinates"]
@@ -784,7 +785,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             protect_opportunities=action_comparison && action_comparison_version==3,remaining_actions=remaining,
             joint_service=!frozen && revision_service_version>=3,
             control_collection,construction_offers,window_history,preservation,preservation_feedback_version,
-            coverage_service=coverage_service_version==1 && !frozen,experiment_deadline_version)
+            coverage_service=coverage_service_version==1 && !frozen,experiment_deadline_version,spatial_start_version)
         arbitration = attach_phase_response(arbitration,phase_reader)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         prediction_started = time_ns()
@@ -1400,6 +1401,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             if coverage_service_version==1 && !frozen
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;coverage_service_version,arbitration.coverage_start))
+            end
+            if spatial_start_version==1
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (;spatial_start_version,arbitration.spatial_starts))
             end
             if visual_preparation_version>=1
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],

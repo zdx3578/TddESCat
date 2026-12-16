@@ -87,6 +87,21 @@ end
     push!(active.remaining,base)
     normal=T.task_arbitration(item,observation,nothing,nothing,same_command;common...,service=active)
     @test normal.choice.action==act(4)
+    for candidate in (observation,merge(observation,(reason="experiment_on_contact_relation",)),
+                      (id=1,reason="test_unbound_spatial_action",probe_scope="observed",frontier=(39,35)))
+        start(;kwargs...)=T.task_arbitration(item,candidate,nothing,nothing,same_command;
+            common...,spatial_start_version=1,kwargs...)
+        opened=start(service=active)
+        @test opened.choice.source==:spatial && opened.choice.action==act(1)
+        @test opened.spatial_starts==[opened.choice.question]
+        @test opened.choice.question in opened.ready && opened.choice.question in opened.served
+        @test !opened.choice.control && isempty(opened.branch_continuations)
+        @test isempty(start(confirmation=(action=act(4),origin="first")).spatial_starts)
+    end
+    @test isempty(T.task_arbitration(item,(id=1,reason="test_unbound_spatial_action",frontier=(9,4)),
+        nothing,nothing,nothing;common...,service=active,spatial_start_version=1).spatial_starts)
+    @test isempty(T.task_arbitration(item,with_continuation,nothing,nothing,same_command;
+        common...,service=active,spatial_start_version=1).spatial_starts)
     resumed=T.task_arbitration(item,with_continuation,nothing,nothing,same_command;common...,service=active)
     @test resumed.choice.action==act(1)
     @test resumed.visual_continuations==[resumed.choice.question]

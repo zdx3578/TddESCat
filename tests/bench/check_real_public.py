@@ -210,19 +210,41 @@ def frozen_history_priority(arbitration):
                     opportunities.add(p["question"])
         if starting!=sorted(opportunities) or not opportunities<=ready:
             raise ValueError("Prospective history opportunity disagrees with the ready public round")
+    version=arbitration.get("spatial_start_version",0)
+    if type(version) is not int or version not in (0,1) or bool(version)!=("spatial_starts" in arbitration):
+        raise ValueError("Unknown or incomplete spatial experiment start contract")
+
     def service_priority(history):
         visual=set(arbitration.get("visual_continuations",()))
-        if history or not visual:
-            return history
         other=set(arbitration.get("branch_continuations",()))-visual
-        commands=[p["action"] for p in offered if p["question"] in visual]
+
+        def starts(p):
+            if p["source"]!="spatial" or p.get("control") or "visual_continuation" in p:
+                return False
+            subject=p.get("subject") or []
+            if len(subject)<2 or subject[1] is None:
+                return False
+            if p["reason"]=="test_unbound_spatial_action":
+                return len(subject)==3 and subject[2] is not None
+            return p["reason"] in ("experiment_on_unknown_visual_effect","experiment_on_contact_relation")
+
+        launch={p["question"] for p in offered if starts(p)} if version and not (history or visual or other) else set()
+        if not (visual or launch):
+            if arbitration.get("spatial_starts",[])!=[]:
+                raise ValueError("Unexpected spatial experiment start")
+            return history
+        commands=[p["action"] for p in offered if p["question"] in (visual or launch)]
 
         def explicit_control(p):
             return p["source"]=="repeat_confirmation" or (p.get("control",False) and
                    (p["source"]!="base" or p.get("conditional_control") or "receipt_goal" in p))
 
         conflict=any(p["question"] in ranked and p["action"] not in commands and explicit_control(p) for p in offered)
-        return visual if not other and not conflict else set()
+        if conflict:
+            launch.clear()
+        if arbitration.get("spatial_starts",[])!=sorted(launch) or not launch<=ranked:
+            raise ValueError("Spatial experiment start disagrees with the ready public round")
+        return history or ((visual or launch) if not other and not conflict else set())
 
     review=arbitration.get("window_history_review")
     waiting=arbitration.get("window_history_wait")

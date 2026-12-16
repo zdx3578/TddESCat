@@ -75,7 +75,10 @@ class PublicCampaignTest(unittest.TestCase):
             def entrant(i):
                 args = SimpleNamespace(agent=profile, output=scratch / f"request-{i}", bundle=official, workers=2)
                 return campaign.shared_public_campaign(args)
+            # The scratch git directory has no native toolchain of its own.
+            runtime = campaign.runtime_paths(root)
             with (patch.object(campaign, "ROOT", scratch),
+                  patch.object(campaign, "runtime_paths", return_value=runtime),
                   patch.object(campaign.os,"sched_getaffinity",return_value={0,1}),
                   patch.object(campaign,"learning_build_identity",return_value=synthetic_identity),
                   patch.object(campaign,"verify_compute_profile",return_value={"capabilities":{}}),
@@ -102,7 +105,8 @@ class PublicCampaignTest(unittest.TestCase):
             manifest=json.loads((selected/"manifest.json").read_bytes())
             self.assertEqual(manifest["ordinary_action_budget"],"unlimited")
             self.assertIsNone(manifest["wall_clock_budget_seconds"])
-            with patch.object(oracle,"learning_build_identity",return_value=synthetic_identity):
+            with (patch.object(oracle,"learning_build_identity",return_value=synthetic_identity),
+                  patch.object(oracle,"runtime_paths",return_value=runtime)):
                 out = scratch/"raw-audit.json"
                 fail = oracle.audit(scratch,SimpleNamespace(campaign=selected,output=out,agent=profile,bundle=official))
             audit=json.loads(out.read_bytes())

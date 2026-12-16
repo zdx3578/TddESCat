@@ -457,6 +457,15 @@ function bound_effect_question(obligation,tests)
     return (;request,tests=())
 end
 
+# A new experiment must have an observed role and an actual question.
+# The route planner suppresses already tested bindings and blocked contacts.
+function spatial_start_candidate(p)
+    p.source==:spatial && !p.control && !hasproperty(p,:visual_continuation) || return false
+    length(p.subject)>=2 && !isnothing(p.subject[2]) || return false
+    p.reason=="test_unbound_spatial_action" && return length(p.subject)==3 && !isnothing(p.subject[3])
+    return p.reason in ("experiment_on_unknown_visual_effect","experiment_on_contact_relation")
+end
+
 function task_arbitration(item,spatial,intervention,relation,experiment;
                           program,continuing_contact,conditional,object_probes,policy=nothing,
                           continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
@@ -469,7 +478,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,
                           protect_opportunities=false,joint_service=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
-                          construction_offers=(),window_history=nothing,coverage_service=false,preservation=(),preservation_feedback_version=1)
+                          construction_offers=(),window_history=nothing,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
     experiment_deadline_version===0 || (experiment_deadline_version===1 && protect_opportunities &&
         action_comparison && compatible_service_votes && coverage_service) ||
         error("Experimental deadlines require protected, compatible coverage arbitration")
@@ -1031,14 +1040,25 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     active_science=Set(vote_domain(p) for p in available if hasproperty(p,:scientific_question) && p.question in round_ready)
     union!(round_ready,(p.question for p in available if hasproperty(p,:scientific_question) && vote_domain(p) in active_science))
     priority=isempty(history_continuations) ? history_starts : history_continuations
-    if isempty(priority) && !isempty(visual_continuations) && issubset(branch_continuations,visual_continuations)
-        commands=Set(action_key(p.action) for p in available if p.question in visual_continuations)
+    spatial_start_version in (0,1) || error("Unknown spatial experiment start contract")
+    spatial_starts=Set{String}()
+    if spatial_start_version==1 && isempty(priority) && isempty(branch_continuations)
+        union!(spatial_starts,(p.question for p in available if spatial_start_candidate(p)))
+    end
+    visual_service=isempty(visual_continuations) ? spatial_starts : visual_continuations
+    if isempty(priority) && !isempty(visual_service) && issubset(branch_continuations,visual_continuations)
+        commands=Set(action_key(p.action) for p in available if p.question in visual_service)
         function explicit_control(p)
             return p.source==:repeat_confirmation || p.control && (p.source!=:base ||
                 get(p,:conditional_control,false) || hasproperty(p,:receipt_goal))
         end
         conflicting=any(p->p.question in round_ready && action_key(p.action) ∉ commands && explicit_control(p),available)
-        conflicting || (priority=visual_continuations)
+        if !conflicting
+            priority=visual_service
+            union!(round_ready,priority)
+        else
+            empty!(spatial_starts)
+        end
     end
     selection=isempty(priority) ? round_ready : priority
     service_index = length(service.receipts)
@@ -1206,7 +1226,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             sort!(collect(round_ready)) : String[],compatible_service_votes,service_vote_counts=counts,
         history_continuations=sort!(collect(history_continuations)),
         branch_continuations=sort!(collect(branch_continuations)),
-        visual_continuations=sort!(collect(visual_continuations)),
+        visual_continuations=sort!(collect(visual_continuations)),spatial_starts=sort!(collect(spatial_starts)),
         history_starts=sort!(collect(history_starts)),history_review,history_wait,shared_context_questions,shared_role_controls,
         blocked,endpoint_blocked,control_blocked,retired_controls=sort!(collect(retired_controls)),
         control_rank_reads=sort!(collect(control_rank_reads)),program_binding_offers,
