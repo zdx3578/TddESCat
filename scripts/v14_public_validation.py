@@ -11666,7 +11666,8 @@ def checked_action_object_reads(check, decision, prediction, event, verified_que
     if dynamic_interpretations:
         for contract in decision.get("question_contracts", ()):
             probe = contract.get("role_binding_probe") or {}
-            if "joint" not in probe.get("premise", {}):
+            if ("joint" not in probe.get("premise", {}) or
+                    probe.get("residual", {}).get("material", {}).get("version") == 3):
                 continue
             expected = action_object_role_obligation(units, probe, event["before_ref"],
                 joint_cover=decision.get("action_object_contract_version") == 6)
@@ -11837,7 +11838,8 @@ def checked_action_object_unit(check, decision, previous, event, response, decis
         probe=contract.get("role_binding_probe") or {}
         premise=probe.get("premise", {})
         answer=(role_bindings or {}).get(contract["question"])
-        if "joint" not in premise or not answer or not answer["window"]["readable"] or not answer["refuted"]:
+        if ("joint" not in premise or not answer or not answer["window"]["readable"] or not answer["refuted"]
+                or probe.get("residual", {}).get("material", {}).get("version") == 3):
             continue
         original=units.get(premise["training"], {}).get("observation", {}).get("source")
         if (not original or original["before"] != premise["training_before"]
@@ -12585,7 +12587,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     review_projected_successors=projected_distinction_version>=4
     learn_projected_changes=projected_distinction_version>=5 and not closure_session["frozen"]
     role_binding_version=closure_session.get("role_binding_version",0)
-    if type(role_binding_version) is not int or role_binding_version not in (0,1,2,3):
+    if type(role_binding_version) is not int or role_binding_version not in (0,1,2,3,4):
         raise ValueError("Unsupported motion-role experiment version")
     role_binding_history={}
     click_binding_version=closure_session.get("click_binding_version",0)
@@ -12869,7 +12871,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             role_bindings=checked_role_bindings(decision,check,event,prior,response,receipt,effect_check_at,
                 frontier_coverage,frontier_scopes,role_binding_history,enabled=role_binding_version!=0,
                 control_grants=control_grants if role_binding_version>=2 else None,clicked_roles=click_binding_version==1,
-                joint_roles=role_binding_version>=3,action_objects=action_object_units if action_object_version>=5 else None,
+                joint_roles=role_binding_version>=3,recursive=role_binding_version>=4,
+                action_objects=action_object_units if action_object_version>=5 else None,
                 strict_origins=bool(closure_session.get("confirmation_source_version")))
             projected_preparation=any(c.get("projected_distinction") for c in decision.get("question_contracts", ()))
             projected_candidates=resume_projected_distinctions and any(

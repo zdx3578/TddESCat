@@ -306,7 +306,7 @@ function action_object_revisions!(index,event,history,contracts,phase_answers,ro
     isempty(role_answers) && return revisions
     for contract in contracts
         probe=get(contract,:role_binding_probe,nothing)
-        (isnothing(probe) || !hasproperty(probe.premise,:joint)) && continue
+        (isnothing(probe) || !hasproperty(probe.premise,:joint) || local_role_reader(probe)) && continue
         answer=get(role_answers,contract.question,nothing)
         (isnothing(answer) || !answer.window.readable || isempty(answer.refuted)) && continue
         premise=probe.premise
@@ -377,7 +377,7 @@ function settle_action_object_role_reads!(index,event,contracts,role_answers)
     uses=NamedTuple[]
     for contract in contracts
         probe=get(contract,:role_binding_probe,nothing)
-        (isnothing(probe) || !hasproperty(probe.premise,:joint)) && continue
+        (isnothing(probe) || !hasproperty(probe.premise,:joint) || local_role_reader(probe)) && continue
         expected=action_object_role_obligation(index,probe,event["before_ref"])
         get(probe,:action_object,nothing)==expected ||
             error("A joint role question changed its original action–object interpretation")
@@ -424,7 +424,7 @@ function action_object_stability(index,event,groups,contracts,phase_answers,role
             length(values)==length(read.expected)>0 || error("Ordered interpretation changed its phase domain")
             missing=[i-1 for i in eachindex(values) if isnothing(values[i])]
             result=string(phase_prediction_result(read.expected,values))
-        elseif !isnothing(probe) && hasproperty(probe.premise,:joint) && !isnothing(probe.action_object.read)
+        elseif !isnothing(probe) && hasproperty(probe.premise,:joint) && !local_role_reader(probe) && !isnothing(probe.action_object.read)
             read=probe.action_object.read
             stage="joint_role_final"
             definition=read.origin

@@ -31,7 +31,7 @@ def replay(rows, *, controls=False, clicks=False, joint_roles=False, control_ste
                 checked_click_binding(decision, check, event, prior, response, required=True)
             answers = checked_role_bindings(decision, check, event, prior, response, receipt,
                 lambda ref: by_id[ref]["check"], coverage, {}, history, enabled=True, control_grants=registry,
-                clicked_roles=clicks, joint_roles=joint_roles)
+                clicked_roles=clicks, joint_roles=joint_roles, recursive="role_readout_scopes" in decision)
             scopes, selected, withdrawals = {}, None, []
             if controls:
                 ref = event["event_id"]
@@ -98,7 +98,7 @@ def role_candidate(row):
 def main():
     rows = json.loads(Path(sys.argv[1]).read_bytes())
     expected = dict(role_binding_unread=1, role_binding_distinguished=3, awaiting_distinct_role_confirmation=2,
-        role_binding_confirmed=2, role_binding_conflicted=1, role_binding_ambiguous=3, role_motion_refuted=1)
+        role_binding_confirmed=2, role_binding_conflicted=1, role_binding_ambiguous=6, role_motion_refuted=1)
     counts = replay(rows)
     if counts != expected:
         raise AssertionError(counts)

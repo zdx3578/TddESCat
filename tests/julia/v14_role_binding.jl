@@ -42,12 +42,13 @@ const T = TddESCat
     role_scene = scene(left,right)
     @test T.evaluate_joint_rule(train_rule,role_scene,T.public_components(role_scene),[],action).truth == T.unknown_truth
 
-    function observed_case(ref,pixels;group="batch-"*ref,before_frame=role_scene,level=0,expect_offer=true)
+    function observed_case(ref,pixels;group="batch-"*ref,before_frame=role_scene,level=0,expect_offer=true,refine=false)
         before = entry(ref*"-before",before_frame)
         save(before)
         obs = before.observation
         T.begin_relation_attempt!(agenda,nothing;observation=obs)
         ranked = T.ranked_public_actions(mixed,obs,[0],Dict(),16)
+        refine && (ranked=merge(ranked,(role_binding_version=4,discovery_obligations=NamedTuple[])))
         offers = [t for t in T.relation_experiments(agenda,obs,ranked,nothing,T.relation_context(obs))
             if hasproperty(t,:role_binding_probe) && t.role_binding_probe.premise.training=="training"]
         @test length(offers) == Int(expect_offer)
@@ -80,6 +81,13 @@ const T = TddESCat
         @test all(c->c.consumer=="motion_role_binding",changes)
         decision = (task_arbitration=(;arb.choice,arb.candidates,arb.served),question_contracts=contracts,
             repeat_confirmation=isnothing(group) ? nothing : (;group))
+        if refine
+            obligations=ranked.discovery_obligations
+            scopes=T.route_role_readouts!(obligations,arb)
+            @test only(scopes)==contract.role_binding_probe.scope
+            @test only(r.service for r in obligations if r.kind==:role_readout).stage==:scheduled
+            decision=merge(decision,(discovery_obligations=obligations,role_readout_scopes=scopes))
+        end
         check = (public_relation_feedback=feedback,coverage=(confirmation_group=group,),
             question_settlement=result,role_changes=changes)
         save(after;decision,check,prediction=(event_reads=offer.reads,))
@@ -165,6 +173,26 @@ const T = TddESCat
     @test rejected.measured.reason == :role_motion_refuted
     @test isempty(rejected.answer.possible)
 
+    # Both arrivals would merge. The first visible loss can be measured
+    # even though neither full component forecast is readable.
+    blocked=scene(left,right;width=19)
+    outcome=scene(moved_left,right;width=19)
+    for frame in (blocked,outcome)
+        frame[3,7]=frame[8,13]=0x04
+    end
+    start=observed_case("zero-separation",outcome;before_frame=blocked,refine=true)
+    actual=start.offer.role_binding_probe
+    @test actual.separation<=0 && actual.residual.material.version==3
+    @test start.answer.possible==[left] && start.answer.current.status==:ambiguous
+    agenda=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(agenda))))
+    again=observed_case("single-unread",outcome;before_frame=blocked,refine=true)
+    child=again.offer.role_binding_probe.residual.material
+    @test child.stationary && child.origins==[left] && child.parents==["zero-separation"]
+    @test child.locations!=actual.residual.material.locations
+    @test !hasproperty(again.offer,:control_use) && !again.answer.current.distinct_groups
+    later=observed_case("still-unread",outcome;before_frame=blocked,refine=true)
+    @test later.offer.role_binding_probe.residual.material.locations!=child.locations
+    @test later.answer.current.status==:ambiguous
     path = get(ENV,"TD_TEST_ROLE_BINDING",nothing)
     isnothing(path) || write(path,T.JSON.json(rows))
 end

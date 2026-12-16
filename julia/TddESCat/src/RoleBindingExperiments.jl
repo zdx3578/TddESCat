@@ -36,7 +36,7 @@ function click_motion_trigger(rule,training,site,action)
     return (;site=merge(site,(kind=string(site.kind),)),source_point=original.point)
 end
 
-function motion_role_design(agenda,producer_key,obs,groups,action;click_site=nothing,obligations=nothing)
+function motion_role_design(agenda,producer_key,obs,groups,action;click_site=nothing,obligations=nothing,recursive=false)
     producer=agenda.producers[producer_key]
     rule=producer.rule
     id=action["id"]
@@ -71,7 +71,7 @@ function motion_role_design(agenda,producer_key,obs,groups,action;click_site=not
         separation=count(c->c.forecast=="predicted",cases)-1
         (;template,delta,anchors,cases)
     end
-    separation>0 || !isnothing(obligations) || return nothing
+    separation>0 || !isnothing(obligations) || recursive || return nothing
     context=relation_context(obs)
     cell=public_history_cell(agenda,context,agenda.previous)
     history=(;cell.definition,cell.scope.width,cell.scope.receipts,cell.value)
@@ -82,11 +82,13 @@ function motion_role_design(agenda,producer_key,obs,groups,action;click_site=not
     isnothing(trigger) || (premise=merge(premise,(;trigger)))
     reads=unique([relation_refs(training);cell.reads])
     if separation<=0
-        witness=role_probe_obligation(geometry,bindings)
-        isnothing(witness) || push!(obligations,(;kind=:role_exchange,premise,reads,witness))
-        return nothing
+        if !isnothing(obligations)
+            witness=role_probe_obligation(geometry,bindings)
+            isnothing(witness) || push!(obligations,(;kind=:role_exchange,premise,reads,witness))
+        end
+        recursive && any(c->c.forecast=="unread",geometry.cases) || return nothing
     end
-    return (;scope=semantic_hash(premise),premise,separation,reads)
+    return (;scope=semantic_hash(premise),premise,separation=max(separation,0),reads)
 end
 
 motion_role_trials(producer,scope) = get(producer.competition_trials,(:motion_role_binding,scope),())
@@ -107,7 +109,7 @@ function motion_role_state(trials,initial)
         return (;status=:conflicted,possible=sort!(unique([p for r in trials for p in r.possible])),distinct_groups=false)
     end
     evidence=motion_role_evidence(trials)
-    status=isempty(possible) ? :refuted : length(possible)==1 && all(r->r.status==:distinguished,evidence) ?
+    status=isempty(possible) ? :refuted : length(possible)==1 && !isempty(evidence) && all(r->r.status==:distinguished,evidence) ?
         :distinguished : :ambiguous
     return (;status,possible,distinct_groups=status==:distinguished && length(evidence)>=2 &&
         length(Set(row.group for row in evidence if !isnothing(row.group)))>=2)
@@ -180,6 +182,99 @@ function residual_role_probe(agenda,design,trials,state,frame)
     return (;definition=semantic_hash(material),material)
 end
 
+# A local comparison is a public experiment, never an interpretation grant.
+# Count answer classes over the whole binding, with a stationary alternative
+# when the remaining question is whether any displacement is visible at all.
+function role_readout(premise,scope,origins,parents,used,frame)
+    blocked(reason)=(;reason,reader=nothing)
+    isempty(origins) && return blocked(:no_viable_binding)
+    sites=Dict{Pixel,Vector{Int}}()
+    for (i,origin) in pairs(origins)
+        departing=Set{Pixel}()
+        arriving=Dict{Pixel,Int}()
+        if hasproperty(premise,:joint)
+            joint=premise.joint
+            ports=[(p.offset,p.delta,joint.cohorts[p.cohort].template) for p in joint.ports]
+        else
+            ports=[((0,0),premise.delta,premise.template)]
+        end
+        for (offset,delta,template) in ports, (x,y,c) in template
+            old=origin .+ offset .+ (x,y)
+            next=old .+ delta
+            checkbounds(Bool,frame,next[2]+1,next[1]+1) || return blocked(:outside_frame)
+            (old in departing || haskey(arriving,next) || frame[old[2]+1,old[1]+1]!=c) &&
+                return blocked(:incompatible_binding)
+            push!(departing,old)
+            arriving[next]=Int(c)
+        end
+        incoming=setdiff(keys(arriving),departing)
+        sort!(unique([frame[y+1,x+1] for (x,y) in incoming]))==premise.entry_colors ||
+            return blocked(:unverified_entry)
+        for p in union(departing,keys(arriving))
+            get(arriving,p,nothing)==frame[p[2]+1,p[1]+1] && continue
+            push!(get!(Vector{Int},sites,p),i)
+        end
+    end
+    n=length(origins)
+    options=[p for p in keys(sites) if p ∉ used]
+    isempty(options) && return blocked(isempty(sites) ? :same_visible_support : :readouts_exhausted)
+    stationary=!any(p->length(sites[p])<n,options)
+    population=n+stationary
+    worst(p)=max(length(sites[p]),population-length(sites[p]))
+    point=first(sort!(options;by=p->(worst(p),p)))
+    changed=BitSet(sites[point])
+    answers=[[i in changed] for i in eachindex(origins)]
+    residual=worst(point)
+    material=(;version=3,parent=scope,parents,origins,locations=[point],
+        colors=[Int(frame[point[2]+1,point[1]+1])],answers,stationary,
+        alternatives=length(options),population,worst=residual,guaranteed=population-residual,
+        unresolved_pairs=binomial(length(changed),2)+binomial(population-length(changed),2))
+    return (;reason=:proposed,reader=(;definition=semantic_hash(material),material))
+end
+
+local_role_reader(probe)=hasproperty(probe,:residual) && probe.residual.material.version==3
+
+function role_refinement(agenda,design,trials,state,frame;recursive=false,obligations=nothing)
+    prior=any(t->get(t,:residual_version,0)==3,trials)
+    if design.separation>0 && !prior
+        ordinary=residual_role_probe(agenda,design,trials,state,frame)
+        (!isnothing(ordinary) || state.status!=:ambiguous) && return ordinary
+    end
+    recursive && state.status in (:unobserved,:ambiguous) || return nothing
+    parents=[relation_ref(agenda.samples[t.index]) for t in trials]
+    used=unique(Pixel[t.point for t in trials if hasproperty(t,:point)])
+    reads=union(design.reads,parents)
+    isdisjoint(reads,agenda.transitions.dependencies.invalid) || return nothing
+    origins=sort!(unique(state.possible))
+    result=role_readout(design.premise,design.scope,origins,parents,used,frame)
+    if !isnothing(obligations)
+        witness=(;origins,parents,used,result.reason,reader=isnothing(result.reader) ? nothing : result.reader.definition,
+                 reopen=isnothing(result.reader) ? :new_visible_binding_or_history : nothing)
+        push!(obligations,(;kind=:role_readout,design.scope,design.premise,reads,witness))
+    end
+    return result.reader
+end
+
+# A preparation may change what is visible. It cannot settle the pending read.
+function route_role_readouts!(obligations,arb)
+    scopes=String[]
+    for (i,r) in pairs(obligations)
+        get(r,:kind,nothing)==:role_readout || continue
+        push!(scopes,r.scope)
+        ready=!isnothing(r.witness.reader)
+        consumers=sort!([p.question for p in arb.candidates if
+            ready ? get(get(p,:role_binding_probe,(;)),:scope,nothing)==r.scope :
+            p.action==r.premise.action && p.reason in ("test_context_suffix","test_conditional_history",
+                "test_context_transfer","test_history_response")])
+        ready && length(consumers)!=1 && error("A proposed role readout lost its ordinary consumer")
+        served=filter(q->q in arb.served,consumers)
+        stage=ready ? (isempty(served) ? :offered : :scheduled) :
+            isempty(consumers) ? :blocked : isempty(served) ? :preparation_offered : :preparation_scheduled
+        obligations[i]=merge(r,(service=(;stage,consumers,served),))
+    end
+    return scopes
+end
+
 function role_control_target(probe)
     premise=probe.premise
     origin=probe.validation.origin
@@ -237,6 +332,8 @@ end
 function role_binding_offers(agenda,obs,decision;control_index=nothing,click_sites=nothing,joint_roles=false,
                              interpretation_index=nothing,before_ref=nothing)
     offers=NamedTuple[]
+    recursive=get(decision,:role_binding_version,0)>=4
+    obligations=get(decision,:discovery_obligations,nothing)
     actions=[item.action for item in decision.ranked]
     isnothing(click_sites) || append!(actions,motion_click_actions(agenda,click_sites,joint_roles))
     for action in unique!(action_key,actions)
@@ -257,7 +354,7 @@ function role_binding_offers(agenda,obs,decision;control_index=nothing,click_sit
         for key in get(agenda.by_action,profile,())
             joint_roles || length(agenda.producers[key].rule.effects)==1 || continue
             design=motion_role_design(agenda,key,obs,decision.groups,action;click_site=site,
-                obligations=get(decision,:discovery_obligations,nothing))
+                obligations,recursive)
             isnothing(design) && continue
             premise=design.premise
             # Multiple producers can explain the same public comparison.
@@ -273,20 +370,23 @@ function role_binding_offers(agenda,obs,decision;control_index=nothing,click_sit
             possible=[c.origin for c in design.premise.cases if c.forecast!="outside_entry_scope"]
             state=motion_role_state(trials,possible)
             validation=motion_role_validation(agenda,trials,state)
-            residual=residual_role_probe(agenda,design,trials,state,last(obs.frames))
+            residual=role_refinement(agenda,design,trials,state,last(obs.frames);recursive,obligations)
+            design.separation<=0 && isnothing(residual) && continue
             isnothing(residual) && any(t->hasproperty(t,:residual),trials) && continue
-            state.status==:unobserved || !isnothing(validation) || !isnothing(residual) || continue
+            state.status==:unobserved || !isnothing(validation) || !isnothing(residual) ||
+                (recursive && state.status==:distinguished && !state.distinct_groups) || continue
             probe=(;design...,validation)
             if !isnothing(residual)
                 probe=merge(probe,(;residual,reads=union(probe.reads,residual.material.parents)))
             end
-            if !isnothing(interpretation_index) && hasproperty(premise,:joint)
+            if !local_role_reader(probe) && !isnothing(interpretation_index) && hasproperty(premise,:joint)
                 isnothing(before_ref) && error("A joint role question needs its actual public prefix")
                 probe=merge(probe,(action_object=action_object_role_obligation(interpretation_index,probe,before_ref),))
             end
             reads=isnothing(validation) ? probe.reads : union(probe.reads,validation.reads)
             control_use=nothing
-            separation=isnothing(residual) ? design.separation : length(residual.material.origins)-1
+            separation=isnothing(residual) ? design.separation : local_role_reader(probe) ?
+                residual.material.guaranteed : length(residual.material.origins)-1
             proof=get(probe,:action_object,nothing)
             if state.distinct_groups && (isnothing(proof) || !isnothing(proof.read))
                 isnothing(control_index) && continue
@@ -349,8 +449,13 @@ function role_binding_observation(probe,boundary,groups;frame=nothing)
     if hasproperty(probe,:residual)
         extra=probe.residual
         m=extra.material
-        actual=[frame[y+1,x+1]!=(isnothing(joint) ? m.color : m.colors[k]) for (k,(x,y)) in enumerate(m.locations)]
+        actual=[frame[y+1,x+1]!=(hasproperty(m,:color) ? m.color : m.colors[k]) for (k,(x,y)) in enumerate(m.locations)]
         survivors=[origin for (origin,answer) in zip(m.origins,m.answers) if answer==actual]
+        # An unread landing remains open. The read can refute a prediction
+        # of visible motion, but cannot establish which object caused it.
+        if m.version==3 && m.stationary && isempty(survivors)
+            survivors=m.origins
+        end
         append!(refuted,setdiff(m.origins,survivors))
         sort!(unique!(refuted))
         intersect!(compatible,survivors)
@@ -358,7 +463,7 @@ function role_binding_observation(probe,boundary,groups;frame=nothing)
         observation=(;residual=(;extra.definition,actual))
     end
     possible=sort!([compatible;open])
-    status=isempty(possible) ? :refuted : length(compatible)==1 && isempty(open) ? :distinguished : :ambiguous
+    status=isempty(possible) ? :refuted : length(compatible)==1 && isempty(open) && !local_role_reader(probe) ? :distinguished : :ambiguous
     return (;window,anchors,status,compatible,refuted,possible,observation...)
 end
 
@@ -370,7 +475,8 @@ function settle_role_binding_probes!(agenda,contracts,before,after,index;groups,
         premise=probe.premise
         contract.before_ref==before.event["event_id"]==after.event["before_ref"] &&
             contract.action==premise.action==after.observation.action || error("Role experiment changed its public command")
-        design=motion_role_design(agenda,premise.producer,before.observation,groups,premise.action;click_site)
+        recursive=local_role_reader(probe)
+        design=motion_role_design(agenda,premise.producer,before.observation,groups,premise.action;click_site,recursive)
         !isnothing(design) && (probe.scope,probe.premise,probe.separation)==(design.scope,design.premise,design.separation) ||
             error("Role experiment changed its original candidate scope")
         producer=agenda.producers[premise.producer]
@@ -379,7 +485,7 @@ function settle_role_binding_probes!(agenda,contracts,before,after,index;groups,
         previous=motion_role_state(trials,possible)
         motion_role_validation(agenda,trials,previous)==probe.validation ||
             error("Role experiment did not read the original binding evidence")
-        residual=residual_role_probe(agenda,design,trials,previous,last(before.observation.frames))
+        residual=role_refinement(agenda,design,trials,previous,last(before.observation.frames);recursive)
         isnothing(residual) && any(t->hasproperty(t,:residual),trials) &&
             error("Lost the refined role reader or its evidence")
         expected_reads=isnothing(residual) ? design.reads : union(design.reads,residual.material.parents)
@@ -390,10 +496,11 @@ function settle_role_binding_probes!(agenda,contracts,before,after,index;groups,
         group=relation_trial_origin(agenda,index)
         known_match=previous.distinct_groups && measured.status==:distinguished && measured.possible==previous.possible
         if measured.status!=:unread && !known_match && !any(r->r.group==group && r.status==measured.status &&
-                r.possible==measured.possible,trials)
+                r.possible==measured.possible && (!recursive || get(r,:residual,nothing)==residual.definition),trials)
             trials=get!(Vector{NamedTuple},producer.competition_trials,(:motion_role_binding,probe.scope))
             trial=(;index,group,measured.status,measured.possible)
-            push!(trials,isnothing(residual) ? trial : merge(trial,(;residual=residual.definition,residual_version=2)))
+            recursive && (trial=merge(trial,(point=only(residual.material.locations),)))
+            push!(trials,isnothing(residual) ? trial : merge(trial,(;residual=residual.definition,residual_version=residual.material.version)))
         end
         current=motion_role_state(trials,possible)
         answer=(;event=ref,scope=probe.scope,group,measured...,previous,current)
