@@ -14,6 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .contracts import Contracts, schema_id
+from .resource_watch import watch_resources
 from .toolchain import run_output_root
 
 # Only tasks with a real public source and a native checker are executable.
@@ -328,14 +329,18 @@ def run_task(root, config_path, task, run_dir, runtime):
             stdout=log,
             stderr=log,
             start_new_session=True,
-        ) as proc:
+        ) as proc, watch_resources(run_dir / "grade", proc.pid, "checker") as resources:
             try:
                 exit_code = proc.wait(task.get("timeout_seconds"))
             except subprocess.TimeoutExpired:
+                if resources is not None:
+                    resources.write("alert", reason="checker_timeout", limit_seconds=task["timeout_seconds"])
                 os.killpg(proc.pid, signal.SIGTERM)
                 try:
                     proc.wait(8)
                 except subprocess.TimeoutExpired:
+                    if resources is not None:
+                        resources.write("alert", reason="shutdown_timeout", limit_seconds=8)
                     os.killpg(proc.pid, signal.SIGKILL)
                     proc.wait()
                 exit_code = 124

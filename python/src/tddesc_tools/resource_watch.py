@@ -1,0 +1,324 @@
+"""Sample native jobs outside the solver's evidence tree. Observations never change budgets."""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from collections import deque
+from contextlib import contextmanager
+from pathlib import Path
+from statistics import median
+from threading import Event, Lock, Thread
+from time import monotonic, time_ns
+from uuid import uuid4
+
+MIB = 1024 * 1024
+# Floors separate timer granularity and background noise from step changes.
+# Keep every raw sample, even below these alert thresholds.
+FLOORS = dict(cpu_percent=40, rss_bytes=64*MIB, threads=4, read_bps=MIB, write_bps=MIB,
+              available_bytes=128*MIB, free_bytes=128*MIB, rx_bps=65536, tx_bps=65536,
+              gpu_percent=20, gpu_mib=64, queries=128, decision_seconds=1, check_bytes=MIB,
+              nodes=1024, checkpoint_seconds=1)
+
+
+class Changes:
+    """Compare both directions to the preceding sample, retaining a short local baseline."""
+    def __init__(self):
+        self.history = {}
+
+    def observe(self, values):
+        alerts = []
+        for name, now in values.items():
+            floor = FLOORS[name.rsplit(".", 1)[-1]]
+            history = self.history.setdefault(name, deque(maxlen=7))
+            if history:
+                base = history[-1]
+                delta = now - base
+                if (abs(delta) >= floor and (max(now, base) >= 2*min(now, base)
+                                             or abs(delta) >= max(4*floor, base/4))):
+                    alerts.append(dict(metric=name, previous=base, baseline=median(history), current=now,
+                                       direction="increase" if delta > 0 else "decrease"))
+            history.append(now)
+        return alerts
+
+
+def review_targets(changes):
+    targets = set()
+    for row in changes:
+        metric = row["metric"]
+        if metric == "action.queries":
+            targets.add("compare_role_inputs_guards_and_distinct_predictions")
+        elif metric.endswith((".nodes", ".checkpoint_seconds", ".check_bytes")):
+            targets.add("compare_checkpoint_traversal_and_serialized_evidence")
+        elif metric == "action.decision_seconds":
+            targets.add("compare_ranking_arbitration_and_planning_times")
+        elif metric.startswith("host."):
+            targets.add("check_host_load_before_attributing_to_solver")
+        else:
+            targets.add("correlate_process_tree_with_child_lifetime_and_stage")
+    return sorted(targets)
+
+
+def process_tree(root):
+    """Use start ticks for identity. Byte rates cover physical I/O of surviving processes."""
+    processes, pending, visited = {}, [root], set()
+    missing = set()
+    while pending:
+        pid = pending.pop()
+        if pid in visited:
+            continue
+        visited.add(pid)
+        base = Path("/proc") / str(pid)
+        try:
+            fields = (base/"stat").read_text().rsplit(")", 1)[1].split()
+            record = dict(ticks=int(fields[11])+int(fields[12]), threads=int(fields[17]),
+                          rss=int(fields[21])*os.sysconf("SC_PAGE_SIZE"))
+            processes[pid, int(fields[19])] = record
+            for children in (base/"task").glob("*/children"):
+                pending.extend(map(int, children.read_text().split()))
+            io = dict(line.split(": ") for line in (base/"io").read_text().splitlines())
+            record.update(read=int(io["read_bytes"]), write=int(io["write_bytes"]))
+        except (OSError, IndexError, ValueError, KeyError):
+            missing.add("process_tree_partial")
+    return processes, missing
+
+
+def process_metrics(current, previous, seconds):
+    if not current:
+        return {}
+    metrics = dict(rss_bytes=sum(p["rss"] for p in current.values()),
+                   threads=sum(p["threads"] for p in current.values()))
+    common = current.keys() & previous.keys()
+    if common and seconds > 0:
+        for field, name, divisor in (("ticks", "cpu_percent", os.sysconf("SC_CLK_TCK") / 100),
+                                     ("read", "read_bps", 1), ("write", "write_bps", 1)):
+            if all(field in current[i] and field in previous[i] for i in common):
+                delta = sum(max(0, current[i][field] - previous[i][field]) for i in common)
+                metrics[name] = round(delta / seconds / divisor, 2)
+    return {"tree." + key: value for key, value in metrics.items()}
+
+
+def network_totals():
+    interfaces = [line.split(":", 1)[1].split() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
+    return tuple(sum(int(row[i]) for row in interfaces) for i in (0, 8))
+
+
+def gpu_metrics():
+    executable = shutil.which("nvidia-smi", path="/usr/bin:/bin")
+    if not executable:
+        raise FileNotFoundError("nvidia-smi")
+    result = subprocess.run([executable, "--query-gpu=index,utilization.gpu,memory.used",
+                             "--format=csv,noheader,nounits"], capture_output=True, text=True,
+                            check=True, timeout=1.5)
+    values = {}
+    for line in result.stdout.splitlines():
+        device, use, memory = map(int, line.split(","))
+        values.update({f"host.gpu{device}.gpu_percent": use, f"host.gpu{device}.gpu_mib": memory})
+    if not values:
+        raise ValueError("No GPU readings")
+    return values
+
+
+class SolverPressure:
+    """Visit every committed phase, including those between physical samples."""
+    def __init__(self, public, write):
+        self.public, self.write = public, write
+        self.head = self.phase = None
+        self.changes = Changes()
+        self.timeouts = set()
+        self.checked = set()
+
+    def poll(self):
+        from scripts.v14_public_prefix import public_blob, read_public_file
+        marker = Path("learning/cognitive-current.json")
+        if not (self.public/marker).is_file():
+            return
+        ref = json.loads(read_public_file(self.public, marker)[0])["manifest"]
+        pending = {}
+        while ref and ref != self.head:
+            if ref in pending:
+                raise ValueError("Cyclic checkpoint lineage")
+            epoch = json.loads(public_blob(self.public, ref))
+            pending[ref] = epoch
+            ref = epoch["parent"]
+        if ref != self.head:
+            raise ValueError("Changed checkpoint lineage")
+        for digest, epoch in reversed(pending.items()):
+            self.observe(digest, epoch)
+            self.head = digest
+            self.phase = epoch["changes"]["phase"]
+
+    def observe(self, digest, epoch):
+        from scripts.v14_public_prefix import read_public_file
+        phase = epoch["changes"]["phase"]
+        progress = epoch["cognitive_progress"]
+        event = epoch["event"]
+        info = dict(manifest=digest, phase=phase, event=event, confirmed=progress["counts"]["N"])
+        metrics = {phase+".nodes": epoch["graph"]["nodes"]}
+        timing = epoch.get("parent_timing")
+        if timing and timing["manifest"] == self.head and self.phase:
+            metrics[self.phase+".checkpoint_seconds"] = timing["total_before_publication_ns"] / 1e9
+            info["timed_parent"] = self.head
+        for key, work in progress.get("open", {}).items():
+            if (work.get("status") == "T" or work.get("first_timeout") or work.get("endpoint_timeout")):
+                if key not in self.timeouts:
+                    self.timeouts.add(key)
+                    self.write("alert", reason="cognitive_timeout", affected=key, **info)
+        if phase == "source_semantics":
+            receipt = json.loads(read_public_file(self.public, Path("events")/(event+".json"))[0])
+            if receipt["action"]["id"]:
+                cmd = receipt["command_ref"]
+                raw = read_public_file(self.public, Path("decisions")/(cmd+".json"))[0]
+                if hashlib.sha256(raw).hexdigest() != receipt["dispatch"]["decision_sha256"]:
+                    raise ValueError("Changed decision at resource observation")
+                decision = json.loads(raw)
+                storage = decision.get("effect_declarations_storage")
+                metrics["action.queries"] = storage["count"] if storage else len(decision.get("effect_declarations") or ())
+                metrics["action.decision_seconds"] = decision["decision_seconds"]
+                info["timing_seconds"] = decision.get("timing_seconds", {})
+                info["source"] = decision["task_arbitration"]["choice"]["source"]
+        if phase == "settled" and event not in self.checked:
+            receipt = json.loads(read_public_file(self.public, Path("events")/(event+".json"))[0])
+            if receipt["action"]["id"]:
+                path = self.public / "checks" / (receipt["command_ref"] + ".json")
+                if path.parent == self.public/"checks" and path.is_file():
+                    metrics["action.check_bytes"] = path.lstat().st_size
+                self.checked.add(event)
+        self.write("checkpoint", values=metrics, **info)
+        changes = self.changes.observe(metrics)
+        if changes:
+            self.write("alert", reason="solver_work_change", changes=changes, review=review_targets(changes), **info)
+
+
+class ResourceWatch:
+    def __init__(self, pid, stream, *, interval, public):
+        self.pid, self.stream, self.interval, self.public = pid, stream, interval, public
+        self.start = self.last = self.progress = monotonic()
+        self.previous, self.network = {}, None
+        self.stamp = None
+        self.changes = Changes()
+        self.missing = set()
+        self.next_stall = 60
+        self.stop = Event()
+        self.alerts = 0
+        self.samples = 0
+        self.peaks = {}
+        self.lock = Lock()
+        self.pressure = SolverPressure(public, self.write) if public is not None else None
+
+    def checkpoints(self):
+        if self.pressure is None:
+            return
+        try:
+            self.pressure.poll()
+        except (OSError, KeyError, TypeError, ValueError, ImportError) as exc:
+            self.write("coverage_gap", unavailable=["checkpoint"], error=str(exc))
+
+    def write(self, kind, **data):
+        row = dict(kind=kind, time_ns=time_ns(), elapsed=round(monotonic()-self.start, 3), **data)
+        with self.lock:
+            try:
+                self.stream.write(json.dumps(row, separators=(",", ":")) + "\n")
+            except OSError as exc:
+                print("RESOURCE_MONITOR_ERROR", exc, file=sys.stderr, flush=True)
+                self.stop.set()
+                return
+        if kind == "alert":
+            self.alerts += 1
+            print("RESOURCE_ALERT", json.dumps(row, separators=(",", ":")), file=sys.stderr, flush=True)
+
+    def sample(self):
+        now = monotonic()
+        gap = now - self.last
+        if gap > 2 * self.interval:
+            self.write("alert", reason="sampling_gap", seconds=gap)
+        self.last = now
+        current, missing = process_tree(self.pid)
+        values = process_metrics(current, self.previous, gap)
+        self.previous = current
+        try:
+            values["host.free_bytes"] = shutil.disk_usage(self.stream.name).free
+            info = Path("/proc/meminfo").read_text().split("MemAvailable:")[1]
+            values["host.available_bytes"] = int(info.split()[0])*1024
+        except (OSError, IndexError, ValueError):
+            missing.add("host_memory_or_disk")
+        try:
+            totals = network_totals()
+            if self.network and gap > 0:
+                for key, new, old in zip(("host.rx_bps", "host.tx_bps"), totals, self.network):
+                    if new >= old:
+                        values[key] = round((new-old)/gap, 2)
+            self.network = totals
+        except (OSError, IndexError, ValueError):
+            self.network = None
+            missing.add("host_network")
+        try:
+            values.update(gpu_metrics())
+        except subprocess.TimeoutExpired:
+            self.write("alert", reason="gpu_sampler_timeout", seconds=1.5)
+            missing.add("host_gpu")
+        except (OSError, subprocess.SubprocessError, ValueError):
+            missing.add("host_gpu")
+        if self.public is not None:
+            self.checkpoints()
+            # Observe only publication markers. No private game data or process arguments.
+            stamp = []
+            for file in ("events.jsonl", "learning/cognitive-current.json"):
+                try:
+                    stamp.append((self.public/file).lstat().st_mtime_ns)
+                except FileNotFoundError:
+                    stamp.append(None)
+            if self.stamp != stamp:
+                self.progress, self.next_stall, self.stamp = now, 60, stamp
+            if now-self.progress >= self.next_stall:
+                self.write("alert", reason="no_new_receipt_or_checkpoint", seconds=now-self.progress)
+                self.next_stall *= 2
+        self.samples += 1
+        for key, value in values.items():
+            self.peaks[key] = max(value, self.peaks.get(key, value))
+        self.write("sample", interval_seconds=gap, processes=len(current), missing=sorted(missing), values=values)
+        if missing - self.missing:
+            self.write("coverage_gap", unavailable=sorted(missing-self.missing))
+        self.missing = missing
+        alerts = self.changes.observe(values)
+        if alerts:
+            self.write("alert", reason="resource_change", changes=alerts, review=review_targets(alerts),
+                       manifest=self.pressure.head if self.pressure else None)
+
+    def run(self):
+        while not self.stop.is_set():
+            start = monotonic()
+            try:
+                self.sample()
+            except Exception as exc:
+                print("RESOURCE_MONITOR_ERROR", type(exc).__name__, str(exc), file=sys.stderr, flush=True)
+                return
+            self.stop.wait(max(0, self.interval - (monotonic()-start)))
+
+
+@contextmanager
+def watch_resources(directory, pid, role, *, public=None, interval=2.0):
+    """Keep telemetry out of solver inputs. A missing sensor must not stop the child."""
+    path = Path(directory) / f"resources-{role}-{uuid4().hex}.jsonl"
+    try:
+        path.parent.mkdir(exist_ok=True)
+        stream = path.open("x", encoding="utf-8", buffering=1)
+    except OSError as exc:
+        print("RESOURCE_MONITOR_ERROR", exc, file=sys.stderr, flush=True)
+        yield None
+        return
+    with stream:
+        watch = ResourceWatch(pid, stream, interval=interval, public=public)
+        watch.write("start", version=1, root=pid, role=role, interval=interval, platform=sys.platform,
+                    host_scope="all devices and interfaces including loopback", floors=FLOORS)
+        thread = Thread(target=watch.run, name="resource-watch", daemon=True)
+        thread.start()
+        try:
+            yield watch
+        finally:
+            watch.stop.set()
+            thread.join()
+            watch.checkpoints()
+            watch.write("end", samples=watch.samples, alerts=watch.alerts, peaks=watch.peaks)
