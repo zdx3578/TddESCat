@@ -1,0 +1,640 @@
+{
+  "11": {
+    "table": {
+      "command": "c000000013",
+      "decision_sha256": "2c7f78176dd2fd3e2169b264c1b172be6597bb2784468efb32eda210260d00ad",
+      "check_sha256": "0c3acd5720b16f8a564df448cd47ce1d21e0ff8686eaf87bb7e8eba3505be41a",
+      "matched": 198094,
+      "original_check_bytes": 416558855,
+      "expanded_value_bytes": 210084114,
+      "reference_bytes": 138,
+      "projected_check_bytes": 34557637,
+      "verdicts": 198094,
+      "templates": 8,
+      "original_verdict_bytes": 172316045,
+      "table_bytes": 398803,
+      "output_sha256": "e7ae29900a17ada308205b6ad3fa76c0b78e26e218115c936241d3cda7e36462"
+    },
+    "coverage_runs": [
+      {
+        "step": 11,
+        "entries": 198094,
+        "mode": false,
+        "warm": false,
+        "bytes": 210084114,
+        "allocated": 1299263016,
+        "time": 3.620241279
+      },
+      {
+        "step": 11,
+        "entries": 198094,
+        "mode": true,
+        "warm": false,
+        "bytes": 138,
+        "allocated": 9845352,
+        "time": 0.179984697
+      },
+      {
+        "step": 11,
+        "entries": 198094,
+        "mode": true,
+        "warm": true,
+        "bytes": 138,
+        "allocated": 8313392,
+        "time": 0.140408283
+      },
+      {
+        "step": 11,
+        "entries": 198094,
+        "mode": false,
+        "warm": true,
+        "bytes": 210084114,
+        "allocated": 1292179024,
+        "time": 2.936283196
+      },
+      {
+        "step": 11,
+        "entries": 198094,
+        "mode": false,
+        "warm": true,
+        "bytes": 210084114,
+        "allocated": 1292179024,
+        "time": 2.013593475
+      },
+      {
+        "step": 11,
+        "entries": 198094,
+        "mode": true,
+        "warm": true,
+        "bytes": 138,
+        "allocated": 8313392,
+        "time": 0.139662373
+      }
+    ],
+    "arithmetic_runs": [
+      {
+        "step": 11,
+        "n": 19,
+        "terms": 6595,
+        "version": 1,
+        "time": 1.256733432,
+        "bytes": 137267880,
+        "requests": 512,
+        "bypassed": 1059,
+        "evaluations": 110,
+        "physical": null,
+        "projection": null
+      },
+      {
+        "step": 11,
+        "n": 19,
+        "terms": 6595,
+        "version": 2,
+        "time": 0.30838357,
+        "bytes": 118248416,
+        "requests": 512,
+        "bypassed": 1059,
+        "evaluations": 11,
+        "physical": {
+          "calls": 1571,
+          "unshared": 0,
+          "reused": 1551,
+          "aliases": 1446,
+          "checks": 3,
+          "evaluations": 23,
+          "saved": 1548
+        },
+        "projection": {
+          "requests": 969,
+          "covered": 627,
+          "templates": 17,
+          "verified": 15,
+          "rejected": 0,
+          "reused": 612,
+          "inputs": 19,
+          "scans": 1,
+          "meter_reads": 1,
+          "meter_reuses": 18
+        }
+      },
+      {
+        "step": 11,
+        "n": 19,
+        "terms": 6595,
+        "version": 1,
+        "time": 0.33767743,
+        "bytes": 132762656,
+        "requests": 512,
+        "bypassed": 1059,
+        "evaluations": 110,
+        "physical": null,
+        "projection": null
+      },
+      {
+        "step": 11,
+        "n": 19,
+        "terms": 6595,
+        "version": 2,
+        "time": 0.30937125,
+        "bytes": 117881072,
+        "requests": 512,
+        "bypassed": 1059,
+        "evaluations": 11,
+        "physical": {
+          "calls": 1571,
+          "unshared": 0,
+          "reused": 1551,
+          "aliases": 1446,
+          "checks": 3,
+          "evaluations": 23,
+          "saved": 1548
+        },
+        "projection": {
+          "requests": 969,
+          "covered": 627,
+          "templates": 17,
+          "verified": 15,
+          "rejected": 0,
+          "reused": 612,
+          "inputs": 19,
+          "scans": 1,
+          "meter_reads": 1,
+          "meter_reuses": 18
+        }
+      },
+      {
+        "step": 11,
+        "n": 19,
+        "terms": 6595,
+        "version": 2,
+        "time": 0.300968972,
+        "bytes": 117883792,
+        "requests": 512,
+        "bypassed": 1059,
+        "evaluations": 11,
+        "physical": {
+          "calls": 1571,
+          "unshared": 0,
+          "reused": 1551,
+          "aliases": 1446,
+          "checks": 3,
+          "evaluations": 23,
+          "saved": 1548
+        },
+        "projection": {
+          "requests": 969,
+          "covered": 627,
+          "templates": 17,
+          "verified": 15,
+          "rejected": 0,
+          "reused": 612,
+          "inputs": 19,
+          "scans": 1,
+          "meter_reads": 1,
+          "meter_reuses": 18
+        }
+      },
+      {
+        "step": 11,
+        "n": 19,
+        "terms": 6595,
+        "version": 1,
+        "time": 0.324385293,
+        "bytes": 132761568,
+        "requests": 512,
+        "bypassed": 1059,
+        "evaluations": 110,
+        "physical": null,
+        "projection": null
+      }
+    ],
+    "declarations": {
+      "step": 11,
+      "queries": 198094,
+      "raw": 600,
+      "events": 11,
+      "expanded": 2177458
+    },
+    "baseline_evaluations": 1169,
+    "work": {
+      "physical": {
+        "calls": 1571,
+        "unshared": 0,
+        "reused": 1551,
+        "aliases": 1446,
+        "checks": 3,
+        "evaluations": 23,
+        "saved": 1548
+      },
+      "projection": {
+        "requests": 969,
+        "covered": 627,
+        "templates": 17,
+        "verified": 15,
+        "rejected": 0,
+        "reused": 612,
+        "inputs": 19,
+        "scans": 1,
+        "meter_reads": 1,
+        "meter_reuses": 18
+      },
+      "route": "verified_projection",
+      "competition": [
+        {
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "total": 198094,
+          "expanded": 6064,
+          "deferred": 192030,
+          "disputed": 7
+        }
+      ],
+      "replayed": 512
+    },
+    "monitored": {
+      "action.queries": 198094,
+      "ranking.evaluation.operations": 23,
+      "ranking.saved.operations": 1548,
+      "ranking.verification.operations": 3,
+      "ranking.meter.reads": 627,
+      "ranking.reused.reads": 612,
+      "ranking.rejected.templates": 0,
+      "ranking.expanded.queries": 6064,
+      "ranking.deferred.queries": 192030
+    },
+    "verdict_replay": {
+      "name": "c000000013.json",
+      "matched": 198094,
+      "templates": 8,
+      "order": "3b365a24114c30f3a35d55044ccad44f2bdd2abb3405d30e762014cdfa070a32",
+      "results": "e7ae29900a17ada308205b6ad3fa76c0b78e26e218115c936241d3cda7e36462",
+      "runs": [
+        {
+          "warm": false,
+          "compact": false,
+          "time": 4.491921126,
+          "bytes": 934997664,
+          "encoded": 172316045
+        },
+        {
+          "warm": false,
+          "compact": true,
+          "time": 2.811129181,
+          "bytes": 185108552,
+          "encoded": 399033
+        },
+        {
+          "warm": true,
+          "compact": true,
+          "time": 0.3984539,
+          "bytes": 43112360,
+          "encoded": 399033
+        },
+        {
+          "warm": true,
+          "compact": false,
+          "time": 0.87803364,
+          "bytes": 692411912,
+          "encoded": 172316045
+        },
+        {
+          "warm": true,
+          "compact": false,
+          "time": 0.986359617,
+          "bytes": 692411912,
+          "encoded": 172316045
+        },
+        {
+          "warm": true,
+          "compact": true,
+          "time": 0.368666055,
+          "bytes": 43112296,
+          "encoded": 399033
+        }
+      ],
+      "read_seconds": 2.022392895
+    }
+  },
+  "12": {
+    "table": {
+      "command": "c000000014",
+      "decision_sha256": "7db2df882bf15419cb096bfbccd3c17a1c5f3bbd98e069658d04a9af309fff83",
+      "check_sha256": "8027e51c4e9a2a94046e9f74cd9215224d5d6e0a87bd3d5dad9b61bb51076e5b",
+      "matched": 189348,
+      "original_check_bytes": 406312104,
+      "expanded_value_bytes": 205865743,
+      "reference_bytes": 138,
+      "projected_check_bytes": 36103242,
+      "verdicts": 189348,
+      "templates": 4,
+      "original_verdict_bytes": 164723425,
+      "table_bytes": 380168,
+      "output_sha256": "724d171cbdc08b370b97f7596189c40895b8e92e1723fa54dcedf88ee9defa1f"
+    },
+    "coverage_runs": [
+      {
+        "step": 12,
+        "entries": 189348,
+        "mode": false,
+        "warm": false,
+        "bytes": 205865743,
+        "allocated": 1324252168,
+        "time": 4.710774636
+      },
+      {
+        "step": 12,
+        "entries": 189348,
+        "mode": true,
+        "warm": false,
+        "bytes": 138,
+        "allocated": 38857208,
+        "time": 0.637031399
+      },
+      {
+        "step": 12,
+        "entries": 189348,
+        "mode": true,
+        "warm": true,
+        "bytes": 138,
+        "allocated": 7963616,
+        "time": 0.153630648
+      },
+      {
+        "step": 12,
+        "entries": 189348,
+        "mode": false,
+        "warm": true,
+        "bytes": 205865743,
+        "allocated": 1238441872,
+        "time": 3.121926732
+      },
+      {
+        "step": 12,
+        "entries": 189348,
+        "mode": false,
+        "warm": true,
+        "bytes": 205865743,
+        "allocated": 1238441872,
+        "time": 1.929256265
+      },
+      {
+        "step": 12,
+        "entries": 189348,
+        "mode": true,
+        "warm": true,
+        "bytes": 138,
+        "allocated": 7963616,
+        "time": 0.154067273
+      }
+    ],
+    "arithmetic_runs": [
+      {
+        "step": 12,
+        "n": 19,
+        "terms": 6304,
+        "version": 1,
+        "time": 6.689212092,
+        "bytes": 484788712,
+        "requests": 512,
+        "bypassed": 939,
+        "evaluations": 108,
+        "physical": null,
+        "projection": null
+      },
+      {
+        "step": 12,
+        "n": 19,
+        "terms": 6304,
+        "version": 2,
+        "time": 1.724312581,
+        "bytes": 198585008,
+        "requests": 512,
+        "bypassed": 939,
+        "evaluations": 9,
+        "physical": {
+          "calls": 1451,
+          "unshared": 0,
+          "reused": 1440,
+          "aliases": 1344,
+          "checks": 3,
+          "evaluations": 14,
+          "saved": 1437
+        },
+        "projection": {
+          "requests": 969,
+          "covered": 627,
+          "templates": 17,
+          "verified": 15,
+          "rejected": 0,
+          "reused": 612,
+          "inputs": 19,
+          "scans": 1,
+          "meter_reads": 1,
+          "meter_reuses": 18
+        }
+      },
+      {
+        "step": 12,
+        "n": 19,
+        "terms": 6304,
+        "version": 1,
+        "time": 0.35695865,
+        "bytes": 139870592,
+        "requests": 512,
+        "bypassed": 939,
+        "evaluations": 108,
+        "physical": null,
+        "projection": null
+      },
+      {
+        "step": 12,
+        "n": 19,
+        "terms": 6304,
+        "version": 2,
+        "time": 0.371227656,
+        "bytes": 125428024,
+        "requests": 512,
+        "bypassed": 939,
+        "evaluations": 9,
+        "physical": {
+          "calls": 1451,
+          "unshared": 0,
+          "reused": 1440,
+          "aliases": 1344,
+          "checks": 3,
+          "evaluations": 14,
+          "saved": 1437
+        },
+        "projection": {
+          "requests": 969,
+          "covered": 627,
+          "templates": 17,
+          "verified": 15,
+          "rejected": 0,
+          "reused": 612,
+          "inputs": 19,
+          "scans": 1,
+          "meter_reads": 1,
+          "meter_reuses": 18
+        }
+      },
+      {
+        "step": 12,
+        "n": 19,
+        "terms": 6304,
+        "version": 2,
+        "time": 0.320432594,
+        "bytes": 125436024,
+        "requests": 512,
+        "bypassed": 939,
+        "evaluations": 9,
+        "physical": {
+          "calls": 1451,
+          "unshared": 0,
+          "reused": 1440,
+          "aliases": 1344,
+          "checks": 3,
+          "evaluations": 14,
+          "saved": 1437
+        },
+        "projection": {
+          "requests": 969,
+          "covered": 627,
+          "templates": 17,
+          "verified": 15,
+          "rejected": 0,
+          "reused": 612,
+          "inputs": 19,
+          "scans": 1,
+          "meter_reads": 1,
+          "meter_reuses": 18
+        }
+      },
+      {
+        "step": 12,
+        "n": 19,
+        "terms": 6304,
+        "version": 1,
+        "time": 0.338693329,
+        "bytes": 139868768,
+        "requests": 512,
+        "bypassed": 939,
+        "evaluations": 108,
+        "physical": null,
+        "projection": null
+      }
+    ],
+    "declarations": {
+      "step": 12,
+      "queries": 189348,
+      "raw": 0,
+      "events": 12,
+      "expanded": 2270752
+    },
+    "baseline_evaluations": 1047,
+    "work": {
+      "physical": {
+        "calls": 1451,
+        "unshared": 0,
+        "reused": 1440,
+        "aliases": 1344,
+        "checks": 3,
+        "evaluations": 14,
+        "saved": 1437
+      },
+      "projection": {
+        "requests": 969,
+        "covered": 627,
+        "templates": 17,
+        "verified": 15,
+        "rejected": 0,
+        "reused": 612,
+        "inputs": 19,
+        "scans": 1,
+        "meter_reads": 1,
+        "meter_reuses": 18
+      },
+      "route": "verified_projection",
+      "competition": [
+        {
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "total": 189348,
+          "expanded": 220,
+          "deferred": 189128,
+          "disputed": 2
+        }
+      ],
+      "replayed": 512
+    },
+    "monitored": {
+      "action.queries": 189348,
+      "ranking.evaluation.operations": 14,
+      "ranking.saved.operations": 1437,
+      "ranking.verification.operations": 3,
+      "ranking.meter.reads": 627,
+      "ranking.reused.reads": 612,
+      "ranking.rejected.templates": 0,
+      "ranking.expanded.queries": 220,
+      "ranking.deferred.queries": 189128
+    },
+    "verdict_replay": {
+      "name": "c000000014.json",
+      "matched": 189348,
+      "templates": 4,
+      "order": "ad9b8827680998c2ef6fd24b4264db1618f7756cc4d3651641f7f132fb187ede",
+      "results": "724d171cbdc08b370b97f7596189c40895b8e92e1723fa54dcedf88ee9defa1f",
+      "runs": [
+        {
+          "warm": false,
+          "compact": false,
+          "time": 2.081156524,
+          "bytes": 685098856,
+          "encoded": 164723425
+        },
+        {
+          "warm": false,
+          "compact": true,
+          "time": 0.350204761,
+          "bytes": 41599896,
+          "encoded": 380398
+        },
+        {
+          "warm": true,
+          "compact": true,
+          "time": 0.349549383,
+          "bytes": 41599896,
+          "encoded": 380398
+        },
+        {
+          "warm": true,
+          "compact": false,
+          "time": 2.569505125,
+          "bytes": 685102112,
+          "encoded": 164723425
+        },
+        {
+          "warm": true,
+          "compact": false,
+          "time": 0.722324418,
+          "bytes": 685098856,
+          "encoded": 164723425
+        },
+        {
+          "warm": true,
+          "compact": true,
+          "time": 0.407337734,
+          "bytes": 41599896,
+          "encoded": 380398
+        }
+      ],
+      "read_seconds": 1.252916537
+    }
+  }
+}

@@ -1,0 +1,891 @@
+{
+  "head": "78ee6d9fef16009ba73aa7a3107dc7b6d3f65b1f",
+  "game": "ls20-9607627b",
+  "scope": "verified_bounded_launch",
+  "confirmed_actions": 5,
+  "cold_seconds": 1039.601,
+  "state": "NOT_FINISHED",
+  "win": false,
+  "levels": 0,
+  "resets": 1,
+  "through": {
+    "event": "e-c490af24855abbce-c000000007",
+    "manifest": "818310c6f22d5c25faa0fa793a71dee605956fbbd26fee4f2da1b46e0e779e85",
+    "sequence": 7
+  },
+  "replay_exit": 0,
+  "capture_exit": 0,
+  "recorded": 5,
+  "projected": 5,
+  "window": {
+    "notice": {
+      "schema_version": 1,
+      "id": "f3b34e47b4501d55d0f14ab81ab68afdcb4e0fc46e8768d66b9ee75364bcbb92",
+      "game": "ls20-9607627b",
+      "start_step": 1,
+      "end_step": 5,
+      "status": "settled",
+      "kind": "committed",
+      "record": "03724f9d4cbe6d5e17c9eb03be28657b405d35058fca798b61fba3190d6d0a63",
+      "observation_manifest": "1bc7590ae2a0f884a1f95e98159bcc398e7d73ef4050680a42239d1e12d6ec85",
+      "recovered": false
+    },
+    "route": {
+      "version": 1,
+      "original": [],
+      "evidence": [],
+      "moves": [],
+      "ordered": []
+    },
+    "pressure": {
+      "residual_reads": 0,
+      "residual_phase_color_domains": 0,
+      "unread_interventions": 0
+    },
+    "control": {
+      "attempts": 0,
+      "refuted": 0,
+      "unread": 0
+    },
+    "learning": "insufficient_sources",
+    "problems": 0
+  },
+  "actions": [
+    {
+      "command": "c000000003",
+      "decision_sha256": "821ee1b2d9bbc132c2bc1d0e8e955e81fb855b04c197e53d478cd1b6683d20e1",
+      "check_sha256": "984a174ae746eab818ac54aa94924393897a8eae84a05bcccd6e4e2050595512",
+      "action": {
+        "id": 1
+      },
+      "decision_seconds": 81.514173822,
+      "query_composition": {
+        "queries": 0,
+        "count_queries": 0,
+        "role_count_queries": 0,
+        "translations": 0
+      },
+      "physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "projection": {
+        "requests": 0,
+        "covered": 0,
+        "templates": 0,
+        "verified": 0,
+        "rejected": 0,
+        "reused": 0,
+        "inputs": 0,
+        "scans": 0,
+        "meter_reads": 0,
+        "meter_reuses": 0
+      },
+      "competition": [
+        {
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "total": 0,
+          "expanded": 0,
+          "deferred": 0,
+          "disputed": 0
+        },
+        {
+          "action": [
+            2,
+            -1,
+            -1
+          ],
+          "total": 0,
+          "expanded": 0,
+          "deferred": 0,
+          "disputed": 0
+        },
+        {
+          "action": [
+            3,
+            -1,
+            -1
+          ],
+          "total": 0,
+          "expanded": 0,
+          "deferred": 0,
+          "disputed": 0
+        },
+        {
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "total": 0,
+          "expanded": 0,
+          "deferred": 0,
+          "disputed": 0
+        }
+      ],
+      "verdicts": 0,
+      "check_bytes": 25553,
+      "coverage_view": false
+    },
+    {
+      "command": "c000000004",
+      "decision_sha256": "c1d0fe50ad735ce1ca726b4c3b2d9469166b46eac33aa17746a09bc3cd800b03",
+      "check_sha256": "1474a4bce91596637471a577b4db62184c07c25dd9d58d48b0f4b272c527676c",
+      "action": {
+        "id": 2
+      },
+      "decision_seconds": 43.51030841,
+      "query_composition": {
+        "queries": 0,
+        "count_queries": 0,
+        "role_count_queries": 0,
+        "translations": 0
+      },
+      "physical": {
+        "calls": 12,
+        "unshared": 0,
+        "reused": 3,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 9,
+        "saved": 3
+      },
+      "projection": {
+        "requests": 0,
+        "covered": 0,
+        "templates": 0,
+        "verified": 0,
+        "rejected": 0,
+        "reused": 0,
+        "inputs": 0,
+        "scans": 0,
+        "meter_reads": 0,
+        "meter_reuses": 0
+      },
+      "competition": [
+        {
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "total": 552,
+          "expanded": 552,
+          "deferred": 0,
+          "disputed": 6
+        },
+        {
+          "action": [
+            2,
+            -1,
+            -1
+          ],
+          "total": 0,
+          "expanded": 0,
+          "deferred": 0,
+          "disputed": 0
+        },
+        {
+          "action": [
+            3,
+            -1,
+            -1
+          ],
+          "total": 0,
+          "expanded": 0,
+          "deferred": 0,
+          "disputed": 0
+        },
+        {
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "total": 0,
+          "expanded": 0,
+          "deferred": 0,
+          "disputed": 0
+        }
+      ],
+      "verdicts": 0,
+      "check_bytes": 31051,
+      "coverage_view": false
+    },
+    {
+      "command": "c000000005",
+      "decision_sha256": "ceffc5e5f9956294692ca73972b787971f3e93c79aec95f3bac8b87341a9c2ad",
+      "check_sha256": "769b3f55b5ca7c8b8ce3b3a9204c500f89181b8603cdc95fb5b87e60ef82edee",
+      "action": {
+        "id": 1
+      },
+      "decision_seconds": 10.422554722,
+      "query_composition": {
+        "queries": 552,
+        "count_queries": 342,
+        "role_count_queries": 0,
+        "translations": 84
+      },
+      "physical": {
+        "calls": 27,
+        "unshared": 0,
+        "reused": 15,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 12,
+        "saved": 15
+      },
+      "projection": {
+        "requests": 0,
+        "covered": 0,
+        "templates": 0,
+        "verified": 0,
+        "rejected": 0,
+        "reused": 0,
+        "inputs": 0,
+        "scans": 0,
+        "meter_reads": 0,
+        "meter_reuses": 0
+      },
+      "competition": [
+        {
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "total": 552,
+          "expanded": 552,
+          "deferred": 0,
+          "disputed": 6
+        },
+        {
+          "action": [
+            2,
+            -1,
+            -1
+          ],
+          "total": 734,
+          "expanded": 734,
+          "deferred": 0,
+          "disputed": 7
+        },
+        {
+          "action": [
+            3,
+            -1,
+            -1
+          ],
+          "total": 0,
+          "expanded": 0,
+          "deferred": 0,
+          "disputed": 0
+        },
+        {
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "total": 0,
+          "expanded": 0,
+          "deferred": 0,
+          "disputed": 0
+        }
+      ],
+      "verdicts": 552,
+      "check_bytes": 1037500,
+      "coverage_view": false
+    },
+    {
+      "command": "c000000006",
+      "decision_sha256": "6720fd03de558f693fa07e2791630b1a1f1aadb5f2141b7d2b2c8dd2b785c4ab",
+      "check_sha256": "fd3609c1c4ec30a7ac5ccca345d8c14c935bd6477b66abb22bc09bb749aa5790",
+      "action": {
+        "id": 2
+      },
+      "decision_seconds": 24.87337442,
+      "query_composition": {
+        "queries": 734,
+        "count_queries": 504,
+        "role_count_queries": 0,
+        "translations": 92
+      },
+      "physical": {
+        "calls": 46,
+        "unshared": 0,
+        "reused": 31,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 15,
+        "saved": 31
+      },
+      "projection": {
+        "requests": 0,
+        "covered": 0,
+        "templates": 0,
+        "verified": 0,
+        "rejected": 0,
+        "reused": 0,
+        "inputs": 0,
+        "scans": 0,
+        "meter_reads": 0,
+        "meter_reuses": 0
+      },
+      "competition": [
+        {
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "total": 1482,
+          "expanded": 870,
+          "deferred": 612,
+          "disputed": 7
+        },
+        {
+          "action": [
+            2,
+            -1,
+            -1
+          ],
+          "total": 734,
+          "expanded": 734,
+          "deferred": 0,
+          "disputed": 7
+        },
+        {
+          "action": [
+            3,
+            -1,
+            -1
+          ],
+          "total": 0,
+          "expanded": 0,
+          "deferred": 0,
+          "disputed": 0
+        },
+        {
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "total": 0,
+          "expanded": 0,
+          "deferred": 0,
+          "disputed": 0
+        }
+      ],
+      "verdicts": 734,
+      "check_bytes": 1370204,
+      "coverage_view": false
+    },
+    {
+      "command": "c000000007",
+      "decision_sha256": "c60b7d802f0ef0cdb852874a1877e3b524c4e4d67dd3e65f79f23a2b11e5b709",
+      "check_sha256": "34c268b221983c7cfb728f16a64155b3512505b8f9e11c2158c41b3a28547960",
+      "action": {
+        "id": 1
+      },
+      "decision_seconds": 16.795353591,
+      "query_composition": {
+        "queries": 2272,
+        "count_queries": 2006,
+        "role_count_queries": 0,
+        "translations": 76
+      },
+      "physical": {
+        "calls": 44,
+        "unshared": 0,
+        "reused": 33,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 11,
+        "saved": 33
+      },
+      "projection": {
+        "requests": 0,
+        "covered": 0,
+        "templates": 0,
+        "verified": 0,
+        "rejected": 0,
+        "reused": 0,
+        "inputs": 0,
+        "scans": 0,
+        "meter_reads": 0,
+        "meter_reuses": 0
+      },
+      "competition": [
+        {
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "total": 2272,
+          "expanded": 878,
+          "deferred": 1394,
+          "disputed": 5
+        },
+        {
+          "action": [
+            2,
+            -1,
+            -1
+          ],
+          "total": 720,
+          "expanded": 720,
+          "deferred": 0,
+          "disputed": 4
+        },
+        {
+          "action": [
+            3,
+            -1,
+            -1
+          ],
+          "total": 0,
+          "expanded": 0,
+          "deferred": 0,
+          "disputed": 0
+        },
+        {
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "total": 0,
+          "expanded": 0,
+          "deferred": 0,
+          "disputed": 0
+        }
+      ],
+      "verdicts": 2272,
+      "check_bytes": 2181256,
+      "coverage_view": true
+    }
+  ],
+  "verdicts": {
+    "refuted": 1349,
+    "unknown": 380,
+    "inapplicable": 31,
+    "supported": 1798
+  },
+  "resources": {
+    "steps": {
+      "settled.checkpoint_seconds": [
+        22.5199,
+        1.0876,
+        0.0202,
+        0.0216,
+        3.1988,
+        14.3315,
+        0.8353
+      ],
+      "dispatch.checkpoint_seconds": [
+        5.9129,
+        4.7546,
+        11.0051,
+        6.0829,
+        6.5815
+      ],
+      "action.decision_seconds": [
+        81.5142,
+        43.5103,
+        10.4226,
+        24.8734,
+        16.7954
+      ],
+      "source_semantics.checkpoint_seconds": [
+        19.1381,
+        6.2025,
+        8.5942,
+        8.3772,
+        4.598
+      ],
+      "event_fit.checkpoint_seconds": [
+        3.8415,
+        4.072,
+        3.7778,
+        5.0379,
+        3.654
+      ]
+    },
+    "samples": 518,
+    "peaks": {
+      "tree.rss_bytes": 3645657088,
+      "tree.threads": 39,
+      "host.free_bytes": 136233996288,
+      "host.available_bytes": 57888415744,
+      "host.gpu0.gpu_percent": 1,
+      "host.gpu0.gpu_mib": 383,
+      "tree.cpu_percent": 194.99,
+      "tree.read_bps": 0.0,
+      "tree.write_bps": 1091493.64,
+      "host.rx_bps": 169460.24,
+      "host.tx_bps": 79409.92
+    },
+    "missing": {
+      "process_tree_partial": 1
+    },
+    "reasons": {
+      "resource_change": 12,
+      "no_new_receipt_or_checkpoint": 5,
+      "solver_work_change": 17
+    },
+    "no_receipt_seconds": [
+      60.00354687300569,
+      120.00734617000853,
+      240.01457429000584,
+      60.00365254600183,
+      60.00404971001262
+    ],
+    "scope": "supervisor"
+  },
+  "category_verification": {
+    "projected": 5,
+    "recorded": 5,
+    "runtime": {
+      "matched": 5,
+      "work_limit": []
+    },
+    "windows": 1,
+    "julia_replay": {
+      "matched": 5,
+      "work_limit": []
+    }
+  },
+  "post_capture_verdict_replay": {
+    "name": "c000000007.json",
+    "matched": 2272,
+    "templates": 8,
+    "order": "ca3d75d4ad8360c53afb10706fb336dedd8a5beade25d75b2024b153bad58a86",
+    "results": "e721ae361b7fe2b36e13da93a4c0f575d0f08ff86aedade24ed32eb1045acc49",
+    "runs": [
+      {
+        "warm": false,
+        "compact": false,
+        "time": 2.038937668,
+        "bytes": 248486112,
+        "encoded": 1969751
+      },
+      {
+        "warm": false,
+        "compact": true,
+        "time": 2.333328971,
+        "bytes": 142576920,
+        "encoded": 7368
+      },
+      {
+        "warm": true,
+        "compact": true,
+        "time": 0.00426506,
+        "bytes": 582584,
+        "encoded": 7368
+      },
+      {
+        "warm": true,
+        "compact": false,
+        "time": 0.00590921,
+        "bytes": 5909736,
+        "encoded": 1969751
+      },
+      {
+        "warm": true,
+        "compact": false,
+        "time": 0.006345478,
+        "bytes": 5909800,
+        "encoded": 1969751
+      },
+      {
+        "warm": true,
+        "compact": true,
+        "time": 0.004292482,
+        "bytes": 582552,
+        "encoded": 7368
+      }
+    ],
+    "read_seconds": 0.453385158,
+    "python_matched": 2272,
+    "reencoded_sha256": "da228d51ef38604d4480c8608ceea8604b93bdc873be310a01ccb2d7da89c569",
+    "scope": "post_capture_only",
+    "verdict_table_bytes": 7140,
+    "unpacked_field_bytes": 1969751,
+    "replay_envelope_bytes": 7368
+  },
+  "recorded_read_groups": {
+    "claim_fields": [
+      "definition",
+      "definition_version",
+      "semantic_digest",
+      "qualification",
+      "port",
+      "channel",
+      "action",
+      "operand",
+      "binding",
+      "context",
+      "predicate",
+      "semantics",
+      "phase",
+      "window"
+    ],
+    "claim_groups": 3558,
+    "claims": 3558,
+    "claims_with_both_answers": 0,
+    "groups_per_claim": {
+      "1": 3558
+    },
+    "query_read_overlap": {
+      "disjoint_recorded_reads": 596,
+      "unresolved": 2962
+    },
+    "verdict_sets": {
+      "inapplicable": 31,
+      "refuted": 1349,
+      "supported": 1798,
+      "unknown": 380
+    }
+  },
+  "cold_start": {
+    "supervisor_lock_to_confirmed_reset_seconds": 31.93994061,
+    "supervisor_lock_to_first_confirmed_action_seconds": 523.375088,
+    "first_dispatch": {
+      "status": "measured",
+      "reason": null,
+      "total_ns": 491435147390,
+      "segments_ns": {
+        "reset_to_backends": 10775980110,
+        "backends_to_policy": 325823426215,
+        "policy_to_settled_manifest": 50291915151,
+        "settled_manifest_to_decision": 94671842232,
+        "decision_to_dispatch_manifest": 6631989034,
+        "dispatch_manifest_to_prediction": 2939995144,
+        "prediction_to_action": 299999504
+      },
+      "markers": {
+        "reset": {
+          "path": "events/e-c490af24855abbce-c000000002.json",
+          "mtime_ns": 1797413509216319985
+        },
+        "backends": {
+          "path": "learning/backends.json",
+          "mtime_ns": 1797413519992300095
+        },
+        "policy": {
+          "path": "effect-confirmations/policy.json",
+          "mtime_ns": 1797413845815726310
+        },
+        "settled_manifest": {
+          "path": "blobs/184c6a475a9684b765e9e0ac0b30c05f51954193ede4ddfacf10ce51792857a2",
+          "mtime_ns": 1797413896107641461
+        },
+        "decision": {
+          "path": "decisions/c000000003.json",
+          "mtime_ns": 1797413990779483693
+        },
+        "dispatch_manifest": {
+          "path": "blobs/8415321731f3342d67873411b4dd8eb0533c236a10f9fd5ba191427e2adf711e",
+          "mtime_ns": 1797413997411472727
+        },
+        "prediction": {
+          "path": "predictions/c000000003.json",
+          "mtime_ns": 1797414000351467871
+        },
+        "action": {
+          "path": "events/e-c490af24855abbce-c000000003.json",
+          "mtime_ns": 1797414000651467375
+        }
+      },
+      "monotonic_seconds": {
+        "ready_to_decision": 84.088758233,
+        "submit_action": 0.589244923
+      },
+      "process_counters": {
+        "status": "reported",
+        "manifest": "184c6a475a9684b765e9e0ac0b30c05f51954193ede4ddfacf10ce51792857a2",
+        "native_online_precompile": false,
+        "intervals_ns": {
+          "online": {
+            "elapsed": 287251250435,
+            "compile": 287251200742,
+            "recompile": 0,
+            "gc": 90991738168
+          },
+          "recorded": {
+            "elapsed": 38529518775,
+            "compile": 38528952744,
+            "recompile": 0,
+            "gc": 5912722819
+          },
+          "before_checkpoint": {
+            "elapsed": 19905132529,
+            "compile": 19886270615,
+            "recompile": 4832372,
+            "gc": 1654459789
+          },
+          "settled": {
+            "elapsed": 30651759197,
+            "compile": 30563323386,
+            "recompile": 561,
+            "gc": 1800356090
+          }
+        }
+      }
+    }
+  },
+  "solver_usage": {
+    "cpu_user_seconds": 1167.31,
+    "cpu_system_seconds": 4.71,
+    "peak_rss_kib": 3402464.0
+  },
+  "public_file_count": 441,
+  "public_bytes": 16522775,
+  "source_unchanged": true,
+  "verifier_commit": "3a4efe8cba0b91e8650b740ccc628b4835e71d36",
+  "source_rechecks": [
+    {
+      "game": "ls20-9607627b",
+      "head": "78ee6d9fef16009ba73aa7a3107dc7b6d3f65b1f",
+      "replay": "read_only_same_commands",
+      "action_categories": {
+        "projected": 5,
+        "recorded": 5,
+        "runtime": {
+          "matched": 5,
+          "work_limit": []
+        },
+        "windows": 1,
+        "julia_replay": {
+          "matched": 5,
+          "work_limit": []
+        }
+      },
+      "final_verdicts": 5,
+      "groups": 5,
+      "missing": 0,
+      "menu_rows": [
+        {
+          "command": "c000000003.json",
+          "event": "e-c490af24855abbce-c000000003",
+          "group": "e-c490af24855abbce-c000000003",
+          "prior_group": null,
+          "sha256": "984a174ae746eab818ac54aa94924393897a8eae84a05bcccd6e4e2050595512",
+          "producer": "base_search"
+        },
+        {
+          "command": "c000000004.json",
+          "event": "e-c490af24855abbce-c000000004",
+          "group": "e-c490af24855abbce-c000000004",
+          "prior_group": "e-c490af24855abbce-c000000003",
+          "sha256": "1474a4bce91596637471a577b4db62184c07c25dd9d58d48b0f4b272c527676c",
+          "producer": "base_search"
+        },
+        {
+          "command": "c000000005.json",
+          "event": "e-c490af24855abbce-c000000005",
+          "group": "e-c490af24855abbce-c000000005",
+          "prior_group": "e-c490af24855abbce-c000000004",
+          "sha256": "769b3f55b5ca7c8b8ce3b3a9204c500f89181b8603cdc95fb5b87e60ef82edee",
+          "producer": "base_search"
+        },
+        {
+          "command": "c000000006.json",
+          "event": "e-c490af24855abbce-c000000006",
+          "group": "e-c490af24855abbce-c000000006",
+          "prior_group": "e-c490af24855abbce-c000000005",
+          "sha256": "fd3609c1c4ec30a7ac5ccca345d8c14c935bd6477b66abb22bc09bb749aa5790",
+          "producer": "base_search"
+        },
+        {
+          "command": "c000000007.json",
+          "event": "e-c490af24855abbce-c000000007",
+          "group": "e-c490af24855abbce-c000000007",
+          "prior_group": "e-c490af24855abbce-c000000006",
+          "sha256": "34c268b221983c7cfb728f16a64155b3512505b8f9e11c2158c41b3a28547960",
+          "producer": "base_search"
+        }
+      ],
+      "probe_reasons": [
+        "context_training_group",
+        "context_training_group"
+      ]
+    },
+    {
+      "game": "ka59-9f096b4a",
+      "head": "e005febc607aee3353f861bab6638556a387d404",
+      "replay": "read_only_same_commands",
+      "action_categories": {
+        "projected": 5,
+        "recorded": 5,
+        "runtime": {
+          "matched": 5,
+          "work_limit": []
+        },
+        "windows": 1,
+        "julia_replay": {
+          "matched": 5,
+          "work_limit": []
+        }
+      },
+      "final_verdicts": 5,
+      "groups": 4,
+      "missing": 1,
+      "menu_rows": [
+        {
+          "command": "c000000003.json",
+          "event": "e-1e2e2824a03ee82e-c000000003",
+          "group": "e-1e2e2824a03ee82e-c000000003",
+          "prior_group": null,
+          "sha256": "7f8cd04bcec0948da7df2d0cbd22a7457e1522c1c3ad9a43b24d5a91c17b5d27",
+          "producer": "base_search"
+        },
+        {
+          "command": "c000000004.json",
+          "event": "e-1e2e2824a03ee82e-c000000004",
+          "group": "e-1e2e2824a03ee82e-c000000004",
+          "prior_group": "e-1e2e2824a03ee82e-c000000003",
+          "sha256": "78b3728af2266f58318d085fe779585121b171edd231d3e633e6439d8229b7b8",
+          "producer": "base_search"
+        },
+        {
+          "command": "c000000005.json",
+          "event": "e-1e2e2824a03ee82e-c000000005",
+          "group": "e-1e2e2824a03ee82e-c000000005",
+          "prior_group": "e-1e2e2824a03ee82e-c000000004",
+          "sha256": "89befea83a23d49c9b1fed4bdb41a1342bba01e381771229256f21c7d87531f2",
+          "producer": "base_search"
+        },
+        {
+          "command": "c000000006.json",
+          "event": "e-1e2e2824a03ee82e-c000000006",
+          "group": "e-1e2e2824a03ee82e-c000000006",
+          "prior_group": "e-1e2e2824a03ee82e-c000000005",
+          "sha256": "f97c753a3a03e302e31ef2cc6113140dafccb88bec3f378b00ebf935925172c2",
+          "producer": "base_search"
+        },
+        {
+          "command": "c000000007.json",
+          "event": "e-1e2e2824a03ee82e-c000000007",
+          "group": null,
+          "prior_group": "e-1e2e2824a03ee82e-c000000006",
+          "sha256": "f285c86397f81e05490c8c8c4b8f0a86882dfbfab6a917c37fe67a2a4fa1c5d8",
+          "producer": "base_search"
+        }
+      ],
+      "probe_reasons": []
+    }
+  ]
+}

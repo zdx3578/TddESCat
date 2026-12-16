@@ -4,7 +4,8 @@ function verdicts(store,step)
     file=joinpath(store.public_dir,"checks",T.command_id(step+2)*".json")
     raw=T.read_json(file)
     viewed=raw["coverage"]["queries"]
-    keys=(:definition,:channel,:context,:query_ref,:definition_version,:status)
+    # Exercise the same identity, qualification and semantic checks as settlement.
+    keys=(T.VERDICT_INPUTS...,:status)
     check=[NamedTuple{keys}(Tuple(String(c[string(k)]) for k in keys)) for c in raw["effect_query_checks"]]
     @assert length(viewed)==length(check)
     return check,length(viewed)
