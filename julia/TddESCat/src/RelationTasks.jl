@@ -18,7 +18,12 @@ struct RelationSample
     dependency::Union{Nothing,String}
     contact::Union{Nothing,ContactSample}
     site_changes::Vector{NamedTuple}
+    coverage_previous::Int
 end
+
+# A continuous sample has one shared predecessor. Receipt writers must
+# supply both links for an isolation boundary.
+RelationSample(fields::Vararg{Any,16})=RelationSample(fields...,fields[7])
 
 mutable struct RelationProducer
     rule::JointMechanism
@@ -113,7 +118,7 @@ function observed_failure(agenda,context,action,previous)
     current = relation_history_key(agenda,context,previous)
     return any(get(agenda.visits,(context,action),Int[])) do index
         row = agenda.samples[index]
-        row.state == "GAME_OVER" && relation_history_key(agenda,context,row.preceding) == current
+        row.state == "GAME_OVER" && relation_history_key(agenda,context,row.coverage_previous) == current
     end
 end
 
@@ -490,7 +495,8 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         end
     end
     boundary=receipt_query_boundary(prev,next)
-    preceding=boundary.history==:isolated || effects.action["id"]==7 ? 0 : agenda.previous
+    coverage_previous=agenda.previous
+    preceding=boundary.history==:isolated || effects.action["id"]==7 ? 0 : coverage_previous
     prior = preceding == 0 ? nothing : agenda.samples[preceding]
     dependency = !isnothing(prior) && !isnothing(proposal) &&
         proposal.intent in (:distinguish_changed_context,:test_delayed_effect,:test_history_response,:test_context_suffix,
@@ -501,7 +507,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     depth = isnothing(prior) ? 1 : prior.history_depth+1
     sample = RelationSample(effects,prev.levels_completed,agenda.attempt,relation_context(prev),
         next_context,relation_receipt(next,next_context),preceding,depth,next.state,advanced,nothing_visible,prev.available_actions,
-        binding,dependency,contact,site_changes)
+        binding,dependency,contact,site_changes,coverage_previous)
     push!(agenda.samples,sample)
     index = length(agenda.samples)
     agenda.confirmation_groups[index] = confirmation_group
@@ -658,6 +664,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     nothing_visible && push!(unresolved,"possible_delayed_effect")
     observation = (;event=effects.event_id,before=effects.before_id,context=sample.context,after=sample.next_context,
         confirmation_group=agenda.confirmation_groups[index],
+        coverage_prior=coverage_previous==0 ? nothing : relation_ref(agenda.samples[coverage_previous]),
         attempt=sample.attempt,prior=sample.preceding == 0 ? nothing : relation_ref(agenda.samples[sample.preceding]),
         reached=(;advanced,state=next.state),binding,contact=isnothing(contact) ? nothing : contact.event,
         site_transitions=[row.observed for row in site_changes],producer=contract,feedback,failure,unresolved,
@@ -1374,7 +1381,7 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
                 action["id"] in obs.available_actions
             if bound && !isnothing(frontier)
                 bound = frontier_state(agenda,context,previous) ==
-                    frontier_state(agenda,row.context,row.preceding)
+                    frontier_state(agenda,row.context,row.coverage_previous)
             end
             if bound
                 obligation = (;failure=failure.event,source=relation_ref(row),
@@ -1859,7 +1866,7 @@ function failure_retry!(agenda;frontier=nothing)
         scope in agenda.reopened && return nothing
         length(first_sample.available) > 1 || 6 in first_sample.available || return nothing
     else
-        origin = frontier_state(agenda,first_sample.context,first_sample.preceding)
+        origin = frontier_state(agenda,first_sample.context,first_sample.coverage_previous)
         omission = frontier_omission_at(agenda,first_sample.context,first_sample.preceding,first_sample.available)
         directed = if isnothing(omission) && !isempty(agenda.uses.omissions)
             frontier_path(frontier,agenda,origin;seek_omission=true)
@@ -1891,7 +1898,8 @@ function winning_prefix(agenda,restart,context,level)
         expected = context
         for index in start:length(agenda.samples)
             row = agenda.samples[index]
-            row.attempt == first.attempt && row.context == expected && row.state == "NOT_FINISHED" || break
+            row.attempt == first.attempt && row.context == expected && row.state == "NOT_FINISHED" &&
+                row.effects.action["id"]!=7 && (index==start || row.preceding==index-1) || break
             expected = row.next_context
             row.advanced && row.level+1 == restart.level && return collect(start:index)
         end

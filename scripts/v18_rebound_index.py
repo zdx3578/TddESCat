@@ -308,15 +308,17 @@ class ReboundIndex:
             if digest(actual) != digest([] if raw or expected is None else [expected]):
                 raise ValueError("The public prefix disagrees with its indexed rebound omission")
         relation = check["public_relation_feedback"]
+        split = decision.get("coverage_predecessor_version") == 1
+        parent = 0 if split and event["action"]["id"] == 7 else self.previous
         flow = relation["fact_flow"]
         if (relation["event"] != event["event_id"] or relation["before"] != event["before_ref"]
                 or relation["context"] != origin or relation["prior"] !=
-                (self.rows[self.previous].event if self.previous else None)):
+                (self.rows[parent].event if parent else None)):
             raise ValueError("Omission history changed an ordinary position or its observed predecessor")
         rebound = (flow["confirmed_task"] or {}).get("intent") == "test_rebound_omission"
         if rebound != ((decision.get("public_relation_task") or {}).get("intent") == "test_rebound_omission"):
             raise ValueError("Omission settlement changed the actual relation task")
-        row = Step(event["before_ref"],event["event_id"],self.previous,tuple(action_key(event["action"])),
+        row = Step(event["before_ref"],event["event_id"],parent,tuple(action_key(event["action"])),
                    origin,tuple(sorted(prior["available_actions"])),response["state"]=="GAME_OVER",rebound)
         self.rows.append(row)
         advanced = response["levels_completed"] > prior["levels_completed"]
@@ -336,5 +338,9 @@ class ReboundIndex:
         if ended:
             self.active.clear()
             self.roles.clear()
-        self.previous = 0 if advanced else len(self.rows)-1
+        if split:
+            from scripts.v14_public_prefix import continuous_history
+            self.previous = len(self.rows)-1 if continuous_history(event, prior, response) else 0
+        else:
+            self.previous = 0 if advanced else len(self.rows)-1
         return expected

@@ -2982,9 +2982,21 @@ class CoverageHistory:
         if dec.get("action_domain_coverage_version") == 1:
             checked_confirmed_action_domain(available, action_key, visited, check["coverage"])
 
+        if dec.get("coverage_predecessor_version") == 1:
+            from scripts.v14_public_prefix import continuous_history
+            relation = check["public_relation_feedback"]
+            parent = None if action["id"] == 7 else self.previous
+            verify(frozen is not None and final is not None and ref not in self.rows and
+                   (self.previous is None or event["before_ref"] == self.previous) and
+                   relation["coverage_prior"] == self.previous and relation["prior"] == parent and
+                   relation["before"] == event["before_ref"] and relation["event"] == ref,
+                   "Coverage and causal history do not match the pre-action receipt")
+            continuous = continuous_history(event, prior, after)
+        else:
+            continuous = after["levels_completed"] <= prior["levels_completed"]
         self.rows[ref]=(self.previous,action_key,public_receipt(after))
         self.contexts[context].append(ref)
-        self.previous=None if after["levels_completed"]>prior["levels_completed"] else ref
+        self.previous=ref if continuous else None
         return gain
 
 

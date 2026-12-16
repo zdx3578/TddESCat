@@ -182,7 +182,7 @@ end
 
 function index_frontier_observation!(search,agenda,index)
     row = agenda.samples[index]
-    node = frontier_state(agenda,row.context,row.preceding)
+    node = frontier_state(agenda,row.context,row.coverage_previous)
     outcomes = get!(Dict{PublicActionKey,Vector{Int}},search.outcomes,node)
     return push!(get!(Vector{Int},outcomes,action_key(row.effects.action)),index)
 end
@@ -193,7 +193,7 @@ function compatible_frontier_history(search,agenda,context,scope)
     responses = Dict{Tuple,Tuple}()
     for index in search.visits[context]
         row = agenda.samples[index]
-        past = relation_history_key(agenda,context,row.preceding;scope)
+        past = relation_history_key(agenda,context,row.coverage_previous;scope)
         key = (past,action_key(row.effects.action))
         outcome = frontier_outcome(row)
         get!(responses,key,outcome) == outcome || return false
@@ -203,7 +203,10 @@ end
 
 function extended_frontier_history(search,agenda,context,old)
     lower = max(old.width + Int(old.receipts),last(search.allowed_widths)+1)
-    upper = maximum(i->agenda.samples[i].history_depth-1,search.visits[context];init=0)
+    upper = maximum(search.visits[context];init=0) do i
+        parent=agenda.samples[i].coverage_previous
+        parent==0 ? 0 : agenda.samples[parent].history_depth
+    end
     lower <= upper && compatible_frontier_history(search,agenda,context,RelationHistoryScope(upper,true)) ||
         return nothing
     # Wider confirmed histories only refine equivalence classes. Search the
@@ -225,7 +228,7 @@ end
 
 function frontier_response_matrix(search,agenda,context)
     visits = get(search.visits,context,Int[])
-    histories = unique([relation_history_key(agenda,context,agenda.samples[i].preceding) for i in visits])
+    histories = unique([relation_history_key(agenda,context,agenda.samples[i].coverage_previous) for i in visits])
     actions = PublicActionKey[]
     rows = map(histories) do past
         observed = search.outcomes[(context,past)]
@@ -265,7 +268,7 @@ function remember_history_projection!(agenda,context,information,visits)
     for i in visits
         row=agenda.samples[i]
         push!(reads,row.effects.before_id)
-        prefix=frontier_prior(agenda,row.preceding,information.fine.width)
+        prefix=frontier_prior(agenda,row.coverage_previous,information.fine.width)
         append!(reads,relation_ref.(agenda.samples[prefix]))
     end
     register_consumer!(index,id,claim;reads)
@@ -300,7 +303,7 @@ function history_transfer_probe(search,agenda,obs,context,live,tried)
         row=agenda.samples[i]
         action=action_key(row.effects.action)
         first(action) in obs.available_actions && (isnothing(tried) || !haskey(tried,action)) || continue
-        history=relation_history_key(agenda,context,row.preceding;scope)
+        history=relation_history_key(agenda,context,row.coverage_previous;scope)
         history_projection_key(basis,history)==key || continue
         push!(get!(Vector{Int},matches,action),i)
     end
@@ -314,12 +317,12 @@ function history_transfer_probe(search,agenda,obs,context,live,tried)
         for i in indices
             r=agenda.samples[i]
             append!(reads,relation_refs(r))
-            append!(reads,relation_ref.(agenda.samples[frontier_prior(agenda,r.preceding,scope.width)]))
+            append!(reads,relation_ref.(agenda.samples[frontier_prior(agenda,r.coverage_previous,scope.width)]))
         end
         sources=relation_ref.(agenda.samples[indices])
         training=sort!(unique!(copy(reads)))
         reads=sort!(unique!([reads;live_reads]))
-        comparison=relation_history_key(agenda,context,row.preceding;scope)
+        comparison=relation_history_key(agenda,context,row.coverage_previous;scope)
         transfer=(;basis,key,sources,training,reads)
         obligation=(;context,current=last(live),comparison,action=concrete_action(action),
             source=relation_ref(row),answer="unknown",observed_response=expected,
@@ -359,12 +362,12 @@ function frontier_history_probe(search,agenda,obs,context)
         row = agenda.samples[index]
         action = action_key(row.effects.action)
         (first(action) in obs.available_actions && (isnothing(tried) || !haskey(tried,action))) || continue
-        witnessed = frontier_state(agenda,context,row.preceding)
+        witnessed = frontier_state(agenda,context,row.coverage_previous)
         witnessed == live && continue
         samples = search.outcomes[witnessed][action]
         all(i->frontier_outcome(agenda.samples[i]) == frontier_outcome(row),samples) || continue
         live_reads = relation_ref.(agenda.samples[frontier_prior(agenda,agenda.previous,scope.width)])
-        history_reads = relation_ref.(agenda.samples[frontier_prior(agenda,row.preceding,scope.width)])
+        history_reads = relation_ref.(agenda.samples[frontier_prior(agenda,row.coverage_previous,scope.width)])
         reads = unique([live_reads;history_reads;relation_refs(row)])
         obligation = (;context,current=last(live),comparison=last(witnessed),
             action=concrete_action(action),source=relation_ref(row),answer="unknown",
@@ -435,8 +438,8 @@ function frontier_input_information(agenda,visits,context,old,candidate;minimal_
     rows=agenda.samples[visits]
     fine=RelationHistoryScope(max(old.width,candidate.width),old.receipts || candidate.receipts)
     function comparison(row)
-        prior=frontier_prior(agenda,row.preceding,fine.width)
-        history(scope)=relation_history_key(agenda,context,row.preceding;scope)
+        prior=frontier_prior(agenda,row.coverage_previous,fine.width)
+        history(scope)=relation_history_key(agenda,context,row.coverage_previous;scope)
         return (;event=relation_ref(row),before_ref=row.effects.before_id,
             prefix_reads=relation_ref.(agenda.samples[prior]),weight=1,action=action_key(row.effects.action),
             fine=history(fine),old=history(old),refined=history(candidate),output=frontier_outcome(row))
@@ -456,9 +459,9 @@ end
 
 function frontier_history_distinction(agenda,left,right,scope)
     command=right.effects.action
-    history=relation_history_key(agenda,right.context,right.preceding;scope)
+    history=relation_history_key(agenda,right.context,right.coverage_previous;scope)
     left.context==right.context &&
-        relation_history_key(agenda,left.context,left.preceding;scope)==history || return nothing
+        relation_history_key(agenda,left.context,left.coverage_previous;scope)==history || return nothing
     transition(row,label)=row.effects.action==label && label["id"] in row.available ?
         (;legal=true,output=frontier_outcome(row),next=nothing) : nothing
     result=dynamic_distinction(left,right,(command,),transition)
@@ -512,7 +515,7 @@ function frontier_observe!(search,agenda;dynamic_interpretations=false,minimal_h
             index_frontier_observation!(search,agenda,past)
         end
     end
-    histories = [relation_ref.(agenda.samples[frontier_prior(agenda,agenda.samples[i].preceding,scope.width)])
+    histories = [relation_ref.(agenda.samples[frontier_prior(agenda,agenda.samples[i].coverage_previous,scope.width)])
         for i in (contrasted,index)]
     project_history && remember_history_projection!(agenda,context,isnothing(refined) ? nothing : information,all_visits)
     matrix = frontier_response_matrix(search,agenda,context)
@@ -582,10 +585,10 @@ function frontier_binding_gain(search,agenda,frozen;changes=nothing)
     index=length(agenda.samples)
     row=agenda.samples[index]
     action=action_key(row.effects.action)
-    any(p->p.key==action,frozen.previous) && return nothing
-    cell=public_history_cell(agenda,row.context,row.preceding)
+    cell=public_history_cell(agenda,row.context,row.coverage_previous;scope=frozen.history.scope)
     cell==frozen.history && row.context==frozen.context && row.level==frozen.level &&
         action[1] in frozen.available || error("Frontier observation changed its frozen action scope")
+    any(p->p.key==action,frozen.previous) && return nothing
     node=(row.context,cell.value)
     outcomes=search.outcomes[node]
     bucket=get(outcomes,action,())
@@ -620,7 +623,7 @@ function frontier_successor(agenda,indices)
     next = frontier_state(agenda,agenda.samples[first(indices)].next_context,first(indices))
     for index in indices
         row = agenda.samples[index]
-        row.state == "NOT_FINISHED" && !row.advanced &&
+        row.effects.action["id"]!=7 && row.state == "NOT_FINISHED" && !row.advanced &&
             frontier_state(agenda,row.next_context,index) == next || return nothing
     end
     return next
@@ -628,7 +631,7 @@ end
 
 function readable_frontier_step(row)
     pattern=row.effects.pattern
-    return !isnothing(pattern) && pattern.boundary==:continuous &&
+    return row.effects.action["id"]!=7 && !isnothing(pattern) && pattern.boundary==:continuous &&
         !isempty(pattern.windows) && all(w->w.alignment==:aligned,pattern.windows)
 end
 
@@ -730,7 +733,7 @@ function frontier_preparation(search,agenda,route,node)
     for index in @view(route.steps[route.cursor:end])
         row=agenda.samples[index]
         action=row.effects.action
-        frontier_state(agenda,row.context,row.preceding)==node && action["id"] in row.available || return nothing
+        frontier_state(agenda,row.context,row.coverage_previous)==node && action["id"] in row.available || return nothing
         observed=get(get(search.outcomes,node,Dict()),action_key(action),nothing)
         isnothing(observed) && return nothing
         !isnothing(route.residual) && !all(i->readable_frontier_step(agenda.samples[i]),observed) && return nothing
@@ -1093,8 +1096,8 @@ function confirm_frontier_route!(search,agenda,proposal)
     end
     matches = observed.effects.action == expected.effects.action &&
         frontier_outcome(observed) == frontier_outcome(expected) &&
-        frontier_state(agenda,observed.context,observed.preceding) ==
-            frontier_state(agenda,expected.context,expected.preceding) &&
+        frontier_state(agenda,observed.context,observed.coverage_previous) ==
+            frontier_state(agenda,expected.context,expected.coverage_previous) &&
         frontier_state(agenda,observed.next_context,observed_index) ==
             frontier_state(agenda,expected.next_context,expected_index)
     matches || return (;status=:withdrawn,step=route.cursor)

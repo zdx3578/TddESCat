@@ -1,0 +1,50 @@
+[
+  {
+    "run": "route-1908",
+    "commit": "b8c2c0eb52967ae7550f8e975af7596d6c728a78",
+    "observed": 21,
+    "settled": 20,
+    "last_event": "e-ed2883667a3840c6-c000000023",
+    "manifest": "ecefce3f978a6b664a75cf18f89fca3b21db022333086db1bf3c9fe2a32a5ea8",
+    "phase": "dispatch",
+    "supervision": "FAILED",
+    "decision": "881f18bf054b7311751bc276a961386915e41be6cab8afe3d915ab43ffc384be",
+    "response": "e8099b4400fb326c693710130faa42826180d150f9930d3901cb50a2a8d39a23",
+    "source": "unabsorbed_confirmation",
+    "action": {
+      "id": 1
+    }
+  },
+  {
+    "run": "retry-2100",
+    "commit": "f4a64f052b9af7439ce317396a63ef0b4d1653db",
+    "observed": 19,
+    "settled": 18,
+    "last_event": "e-a80fdd9eafadfe74-c000000021",
+    "manifest": "57a5238a996b71850ab5655a5e58298b7b8106a244949412e24ed2aa51487a4c",
+    "phase": "dispatch",
+    "supervision": "FAILED",
+    "decision": "bc8fbe81ecd007f7d4667ee64cac6b16ca68857579d046a66d3a6789329b23c9",
+    "response": "308553d7c58f8681f9762c5aeb768f706b1dd39f5ff44ffaf0f6bdae90fdafe1",
+    "source": "unabsorbed_confirmation",
+    "action": {
+      "id": 4
+    }
+  },
+  {
+    "run": "active-2216",
+    "commit": "d510ecebed8371d2e9fdfed9081ec7c39092a4b5",
+    "observed": 11,
+    "settled": 11,
+    "last_event": "e-77bfa7f1139c6492-c000000013",
+    "manifest": "1045543844e9199c5e337c301d3271f0c6446ec6556b45161f367508d176a723",
+    "phase": "settled",
+    "supervision": "FAILED",
+    "decision": "47f3e1b9ac8a257f9bfa91d511b48d82b1f79bc067f80f7b1feae26883a0511c",
+    "response": "00c4094e339aafee1263dce2da8be7f9f080a94470cba62578be210d65c78f07",
+    "source": "committed_verdict",
+    "action": {
+      "id": 1
+    }
+  }
+]

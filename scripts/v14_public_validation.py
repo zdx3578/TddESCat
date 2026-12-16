@@ -12803,6 +12803,11 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 if frozen_coverage is not None and (frozen_coverage["history"]["scope"]!=scope or
                         ((check.get("coverage") or {}).get("domain") or {}).get("context_coverage") is None):
                     raise ValueError("Confirmed binding changed its frozen frontier scope")
+                split = closure_session.get("coverage_predecessor_version", 0)
+                if (type(split) is not int or split not in (0, 1)
+                        or type(decision.get("coverage_predecessor_version", 0)) is not int
+                        or decision.get("coverage_predecessor_version", 0) != split):
+                    raise ValueError("Changed coverage predecessor protocol")
                 binding_gain=frontier_coverage.consume(event,decision,check,prior,response)
             visits = frontier_visits[raw_context]
             from scripts.v19_discovery import checked_suffix_offers

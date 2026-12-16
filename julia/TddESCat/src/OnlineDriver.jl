@@ -1149,6 +1149,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         isempty(obligations) || (decision_record["discovery_obligations"]=obligations)
         isempty(query_obligations) || (decision_record["abstract_query_obligations"]=unique(query_obligations))
         if relation_tasks
+            get(session_contract,"coverage_predecessor_version",0)==1 && (decision_record["coverage_predecessor_version"]=1)
             decision_record["context_coverage"] = frozen_context_coverage(exploration_frontier,relations,obs)
             action_domain_version==1 && (decision_record["action_domain_coverage_version"]=1)
             history_prediction = freeze_history_prediction(responses,relations,context,item.action,rec.before_ref,id;

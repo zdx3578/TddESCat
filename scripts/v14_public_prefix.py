@@ -640,6 +640,15 @@ def inspect_ledger_work(public, event, work, *, committed):
     return dict(dispatch=work["dispatch"], decision_sha256=decision)
 
 
+def continuous_history(event, prior, response):
+    """Causal suffix after this receipt. Its coverage uses the pre-dispatch suffix."""
+    if (receipt_boundary(event, prior, response) != "continuous" or event["action"]["id"] == 7
+            or response["state"] != "NOT_FINISHED"):
+        return False
+    shape = tuple(map(len, prior["frame"][-1]))
+    return bool(response["frame"]) and all(tuple(map(len, frame)) == shape for frame in response["frame"])
+
+
 def receipt_boundary(event, prior, response):
     if prior and prior["game_id"] != response["game_id"]:
         return "different_game"

@@ -126,7 +126,7 @@ end
     @test TC.frontier_path(search,agenda,initial) === nothing
 end
 
-@testset "A contradicted public successor triggers a witnessed history split" begin
+@testset "A contradicted public successor triggers a witnessed history split" for command in (3,7)
     agenda, search = TC.RelationAgenda(), TC.PublicFrontier()
     origin = fill(0x00,4,4)
     shared = copy(origin)
@@ -140,7 +140,7 @@ end
         rendering = copy(target)
         rendering[2,2] = UInt8(trial)
         for (position,(id,frame,available)) in enumerate(
-                ((preparation,origin,[5]),(5,shared,[7]),(7,rendering,[7])))
+                ((preparation,origin,[5]),(5,shared,[command]),(command,rendering,[command])))
             state = trial == 1 && position == 3 ? "GAME_OVER" : "NOT_FINISHED"
             after = recorded("trial-$trial-$position",previous.event["event_id"],frame,id,available;state)
             position == 3 && (context = TC.relation_context(previous.observation))
@@ -156,19 +156,19 @@ end
     left = TC.frontier_state(agenda,context,2)
     right = TC.frontier_state(agenda,context,5)
     @test left != right
-    histories = [search.outcomes[node][(7,-1,-1)] for node in (left,right)]
+    histories = [search.outcomes[node][(command,-1,-1)] for node in (left,right)]
     @test histories == [[3],[6]]
     successors = [TC.frontier_successor(agenda,group) for group in histories]
-    @test isnothing(successors[1]) && !isnothing(successors[2])
-    action = (7,-1,-1)
+    @test isnothing(successors[1]) && isnothing(successors[2])==(command==7)
+    action = (command,-1,-1)
     @test TC.observed_failure(agenda,context,action,2)
     @test !TC.observed_failure(agenda,context,action,5)
     rule = first(values(agenda.producers)).rule
     producer = TC.RelationProducer(rule,["confirmed"],[6],Int[])
-    @test TC.verified_instance(agenda,producer,context,action,5,0) == :bound
+    @test TC.verified_instance(agenda,producer,context,action,5,0) == (command==7 ? :unverified : :bound)
     @test TC.verified_instance(agenda,producer,context,action,2,0) == :unverified
     push!(producer.refuted,3)
-    @test TC.verified_instance(agenda,producer,context,action,2,0) == :counterexample
+    @test TC.verified_instance(agenda,producer,context,action,2,0) == (command==7 ? :unverified : :counterexample)
     history = TC.response_history_task(agenda,0)
     @test length(history.episodes) == 2
     @test only(unique(episode.origin for episode in history.episodes)) == first(agenda.samples).context
