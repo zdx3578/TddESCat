@@ -448,7 +448,7 @@ function dormant_meter_inputs(a,part,channel,options,digest)
         get(slots,name,nothing)===0 || return false
         return get!(() -> uniquely_absent_meter_role(a.projection,name),a.eligible,name)
     end
-    a.version==2 && return meter_value_classes(a,options,inactive,digest)
+    a.version>=2 && return meter_value_classes(a,options,inactive,digest)
     target=first(options).value
     target isa Int && all(o->o.value===target && o.applicability===proven &&
         o.expression isa ScalarEffectExpression,options) || return nothing
@@ -512,6 +512,7 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
     (;version,digest,context,before_ref,action,qualification_prefix,definition_memo) = scope
     definition_prefix = query_hash_prefix(p.definition_head,guard_bytes,",")
     definition_groups=effect_definition_groups(definition_memo,p.definition_head,guard_bytes)
+    isnothing(scope.attempted) || (scope.attempted[]+=2length(p.alternatives))
     plan=port_projection(queries,p,truth,definition_memo)
     dormant=isnothing(plan) || !p.scoped ? nothing : get(p,:dormant,nothing)
     represented=0
@@ -554,7 +555,7 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
                 proofs=isnothing(available) ? represented : available[outcome.value]
                 if (proofs & bit)!=0 && !haskey(feedback,(definition,qualification))
                     a.dormant+=1
-                    a.version==2 && dormant.mixed[position] && (a.mixed+=1)
+                    a.version>=2 && dormant.mixed[position] && (a.mixed+=1)
                     continue
                 end
                 a.protected+=1
@@ -618,7 +619,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                                origin=nothing,source_frame=nothing,slice_cache=nothing,action=nothing,
                                retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active),
                                output_domain=nothing,output_plans=Dict(),sequences=nothing,typed_control_sources=false,
-                               prediction_training=nothing,project_declarations=false,activation=nothing)
+                               prediction_training=nothing,project_declarations=false,activation=nothing,attempted=nothing)
     parts, rule = selected.fragments, active.rule
     joint=selected.reason=="competing_joint_outputs"
     (active.condition.feasible || joint) && length(parts)==length(rule.effects) || return NamedTuple[]
@@ -641,7 +642,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
     before_ref = source isa GuardQueryFrame ? source.event : source isa AbstractString ? source : nothing
     queries = project_declarations && !joint ? ProjectedClaims() : NamedTuple[]
     history_cell = history_read_binding(state_history)
-    scope=(;version,digest,context,before_ref,action,sequences,typed_control_sources,
+    scope=(;version,digest,context,before_ref,action,sequences,typed_control_sources,attempted,
         revalidate_output_head=REVALIDATE_TYPED_OUTPUT_HEAD[],
         qualification_prefix=query_hash_prefix("[",canonical_bytes(digest),",\""),definition_memo=effect_definition_memo())
     qual_scope=string("\",",canonical_bytes(context),",",canonical_bytes(history_cell),",")
@@ -936,7 +937,20 @@ function disputed_ranking_channels(forecasts)
     return disputed
 end
 
-function ranking_disagreement(forecasts;work=nothing,action=nothing,activation=nothing)
+# The group exists even when every qualification was withdrawn. Protection
+# is an attribute of a tried key, never a fourth disposition.
+activation_counts(a)=isnothing(a) ? (0,0) : (a.dormant,a.protected)
+function record_attempt!(groups,version,claims,retired,activation,start,attempted)
+    dormant,protected=activation_counts(activation) .- start
+    active=length(claims)
+    withdrawn=length(retired)
+    programs=claims isa ProjectedClaims ? length(claims.programs) : 0
+    aliases=claims isa ProjectedClaims ? active-length(claims.bodies) : 0
+    attempted==active+withdrawn+dormant || error("Unaccounted logical declaration")
+    push!(groups,(;version,attempted,active,withdrawn,dormant,protected,programs,aliases))
+end
+
+function ranking_disagreement(forecasts;work=nothing,action=nothing,activation=nothing,attempts=nothing)
     channels=disputed_ranking_channels(forecasts)
     domains=Dict(c=>Dict{String,Union{Nothing,Tuple{Any,Any}}}() for c in channels)
     expanded=0
@@ -955,10 +969,15 @@ function ranking_disagreement(forecasts;work=nothing,action=nothing,activation=n
         if summary.programs>0
             report=merge(report,(projection=merge(summary,(bodies=total-summary.aliases,)),))
         end
+        if !isnothing(attempts)
+            sum(g->g.active,attempts;init=0)==total || error("Live forecasts changed group")
+            report=merge(report,(;attempts))
+        end
         if !isnothing(activation)
             a=activation
-            record=(;a.version,a.ports,a.candidates,a.protected,a.dormant,before_filter=total+a.dormant)
-            a.version==2 && (record=merge(record,(;a.mixed,a.prefiltered)))
+            withdrawn=isnothing(attempts) ? 0 : sum(g->g.withdrawn,attempts;init=0)
+            record=(;a.version,a.ports,a.candidates,a.protected,a.dormant,before_filter=total+a.dormant+withdrawn)
+            a.version>=2 && (record=merge(record,(;a.mixed,a.prefiltered)))
             report=merge(report,(meter_activation=record,))
         end
         push!(work.competition,report)
@@ -1201,7 +1220,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         end
         return get(source_frames[],rule.training_event,nothing)
     end
-    feedback_digests=meter_activation==2 ? covered_feedback_digests(knowledge.query_feedback,effect_definition_memo()) : nothing
+    feedback_digests=meter_activation>=2 ? covered_feedback_digests(knowledge.query_feedback,effect_definition_memo()) : nothing
     function evaluate_action(action,numeric_cache=nothing,shared_work=nothing)
         action["id"] in observation.available_actions || error("Unavailable public action")
         supports = []
@@ -1227,6 +1246,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         first_comparison = length(role_index.comparisons)+1
         models = get(models_by_action,action["id"],no_models)
         activation=nothing
+        ledger=meter_activation==3 && !isnothing(shared_work) ? NamedTuple[] : nothing
         can_activate=meter_activation!=0 && !isnothing(shared_work) && isempty(pending_choices) && !isempty(meters)
         observed_click = action["id"] == 6 && any(model->!isnothing(model.rule.click),models) ?
             role_at_click(values.groups,(action["x"],action["y"]),frame_regions,click_bindings) : nothing
@@ -1259,13 +1279,16 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 activation=action_meter_activation(models,shared_work,values.frame,values.groups,meters,Int(meter_activation),feedback_digests)
                 can_activate=false
             end
+            start=activation_counts(activation)
+            attempted=isnothing(ledger) ? nothing : Ref(0)
             claims = frozen_effect_queries(model,selected,values.frame,history,context,knowledge.query_feedback;
                 source=guard_source,transients,components=guard_components,
                 origin=get(knowledge.observations,model.rule.training_event,nothing),
                 source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
                 version=version(model),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event,
                 typed_control_sources=!isnothing(confirmation_groups),prediction_training,
-                project_declarations=scalar_work_version==2,activation)
+                project_declarations=scalar_work_version==2,activation,attempted)
+            isnothing(ledger) || record_attempt!(ledger,version(model),claims,retired,activation,start,attempted[])
             if !isnothing(qualified_state_history)
                 with_history(q) = merge(q,(;reads=union(q.reads,qualified_state_history.reads)))
                 claims = claims isa ProjectedClaims ? add_history_reads!(claims,qualified_state_history.reads) :
@@ -1390,7 +1413,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         elseif isnothing(chosen) && action["id"] == 6 && last(history) == 6
             priority += 1
         end
-        separation = ranking_disagreement(forecasts;work=shared_work,action,activation)
+        separation = ranking_disagreement(forecasts;work=shared_work,action,activation,attempts=ledger)
         effect_rechecks=isempty(pending_choices) ? () :
             effect_choice_rechecks(knowledge.dependencies,pending_choices,rechecked_queries,chosen;
                 complete_uses=complete_effect_choices,revision_inputs)
@@ -1406,10 +1429,31 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     # callable returned below creates no shared state for later evaluations.
     numeric_cache = IdDict{ScalarFrontier,Dict{Any,NamedTuple}}()
     scalar_work_version in (0,1,2) || error("Unknown ordinary scalar work version")
-    work=scalar_work_version>0 ? ScalarWork(before,scalar_work_version) : nothing
+    function proposal_work()
+        scalar_work_version>0 || return nothing
+        work=ScalarWork(before,scalar_work_version)
+        if meter_activation==3 && !isempty(meters)
+            roles=[(name,role.template) for id in unique(observation.available_actions)
+                for model in get(models_by_action,id,no_models) for e in model.rule.effects
+                if !isnothing(e.numeric) for (name,role) in e.numeric.role_language]
+            if !isempty(roles)
+                plan=meter_role_projection(values.frame,values.groups,meters)
+                work.projections[(values.frame,values.groups,meters)]=freeze_role_projection!(plan,roles)
+            end
+        end
+        return work
+    end
+    function supplement(action)
+        started=time_ns()
+        additional=proposal_work()
+        item=evaluate_action(action,IdDict{ScalarFrontier,Dict{Any,NamedTuple}}(),additional)
+        snapshot=scalar_work_snapshot(additional)
+        return (;item,record=(;elapsed_ns=Int(time_ns()-started),work=snapshot))
+    end
+    work=proposal_work()
     judged = [evaluate_action(action,numeric_cache,work) for action in values.actions]
     sort!(judged;by=row->row.rank,alg=Base.Sort.MergeSort)
-    decision=(;ranked=judged,values.click_count,values.groups,values.enclosure,evaluate_action,
+    decision=(;ranked=judged,values.click_count,values.groups,values.enclosure,evaluate_action,supplement,
         public_observation=observation,public_history=history,state_history,effect_choice_context)
     return isnothing(work) ? decision : merge(decision,(;scalar_work=scalar_work_snapshot(work)))
 end

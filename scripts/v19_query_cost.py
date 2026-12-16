@@ -298,14 +298,28 @@ def candidate_pressure(ranking, action):
     unseen = None if selected is None else total - selected["total"]
     peak = max(votes, key=lambda v: v["total"], default=None)
     dormant = sum(v.get("meter_activation", {}).get("dormant", 0) for v in votes)
+    withdrawn = sum(g["withdrawn"] for v in votes for g in v.get("attempts", ()))
     return dict(candidates=len(votes), total=total, bodies=total-aliases, aliases=aliases,
-                dormant=dormant, before_filter=total+dormant,
+                dormant=dormant, before_filter=total+dormant+withdrawn,
+                withdrawn=withdrawn if votes and all("attempts" in v for v in votes) else None,
                 selected_dormant=None if selected is None else selected.get("meter_activation", {}).get("dormant", 0),
                 expanded=sum(v["expanded"] for v in votes), deferred=sum(v["deferred"] for v in votes),
                 selected=None if selected is None else selected["total"], other_candidates=unseen,
                 largest=None if peak is None else dict(action=peak["action"], total=peak["total"]),
                 projection_rows_verified=sum(p.get("verified", 0) for p in projected),
                 projection_rows_reused=sum(p.get("reused_rows", 0) for p in projected))
+
+
+def supplement_pressure(decision):
+    extra = decision.get("scalar_supplement")
+    if extra is None:
+        return None
+    work = extra["work"]
+    checked = check_scalar_summary(work, check_scalar_stream(work["rows"], work["version"]))
+    candidates = candidate_pressure(checked, decision["action"])
+    if work["before"] != decision["before_ref"] or candidates["candidates"] != 1 or candidates["selected"] is None:
+        raise ValueError("Unbound supplemental work")
+    return dict(elapsed_ns=extra["elapsed_ns"], candidates=candidates, physical=checked["physical"])
 
 
 def declaration_pressure(row):
@@ -326,6 +340,7 @@ def declaration_pressure(row):
                    observable_binding_values=row.get("channel_operand_binding_values"),
                    source_sets=row.get("distinct", {}).get("reads"))
     ranking = row.get("scalar_ranking", {})
+    results.update(supplement=row.get("scalar_supplement"), sealed=queries)
     if "competition" in ranking:
         results["all_candidates"] = candidate_pressure(ranking, row["action"])
     matched = [p for p in ranking.get("competition", ()) if tuple(p["action"]) == action_key(row["action"])]
@@ -477,6 +492,7 @@ def cost_row(public, row, *, groups=None, predecessors=None):
                                 declaration_chunks=sum((public / "blobs" / c["sha256"]).stat().st_size for c in chunks),
                                 expanded_chunks=sum(c["bytes"] for c in chunks)),
                 decision_seconds=decision["decision_seconds"], timing_seconds=decision["timing_seconds"],
+                scalar_supplement=supplement_pressure(decision),
                 scalar_ranking=dict(stream, bypassed=work["bypassed"]), **counts)
 
 
@@ -500,6 +516,7 @@ def ranking_profile(public, progress, actions):
                          frame_evidence=frame_evidence(public, row),
                          action=evidence["action"], decision_seconds=decision["decision_seconds"],
                          timing_seconds=decision["timing_seconds"], candidates=counts, physical=ranking["physical"],
+                         supplement=supplement_pressure(decision), sealed=decision.get("query_composition", {}).get("queries"),
                          checkpoints=checkpoint_profile(public, row["event"])))
     return dict(version=1, scope="committed_ranking_only", manifest=progress["receipt_verification"]["manifest"],
                 profiled_actions=len(rows), candidate_rows=sum(x["candidates"]["total"] for x in rows),

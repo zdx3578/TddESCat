@@ -37,6 +37,18 @@ class ScalarColumns(TestCase):
         for update in (dict(mixed=11), dict(prefiltered=12), dict(prefiltered=5), dict(version=1)):
             with self.assertRaisesRegex(ValueError, "meter activation"):
                 check_activation(dict(classes, **update))
+        gone = dict(version="mechanism-" + "1"*64, active=0, withdrawn=4, dormant=0, protected=2,
+                    attempted=4, programs=1, aliases=0)
+        live = dict(gone, version="mechanism-" + "2"*64, active=9, attempted=9, withdrawn=0, protected=0,
+                    programs=2, aliases=4)
+        a = dict(version=3, ports=1, candidates=2, protected=2, dormant=0, before_filter=4, mixed=0, prefiltered=0)
+        empty = dict(total=0, expanded=0, deferred=0, disputed=0, meter_activation=a, attempts=[gone])
+        mixed = dict(row, projection=plan, attempts=[gone, live], meter_activation=dict(a, before_filter=13))
+        check_scalar_summary(dict(summary, competition=[empty, mixed]), totals)
+        for bad in (dict(empty, attempts=[]), dict(empty, projection=plan), dict(mixed, attempts=[live]),
+                    dict(mixed, attempts=[gone, dict(live, active=8)]), dict(mixed, attempts=[gone, dict(live, programs=0)])):
+            with self.assertRaises(ValueError):
+                check_scalar_summary(dict(summary, competition=[bad]), totals)
         shared = dict(plan, version=2, reuses=3, reused_rows=6)
         check_scalar_summary(dict(summary, competition=[dict(row, projection=shared)]), totals)
         for invalid in (dict(shared, reuses=0), dict(shared, reused_rows=13), dict(shared, reused_rows=True),
@@ -101,3 +113,22 @@ class ScalarColumns(TestCase):
                 check_scalar_stream([*rows[:-1], rows[-1] | changed])
         with self.assertRaises(ValueError):
             check_scalar_stream(rows*103)
+
+    def test_off_rank_work_is_independently_enclosed(self):
+        from scripts.v18_scalar_work import checked_scalar_work
+
+        def stream(n):
+            return dict(before="source", version=2, rows=[], bypassed=0, requests=0, evaluations=0, hits=0,
+                        physical=dict(calls=0, unshared=0, reused=0, aliases=0, checks=0, saved=0, evaluations=0),
+                        projection=dict(requests=0, covered=0, templates=0, verified=0, rejected=0, reused=0),
+                        route="no_repeated_projection",
+                        competition=[dict(action=[n, -1, -1], total=0, expanded=0, deferred=0, disputed=0, attempts=[])])
+        event = dict(before_ref="source", action=dict(id=2))
+        extra = dict(elapsed_ns=4, work=stream(2))
+        decision = dict(**event, scalar_work=stream(1), candidates=[dict(action=dict(id=i)) for i in (1, 2)],
+                        timing_seconds=dict(action_ranking=0, task_arbitration=1), scalar_supplement=extra)
+        self.assertEqual(checked_scalar_work(decision, {}, event, 2, ledger=True)["supplement"]["elapsed_ns"], 4)
+        for bad in (None, dict(extra, work=stream(1)), dict(extra, elapsed_ns=10**10),
+                    dict(extra, work=dict(stream(2), before="elsewhere"))):
+            with self.assertRaises(ValueError):
+                checked_scalar_work(dict(decision, scalar_supplement=bad), {}, event, 2, ledger=True)

@@ -84,6 +84,33 @@ def check_scalar_stream(rows, version=1):
                 wall_ns=projection+evaluation+maintenance)
 
 
+def checked_attempts(row):
+    groups = row.get("attempts")
+    require(isinstance(groups, list), "Missing declaration groups")
+    fields = {"active", "dormant", "withdrawn", "protected", "attempted", "programs", "aliases"}
+    seen = set()
+    for g in groups:
+        require(isinstance(g, dict) and set(g) == fields | {"version"}
+                and isinstance(g["version"], str) and re.fullmatch(r"mechanism-[0-9a-f]{64}", g["version"])
+                and g["version"] not in seen and all(natural(g[k]) for k in fields)
+                and g["attempted"] == g["active"] + g["dormant"] + g["withdrawn"]
+                and g["protected"] <= g["active"] + g["withdrawn"]
+                and g["aliases"] <= max(0, g["active"] - 1)
+                and (not (g["protected"] or g["aliases"] or g["dormant"]) or g["programs"])
+                and (not g["dormant"] or g["active"]),
+                "Invalid attempted declaration group")
+        seen.add(g["version"])
+    p = row.get("projection", {})
+    a = row.get("meter_activation", {})
+    live = [g for g in groups if g["active"]]
+    require(sum(g["active"] for g in live) == row["total"]
+            and sum(g["programs"] for g in live) == p.get("programs", 0)
+            and sum(g["aliases"] for g in live) == p.get("aliases", 0)
+            and all(sum(g[k] for g in groups) == a.get(k, 0) for k in ("dormant", "protected"))
+            and (not a or a["version"] == 3 and sum(g["attempted"] for g in groups) == a["before_filter"]),
+            "Live and attempted projection groups disagree")
+
+
 def check_scalar_summary(work, totals):
     """Bounded rows are replayed. Beyond the sample only accounting identities are checkable."""
     require(natural(work["bypassed"]) and all(natural(work[k]) and totals[k] == work[k]
@@ -127,17 +154,21 @@ def check_scalar_summary(work, totals):
                 and row["expanded"] + row["deferred"] == row["total"]
                 and row["disputed"] <= row["expanded"] and bool(row["expanded"]) == bool(row["disputed"]),
                 "Competition expansion lost declarations")
+        if "attempts" in row:
+            checked_attempts(row)
         if "meter_activation" in row:
             a = row["meter_activation"]
             fields = {"version", "ports", "candidates", "protected", "dormant", "before_filter"}
-            if isinstance(a, dict) and a.get("version") == 2:
+            if isinstance(a, dict) and a.get("version") in (2, 3):
                 fields.update(("mixed", "prefiltered"))
             require(isinstance(a, dict) and set(a) == fields and all(natural(v) for v in a.values())
-                    and a["version"] in (1, 2) and a.get("mixed", 0) <= a["dormant"]
+                    and a["version"] in (1, 2, 3) and a.get("mixed", 0) <= a["dormant"]
                     and a.get("prefiltered", 0) <= a["dormant"] and not a.get("prefiltered", 0) % 2
                     and a["dormant"] + a["protected"] == a["candidates"]
-                    and a["before_filter"] == row["total"] + a["dormant"]
-                    and (a["candidates"] == 0 or a["ports"] > 0 and "projection" in row)
+                    and (a["version"] == 3 and "attempts" in row or a["version"] != 3
+                         and a["before_filter"] == row["total"] + a["dormant"])
+                    and (a["candidates"] == 0 or a["ports"] > 0 and (a["version"] == 3 or "projection" in row))
+                    and (a["version"] != 3 or not projection["rejected"] or not a["dormant"])
                     and (a["dormant"] == 0 or row["total"] > 0),
                     "Unbalanced meter activation counts")
         if "projection" in row:
@@ -163,7 +194,39 @@ def action_key(action):
     return action["id"], action.get("x", -1), action.get("y", -1)
 
 
-def checked_scalar_work(decision, prediction, event, version, *, prior=None, previous_action=None):
+def checked_scalar_work(decision, prediction, event, version, *, prior=None, previous_action=None, ledger=False):
+    supplement = decision.get("scalar_supplement")
+    require(("scalar_supplement" in decision) == ledger, "Unversioned or missing supplement outcome")
+    if not ledger:
+        return check_stage(decision, prediction, event, version, prior=prior, previous_action=previous_action)
+    require(version == 2, "Wrong scalar ledger protocol")
+    selected = action_key(event["action"])
+    ranking = decision["scalar_work"]
+    ordinary = {tuple(c["action"]) for c in ranking["competition"]}
+    candidates = [action_key(c["action"]) for c in decision["candidates"]]
+    require(len(candidates) == len(set(candidates)) and selected in candidates
+            and (supplement is not None) == (selected not in ordinary)
+            and set(candidates) == ordinary | {selected}, "Missing or spurious scalar candidate")
+    for stage in [ranking] + ([] if supplement is None else [supplement["work"]]):
+        for vote in stage["competition"]:
+            require("attempts" in vote, "Missing frozen group inventory")
+    result = check_stage(decision, prediction, event, version, prior=prior, previous_action=previous_action)
+    result["supplement"] = None
+    if supplement is not None:
+        work = supplement["work"]
+        require(set(supplement) == {"work", "elapsed_ns"} and natural(supplement["elapsed_ns"])
+                and supplement["elapsed_ns"] <= round(1e9 * decision["timing_seconds"]["task_arbitration"]) + 1
+                and [tuple(v["action"]) for v in work["competition"]] == [selected],
+                "Supplement does not belong to the arbitrated choice")
+        replacement = dict(decision, scalar_work=work, candidates=[dict(action=event["action"])],
+                           timing_seconds=dict(action_ranking=supplement["elapsed_ns"] / 1e9))
+        result["supplement"] = dict(elapsed_ns=supplement["elapsed_ns"],
+                                    **check_stage(replacement, prediction, event, version, prior=prior,
+                                                  previous_action=previous_action))
+    return result
+
+
+def check_stage(decision, prediction, event, version, *, prior, previous_action):
     require(type(version) is int and version in (0, 1, 2), "Unsupported scalar work protocol")
     if not version:
         require("scalar_work" not in decision, "Unversioned scalar work")
@@ -190,7 +253,7 @@ def checked_scalar_work(decision, prediction, event, version, *, prior=None, pre
     for i, row in enumerate(rows, 1):
         action = row["action"]
         require(isinstance(action, list) and all(type(n) is int for n in action) and tuple(action) in candidates and
-                natural(row["port"]) and row["port"] > 0 and
+                (version != 2 or tuple(action) in compared) and natural(row["port"]) and row["port"] > 0 and
                 re.fullmatch(r"mechanism-[0-9a-f]{64}", row["version"]) and
                 re.fullmatch(r"(?:count|measurement)-[0-9a-f]{64}", row["channel"]) and
                 (row["capacity"] is None or natural(row["capacity"])), "Unbound scalar ranking candidate")

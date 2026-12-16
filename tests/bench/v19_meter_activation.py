@@ -123,10 +123,13 @@ def audit(public):
         evidence = row["evidence"]
         raw = verified_bytes(public, Path("decisions") / (row["command"] + ".json"), evidence["decision_sha256"])
         decision = json.loads(raw)
-        votes = [v for v in decision["scalar_work"]["competition"] if tuple(v["action"]) == action_key(evidence["action"])]
+        work = (decision.get("scalar_supplement") or {}).get("work", decision["scalar_work"])
+        votes = [v for v in work["competition"] if tuple(v["action"]) == action_key(evidence["action"])]
         require(len(votes) == 1, "No unique selected candidate")
         notice = votes[0].get("meter_activation")
-        if notice and notice["version"] == 2 and notice["dormant"]:
+        if notice and notice["version"] in (2, 3) and notice["dormant"]:
+            require(not any(g["withdrawn"] for g in votes[0].get("attempts", ())),
+                    "Complete-product audit needs an original port product without withdrawals")
             checked.append(dict(step=step, **audit_action(public, row, decision, notice, predecessors)))
         predecessors[row["event"]] = row["before"]
     require(checked, "No reduced v2 dispatch")

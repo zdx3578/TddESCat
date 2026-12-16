@@ -111,10 +111,13 @@ end
         digests=fast ? T.covered_feedback_digests(feedback,T.effect_definition_memo()) : nothing
         stats=T.MeterActivation(plan,Dict(T.scope_key(part)=>channels);version,digests)
         retired=NamedTuple[]
-        claims=T.frozen_effect_queries(model,selected,frame,unknown_guard ? Int[] : [2],"scene",feedback;source="old",action,retired,
+        attempted=Ref(0)
+        claims=T.frozen_effect_queries(model,selected,frame,unknown_guard ? Int[] : [2],"scene",feedback;source="old",action,retired,attempted,
             transients=nothing,version="v",digest,project_declarations=true,
             activation=activation ? stats : nothing)
-        return (;claims,stats,retired)
+        ledger=NamedTuple[]
+        T.record_attempt!(ledger,"v",claims,retired,stats,(0,0),attempted[])
+        return (;claims,stats,retired,attempt=only(ledger))
     end
     full=generate(activation=false)
     reduced=generate()
@@ -133,6 +136,31 @@ end
     @test collect(reviewed.claims)==[full.claims[1],full.claims[2],positive]
     @test only(reviewed.retired)==(;query=negative,cause="n")
     @test reviewed.stats.protected==2
+    all_keys=Dict((c.definition,c.qualification)=>(status=:refuted,event="lost") for c in full.claims)
+    gone=generate(version=3,feedback=all_keys)
+    @test gone.attempt.active==gone.attempt.dormant==0 && gone.attempt.programs>0
+    @test gone.attempt.protected==22 && gone.attempt.attempted==gone.attempt.withdrawn==24
+    partial=generate(;version=3,feedback)
+    @test partial.attempt.protected==2 && partial.attempt.withdrawn==1 && partial.attempt.dormant==20
+    @test generate(version=3).attempt.active==2
+    work=T.ScalarWork("audit",2)
+    T.ranking_disagreement([];work,action,activation=gone.stats,attempts=[gone.attempt])
+    @test !hasproperty(only(work.competition),:projection)
+    @test only(work.competition).meter_activation.before_filter==24
+    # A valid absent role and a later mismatched template under the same calibration.
+    frame=zeros(UInt8,20,20)
+    frame[3:4,3:12].=0x05
+    @test T.render_meter!(frame,meter,7)
+    ordinary=T.public_components(frame)
+    absent=T.ColorCell[(x,y,0x05) for x in 0:2 for y in 0:1]
+    now=T.ColorCell[(x,y,0x05) for x in 0:6 for y in 0:1]
+    roles=[("old",absent),("present",now)]
+    for order in (roles,reverse(roles))
+        plan=T.meter_role_projection(frame,filter(s->length(s)!=14,ordinary),[meter])
+        T.freeze_role_projection!(plan,order)
+        @test plan.rejected==1 && !T.uniquely_absent_meter_role(plan,"old")
+        @test_throws ErrorException T.projected_role_count!(plan,"late",absent)
+    end
     @test generate().stats.dormant==22
 
     v2=(;version=2,mixed=true)
@@ -179,4 +207,21 @@ end
             @test generate(;v2...,level=3,fast=true).stats.dormant==0
         end
     end
+end
+
+@testset "排名外补算独立计时并保持冻结判断" begin
+    T=TddESCat
+    frame=zeros(UInt8,8,8)
+    frame[3,5]=0x03
+    obs=T.PublicObservation("test","session",[frame],"NOT_FINISHED",0,1,Dict("id"=>1),[2,6],false)
+    decision=T.ranked_public_actions(T.OnlineKnowledge(),obs,[1],Dict(),1;
+        guard_source="prior",scalar_work_version=2,meter_activation=3)
+    snapshot=deepcopy(decision.scalar_work)
+    click=Dict("id"=>6,"x"=>5,"y"=>1)
+    @test all(p->p.action!=click,decision.ranked)
+    result=decision.supplement(click)
+    @test result.item==decision.evaluate_action(click)
+    @test result.record.elapsed_ns>0 && result.record.work.before=="prior"
+    @test only(result.record.work.competition).action==T.action_key(click)
+    @test decision.scalar_work==snapshot && isempty(only(result.record.work.competition).attempts)
 end

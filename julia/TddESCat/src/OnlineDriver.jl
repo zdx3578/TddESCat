@@ -160,7 +160,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     scalar_work_version=get(session_contract,"scalar_work_version",0)
     scalar_work_version===0 || scalar_work_version===1 || scalar_work_version===2 || error("Unknown scalar work contract")
     meter_activation_version=get(session_contract,"meter_activation_version",0)
-    meter_activation_version===0 || (meter_activation_version===1 || meter_activation_version===2) && scalar_work_version===2 ||
+    meter_activation_version===0 || (meter_activation_version in (1,2,3) && meter_activation_version isa Int) && scalar_work_version===2 ||
         error("Unsupported meter activation contract")
     meter_activation=frozen ? 0 : meter_activation_version
     compact_version=get(session_contract,"joint_distinction_version",0)
@@ -840,11 +840,18 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 end
             end
         end
+        scalar_supplement=nothing
         relation_choice = selected.source == :frontier ? arbitration.frontier_task : arbitration.relation_offer
         if selected.action != item.action || (!program_selected && !goal_selected && selected.source != :base)
             choice = findfirst(row->row.action == selected.action,decision.ranked)
             if isnothing(choice)
-                push!(decision.ranked,decision.evaluate_action(selected.action))
+                if meter_activation==3
+                    extra_action=decision.supplement(selected.action)
+                    push!(decision.ranked,extra_action.item)
+                    scalar_supplement=extra_action.record
+                else
+                    push!(decision.ranked,decision.evaluate_action(selected.action))
+                end
                 sort!(decision.ranked;by=row->row.rank,alg=Base.Sort.MergeSort)
                 choice = findfirst(row->row.action == selected.action,decision.ranked)
             end
@@ -1529,6 +1536,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         isempty(withdrawn_before_dispatch) || (decision_record["withdrawn_before_dispatch"]=copy(withdrawn_before_dispatch))
         empty!(withdrawn_before_dispatch)
         scalar_work_version>0 && (decision_record["scalar_work"]=decision.scalar_work)
+        meter_activation==3 && (decision_record["scalar_supplement"]=scalar_supplement)
         decision_digest = write_public_decision(rec.store,id * ".json",decision_record)
         stored_prediction=compact_effect_prediction(prediction,get(decision_record,"effect_declarations",()),decision_digest;claim_keys)
         receipt = receipt_dispatch_inputs(decision_record,decision_digest,rec.before_ref,prediction,arbitration.choice)

@@ -12,6 +12,7 @@ mutable struct MeterRoleProjection
     requests::Int
     covered::Int
     rejected::Int
+    sealed::Bool
 end
 
 function numeric_component_counts(groups)
@@ -34,7 +35,7 @@ function meter_role_projection(frame,groups,meters)
         push!(displays,(;binding=m,n,capacity=meter_length(b),thickness=meter_thickness(b)))
     end
     return MeterRoleProjection(group_by_shape(groups),displays,numeric_component_counts(groups),readings,
-        length(meters),0,Dict(),Dict(),0,0,0)
+        length(meters),0,Dict(),Dict(),0,0,0,false)
 end
 
 # A historical template is a candidate only if it is exactly a homogeneous
@@ -79,12 +80,31 @@ function project_meter_template(plan,template)
     return (length(expected)+(direct-length(inside)),true)
 end
 
+# Freeze the union of readable role templates before any absence can be
+# cached. A role name has one meaning throughout a proposal frame.
+function freeze_role_projection!(plan,roles)
+    plan.sealed && error("Role projection already frozen")
+    templates=Dict{String,MotionShape}()
+    for (name,template) in roles
+        get!(templates,name,template)==template || error("Conflicting role identity in a frozen frame")
+    end
+    if !isempty(templates)
+        plan.inputs+=1
+        for name in sort!(collect(keys(templates)))
+            projected_role_count!(plan,name,templates[name])
+        end
+    end
+    plan.sealed=true
+    return plan
+end
+
 function projected_role_count!(plan,name,template)
     plan.requests+=1
     old=get(plan.names,name,nothing)
     if !isnothing(old) && (old[1]===template || old[1]==template)
         count,verified=old[2],old[3]
     else
+        plan.sealed && error("Late role projection after preflight")
         count,verified=get!(() -> project_meter_template(plan,template),plan.templates,template)
         plan.names[name]=(template,count,verified)
     end
