@@ -297,7 +297,10 @@ def candidate_pressure(ranking, action):
     aliases = sum(p["aliases"] for p in projected)
     unseen = None if selected is None else total - selected["total"]
     peak = max(votes, key=lambda v: v["total"], default=None)
+    dormant = sum(v.get("meter_activation", {}).get("dormant", 0) for v in votes)
     return dict(candidates=len(votes), total=total, bodies=total-aliases, aliases=aliases,
+                dormant=dormant, before_filter=total+dormant,
+                selected_dormant=None if selected is None else selected.get("meter_activation", {}).get("dormant", 0),
                 expanded=sum(v["expanded"] for v in votes), deferred=sum(v["deferred"] for v in votes),
                 selected=None if selected is None else selected["total"], other_candidates=unseen,
                 largest=None if peak is None else dict(action=peak["action"], total=peak["total"]),
@@ -393,7 +396,7 @@ def cost_row(public, row, *, groups=None, predecessors=None):
     decision = json.loads(raw)
     check = verified_bytes(public, Path("checks") / name, evidence["check_sha256"])
     size = len(check)
-    check = expand_effect_verdicts(json.loads(check), effect_declaration_rows(public, decision), evidence["decision_sha256"])
+    check = expand_effect_verdicts(json.loads(check), effect_declaration_rows(public, decision, verdict_only=True), evidence["decision_sha256"])
     if (decision["command_id"] != row["command"] or decision["action"] != evidence["action"]
             or decision["before_ref"] != row["before"]):
         raise ValueError("Cost row changed its sealed command")

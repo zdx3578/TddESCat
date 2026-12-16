@@ -159,6 +159,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     projected_prefix_version===0 || projected_prefix_version===1 || error("Unknown projected prefix contract")
     scalar_work_version=get(session_contract,"scalar_work_version",0)
     scalar_work_version===0 || scalar_work_version===1 || scalar_work_version===2 || error("Unknown scalar work contract")
+    meter_activation_version=get(session_contract,"meter_activation_version",0)
+    meter_activation_version===0 || meter_activation_version===1 && scalar_work_version===2 ||
+        error("Unsupported meter activation contract")
+    meter_activation=meter_activation_version===1 && !frozen
     compact_version=get(session_contract,"joint_distinction_version",0)
     compact_version===0 || compact_version===1 || error("Unsupported joint distinction contract")
     compact_distinction=action_comparison && compact_version==1
@@ -374,7 +378,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             confirmation_groups=typed_control_sources ? confirmations.seen : nothing,prediction_training,receipt_successors)
         projected_effect_evidence=qualify_projected_effects ? effect_evidence : (;effect_evidence.review_successors)
         projected_guard_source=qualify_projected_effects ? guard_source : nothing
-        decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;effect_evidence...,scalar_work_version,
+        decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;effect_evidence...,scalar_work_version,meter_activation,
             guard_source,state_history=live_history,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition,
             program_continuations,include_program_starts=true,observe_unseen_outputs=relation_tasks && !frozen,
             trace_effect_choices=!frozen,complete_effect_choices,compare_residual_omissions=residual_omission_experiments,

@@ -323,6 +323,71 @@ function effect_definition_ids!(memo::EffectDefinitionMemo,groups,prefix,encoded
     return ids
 end
 
+# Keep latent explanations on their source frontier. Only the present
+# action's declaration agenda can omit new questions. Neither knowledge nor
+# previous answers, exclusions, or control grants are rewritten here.
+mutable struct MeterActivation
+    projection::MeterRoleProjection
+    channels::Dict{String,Int}
+    eligible::Dict{String,Bool}
+    ports::Int
+    candidates::Int
+    protected::Int
+    dormant::Int
+end
+MeterActivation(plan,channels)=MeterActivation(plan,channels,Dict(),0,0,0,0)
+
+function uniquely_absent_meter_role(plan,name)
+    record=get(plan.names,name,nothing)
+    isnothing(record) && return false
+    template,n,verified=record
+    verified && n==0 && !isempty(template) && isempty(get(plan.observed,template,())) || return false
+    # A second compatible instrument or any incomplete calibration can
+    # invalidate attribution even when the raw count happens to be zero.
+    length(plan.displays)==plan.bindings && plan.rejected==0 || return false
+    width=maximum(first,template)+1
+    height=maximum(c->c[2],template)+1
+    ink=first(template)[3]
+    return count(plan.displays) do d
+        m=d.binding
+        axis,thickness=meter_axis(m.face.box)==1 ? (width,height) : (height,width)
+        ink in (m.face.fill,m.blank) && axis<=d.capacity && thickness==d.thickness
+    end == 1
+end
+
+function dormant_meter_inputs(a,part,channel,options)
+    isnothing(a) && return nothing
+    !isnothing(part) && part.family==:count && get(a.channels,channel,0)==1 &&
+        hasproperty(part,:numeric_state) && length(options)>1 || return nothing
+    target=first(options).value
+    target isa Int && all(o->o.value===target && o.applicability===proven &&
+        o.expression isa ScalarEffectExpression,options) || return nothing
+    slots=part.numeric_state.slots
+    function inactive(name)
+        get(slots,name,nothing)===0 || return false
+        return get!(() -> uniquely_absent_meter_role(a.projection,name),a.eligible,name)
+    end
+    # An ordinary, independently readable alternative must remain available.
+    # Empty or implicit primary inputs are not dormant roles.
+    flags=BitVector(!isempty(o.expression.ports) && all(inactive,o.expression.ports) for o in options)
+    any(flags) && !all(flags) || return nothing
+    a.ports+=1
+    return (;flags,account=a)
+end
+
+function action_meter_activation(models,work,frame,groups,meters)
+    isempty(meters) && return nothing
+    channels=Dict{String,Int}()
+    for model in models, effect in model.rule.effects
+        effect.family==:count || continue
+        channel=effect_channel(:count,count_domain_ref(effect.count_domain,effect.template))
+        channels[channel]=get(channels,channel,0)+1
+    end
+    isempty(channels) && return nothing
+    plan=get(work.projections,(frame,groups,meters),nothing)
+    return isnothing(plan) ? nothing : MeterActivation(plan,channels)
+end
+
 function port_applicability(scoped,truth,applicability)
     return !scoped ? unknown_truth : disproven in (truth,applicability) ? disproven :
         unknown_truth in (truth,applicability) ? unknown_truth : proven
@@ -363,6 +428,8 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
     definition_prefix = query_hash_prefix(p.definition_head,guard_bytes,",")
     definition_groups=effect_definition_groups(definition_memo,p.definition_head,guard_bytes)
     plan=port_projection(queries,p,truth,definition_memo)
+    dormant=isnothing(plan) || !p.scoped || truth==unknown_truth ? nothing : get(p,:dormant,nothing)
+    represented=0
     for (position,outcome) in enumerate(p.alternatives)
         definitions=effect_definition_ids!(definition_memo,definition_groups,definition_prefix,outcome.encoding)
         all_reads = isnothing(outcome.reads) || all(ref->ref in reads,outcome.reads) ?
@@ -373,11 +440,26 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
             (;p.output_origin...,read_count=length(all_reads),read_sha256=semantic_hash(all_reads))
         for (semantics,definition) in zip((:sufficient,:total),definitions)
             qualification = complete_query_hash(qualification_prefix,definition,p.qualification_tail)
+            if !isnothing(dormant) && dormant.flags[position]
+                a=dormant.account
+                a.candidates+=1
+                # Keep the original first proof of each semantic and every
+                # existing feedback key. Previous refutations stay in retired.
+                bit=semantics==:total ? 2 : 1
+                if (represented & bit)!=0 && !haskey(feedback,(definition,qualification))
+                    a.dormant+=1
+                    continue
+                end
+                a.protected+=1
+            end
             cause=effect_qualification_withdrawal(feedback,definition,qualification)
             revoked=!isnothing(cause)
             revoked && isnothing(retired) && continue
             holds = isnothing(outcome.value) || joint_alternatives(p.joint_prediction) ? nothing : combined==proven ? true :
                 combined==disproven && semantics==:total ? false : nothing
+            if !revoked && !isnothing(dormant) && !dormant.flags[position]
+                represented |= semantics==:total ? 2 : 1
+            end
             query_ref = frozen_query_ref(p.frozen_scope,definition)
             if !revoked && !isnothing(plan)
                 slot=plan.bindings[semantics==:total ? 2 : 1,plan.slots[position]]
@@ -429,7 +511,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                                origin=nothing,source_frame=nothing,slice_cache=nothing,action=nothing,
                                retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active),
                                output_domain=nothing,output_plans=Dict(),sequences=nothing,typed_control_sources=false,
-                               prediction_training=nothing,project_declarations=false)
+                               prediction_training=nothing,project_declarations=false,activation=nothing)
     parts, rule = selected.fragments, active.rule
     joint=selected.reason=="competing_joint_outputs"
     (active.condition.feasible || joint) && length(parts)==length(rule.effects) || return NamedTuple[]
@@ -504,7 +586,9 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         reads=common_reads
         isnothing(training) || isempty(training.reads) || (reads=union(reads,training.reads))
         partitions=queries isa ProjectedClaims && length(alternatives)>1 ? Dict{Truth,Union{Nothing,NamedTuple}}() : nothing
-        return (;slot,channel,slice,witness,scoped,operand,alternatives,partitions,output_reads,output_count_reads,output_origin,
+        dormant=isnothing(partitions) || !scoped || !isempty(output_reads) || !isnothing(rule.effects[slot].output_relation) ?
+            nothing : dormant_meter_inputs(activation,part,channel,alternatives)
+        return (;slot,channel,slice,witness,scoped,operand,alternatives,partitions,dormant,output_reads,output_count_reads,output_origin,
             joint_prediction=isnothing(part) ? nothing : get(part,:joint_prediction,nothing),
             open_owner=isnothing(rule.effects[slot].output_relation) ? nothing : rule.id,
             numeric_scope=isnothing(images) && (isnothing(expression) || !quantity_output(part.family)) ?
@@ -745,7 +829,7 @@ function disputed_ranking_channels(forecasts)
     return disputed
 end
 
-function ranking_disagreement(forecasts;work=nothing,action=nothing)
+function ranking_disagreement(forecasts;work=nothing,action=nothing,activation=nothing)
     channels=disputed_ranking_channels(forecasts)
     domains=Dict(c=>Dict{String,Union{Nothing,Tuple{Any,Any}}}() for c in channels)
     expanded=0
@@ -763,6 +847,11 @@ function ranking_disagreement(forecasts;work=nothing,action=nothing)
         summary=declaration_summary(forecasts)
         if summary.programs>0
             report=merge(report,(projection=merge(summary,(bodies=total-summary.aliases,)),))
+        end
+        if !isnothing(activation)
+            a=activation
+            report=merge(report,(meter_activation=(;version=1,a.ports,a.candidates,a.protected,a.dormant,
+                before_filter=total+a.dormant),))
         end
         push!(work.competition,report)
     end
@@ -948,7 +1037,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing,
         observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false,complete_effect_choices=false,
         compare_residual_omissions=false,prediction_training=nothing,committed_effect_refits=nothing,
-        receipt_successors=nothing,review_successors=false,scalar_work_version=0)
+        receipt_successors=nothing,review_successors=false,scalar_work_version=0,meter_activation=false)
     qualified_state_history=qualified_history_read(state_history)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
@@ -1028,6 +1117,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         rechecked_queries=isempty(pending_choices) ? () : NamedTuple[]
         first_comparison = length(role_index.comparisons)+1
         models = get(models_by_action,action["id"],no_models)
+        activation=nothing
+        can_activate=meter_activation && !isnothing(shared_work) && isempty(pending_choices) && !isempty(meters)
         observed_click = action["id"] == 6 && any(model->!isnothing(model.rule.click),models) ?
             role_at_click(values.groups,(action["x"],action["y"]),frame_regions,click_bindings) : nothing
         for model in models
@@ -1055,13 +1146,17 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             end
             selected.truth == disproven || append!(meter_predictions,measurement_trials(model.rule,selected.fragments;freeze_read=true))
             retired = NamedTuple[]
+            if can_activate && isnothing(activation) && !isempty(shared_work.projections)
+                activation=action_meter_activation(models,shared_work,values.frame,values.groups,meters)
+                can_activate=false
+            end
             claims = frozen_effect_queries(model,selected,values.frame,history,context,knowledge.query_feedback;
                 source=guard_source,transients,components=guard_components,
                 origin=get(knowledge.observations,model.rule.training_event,nothing),
                 source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
                 version=version(model),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event,
                 typed_control_sources=!isnothing(confirmation_groups),prediction_training,
-                project_declarations=scalar_work_version==2)
+                project_declarations=scalar_work_version==2,activation)
             if !isnothing(qualified_state_history)
                 with_history(q) = merge(q,(;reads=union(q.reads,qualified_state_history.reads)))
                 claims = claims isa ProjectedClaims ? add_history_reads!(claims,qualified_state_history.reads) :
@@ -1186,7 +1281,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         elseif isnothing(chosen) && action["id"] == 6 && last(history) == 6
             priority += 1
         end
-        separation = ranking_disagreement(forecasts;work=shared_work,action)
+        separation = ranking_disagreement(forecasts;work=shared_work,action,activation)
         effect_rechecks=isempty(pending_choices) ? () :
             effect_choice_rechecks(knowledge.dependencies,pending_choices,rechecked_queries,chosen;
                 complete_uses=complete_effect_choices,revision_inputs)

@@ -127,6 +127,15 @@ def check_scalar_summary(work, totals):
                 and row["expanded"] + row["deferred"] == row["total"]
                 and row["disputed"] <= row["expanded"] and bool(row["expanded"]) == bool(row["disputed"]),
                 "Competition expansion lost declarations")
+        if "meter_activation" in row:
+            a = row["meter_activation"]
+            require(isinstance(a, dict) and set(a) == {"version", "ports", "candidates", "protected",
+                    "dormant", "before_filter"} and all(natural(v) for v in a.values()) and a["version"] == 1
+                    and a["dormant"] + a["protected"] == a["candidates"]
+                    and a["before_filter"] == row["total"] + a["dormant"]
+                    and (a["candidates"] == 0 or a["ports"] > 0 and "projection" in row)
+                    and (a["dormant"] == 0 or row["total"] > 0),
+                    "Unbalanced meter activation counts")
         if "projection" in row:
             plan = row["projection"]
             fields = {"version", "programs", "transferred", "refinements", "verified", "aliases", "usage", "bodies"}

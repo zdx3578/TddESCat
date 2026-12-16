@@ -73,3 +73,57 @@ end
     @test s.physical.checks==2 && s.physical.aliases>510
     @test s.rows[2].source==1 && isnothing(s.rows[3].source)
 end
+
+@testset "计量读数覆盖的历史零角色只在当前一致时休眠" begin
+    T=TddESCat
+    b=T.Window(2,2,10,2)
+    meter=T.MeterBinding(T.MeterFace(b,0x05,0x00,"init"),0x02,false,"calibrated")
+    action=Dict("id"=>1)
+    support=T.ColorCell[(2,2,0x03)]
+    effect=T.EffectModel(:count,support,nothing,[1,2],T.ColorCell[],false)
+    rule=T.JointMechanism("test",1,[effect],["definition"],"training",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
+    condition=T.GuardSearch(T.MotionPredicate[T.RecentAction(2)],["training"],String[],String[],true,true,1)
+    model=T.ActiveMechanism(rule,condition,String[],String[])
+    function generate(;level=7,conflict=false,missing=false,copy_elsewhere=false,activation=true,
+            feedback=Dict(),duplicate=false,channels=1,reverse=false)
+        frame=zeros(UInt8,20,20)
+        frame[3:4,3:12].=0x05
+        @test T.render_meter!(frame,meter,level)
+        copy_elsewhere && (frame[15:16,3:5].=0x05)
+        missing && (frame[2,2]=0x03)
+        groups=T.public_components(frame)
+        plan=T.meter_role_projection(frame,groups,duplicate ? [meter,meter] : [meter])
+        template=T.ColorCell[(x,y,0x05) for x in 0:2 for y in 0:1]
+        seen=T.projected_role_count!(plan,"old",template)
+        state=(;slots=Dict("old"=>seen))
+        images=[(;expression=(code=string(i),ports=i==1 ? () : ("old",),guard=()),value=Int(conflict && i==7))
+            for i in 1:12]
+        reverse && reverse!(images)
+        part=(;family=:count,basis=1,instance="visible",token_support=support,expected=0,images,numeric_state=state)
+        selected=(;fragments=[part],reason="published_joint_effects")
+        stats=T.MeterActivation(plan,Dict(T.scope_key(part)=>channels))
+        retired=NamedTuple[]
+        claims=T.frozen_effect_queries(model,selected,frame,[2],"scene",feedback;source="old",action,retired,
+            transients=nothing,version="v",digest="meaning",project_declarations=true,
+            activation=activation ? stats : nothing)
+        return (;claims,stats,retired)
+    end
+    full=generate(activation=false)
+    reduced=generate()
+    @test length(full.claims)==24
+    @test collect(reduced.claims)==collect(full.claims)[1:2]
+    @test (reduced.stats.ports,reduced.stats.candidates,reduced.stats.dormant)==(1,22,22)
+    @test T.ranking_disagreement([full])==T.ranking_disagreement([reduced])==0
+    for option in ((level=3,),(copy_elsewhere=true,),(missing=true,),(duplicate=true,),
+            (conflict=true,),(channels=2,),(reverse=true,))
+        @test collect(generate(;option...).claims)==collect(generate(;option...,activation=false).claims)
+    end
+    positive,negative=full.claims[5],full.claims[10]
+    feedback=Dict((positive.definition,positive.qualification)=>(status=:supported,event="p"),
+        (negative.definition,negative.qualification)=>(status=:refuted,event="n"))
+    reviewed=generate(;feedback)
+    @test collect(reviewed.claims)==[full.claims[1],full.claims[2],positive]
+    @test only(reviewed.retired)==(;query=negative,cause="n")
+    @test reviewed.stats.protected==2
+    @test generate().stats.dormant==22
+end
