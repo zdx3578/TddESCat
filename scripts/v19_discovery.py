@@ -779,7 +779,12 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
     if gaps:
         step.update(context_gaps=gaps)
     if uses:
-        from scripts.v19_context import rank_dependency
+        from scripts.v19_context import rank_dependency, review_priority_dependency
+        for use in uses:
+            if use["revision_review"] and use["outcome"] != "not_served":
+                comparison = review_priority_dependency(arb, use["question"])
+                if comparison is not None:
+                    use["review_priority"] = comparison
         step.update(contexts=uses, context_ranking=rank_dependency(arb))
         if any(u["selected"] and "rebound" in u for u in uses):
             step.update(rebound_ranking=rank_dependency(arb, rebound_only=True))

@@ -78,6 +78,31 @@ class ContextTests(unittest.TestCase):
         ranking["actual"]["question"] = "other"
         self.assertFalse(revision_lineages(steps)[0]["uses"][0]["command_changed"])
 
+    def test_review_priority_does_not_turn_a_companion_into_the_leader(self):
+        from scripts.v19_context import revision_lineages, review_priority_dependency
+        action = {"id": 3}
+        priority = dict(question="child", actual=dict(question="endpoint", action=action),
+                        without_priority=dict(question="visual", action={"id": 1}), command_changed=True)
+        parent = dict(definition="a", scope="local", question="q", outcome="context_refuted", outside=True,
+                      expected="x", actual="y", post_receipt=dict(runtime="refined", definition="b", deletion=[]))
+        use = dict(question="child", definition="b", scope="local", before="later", outside=True, selected=False,
+                   expected="y", actual="y", outcome="context_supported", command=[3, -1, -1], revision_review=True,
+                   rebound=dict(reason="context_refuted", cutoff="failed"), review_priority=priority)
+        steps = [dict(event="failed", contexts=[parent]), dict(event="later", action=action, contexts=[use])]
+        row = revision_lineages(steps)[0]["uses"][0]
+        self.assertTrue(row["review_priority"]["command_changed"])
+        self.assertFalse(row["changed_and_supported"])
+        for bad in [dict(use, selected=True), dict(use, question="other"), dict(use, outcome="not_served"),
+                    dict(use, command=[6, 1, 2]), dict(use, revision_review=False),
+                    dict(use, review_priority=dict(priority, command_changed=False))]:
+            with self.assertRaises(ValueError):
+                revision_lineages([steps[0], dict(steps[1], contexts=[bad])])
+        old = dict(revision_service_version=3, action_comparison_version=3, service_vote_version=1,
+                   candidates=[], ranking_ready=[], branch_continuations=["child"])
+        self.assertIsNone(review_priority_dependency(old, "child"))
+        with self.assertRaises(ValueError):
+            review_priority_dependency(dict(old, revision_service_version=4), "child")
+
     def test_translation_and_direction(self):
         def grid(*rows):
             return dict(state="NOT_FINISHED", levels_completed=1, available_actions=[1], frame=[[r] for r in rows])

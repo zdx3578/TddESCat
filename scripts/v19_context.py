@@ -256,6 +256,16 @@ def revision_lineages(steps):
                     changed = (use["selected"] and ranking.get("status") == "compared"
                                and ranking["actual"]["question"] == use["question"]
                                and ranking["command_changed"] is True)
+                    priority = use.get("review_priority")
+                    if priority and (priority["question"] != use["question"] or use["outcome"] == "not_served"
+                                     or priority["actual"]["action"] != step["action"]
+                                     or priority["command_changed"] is not (
+                                         step["action"] != priority["without_priority"]["action"])
+                                     or action_key(step["action"]) != use["command"]
+                                     or use.get("revision_review") is not True
+                                     or use["selected"] != (priority["actual"]["question"] == use["question"])):
+                        raise ValueError("Revision service comparison changed its served question or command")
+                    extra = dict(review_priority=priority) if priority else {}
                     parent["uses"].append(dict(event=event, before=use["before"], question=use["question"],
                         selected=use["selected"], dispatched=use["outcome"] != "not_served",
                         command_changed=changed, outside=use.get("outside"), outcome=use["outcome"],
@@ -265,7 +275,7 @@ def revision_lineages(steps):
                         ranking_ready=use.get("ranking_ready"), review=use.get("revision_review", False),
                         comparison=ranking if use["selected"] else None,
                         prediction_changed=use["expected"]!=parent["expected"] if use["expected"] is not None else None,
-                        expected=use["expected"], actual=use.get("actual")))
+                        expected=use["expected"], actual=use.get("actual"), **extra))
             revision = use.get("post_receipt") or {}
             if (use["outcome"] == "context_refuted" and use.get("outside") is True
                     and revision.get("runtime") == "refined" and revision.get("definition")):
@@ -332,6 +342,35 @@ def revision_continuations(offers, eligible, version):
         return set()
     return {p["question"] for p in offers if p["source"] == "relation" and p["reason"] == "test_context_transfer"
             and p["subject"][-1].get("revision_review") is True}
+
+
+def review_priority_dependency(arb, question):
+    """Hold all ready offers fixed and remove only this review's branch priority."""
+    from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking
+
+    if (arb.get("revision_service_version") != 4 or arb.get("action_comparison_version") != 3
+            or arb.get("service_vote_version") != 1 or question not in arb["branch_continuations"]):
+        return None
+    offers = [p for p in arb["candidates"] if p["ready"]]
+    ready = set(arb["ranking_ready"])
+    matching = [p for p in offers if p["question"] == question]
+    if (len(matching) != 1 or question not in ready or question not in arb["served"]
+            or matching[0]["reason"] != "test_context_transfer" or matching[0]["action"] != arb["choice"]["action"]
+            or matching[0]["subject"][-1].get("revision_review") is not True):
+        raise ValueError("No unique served review for the selected command")
+
+    def rank(inputs, check):
+        leader, scope, _ = frozen_offer_ranking(offers, ready, inputs["service_index"],
+            priority=frozen_history_priority(inputs), compatible=True, arbitration=inputs, check_report=check)
+        if check and leader != inputs["choice"]:
+            raise ValueError("Review priority does not reproduce the original choice")
+        return dict(action=leader["action"], question=leader["question"], reason=leader["reason"], scope=scope)
+
+    actual = rank(arb, True)
+    remaining = [q for q in arb["branch_continuations"] if q != question]
+    other = rank(dict(arb, branch_continuations=remaining), False)
+    return dict(question=question, actual=actual, without_priority=other,
+                command_changed=actual["action"] != other["action"])
 
 
 def rank_dependency(arb, *, rebound_only=False, history_question=None):
