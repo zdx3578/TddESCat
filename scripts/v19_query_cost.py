@@ -476,6 +476,11 @@ def diagnose_expansion(rows):
         source = checkpoints.get("source_semantics")
         if source and queries and source["examined"] > queries and display * 2 > queries:
             review.append("measure_shared_counterexample_partitions")
+        if source:
+            duration = source.get("reported_before_publication_ns")
+            walk = source.get("reported_stages_ns", {}).get("walk_and_evidence_refs_ns")
+            if duration and walk and walk * 2 > duration and source["examined"] > queries:
+                review.append("inspect_reachable_checkpoint_owners")
         findings.append(dict(step=step, event=row["event"], queries=queries, change=queries-previous,
                              declaration_pressure=pressure,
                              families=row["families"], role_grid_queries=role_grid, display_input_queries=display,
@@ -589,8 +594,13 @@ if __name__ == "__main__":
     parser.add_argument("--public", required=True, type=Path)
     parser.add_argument("--steps", type=int)
     parser.add_argument("--ranking-only", action="store_true", help="Inspect candidate work without a per-claim audit")
+    parser.add_argument("--inspect-checkpoints", nargs="+", type=int, metavar="STEP",
+                        help="Decode public source pages for these ordinary actions and count reachable answer owners")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     result = profile(args.public, steps=args.steps, ranking_only=args.ranking_only)
+    if args.inspect_checkpoints:
+        from scripts.v19_checkpoint_pressure import inspect_checkpoints
+        result["checkpoint_pressure"] = inspect_checkpoints(args.public, result["actions"], args.inspect_checkpoints)
     args.output.write_text(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
     print(result["profiled_actions"], result["candidate_rows" if args.ranking_only else "queries"])
