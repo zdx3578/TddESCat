@@ -27,6 +27,22 @@ class DeclarationColumns(TestCase):
             with self.assertRaises(ValueError):
                 decode_declaration_columns(dict(rows, **changed), 4)
 
+    def test_verdict_projection_checks_unread_columns_and_detaches_nested_fields(self):
+        data = dict(fields=["definition", "qualification", "query_ref", "context", "reads"], columns=[
+            dict(kind="literal", values=list("abcd")), dict(kind="literal", values=list("ABCD")),
+            dict(kind="literal", values=list("4321")), dict(kind="constant", values=[{"e": [["k"]]}]),
+            dict(kind="indexed", values=["p", "n"], slots=[1, 2, 1, 2])])
+        rows = decode_declaration_columns(data, 4, verdict_only=True)
+        self.assertEqual(rows, [{k: v for k, v in row.items() if k != "reads"}
+                                for row in decode_declaration_columns(data, 4)])
+        rows[0]["context"]["e"][0].append("other")
+        self.assertEqual(rows[1]["context"], {"e": [["k"]]})
+        self.assertEqual(data["columns"][3]["values"][0], {"e": [["k"]]})
+        for broken in ([1, 1, 1, 1], [2, 2, 1, 1], [1, 2, True, 1]):
+            data["columns"][-1]["slots"] = broken
+            with self.assertRaises(ValueError):
+                decode_declaration_columns(data, 4, verdict_only=True)
+
     def test_hybrid_layout_requires_an_explicit_codec(self):
         plain = dict(sha256="a"*64, count=4, bytes=240)
         projected = dict(plain, layout="columns-v1")

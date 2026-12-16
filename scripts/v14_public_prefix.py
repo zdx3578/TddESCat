@@ -111,6 +111,15 @@ VERDICT_OUTPUTS = {"actual", "raw_value", "raw_effect", "observable", "observati
                    "agreement", "status", "independent", "joint_status", "phase", "window", "event"}
 
 
+def _copy_json_tree(value):
+    # Decoded JSON has no object aliases, custom constructors or cycles.
+    if type(value) is list:
+        return [_copy_json_tree(x) for x in value]
+    if type(value) is dict:
+        return {k: _copy_json_tree(v) for k, v in value.items()}
+    return value
+
+
 def expand_revision_terms(check):
     """Restore ordered port/term multiplicities before interpreting any lineage."""
     if "revision_terms" not in check:
@@ -120,7 +129,6 @@ def expand_revision_terms(check):
                 if isinstance(meaning, dict) and isinstance(meaning.get("numeric"), dict):
                     raise ValueError("Missing numeric revision catalog")
         return check
-    from copy import deepcopy
 
     def canonical(value):
         return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
@@ -155,7 +163,7 @@ def expand_revision_terms(check):
                         raise ValueError("Invalid numeric revision ordinal")
                     used = max(used, slot)
                     total += 1
-                    column.append(deepcopy(terms[slot - 1]))
+                    column.append(_copy_json_tree(terms[slot - 1]))
                 numeric.append(column)
             restored[field] = dict(meaning, numeric=numeric)
             if hashlib.sha256(canonical(restored[field])).hexdigest() != row[side + "_semantics"]:
@@ -185,7 +193,6 @@ def expand_effect_verdicts(check, declarations, decision_sha256):
     templates = table["templates"]
     if any(not isinstance(t, dict) or t.keys() != VERDICT_OUTPUTS or t["event"] != check["event_ref"] for t in templates):
         raise ValueError("Changed verdict columns or receipt event")
-    from copy import deepcopy
     from tests.bench.v14_computation_process import digest
 
     if digest(dict(templates=templates, slots=table["slots"])) != table["output_sha256"]:
@@ -205,7 +212,7 @@ def expand_effect_verdicts(check, declarations, decision_sha256):
         row.update(templates[slot - 1])
         for key in ("actual", "raw_value"):
             if isinstance(row[key], (dict, list)):
-                row[key] = deepcopy(row[key])
+                row[key] = _copy_json_tree(row[key])
         restored.append(row)
     if used != len(templates) or order.hexdigest() != table["query_sha256"]:
         raise ValueError("Changed order or unused verdict templates")
@@ -223,7 +230,7 @@ def read_public_check(public, filename, *, raw=None):
     decision = json.loads(encoded)
     if decision["command_id"] + ".json" != filename:
         raise ValueError("Wrong decision for stored verdicts")
-    return expand_effect_verdicts(check, effect_declaration_rows(public, decision), digest)
+    return expand_effect_verdicts(check, effect_declaration_rows(public, decision, verdict_only=True), digest)
 
 
 def coverage_triples(declarations, check, decision_sha256=None):
@@ -248,8 +255,8 @@ def coverage_triples(declarations, check, decision_sha256=None):
                                verdict=outcome["status"])
 
 
-def decode_declaration_columns(data, count):
-    from copy import deepcopy
+def decode_declaration_columns(data, count, *, verdict_only=False):
+    """Validate all columns. Settlement needs just the original verdict inputs."""
     if (not isinstance(data, dict) or set(data) != {"fields", "columns"}
             or not isinstance(data["fields"], list) or not isinstance(data["columns"], list)
             or not all(isinstance(k, str) for k in data["fields"])
@@ -262,12 +269,15 @@ def decode_declaration_columns(data, count):
         if not isinstance(column, dict) or not isinstance(column.get("values"), list):
             raise ValueError("Missing declaration values")
         kind, values = column.get("kind"), column["values"]
+        needed = not verdict_only or key in VERDICT_INPUTS
         if kind == "literal" and len(column) == 2 and len(values) == count:
-            for row, item in zip(rows, values):
-                row[key] = item
+            if needed:
+                for row, item in zip(rows, values):
+                    row[key] = item
         elif kind == "constant" and len(column) == 2 and len(values) == 1:
-            for row in rows:
-                row[key] = deepcopy(values[0])
+            if needed:
+                for row in rows:
+                    row[key] = _copy_json_tree(values[0])
         elif (kind == "indexed" and len(column) == 3 and 2 <= len(values) <= count // 2
               and isinstance(column.get("slots"), list) and len(column["slots"]) == count):
             used = 0
@@ -275,7 +285,8 @@ def decode_declaration_columns(data, count):
                 if type(slot) is not int or not 1 <= slot <= min(used + 1, len(values)):
                     raise ValueError("Invalid declaration slot")
                 used = max(used, slot)
-                row[key] = deepcopy(values[slot - 1])
+                if needed:
+                    row[key] = _copy_json_tree(values[slot - 1])
             if used != len(values):
                 raise ValueError("Unreferenced declaration value")
         else:
@@ -283,7 +294,7 @@ def decode_declaration_columns(data, count):
     return rows
 
 
-def effect_declaration_rows(public, record):
+def effect_declaration_rows(public, record, *, verdict_only=False):
     storage = effect_declarations_storage(record)
     if storage is None:
         yield from record.get("effect_declarations", ())
@@ -298,7 +309,7 @@ def effect_declaration_rows(public, record):
             raise ValueError("Effect declaration chunk size mismatch")
         rows = json.loads(raw)
         if "layout" in chunk:
-            rows = decode_declaration_columns(rows, chunk["count"])
+            rows = decode_declaration_columns(rows, chunk["count"], verdict_only=verdict_only)
         if not isinstance(rows, list) or len(rows) != chunk["count"] or any(not isinstance(r, dict) for r in rows):
             raise ValueError("Effect declaration chunk contents mismatch")
         yield from rows
