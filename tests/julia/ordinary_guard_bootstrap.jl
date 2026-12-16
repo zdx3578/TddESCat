@@ -63,7 +63,19 @@ function check_bootstrap(dir)
     @test source_rows(first_guard) == Dict(t.sample.event_id=>(t.sample.before_id,string(verdict))
         for (t,verdict) in zip(first_scope.trials,(G.proven,G.disproven,G.unknown_truth)))
     @test any(c->"invented_path" in c["generators"],first_guard.certificate["candidates"])
-    @test isempty(only(values(knowledge.association_indexes)).orders.records)
+    key,local_index=only(knowledge.association_indexes)
+    @test length(local_index.orders.records)==6length(first_scope.trials)
+    @test length(unique(first(k) for k in keys(local_index.orders.domains)))==6
+    local_examples=collect(values(local_index.entries))
+    repeated=[local_examples;first(local_examples)]
+    ranked=G.rank_guard_sources!(knowledge.association_indexes,key...,repeated)
+    @test sort([e.sample.event_id for e in ranked])==sort([e.sample.event_id for e in repeated])
+    @test length(ranked)==4 && length(local_index.entries)==3
+    @test first(ranked).sample.event_id==first(G.recall_associations(local_index,last(repeated))).sample.event_id
+    snapshot=G.unpack_cognition(G.parse_json(G.JSON.json(G.pack_cognition(knowledge))))
+    G.rank_guard_sources!(snapshot.association_indexes,key...,local_examples[2:3])
+    @test length(snapshot.association_indexes[key].orders.records)==12
+    @test length(local_index.orders.records)==18
     indexed = G.fit_joint_condition(first_scope.rule,first_scope.trials,merge(limits,(;association=true)))
     @test source_rows(only(relation_guards(indexed))) == source_rows(first_guard)
     @test Set(only(relation_guards(indexed)).candidates) == Set(first_guard.candidates)

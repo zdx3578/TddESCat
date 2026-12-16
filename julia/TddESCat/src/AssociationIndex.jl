@@ -551,6 +551,23 @@ function effect_port_guard_sources(examples)
     return filter(e->association_domain_port(e)==domain,examples)
 end
 
+"""Rank the complete local guard population without letting the index
+discard occurrences, unknown observations or contradictory examples."""
+function rank_guard_sources!(owners,scope,rule,slot,sources)
+    index=scoped_association_index!(owners,scope,rule,slot)
+    lock(index.orders.lock) do
+        scoped_associations!(owners,scope,rule,slot,sources)
+        for (axis,domain) in keys(index.orders.domains)
+            close_order_domain!(index.orders,axis,domain)
+        end
+        recalled=recall_associations(index,last(sources))
+        ranks=Dict(association_instance(index,e)=>i for (i,e) in pairs(recalled))
+        # Reorder the input list rather than returning the posting list.
+        # A repeated occurrence may have the same event/binding identifier.
+        return sort(sources;by=e->get(ranks,association_instance(index,e),length(ranks)+1))
+    end
+end
+
 function recall_associations(index,current)
     lock(index.orders.lock) do
         action = current.sample.action

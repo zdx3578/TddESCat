@@ -256,6 +256,9 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
                 any(e->e.verdict==proven,sources) && any(e->e.verdict==disproven,sources) || continue
                 if (local_guards || !isnothing(methods)) && !isnothing(knowledge)
                     index = scoped_association_index!(knowledge.association_indexes,association_scope,rule.id,slot)
+                    if local_guards
+                        sources=rank_guard_sources!(knowledge.association_indexes,association_scope,rule.id,slot,sources)
+                    end
                 end
                 sources
             end
