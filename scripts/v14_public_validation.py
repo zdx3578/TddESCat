@@ -5222,16 +5222,109 @@ def contact_retry_witness(model, before, known):
     return None
 
 
-def checked_spatial_starts(decision, prior, known, version):
+def contact_identity(session, level, role, point, site, field, terminal):
+    def field_key(f):
+        return [*(f["box"][k] for k in ("x", "y", "width", "height")), f["background"], f["scale"]]
+
+    value = [site["value"][k] for k in ("width", "height", "mask", "pigment")]
+    return semantic_digest([session, level, role, point, field_key(site["field"]), value, field_key(field), terminal])
+
+
+def checked_contact_receipt(samples, event, prior, response, sample, receipt):
+    from tests.bench.autonomous_audit import audit_contact_sample
+
+    ref = event["event_id"]
+    if (ref in samples or sample.get("session") != [prior["game_id"], prior["guid"]]
+            or sample.get("action") != event["action"]["id"]):
+        raise ValueError("Changed paid contact session or command")
+    witness = sample["motion_event"]
+    parents = {ref: event["before_ref"], witness: receipt(witness)[0]["before_ref"]}
+    sources = {witness, parents[witness], sample["site"]["event"]}
+    if any(receipt(e)[0]["sequence"] >= event["sequence"] for e in sources):
+        raise ValueError("Contact training read its future")
+    audit_contact_sample(sample, ref, prior, response, {e: receipt(e)[1] for e in sources}, parents)
+    samples[ref] = sample
+
+
+def checked_contact_candidates(decision, prior, known, samples, receipt):
+    from tests.bench.autonomous_audit import audit_contact_plan, decode_value, signature
+
+    arb = decision["task_arbitration"]
+    model = decision.get("contact_candidate")
+    reasons = ("experiment_on_contact_relation", "learned_visual_contact")
+    proposals = [p for p in arb["candidates"] if p["source"] == "spatial" and p["reason"] in reasons]
+    if (len(proposals) != int(model is not None)
+            or any("contact_retry" in p and p not in proposals for p in arb["candidates"])):
+        raise ValueError("Missing or invented candidate for contact")
+    if model is None:
+        if (decision.get("spatial_experiment") or {}).get("reason") in reasons:
+            raise ValueError("Unreported contact execution")
+        return
+    offer = proposals[0]
+    plan, trial = model["contact"], model["contact_trial"]
+    before = decision["before_ref"]
+    executing = model["executes_contact"]
+    terminal = model["id"] if executing else model["terminal_contact_step"]["action"]
+    point, site, field = plan["point"], plan["site"], plan["field"]
+    binding = contact_identity([prior["game_id"], prior["guid"]], prior["levels_completed"], trial["role"],
+                               point, site, field, terminal)
+    frame = prior["frame"][-1]
+    kind, origin = spatial_role_binding(frame, [trial["role"], *trial["orientations"]])
+    reads = set(model["reads"])
+    current = decode_value(frame, field) == plan["context"]
+    subject = [model["reason"], point] + ([model.get("probe_scope")] if executing else [])
+    if (kind != "observed" or origin["point"] != model["role"] or point != model["frontier"]
+            or trial["terminal"] != terminal or trial["binding"] != binding or trial["current"] is not current
+            or terminal not in prior["available_actions"] or terminal != plan["progress"]["action"]
+            or not reads <= known or plan["selected_at"] not in reads or decode_value(frame, site["field"]) != site["value"]
+            or offer["action"] != {"id": model["id"]} or offer["reason"] != model["reason"] or offer["subject"] != subject
+            or executing and (not current or not model.get("probe_scope") or model["destination"] != point)):
+        raise ValueError("Contact changed its frozen terminal binding")
+    if offer["question"] not in arb["served"] and decision.get("spatial_experiment") == model:
+        raise ValueError("Unserved contact was recorded as executed")
+    if offer["question"] in arb["served"]:
+        contracts = [c for c in decision["question_contracts"] if c["question"] == offer["question"]]
+        if (len(contracts) != 1 or ("spatial_probe" in contracts[0]) != executing
+                or decision.get("spatial_experiment") != model):
+            raise ValueError("Missing contact prediction or wrong preparation")
+    cutoff = receipt(plan["selected_at"])[0]["sequence"]
+    training = {e: s for e, s in samples.items() if receipt(e)[0]["sequence"] <= cutoff}
+    records = dict.fromkeys(training)
+    records[plan["selected_at"]] = None
+    records[site["event"]] = receipt(site["event"])[1]
+    judgment, _ = audit_contact_plan(plan, training, reads, records, executing=executing, before=prior)
+    rows, eligible = [], []
+    now = signature(plan["context"], site["value"])
+    for ref, s in training.items():
+        previous = signature(s["context"], s["site"]["value"])
+        key = contact_identity(s["session"], s["level"], s["role"], s["point"], s["site"], s["field"], s["action"])
+        proof = sorted({ref, s["before"], s["site"]["event"], s["motion_event"]})
+        rows.append(dict(event=ref, action=s["action"], point=s["point"], binding=key,
+                         signature=previous, admitted=s["outcome"] != "blocked", proofs=[proof]))
+        if (not offer["control"] and model["reason"] == reasons[0] and current and plan["selected_at"] == before
+                and judgment == "unknown" and ref != before and key == binding
+                and s["outcome"] == "blocked" and previous != now):
+            eligible.append(ref)
+    def order(r):
+        return (r["signature"], r["admitted"], r["event"], r["point"], r["action"])
+    expected = dict(before=before, binding=binding, terminal=terminal, point=point, current=now, sources=sorted(eligible))
+    if (sorted(rows, key=order) != plan["conditions"]["occurrences"]
+            or ("contact_retry" in offer) != bool(eligible) or eligible and offer["contact_retry"] != expected):
+        raise ValueError("Omitted or invented paid retry evidence")
+
+
+def checked_spatial_starts(decision, prior, known, version, *, samples=None, receipt=None):
     arb=decision.get("task_arbitration") or {}
     reported=arb.get("spatial_start_version",0)
     if (type(reported) is not int or reported!=version or bool(version)!=("spatial_starts" in arb)):
         raise ValueError("Spatial experiment start protocol changed at dispatch")
+    if version == 4:
+        checked_contact_candidates(decision, prior, known, samples, receipt)
     for p in arb.get("candidates",()):
-        if "contact_retry" not in p:
+        if version == 4 or "contact_retry" not in p:
             continue
         witness=p["contact_retry"]
-        models=[m for m in (decision.get("spatial_experiment"),decision.get("spatial_baseline")) if m and
+        models=[m for m in (decision.get("spatial_experiment"),decision.get("spatial_baseline"),decision.get("contact_candidate")) if m and
                 p["action"]=={"id":m["id"]} and p["reason"]==m["reason"] and
                 p.get("subject",[])[:2]==[m["reason"],m.get("frontier")]]
         if (version not in (2,3) or p["source"]!="spatial" or p.get("control") or not isinstance(witness,dict) or
@@ -5244,7 +5337,7 @@ def checked_spatial_starts(decision, prior, known, version):
         if len(offers)!=1 or offers[0]["source"]!="spatial" or offers[0]["control"]:
             raise ValueError("Spatial experiment start lacks a unique observational offer")
         p=offers[0]
-        models=[m for m in (decision.get("spatial_experiment"),decision.get("spatial_baseline")) if m and
+        models=[m for m in (decision.get("spatial_experiment"),decision.get("spatial_baseline"),decision.get("contact_candidate")) if m and
                 p["action"]=={"id":m["id"]} and p["reason"]==m["reason"] and m["id"] in prior["available_actions"]]
         if not any(m.get("reads") and set(m["reads"])<=known and m.get("role") is not None and
                    m.get("frontier") is not None and p["subject"]==[p["reason"],m["frontier"]]+
@@ -5259,7 +5352,7 @@ def checked_terminal_visual_offers(decision,event,prior,confirmation):
     from scripts.v14_control_qualification import visual_value
 
     arb=decision.get("task_arbitration") or {}
-    sources=[p for p in (decision.get("spatial_experiment"),decision.get("spatial_baseline")) if p]
+    sources=[p for p in (decision.get("spatial_experiment"),decision.get("spatial_baseline"),decision.get("contact_candidate")) if p]
     verified=[]
     for offer in arb.get("candidates",()):
         terminal=offer.get("visual_terminal_continuation")
@@ -5443,7 +5536,7 @@ def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,
         question=semantic_digest(["spatial",[*subject,action_key(action)]])
         expected_reason="test_unbound_spatial_action" if forecast is None else "experiment_at_learned_spatial_frontier"
         if reason in ("experiment_on_contact_relation", "learned_visual_contact"):
-            if ((decision.get("task_arbitration") or {}).get("spatial_start_version") != 3 or
+            if ((decision.get("task_arbitration") or {}).get("spatial_start_version") not in (3, 4) or
                     not model or model.get("executes_contact") is not True or not forecast or
                     (model.get("contact") or {}).get("point") != frontier or forecast["destination"] != frontier
                     or frontier == q["binding"]["point"] or prediction.get("spatial_experiment") != model):
@@ -12447,7 +12540,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if action_object_version == 6 and closure_session.get("cognitive_closure_version", 0) < 28:
         raise ValueError("Separated learning evidence requires signed change ledgers")
     spatial_start_version=closure_session.get("spatial_start_version",0)
-    if type(spatial_start_version) is not int or spatial_start_version not in (0,1,2,3):
+    contact_receipts = {}
+    if type(spatial_start_version) is not int or spatial_start_version not in (0,1,2,3,4):
         raise ValueError("Unsupported spatial experiment start protocol")
     visual_preparation_version=closure_session.get("visual_preparation_version",0)
     if type(visual_preparation_version) is not int or visual_preparation_version not in (0,1,2):
@@ -12902,7 +12996,11 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     or joint_contract != (joint_version if arbitration.get("action_comparison_version") else 0)):
                 raise ValueError("Action comparison changed its joint distinction protocol")
             checked_spatial_starts(decision,prior,set(transitions),
-                                   0 if raw_dispatch or closure_session.get("frozen",False) else spatial_start_version)
+                                   0 if raw_dispatch or closure_session.get("frozen",False) else spatial_start_version,
+                                   samples=contact_receipts, receipt=receipt)
+            if (spatial_start_version == 4 and not raw_dispatch and not closure_session["frozen"]
+                    and check.get("contact_feedback")):
+                checked_contact_receipt(contact_receipts, event, prior, response, check["contact_feedback"], receipt)
             if visual_preparation_version and not closure_session.get("frozen",False):
                 frontier_experiments=visual_preparation_version>=2
                 continued=checked_visual_continuations(decision,event,previous[0],prior,previous_visual_preparation,

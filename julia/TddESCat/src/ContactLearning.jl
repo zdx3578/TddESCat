@@ -32,7 +32,21 @@ struct ContactSample
     motion_event::String
     facts::ContactFacts
     public_state::String
+    session::Union{Nothing,Tuple{String,String}}
 end
+
+ContactSample(args::Vararg{Any,14})=ContactSample(args...,nothing)
+
+# Visual laws can transfer. Paid trials remain tied to their actual binding.
+contact_session(obs)=(obs.game_id,obs.guid)
+contact_field_key(f)=(f.box.x,f.box.y,f.box.width,f.box.height,f.background,f.scale)
+function contact_identity(session,level,role,point,site,field,action)
+    isnothing(session) && return nothing
+    v=site.value
+    return semantic_hash((session,level,role,point,contact_field_key(site.field),
+        (v.width,v.height,v.mask,v.pigment),contact_field_key(field),action))
+end
+contact_identity(s::ContactSample)=contact_identity(s.session,s.level,s.role,s.point,s.site,s.field,s.action)
 
 const CONTACT_COMPARISONS = (:extent, :support, :pigment, :cardinality)
 
@@ -82,10 +96,13 @@ function fit_contact_guards(samples)
     # Distinct sites can be observed during one intervention. Each occurrence
     # retains its alternative complete sets of witnesses under one event.
     occurrence_proofs = Dict{Tuple{Int,Bool,String,Pixel,Int},Set{Tuple{Vararg{String}}}}()
+    identities=Dict{keytype(occurrence_proofs),Union{Nothing,String}}()
     for sample in samples
         key = (contact_signature(sample.context,sample.site.value),sample.outcome != :blocked)
         get!(examples,key,sample)
         occurrence = (key...,sample.event,sample.point,sample.action)
+        identity=contact_identity(sample)
+        get!(identities,occurrence,identity)==identity || (identities[occurrence]=nothing)
         proofs = get!(Set{Tuple{Vararg{String}}},occurrence_proofs,occurrence)
         push!(proofs,Tuple(sort!(admission_witnesses(sample))))
     end
@@ -103,7 +120,7 @@ function fit_contact_guards(samples)
     scoped, scope_reads = isempty(scope_samples) ?
         (Pair{Symbol,FiniteRelation{Tuple{Int,Int},Bool}}[],String[]) : fit_scoped_admission(scope_samples)
     return (;rules,reads=sort!(unique!([reads;scope_reads])),examples,judgments,
-        scoped,scope_samples,scope_reads,occurrence_proofs)
+        scoped,scope_samples,scope_reads,occurrence_proofs,identities)
 end
 
 function contact_judgment(fitted, signature, facts=nothing, action=0)
@@ -123,20 +140,20 @@ function contact_conditions(fitted, signature, facts, action)
             different=[key for (i,key) in enumerate(CONTACT_COMPARISONS) if !iszero(rule.different & (1<<(i-1)))])
             for rule in fitted.rules],
         sample_events=sort!(unique!([k[3] for k in keys(fitted.occurrence_proofs)])),
-        occurrences=[(signature=k[1],admitted=k[2],event=k[3],point=k[4],action=k[5],
+        occurrences=[(signature=k[1],admitted=k[2],event=k[3],point=k[4],action=k[5],binding=fitted.identities[k],
             proofs=sort!(collect(fitted.occurrence_proofs[k]))) for k in sort!(collect(keys(fitted.occurrence_proofs)))],
         scope_events=[sample.event for sample in fitted.scope_samples],
         scope_rules=[(variable=variable,rows=sort!(collect(keys(relation.evidence))))
             for (variable,relation) in fitted.scoped],reads=fitted.reads)
 end
 
-function contact_observed(samples, level, point, context, value; facts=nothing, action=0)
+function contact_observed(samples, level, point, context, value; facts=nothing, action=0,session=nothing,role=nothing,site=nothing,field=nothing)
     return any(samples) do sample
-        same = sample.level == level && sample.point == point &&
-            sample.context == context && sample.site.value == value
-        return same && (isnothing(facts) ||
-            (sample.facts.previous_action == facts.previous_action && sample.action == action &&
-                length(sample.facts.remaining) == length(facts.remaining)))
+        !isnothing(session) && sample.session==session && sample.level==level && sample.point==point &&
+            sample.action==action && sample.context==context && sample.site.value==value &&
+            sample.role==role && !isnothing(site) && sample.site.field==site.field && sample.field==field &&
+            !isnothing(facts) && sample.facts.previous_action==facts.previous_action &&
+            sample.facts.remaining==facts.remaining
     end
 end
 

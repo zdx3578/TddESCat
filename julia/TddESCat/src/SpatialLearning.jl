@@ -86,6 +86,29 @@ function scope_contact_probe(model,proposal,observation)
     return merge(proposal,(;probe_scope,reads=unique([model.role_reads;proposal.reads])))
 end
 
+# Bind the actual proposal after the visual and program paths converge.
+function bind_contact_trial(model,proposal,observation)
+    isnothing(proposal) && return nothing
+    contact=get(proposal,:contact,nothing)
+    if isnothing(contact)
+        get(proposal,:executes_contact,false) && return nothing
+        return proposal
+    end
+    frame=last(observation.frames)
+    role=spatial_binding(frame,model)
+    role isa NamedTuple && role.point==proposal.role && length(unique(model.role_reads))>=2 || return nothing
+    terminal=proposal.executes_contact ? proposal.id : get(get(proposal,:terminal_contact_step,(;)),:action,nothing)
+    terminal==contact.progress.action && terminal in observation.available_actions &&
+        contact.point==proposal.frontier && visual_value(frame,contact.site.field)==contact.site.value || return nothing
+    current=visual_value(frame,contact.field)==contact.context
+    proposal.executes_contact && (!current || proposal.destination!=contact.point || proposal.role==contact.point) && return nothing
+    session=contact_session(observation)
+    binding=contact_identity(session,observation.levels_completed,model.role,contact.point,contact.site,contact.field,terminal)
+    trial=(;binding,terminal,current,role=copy(model.role),orientations=deepcopy(model.orientations))
+    scoped=scope_contact_probe(model,proposal,observation)
+    return merge(scoped,(;contact_trial=trial,reads=unique([model.role_reads;proposal.reads])))
+end
+
 function spatial_probe_contract(model,proposal,observation,before_ref)
     isnothing(proposal) && return nothing
     survey_scope=get(proposal,:survey_scope,nothing)

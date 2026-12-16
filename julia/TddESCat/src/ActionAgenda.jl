@@ -469,7 +469,7 @@ end
 # A rejected contact is an experiment again only after an observable change.
 # A proposal to repeat the immediately preceding action has not yet paid for
 # a second observation. It must not silently divert the retry to a third action.
-function contact_retry_witness(spatial,scope)
+function contact_retry_witness(spatial,scope;require_binding=false)
     spatial.reason=="experiment_on_contact_relation" || return nothing
     contact=get(spatial,:contact,nothing)
     before=get(something(scope,(;)),:before_ref,nothing)
@@ -477,14 +477,23 @@ function contact_retry_witness(spatial,scope)
         contact.selected_at!=before || before ∉ spatial.reads) && return nothing
     conditions=contact.conditions
     conditions.judgment==:unknown || return nothing
+    trial=get(spatial,:contact_trial,nothing)
+    require_binding && (isnothing(trial) || !trial.current || trial.terminal!=contact.progress.action ||
+        trial.terminal!=(spatial.executes_contact ? spatial.id : spatial.terminal_contact_step.action)) && return nothing
+    sources=String[]
     for row in conditions.occurrences
+        require_binding && (row.action!=trial.terminal || row.binding!=trial.binding ||
+            !any(proof->all(in(spatial.reads),proof),row.proofs)) && continue
         if !row.admitted && row.point==contact.point && row.signature!=conditions.signature &&
                 row.event!=before && row.event in conditions.sample_events && row.event in conditions.reads &&
                 row.event in spatial.reads && !isempty(row.proofs)
-            return (;before,source=row.event,point=row.point,prior=row.signature,current=conditions.signature)
+            require_binding || return (;before,source=row.event,point=row.point,prior=row.signature,current=conditions.signature)
+            push!(sources,row.event)
         end
     end
-    return nothing
+    isempty(sources) && return nothing
+    return (;before,trial.binding,trial.terminal,point=contact.point,current=conditions.signature,
+        sources=sort!(unique!(sources)))
 end
 
 function task_arbitration(item,spatial,intervention,relation,experiment;
@@ -801,7 +810,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         add(:spatial,action,spatial.reason,subject;identity,
             control,contrast=observe_frontier || !isnothing(spatial_use) && !control)
         if spatial_start_version>=2 && !control
-            retry=contact_retry_witness(spatial,science_scope)
+            retry=contact_retry_witness(spatial,science_scope;require_binding=spatial_start_version>=4)
             isnothing(retry) || (proposals[end]=merge(last(proposals),(contact_retry=retry,)))
         end
         observe_frontier || bind_control_use(spatial_use;origin=spatial)
@@ -1065,7 +1074,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     active_science=Set(vote_domain(p) for p in available if hasproperty(p,:scientific_question) && p.question in round_ready)
     union!(round_ready,(p.question for p in available if hasproperty(p,:scientific_question) && vote_domain(p) in active_science))
     priority=isempty(history_continuations) ? history_starts : history_continuations
-    spatial_start_version in (0,1,2,3) || error("Unknown spatial experiment start contract")
+    spatial_start_version in (0,1,2,3,4) || error("Unknown spatial experiment start contract")
     spatial_starts=Set{String}()
     if spatial_start_version>=1 && isempty(priority) && isempty(branch_continuations)
         union!(spatial_starts,(p.question for p in available if spatial_start_candidate(p)))

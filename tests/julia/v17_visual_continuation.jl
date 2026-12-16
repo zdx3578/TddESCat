@@ -257,3 +257,39 @@ end
     @test T.scope_contact_probe(spatial,preparation,before)===preparation
     @test T.scope_contact_probe(spatial,nothing,before)===nothing
 end
+
+@testset "复试需要同局同一角色站点和计划终端命令" begin
+    obs=visual_observation(1,2)
+    spatial=T.SpatialLearning()
+    spatial.role=T.ColorCell[(0,0,0x07),(1,0,0x08)]
+    append!(spatial.role_reads,["previous","motion"])
+    field=T.VisualField(T.Window(6,6,1,1),0x00,1)
+    value=T.visual_value(last(obs.frames),field)
+    site=T.VisualSite(field,value,"site")
+    point=(2,1)
+    facts=T.ContactFacts([(point,site)],2)
+    session=T.contact_session(obs)
+    old=T.VisualValue(1,1,0x01,0x03)
+    row=T.ContactSample(0,point,old,site,field,(1,1),3,:blocked,"prior","blocked",spatial.role,"motion",facts,"NOT_FINISHED",session)
+    tested(action;group=session)=T.contact_observed([row],0,point,old,value;facts,action,session=group,role=spatial.role,site,field)
+    @test tested(3) && !tested(1) && !tested(3;group=("constructed-visual","other"))
+    fitted=T.fit_contact_guards([row])
+    conditions=T.contact_conditions(fitted,T.contact_signature(value,value),facts,3)
+    @test conditions.judgment==:unknown
+    contact=(;point,conditions,site,field,context=value,progress=(action=3,),selected_at="paid")
+    step=(;id=1,reason="experiment_on_contact_relation",role=(1,1),destination=(4,1),
+        frontier=point,contact,reads=["paid";conditions.reads],executes_contact=false,terminal_contact_step=(action=3,))
+    scope=(before_ref="paid",)
+    bound=T.bind_contact_trial(spatial,step,obs)
+    retry(s)=T.contact_retry_witness(s,scope;require_binding=true)
+    @test retry(bound).sources==["blocked"] && retry(bound).terminal==3
+    @test isnothing(T.bind_contact_trial(spatial,merge(step,(terminal_contact_step=(action=1,),)),obs))
+    for identity in ("other-role","other-level",nothing)
+        modified=merge(only(conditions.occurrences),(binding=identity,))
+        @test isnothing(retry(merge(bound,(contact=merge(contact,(conditions=merge(conditions,(occurrences=[modified],)),)),))))
+    end
+    terminal=merge(step,(id=3,reason="learned_visual_contact",executes_contact=true,destination=point))
+    probe=T.spatial_probe_contract(spatial,T.bind_contact_trial(spatial,terminal,obs),obs,"paid")
+    @test probe.forecast.destination==point && probe.action==Dict("id"=>3)
+    @test isnothing(T.bind_contact_trial(spatial,merge(terminal,(contact=nothing,)),obs))
+end

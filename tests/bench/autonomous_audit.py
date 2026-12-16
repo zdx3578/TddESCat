@@ -640,7 +640,8 @@ def audit_contact_plan(plan, samples, reads, receipts, *, executing, before):
         if ref == selected:
             break
     require(
-        conditions["sample_events"] == sorted(prefix.values()),
+        conditions["sample_events"] == sorted(
+            {r["event"] for r in history} if "occurrences" in conditions else prefix.values()),
         "omitted_contact_evidence",
     )
     records = [samples[ref] for ref in conditions["sample_events"]]

@@ -567,7 +567,7 @@ function observe_visual_contact!(control, spatial, before, after;learn=true)
     end
     sample = ContactSample(before_obs.levels_completed,point,context,site,control.field,origin,
         action,outcome,before.event["event_id"],after.event["event_id"],spatial.role,
-        first(last(offset)),facts,after_obs.state)
+        first(last(offset)),facts,after_obs.state,contact_session(before_obs))
     if learn
         push!(control.contact_samples,sample)
         push!(control.goal_samples,goal_sample(sample,before,after;attempt=control.attempt_epoch))
@@ -708,7 +708,7 @@ function confirmed_visual_successor(continuation,step,event;observe_frontier=fal
 end
 
 function revalidate_visual_step!(control, spatial, frame, here, signal, charge, motions,
-        floor, targets, clock, transitions, fitted, progress, facts, level, event, meter_model)
+        floor, targets, clock, transitions, fitted, progress, facts, level, event, meter_model,session)
     isnothing(control.continuation) && return nothing
     step = first(control.continuation.steps)
     plan = control.continuation.contact_plan
@@ -733,7 +733,7 @@ function revalidate_visual_step!(control, spatial, frame, here, signal, charge, 
                 signature = contact_signature(signal,site.value)
                 judgment = contact_judgment(fitted,signature,facts,step.action)
                 tested = contact_observed(control.contact_samples,level,step.to,signal,site.value;
-                    facts=isempty(fitted.scope_samples) ? nothing : facts,action=step.action)
+                    facts,action=step.action,session,role=spatial.role,site,field=control.field)
                 planned_site = control.continuation.contact_plan.site
                 if site == planned_site && visual_value(frame,site.field) == site.value &&
                         judgment == step.contact && (!tested || judgment == :admitted)
@@ -846,10 +846,10 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
     fitted = fit_contact_guards(control.contact_samples)
     progress = isnothing(goal) ? fit_progress_relations(control.contact_samples) : goal.fit
     use_history = any(row->uses_progress_history(first(row)),progress.models) ||
-        !isempty(fitted.scope_samples)
+        !isempty(control.contact_samples)
     level = obs.levels_completed
     continued = revalidate_visual_step!(control,spatial,frame,here,signal,charge,motions,
-        floor,targets,clock,transitions,fitted,progress,facts,level,event,meter_model)
+        floor,targets,clock,transitions,fitted,progress,facts,level,event,meter_model,contact_session(obs))
     isnothing(continued) || return continued
     initial = VisualRouteState(here,signal,charge,Tuple(sort!(collect(control.spent))),
         mod(control.scene.tick,clock.period))
@@ -894,13 +894,12 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
                 site = control.targets[destination]
                 prior = current ? facts.previous_action : row.action
                 context = ContactFacts(facts.remaining,prior,facts.domain_reads)
-                key = isempty(fitted.scope_samples) ? (destination,s.signal,0,0) :
-                    (destination,s.signal,prior,id)
+                key = (destination,s.signal,prior,id)
                 observation = get!(contacts,key) do
                     signature = contact_signature(s.signal,site.value)
                     judgment = contact_judgment(fitted,signature,context,id)
                     tested = contact_observed(control.contact_samples,level,destination,s.signal,site.value;
-                        facts=isempty(fitted.scope_samples) ? nothing : context,action=id)
+                        facts=context,action=id,session=contact_session(obs),role=spatial.role,site,field=control.field)
                     (;signature,judgment,tested)
                 end
                 draft = (index=index,action=id,point=destination,reads=[reads;site.event;fitted.reads])

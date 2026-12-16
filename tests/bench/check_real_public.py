@@ -211,7 +211,7 @@ def frozen_history_priority(arbitration):
         if starting!=sorted(opportunities) or not opportunities<=ready:
             raise ValueError("Prospective history opportunity disagrees with the ready public round")
     version=arbitration.get("spatial_start_version",0)
-    if type(version) is not int or version not in (0,1,2,3) or bool(version)!=("spatial_starts" in arbitration):
+    if type(version) is not int or version not in (0,1,2,3,4) or bool(version)!=("spatial_starts" in arbitration):
         raise ValueError("Unknown or incomplete spatial experiment start contract")
 
     def service_priority(history):

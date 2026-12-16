@@ -62,7 +62,7 @@ using ..TddESCat:
     residual_omission_probe, response_artifact_refs, response_digest, restore_online_job,
     restore_response_artifacts!, resume_closed_source_fits!, resume_public_goal,
     save_learning_input, scheduled_experiments, semantic_hash, service_response_fitting!,
-    settle_cognitive_reset!, scope_contact_probe, spatial_control_use, spatial_experiment, spatial_probe_contract,
+    settle_cognitive_reset!, scope_contact_probe, bind_contact_trial, spatial_control_use, spatial_experiment, spatial_probe_contract,
     start_effect_confirmations!, start_policy_synthesis, store_path, summarize_learning!,
     sync_support_language!, take_site_surveys!, task_arbitration, terminal_residual_omission_route,
     timed_dispatch_exception, train_program_corpus!, transition_experiments,
@@ -439,7 +439,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 preparation_version=visual_preparation_version,
                 relationship=isnothing(selected_policy) ? nothing : selected_policy.relation,refuted=policy_counterexample)
         end
-        if spatial_start_version>=3 && !isnothing(visual_ticket)
+        if spatial_start_version==3 && !isnothing(visual_ticket)
             proposal=scope_contact_probe(spatial,visual_ticket.proposal,obs)
             visual_ticket=merge(visual_ticket,(;proposal))
         end
@@ -497,6 +497,16 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 continuing_contact = true
             end
             contact_pending = nothing
+        end
+        if spatial_start_version>=4
+            spatial_choice=bind_contact_trial(spatial,spatial_choice,obs)
+            if continuing_contact
+                continuing_contact=!isnothing(spatial_choice)
+            elseif !isnothing(visual_ticket) && spatial_baseline===visual_ticket.proposal
+                visual_ticket=merge(visual_ticket,(proposal=spatial_choice,))
+                spatial_baseline=spatial_choice
+                baseline_action=isnothing(spatial_choice) ? item.action : Dict("id"=>spatial_choice.id)
+            end
         end
         programs_started = time_ns()
         program_note = nothing
@@ -856,6 +866,12 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 choice = findfirst(row->row.action == selected.action,decision.ranked)
             end
             item = merge(decision.ranked[choice],(reason=selected.reason,))
+        end
+        # A co-served terminal probe still predicts the landing when the
+        # program owns the same command. An unserved proposal cannot do so.
+        if spatial_start_version>=4 && !isnothing(spatial_offer) && !isnothing(get(spatial_offer,:contact,nothing))
+            spatial_choice=any(p->p.source==:spatial && p.question in arbitration.served,arbitration.candidates) ?
+                spatial_offer : nothing
         end
         if !isnothing(spatial_choice) && selected.action != Dict("id"=>spatial_choice.id)
             spatial_choice = nothing
@@ -1462,6 +1478,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         isnothing(policy_task) || (decision_record["learned_policy"] = policy_task)
         isnothing(intervention) || (decision_record["intervention"] = intervention_record(intervention,rec.before_ref))
         isnothing(spatial_choice) || (decision_record["spatial_experiment"] = spatial_choice)
+        if spatial_start_version>=4 && !isnothing(spatial_offer) && !isnothing(get(spatial_offer,:contact,nothing))
+            decision_record["contact_candidate"]=spatial_offer
+        end
         isnothing(visual_preparation) || (decision_record["visual_preparation"] = visual_preparation)
         if scoped_control_ranking && !isnothing(spatial_use) && spatial_offer != spatial_choice &&
                 (!isnothing(spatial_use.grant) || !isnothing(control_refutation(knowledge.dependencies,spatial_use)))
