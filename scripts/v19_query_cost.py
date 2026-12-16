@@ -246,6 +246,75 @@ def check_query_composition(decision, counts):
         raise ValueError("Dispatch query composition differs from frozen declarations")
 
 
+def checkpoint_profile(public, event):
+    """Report graph work, separate from real actions and from declared query volume."""
+    from scripts.v14_public_prefix import public_blob
+    result = {}
+    if not isinstance(event, str) or Path(event).name != event or not event.startswith("e-"):
+        raise ValueError("Invalid checkpoint event")
+    for phase in ("source_semantics", "event_fit", "settled", "dispatch"):
+        path = Path("learning/cognitive-journal") / f"{event}-{phase}.json"
+        try:
+            raw, _ = read_public_file(public, path)
+        except FileNotFoundError:
+            continue
+        journal = json.loads(raw)
+        ref = journal["manifest"]
+        manifest = json.loads(public_blob(public, ref))
+        change = manifest.get("changes")
+        if change is None:
+            continue  # Earlier graph revisions did not count examined nodes.
+        if manifest["event"] != event or change["phase"] != phase:
+            raise ValueError("Checkpoint belongs to a different event or phase")
+        examined, reachable = change.get("examined"), change.get("reachable")
+        if examined is None or reachable is None:
+            continue
+        if (type(examined) is not int or type(reachable) is not int or
+                not 0 <= examined <= reachable <= manifest["graph"]["nodes"]):
+            raise ValueError("Inconsistent checkpoint traversal")
+        # These timers are worker observations. They need not be disjoint.
+        timing = journal.get("timing") or {}
+        total = timing.get("total_before_publication_ns")
+        stages = timing.get("stages_ns", {})
+        if (not isinstance(stages, dict) or any(type(v) is not int or v < 0 for v in stages.values())
+                or (total is not None and (type(total) is not int or total < 0))):
+            raise ValueError("Invalid checkpoint timers")
+        # Dispatch under this watermark belongs to the NEXT action.
+        key = "next_dispatch" if phase == "dispatch" else phase
+        result[key] = dict(manifest=ref, examined=examined, reachable=reachable,
+                             reported_before_publication_ns=total, reported_stages_ns=stages)
+    return result
+
+
+def declaration_pressure(row):
+    """Identify a candidate for factorization without folding different evidence or grants."""
+    from scripts.v18_scalar_work import action_key
+    queries = row["queries"]
+    grid = Counter()
+    for port in row["expansion"]["ports"]:
+        if channel_family(port["channel"]) != "count":
+            continue
+        # A product is an explanation only if every cell is present exactly once.
+        if port["occupied"] == port["queries"] == port["grid"]:
+            grid[port["guards"], port["semantics"]] += port["expressions"]
+    products = [dict(guards=g, semantics=s, scoped_expressions=x, queries=g*s*x)
+                for (g, s), x in sorted(grid.items())]
+    results = dict(queries=queries, count_products=products,
+                   non_product_count_queries=row["families"].get("count", 0) - sum(p["queries"] for p in products),
+                   observable_binding_values=row.get("channel_operand_binding_values"),
+                   source_sets=row.get("distinct", {}).get("reads"))
+    ranking = row.get("scalar_ranking", {})
+    matched = [p for p in ranking.get("competition", ()) if tuple(p["action"]) == action_key(row["action"])]
+    if len(matched) == 1:
+        forecast = matched[0]
+        results["ranking"] = dict(total=forecast["total"], expanded=forecast["expanded"],
+                                  deferred=forecast["deferred"], projection=forecast.get("projection"))
+        results["ranking_total_matches"] = forecast["total"] == queries
+    if "physical" in ranking:
+        results["all_candidates_scalar_work"] = ranking["physical"]
+    return results
+
+
 def diagnose_expansion(rows):
     """Rank actual work and route it for review. A repeated value cannot authorize merging claims."""
     findings = []
@@ -273,7 +342,17 @@ def diagnose_expansion(rows):
             review.append("check_role_binding_and_motion_conditions")
         elif motion["destination"] is not None and motion["landing"] is None:
             review.append("inspect_missing_spatial_feedback")
+        pressure = declaration_pressure(row)
+        ranking = pressure.get("ranking", {})
+        projection = ranking.get("projection")
+        if projection and projection["aliases"] > projection["bodies"]:
+            review.append("factor_aliases_keep_withdrawal_keys")
+        checkpoints = row.get("checkpoints", {})
+        source = checkpoints.get("source_semantics")
+        if source and queries and source["examined"] > queries and display * 2 > queries:
+            review.append("measure_shared_counterexample_partitions")
         findings.append(dict(step=step, event=row["event"], queries=queries, change=queries-previous,
+                             declaration_pressure=pressure,
                              families=row["families"], role_grid_queries=role_grid, display_input_queries=display,
                              count_expressions=sum(p["expressions"] for p in counts),
                              count_role_inputs=sum(p["role_inputs"] for p in counts),
@@ -311,6 +390,7 @@ def cost_row(public, row, *, groups=None, predecessors=None):
     return dict(event=row["event"], before=row["before"], action=evidence["action"],
                 motion=motion_evidence(decision, check, row["event"]),
                 decision_sha256=evidence["decision_sha256"], check_sha256=evidence["check_sha256"],
+                checkpoints=checkpoint_profile(public, row["event"]),
                 source=check["coverage"]["decision_source"], confirmation_group=check["coverage"]["confirmation_group"],
                 file_bytes=dict(check=size, decision=len(raw),
                                 declaration_chunks=sum((public / "blobs" / c["sha256"]).stat().st_size for c in chunks),

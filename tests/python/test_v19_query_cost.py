@@ -3,7 +3,8 @@ from collections import Counter
 import unittest
 
 from scripts.v19_meter_roles import partition_inputs
-from scripts.v19_query_cost import (GroupEvidence, PortExpansion, check_query_composition, diagnose_expansion,
+from scripts.v19_query_cost import (GroupEvidence, PortExpansion, check_query_composition, checkpoint_profile,
+                                    declaration_pressure, diagnose_expansion,
                                     motion_evidence, query_counts, wire)
 from tests.bench.v14_computation_process import canonical
 
@@ -185,6 +186,57 @@ class QueryCostTests(unittest.TestCase):
                                          "check_role_binding_and_motion_conditions"])
         b["count_role_sources"] = dict(queries=dict(display=2, mixed=1))
         self.assertIn("review_meter_and_discrete_count_overlap", diagnose_expansion([b])[0]["review"])
+
+    def test_count_factors_require_the_entire_product_and_match_the_selected_command(self):
+        grid = dict(channel="count-key", queries=8, guards=2, expressions=2,
+                    semantics=2, occupied=8, grid=8)
+        forecast = dict(action=[1, -1, -1], total=8, expanded=2, deferred=6,
+                        projection=dict(bodies=2, aliases=6))
+        row = dict(queries=8, action=dict(id=1), expansion=dict(ports=[grid]),
+                   scalar_ranking=dict(competition=[forecast]), families={"count": 8})
+        report = declaration_pressure(row)
+        self.assertEqual(report["count_products"], [dict(guards=2, semantics=2, scoped_expressions=2, queries=8)])
+        self.assertEqual(report["non_product_count_queries"], 0)
+        self.assertTrue(report["ranking_total_matches"])
+        self.assertEqual(report["ranking"]["projection"], forecast["projection"])
+        grid["occupied"] = 7
+        self.assertEqual(declaration_pressure(row)["count_products"], [])
+        self.assertEqual(declaration_pressure(row)["non_product_count_queries"], 8)
+        forecast["total"] = 9
+        self.assertFalse(declaration_pressure(row)["ranking_total_matches"])
+        row["action"]["id"] = 2
+        self.assertNotIn("ranking", declaration_pressure(row))
+
+    def test_checkpoint_traversal_is_bound_to_digest_phase_and_watermark(self):
+        import hashlib
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as folder:
+            public = Path(folder)
+            path = public / "learning/cognitive-journal/e-test-source_semantics.json"
+            path.parent.mkdir(parents=True)
+            (public / "blobs").mkdir()
+            self.assertEqual(checkpoint_profile(public, "e-test"), {})
+
+            def write(phase="source_semantics", event="e-test", examined=9):
+                change = dict(phase=phase, examined=examined, reachable=12)
+                raw = json.dumps(dict(event=event, changes=change, graph=dict(nodes=20))).encode()
+                ref = hashlib.sha256(raw).hexdigest()
+                blob = public / "blobs" / ref
+                blob.write_bytes(raw)
+                path.write_text(json.dumps(dict(manifest=ref, timing=dict(total_before_publication_ns=33))))
+                return blob
+
+            blob = write()
+            self.assertEqual(checkpoint_profile(public, "e-test")["source_semantics"]["examined"], 9)
+            blob.write_bytes(b"{}")
+            with self.assertRaises(ValueError):
+                checkpoint_profile(public, "e-test")
+            for changes in (dict(phase="settled"), dict(event="e-another"), dict(examined=13), dict(examined=True)):
+                write(**changes)
+                with self.assertRaises(ValueError):
+                    checkpoint_profile(public, "e-test")
 
     def test_unknown_ancestors_and_scope_changes_do_not_inflate_support(self):
         evidence = GroupEvidence()
