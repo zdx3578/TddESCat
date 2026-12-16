@@ -350,6 +350,65 @@ def check_envelope(record, rows, proofs):
             "Numerical guard envelope omitted, reordered or replaced original proofs or training rows")
 
 
+def count_image_reads(view, effect, fragment):
+    """Rebuild each formula's inputs from its assessed rows, guard and role definitions."""
+    frontier = view.struct(effect[9], "ScalarFrontier", 15)
+    language = view.value(frontier[14])
+    table = view.mapping(frontier[4])
+    rows = {k: view.value(table[k]) for k in view.value(frontier[5])}
+    current = fragment["instance"] if view.value(effect[4]) == view.value(fragment["visibility"]) else None
+    recorded = {}
+    for image in view.vector(fragment["images"]):
+        entry = view.named(image)
+        key = digest(view.value(entry["expression"]))
+        require(key not in recorded, "Repeated formula in frozen count portfolio")
+        recorded[key] = set(view.value(entry["reads"]))
+    portfolio = set(view.value(fragment["reads"]))
+    require(recorded and set().union(*recorded.values()) == portfolio, "Count portfolio lost an input")
+    checked = {}
+    for term, guard, claim in view.scalar_claims(frontier[9]):
+        code, ports = view.struct(term, "ScalarProgram", 2)
+        expr = dict(code=str(view.value(code)), ports=view.value(ports), guard=view.value(guard))
+        key = digest(expr)
+        if key not in recorded:
+            continue
+        answers = view.value(claim["answers"])
+        require(key not in checked and rows.keys() == answers.keys() and "positive" in answers.values()
+                and "counterexample" not in answers.values(), "Unqualified frozen count expression")
+        reads = {r for event, row in rows.items() if answers[event] in ("positive", "outside") for r in row["reads"]}
+        roles = set(expr["ports"]) | {name for name, _ in expr["guard"]}
+        proof = claim.get("numeric_cover")
+        if proof is not None and next(iter(rows.values()))["guard_input"]["instance"] == current:
+            roles.update(name for name, _ in view.value(view.named(proof)["literals"]))
+            for row in rows.values():
+                reads.update(row["reads"])
+                for meter in row["guard_input"]["meters"]:
+                    reads.update((meter["face"]["source"], meter["calibrated_at"]))
+        for name in roles & language.keys():
+            reads.update(language[name]["reads"])
+        require(reads and reads == recorded[key], "Count expression lost or borrowed training evidence")
+        checked[key] = portfolio if any(k.startswith("display/") for k, _ in expr["guard"]) else reads
+    require(recorded.keys() == checked.keys(), "Count expression missing from the dispatched frontier")
+    return portfolio, checked
+
+
+def check_count_sources(training, bases, claims, portfolio, images):
+    sources = {}
+    for item in bases:
+        refs = set(item["reads"])
+        require(training in refs and refs == sources.setdefault(item["predicate"], refs),
+                "Invalid or conflicting count predicate source")
+    separated = 0
+    for q in claims:
+        base = sources.get(q["predicate"])
+        refs = images.get(digest(q["expression"]))
+        require(base and refs and all(set(r.get("method_reads", ())) <= base for r in q["relation_reads"])
+                and len(set(q["reads"])) == len(q["reads"]) and set(q["reads"]) == base | refs,
+                "Count claim did not use its frozen predicate and expression sources")
+        separated += bool(portfolio - set(q["reads"]))
+    return separated
+
+
 def check_frontier(view, effect, fragment, claims, scope):
     frontier = view.struct(effect[9], "ScalarFrontier", 15)
     language = view.value(frontier[14])
@@ -425,15 +484,33 @@ class NumericDispatchAudit:
             require(rule[1] == event["action"]["id"] and len(effects) == len(fragments),
                     "Dispatch forecast changed its original intervention")
             readers = defaultdict(list)
+            attribution = decision.get("count_expression_reads_version", 0) == 1
+            bases = view.value(choice["count_bases"]) if "count_bases" in choice else None
+            require(bases is None or attribution and bases and len(effects) == 1 and
+                    fragments[0] is not None, "Unregistered count predicate sources")
             for frozen in view.receipt_claims(group["claims"]):
                 q = next(declarations, None)
                 require(q and all(frozen[k] == q[k] for k in ("query_ref", "port", "channel", "definition",
                                                              "definition_version", "semantic_digest", "qualification")) and
                         1 <= frozen["port"] <= len(effects), "Dispatch dropped or reassigned an effect declaration")
+                if bases is not None:
+                    require(view.value(frozen["reads"]) == q["reads"], "Settled count sources differ from dispatch")
                 readers[frozen["port"]].append(q)
             for port, claims in readers.items():
                 effect = view.struct(effects[port - 1], "EffectModel", 11)
                 part = fragments[port - 1]
+                if attribution and len(effects) == 1 and part is not None:
+                    exclusions, visible = view.struct(effect[7], "CountDomain", 2)
+                    eligible = (view.value(effect[0]) == "count" and visible and not view.vector(exclusions)
+                                and effect[10] is None and "images" in view.named(part)
+                                and group["qualification"] not in ("incomplete_effect_binding", "unresolved_joint_output",
+                                                                   "competing_joint_outputs"))
+                    require(eligible == (bases is not None), "Count predicate source envelope missing or misapplied")
+                    if eligible:
+                        portfolio, images = count_image_reads(view, effect, view.named(part))
+                        self.counts["separated_count_reads"] += check_count_sources(
+                            rule[4], bases, claims, portfolio, images)
+                        self.counts["audited_count_reads"] += len(claims)
                 if part is None or effect[9] is None or effect[10] is not None:
                     continue
                 fragment = view.named(part)

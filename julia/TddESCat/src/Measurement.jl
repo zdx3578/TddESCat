@@ -73,6 +73,7 @@ end
 
 const NumericAtom = Tuple{String,Int}
 const NUMERIC_GUARD_COVER = Base.ScopedValues.ScopedValue(false)
+const COUNT_EXPRESSION_READS = Base.ScopedValues.ScopedValue(false)
 numeric_state(x) = (;slots=Dict{String,Int}(),features=isnothing(x) ? Dict{String,Int}() : Dict("value"=>x))
 
 const COMPONENT_COUNT_FEATURES = ["component-count/color/$color" for color in 0:15]

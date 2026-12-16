@@ -1797,8 +1797,11 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     session_path=store_path(rec.store,"learning","session.json")
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     revalidate_output_head=get(session_contract,"typed_output_revalidation_version",0)>=2
+    count_version=get(session_contract,"count_expression_reads_version",0)
+    count_version===0 || count_version===1 || error("Unsupported count expression read version")
     numeric_guard_version=get(session_contract,"numeric_guard_cover_version",0)
     numeric_guard_version===0 || numeric_guard_version===1 || error("Unsupported numerical guard cover version")
+    count_version==1 && numeric_guard_version!=1 && error("Count sources require frozen numerical guards")
     guard_attribution_version=get(session_contract,"guard_attribution_version",0)
     guard_attribution_version===0 || guard_attribution_version===1 || error("Unknown guard attribution contract")
     repair_cover_version=get(session_contract,"guard_repair_cover_version",0)
@@ -1809,6 +1812,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     definition_memo=EffectDefinitionMemo()
     return Base.ScopedValues.with(OPERATION_RECEIPTS=>capture,REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head,
                                   NUMERIC_GUARD_COVER=>(numeric_guard_version==1),
+                                  COUNT_EXPRESSION_READS=>(count_version==1),
                                   GUARD_REPAIR_COVER=>(repair_cover_version==1),
                                   GUARD_ATTRIBUTION=>(guard_attribution_version==1),
                                   JOINT_COUNT_READS_VERSION=>joint_count_reads_version,

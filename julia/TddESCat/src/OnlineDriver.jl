@@ -1088,6 +1088,12 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         compare_parent_predictions && (item=freeze_parent_predictions(item,prediction_training))
         claims = forecast_claims(item.forecasts)
         query_composition=append_forecast_reads!(plan_reads,claims)
+        # The choice still depends on every competing formula, including
+        # dormant or withdrawn ones, even when a claim has narrower evidence.
+        for group in item.forecasts
+            hasproperty(group.choice,:count_bases) || continue
+            union!(plan_reads,only(group.choice.fragments).reads)
+        end
         prediction = predict_public(rec,item;plan_reads,intervention_goal)
         if program_selected && hasproperty(item,:program_probe)
             prediction = freeze_program_probe(rec,item,plan_reads,prediction)
@@ -1556,6 +1562,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         action_object_contract_version>=5 && (decision_record["action_object_contract_version"]=action_object_contract_version)
         action_object_stability_version==1 && (decision_record["action_object_stability_version"]=1)
         get(session_contract,"context_source_version",0)==1 && (decision_record["context_source_version"]=1)
+        get(session_contract,"count_expression_reads_version",0)==1 && (decision_record["count_expression_reads_version"]=1)
         replication_version==1 && (decision_record["spatial_replication_version"]=1)
         get(session_contract,"control_object_proof_version",0)==1 && (decision_record["control_object_proof_version"]=1)
         history_input_carrier_version==2 && (decision_record["history_input_carrier_version"]=2)

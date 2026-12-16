@@ -164,6 +164,16 @@ end
     @test generate().stats.dormant==22
 
     v2=(;version=2,mixed=true)
+    @testset "未展开的休眠公式不创建编码，反馈未决时恢复" begin
+        memo=T.EffectDefinitionMemo()
+        Base.ScopedValues.with(T.EFFECT_DEFINITION_MEMO=>memo) do
+            fast=generate(;v2...,fast=true)
+            @test fast.stats.prefiltered==22 && length(memo.current.encodings)==1
+            slow=generate(;v2...,fast=false)
+            @test collect(fast.claims)==collect(slow.claims)
+            @test length(memo.current.encodings)==12
+        end
+    end
     @testset "以端口、当前值和两种语义分别替代，不依赖枚举次序" begin
         for reverse in (false,true), fast in (false,true), unknown_guard in (false,true)
             compact=generate(;v2...,conflict=true,paired=true,reverse,fast,unknown_guard)

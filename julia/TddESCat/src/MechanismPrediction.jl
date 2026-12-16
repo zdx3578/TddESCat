@@ -367,13 +367,45 @@ end
 # numeric port list denotes the current primary input. Only the other,
 # named operands can be verified absences. A mixed expression is eligible
 # only when every named operand is such an absence.
+option_applicability(o)=get(o,:applicable,get(o,:applicability,proven))
+
+# Delay hashing, proof-column construction and read-set merging until a
+# formula really needs an identity. A rejected projection or previously
+# seen feedback key still demands the original formula in ordinal order.
+function effect_option!(p,pos,memo)
+    isassigned(p.materialized,pos) && return p.materialized[pos]
+    o=p.alternatives[pos]
+    refs=get(o,:reads,nothing)
+    if p.direct
+        # Display predicates still depend on the calibrated portfolio.
+        if any(t->startswith(first(t),"display/"),o.expression.guard)
+            refs=p.portfolio
+        end
+    elseif !isnothing(refs) && all(in(p.portfolio),refs)
+        refs=nothing
+    end
+    return p.materialized[pos]=(;expression=o.expression,value=o.value,applicability=option_applicability(o),
+        encoding=effect_expression_encoding(o.expression,memo),reads=refs,
+        definitions=union(p.references,get(o,:definitions,())))
+end
+
+function direct_count_port(effect,part,images)
+    effect.family==:count && isnothing(effect.output_relation) && effect.count_domain.include_displays &&
+        isempty(effect.count_domain.exclusions) && !isnothing(images) && !isempty(images) &&
+        hasproperty(part,:reads) && hasproperty(part,:numeric_state) || return false
+    # Only the unmodified union produced by result_model may be factored.
+    # A fragment with an extra dependency stays indivisible.
+    all(o->o.expression isa ScalarEffectExpression && !isempty(get(o,:reads,())),images) || return false
+    return Set(part.reads)==Set(r for o in images for r in o.reads)
+end
+
 function meter_value_classes(a,options,inactive,digest)
     ordinary=Dict{Int,Vector{Int}}()
     flags=falses(length(options))
     mixed=falses(length(options))
     for (i,o) in enumerate(options)
         o.expression isa ScalarEffectExpression || return nothing
-        o.applicability===proven && o.value isa Int || continue
+        option_applicability(o)===proven && o.value isa Int || continue
         ports=o.expression.ports
         has_old=false
         other=false
@@ -409,7 +441,7 @@ function available_meter_proofs(dormant,p,feedback,memo,groups,prefix,qualificat
     for (value,positions) in dormant.ordinary
         bits=0
         for pos in positions
-            ids=effect_definition_ids!(memo,groups,prefix,p.alternatives[pos].encoding)
+            ids=effect_definition_ids!(memo,groups,prefix,effect_option!(p,pos,memo).encoding)
             for (i,definition) in enumerate(ids)
                 qualification=complete_query_hash(qualification_prefix,definition,p.qualification_tail)
                 isnothing(effect_qualification_withdrawal(feedback,definition,qualification)) && (bits |= i)
@@ -450,7 +482,7 @@ function dormant_meter_inputs(a,part,channel,options,digest)
     end
     a.version>=2 && return meter_value_classes(a,options,inactive,digest)
     target=first(options).value
-    target isa Int && all(o->o.value===target && o.applicability===proven &&
+    target isa Int && all(o->o.value===target && option_applicability(o)===proven &&
         o.expression isa ScalarEffectExpression,options) || return nothing
     # An ordinary, independently readable alternative must remain available.
     # Empty or implicit primary inputs are not dormant roles.
@@ -496,7 +528,7 @@ function port_projection(queries,p,truth,memo)
     rows=Tuple{Union{Int,Nothing},Truth}[]
     for o in p.alternatives
         o.expression isa ScalarEffectExpression && o.value isa Union{Int,Nothing} || return nothing
-        push!(rows,(o.value,port_applicability(p.scoped,truth,o.applicability)))
+        push!(rows,(o.value,port_applicability(p.scoped,truth,option_applicability(o))))
     end
     memory=isnothing(memo) ? DeclarationProjectionMemory() : memo.projection
     plan=discover_projection!(memory,rows)
@@ -535,11 +567,15 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
             a.mixed+=2*dormant.mixed_count
         end
     end
+    combined_reads=p.direct ? Dict{Vector{String},Vector{String}}() : nothing
     for position in positions
-        outcome=p.alternatives[position]
+        outcome=effect_option!(p,position,definition_memo)
         definitions=effect_definition_ids!(definition_memo,definition_groups,definition_prefix,outcome.encoding)
-        all_reads = isnothing(outcome.reads) || all(ref->ref in reads,outcome.reads) ?
-            reads : union(reads,outcome.reads)
+        all_reads = if !isnothing(combined_reads)
+            get!(() -> union(reads,outcome.reads),combined_reads,outcome.reads)
+        else
+            isnothing(outcome.reads) || all(ref->ref in reads,outcome.reads) ? reads : union(reads,outcome.reads)
+        end
         combined=port_applicability(p.scoped,truth,outcome.applicability)
         guard = string(combined)
         qualification_origin=isnothing(p.output_origin) ? nothing :
@@ -619,7 +655,8 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                                origin=nothing,source_frame=nothing,slice_cache=nothing,action=nothing,
                                retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active),
                                output_domain=nothing,output_plans=Dict(),sequences=nothing,typed_control_sources=false,
-                               prediction_training=nothing,project_declarations=false,activation=nothing,attempted=nothing)
+                               prediction_training=nothing,project_declarations=false,activation=nothing,attempted=nothing,
+                               count_bases=nothing)
     parts, rule = selected.fragments, active.rule
     joint=selected.reason=="competing_joint_outputs"
     (active.condition.feasible || joint) && length(parts)==length(rule.effects) || return NamedTuple[]
@@ -657,16 +694,10 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         expression=isnothing(part) ? nothing : get(part,:expression,nothing)
         options=isnothing(images) ? [(;expression,value=expected)] : images
         common_reads=isnothing(part) ? String[] : get(part,:reads,String[])
-        alternatives=map(options) do outcome
-            local_reads=get(outcome,:reads,nothing)
-            if !isnothing(local_reads) && all(in(common_reads),local_reads)
-                local_reads=nothing
-            end
-            (;expression=outcome.expression,value=outcome.value,
-                encoding=effect_expression_encoding(outcome.expression,scope.definition_memo),
-                applicability=get(outcome,:applicable,proven),reads=local_reads,
-                definitions=union(rule.references,get(outcome,:definitions,())))
-        end
+        direct=!isnothing(count_bases) && !partial && !joint && length(parts)==1 &&
+            direct_count_port(rule.effects[slot],part,images)
+        alternatives=options
+        materialized=Vector{NamedTuple}(undef,length(options))
         operand=operands[slot]
         output_reads=NamedTuple[]
         output_count_reads=()
@@ -691,12 +722,13 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
             isnothing(training) || isempty(training.evidence) ? evidence_source :
                 merge(evidence_source,(ancestor_evidence=training.evidence,))
         end
-        reads=common_reads
+        reads=direct ? String[] : common_reads
         isnothing(training) || isempty(training.reads) || (reads=union(reads,training.reads))
         partitions=queries isa ProjectedClaims && length(alternatives)>1 ? Dict{Truth,Union{Nothing,NamedTuple}}() : nothing
         dormant=isnothing(partitions) || !scoped || !isempty(output_reads) || !isnothing(rule.effects[slot].output_relation) ?
             nothing : dormant_meter_inputs(activation,part,channel,alternatives,digest)
         return (;slot,channel,slice,witness,scoped,operand,alternatives,partitions,dormant,output_reads,output_count_reads,output_origin,
+            materialized,direct,portfolio=common_reads,references=rule.references,
             joint_prediction=isnothing(part) ? nothing : get(part,:joint_prediction,nothing),
             open_owner=isnothing(rule.effects[slot].output_relation) ? nothing : rule.id,
             numeric_scope=isnothing(images) && (isnothing(expression) || !quantity_output(part.family)) ?
@@ -729,6 +761,12 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
             method_reads=String[ref for r in relation_reads for ref in get(r,:method_reads,())]
             for p in ports
                 reads=isempty(method_reads) ? reads_by_port[p.slot] : union(reads_by_port[p.slot],method_reads)
+                if p.direct
+                    # One frozen base per predicate. Never subtract sibling
+                    # evidence from a union that also contains guard reads.
+                    base=isnothing(state_history) ? reads : union(reads,state_history.reads)
+                    push!(count_bases,(;predicate,reads=base))
+                end
                 append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,
                     branch.truth,relation_reads,scope)
             end
@@ -1281,7 +1319,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             end
             start=activation_counts(activation)
             attempted=isnothing(ledger) ? nothing : Ref(0)
-            claims = frozen_effect_queries(model,selected,values.frame,history,context,knowledge.query_feedback;
+            count_bases=COUNT_EXPRESSION_READS[] ? NamedTuple[] : nothing
+            claims = frozen_effect_queries(model,selected,values.frame,history,context,knowledge.query_feedback;count_bases,
                 source=guard_source,transients,components=guard_components,
                 origin=get(knowledge.observations,model.rule.training_event,nothing),
                 source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
@@ -1307,7 +1346,13 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                     push!(rechecked_queries,q)
                 end
             end
-            isempty(claims) || push!(forecasts,(choice=(model=model.rule,fragments=selected.fragments),claims,qualification=selected.reason))
+            if !isempty(claims)
+                forecast_choice=(model=model.rule,fragments=selected.fragments)
+                if !isnothing(count_bases) && !isempty(count_bases)
+                    forecast_choice=merge(forecast_choice,(;count_bases))
+                end
+                push!(forecasts,(choice=forecast_choice,claims,qualification=selected.reason))
+            end
             for term in model.condition.atoms, atom in guard_leaves(term)
                 inner_predicate(atom) isa RelationPredicate || continue
                 selected.reason in ("published_joint_effects","learned_condition_false","learned_condition_unknown") || continue
@@ -1331,6 +1376,12 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             candidates=qualified_control_claims(model.rule,claims,knowledge.query_feedback;confirmation_groups)
             proofs = surviving_control_proofs(expected,candidates,retired,prefix,sequence_by_event)
             issubset(keys(expected),keys(proofs)) || continue
+            if !isnothing(count_bases) && !isempty(count_bases)
+                # Control uses consensus, so its proof retains the whole input.
+                for (key,q) in proofs
+                    proofs[key]=merge(q,(reads=union(q.reads,only(selected.fragments).reads),))
+                end
+            end
             support=(;model,selected.fragments,expected,proofs)
             if !isnothing(receipt_successors)
                 support=project_qualified_receipt(knowledge.projections,support,observation,action,history,receipt_successors)

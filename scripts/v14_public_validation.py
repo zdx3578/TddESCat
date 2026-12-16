@@ -12516,6 +12516,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             or type(guard_cover_version) is not int or guard_cover_version not in (0, 1)
             or guard_cover_version and not distinctions.version):
         raise ValueError("Unsupported numerical work or guard derivation contract")
+    count_sources = closure_session.get("count_expression_reads_version", 0)
+    if (type(count_sources) is not int or count_sources not in (0, 1)
+            or count_sources and guard_cover_version != 1):
+        raise ValueError("Unsupported count expression source protocol")
     guard_readings = []
     cost_version = closure_session.get("query_cost_version", 0)
     if type(cost_version) is not int or cost_version not in (0, 1):
@@ -12866,6 +12870,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     type(decision.get("control_object_proof_version", 0)) is not int or
                     decision.get("control_object_proof_version", 0) != proof_version or proof_version and not stability_version):
                 raise ValueError("Invalid object control proof version")
+            if (type(decision.get("count_expression_reads_version", 0)) is not int
+                    or decision.get("count_expression_reads_version", 0) != count_sources):
+                raise ValueError("Count expression source protocol changed during dispatch")
             replication = closure_session.get("spatial_replication_version", 0)
             if (type(replication) is not int or replication not in (0, 1)
                     or type(decision.get("spatial_replication_version", 0)) is not int
