@@ -800,7 +800,7 @@ end
     start(d,q,p)=merge(T.proposed_control_use(index,d,["training","witness"]),
         (question=q,participation=p,before_ref="before",cutoff=3,ports=NamedTuple[]))
     primary=start(control,"main",:dispatch)
-    alias_use=start(control,"also",:accompanying_validation)
+    alias_use=merge(start(control,"also",:accompanying_validation),(training=["independent","witness"],))
     other=start(contrary,"other",:accompanying_validation)
     changes=NamedTuple[]
     first=T.settle_control_uses!(index,[other,alias_use,primary],prior,result,event,3,Dict();learning_changes=changes)
@@ -812,6 +812,16 @@ end
     @test !isnothing(first["other"].rejection) && length(changes)==1
     @test first==T.settle_control_uses!(index,[primary,alias_use,other],prior,result,event,3,Dict();learning_changes=changes)
     @test length(changes)==1
+    T.track_reads!(index,"next-plan",[primary.scope])
+    shared=deepcopy(index)
+    @test "next-plan" in T.invalidate_dependents!(shared,["witness"])
+    @test primary.scope in T.invalidate_dependents!(deepcopy(index),["event"])
+    @test primary.scope in T.invalidate_dependents!(deepcopy(index),["training","independent"])
+    @test primary.scope ∉ T.invalidate_dependents!(index,["training"])
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(index))))
+    @test T.active_control_grant(restored,primary.scope)==first["main"].admitted
+    @test "next-plan" in T.invalidate_dependents!(restored,["independent"])
+    @test isnothing(T.active_control_grant(restored,primary.scope))
 end
 
 @testset "Two required effect ports need one confirmed joint response" begin

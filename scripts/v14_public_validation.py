@@ -13303,6 +13303,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
         "history_input_recomputations":history_partitions,
         "history_projection_reads":history_projection_reads,
         **({"recursive_discovery": discovery_steps} if discovery_version else {}),
+        **({"learning_discovery_version": discovery_version} if discovery_version and not closure_session["frozen"] else {}),
         "cognitive_closure":dict(counts=dict(closure_counts),fixed_cut=action_closure_totals(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),
         "confirmed_resets": reset_count, "observed_public_contexts": len(available),
@@ -13486,6 +13487,8 @@ def summarize_capture(root, identity, result, public, audited):
         "capability_evidence": audited["capability_evidence"], "distinction_uses": audited["distinction_uses"],
         "source_unchanged": identity["solver_sources"] == result["solver_sources_at_end"], "cost": cost,
         **({"recursive_discovery": audited["recursive_discovery"]} if "recursive_discovery" in audited else {}),
+        "learning_discovery_version": audited.get("learning_discovery_version", 0),
+        "unverified_questions": audited.get("P46_unverified_questions", []),
         "numeric_revisions": audited.get("numeric_revisions"),
         **({"numeric_guards": audited["numeric_guards"], "numeric_dispatch": audited["numeric_dispatch"]}
            if "numeric_guards" in audited else {}),
@@ -13510,12 +13513,14 @@ def publish_v19_report(capture, output):
 
     summary = capture["summary"]
     verified = verify_capture_windows(capture, audit_game, compact=True)
-    if verified["recorded_categories"] != summary["actual_actions"]:
+    if (verified["recorded_categories"] != summary["actual_actions"]
+            or not verified.get("terminal_diagnosis") or summary["learning_discovery_version"] < 5):
         raise ValueError("V19 classification did not cover all ordinary actions")
     verified.update(scope="verified_bounded_launch", origin=summary["origin"],
                     ordinary_action_budget=summary["build"]["ordinary_action_budget"],
                     strategy_sha256=summary["effective_strategy_sha256"], progress=summary["observed_progress"],
-                    cold_seconds=summary["cost"]["cold_capture_through_close_seconds"])
+                    cold_seconds=summary["cost"]["cold_capture_through_close_seconds"],
+                    cost={k: v for k, v in summary["cost"].items() if k != "physical_evidence"})
     write_json(output, verified)
 
 
@@ -13621,7 +13626,7 @@ def main():
             return compare(args)
         capture = checked_capture(args.capture)
         summary = capture["summary"]
-        if args.check_windows:
+        if args.check_windows or summary["learning_discovery_version"] >= 5:
             from scripts.v14_public_windows import verify_capture_windows
             summary["window_verification"] = verify_capture_windows(capture, audit_game)
         if args.recheck_context:

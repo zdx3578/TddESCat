@@ -4,6 +4,33 @@ from scripts.v19_action_category import action_category, category_report, checke
 
 
 class ActionCategoryTests(unittest.TestCase):
+    def test_only_last_committed_settled_revision_closes_a_learning_window(self):
+        from copy import deepcopy
+        from scripts.v14_public_windows import verify_terminal_diagnoses
+
+        category = dict(target="e", command=[1, -1, -1], status="initial", phases=1)
+        action = dict(event="e", audit=dict(recursive_discovery=dict(category=category), effect_query_checks=[]))
+        discovery = dict(action_category=category_report([category]), effect_queries=dict(per_action=[0]))
+        last = dict(phase="settled", record="r", adjudicated=["e"], discovery=discovery,
+                    missing_interventions=[], phase_observation_mismatches=[])
+        diagnosis = dict(state="committed", adjudicated=["e"], revisions=[dict(phase="cognitive_timeout"), last],
+                         awaiting_ingestion=[], awaiting_adjudication=[])
+        window = dict(end=1, runtime_diagnosis=diagnosis, actions=[action], action_category=discovery["action_category"])
+        report = dict(windows=[window], origin=dict(final_verdicts=1))
+        self.assertEqual(verify_terminal_diagnoses(report, 5)["settled_windows"][0]["record"], "r")
+        for mutate in (lambda w: w.pop("runtime_diagnosis"),
+                       lambda w: w["runtime_diagnosis"].update(state="missing"),
+                       lambda w: w["runtime_diagnosis"]["revisions"].clear(),
+                       lambda w: w["runtime_diagnosis"]["revisions"][-1].update(phase="cognitive_timeout"),
+                       lambda w: w["runtime_diagnosis"]["revisions"][-1].update(missing_interventions=["e"]),
+                       lambda w: w["runtime_diagnosis"]["revisions"][-1].update(phase_observation_mismatches=["e"]),
+                       lambda w: w["runtime_diagnosis"]["revisions"][-1].pop("discovery"),
+                       lambda w: w["actions"][0]["audit"]["recursive_discovery"].clear()):
+            altered = deepcopy(report)
+            mutate(altered["windows"][0])
+            with self.assertRaises(ValueError):
+                verify_terminal_diagnoses(altered, 5)
+
     def test_window_preserves_every_original_query_and_its_answer(self):
         from scripts.v14_public_diagnosis_audit import checked_effect_query_table
 
@@ -48,6 +75,8 @@ class ActionCategoryTests(unittest.TestCase):
                 verify_category_views(altered)
         archival = dict(actual_actions=6, read_only_categories=category_report(rows))
         self.assertEqual(verify_category_views(archival), dict(recorded=0, projected=6))
+        with self.assertRaises(ValueError):
+            verify_category_views(dict(archival, learning_discovery_version=5))
 
     def test_unfinished_split_remains_unresolved_even_if_replay_solves_it(self):
         first = dict(target="a", detail="x", command=[2, -1, -1], phases=1, status="new_input")

@@ -11,6 +11,24 @@ from tests.bench.v14_computation_process import canonical
 
 
 class ContextTests(unittest.TestCase):
+    def test_only_the_specific_refuted_child_can_claim_a_changed_dispatch(self):
+        from scripts.v19_context import revision_lineages
+
+        original = dict(definition="a", scope="local", question="q", outcome="context_refuted", outside=True,
+                        expected="x", actual="y", post_receipt=dict(runtime="refined", definition="b", deletion=[]))
+        use = dict(question="child", definition="b", scope="local", before="later", outside=True, selected=True,
+                   expected="y", actual="y", outcome="context_supported",
+                   rebound=dict(reason="context_refuted", cutoff="failed"))
+        ranking = dict(status="compared", actual=dict(question="child"), command_changed=True)
+        steps = [dict(event="failed", contexts=[original]),
+                 dict(event="later", contexts=[dict(use, definition="other")], rebound_ranking=ranking),
+                 dict(event="rebound", contexts=[use], rebound_ranking=ranking)]
+        result = revision_lineages(steps)
+        self.assertEqual([r["event"] for r in result[0]["uses"]], ["rebound"])
+        self.assertTrue(result[0]["uses"][0]["command_changed"])
+        ranking["actual"]["question"] = "other"
+        self.assertFalse(revision_lineages(steps)[0]["uses"][0]["command_changed"])
+
     def test_translation_and_direction(self):
         def grid(*rows):
             return dict(state="NOT_FINISHED", levels_completed=1, available_actions=[1], frame=[[r] for r in rows])

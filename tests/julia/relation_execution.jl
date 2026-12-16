@@ -208,11 +208,25 @@ end
                 table=T.evaluate_relation(program,evaluation(before),sig;slots=["SceneBefore"],library)
                 @test Set(keys(table.rows))==Set([(2,2),(2,3),(3,2),(3,3),(1,1)])
             end
-            T.stage_join_attribute_suggestions!(knowledge,T.current_learning_library(published))
+            method=Dict{String,Any}("id"=>"independent-method","header"=>atom.sort,
+                "questions"=>["another-question"],"reads"=>["another-input"],"body"=>T.wire_parameter(0),
+                "parameters"=>[],"result"=>"Integer")
+            live=merge(T.current_learning_library(published),(methods=[method],))
+            T.stage_join_attribute_suggestions!(knowledge,live)
             routed=knowledge.dependencies.owners["original-conflict"].origin
             @test length(routed.physical_sources)==2 && all(s->s.before=="first",routed.physical_sources)
             @test isempty(knowledge.dependencies.owners["other-conflict"].origin.reopen)
             catalog=knowledge.constructions.tasks[only(knowledge.constructions.queue)]
+            @test any(r->r.kind==:method && r.symbol==method["id"],catalog.front.rules)
+            language=T.output_construction_language(:translation,live)
+            stage(ids)=T.stage_output_catalog!(knowledge,knowledge.constructions.tasks["original"],language,Set(ids))
+            @test stage(["missing"]).status==:not_registered
+            again=stage([method["id"]])
+            @test again.status==:existing && again.task===catalog
+            @test only(knowledge.constructions.queue)==again.key
+            @test again.key!=T.semantic_hash(["original",sort!([e["stable_id"] for e in language.entries])])
+            T.stage_join_attribute_suggestions!(knowledge,live)
+            @test length(knowledge.constructions.queue)==1
             @test count(image->get(image,:attribute_probe,nothing)==attribute["stable_id"],catalog.seeds)==1
         end
         joins=T.read_json(only(readdir(joinpath(dir,"learning","compression");join=true)))["exact_joins"]

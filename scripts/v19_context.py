@@ -214,6 +214,34 @@ def checked_answer(contract, row, event, prior, response, receipt, prediction, g
     return "resolved", "context_supported" if actual == expected else "context_refuted"
 
 
+def revision_lineages(steps):
+    """Join only an actual refutation to the exact child version it published."""
+    revisions = {}
+    for step in steps:
+        event = step.get("event")
+        for use in step.get("contexts", ()):
+            rebound = use.get("rebound") or {}
+            if rebound.get("reason") == "context_refuted":
+                parent = revisions.get((rebound["cutoff"], use["definition"], use["scope"]))
+                if parent is not None:
+                    ranking = step.get("rebound_ranking") or {}
+                    changed = (use["selected"] and ranking.get("status") == "compared"
+                               and ranking["actual"]["question"] == use["question"]
+                               and ranking["command_changed"] is True)
+                    parent["uses"].append(dict(event=event, before=use["before"], question=use["question"],
+                        selected=use["selected"], dispatched=use["outcome"] != "not_served",
+                        command_changed=changed, outside=use.get("outside"), outcome=use["outcome"],
+                        expected=use["expected"], actual=use.get("actual")))
+            revision = use.get("post_receipt") or {}
+            if (use["outcome"] == "context_refuted" and use.get("outside") is True
+                    and revision.get("runtime") == "refined" and revision.get("definition")):
+                key = (event, revision["definition"], use["scope"])
+                revisions[key] = dict(refutation=event, parent=use["definition"], child=revision["definition"],
+                                      question=use["question"], scope=use["scope"], expected=use["expected"],
+                                      actual=use["actual"], deletion=revision["deletion"], uses=[])
+    return list(revisions.values())
+
+
 def experiment_report(steps):
     """Separate a repeated test of one definition from refitting after new evidence."""
     from collections import Counter
@@ -256,7 +284,8 @@ def experiment_report(steps):
                 rebound_command_changes=sum(r.get("command_changed") is True for r in rebound_only),
                 rebound=sum("rebound" in r for r in paid),
                 repaired_rebound=sum(r.get("rebound", {}).get("reason") == "context_refuted" for r in paid),
-                refined=sum(bool(r["columns"]) for r in paid), observations=rows)
+                refined=sum(bool(r["columns"]) for r in paid), observations=rows,
+                revision_lineages=revision_lineages(steps))
 
 
 def rank_dependency(arb, *, rebound_only=False):

@@ -635,6 +635,11 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
             material = query["material"]
             scope = canonical([material["version"], material["span"], material["input"], material["command"]])
             details = dict(bindings[q])
+            details["question"] = q
+            if served:
+                record = check["question_settlement"]["questions"]
+                reading = next(r["observed"] for r in record if r["question"] == q)
+                details.update(outside=reading["outside"], actual=reading["actual"])
             if "rebound" in query:
                 details.update(rebound=query["rebound"])
             owner = canonical([material["input"], material["command"]])
@@ -644,14 +649,14 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
             if served and verified[q][1] in ("context_refuted", "context_measured"):
                 from scripts.v19_context import revision_basis, separation_witnesses
                 revision = revision_basis(query, event, receipt)
-                record = (check["question_settlement"] or {})["questions"]
-                reading = next(r["observed"] for r in record if r["question"] == q)
                 if registry is not None:
                     registry.pop(owner, None)
                     if reading.get("revision", {}).get("status") == "refined":
                         registry[owner] = (reading["revision"]["definition"],
                                            dict(cutoff=event["event_id"], reason=verified[q][1]))
                 diagnostic = dict(status=revision["status"], runtime=reading.get("revision", {}).get("status"))
+                if diagnostic["runtime"] == "refined":
+                    diagnostic["definition"] = reading["revision"]["definition"]
                 if revision["status"] == "refined":
                     diagnostic.update(selected=revision["material"]["selected"],
                                       deletion=separation_witnesses(revision["material"]))

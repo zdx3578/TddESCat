@@ -1111,6 +1111,40 @@ def checked_window_ranges(steps, total):
     return expected
 
 
+def verify_terminal_diagnoses(report, version):
+    """Validate the final publication of each learning window, including a short tail."""
+    actions = [a for w in report["windows"] for a in w["actions"]]
+    if not actions or report["origin"]["final_verdicts"] != len(actions):
+        raise ValueError("Terminal verdicts do not cover the paid actions")
+    records = []
+    for window in report["windows"]:
+        diagnosis = window.get("runtime_diagnosis") or {}
+        revisions = diagnosis.get("revisions")
+        events = [a["event"] for a in window["actions"]]
+        if (diagnosis.get("state") != "committed" or not revisions
+                or diagnosis.get("adjudicated") != events
+                or diagnosis.get("awaiting_ingestion") != [] or diagnosis.get("awaiting_adjudication") != []):
+            raise ValueError(f"Uncommitted or incomplete terminal diagnosis at step {window['end']}")
+        revision = revisions[-1]
+        if (revision["phase"] != "settled" or revision["adjudicated"] != sorted(events)
+                or revision["missing_interventions"] or revision["phase_observation_mismatches"]
+                or not revision.get("discovery")):
+            raise ValueError(f"Unsettled or inconsistent terminal diagnosis at step {window['end']}")
+        if version >= 5:
+            discovery = revision["discovery"]
+            for action in window["actions"]:
+                step = (action.get("audit") or {}).get("recursive_discovery") or {}
+                if (step.get("category") or {}).get("target") != action["event"]:
+                    raise ValueError("Terminal diagnosis lacks the original action category")
+            if (discovery.get("action_category") != window.get("action_category")
+                    or (discovery.get("action_category") or {}).get("actions") != len(events)
+                    or (discovery.get("effect_queries") or {}).get("per_action") != [
+                        len(a["audit"]["effect_query_checks"]) for a in window["actions"]]):
+                raise ValueError("Terminal diagnosis lost category or effect query coverage")
+        records.append(dict(record=revision["record"], events=events, phase=revision["phase"]))
+    return dict(version=version, final_verdicts=len(actions), settled_windows=records)
+
+
 def verify_capture_windows(capture, audit_game, *, compact=False):
     """Reopen the committed snapshot separately from the terminal case audit."""
     summary = capture["summary"]
@@ -1134,6 +1168,10 @@ def verify_capture_windows(capture, audit_game, *, compact=False):
         raise ValueError("The cognitive snapshot does not cover this exact supervised capture")
     groups = report["windows"]
     ranges = checked_window_ranges([[r["step"] for r in g["actions"]] for g in groups], total)
+    version = summary.get("learning_discovery_version", 0)
+    if version >= 5 and summary["unverified_questions"]:
+        raise ValueError("Terminal diagnosis contains unverified question settlements")
+    completeness = verify_terminal_diagnoses(report, version) if version else None
     actions = [r for group in groups for r in group["actions"]]
     ordered = sorted([*actions, *report["confirmed_resets"]], key=lambda r: r["sequence"])
     if len(ordered) != len(capture["receipts"]) or len({r["sequence"] for r in ordered}) != len(ordered):
@@ -1198,7 +1236,12 @@ def verify_capture_windows(capture, audit_game, *, compact=False):
         raise ValueError("Revised numerical uses differ from their original window")
     if compact:
         from scripts.v19_action_category import compact_windows
-        return compact_windows(capture["public"], report)
-    return dict(scope="same_confirmed_prefix", through=report["audited_head"],
-                receipt_chain_sha256=origin["receipt_chain_sha256"], final_verdicts=report["origin"]["final_verdicts"],
-                resets=len(report["confirmed_resets"]), windows=result)
+        output = compact_windows(capture["public"], report)
+    else:
+        output = dict(scope="same_confirmed_prefix", through=report["audited_head"],
+                      receipt_chain_sha256=origin["receipt_chain_sha256"],
+                      final_verdicts=report["origin"]["final_verdicts"],
+                      resets=len(report["confirmed_resets"]), windows=result)
+    if completeness:
+        output["terminal_diagnosis"] = completeness
+    return output

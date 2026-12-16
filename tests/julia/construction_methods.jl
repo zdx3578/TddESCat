@@ -127,6 +127,10 @@ const T=TddESCat
         uses=T.settle_construction_consumers!(knowledge,forecasts,checks,event,"fresh-receipt",decision,();groups=nothing)
         @test only(uses).methods==[second["id"]]
         @test only(uses).purpose==:prediction && only(uses).status==:supported
+        T.invalidate_dependents!(knowledge.dependencies,[second["id"]])
+        @test isempty(T.freeze_construction_use_lineage(knowledge,[query]))
+        @test isempty(T.construction_settlement_lineage(knowledge.dependencies,query,nothing))
+        @test T.construction_settlement_lineage(knowledge.dependencies,query,Dict(query.query_ref=>lineage))==lineage
         isempty(ARGS) || cp(joinpath(dir,"construction-"*retained.ref*".json"),only(ARGS))
     end
 end

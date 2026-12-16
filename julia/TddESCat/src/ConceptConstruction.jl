@@ -3257,6 +3257,7 @@ function freeze_construction_use_lineage(knowledge,claims)
         isnothing(origin) && continue
         hits=get!(()->affected_by(index;changed=(read.definition,)),by_definition,read.definition)
         for hit in hits
+            hit.id in index.invalid && continue
             published=matching_construction_publication(hit.origin,read.definition,origin;
                 head=read.definition==first(q.output_reads).definition)
             isnothing(published) && continue
@@ -3276,6 +3277,7 @@ function construction_settlement_lineage(index,q,frozen)
     rows=NamedTuple[]
     origin=get(q,:qualification_origin,nothing)
     for read in get(q,:output_reads,()), hit in affected_by(index;changed=(read.definition,))
+        hit.id in index.invalid && continue
         proof=matching_construction_publication(hit.origin,read.definition,origin;
             head=read.definition==first(q.output_reads).definition)
         isnothing(proof) || push!(rows,construction_lineage_row(hit.id,q.query_ref,read.definition,hit.origin.key,proof))
@@ -4059,15 +4061,24 @@ end
 function stage_output_catalog!(knowledge,original,language,introduced)
     registered=Set(e["stable_id"] for e in language.entries)
     methods=get(language,:methods,())
-    any(in(introduced),registered) || any(m->m["id"] in introduced,methods) || return
+    any(in(introduced),registered) || any(m->m["id"] in introduced,methods) ||
+        return (;status=:not_registered,key=nothing,task=nothing)
     front=typed_relation_catalog(original.base_question,language.sig,language.entries,
         output_atoms(original.family),language.output,original.front.sources;methods,share_catalog=true)
     union!(registered,(r.symbol for r in front.rules if r.kind==:method))
     fresh=intersect(registered,introduced)
-    isempty(fresh) && return
+    isempty(fresh) && return (;status=:inapplicable,key=nothing,task=nothing)
     key=semantic_hash([original.base_question,sort!(collect(registered))])
     bank=knowledge.constructions
-    haskey(bank.tasks,key) && return
+    if haskey(bank.tasks,key) && bank.tasks[key].front.catalog!=front.catalog
+        key=semantic_hash([key,front.catalog])
+    end
+    if haskey(bank.tasks,key)
+        task=bank.tasks[key]
+        task.front.catalog==front.catalog || error("Construction catalog changed under the same key")
+        key in bank.queue || push!(bank.queue,key)
+        return (;status=:existing,key,task)
+    end
     front.introduced=fresh
     front.tested=original.front.tested
     candidates=output_construction_seeds(front,original.family)
@@ -4084,8 +4095,9 @@ function stage_output_catalog!(knowledge,original,language,introduced)
     end
     # Read the definition which reopened this problem before filling missing peer readings.
     new_probe && sort!(seeds;by=image->output_probe(image) ∉ fresh)
-    bank.tasks[key]=merge(original,(;front,seeds,inherited=fresh,prediction_catalog_version=language.version))
+    task=bank.tasks[key]=merge(original,(;front,seeds,inherited=fresh,prediction_catalog_version=language.version))
     push!(bank.queue,key)
+    return (;status=:created,key,task)
 end
 
 function stage_output_methods!(knowledge,library,methods)
@@ -4146,13 +4158,14 @@ function stage_output_catalogs!(knowledge,library,added)
         available=Set(e["stable_id"] for e in language.entries)
         introduced=sort!(unique(c.id for c in hit.causes if c.id in available && !haskey(r.reopen,c.id)))
         isempty(introduced) && continue
+        staged=stage_output_catalog!(knowledge,original,language,Set(introduced))
+        isnothing(staged.task) && continue
         reopen=copy(r.reopen)
         for definition in introduced
             reopen[definition]=(;source_set=r.source_set,library=library.snapshot.version,status=:awaiting_read)
         end
         old=index.owners[hit.id]
         write_construction_owner!(knowledge,hit.id,merge(r,(;reopen));reads=[old.reads;introduced],watches=old.watches)
-        stage_output_catalog!(knowledge,original,language,Set(introduced))
     end
 end
 
@@ -4183,11 +4196,10 @@ function stage_join_attribute_suggestions!(knowledge,library,ledger)
             isnothing(vocabulary) && continue
             checkbounds(Bool,vocabulary.header,c.column+1) && vocabulary.header[c.column+1]==(c.sort,c.phase) || continue
             language=output_construction_language(original.family,library;access=knowledge.access)
-            registered=Set(e["stable_id"] for e in language.entries)
-            c.definition in registered || continue
-            stage_output_catalog!(knowledge,original,language,Set([c.definition]))
-            key=semantic_hash([original.base_question,sort!(collect(registered))])
-            task=bank.tasks[key]
+            staged=stage_output_catalog!(knowledge,original,language,Set([c.definition]))
+            task=staged.task
+            isnothing(task) && continue
+            staged.key in bank.queue && get(bank.tasks,staged.key,nothing)===task || continue
             candidates=output_construction_seeds(task.front,task.family)
             probe=findfirst(image->get(image,:attribute_probe,nothing)==c.definition,candidates)
             isnothing(probe) && continue

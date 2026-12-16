@@ -99,6 +99,8 @@ def verify_category_views(summary):
     if canonical(category_report(recorded) if recorded else None) != canonical(summary.get("action_category")):
         raise ValueError("Terminal category totals differ from the individual decisions")
     result = dict(projected=n, recorded=len(recorded))
+    if summary.get("learning_discovery_version", 0) >= 5 and (not n or len(recorded) != n):
+        raise ValueError("Missing online action categories in a learning session")
     details = {r["target"]: r["detail"] for r in projected if "detail" in r}
 
     def compare(rows):
@@ -176,6 +178,7 @@ def compact_windows(public, report):
     projected = project_categories(public, [dict(event=a["event"], response_sha256=a["response"]) for a in ordered])
     steps = [(a.get("audit") or {}).get("recursive_discovery") or {} for a in actions]
     recorded = 0
+    details = {r["target"]: r["detail"] for r in projected["observations"] if "detail" in r}
     for action, step, row in zip(actions, steps, projected["observations"], strict=True):
         unit = (action.get("audit") or {}).get("action_object_unit")
         if row["target"] != action["event"] or row["command"] != action_key(action["receipt"]["action"]):
@@ -184,8 +187,7 @@ def compact_windows(public, report):
             raise ValueError("Category is detached from its action-object observation")
         if step.get("category") is not None:
             recorded += 1
-            if step["category"] != row and step["category"]["status"] != "work_limit":
-                raise ValueError("Recorded category differs from its public projection")
+            checked_observation(step["category"], row, details=details)
     summary = experiment_report(steps)
     summary["observations"] = [q for q in summary["observations"] if q["outcome"] != "not_served"]
     summary["rankings"] = [r for r in summary["rankings"] if r.get("command_changed")]

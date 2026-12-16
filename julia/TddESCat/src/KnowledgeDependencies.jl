@@ -23,7 +23,18 @@ function invalidate_dependents!(index::DependencyIndex,changed)
         ref = pop!(queue)
         ref in seen && continue
         push!(seen,ref)
-        append!(queue,get(index.readers,ref,Set{String}()))
+        for id in get(index.readers,ref,())
+            id in seen && continue
+            owner=get(index.owners,id,nothing)
+            paths=isnothing(owner) ? () : get(owner.origin,:proof_paths,())
+            # Each path is a complete conjunction. A separate direct read
+            # outside these paths remains mandatory for this consumer.
+            if any(path->ref in path,paths) &&
+                    any(path->isdisjoint(path,seen) && isdisjoint(path,index.invalid),paths)
+                continue
+            end
+            push!(queue,id)
+        end
     end
     union!(index.invalid,seen)
     return sort!(collect(seen))

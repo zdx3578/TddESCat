@@ -395,7 +395,8 @@ function evaluate_control_use(use,before,after,event,prior_sequence,confirmation
     return (;event=ref,use.scope,use.question,result,ports,status,group=origin,source_outside)
 end
 
-function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=nothing,training=use.training)
+function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=nothing,training=use.training,
+                                 alternatives=())
     ref=evidence.event
     live=use.grant
     d=use.definition
@@ -407,9 +408,13 @@ function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=
         owner=(kind=:control_qualification,grant=admitted,withdrawal=nothing,
             scene=get(get(d,:context,(;)),:scene,nothing))
         isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases)))
-        refs=[ref;training;[p.definition_version for p in d.ports if p.kind==:effect];
+        required=[ref;[p.definition_version for p in d.ports if p.kind==:effect];
             [p.version for p in d.ports if p.kind==:endpoint]]
-        register_consumer!(index,use.scope,owner;reads=refs)
+        if length(alternatives)>1
+            paths=unique([sort!(unique([required;source])) for source in alternatives])
+            length(paths)>1 && (owner=merge(owner,(proof_paths=paths,)))
+        end
+        register_consumer!(index,use.scope,owner;reads=[required;training])
         record_learning_change!(changes,ref,"control_qualification",use.question,use.scope,
             :unqualified,:qualified,admitted)
     elseif learn && !haskey(index.owners,use.scope) && evidence.status==:refuted
@@ -470,7 +475,7 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
                 withdrawal=isnothing(previous.grant) ? nothing : revoke)
         else
             apply_control_evidence!(index,primary.use,evidence,event;changes=learning_changes,
-                learn=learn && compatible,aliases,training)
+                learn=learn && compatible,aliases,training,alternatives=[r.use.training for r in rows])
         end
         changed=something(change.admitted,change.rejection,change.withdrawal,(;))
         change_ref=isempty(changed) ? nothing : response_digest(changed)
