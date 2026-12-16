@@ -20,7 +20,7 @@ MIB = 1024 * 1024
 FLOORS = dict(cpu_percent=40, rss_bytes=64*MIB, threads=4, read_bps=MIB, write_bps=MIB,
               available_bytes=128*MIB, free_bytes=128*MIB, rx_bps=65536, tx_bps=65536,
               gpu_percent=20, gpu_mib=64, queries=128, decision_seconds=1, check_bytes=MIB,
-              nodes=1024, checkpoint_seconds=1, operations=32, reads=32, templates=1)
+              nodes=1024, checkpoint_seconds=1, operations=32, reads=32, templates=1, rows=128, hits=1024)
 
 
 class Changes:
@@ -50,13 +50,15 @@ def review_targets(changes):
         metric = row["metric"]
         if metric.startswith("action.") and metric.endswith(".queries"):
             targets.add("compare_role_inputs_guards_and_distinct_predictions")
+        elif metric.startswith("ranking.projection."):
+            targets.add("compare_declaration_bodies_aliases_and_reused_partitions")
         elif metric.startswith("ranking.") and metric.endswith(".queries"):
             targets.add("inspect_competing_predictions")
         elif metric.startswith("ranking.") and metric.endswith((".reads", ".templates")):
             targets.add("inspect_meter_projection_and_rejections")
         elif metric.startswith("ranking.") and metric.endswith(".operations"):
             targets.add("inspect_scalar_evaluation_and_verification")
-        elif metric.endswith((".nodes", ".checkpoint_seconds", ".check_bytes")):
+        elif metric.endswith((".nodes", ".checkpoint_seconds", ".check_bytes", ".hits")):
             targets.add("compare_checkpoint_traversal_and_serialized_evidence")
         elif metric == "action.decision_seconds":
             targets.add("compare_ranking_arbitration_and_planning_times")
@@ -148,8 +150,19 @@ def query_metrics(decision):
                         "ranking.meter.reads": projection["covered"],
                         "ranking.reused.reads": projection["reused"],
                         "ranking.rejected.templates": projection["rejected"]})
-        for field in ("expanded", "deferred"):
+        for field in ("total", "expanded", "deferred"):
             metrics[f"ranking.{field}.queries"] = sum(row[field] for row in work["competition"])
+        plans = [row["projection"] for row in work["competition"] if "projection" in row]
+        for row in work["competition"]:
+            plan = row.get("projection")
+            if plan is not None and (any(type(plan[k]) is not int or plan[k] < 0 for k in ("bodies", "aliases"))
+                    or plan["bodies"] + plan["aliases"] != row["total"]):
+                raise ValueError("Declaration projection differs from candidate inventory")
+        aliases = sum(p["aliases"] for p in plans)
+        metrics.update({"ranking.projection.aliases.rows": aliases,
+                        "ranking.projection.bodies.rows": metrics["ranking.total.queries"] - aliases,
+                        "ranking.projection.verified.rows": sum(p["verified"] for p in plans),
+                        "ranking.projection.reused.rows": sum(p.get("reused_rows", 0) for p in plans)})
         if (any(type(v) is not int or v < 0 for k, v in metrics.items() if k.startswith("ranking."))
                 or physical["evaluations"] + physical["saved"] != physical["calls"]
                 or projection["verified"] + projection["reused"] != projection["covered"]
@@ -194,9 +207,22 @@ class SolverPressure:
         event = epoch["event"]
         info = dict(manifest=digest, phase=phase, event=event, confirmed=progress["counts"]["N"])
         metrics = {phase+".nodes": epoch["graph"]["nodes"]}
+        # Graph slots can include unreachable rows on older shared pages.
+        # Sealed hits can repeat and are not a count of distinct nodes.
+        changes = epoch["changes"]
+        if "examined" in changes and "reachable" in changes:
+            examined, reachable = changes["examined"], changes["reachable"]
+            if not 0 <= examined <= reachable <= epoch["graph"]["nodes"]:
+                raise ValueError("Invalid checkpoint traversal counters")
+            metrics[phase+".examined.nodes"] = examined
+            metrics[phase+".reachable.nodes"] = reachable
+        if "sealed" in changes:
+            metrics[phase+".sealed.hits"] = changes["sealed"]
         timing = epoch.get("parent_timing")
         if timing and timing["manifest"] == self.head and self.phase:
             metrics[self.phase+".checkpoint_seconds"] = timing["total_before_publication_ns"] / 1e9
+            for stage, ns in timing.get("stages_ns", {}).items():
+                metrics[f"{self.phase}.{stage.removesuffix('_ns')}.checkpoint_seconds"] = ns / 1e9
             info["timed_parent"] = self.head
         for key, work in progress.get("open", {}).items():
             if (work.get("status") == "T" or work.get("first_timeout") or work.get("endpoint_timeout")):
@@ -235,6 +261,9 @@ class SolverPressure:
         changes = self.changes.observe(metrics)
         if changes:
             review = review_targets(changes)
+            if (metrics.get("ranking.total.queries", 0) > 2 * metrics.get("action.queries", 0) and
+                    any(c["metric"].startswith(("action.", "ranking.")) for c in changes)):
+                review.append("inspect_work_on_other_candidates")
             if (any(c["metric"].startswith("action.") and c["metric"].endswith(".queries") for c in changes)
                     and 2 * metrics.get("action.role_count.queries", 0) > metrics.get("action.queries", 0)):
                 review.append("inspect_role_count_expansion")

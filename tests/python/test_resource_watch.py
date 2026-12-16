@@ -79,6 +79,37 @@ class ResourceWatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             query_metrics(decision)
 
+    def test_counts_candidates_separately_and_keeps_phase_ownership(self):
+        plan = dict(aliases=94, bodies=6, verified=10, reused_rows=40)
+        work = dict(version=2, physical=dict(evaluations=2, saved=1, calls=3, checks=1),
+                    projection=dict(covered=0, verified=0, reused=0, rejected=0),
+                    competition=[dict(total=100, expanded=12, deferred=88, projection=plan),
+                                 dict(total=7, expanded=7, deferred=0)])
+        decision = dict(effect_declarations_storage=dict(count=7), scalar_work=work)
+        metrics = query_metrics(decision)
+        self.assertEqual(metrics["ranking.total.queries"], 107)
+        self.assertEqual(metrics["ranking.projection.bodies.rows"], 13)
+        self.assertEqual(metrics["ranking.projection.aliases.rows"], 94)
+        self.assertEqual(metrics["ranking.projection.reused.rows"], 40)
+        self.assertEqual(metrics["action.queries"], 7)
+        plan["aliases"] -= 1
+        with self.assertRaises(ValueError):
+            query_metrics(decision)
+        records = []
+        watcher = SolverPressure(Path("."), lambda kind, **data: records.append(data))
+        watcher.head, watcher.phase = "old", "source_semantics"
+        epoch = dict(event="new", graph=dict(nodes=500), cognitive_progress=dict(counts=dict(N=7)),
+                     changes=dict(phase="event_fit", examined=40, reachable=90, sealed=800),
+                     parent_timing=dict(manifest="old", total_before_publication_ns=4*10**9,
+                                        stages_ns=dict(encode_nodes_ns=10**9)))
+        watcher.observe("current", epoch)
+        values = records[-1]["values"]
+        self.assertEqual(values["event_fit.examined.nodes"], 40)
+        self.assertEqual(values["event_fit.reachable.nodes"], 90)
+        self.assertEqual(values["event_fit.sealed.hits"], 800)
+        self.assertEqual(values["source_semantics.encode_nodes.checkpoint_seconds"], 1)
+        self.assertNotIn("event_fit.checkpoint_seconds", values)
+
     def test_reused_pid_never_inherits_physical_io(self):
         old = {(1, 20): dict(rss=200, threads=1, ticks=2, read=24, write=1)}
         now = {(1, 21): dict(rss=80, threads=3, ticks=7, read=48, write=3)}
