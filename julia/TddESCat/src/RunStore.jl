@@ -281,14 +281,16 @@ function write_public_decision(store, filename, record)
     saved, question_lists=pack_effect_question_lists(store,record)
     declarations = get(record, "effect_declarations", nothing)
     if !isnothing(declarations) && length(declarations) > EFFECT_DECLARATIONS_CHUNK_ROWS
+        plans=Dict{Tuple,Bool}()
         chunks = map(Iterators.partition(declarations, EFFECT_DECLARATIONS_CHUNK_ROWS)) do rows
-            bytes = JSON.json(Vector{UInt8}, rows)
-            payload = transcode(CodecZlib.ZlibCompressor, bytes)
-            (;sha256=write_blob(store, payload), bytes=length(bytes), count=length(rows))
+            data=encode_declarations(rows,plans)
+            chunk=(sha256=write_blob(store,data.payload),bytes=data.bytes,count=length(rows))
+            hasproperty(data,:layout) ? merge(chunk,(;data.layout)) : chunk
         end
+        codec=any(c->hasproperty(c,:layout),chunks) ? DECLARATION_COLUMN_CODEC : EFFECT_DECLARATIONS_CODEC
         saved=copy(saved)
         delete!(saved, "effect_declarations")
-        saved["effect_declarations_storage"] = (;codec=EFFECT_DECLARATIONS_CODEC, count=length(declarations), chunks)
+        saved["effect_declarations_storage"] = (;codec, count=length(declarations), chunks)
     end
     return isnothing(question_lists) ? atomic_json(path,saved;digest=true) :
         write_effect_question_decision(path,saved,question_lists)
@@ -299,13 +301,17 @@ function effect_declarations_storage(record)
     storage = record["effect_declarations_storage"]
     positive_integer(x) = x isa Integer && !(x isa Bool) && x > 0
     !haskey(record, "effect_declarations") && storage isa AbstractDict &&
-        get(storage, "codec", nothing) == EFFECT_DECLARATIONS_CODEC &&
+        get(storage, "codec", nothing) in (EFFECT_DECLARATIONS_CODEC,DECLARATION_COLUMN_CODEC) &&
         positive_integer(get(storage, "count", nothing)) || error("Invalid effect declaration storage")
     chunks = get(storage, "chunks", nothing)
     chunks isa AbstractVector && !isempty(chunks) &&
         all(c -> c isa AbstractDict && positive_integer(get(c, "count", nothing)) &&
                  positive_integer(get(c, "bytes", nothing)) && haskey(c, "sha256"), chunks) &&
         sum(c["count"] for c in chunks) == storage["count"] || error("Invalid effect declaration chunk inventory")
+    indexed=filter(c->haskey(c,"layout"),chunks)
+    (storage["codec"]==DECLARATION_COLUMN_CODEC)==!isempty(indexed) &&
+        all(c->c["layout"]==DECLARATION_COLUMNS && 1<c["count"]<=EFFECT_DECLARATIONS_CHUNK_ROWS,indexed) ||
+        error("Inconsistent effect declaration layout")
     return storage
 end
 
@@ -350,11 +356,7 @@ function expand_effect_declarations!(store,record)
     sizehint!(declarations, storage["count"])
     for chunk in storage["chunks"]
         bytes = transcode(CodecZlib.ZlibDecompressor, read_blob(store, chunk["sha256"]))
-        length(bytes) == chunk["bytes"] || error("Effect declaration chunk size mismatch")
-        rows = parse_json(String(bytes))
-        rows isa AbstractVector && length(rows) == chunk["count"] && all(r -> r isa AbstractDict, rows) ||
-            error("Effect declaration chunk contents mismatch")
-        append!(declarations, rows)
+        append!(declarations,decode_declarations(bytes,chunk))
     end
     delete!(record, "effect_declarations_storage")
     record["effect_declarations"] = declarations

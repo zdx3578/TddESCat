@@ -66,6 +66,7 @@ def public_blob(public, digest):
 
 
 EFFECT_DECLARATIONS_CODEC = "public-effect-declarations/zlib-json-v1"
+DECLARATION_COLUMN_CODEC = "public-effect-declarations/zlib-columns-v1"
 EFFECT_CLAIM_VIEW = "public-effect-claim-view/v1"
 EFFECT_QUESTION_LIST_CODEC = "public-effect-question-lists/sha256-v1"
 EFFECT_CLAIM_FIELDS = (
@@ -88,7 +89,8 @@ def effect_declarations_storage(record):
         return type(value) is int and value > 0
 
     if ("effect_declarations" in record or not isinstance(storage, dict)
-            or storage.get("codec") != EFFECT_DECLARATIONS_CODEC or not positive_integer(storage.get("count"))):
+            or storage.get("codec") not in (EFFECT_DECLARATIONS_CODEC, DECLARATION_COLUMN_CODEC)
+            or not positive_integer(storage.get("count"))):
         raise ValueError("Invalid effect declaration storage")
     chunks = storage.get("chunks")
     if (not isinstance(chunks, list) or not chunks
@@ -97,6 +99,10 @@ def effect_declarations_storage(record):
                    or not re.fullmatch(r"[a-f0-9]{64}", row["sha256"]) for row in chunks)
             or sum(row["count"] for row in chunks) != storage["count"]):
         raise ValueError("Invalid effect declaration chunk inventory")
+    indexed = [c for c in chunks if "layout" in c]
+    if ((storage["codec"] == DECLARATION_COLUMN_CODEC) != bool(indexed)
+            or any(c["layout"] != "columns-v1" or not 1 < c["count"] <= 2048 for c in indexed)):
+        raise ValueError("Inconsistent effect declaration layout")
     return storage
 
 
@@ -242,6 +248,41 @@ def coverage_triples(declarations, check, decision_sha256=None):
                                verdict=outcome["status"])
 
 
+def decode_declaration_columns(data, count):
+    from copy import deepcopy
+    if (not isinstance(data, dict) or set(data) != {"fields", "columns"}
+            or not isinstance(data["fields"], list) or not isinstance(data["columns"], list)
+            or not all(isinstance(k, str) for k in data["fields"])
+            or not len(data["fields"]) == len(set(data["fields"])) == len(data["columns"])
+            or not {"query_ref", "definition", "qualification"}.issubset(data["fields"])
+            or type(count) is not int or not 1 < count <= 2048):
+        raise ValueError("Invalid declaration schema")
+    rows = [{} for _ in range(count)]
+    for key, column in zip(data["fields"], data["columns"]):
+        if not isinstance(column, dict) or not isinstance(column.get("values"), list):
+            raise ValueError("Missing declaration values")
+        kind, values = column.get("kind"), column["values"]
+        if kind == "literal" and len(column) == 2 and len(values) == count:
+            for row, item in zip(rows, values):
+                row[key] = item
+        elif kind == "constant" and len(column) == 2 and len(values) == 1:
+            for row in rows:
+                row[key] = deepcopy(values[0])
+        elif (kind == "indexed" and len(column) == 3 and 2 <= len(values) <= count // 2
+              and isinstance(column.get("slots"), list) and len(column["slots"]) == count):
+            used = 0
+            for row, slot in zip(rows, column["slots"]):
+                if type(slot) is not int or not 1 <= slot <= min(used + 1, len(values)):
+                    raise ValueError("Invalid declaration slot")
+                used = max(used, slot)
+                row[key] = deepcopy(values[slot - 1])
+            if used != len(values):
+                raise ValueError("Unreferenced declaration value")
+        else:
+            raise ValueError("Invalid declaration column")
+    return rows
+
+
 def effect_declaration_rows(public, record):
     storage = effect_declarations_storage(record)
     if storage is None:
@@ -256,6 +297,8 @@ def effect_declaration_rows(public, record):
         if len(raw) != chunk["bytes"] or not decoder.eof or decoder.unused_data:
             raise ValueError("Effect declaration chunk size mismatch")
         rows = json.loads(raw)
+        if "layout" in chunk:
+            rows = decode_declaration_columns(rows, chunk["count"])
         if not isinstance(rows, list) or len(rows) != chunk["count"] or any(not isinstance(r, dict) for r in rows):
             raise ValueError("Effect declaration chunk contents mismatch")
         yield from rows

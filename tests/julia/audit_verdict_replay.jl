@@ -37,7 +37,7 @@ function replay(store,inventory,name,output)
     for chunk in T.effect_declarations_storage(decision)["chunks"]
         bytes=transcode(T.CodecZlib.ZlibDecompressor,T.read_blob(store,chunk["sha256"]))
         @assert length(bytes)==chunk["bytes"]
-        rows=T.parse_json(String(bytes))
+        rows=T.decode_declarations(bytes,chunk)
         @assert length(rows)==chunk["count"]
         append!(claims,[Dict{String,Any}(string(k)=>r[string(k)] for k in T.VERDICT_INPUTS) for r in rows])
     end

@@ -12,6 +12,7 @@ import Preferences
 include("Config.jl")
 include("PublicAPI.jl")
 include("RunStore.jl")
+include("DeclarationColumns.jl")
 include("Compression.jl")
 include("ComputeBridge.jl")
 include("FactorRankAdapter.jl")

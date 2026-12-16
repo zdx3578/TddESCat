@@ -37,7 +37,7 @@ function packed_inventory(store,file,command,physical,original)
     for chunk in storage["chunks"]
         bytes=transcode(T.CodecZlib.ZlibDecompressor,T.read_blob(store,chunk["sha256"]))
         length(bytes)==chunk["bytes"] || error("Effect declaration chunk size changed")
-        declarations=T.parse_json(String(bytes))
+        declarations=T.decode_declarations(bytes,chunk)
         length(declarations)==chunk["count"] || error("Effect declaration chunk count changed")
         for q in declarations
             ref=q["query_ref"]

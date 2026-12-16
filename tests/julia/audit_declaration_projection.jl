@@ -62,7 +62,7 @@ function replay(store,inventory,name,memory)
     for chunk in T.effect_declarations_storage(decision)["chunks"]
         bytes=transcode(T.CodecZlib.ZlibDecompressor,T.read_blob(store,chunk["sha256"]))
         @assert length(bytes)==chunk["bytes"]
-        rows=T.parse_json(String(bytes))
+        rows=T.decode_declarations(bytes,chunk)
         @assert length(rows)==chunk["count"]
         push!(stats,replay_chunk(rows,memory))
     end
