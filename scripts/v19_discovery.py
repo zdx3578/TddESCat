@@ -684,6 +684,19 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
         if (not ports or not joint or sorted(set(ports)) != ports
                 or any(type(i) is not int or not 1 <= i <= len(probe["mixed"]) for i in ports)):
             raise ValueError("Invalid joint role domain")
+        if any(len(r) != len(probe["mixed"]) for r in joint):
+            raise ValueError("Changed the full binding arity")
+        if "deletion" in probe:
+            deletion = probe["deletion"]
+            if [d["omitted"] for d in deletion] != list(range(1, len(ports)+2)):
+                raise ValueError("Joint exclusion omitted a deletion certificate")
+            for d in deletion:
+                assignment = d["assignment"]
+                omitted = d["omitted"] - 2
+                if (len(assignment) != len(probe["mixed"]) or (omitted >= 0 and assignment not in joint)
+                        or any((assignment[p-1] != probe["mixed"][p-1]) != (k == omitted)
+                               for k, p in enumerate(ports))):
+                    raise ValueError("Invalid private witness for a retained role port")
         projected = [[r[i-1] for i in ports] for r in joint]
         wanted = [probe["mixed"][i-1] for i in ports]
         if (wanted != probe["requested"] or wanted in projected

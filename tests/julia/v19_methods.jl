@@ -131,6 +131,28 @@ end
     @test witness.reason=="joint_port_conflict"
     @test witness.probe.ports==[1,2] && witness.probe.requested ∉ bindings
     @test all(t->t in bindings,witness.probe.admissible)
+    wide=[ntuple(j->j<=2 ? (i,j) : (0,j),18) for i in 1:80]
+    cases=[(;origin=first(b),forecast="predicted") for b in wide]
+    found=T.role_probe_obligation((;cases),wide)
+    @test found.reason=="joint_port_conflict" && found.probe.ports==[1,2]
+    @test found.probe.requested ∉ found.probe.admissible
+    @test length(found.probe.bindings)==80 && length(found.probe.deletion)==3
+    for n in 1:14
+        domain=[(i & 1, (i>>1)&1, (i>>2)&1) for i in 0:7 if isodd(n>>i)]
+        for row in ((1,0,1),(0,1,0),(1,1,1))
+            p=T.finite_role_probe(domain,row)
+            if row in domain
+                @test isnothing(p)
+            else
+                @test p.requested ∉ p.admissible
+                @test all(enumerate(p.ports)) do (i,col)
+                    w=p.deletion[i+1]
+                    w.omitted==i+1 && w.assignment in domain &&
+                        all(k->(w.assignment[k]!=row[k])==(k==col),p.ports)
+                end
+            end
+        end
+    end
 end
 
 @testset "有序差分上条件修订与计数读数的独立证据" begin

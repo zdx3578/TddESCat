@@ -287,6 +287,7 @@ function public_deterministic_change(model::PlanningModel{S,A,O},state,action) w
 end
 
 function future_public_distinction(model::PlanningModel{S,A},left,right,queries) where {S,A}
+    internal = nothing
     nodes = Tuple{S,S}[(left,right)]
     parents = Int[0]
     steps = NamedTuple[]
@@ -318,7 +319,12 @@ function future_public_distinction(model::PlanningModel{S,A},left,right,queries)
             for (index,query) in enumerate(queries)
                 l,r = get(query,a.next,nothing),get(query,b.next,nothing)
                 (unresolved_mapping_value(l) || unresolved_mapping_value(r) || isequal(l,r)) && continue
-                return evidence(i,step,(;kind=:query,index,left=l,right=r))
+                # An internal split can justify a representation change but
+                # cannot close the search for a later observable experiment.
+                if isnothing(internal)
+                    internal=evidence(i,step,(;kind=:query,index,left=l,right=r))
+                end
+                break
             end
             pair = (a.next,b.next)
             (isequal(pair[1],pair[2]) || pair in seen) && continue
@@ -328,7 +334,7 @@ function future_public_distinction(model::PlanningModel{S,A},left,right,queries)
             push!(steps,step)
         end
     end
-    return nothing
+    return internal
 end
 
 function projected_transition(scope,alpha)

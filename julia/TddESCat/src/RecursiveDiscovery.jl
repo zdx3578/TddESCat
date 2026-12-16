@@ -235,6 +235,33 @@ function contextual_closure(tests,contexts;max_depth=nothing,max_work=100000,wor
     return result(!isempty(pending) ? :incomplete : isnothing(max_depth) ? :closed : :bounded)
 end
 
+# A complete relation is already an enumeration of every admissible
+# assignment. Minimize the mixed projection directly, without reconstructing
+# a Cartesian domain. A retained column must have a private witness row.
+function finite_role_probe(bindings,mixed)
+    all(r->length(r)==length(mixed),bindings) || throw(DimensionMismatch("Binding ports"))
+    any(r->any(unresolved_mapping_value,r),bindings) && return nothing
+    differences=[count(i->!isequal(row[i],mixed[i]),eachindex(mixed)) for row in bindings]
+    any(iszero,differences) && return nothing
+    ports=Int[]
+    deletion=NamedTuple[(;omitted=1,assignment=mixed)]
+    for i in eachindex(mixed)
+        witness=findfirst(j->differences[j]==1 && !isequal(bindings[j][i],mixed[i]),eachindex(bindings))
+        if isnothing(witness)
+            for j in eachindex(bindings)
+                differences[j]-=!isequal(bindings[j][i],mixed[i])
+            end
+        else
+            push!(ports,i)
+            push!(deletion,(;omitted=length(ports)+1,assignment=bindings[witness]))
+        end
+    end
+    requested=Tuple(mixed[i] for i in ports)
+    admissible=unique([Tuple(row[i] for i in ports) for row in bindings])
+    requested ∉ admissible || error("A role projection lost the exclusion")
+    return (;bindings,mixed,ports,requested,admissible,deletion)
+end
+
 """A mixed projection can pass every single-port check and still be
 impossible under the declared joint geometry. Do not identify a mover
 or count an unread role as a wrong prediction."""
@@ -247,7 +274,10 @@ function role_probe_obligation(geometry,bindings)
     (isnothing(bindings) || isempty(bindings) || isempty(first(bindings))) && return pending
     # Preserve the full declared binding relation, including outside-entry
     # cases. A prohibition on a subrelation is not a global obstruction.
-    (length(bindings)>64 || length(first(bindings))>16) && return merge(pending,(reason="work_limit",))
+    width=length(first(bindings))
+    all(r->length(r)==width,bindings) || throw(DimensionMismatch("Binding ports"))
+    any(r->any(unresolved_mapping_value,r),bindings) && return merge(pending,(reason="incomplete",))
+    realized=Set(bindings)
     position=findfirst(r->first(r)==first(origins),bindings)
     isnothing(position) && return pending
     first_binding=bindings[position]
@@ -257,11 +287,10 @@ function role_probe_obligation(geometry,bindings)
         for i in 2:length(rival)
             rival[i]==first_binding[i] && continue
             mixed=Base.setindex(first_binding,rival[i],i)
-            mixed in bindings && continue
-            p=joint_probe(bindings,mixed)
-            p.status==:excluded || return merge(pending,(reason=string(p.status),))
-            return (;origins,reason="joint_port_conflict",
-                probe=(;bindings,mixed,p.ports,p.requested,p.admissible,deletion=only(p.solution.rounds).deletion))
+            mixed in realized && continue
+            probe=finite_role_probe(bindings,mixed)
+            isnothing(probe) && return pending
+            return (;origins,reason="joint_port_conflict",probe)
         end
     end
     return pending

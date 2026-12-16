@@ -145,6 +145,13 @@ class TransferTests(unittest.TestCase):
         evidence = dict(recursive_discovery_version=1, discovery_obligations=[dict(witness=dict(probe=probe))])
         audit = checked_discovery_step(evidence, evidence, dict(event_id="label", action=None), {}, 1)
         self.assertEqual(audit["role_obligations"], 1)
+        probe["deletion"] = [dict(omitted=i, assignment=row)
+                             for i, row in enumerate([probe["mixed"], *probe["bindings"]], 1)]
+        checked_discovery_step(evidence, evidence, dict(event_id="label", action=None), {}, 1)
+        probe["deletion"][1]["assignment"] = probe["bindings"][1]
+        with self.assertRaises(ValueError):
+            checked_discovery_step(evidence, evidence, dict(event_id="label", action=None), {}, 1)
+        del probe["deletion"]
         probe.update(ports=[1, 2, 3], requested=probe["mixed"], admissible=probe["bindings"])
         with self.assertRaises(ValueError):
             checked_discovery_step(evidence, evidence, dict(event_id="label", action=None), {}, 1)

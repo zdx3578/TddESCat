@@ -108,6 +108,8 @@ end
     @test future.qualification==:declared_model && future.distinction.kind==:output
     @test getproperty.(future.steps,:action)==[prepare,observe]
     @test future.reads==sort!(collect(keys(dependencies)))
+    hidden=[Dict(3=>:first,4=>:second)]
+    @test T.future_public_distinction(model,1,2,hidden).distinction.kind==:output
     states=[T.ProjectedState(fill(UInt8(i),2,2),Int[],Int[]) for i in 1:6]
     projection=T.GoalProjection(model,states,Dict(),Set{Int}(),NamedTuple[],0,0)
     roles=Dict(label=>(roles=Dict(),) for label in ("origin","prepared","left","right"))
@@ -118,6 +120,7 @@ end
     open_edges[(4,observe)]=T.SuccessorScope(Set([6]),T.proven,false,sources(4))
     open_model=T.PlanningModel(model.states,enabled,open_edges,observations,dependencies)
     @test isnothing(T.future_public_distinction(open_model,1,2,[]))
+    @test T.future_public_distinction(open_model,1,2,hidden).distinction.kind==:query
     ambiguous=merge(observations,Dict(6=>Set(["left","right"])))
     ambiguous_model=T.PlanningModel(model.states,enabled,edges,ambiguous,dependencies)
     @test isnothing(T.future_public_distinction(ambiguous_model,1,2,[]))
