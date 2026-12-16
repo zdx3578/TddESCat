@@ -12182,7 +12182,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
         raise ValueError("Unsupported projection horizon or guard repair contract")
     scalar_version = closure_session.get("scalar_work_version", 0)
     guard_cover_version = closure_session.get("numeric_guard_cover_version", 0)
-    if (any(type(v) is not int or v not in (0, 1) for v in (scalar_version, guard_cover_version))
+    if (type(scalar_version) is not int or scalar_version not in (0, 1, 2)
+            or type(guard_cover_version) is not int or guard_cover_version not in (0, 1)
             or guard_cover_version and not distinctions.version):
         raise ValueError("Unsupported numerical work or guard derivation contract")
     guard_readings = []

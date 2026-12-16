@@ -253,8 +253,19 @@ end
 """Count the actual claim mix in the existing read pass, without expanding any additional terms."""
 function append_forecast_reads!(plan_reads,claims)
     count_queries=role_count_queries=translations=0
+    # Consumers require event membership. Preserve first occurrence order and
+    # keep each individual claim's read sequence intact for proof recovery.
+    seen=Set{String}(plan_reads)
+    blocks=Base.IdSet{Any}()
     for q in claims
-        append!(plan_reads,q.reads)
+        if q.reads ∉ blocks
+            push!(blocks,q.reads)
+            for ref in q.reads
+                ref in seen && continue
+                push!(plan_reads,ref)
+                push!(seen,ref)
+            end
+        end
         channel=q.channel
         if startswith(channel,"count-") || startswith(channel,"count:") || channel=="count"
             count_queries+=1
@@ -1763,7 +1774,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     projected_prefix_version=get(session_contract,"projected_prefix_version",0)
     projected_prefix_version===0 || projected_prefix_version===1 || error("Unknown projected prefix contract")
     scalar_work_version=get(session_contract,"scalar_work_version",0)
-    scalar_work_version===0 || scalar_work_version===1 || error("Unknown scalar work contract")
+    scalar_work_version===0 || scalar_work_version===1 || scalar_work_version===2 || error("Unknown scalar work contract")
     compact_version=get(session_contract,"joint_distinction_version",0)
     compact_version===0 || compact_version===1 || error("Unsupported joint distinction contract")
     compact_distinction=action_comparison && compact_version==1
@@ -3116,7 +3127,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         changed && continue
         isempty(withdrawn_before_dispatch) || (decision_record["withdrawn_before_dispatch"]=copy(withdrawn_before_dispatch))
         empty!(withdrawn_before_dispatch)
-        scalar_work_version==1 && (decision_record["scalar_work"]=decision.scalar_work)
+        scalar_work_version>0 && (decision_record["scalar_work"]=decision.scalar_work)
         decision_digest = write_public_decision(rec.store,id * ".json",decision_record)
         stored_prediction=compact_effect_prediction(prediction,get(decision_record,"effect_declarations",()),decision_digest;claim_keys)
         receipt = receipt_dispatch_inputs(decision_record,decision_digest,rec.before_ref,prediction,arbitration.choice)

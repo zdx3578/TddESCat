@@ -409,15 +409,28 @@ function numeric_meaning(f)
         by=x->(length(x.code),x.code,x.ports,x.guard))
 end
 
-function sort_numeric_images(images)
+function sort_numeric_images(images,work=nothing)
     length(images) <= 1 && return images
+    if !isnothing(work) && work.version==2
+        # At equal codes the old printed expression is ordered by the printed
+        # port tuple and then the guard tuple. A complete tuple is prefix-free.
+        order=Tuple{Int,Int,String,String,String}[]
+        sizehint!(order,length(images))
+        for image in images
+            e=image.expression
+            ports=get!(() -> repr(e.ports),work.spellings,e.ports)
+            guard=get!(() -> repr(e.guard),work.spellings,e.guard)
+            push!(order,(length(e.guard),length(e.code),e.code,ports,guard))
+        end
+        return images[sortperm(order)]
+    end
     order = Tuple{Int,Int,String,String}[(length(e.guard),length(e.code),e.code,repr(e))
         for e in (image.expression for image in images)]
     return images[sortperm(order)]
 end
 
-# A single ordinary ranking owns this table. Nothing here becomes a claim,
-# a selected definition, or an input to subsequent rankings.
+# Only a bounded sample is serialized. V2 can reuse arithmetic after this
+# sample is full. Both the cache and diagnostics die with this ranking.
 const SCALAR_WORK_LIMIT=512
 mutable struct ScalarWork
     before::String
@@ -425,8 +438,17 @@ mutable struct ScalarWork
     results::Dict{Tuple,Tuple{Int,Union{Nothing,BigInt}}}
     rows::Vector{NamedTuple}
     bypassed::Int
+    version::Int
+    projections::IdDict{Any,MeterRoleProjection}
+    calls::Int
+    reused::Int
+    verified::Set{BigInt}
+    owners::Dict{Tuple,Tuple}
+    aliases::Int
+    spellings::Dict{Tuple,String}
+    competition::Vector{NamedTuple}
 end
-ScalarWork(before)=ScalarWork(before,Dict(),Dict(),NamedTuple[],0)
+ScalarWork(before,version=1)=ScalarWork(before,Dict(),Dict(),NamedTuple[],0,version,IdDict(),0,0,Set(),Dict(),0,Dict(),NamedTuple[])
 
 function scalar_read_columns(term)
     # The ith occurrence of x reads the ith port, including repeated names.
@@ -436,39 +458,63 @@ end
 
 function shared_scalar_value(binding,term,input,slots)
     work=binding.work
-    start_ns=time_ns()
-    if length(work.rows)>=SCALAR_WORK_LIMIT || ndigits(term.code;base=2)>128 ||
-            length(term.ports)>32 || sum(ncodeunits,term.ports;init=0)>1024
-        work.bypassed+=1
-        return scalar_value(term,input,slots)
-    end
+    sample=length(work.rows)<SCALAR_WORK_LIMIT
+    start_ns=sample ? time_ns() : UInt64(0)
+    bounded=ndigits(term.code;base=2)<=128 && length(term.ports)<=32 && sum(ncodeunits,term.ports;init=0)<=1024
+    (!sample || !bounded) && (work.bypassed+=1)
+    (!bounded || (!sample && work.version==1)) && return scalar_value(term,input,slots)
     columns=get!(() -> scalar_read_columns(term),work.columns,term)
     values=Tuple(isempty(name) ? input : get(slots,name,nothing) for name in columns)
-    # Only pure arithmetic is shared. Missing reads, positions and the full
-    # program (including port identities) participate in equality.
-    key=(term,values)
+    # The interpreter only uses the ordered sequence of read values. Keep
+    # every port name on the logical row for independent replay and revocation.
+    key=work.version==2 ? (term.code,values) : (term,values)
     old=get(work.results,key,nothing)
-    lookup_ns=time_ns()
+    work.calls+=1
+    checked=false
+    lookup_ns=sample ? time_ns() : UInt64(0)
     if isnothing(old)
         source=nothing
         raw=scalar_value(term,input,slots)
-        value_ns=time_ns()
-        work.results[key]=(length(work.rows)+1,raw)
+        value_ns=sample ? time_ns() : UInt64(0)
+        work.results[key]=(work.calls,raw)
+        work.version==2 && (work.owners[key]=term.ports)
     else
         source,raw=old
-        value_ns=lookup_ns
+        work.reused+=1
+        if work.version==2 && work.owners[key]!=term.ports
+            work.aliases+=1
+            if term.code ∉ work.verified
+                # The first cross-port use of each operation must pass direct
+                # execution with its own binding before this rank can reuse it.
+                isequal(raw,scalar_value(term,input,slots)) || error("Scalar projection changed its physical answer")
+                push!(work.verified,term.code)
+                checked=true
+            end
+        end
+        value_ns=sample && checked ? time_ns() : lookup_ns
     end
-    result=isnothing(raw) ? nothing : string(raw)
-    row=(;binding.action,binding.version,binding.port,binding.channel,binding.capacity,
-        code=string(term.code),term.ports,values,source,result)
-    push!(work.rows,(;row...,start_ns,lookup_ns,value_ns,stop_ns=time_ns()))
+    if sample
+        result=isnothing(raw) ? nothing : string(raw)
+        row=(;binding.action,binding.version,binding.port,binding.channel,binding.capacity,
+            code=string(term.code),term.ports,values,source,result)
+        work.version==2 && (row=merge(row,(;checked)))
+        push!(work.rows,(;row...,start_ns,lookup_ns,value_ns,stop_ns=time_ns()))
+    end
     return raw
 end
 
 function scalar_work_snapshot(work)
     evaluations=count(row->isnothing(row.source),work.rows)
     requests=length(work.rows)
-    return (;version=1,work.before,work.rows,work.bypassed,requests,evaluations,hits=requests-evaluations)
+    base=(;work.version,work.before,work.rows,work.bypassed,requests,evaluations,hits=requests-evaluations)
+    work.version==1 && return base
+    extra=requests+work.bypassed-work.calls
+    checks=length(work.verified)
+    physical=(;calls=work.calls+extra,unshared=extra,work.reused,work.aliases,checks,
+        evaluations=work.calls+extra-work.reused+checks,saved=work.reused-checks)
+    projection=projection_snapshot(work.projections)
+    route=projection.rejected>0 ? :recheck_components : projection.reused>0 ? :verified_projection : :no_repeated_projection
+    return merge(base,(;physical,projection,route,work.competition))
 end
 
 function numeric_successors(f,state,input;lower=0,upper=nothing,scalar_binding=nothing,instance=nothing)
@@ -515,7 +561,7 @@ function numeric_images(f,state,input;lower=0,upper=nothing,scalar_binding=nothi
         end
         push!(images,(;expression=syntax,value,applicable,reads=refs,definitions))
     end
-    return sort_numeric_images(images)
+    return sort_numeric_images(images,isnothing(scalar_binding) ? nothing : scalar_binding.work)
 end
 
 function scalar_images(rows,input,capacity)
@@ -790,7 +836,7 @@ end
 
 # A finite interpretation of currently readable operands. Geometry is relative
 # to the named port. Discrete membership is kept as separate components.
-function bound_numeric_state(n,family,frame,groups,members,action;meters=(),history=nothing,language=nothing)
+function bound_numeric_state(n,family,frame,groups,members,action;meters=(),history=nothing,language=nothing,work=nothing)
     state = numeric_state(n)
     features,slots = state.features,state.slots
     features["command"] = action["id"]
@@ -813,9 +859,15 @@ function bound_numeric_state(n,family,frame,groups,members,action;meters=(),hist
         family==:measurement && (slots[name]=v)
     end
     if !isnothing(language) && !isempty(language)
-        observed=group_by_shape(groups)
+        projection=if !isnothing(work) && work.version==2
+            get!(work.projections,(frame,groups,meters)) do
+                meter_role_projection(frame,groups,meters)
+            end
+        end
+        observed=isnothing(projection) ? group_by_shape(groups) : nothing
         for (name,role) in language
-            count=length(get(observed,role.template,()))
+            count=isnothing(projection) ? length(get(observed,role.template,())) :
+                projected_role_count!(projection,name,role.template)
             features[name]=count
             family==:count && (slots[name]=count)
         end

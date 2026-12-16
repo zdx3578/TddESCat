@@ -1,0 +1,66 @@
+using TddESCat, Test
+
+@testset "计量对象按数值和方向投影，保留外部同形对象" begin
+    T=TddESCat
+    for vertical in (false,true), reverse in (false,true), n in (0,3,7,10)
+        b=vertical ? T.Window(2,2,2,10) : T.Window(2,2,10,2)
+        binding=T.MeterBinding(T.MeterFace(b,0x05,0x00,"initial"),0x02,reverse,"calibrated")
+        frame=zeros(UInt8,20,20)
+        frame[b.y+1:b.y+b.height,b.x+1:b.x+b.width].=0x05
+        @test T.render_meter!(frame,binding,n)
+        if vertical
+            frame[3:5,16:17].=0x05
+        else
+            frame[16:17,3:5].=0x05
+        end
+        groups=T.public_components(frame)
+        language=Dict{String,NamedTuple}()
+        for i in (1,3,7,10), ink in (0x05,0x02)
+            w,h=vertical ? (2,i) : (i,2)
+            template=T.ColorCell[(x,y,ink) for x in 0:w-1 for y in 0:h-1]
+            language["$i-$ink"]=(;template)
+        end
+        language["alias"]=language["3-5"]
+        action=Dict("id"=>1)
+        meters=[binding]
+        work=T.ScalarWork("current",2)
+        run(w)=T.bound_numeric_state(n,:count,frame,groups,(),action;language,meters,work=w)
+        original=run(nothing)
+        @test run(work)==run(work)==original
+        @test original.slots["alias"]==1+(n==3)
+        proof=T.scalar_work_snapshot(work).projection
+        @test proof.rejected==0 && proof.verified==8
+        @test proof.covered==18 && proof.reused==10
+        # An incomplete component reader cannot invent a positive occurrence.
+        @test last(T.project_meter_template(T.meter_role_projection(frame,(),meters),
+            language[n==0 ? "10-2" : "$n-5"].template))==false
+        frame[2,2]=0x03
+        @test isempty(T.meter_role_projection(frame,groups,meters).displays)
+    end
+end
+
+@testset "跨角色只共享纯算术，输入发生分歧时重新求值" begin
+    T=TddESCat
+    work=T.ScalarWork("before",2)
+    binding=(;work,action=(1,-1,-1),version="model",channel="count",capacity=9,port=1)
+    function apply(code,ports,slots,input=2)
+        term=T.ScalarProgram(code,ports)
+        reading=T.shared_scalar_value(binding,term,input,slots)
+        @test isequal(reading,T.scalar_value(term,input,slots))
+        return reading
+    end
+    @test apply(5,("a","b"),Dict("a"=>5,"b"=>2))==3
+    @test apply(5,("x","y"),Dict("x"=>5,"y"=>2))==3 && work.rows[2].checked
+    @test apply(5,("x","y"),Dict("x"=>2,"y"=>5)) == -3
+    @test isnothing(apply(5,("a","absent"),Dict("a"=>5)))
+    @test apply(5,("a","a"),Dict("a"=>5))==0
+    @test apply(5,("a",),Dict("a"=>5))==3
+    for i in 1:520
+        apply(0,("v$i",),Dict("v$i"=>i%3))
+    end
+    s=T.scalar_work_snapshot(work)
+    @test length(s.rows)==T.SCALAR_WORK_LIMIT && s.bypassed==14
+    @test s.physical.calls==526 && s.physical.evaluations+s.physical.saved==526
+    @test s.physical.checks==2 && s.physical.aliases>510
+    @test s.rows[2].source==1 && isnothing(s.rows[3].source)
+end

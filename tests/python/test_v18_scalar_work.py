@@ -2,10 +2,31 @@
 from time import monotonic_ns
 from unittest import TestCase
 
-from scripts.v18_scalar_work import check_scalar_stream, replay_scalar, scalar_columns
+from scripts.v18_scalar_work import check_scalar_stream, check_scalar_summary, replay_scalar, scalar_columns
 
 
 class ScalarColumns(TestCase):
+    def test_aliases_share_only_equivalent_arithmetic(self):
+        rows = [dict(code="5", ports=[name, "b"], values=[3, 1], result="2",
+                     start_ns=i, lookup_ns=i, value_ns=i, stop_ns=i,
+                     source=1 if i else None, checked=i == 1) for i, name in enumerate(("a", "x", "y"))]
+        totals = check_scalar_stream(rows, 2)
+        self.assertEqual(totals["hits"], 2)
+        physical = dict(calls=3, unshared=0, reused=2, aliases=2, checks=1, saved=1, evaluations=2)
+        projection = dict(requests=3, covered=3, templates=1, verified=1, rejected=0, reused=2)
+        summary = dict(totals, rows=rows, version=2, physical=physical, projection=projection, bypassed=0,
+                       route="verified_projection", competition=[dict(total=9, expanded=2, deferred=7, disputed=1)])
+        self.assertEqual(check_scalar_summary(summary, totals)["physical"], physical)
+        for extra in (dict(physical=dict(physical, checks=0)), dict(projection=dict(projection, verified=0)),
+                      dict(route="recheck_components"), dict(competition=[dict(total=9, expanded=3, deferred=7, disputed=1)])):
+            with self.assertRaises(ValueError):
+                check_scalar_summary(dict(summary, **extra), totals)
+        for change in (dict(checked=False), dict(values=[1, 3], result="-2"), dict(source=None)):
+            with self.assertRaises(ValueError):
+                check_scalar_stream([rows[0], dict(rows[1], **change)], 2)
+        with self.assertRaises(ValueError):
+            check_scalar_stream(rows, 1)
+
     def test_ordered_and_implicit_columns(self):
         self.assertEqual(scalar_columns("17", []), ())
         self.assertEqual(scalar_columns("5", ["a"]), ("a", ""))

@@ -1,0 +1,90 @@
+# A projection belongs to one immutable proposal frame. We only share physical
+# counts. Ownership, guards, hypotheses and their evidence stay on every reader.
+mutable struct MeterRoleProjection
+    observed::Dict{MotionShape,Vector{MotionShape}}
+    displays::Vector{NamedTuple}
+    templates::Dict{MotionShape,Tuple{Int,Bool}}
+    names::Dict{String,Tuple{MotionShape,Int,Bool}}
+    requests::Int
+    covered::Int
+    rejected::Int
+end
+
+function meter_role_projection(frame,groups,meters)
+    displays=NamedTuple[]
+    for m in meters
+        b=m.face.box
+        m.face.fill!=m.blank && m.face.rim ∉ (m.face.fill,m.blank) || continue
+        n=read_meter(frame,m)
+        isnothing(n) && continue
+        push!(displays,(;binding=m,n,capacity=meter_length(b),thickness=meter_thickness(b)))
+    end
+    return MeterRoleProjection(group_by_shape(groups),displays,Dict(),Dict(),0,0,0)
+end
+
+# A historical template is a candidate only if it is exactly a homogeneous
+# rectangular component in the same orientation. Colours are learned bindings.
+function project_meter_template(plan,template)
+    actual=get(plan.observed,template,())
+    direct=length(actual)
+    (isempty(template) || isempty(plan.displays)) && return (direct,false)
+    ink=first(template)[3]
+    width=maximum(first,template)+1
+    height=maximum(c->c[2],template)+1
+    width*height==length(template) && all(enumerate(template)) do (i,c)
+        x,y=divrem(i-1,height)
+        c==(x,y,ink)
+    end || return (direct,false)
+    expected=Set{Pixel}()
+    matching=NamedTuple[]
+    for d in plan.displays
+        m=d.binding
+        ink in (m.face.fill,m.blank) || continue
+        b=m.face.box
+        length_axis,thickness=meter_axis(b)==1 ? (width,height) : (height,width)
+        thickness==d.thickness && length_axis<=d.capacity || continue
+        push!(matching,d)
+        filled=ink==m.face.fill
+        extent=filled ? d.n : d.capacity-d.n
+        extent==length_axis || continue
+        origin=filled==m.from_end ? d.capacity-extent : 0
+        push!(expected,meter_point(b,origin,0))
+    end
+    isempty(matching) && return (direct,false)
+    # Count unrelated equal shapes separately. Even two displays with identical
+    # dimensions must produce the same set of anchors as the component reader.
+    inside=Set{Pixel}()
+    for shape in actual
+        any(d->in_display(shape,d.binding),matching) && push!(inside,anchor(shape))
+    end
+    if expected!=inside
+        plan.rejected+=1
+        return (direct,false)
+    end
+    return (length(expected)+(direct-length(inside)),true)
+end
+
+function projected_role_count!(plan,name,template)
+    plan.requests+=1
+    old=get(plan.names,name,nothing)
+    if !isnothing(old) && (old[1]===template || old[1]==template)
+        count,verified=old[2],old[3]
+    else
+        count,verified=get!(() -> project_meter_template(plan,template),plan.templates,template)
+        plan.names[name]=(template,count,verified)
+    end
+    plan.covered+=verified
+    return count
+end
+
+function projection_snapshot(projections)
+    requests=covered=templates=verified=rejected=0
+    for p in values(projections)
+        requests+=p.requests
+        covered+=p.covered
+        templates+=length(p.templates)
+        verified+=count(last,values(p.templates))
+        rejected+=p.rejected
+    end
+    return (;requests,covered,templates,verified,rejected,reused=covered-verified)
+end

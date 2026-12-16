@@ -49,24 +49,31 @@ def replay_scalar(code, ports, values):
     return integer_program(int(code), iter(ports), slots.get(""), slots)
 
 
-def check_scalar_stream(rows):
+def check_scalar_stream(rows, version=1):
     """Replay every lookup from the start of this call, without a warm cache."""
     require(isinstance(rows, list) and len(rows) <= 512, "Unbounded scalar work")
-    first = {}
+    require(type(version) is int and version in (1, 2), "Unsupported arithmetic equivalence")
+    first, verified = {}, set()
     projection = evaluation = maintenance = last = 0
     for i, row in enumerate(rows, 1):
         code, ports, values = row["code"], row["ports"], row["values"]
         result = replay_scalar(code, ports, values)
         require(row["result"] == (None if result is None else str(result)),
                 "Scalar work recorded a clipped, missing or incorrect raw result")
-        key = code, tuple(ports), tuple(values)
+        key = (code, tuple(ports), tuple(values)) if version == 1 else (code, tuple(values))
         source = row["source"]
         require((source is None or natural(source)) and source == first.get(key),
                 "Scalar work did not use its first identical ordered input")
+        checked = False
+        if version == 2:
+            checked = source is not None and rows[source-1]["ports"] != ports and code not in verified
+            require(row.get("checked") is checked, "Missing or invented cross-port verification")
+            if checked:
+                verified.add(code)
         first.setdefault(key, i)
         start, lookup, value, stop = (row[k] for k in ("start_ns", "lookup_ns", "value_ns", "stop_ns"))
         require(all(natural(t) for t in (start, lookup, value, stop)) and
-                last <= start <= lookup <= value <= stop and (source is None or lookup == value),
+                last <= start <= lookup <= value <= stop and (source is None or checked or lookup == value),
                 "Scalar work intervals overlap or a lookup charged another evaluation")
         projection += lookup - start
         evaluation += value - lookup
@@ -77,30 +84,71 @@ def check_scalar_stream(rows):
                 wall_ns=projection+evaluation+maintenance)
 
 
+def check_scalar_summary(work, totals):
+    """Bounded rows are replayed. Beyond the sample only accounting identities are checkable."""
+    require(natural(work["bypassed"]) and all(natural(work[k]) and totals[k] == work[k]
+                                             for k in ("requests", "evaluations", "hits")),
+            "Unverified scalar work totals")
+    if work["version"] == 1:
+        return {}
+    physical, projection = work["physical"], work["projection"]
+    require(all(natural(physical[k]) for k in ("calls", "unshared", "reused", "aliases", "checks", "saved", "evaluations"))
+            and physical["calls"] == totals["requests"] + work["bypassed"]
+            and physical["unshared"] <= work["bypassed"]
+            and physical["checks"] <= physical["aliases"] <= physical["reused"]
+            and physical["saved"] == physical["reused"] - physical["checks"]
+            and physical["evaluations"] + physical["saved"] == physical["calls"]
+            and totals["hits"] <= physical["reused"] <= totals["hits"] + work["bypassed"] - physical["unshared"]
+            and totals["evaluations"] + physical["checks"] + physical["unshared"] <= physical["evaluations"],
+            "Scalar arithmetic accounting is inconsistent")
+    checks = sum(r["checked"] for r in work["rows"])
+    aliases = sum(r["source"] is not None and r["ports"] != work["rows"][r["source"]-1]["ports"]
+                  for r in work["rows"])
+    for field, observed in (("checks", checks), ("aliases", aliases)):
+        require(observed <= physical[field] <= observed + physical["reused"] - totals["hits"],
+                "Scalar reuse diverged from replayed rows")
+    require(all(natural(projection[k]) for k in ("requests", "covered", "templates", "verified", "rejected", "reused"))
+            and projection["verified"] + projection["rejected"] <= projection["templates"] <= projection["requests"]
+            and projection["verified"] + projection["reused"] == projection["covered"] <= projection["requests"],
+            "Meter projection accounting is inconsistent")
+    route = ("recheck_components" if projection["rejected"] else
+             "verified_projection" if projection["reused"] else "no_repeated_projection")
+    require(work["route"] == route, "Meter reuse did not follow its verification")
+    for row in work["competition"]:
+        require(all(natural(row[k]) for k in ("expanded", "total", "deferred", "disputed"))
+                and row["expanded"] + row["deferred"] == row["total"]
+                and row["disputed"] <= row["expanded"] and bool(row["expanded"]) == bool(row["disputed"]),
+                "Competition expansion lost declarations")
+    return dict(physical=physical, projection=projection, route=route, competition=work["competition"],
+                replayed=totals["requests"])
+
+
 def action_key(action):
     return action["id"], action.get("x", -1), action.get("y", -1)
 
 
 def checked_scalar_work(decision, prediction, event, version, *, prior=None, previous_action=None):
-    require(type(version) is int and version in (0, 1), "Unsupported scalar work protocol")
+    require(type(version) is int and version in (0, 1, 2), "Unsupported scalar work protocol")
     if not version:
         require("scalar_work" not in decision, "Unversioned scalar work")
         return None
     work = decision.get("scalar_work")
-    require(isinstance(work, dict) and type(work.get("version")) is int and work["version"] == 1 and
+    require(isinstance(work, dict) and type(work.get("version")) is int and work["version"] == version and
             work["before"] == decision["before_ref"] == event["before_ref"] and
             decision["action"] == event["action"], "Scalar work missing or from a different ranking")
     rows = work["rows"]
-    totals = check_scalar_stream(rows)
-    require(natural(work["bypassed"]) and all(natural(work[k]) and totals[k] == work[k]
-                                             for k in ("requests", "evaluations", "hits")),
-            "Unverified scalar work totals")
+    totals = check_scalar_stream(rows, version)
+    summary = check_scalar_summary(work, totals)
     elapsed = decision["timing_seconds"]["action_ranking"]
     require(type(elapsed) in (float, int) and isfinite(elapsed) and elapsed >= 0 and
             totals["wall_ns"] <= round(elapsed*1e9)+1 and
             (not rows or rows[-1]["stop_ns"]-rows[0]["start_ns"] <= round(elapsed*1e9)+1),
             "Scalar work exceeded its enclosing ranking")
     candidates = {action_key(c["action"]) for c in decision["candidates"]}
+    if version == 2:
+        compared = [tuple(r["action"]) for r in work["competition"]]
+        require(len(compared) == len(set(compared)) and set(compared) <= candidates,
+                "Competition work refers to a different ranking")
     selected = action_key(event["action"])
     observed = defaultdict(list)
     for i, row in enumerate(rows, 1):
@@ -156,6 +204,6 @@ def checked_scalar_work(decision, prediction, event, version, *, prior=None, pre
         bound.add(positions[0])
         queries.add(claim["query_ref"])
     sources = [rows[i-1]["source"] for i in bound if rows[i-1]["source"] is not None]
-    return dict(version=1, **totals, bypassed=work["bypassed"], bound_requests=len(bound),
+    return dict(version=version, **totals, **summary, bypassed=work["bypassed"], bound_requests=len(bound),
                 bound_hits=len(sources), paired_bound_hits=sum(i in bound for i in sources),
                 declared_queries=len(queries))

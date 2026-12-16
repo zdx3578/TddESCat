@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 from scripts.v14_public_prefix import effect_declaration_rows, live_cognitive_progress, read_public_file
-from scripts.v18_scalar_work import check_scalar_stream, natural
+from scripts.v18_scalar_work import check_scalar_stream, check_scalar_summary
 from scripts.v19_meter_roles import meter_input_sources
 from tests.bench.v14_computation_process import canonical
 
@@ -264,9 +264,9 @@ def cost_row(public, row, *, groups=None, predecessors=None):
     storage = decision.get("effect_declarations_storage")
     chunks = storage["chunks"] if storage else []
     work = decision["scalar_work"]
-    stream = check_scalar_stream(work["rows"])
-    if (work["version"] != 1 or work["before"] != row["before"] or not natural(work["bypassed"])
-            or any(not natural(work[k]) or work[k] != stream[k] for k in ("requests", "evaluations", "hits"))):
+    stream = check_scalar_stream(work["rows"], work["version"])
+    stream.update(check_scalar_summary(work, stream))
+    if work["before"] != row["before"]:
         raise ValueError("Unverified scalar ranking totals")
     return dict(event=row["event"], before=row["before"], action=evidence["action"],
                 motion=motion_evidence(decision, check, row["event"]),

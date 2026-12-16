@@ -1,0 +1,140 @@
+[
+  {
+    "step": 11,
+    "queries": 198094,
+    "raw": 600,
+    "events": 11,
+    "expanded": 2177458,
+    "v1": {
+      "terms": 6595,
+      "requests": 512,
+      "omitted": 1059,
+      "evaluations": 1169,
+      "warm_seconds": [
+        0.379564961,
+        0.356717903
+      ],
+      "mean_seconds": 0.368141432,
+      "bytes": [
+        132763616,
+        132760736
+      ]
+    },
+    "v2": {
+      "terms": 6595,
+      "requests": 512,
+      "omitted": 1059,
+      "evaluations": 23,
+      "warm_seconds": [
+        0.348326793,
+        0.318763645
+      ],
+      "mean_seconds": 0.333545219,
+      "bytes": [
+        117938848,
+        117940160
+      ],
+      "physical": {
+        "calls": 1571,
+        "unshared": 0,
+        "reused": 1551,
+        "aliases": 1446,
+        "checks": 3,
+        "evaluations": 23,
+        "saved": 1548
+      },
+      "projection": {
+        "requests": 969,
+        "covered": 627,
+        "templates": 17,
+        "verified": 15,
+        "rejected": 0,
+        "reused": 612
+      },
+      "route": "verified_projection",
+      "competition": [
+        {
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "total": 198094,
+          "expanded": 6064,
+          "deferred": 192030,
+          "disputed": 7
+        }
+      ],
+      "replayed": 512
+    }
+  },
+  {
+    "step": 12,
+    "queries": 189348,
+    "raw": 0,
+    "events": 12,
+    "expanded": 2270752,
+    "v1": {
+      "terms": 6304,
+      "requests": 512,
+      "omitted": 939,
+      "evaluations": 1047,
+      "warm_seconds": [
+        0.487000926,
+        0.360211958
+      ],
+      "mean_seconds": 0.42360644199999997,
+      "bytes": [
+        139875776,
+        139866848
+      ]
+    },
+    "v2": {
+      "terms": 6304,
+      "requests": 512,
+      "omitted": 939,
+      "evaluations": 14,
+      "warm_seconds": [
+        0.323427719,
+        0.324726912
+      ],
+      "mean_seconds": 0.32407731549999996,
+      "bytes": [
+        125486664,
+        125491560
+      ],
+      "physical": {
+        "calls": 1451,
+        "unshared": 0,
+        "reused": 1440,
+        "aliases": 1344,
+        "checks": 3,
+        "evaluations": 14,
+        "saved": 1437
+      },
+      "projection": {
+        "requests": 969,
+        "covered": 627,
+        "templates": 17,
+        "verified": 15,
+        "rejected": 0,
+        "reused": 612
+      },
+      "route": "verified_projection",
+      "competition": [
+        {
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "total": 189348,
+          "expanded": 220,
+          "deferred": 189128,
+          "disputed": 2
+        }
+      ],
+      "replayed": 512
+    }
+  }
+]

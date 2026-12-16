@@ -418,10 +418,15 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         expected=isnothing(part) ? nothing : part.expected
         expression=isnothing(part) ? nothing : get(part,:expression,nothing)
         options=isnothing(images) ? [(;expression,value=expected)] : images
+        common_reads=isnothing(part) ? String[] : get(part,:reads,String[])
         alternatives=map(options) do outcome
+            local_reads=get(outcome,:reads,nothing)
+            if !isnothing(local_reads) && all(in(common_reads),local_reads)
+                local_reads=nothing
+            end
             (;expression=outcome.expression,value=outcome.value,
                 encoding=effect_expression_encoding(outcome.expression,scope.definition_memo),
-                applicability=get(outcome,:applicable,proven),reads=get(outcome,:reads,nothing),
+                applicability=get(outcome,:applicable,proven),reads=local_reads,
                 definitions=union(rule.references,get(outcome,:definitions,())))
         end
         operand=operands[slot]
@@ -448,7 +453,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
             isnothing(training) || isempty(training.evidence) ? evidence_source :
                 merge(evidence_source,(ancestor_evidence=training.evidence,))
         end
-        reads=isnothing(part) ? String[] : get(part,:reads,String[])
+        reads=common_reads
         isnothing(training) || isempty(training.reads) || (reads=union(reads,training.reads))
         return (;slot,channel,slice,witness,scoped,operand,alternatives,output_reads,output_count_reads,output_origin,
             joint_prediction=isnothing(part) ? nothing : get(part,:joint_prediction,nothing),
@@ -668,43 +673,47 @@ independent_effect_port(q) = get(q,:independent_port,
     !isnothing(get(q,:source_slice,nothing)) && !isnothing(get(q,:binding,nothing)))
 
 # All claims in one action ranking share the public context. A channel
-# whose only assertions are for one integer has a zero worst-case split:
-# that value satisfies every assertion. Even removing contradictory
-# identities can only leave a subset. Keep the original identity table
-# for all other channels, including their abstentions.
-function observe_ranking_answer!(answers,q)
-    isnothing(q.holds) && return
-    if q.holds===true && q.value isa Int
-        prior=get!(answers,q.channel,q.value)
-        !isnothing(prior) && prior!=q.value && (answers[q.channel]=nothing)
-    else
-        answers[q.channel]=nothing
-    end
-    return nothing
-end
-
+# with only integer exclusions can choose the unseen outcome. One positive
+# value is compatible with every exclusion except a denial of that value.
+# Removing contradictory identities only removes constraints. A conflict
+# reopens the entire channel, including prior abstentions.
 function disputed_ranking_channels(forecasts)
-    answers=Dict{String,Union{Int,Nothing}}()
-    for group in forecasts
-        foreach(q->observe_ranking_answer!(answers,q),group.claims)
+    asserted=Dict{String,Int}()
+    excluded=Set{Tuple{String,Int}}()
+    disputed=Set{String}()
+    for group in forecasts, q in group.claims
+        (isnothing(q.holds) || q.channel in disputed) && continue
+        if !(q.value isa Int)
+            push!(disputed,q.channel)
+        elseif q.holds
+            prior=get!(asserted,q.channel,q.value)
+            (prior!=q.value || (q.channel,q.value) in excluded) && push!(disputed,q.channel)
+        else
+            get(asserted,q.channel,nothing)==q.value && push!(disputed,q.channel)
+            push!(excluded,(q.channel,q.value))
+        end
     end
-    return Set{String}(channel for (channel,value) in answers if isnothing(value))
+    return disputed
 end
 
-function record_disputed_statement!(domains,q)
-    statements=get(domains,q.channel,nothing)
-    isnothing(statements) || record_statement!(statements,q.definition,q)
-    return nothing
-end
-
-function ranking_disagreement(forecasts)
+function ranking_disagreement(forecasts;work=nothing,action=nothing)
     channels=disputed_ranking_channels(forecasts)
-    isempty(channels) && return 0
     domains=Dict(c=>Dict{String,Union{Nothing,Tuple{Any,Any}}}() for c in channels)
-    for group in forecasts
-        foreach(q->record_disputed_statement!(domains,q),group.claims)
+    expanded=0
+    if !isempty(channels)
+        for group in forecasts, q in group.claims
+            statements=get(domains,q.channel,nothing)
+            isnothing(statements) && continue
+            record_statement!(statements,q.definition,q)
+            expanded+=1
+        end
     end
-    return worst_disagreement(domains)
+    if !isnothing(work) && work.version==2
+        total=sum(length(g.claims) for g in forecasts;init=0)
+        push!(work.competition,(;action=action_key(action),total,expanded,deferred=total-expanded,
+            disputed=length(channels)))
+    end
+    return isempty(channels) ? 0 : worst_disagreement(domains)
 end
 
 function public_action_candidates(observation, max_action_coordinates;object_probes=false,regions=nothing)
@@ -1121,7 +1130,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         elseif isnothing(chosen) && action["id"] == 6 && last(history) == 6
             priority += 1
         end
-        separation = ranking_disagreement(forecasts)
+        separation = ranking_disagreement(forecasts;work=shared_work,action)
         effect_rechecks=isempty(pending_choices) ? () :
             effect_choice_rechecks(knowledge.dependencies,pending_choices,rechecked_queries,chosen;
                 complete_uses=complete_effect_choices,revision_inputs)
@@ -1136,8 +1145,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     # Every candidate reads the same frontier during this ranking. The
     # callable returned below creates no shared state for later evaluations.
     numeric_cache = IdDict{ScalarFrontier,Dict{Any,NamedTuple}}()
-    scalar_work_version in (0,1) || error("Unknown ordinary scalar work version")
-    work=scalar_work_version==1 ? ScalarWork(before) : nothing
+    scalar_work_version in (0,1,2) || error("Unknown ordinary scalar work version")
+    work=scalar_work_version>0 ? ScalarWork(before,scalar_work_version) : nothing
     judged = [evaluate_action(action,numeric_cache,work) for action in values.actions]
     sort!(judged;by=row->row.rank,alg=Base.Sort.MergeSort)
     decision=(;ranked=judged,values.click_count,values.groups,values.enclosure,evaluate_action,

@@ -773,7 +773,9 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         end
         n = operand.value
         guard_instance=visibility==model.visibility ? operand.instance : nothing
-        state = bound_numeric_state(n,model.family,before,groups,operand.members,action;meters,history,language=model.numeric.role_language)
+        work=numeric_cache isa NamedTuple && numeric_cache.work.before==before_ref ? numeric_cache.work : nothing
+        state = bound_numeric_state(n,model.family,before,groups,operand.members,action;meters,history,
+            language=model.numeric.role_language,work)
         if trial_consensus_only
             expected=numeric_consensus(numeric_successors(model.numeric,state,n;upper=operand.capacity,instance=guard_instance))
             return merge(bound_quantity_fragment(model,operand,meters),(;expected))
