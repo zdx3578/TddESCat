@@ -115,11 +115,25 @@ function same_distinction_readers(science)
     return all(s->key(s)==original,science)
 end
 
-function comparable_action_scores(rows; tradeoffs=false,compact=false)
+function comparable_action_scores(rows; tradeoffs=false,compact=false,finite_route=false)
     goals=[r.goal for r in rows]
     science=[r.science for r in rows]
     comparable_goals=all(g->!isnothing(g) && !isnothing(g.guaranteed) && g.domain==first(goals).domain,goals)
     comparable_science=all(s->!isnothing(s) && s.status==:compared && s.domain==first(science).domain,science)
+    if finite_route
+        # Service and proof eligibility have already frozen the comparison
+        # scope. Never let an exploratory gain displace a shorter guarantee.
+        comparable_goals && return (;unit=:guaranteed_actions,values=[-g.guaranteed for g in goals])
+        any(!isnothing,goals) && return nothing
+        if comparable_science
+            bounds=joint_read_bound.(science)
+            if any(b->b.guaranteed>0,bounds)
+                # The census is shared, so minimizing the worst pair upper
+                # bound and maximizing exact log2 gain give the same order.
+                return (;unit=:worst_remaining_fraction,values=[-b.worst//b.population for b in bounds])
+            end
+        end
+    end
     if tradeoffs && comparable_goals && comparable_science
         steps=[g.guaranteed for g in goals]
         exclusions=[s.guaranteed for s in science]
@@ -372,7 +386,7 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             row
         end
         measured=comparable_action_scores(rows;tradeoffs=get(comparison_inputs,:tradeoffs,false),
-            compact=get(comparison_inputs,:compact,false))
+            compact=get(comparison_inputs,:compact,false),finite_route=get(comparison_inputs,:finite_route,false))
         if !isnothing(measured)
             scores=measured.values
         elseif any(r->!isnothing(r.goal) || !isnothing(r.science),rows)
@@ -381,6 +395,12 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
         unit=isnothing(measured) ? :fair_service : measured.unit
         # The final order uses the complete command, including coordinates.
         comparison=(;scope,scopes,unit,rows,unknown=[r.action for r in rows if isnothing(r.goal) && isnothing(r.science)])
+        if get(comparison_inputs,:finite_route,false)
+            bounds=[joint_read_bound(r.science) for r in rows]
+            best=maximum(scores)
+            tied=[r.action for (r,v) in zip(rows,scores) if v==best]
+            comparison=merge(comparison,(;finite_route=(;bounds,tied)))
+        end
         get(comparison_inputs,:protect,false) && (comparison=merge(comparison,(;opportunities)))
     end
     order=sortperm(eachindex(keys_in_order);by=i->(-scores[i],-counts[keys_in_order[i]],keys_in_order[i]))
@@ -506,7 +526,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,control_index=nothing,
                           literal_worker=nothing,literal_available=nothing,receipt_goal=nothing,
                           projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
-                          action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,
+                          action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,finite_route=false,
                           protect_opportunities=false,joint_service=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
                           construction_offers=(),window_history=nothing,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
     experiment_deadline_version===0 || (experiment_deadline_version===1 && protect_opportunities &&
@@ -1107,7 +1127,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         any(p->p.question in round_ready && unexplored_command_offer(p),available)
     comparison_inputs=(;preservation,preservation_feedback_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
-        coverage_start,compact=compact_distinction,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
+        coverage_start,compact=compact_distinction,finite_route,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
         remaining=remaining_actions,experiment_deadline_version,joint_service)
     ranked_group=select_action_group(available,selection,round_ready,service_index,comparison_inputs)
     history_review=nothing

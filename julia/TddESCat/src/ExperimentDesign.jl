@@ -136,6 +136,30 @@ function joint_distinction_certificate(records,reader_contracts;before_ref,actio
     return merge(inputs,(;status=:compared,branches,unread_models=whole_unread ? census : String[],conditional,guaranteed))
 end
 
+"""Worst-case information for a single frozen, jointly readable command.
+
+The exact log2 argument is persisted instead of a rounded floating score.
+Absent an independently certified control partition, all model pairs
+can still disagree on control. The resulting pair bound is conservative.
+"""
+function joint_read_bound(cert)
+    isnothing(cert) && return nothing
+    cert.status==:compared || return (;status=cert.status)
+    census=cert.domain.census
+    n=length(census)
+    n>=2 && allunique(census) || error("Missing joint model identity")
+    sizes=hasproperty(cert,:survivor_graph) ? length.(cert.survivor_graph.terminals) :
+        [length(b.members) for b in cert.branches]
+    !isempty(sizes) && all(k->0<k<=n,sizes) || error("No consistent joint answer")
+    readable=maximum(sizes)
+    unread=any(c->!c.required,cert.readers)
+    cert.unread_models==(unread ? census : String[]) || error("Missing unread joint outcome")
+    worst=unread ? n : readable
+    (n-worst,n-readable)==(cert.guaranteed,cert.conditional) || error("Incorrect exclusion count")
+    return (;status=:compared,population=n,worst,guaranteed=n-worst,readable,unread,
+        worst_pairs_upper=binomial(worst,2),bits_log2=[n,worst],additional_commands=1)
+end
+
 function literal_prediction_cases(request)
     request.premise.comparison==:distinguish_concrete_effects && get(request,:window,nothing)==:final &&
         get(request,:phase,nothing)==-1 || return nothing

@@ -3597,7 +3597,7 @@ def record_control_scope_outcomes(tallies, results, decision, prior):
 
 def checked_condition_comparison(decision,event,prior,receipt,*,preceding_control=None,decision_at=None,prediction=None):
     from tests.bench.check_real_public import checked_joint_distinction, compatible_readers
-    compact = (decision.get("task_arbitration") or {}).get("joint_distinction_version") == 1
+    compact = (decision.get("task_arbitration") or {}).get("joint_distinction_version") in (1, 2)
     from tests.bench.v14_numeric_process import components
 
     trial=decision.get("effect_comparison") or {}
@@ -12620,7 +12620,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if type(preparation_version) is not int or preparation_version not in (1,2,3,4,5):
         raise ValueError("Unsupported effect preparation contract")
     joint_version=closure_session.get("joint_distinction_version",0)
-    if type(joint_version) is not int or joint_version not in (0,1):
+    if type(joint_version) is not int or joint_version not in (0,1,2):
         raise ValueError("Unsupported joint distinction contract")
     literal_distinction_version=closure_session.get("literal_distinction_version",0)
     if type(literal_distinction_version) is not int or literal_distinction_version not in (0,1):

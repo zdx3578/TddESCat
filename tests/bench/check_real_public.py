@@ -755,7 +755,7 @@ def checked_comparison_rows(groups, leaders, ready, arbitration):
             ids = sorted({p["scientific_question"] for p in groups[key] if p["question"] in ready
                           and p.get("scientific_question") in domains and domains[p["scientific_question"]] == domains[original]})
             science = checked_joint_distinction([registry[k] for k in ids], registry[original],
-                                                compact=arbitration.get("joint_distinction_version") == 1)
+                                                compact=arbitration.get("joint_distinction_version") in (1, 2))
         goal = lead.get("root_consequence")
         if goal is not None:
             if tuple(goal["action"]) != key or goal["domain"]["goal_ref"] != lead["subject"][0]:
@@ -781,11 +781,41 @@ def checked_comparison_rows(groups, leaders, ready, arbitration):
     return rows
 
 
-def comparison_scores(rows, scores, *, tradeoffs=False, compact=False):
+def joint_read_bound(cert):
+    if cert is None:
+        return None
+    if cert["status"] != "compared":
+        return dict(status=cert["status"])
+    census = cert["domain"]["census"]
+    n = len(census)
+    graph = cert.get("survivor_graph")
+    sizes = [len(m) for m in graph["terminals"]] if graph else [len(b["members"]) for b in cert["branches"]]
+    if n < 2 or n != len(set(census)) or not sizes or min(sizes) < 1 or max(sizes) > n:
+        raise ValueError("Invalid joint alternative set")
+    unread = not all(c["required"] for c in cert["readers"])
+    worst = max(sizes + [len(cert["unread_models"])])
+    if (cert["unread_models"] != (census if unread else []) or cert["guaranteed"] != n-worst or
+            cert["conditional"] != n-max(sizes)):
+        raise ValueError("Incorrect readable or guaranteed reduction")
+    return dict(status="compared", population=n, worst=worst, guaranteed=n-worst, readable=max(sizes),
+                unread=unread, worst_pairs_upper=worst*(worst-1)//2, bits_log2=[n, worst], additional_commands=1)
+
+
+def comparison_scores(rows, scores, *, tradeoffs=False, compact=False, finite_route=False):
     goals = [r["goal"] for r in rows]
     science = [r["science"] for r in rows]
     comparable_goals = all(g is not None and g["guaranteed"] is not None and g["domain"] == goals[0]["domain"] for g in goals)
     comparable_science = all(s is not None and s["status"] == "compared" and s["domain"] == science[0]["domain"] for s in science)
+    if finite_route:
+        from fractions import Fraction
+        if comparable_goals:
+            return "guaranteed_actions", [-g["guaranteed"] for g in goals]
+        if any(g is not None for g in goals):
+            return "fair_service", [0] * len(rows)
+        if comparable_science:
+            bounds = [joint_read_bound(s) for s in science]
+            if any(r["guaranteed"] for r in bounds):
+                return "worst_remaining_fraction", [-Fraction(r["worst"], r["population"]) for r in bounds]
     if tradeoffs and comparable_goals and comparable_science:
         pairs = [(g["guaranteed"], s["guaranteed"]) for g, s in zip(goals, science, strict=True)]
         frontier = [int(not any(b != a and b[0] <= a[0] and b[1] >= a[1] for b in pairs)) for a in pairs]
@@ -1004,7 +1034,8 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
     if comparison:
         rows = checked_comparison_rows(groups, leaders, ready, arbitration)
         unit, scores = comparison_scores(rows, scores, tradeoffs=arbitration["action_comparison_version"] >= 2,
-                                         compact=arbitration.get("joint_distinction_version") == 1)
+                                         finite_route=arbitration.get("joint_distinction_version") == 2,
+                                         compact=arbitration.get("joint_distinction_version") in (1, 2))
     order = sorted(range(len(keys)), key=lambda i: (-scores[i], -counts[keys[i]], keys[i]))
     review = checked_preserving_choice(rows, order, counts, leaders, offers, ready, arbitration) if protected else None
     winner = tuple(review["winner"]) if review else keys[order[0]]
@@ -1016,6 +1047,10 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
         expected = dict(scope=scope, scopes=scopes, unit=unit, rows=rows,
                         unknown=[r["action"] for r in rows if r["goal"] is None and r["science"] is None],
                         winner=list(winner), reason=reason)
+        if arbitration.get("joint_distinction_version") == 2:
+            best = max(scores)
+            expected["finite_route"] = dict(bounds=[joint_read_bound(r["science"]) for r in rows],
+                                            tied=[r["action"] for r, score in zip(rows, scores) if score == best])
         if protected:
             expected.update(opportunities=constraints)
         if schedule:

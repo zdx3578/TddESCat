@@ -122,7 +122,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "revision_service_version"=>4,"context_source_version"=>1,"request_order_version"=>1,
                 "joint_count_reads_version"=>1,"rebound_refinement_version"=>1,
                 "policy_conflict_refinement_version"=>3,"effect_preparation_version"=>5,
-                "literal_distinction_version"=>1,"joint_distinction_version"=>1,"service_vote_version"=>1,"role_binding_version"=>4,"click_binding_version"=>1))
+                "literal_distinction_version"=>1,"joint_distinction_version"=>2,"service_vote_version"=>1,"role_binding_version"=>4,"click_binding_version"=>1))
         end
         if !isempty(prior.trials)
             prepared = Base.invokelatest(TddESCat.online_learn!,knowledge,config,store,prior.pairs,ROOT)

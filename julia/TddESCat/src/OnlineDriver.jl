@@ -166,8 +166,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         error("Unsupported meter activation contract")
     meter_activation=frozen ? 0 : meter_activation_version
     compact_version=get(session_contract,"joint_distinction_version",0)
-    compact_version===0 || compact_version===1 || error("Unsupported joint distinction contract")
-    compact_distinction=action_comparison && compact_version==1
+    compact_version===0 || compact_version===1 || compact_version===2 || error("Unsupported joint distinction contract")
+    compact_distinction=action_comparison && compact_version>=1
     public_goal_binding_version=get(session_contract,"public_goal_binding_version",0)
     public_goal_binding_version===0 || public_goal_binding_version===1 || error("Unknown public goal binding version")
     bind_public_goals=action_comparison && action_comparison_version==3 && public_goal_plan_version==3 &&
@@ -813,7 +813,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             control_index=scoped_control_ranking ? knowledge.dependencies : nothing,
             literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing,
             receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing,
-            compatible_service_votes,receipt_frontier_routes,action_comparison,compact_distinction,action_tradeoffs=action_comparison_version>=2,
+            compatible_service_votes,receipt_frontier_routes,action_comparison,compact_distinction,
+            finite_route=action_comparison && compact_version==2,action_tradeoffs=action_comparison_version>=2,
             protect_opportunities=action_comparison && action_comparison_version==3,remaining_actions=remaining,
             joint_service=!frozen && revision_service_version>=3,
             control_collection,construction_offers,window_history,preservation,preservation_feedback_version,
