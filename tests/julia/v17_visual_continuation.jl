@@ -102,6 +102,28 @@ end
         nothing,nothing,nothing;common...,service=active,spatial_start_version=1).spatial_starts)
     @test isempty(T.task_arbitration(item,with_continuation,nothing,nothing,same_command;
         common...,service=active,spatial_start_version=1).spatial_starts)
+    point=observation.frontier
+    failed=(;point,admitted=false,event="rejected",signature=1,proofs=[["rejected"]])
+    conditions=(judgment=:unknown,signature=2,occurrences=[failed],sample_events=["rejected"],reads=["rejected"])
+    contact=(;point,conditions,selected_at=scope.before_ref)
+    retry=merge(observation,(;reason="experiment_on_contact_relation",reads=["rejected",scope.before_ref],contact))
+    pending=(action=act(4),origin=scope.before_ref,question=:reproduce_response,mode=:sequential)
+    dispatch(s=retry,c=pending,v=2)=T.task_arbitration(item,s,nothing,nothing,same_command;
+        common...,confirmation=c,spatial_start_version=v)
+    attempt=dispatch()
+    @test attempt.choice.source==:spatial && !attempt.choice.control
+    @test attempt.choice.contact_retry.source=="rejected"
+    @test only(p.question for p in attempt.candidates if p.source==:repeat_confirmation) ∉ attempt.served
+    @test isempty(dispatch(retry,pending,1).spatial_starts)
+    for c in (merge(pending,(mode=:revisit,)),merge(pending,(origin="older",)),
+              merge(pending,(question=:distinguish_history_response,)))
+        @test isempty(dispatch(retry,c).spatial_starts)
+    end
+    for change in ((signature=1,),(judgment=:blocked,),(occurrences=[merge(failed,(admitted=true,))],),
+                   (occurrences=[merge(failed,(point=(8,9),))],),(reads=String[],))
+        altered=merge(retry,(contact=merge(contact,(conditions=merge(conditions,change),)),))
+        @test isempty(dispatch(altered).spatial_starts)
+    end
     resumed=T.task_arbitration(item,with_continuation,nothing,nothing,same_command;common...,service=active)
     @test resumed.choice.action==act(1)
     @test resumed.visual_continuations==[resumed.choice.question]

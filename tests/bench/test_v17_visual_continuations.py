@@ -13,6 +13,38 @@ from tests.bench.check_real_public import frozen_history_priority, frozen_offer_
 
 
 class VisualPreparationTest(unittest.TestCase):
+    def test_retry_only_defers_first_repetition_after_changed_rejected_contact(self):
+        from scripts.v14_public_validation import checked_spatial_starts, contact_retry_witness
+
+        point=[5,6]
+        reason="experiment_on_contact_relation"
+        rejection=dict(event="blocked",point=point,admitted=False,signature=2,proofs=[["blocked","prior"]])
+        conditions=dict(judgment="unknown",signature=3,occurrences=[rejection],sample_events=["blocked"],reads=["blocked"])
+        model=dict(reason=reason,id=3,role=[1,6],destination=[2,6],frontier=point,reads=["blocked","changed"],
+                   contact=dict(point=point,selected_at="changed",conditions=conditions))
+        known={"prior","blocked","changed"}
+        retry=contact_retry_witness(model,"changed",known)
+        self.assertEqual(retry,dict(before="changed",source="blocked",point=point,prior=2,current=3))
+        offer=dict(source="spatial",control=False,action=dict(id=3),reason=reason,question="probe",
+                   ready=True,subject=[reason,point],contact_retry=retry)
+        repeat=dict(source="repeat_confirmation",action=dict(id=1),question="confirm",
+                    subject=["changed","reproduce_response","sequential"])
+        arb=dict(spatial_start_version=2,spatial_starts=["probe"],candidates=[offer,repeat],ready=["probe","confirm"])
+        decision=dict(before_ref="changed",task_arbitration=arb,spatial_baseline=model)
+        prior=dict(available_actions=[1,3])
+        checked_spatial_starts(decision,prior,known,2)
+        self.assertEqual(frozen_history_priority(arb),{"probe"})
+        for subject in (["other","reproduce_response","sequential"],["changed","reproduce_response","revisit"],
+                        ["changed","distinguish_history_response","sequential"]):
+            with self.assertRaises(ValueError):
+                frozen_history_priority(dict(arb,candidates=[offer,dict(repeat,subject=subject)]))
+        with self.assertRaises(ValueError):
+            checked_spatial_starts(decision,prior,known-{"prior"},2)
+        for changed in (dict(rejection,signature=3),dict(rejection,admitted=True),dict(rejection,point=[5,7])):
+            conditions["occurrences"]=[changed]
+            with self.assertRaises(ValueError):
+                checked_spatial_starts(decision,prior,known,2)
+
     def test_start_experiments_require_a_prior_role_and_yield_to_commitments(self):
         from scripts.v14_public_validation import checked_spatial_starts
 

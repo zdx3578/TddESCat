@@ -466,6 +466,27 @@ function spatial_start_candidate(p)
     return p.reason in ("experiment_on_unknown_visual_effect","experiment_on_contact_relation")
 end
 
+# A rejected contact is an experiment again only after an observable change.
+# A proposal to repeat the immediately preceding action has not yet paid for
+# a second observation. It must not silently divert the retry to a third action.
+function contact_retry_witness(spatial,scope)
+    spatial.reason=="experiment_on_contact_relation" || return nothing
+    contact=get(spatial,:contact,nothing)
+    before=get(something(scope,(;)),:before_ref,nothing)
+    (isnothing(contact) || isnothing(before) || contact.point!=spatial.frontier ||
+        contact.selected_at!=before || before ∉ spatial.reads) && return nothing
+    conditions=contact.conditions
+    conditions.judgment==:unknown || return nothing
+    for row in conditions.occurrences
+        if !row.admitted && row.point==contact.point && row.signature!=conditions.signature &&
+                row.event!=before && row.event in conditions.sample_events && row.event in conditions.reads &&
+                row.event in spatial.reads && !isempty(row.proofs)
+            return (;before,source=row.event,point=row.point,prior=row.signature,current=conditions.signature)
+        end
+    end
+    return nothing
+end
+
 function task_arbitration(item,spatial,intervention,relation,experiment;
                           program,continuing_contact,conditional,object_probes,policy=nothing,
                           continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
@@ -779,6 +800,10 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
         add(:spatial,action,spatial.reason,subject;identity,
             control,contrast=observe_frontier || !isnothing(spatial_use) && !control)
+        if spatial_start_version==2 && !control
+            retry=contact_retry_witness(spatial,science_scope)
+            isnothing(retry) || (proposals[end]=merge(last(proposals),(contact_retry=retry,)))
+        end
         observe_frontier || bind_control_use(spatial_use;origin=spatial)
         if !isnothing(continuation)
             continuation.previous.event==get(something(science_scope,(;)),:before_ref,nothing) &&
@@ -1040,16 +1065,21 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     active_science=Set(vote_domain(p) for p in available if hasproperty(p,:scientific_question) && p.question in round_ready)
     union!(round_ready,(p.question for p in available if hasproperty(p,:scientific_question) && vote_domain(p) in active_science))
     priority=isempty(history_continuations) ? history_starts : history_continuations
-    spatial_start_version in (0,1) || error("Unknown spatial experiment start contract")
+    spatial_start_version in (0,1,2) || error("Unknown spatial experiment start contract")
     spatial_starts=Set{String}()
-    if spatial_start_version==1 && isempty(priority) && isempty(branch_continuations)
+    if spatial_start_version>=1 && isempty(priority) && isempty(branch_continuations)
         union!(spatial_starts,(p.question for p in available if spatial_start_candidate(p)))
     end
     visual_service=isempty(visual_continuations) ? spatial_starts : visual_continuations
     if isempty(priority) && !isempty(visual_service) && issubset(branch_continuations,visual_continuations)
         commands=Set(action_key(p.action) for p in available if p.question in visual_service)
+        retries=Set(p.contact_retry.before for p in available if p.question in visual_service && hasproperty(p,:contact_retry))
         function explicit_control(p)
-            return p.source==:repeat_confirmation || p.control && (p.source!=:base ||
+            if p.source==:repeat_confirmation
+                return !(spatial_start_version==2 && p.subject[1] in retries &&
+                    p.subject[2]==:reproduce_response && p.subject[3]==:sequential)
+            end
+            return p.control && (p.source!=:base ||
                 get(p,:conditional_control,false) || hasproperty(p,:receipt_goal))
         end
         conflicting=any(p->p.question in round_ready && action_key(p.action) ∉ commands && explicit_control(p),available)

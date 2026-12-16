@@ -1405,7 +1405,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;coverage_service_version,arbitration.coverage_start))
             end
-            if spatial_start_version==1
+            if spatial_start_version>=1
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;spatial_start_version,arbitration.spatial_starts))
             end

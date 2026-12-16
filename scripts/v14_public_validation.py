@@ -5181,11 +5181,44 @@ def checked_visual_continuations(decision, event, previous_event, prior, confirm
     return expected
 
 
+def contact_retry_witness(model, before, known):
+    """Locate the earlier rejection in the frozen observations of this same point."""
+    contact=model.get("contact") or {}
+    reads=set(model.get("reads",()))
+    if (model.get("reason")!="experiment_on_contact_relation" or not contact or not before or
+            contact.get("point")!=model.get("frontier") or contact.get("selected_at")!=before or
+            before not in reads or not reads<=known):
+        return None
+    conditions=contact.get("conditions") or {}
+    now=conditions.get("signature")
+    if conditions.get("judgment")!="unknown" or type(now) is not int:
+        return None
+    for row in conditions.get("occurrences",()):
+        source=row.get("event")
+        if (row.get("admitted") is False and row.get("point")==contact["point"] and
+                type(row.get("signature")) is int and row["signature"]!=now and
+                source!=before and source in reads and source in conditions.get("sample_events",()) and
+                source in conditions.get("reads",()) and row.get("proofs") and
+                all(set(proof)<=known for proof in row["proofs"])):
+            return dict(before=before,source=source,point=contact["point"],prior=row["signature"],current=now)
+    return None
+
+
 def checked_spatial_starts(decision, prior, known, version):
     arb=decision.get("task_arbitration") or {}
     reported=arb.get("spatial_start_version",0)
     if (type(reported) is not int or reported!=version or bool(version)!=("spatial_starts" in arb)):
         raise ValueError("Spatial experiment start protocol changed at dispatch")
+    for p in arb.get("candidates",()):
+        if "contact_retry" not in p:
+            continue
+        witness=p["contact_retry"]
+        models=[m for m in (decision.get("spatial_experiment"),decision.get("spatial_baseline")) if m and
+                p["action"]=={"id":m["id"]} and p["reason"]==m["reason"] and
+                p.get("subject",[])[:2]==[m["reason"],m.get("frontier")]]
+        if (version!=2 or p["source"]!="spatial" or p.get("control") or not isinstance(witness,dict) or
+                not any(contact_retry_witness(m,decision["before_ref"],known)==witness for m in models)):
+            raise ValueError("Unverified change of contact conditions")
     if not version:
         return
     for question in arb["spatial_starts"]:
@@ -12318,7 +12351,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if action_object_version == 6 and closure_session.get("cognitive_closure_version", 0) < 28:
         raise ValueError("Separated learning evidence requires signed change ledgers")
     spatial_start_version=closure_session.get("spatial_start_version",0)
-    if type(spatial_start_version) is not int or spatial_start_version not in (0,1):
+    if type(spatial_start_version) is not int or spatial_start_version not in (0,1,2):
         raise ValueError("Unsupported spatial experiment start protocol")
     visual_preparation_version=closure_session.get("visual_preparation_version",0)
     if type(visual_preparation_version) is not int or visual_preparation_version not in (0,1,2):
