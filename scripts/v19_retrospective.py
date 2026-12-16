@@ -51,7 +51,7 @@ def replay_discovery(capture):
 
 
 def validate_replay(replay, receipts, groups):
-    from scripts.v19_action_category import action_category, projected_unit
+    from scripts.v19_action_category import action_category, checked_observation, projected_unit
 
     ordinary = [ref for ref, (event, _) in receipts.items() if event["action"]["id"]]
     positions = {ref: i for i, ref in enumerate(ordinary)}
@@ -89,8 +89,8 @@ def validate_replay(replay, receipts, groups):
             if view["phases"] != changes:
                 raise ValueError("Changed public receipt phases")
             prev = receipts[event["before_ref"]][0]
-            if r["category"] != action_category(event, receipts.__getitem__, projected_unit(prev, event)):
-                raise ValueError("Read-only action category differs from the original public frames")
+            expected = action_category(event, receipts.__getitem__, projected_unit(prev, event))
+            checked_observation(r["category"], expected, receipts.__getitem__)
         discovery = window["discovery"]
         definitions = checked_discovery_sources(discovery["sources"], ())
         if (any(publications.get(d, offset) >= offset for d in definitions)

@@ -1,18 +1,67 @@
 import unittest
 
-from scripts.v19_action_category import action_category, category_report, checked_category, partition
+from scripts.v19_action_category import action_category, category_report, checked_category, partition, verify_category_views
 
 
 class ActionCategoryTests(unittest.TestCase):
     def test_window_preserves_every_original_query_and_its_answer(self):
         from scripts.v14_public_diagnosis_audit import checked_effect_query_table
 
-        rows = [dict(query_ref="a", status="supported"), dict(query_ref="b", status="refuted")]
+        rows = [dict(query_ref="a", status="supported", value=1), dict(query_ref="b", status="refuted")]
         audit = dict(effect_query_checks=rows)
         checked_effect_query_table(dict(effect_queries=rows), audit)
-        for altered in (rows[::-1], rows[:1], [rows[0], rows[0]], dict(count=2), None):
+        for altered in (rows[::-1], rows[:1], [rows[0], rows[0]], [dict(rows[0], value=True), rows[1]],
+                        dict(count=2), None):
             with self.assertRaises(ValueError):
                 checked_effect_query_table(dict(effect_queries=altered), audit)
+
+    def test_null_category_cannot_disappear_from_a_paid_step(self):
+        from scripts.v19_discovery import checked_discovery_step
+
+        with self.assertRaisesRegex(ValueError, "Unregistered action category"):
+            checked_discovery_step({}, {"action_category": None}, {}, {}, 5, receipt=lambda ref: None)
+
+    def test_reopen_matches_window_boundaries_runtime_and_julia_in_order(self):
+        from copy import deepcopy
+
+        rows = [dict(target=str(i), command=[1, -1, -1], phases=1, status="initial" if i == 0 else "new_input")
+                for i in range(6)]
+        windows = [dict(start=a+1, end=b, discovery=dict(action_category=category_report(rows[a:b])))
+                   for a, b in [(0, 5), (5, 6)]]
+        replay = [dict(interventions=[dict(category=r) for r in group]) for group in (rows[:5], rows[5:])]
+        summary = dict(actual_actions=6, recursive_discovery=[dict(category=r) for r in rows],
+                       action_category=category_report(rows), read_only_categories=category_report(rows),
+                       window_verification=dict(windows=windows), read_only_discovery=dict(windows=replay))
+        result = verify_category_views(summary)
+        self.assertEqual(result["runtime"], dict(matched=6, work_limit=[]))
+        self.assertEqual(result["windows"], 2)
+        self.assertEqual(result["julia_replay"], result["runtime"])
+        for change in (lambda s: s["recursive_discovery"].pop(),
+                       lambda s: s["read_only_discovery"]["windows"][0]["interventions"].reverse(),
+                       lambda s: s["window_verification"]["windows"].pop(),
+                       lambda s: s["window_verification"]["windows"][1].update(start=5),
+                       lambda s: s["window_verification"]["windows"][1]["discovery"].clear(),
+                       lambda s: s["action_category"].update(actions=5)):
+            altered = deepcopy(summary)
+            change(altered)
+            with self.assertRaises(ValueError):
+                verify_category_views(altered)
+        archival = dict(actual_actions=6, read_only_categories=category_report(rows))
+        self.assertEqual(verify_category_views(archival), dict(recorded=0, projected=6))
+
+    def test_unfinished_split_remains_unresolved_even_if_replay_solves_it(self):
+        first = dict(target="a", detail="x", command=[2, -1, -1], phases=1, status="new_input")
+        shared = dict(target="b", detail="y", command=[2, -1, -1], phases=1, events=["a", "b"])
+        second = dict(shared, status="refined", class_id="solved", columns=["command"], key=[1])
+        pending = dict(shared, status="work_limit", conflict=["a", "b"])
+        for row in (pending, dict(pending, class_id="solved"), dict(pending, conflict=["b", "a"])):
+            summary = dict(actual_actions=2, recursive_discovery=[dict(category=r) for r in (first, row)],
+                           action_category=category_report([first, row]), read_only_categories=category_report([first, second]))
+            if row is pending:
+                self.assertEqual(verify_category_views(summary)["runtime"], dict(matched=1, work_limit=["b"]))
+            else:
+                with self.assertRaises(ValueError):
+                    verify_category_views(summary)
 
     def test_readout_equivalence_does_not_identify_occurrences(self):
         rows = [dict(before=str(i), event=str(i+1), command=[a, -1, -1], summary=s, detail=s)

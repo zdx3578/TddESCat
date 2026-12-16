@@ -762,7 +762,7 @@ def native_window_feedback(public, notice, ledger, *, build, consumer):
 
 def checked_effect_query_table(row, checked):
     expected = checked["effect_query_checks"]
-    if not isinstance(expected, list) or row.get("effect_queries") != expected:
+    if not isinstance(expected, list) or canonical(row.get("effect_queries")) != canonical(expected):
         raise ValueError("Window changed the original effect queries or their answers")
 
 
@@ -936,7 +936,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                         reported = row.get("discovery") or {}
                         if ([r["definition"] for r in reported.get("sources", ())] != step.get("sources", [])
                                 or reported.get("history") != step.get("history")
-                                or reported.get("category") != step.get("category")
+                                or canonical(reported.get("category")) != canonical(step.get("category"))
                                 or reported.get("withdrawals", []) != step.get("withdrawals", [])
                                 or [r for r in reported.get("roles", ()) if r.get("kind") == "context_gap"]
                                 != step.get("context_gaps", [])

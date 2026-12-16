@@ -55,22 +55,28 @@ def action_category(event, receipt, unit):
     return dict(**base, **(partition(rows) if rows else dict(status="unreadable")))
 
 
-def checked_category(event, receipt, check):
-    expected = action_category(event, receipt, check["action_object_unit"]["initial"]["unit"])
-    actual = check.get("action_category")
+def checked_observation(actual, expected, receipt=None, *, details=None):
     if canonical(actual) != canonical(expected):
         # Exhaustion may only decline a split. It cannot certify a class.
-        if expected["status"] not in ("refined", "fixed_conflict") or (actual or {}).get("status") != "work_limit":
+        if (expected["status"] not in ("refined", "fixed_conflict")
+                or not isinstance(actual, dict) or actual.get("status") != "work_limit"):
             raise ValueError("Action category changed an occurrence, path, condition or readout")
-        rows = prefix(event["event_id"], receipt)
-        conflicting = next([a["event"], b["event"]] for a, b in combinations(rows, 2)
-                           if a["event"] in expected["events"] and b["event"] in expected["events"]
-                           and a["detail"] != b["detail"])
+        if details is None:
+            details = {r["event"]: r["detail"] for r in prefix(expected["target"], receipt)}
+        conflicting = next(([a, b] for a, b in combinations(expected["events"], 2)
+                            if details[a] != details[b]), None)
+        if conflicting is None:
+            raise ValueError("No conflicting answers to justify an unfinished split")
         unresolved = {k: v for k, v in expected.items() if k not in ("class_id", "key", "columns")}
         unresolved.update(status="work_limit", conflict=conflicting)
         if canonical(actual) != canonical(unresolved):
             raise ValueError("Unfinished categorization retained a classification")
     return actual
+
+
+def checked_category(event, receipt, check):
+    expected = action_category(event, receipt, check["action_object_unit"]["initial"]["unit"])
+    return checked_observation(check.get("action_category"), expected, receipt)
 
 
 def category_report(categories):
@@ -80,6 +86,50 @@ def category_report(categories):
                 by_command=dict(Counter(":".join(map(str, c["command"])) if c["command"][0] == 6
                                         else str(c["command"][0]) for c in categories)),
                 observations=categories)
+
+
+def verify_category_views(summary):
+    """Compare independent, already audited views in paid order. Pre-V5 runs have no online rows."""
+    projected = summary["read_only_categories"]["observations"]
+    recorded = [s["category"] for s in summary.get("recursive_discovery", ()) if "category" in s]
+    n = summary["actual_actions"]
+    if (len(projected) != n or len({r["target"] for r in projected}) != n
+            or canonical(category_report(projected)) != canonical(summary["read_only_categories"])):
+        raise ValueError("Independent category projection lost a paid action")
+    if canonical(category_report(recorded) if recorded else None) != canonical(summary.get("action_category")):
+        raise ValueError("Terminal category totals differ from the individual decisions")
+    result = dict(projected=n, recorded=len(recorded))
+    details = {r["target"]: r["detail"] for r in projected if "detail" in r}
+
+    def compare(rows):
+        limited = []
+        for row, expected in zip(rows, projected, strict=True):
+            checked_observation(row, expected, details=details)
+            if row["status"] == "work_limit":
+                limited.append(row["target"])
+        return dict(matched=n-len(limited), work_limit=limited)
+
+    if recorded:
+        result["runtime"] = compare(recorded)
+    if "window_verification" in summary:
+        windows = summary["window_verification"]["windows"]
+        start = 1
+        for window in windows:
+            end = window["end"]
+            if window["start"] != start or not start <= end <= n:
+                raise ValueError("Gap or overlap in category windows")
+            local = recorded[start-1:end]
+            actual = (window.get("discovery") or {}).get("action_category")
+            if canonical(actual) != canonical(category_report(local) if local else None):
+                raise ValueError("Window categories differ from the original paid decisions")
+            start = end+1
+        if start != n+1:
+            raise ValueError("Missing terminal category window")
+        result["windows"] = len(windows)
+    if "read_only_discovery" in summary:
+        result["julia_replay"] = compare([row["category"] for window in summary["read_only_discovery"]["windows"]
+                                           for row in window["interventions"]])
+    return result
 
 
 def projected_unit(prior, event):

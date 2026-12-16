@@ -446,6 +446,10 @@ def discovery_window_report(body):
     if categories:
         from scripts.v19_action_category import category_report
         result["action_category"] = category_report(categories)
+        answers = [r["effect_queries"] for r in body["interventions"] if "effect_queries" in r]
+        if len(answers) == len(body["interventions"]):
+            result["effect_queries"] = dict(per_action=list(map(len, answers)), total=sum(map(len, answers)),
+                                            status=dict(Counter(q["status"] for group in answers for q in group)))
     result.update(context_gaps=dict(Counter(g["status"] for r in rows for g in r.get("roles", ())
                                             if g.get("kind") == "context_gap")),
                   joint_plans=dict(Counter(g["family"]["status"] for r in rows for g in r.get("roles", ())
@@ -533,9 +537,9 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
     if (contexts and version not in (2, 3, 4, 5) or sorted(contexts) != sorted(reported) or set(contexts) != set(bindings or ())):
         raise ValueError("Context discovery omitted or duplicated an actual candidate")
     category = check.get("action_category")
-    if category is not None:
+    if "action_category" in check:
         from scripts.v19_action_category import checked_category
-        if version != 5 or receipt is None:
+        if version != 5 or receipt is None or not isinstance(category, dict):
             raise ValueError("Unregistered action category")
         checked_category(event, receipt, check)
     if not (offers or roles or sources or basis or withdrawals or category):

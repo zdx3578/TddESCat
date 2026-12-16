@@ -13602,7 +13602,7 @@ def main():
     verify.add_argument("--recheck-context", action="store_true",
                         help="Recompute refuted context predictions and their repairs on the original public rows")
     verify.add_argument("--recheck-categories", action="store_true",
-                        help="Rebuild the ordered action categories from the original paid public frames")
+                        help="Rebuild paid categories and compare online, window and replay records when present")
     verify.add_argument("--recheck-discovery", action="store_true",
                         help="Evaluate frozen-command context revisions and held-out menu transfers without dispatch")
     verify.add_argument("--check-windows", action="store_true",
@@ -13627,12 +13627,13 @@ def main():
         if args.recheck_context:
             from scripts.v19_context import replay_refutations
             summary["read_only_context_revisions"] = replay_refutations(capture)
-        if args.recheck_categories:
-            from scripts.v19_action_category import project_categories
-            summary["read_only_categories"] = project_categories(capture["public"], capture["receipts"])
         if args.recheck_discovery:
             from scripts.v19_retrospective import replay_discovery
             summary["read_only_discovery"] = replay_discovery(capture)
+        if args.recheck_categories:
+            from scripts.v19_action_category import project_categories, verify_category_views
+            summary["read_only_categories"] = project_categories(capture["public"], capture["receipts"])
+            summary["category_verification"] = verify_category_views(summary)
         write_json(args.output, summary)
         return 0 if summary["origin"]["status"] == "verified_bounded_launch" else 1
     if args.operation == "action-categories":
