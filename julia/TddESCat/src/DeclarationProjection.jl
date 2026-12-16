@@ -165,6 +165,7 @@ function contested_claims(c::ProjectedClaims,channels)
 end
 function declaration_summary(forecasts)
     programs=transferred=refinements=verified=aliases=0
+    reuses=reused_rows=0
     usage=zeros(Int,4)
     for group in forecasts
         c=group.claims
@@ -175,8 +176,11 @@ function declaration_summary(forecasts)
             transferred+=p.transferred
             refinements+=length(p.refinements)
             verified+=p.verified
+            hits=get(p,:reuses,0)
+            reuses+=hits
+            reused_rows+=hits*p.verified
             usage[1+sum(j->1<<(j-1),p.columns;init=0)]+=1
         end
     end
-    return (;version=1,programs,transferred,refinements,verified,aliases,usage)
+    return (;version=2,programs,transferred,refinements,verified,reuses,reused_rows,aliases,usage)
 end

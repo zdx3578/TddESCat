@@ -101,3 +101,23 @@ end
         @test collect(projected)==[merge(q,(reads=union(q.reads,["training","delayed"]),)) for q in raw]
     end
 end
+
+@testset "同端口的等真值分支共用分区，撤证槽独立" begin
+    q=T.ProjectedClaims()
+    options=[(expression=(;code=string(i),ports=(),guard=()),value=3,applicability=T.proven) for i in 1:12]
+    new_port()=(;scoped=true,alternatives=options,open_owner=nothing,joint_prediction=nothing,output_reads=(),
+        partitions=Dict{T.Truth,Union{Nothing,NamedTuple}}())
+    p=new_port()
+    base=T.port_projection(q,p,T.proven,nothing)
+    base.bindings[1,1]=7
+    for _ in 1:14
+        reuse=T.port_projection(q,p,T.proven,nothing)
+        @test reuse.slots===base.slots
+        @test all(iszero,reuse.bindings)
+    end
+    @test T.port_projection(q,p,T.disproven,nothing).slots!==base.slots
+    @test T.port_projection(q,new_port(),T.proven,nothing).slots!==base.slots
+    report=T.declaration_summary([(;claims=q)])
+    @test report.programs==3 && report.verified==36
+    @test report.reuses==14 && report.reused_rows==168
+end

@@ -25,6 +25,12 @@ class ScalarColumns(TestCase):
                         dict(transferred=2), dict(refinements=5), dict(version=True)):
             with self.assertRaisesRegex(ValueError, "Declaration projection"):
                 check_scalar_summary(dict(summary, competition=[dict(row, projection=dict(plan, **changes))]), totals)
+        shared = dict(plan, version=2, reuses=3, reused_rows=6)
+        check_scalar_summary(dict(summary, competition=[dict(row, projection=shared)]), totals)
+        for invalid in (dict(shared, reuses=0), dict(shared, reused_rows=13), dict(shared, reused_rows=True),
+                        dict(shared, version=1), dict(plan, version=2)):
+            with self.assertRaisesRegex(ValueError, "Declaration projection"):
+                check_scalar_summary(dict(summary, competition=[dict(row, projection=invalid)]), totals)
         frames = dict(projection, inputs=2, scans=1, meter_reads=1, meter_reuses=1)
         self.assertEqual(check_scalar_summary(dict(summary, projection=frames), totals)["projection"], frames)
         for invalid in (dict(frames, scans=0), dict(frames, meter_reuses=2), dict(projection, scans=1)):

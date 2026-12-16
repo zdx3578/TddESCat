@@ -331,6 +331,18 @@ end
 function port_projection(queries,p,truth,memo)
     queries isa ProjectedClaims && length(p.alternatives)>1 && isnothing(p.open_owner) &&
         isnothing(p.joint_prediction) && isempty(p.output_reads) || return nothing
+    # The ordered alternatives and scope belong to this single frozen port.
+    # Two predicates of equal truth induce the same applicability partition.
+    # Each still needs separate definitions, withdrawal checks and bindings.
+    partitions=p.partitions
+    if haskey(partitions,truth)
+        saved=partitions[truth]
+        isnothing(saved) && return nothing
+        prior=queries.programs[saved.index]
+        queries.programs[saved.index]=merge(prior,(reuses=prior.reuses+1,))
+        return (slots=saved.slots,bindings=zeros(Int,2,saved.width))
+    end
+    partitions[truth]=nothing
     rows=Tuple{Union{Int,Nothing},Truth}[]
     for o in p.alternatives
         o.expression isa ScalarEffectExpression && o.value isa Union{Int,Nothing} || return nothing
@@ -340,7 +352,8 @@ function port_projection(queries,p,truth,memo)
     plan=discover_projection!(memory,rows)
     # A full body plus per-alias columns must cost less than the unshared layout.
     2length(plan.leaders)<=length(rows) || return nothing
-    push!(queries.programs,(;plan.columns,plan.transferred,plan.refinements,verified=length(rows)))
+    push!(queries.programs,(;plan.columns,plan.transferred,plan.refinements,verified=length(rows),reuses=0))
+    partitions[truth]=(;plan.slots,index=length(queries.programs),width=length(plan.leaders))
     return (;plan.slots,bindings=zeros(Int,2,length(plan.leaders)))
 end
 
@@ -490,7 +503,8 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         end
         reads=common_reads
         isnothing(training) || isempty(training.reads) || (reads=union(reads,training.reads))
-        return (;slot,channel,slice,witness,scoped,operand,alternatives,output_reads,output_count_reads,output_origin,
+        partitions=queries isa ProjectedClaims && length(alternatives)>1 ? Dict{Truth,Union{Nothing,NamedTuple}}() : nothing
+        return (;slot,channel,slice,witness,scoped,operand,alternatives,partitions,output_reads,output_count_reads,output_origin,
             joint_prediction=isnothing(part) ? nothing : get(part,:joint_prediction,nothing),
             open_owner=isnothing(rule.effects[slot].output_relation) ? nothing : rule.id,
             numeric_scope=isnothing(images) && (isnothing(expression) || !quantity_output(part.family)) ?
