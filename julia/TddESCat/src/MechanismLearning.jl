@@ -103,7 +103,7 @@ function initialize_trial_evidence!(knowledge,prior)
     return knowledge
 end
 
-function evaluate_joint_trial(rule, trial;frame_components=nothing)
+function evaluate_joint_trial(rule, trial;frame_components=nothing,numeric_cache=nothing)
     trial.action["id"] == rule.action_id || return nothing
     # The confirmed frames and the rule's effect contract stay fixed while
     # additional trials can change the learned conditions.
@@ -115,7 +115,7 @@ function evaluate_joint_trial(rule, trial;frame_components=nothing)
         # forecasts separately materialize the explanatory alternatives.
         evaluation = evaluate_joint_rule(rule,row.before,groups,enclosure_pairs(groups),trial.action;
             meters,relative_transfer=true,measurement_transfer=true,history=row.previous_actions,
-            before_ref=row.before_id,trial_consensus_only=true)
+            before_ref=row.before_id,trial_consensus_only=true,numeric_cache)
         assessable_binding(evaluation) || return nothing
         assessed = measure_joint((model=rule,fragments=evaluation.fragments),row.after;effects=trial.effects)
         verdict = joint_query_truth(assessed.assessments)
@@ -218,8 +218,9 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
     chosen = JointTrialAssessment[]
     rows = MotionExample[]
     actions = PublicActionKey[]
+    numeric_cache=any(m->!isnothing(m.numeric),rule.effects) ? TrialProgramCache() : nothing
     for trial in trials
-        evaluated = evaluate_joint_trial(rule,trial;frame_components)
+        evaluated = evaluate_joint_trial(rule,trial;frame_components,numeric_cache)
         isnothing(evaluated) && continue
         push!(chosen,evaluated)
         push!(rows,trial.sample)

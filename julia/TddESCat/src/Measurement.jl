@@ -195,20 +195,41 @@ end
 
 # A batch belongs to one stable set of rows on one frontier. Never carry
 # partitions across observation, backfill, or continuation boundaries.
-numeric_partition_batch() = Dict{Tuple,NamedTuple}()
+mutable struct NumericPartitionBatch
+    eligible::Union{Nothing,Bool}
+    partitions::Dict{Tuple,NamedTuple}
+end
+numeric_partition_batch() = NumericPartitionBatch(nothing,Dict())
+Base.length(batch::NumericPartitionBatch) = length(batch.partitions)
+
+function numeric_cover_domain(f,batch)
+    !isnothing(batch) && !isnothing(batch.eligible) && return batch.eligible
+    function eligible()
+        isempty(f.order) && return false
+        initial=get(f.rows[first(f.order)],:guard_input,nothing)
+        isnothing(initial) && return false
+        for e in f.order
+            row=f.rows[e]
+            input=get(row,:guard_input,nothing)
+            row.phase==:final && !isnothing(input) && input.instance==initial.instance &&
+                all(k->haskey(row.state.features,k),keys(f.role_language)) || return false
+        end
+        return true
+    end
+    ok=eligible()
+    isnothing(batch) || (batch.eligible=ok)
+    return ok
+end
 
 function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
-    length(answers)==length(f.order) && all(e->answers[e] in (:positive,:counterexample) &&
-        f.rows[e].phase==:final && !isnothing(get(f.rows[e],:guard_input,nothing)),f.order) || return
-    instance=f.rows[first(f.order)].guard_input.instance
-    all(e->f.rows[e].guard_input.instance==instance &&
-        all(k->haskey(f.rows[e].state.features,k),keys(f.role_language)),f.order) || return
+    length(answers)==length(f.order) && all(e->answers[e] in (:positive,:counterexample),f.order) &&
+        numeric_cover_domain(f,batch) || return
     negatives=[e for e in f.order if answers[e]==:counterexample]
     isempty(negatives) && return
     for anchor in f.order
         answers[anchor]==:positive || continue
         keyset=(anchor,Tuple(negatives))
-        partition=isnothing(batch) ? nothing : get(batch,keyset,nothing)
+        partition=isnothing(batch) ? nothing : get(batch.partitions,keyset,nothing)
         if isnothing(partition)
             features=[f.rows[e].state.features for e in negatives]
             proofs=numeric_guard_distinctions(f.rows[anchor].state.features,features,negatives;origin=anchor)
@@ -222,7 +243,7 @@ function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
                 push!(alternatives,(;proof,guard,mask_order))
             end
             partition=(;negatives,alternatives)
-            isnothing(batch) || (batch[keyset]=partition)
+            isnothing(batch) || (batch.partitions[keyset]=partition)
         end
         for (;proof,guard,mask_order) in partition.alternatives
             key=(term,guard)
@@ -362,8 +383,13 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
             f.claims[key]=merge(claim,(;numeric_cover=nothing))
         end
     end
+    # A row did not change between the guards of the same program.
+    # Keep a separate answer cell (including :outside) for each formula.
+    results=Dict{ScalarProgram,Symbol}()
     for ((term,guard),claim) in f.claims
-        assess_numeric_row!(claim,term,guard,event,row)
+        g=scalar_guard(guard,row.state)
+        claim.answers[event]=g==disproven ? :outside : g==unknown_truth ? :unresolved :
+            get!(() -> numeric_verdict(term,(),row),results,term)
     end
     if !isnothing(x) && !isnothing(y)
         for term in inverted_programs(x,y,capacity)
@@ -463,10 +489,73 @@ function advanced_numeric_frontier(source,work)
     return advance_numeric!(f,work;source)
 end
 
+# Continue on a new owner just like advanced_numeric_frontier. A refit
+# can write every old answer, so detach all answer maps up front. Old
+# observations, syntax and published proofs are only read or replaced.
+function refit_numeric_frontier(source)
+    f=advanced_numeric_frontier(source,0)
+    for (key,claim) in f.claims
+        f.claims[key]=merge(claim,(answers=copy(claim.answers),))
+    end
+    return f
+end
+
 function numeric_claims(f)
     return ((key,c) for (key,c) in f.claims if length(c.answers)==length(f.order) &&
         (!get(c,:cover_only,false) || !isnothing(get(c,:numeric_cover,nothing))) &&
         any(==(:positive),values(c.answers)) && !any(==(:counterexample),values(c.answers)))
+end
+
+# A fit holds its refined frontier fixed while rating historical trials.
+# Consensus depends on which programs have at least one true guard. An
+# unknown guard still prevents consensus, even for an already reached term.
+# Do not share this lossy view with planning, qualifications or feedback.
+struct TrialProgramIndex
+    programs::Vector{ScalarProgram}
+    guards::Vector{Tuple{Tuple,Bool,Vector{Int}}}
+end
+
+function TrialProgramIndex(f::ScalarFrontier)
+    programs=ScalarProgram[]
+    ids=Dict{ScalarProgram,Int}()
+    groups=Dict{Tuple{Tuple,Bool},Vector{Int}}()
+    for ((term,guard),claim) in numeric_claims(f)
+        id=get!(ids,term) do
+            push!(programs,term)
+            length(programs)
+        end
+        key=(guard,get(claim,:cover_only,false))
+        push!(get!(Vector{Int},groups,key),id)
+    end
+    return TrialProgramIndex(programs,[(k[1],k[2],members) for (k,members) in groups])
+end
+
+const TrialProgramCache = IdDict{ScalarFrontier,TrialProgramIndex}
+
+function trial_consensus!(cache::TrialProgramCache,f,state,input,upper,instance)
+    index=get!(() -> TrialProgramIndex(f),cache,f)
+    active=falses(length(index.programs))
+    for (guard,restricted,ids) in index.guards
+        restricted && f.rows[first(f.order)].guard_input.instance!=instance && continue
+        truth=scalar_guard(guard,state)
+        truth==disproven && continue
+        truth==proven || return nothing
+        for id in ids
+            active[id]=true
+        end
+    end
+    expected=nothing
+    for i in eachindex(active)
+        active[i] || continue
+        value=scalar_value(index.programs[i],input,state.slots)
+        (isnothing(value) || value<0 || (!isnothing(upper) && value>upper)) && return nothing
+        if isnothing(expected)
+            expected=value<=typemax(Int) ? Int(value) : value
+        elseif value!=expected
+            return nothing
+        end
+    end
+    return expected
 end
 
 function numeric_meaning(f)

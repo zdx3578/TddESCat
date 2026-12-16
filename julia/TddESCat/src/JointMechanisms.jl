@@ -517,7 +517,7 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing)
             return true
         end
         isempty(pending) && return model
-        f=deepcopy(model.numeric)
+        f=refit_numeric_frontier(model.numeric)
         expanded && merge!(f.role_language,language)
         readings=copy(model.readings)
         capacity=isnothing(model.measurement) ? nothing : meter_length(model.measurement.face.box)
@@ -778,7 +778,9 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         state = bound_numeric_state(n,model.family,before,groups,operand.members,action;meters,history,
             language=model.numeric.role_language,work)
         if trial_consensus_only
-            expected=numeric_consensus(numeric_successors(model.numeric,state,n;upper=operand.capacity,instance=guard_instance))
+            expected=numeric_cache isa TrialProgramCache ?
+                trial_consensus!(numeric_cache,model.numeric,state,n,operand.capacity,guard_instance) :
+                numeric_consensus(numeric_successors(model.numeric,state,n;upper=operand.capacity,instance=guard_instance))
             return merge(bound_quantity_fragment(model,operand,meters),(;expected))
         end
         function evaluated(obligations)
