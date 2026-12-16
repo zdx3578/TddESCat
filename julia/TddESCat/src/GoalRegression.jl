@@ -524,7 +524,9 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
             live=live_goal_step(result.cursor,knowledge,decision,obs;require_successor=!isnothing(plan_command))
             if !isnothing(live.item)
                 offer=planned_public_goal_offer(goal,result.cursor,live.item,remaining;record_steps=!isnothing(plan_command))
-                isnothing(offer) || push!(offers,offer)
+                if !isnothing(offer)
+                    push!(offers,isnothing(result.family_task) ? offer : merge(offer,(family_task=result.family_task,)))
+                end
             end
         end
         compare_actions || continue
@@ -534,7 +536,7 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
             before_ref,goal_ref=goal.definition,max_work=projection.work+length(actions)+1,
             projected_inputs=projection_inputs(projection;prefix_depth))
         isnothing(compared) && continue
-        if !isnothing(result.family) && hasproperty(decision,:discovery_obligations)
+        if !isnothing(result.family) && isnothing(result.family_task) && hasproperty(decision,:discovery_obligations)
             push!(decision.discovery_obligations,(;kind=:family_control,goal=goal.definition,
                 projection=compared.domain.projection,result.family))
         end

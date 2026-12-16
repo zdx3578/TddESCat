@@ -62,7 +62,36 @@ end
     @test T.joint_goal_policy(model,roots,goal,old).family.chosen
     limited=T.joint_goal_policy(model,roots,goal,old;max_work=1)
     @test !limited.family.chosen && limited.policy===old.policy
+    @test limited.family.reason==:retained_after_failure && limited.family.prior_valid
+    effects[(1,a)]=T.SuccessorScope(Set([3]),T.proven,true,Set(["d3"]);weights=Dict(3=>1))
+    tied=T.joint_goal_policy(model,roots,goal,old)
+    @test !tied.family.chosen && tied.policy===old.policy && tied.family.reason==:retained_weighted_tie
+    @test length(tied.family.prior) in (4,5) && last(tied.family.prior).action==a
+    effects[(1,a)]=edge(3)
+    decision=(family_searches=String[],family_proofs=Dict{String,NamedTuple}(),family_before="before",
+        discovery_obligations=NamedTuple[])
+    plan=T.joint_goal_policy(model,roots,goal,old)
+    @test plan.family.chosen && plan.family.reason==:unweighted_tie
+    wire=T.planning_wire(model,roots,goal,100)
+    task=T.register_family_search!(decision,"goal",wire,plan.family)
+    record=Dict{String,Any}()
+    arb=(candidates=NamedTuple[],goal_ticket_question=nothing,planning_proofs=Dict())
+    T.freeze_family_searches!(record,decision,arb,nothing)
+    @test record["family_searches"]==[task] && only(values(record["family_proofs"]))==wire
+    @test only(decision.discovery_obligations).service.stage==:not_nominated
+    push!(arb.candidates,(family_task=task,question="root"))
+    T.freeze_family_searches!(record,decision,arb,nothing)
+    @test only(decision.discovery_obligations).service.stage==:not_selected
+    T.freeze_family_searches!(record,decision,merge(arb,(goal_ticket_question="root",)),nothing)
+    @test only(decision.discovery_obligations).service.stage==:selected
+    if haskey(ENV,"TD_TEST_FAMILY_TREE")
+        write(ENV["TD_TEST_FAMILY_TREE"],T.JSON.json((;record,rows=decision.discovery_obligations)))
+    end
     model.versions["d5"]="new"
+    stale=T.joint_goal_policy(model,roots,goal,old)
+    @test stale.family.reason==:invalid_incumbent && stale.family.chosen && !stale.family.prior_valid
+    failed=T.joint_goal_policy(model,roots,goal,old;max_work=1)
+    @test failed.family.reason==:no_certified_policy && isnothing(failed.policy)
     @test T.revalidate_policy(model,result.policy,roots)=="dependency_changed"
     delete!(model.versions,"d5")
     @test control().status==:incomplete

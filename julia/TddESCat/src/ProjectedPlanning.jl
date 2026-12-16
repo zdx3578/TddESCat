@@ -828,12 +828,20 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
     for event in learned.reads
         projection.model.versions[event] = semantic_hash(knowledge.projections.abstraction_trials[event])
     end
+    family_task=nothing
     solved = solve_policy(projection.model,projection.roots,projection.goals;
         on_revision=w->record_projection_abstraction_gap!(projection,role_maps,w),
         observation=o->role_maps[o].observation,queries=learned.queries,query_reads=learned.reads)
     if !isnothing(root_decision) && get(root_decision,:recursive_discovery_version,0)>=4 &&
             (length(projection.roots)>1 || any(t->length(t.states)>1,values(projection.model.effects)))
         solved=joint_goal_policy(projection.model,projection.roots,projection.goals,solved)
+        if hasproperty(root_decision,:family_searches)
+            target=hasproperty(goal,:definition) ? goal.definition : semantic_hash(goal_query_record(goal))
+            wire=planning_wire(projection.model,projection.roots,projection.goals,
+                projection.work+length(root_decision.ranked)+1)
+            proof=merge(wire,(;projected_inputs=projection_inputs(projection;prefix_depth)))
+            family_task=register_family_search!(root_decision,target,proof,solved.family)
+        end
     end
     cursor = nothing
     certified = isnothing(solved.policy) || isnothing(solved.policy.action) ||
@@ -890,7 +898,7 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
             push!(projection.gaps,(;state=minimum(projection.roots),action=nothing,reason="open_policy_contrast",query))
         end
     end
-    return (;cursor,projection,status,search_work=solved.work,family=get(solved,:family,nothing),role_maps,learned=learned.reads,
+    return (;cursor,projection,status,search_work=solved.work,family_task,family=get(solved,:family,nothing),role_maps,learned=learned.reads,
         abstraction=get(solved,:abstraction,nothing))
 end
 
@@ -2072,6 +2080,7 @@ function choose_observed_goal_step(rec,knowledge,goal,history,decision,pending,m
         note["status"] = checked.reason
         return (item=nothing,cursor=nothing,note)
     end
+    isnothing(result.family_task) || (note["family_task"]=result.family_task)
     note["operation"] = "freeze_observed_goal_policy"
     note["status"] = "ready"
     note["dependencies"] = result.cursor.node.dependencies

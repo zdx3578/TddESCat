@@ -761,6 +761,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         add(:public_goal,g.item.action,g.item.reason,use;identity,
             control,contrast=validation || g.note["status"] == "experimental",measure=isnothing(root) ? nothing : root.domain)
         bind_control_use(scoped,refutation;item=g.item,origin=g.note)
+        hasproperty(g,:family_task) && (proposals[end]=merge(last(proposals),(;g.family_task,)))
         hasproperty(g,:capability) && (proposals[end]=merge(last(proposals),(;g.capability)))
         probing && (proposals[end]=merge(last(proposals),(policy_conflict_probe=g.note["policy_conflict_probe"],)))
         if !isnothing(root)

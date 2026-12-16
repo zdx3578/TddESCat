@@ -15,7 +15,7 @@ using ..TddESCat:
     atomic_json, attach_phase_response, available_window_requests, bind_observed_goal,
     bind_public_goal_commands!, bind_relation_reads, bind_transition_trials, binding_view,
     certified_condition_change, checkpoint_cognition!, choose_observed_goal_step, circuit_change_process,
-    claim_definitions, forecast_claims, route_role_readouts!,
+    claim_definitions, forecast_claims, route_role_readouts!, freeze_family_searches!,
     circuit_comparison_receipt, circuit_design_scores, circuit_information_proposals, click_binding_view,
     close_confirmation_boundary!, close_scorecard!, cognitive_build, collect_history_model!,
     collect_online_job!, command_id, compact_effect_prediction, comparable_circuit_design_scores,
@@ -392,6 +392,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                                     future_distinction_version,recursive_discovery_version=frozen ? 0 : recursive_discovery_version))
         if recursive_discovery_version>=1 && !frozen
             decision=merge(decision,(discovery_obligations=NamedTuple[],role_binding_version=role_version))
+            if get(session_contract,"family_audit_version",0)==1
+                decision=merge(decision,(family_searches=String[],family_proofs=Dict{String,NamedTuple}(),
+                    family_before=rec.before_ref))
+            end
         end
         click_sites=click_evidence && 6 in obs.available_actions ?
             click_binding_view(last(knowledge.receipt.frames),decision.enclosure) : nothing
@@ -1166,7 +1170,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             isempty(candidates) || (decision_record["discovery_offers"]=candidates)
         end
         obligations=get(decision,:discovery_obligations,())
-        if recursive_discovery_version>=4 && !isempty(obligations)
+        if hasproperty(decision,:family_searches)
+            freeze_family_searches!(decision_record,decision,arbitration,policy_note)
+        elseif recursive_discovery_version>=4 && !isempty(obligations)
             filter!(r->get(r,:kind,nothing)!=:family_control || haskey(arbitration.planning_proofs,r.projection),obligations)
         end
         if !frozen && role_version>=4

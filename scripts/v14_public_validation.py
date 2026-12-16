@@ -791,6 +791,7 @@ def checked_projected_sources(decision, event, prior, receipt, *, partition_visi
 
     ranking = {tuple(action_key(row["action"])): row["projected_sources"] for row in decision["candidates"]}
     proofs = dict(decision["task_arbitration"].get("planning_proofs", {}))
+    proofs.update(decision.get("family_proofs", {}))
     for row in decision.get("abstract_query_obligations") or ():
         gap = row["gap"]
         if gap["reason"] == "open_policy_contrast" or (
@@ -12804,6 +12805,11 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     or decision.get("context_source_version", 0) != source_review
                     or source_review and closure_session.get("confirmation_source_version") != 1):
                 raise ValueError("Unversioned context source review")
+            family_version = closure_session.get("family_audit_version", 0)
+            if (type(family_version) is not int or family_version not in (0, 1)
+                    or type(decision.get("family_audit_version", 0)) is not int
+                    or decision.get("family_audit_version", 0) != (0 if closure_session["frozen"] else family_version)):
+                raise ValueError("Unregistered joint planning search log")
             proof_version = closure_session.get("control_object_proof_version", 0)
             if (type(proof_version) is not int or proof_version not in (0, 1) or
                     type(decision.get("control_object_proof_version", 0)) is not int or
@@ -13032,7 +13038,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 raise ValueError("Experiment rotation skipped or duplicated a settled receipt")
             probe_audit=checked_conflict_experiments(decision,query_obligations,refinement_version,future_version=future_version)
             if public_goal_plan_version >= 2 and not raw_dispatch and (
-                    arbitration.get("planning_proofs") or probe_audit["problems"] or probe_audit.get("open_problems")):
+                    arbitration.get("planning_proofs") or decision.get("family_proofs") or probe_audit["problems"] or probe_audit.get("open_problems")):
                 wall_times[-1]["checked_projection"] = checked_projected_sources(
                     decision, event, prior, receipt,
                     partition_visits=frontier_visits if receipt_successor_version>=3 else None,
@@ -13378,6 +13384,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 raise ValueError("Action category does not cover exactly the paid learning actions")
             discovery_step = checked_discovery_step(decision, check, event, verified_questions, discovery_version,
                                                     context_bindings, receipt, context_registry)
+            if decision.get("family_audit_version") == 1:
+                from scripts.v19_family_audit import link_reuse
+                link_reuse(discovery_steps, decision, event)
             if discovery_step is not None:
                 discovery_steps.append(discovery_step)
             if action_object_version:

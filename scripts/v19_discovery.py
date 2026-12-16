@@ -597,12 +597,15 @@ def discovery_window_report(body, *, checked_answers=None):
     return result
 
 
-def checked_family_control(row, arbitration):
+def checked_family_control(row, arbitration, decision=None):
     """Recompute minimax ranks without the runtime's world-tagged graph."""
     from tests.bench.check_real_public import projection_guarantees
 
     proof = arbitration.get("planning_proofs", {}).get(row["projection"])
-    if (not proof or canonical(proof) != row["projection"] or not any(
+    audited = (decision or {}).get("family_audit_version") == 1
+    if audited and proof is None:
+        proof = decision.get("family_proofs", {}).get(row["projection"])
+    if (not proof or canonical(proof) != row["projection"] or not audited and not any(
             (p.get("root_consequence") or {}).get("domain", {}).get("projection") == row["projection"]
             and p["root_consequence"]["domain"]["goal_ref"] == row["goal"]
             for p in arbitration["candidates"])):
@@ -611,16 +614,19 @@ def checked_family_control(row, arbitration):
     if (result["scope"] != "declared_model" or not 0 <= result["work"] <= 10000
             or type(result["chosen"]) is not bool or result["elapsed_ns"] < 0):
         raise ValueError("Invalid joint planning audit")
+    wire = {k: v for k, v in proof.items() if k != "projected_inputs"}
+    wire["max_work"] = 10000
+    root = frozenset(proof["belief"])
+    successors, ranks, missing, interrupted = projection_guarantees(wire)
+    if audited:
+        from scripts.v19_family_audit import check_comparison
+        check_comparison(result, proof, successors, ranks, missing, interrupted)
     if result["status"] != "solved":
         if result["chosen"] or result["status"] not in ("no_policy_in_scope", "incomplete", "uncertified", "work_limit"):
             raise ValueError("An unverified policy was adopted")
         return
     # The full projected inputs and all raw transitions are separately
     # verified by checked_projected_sources. Only the root set varies here.
-    wire = {k: v for k, v in proof.items() if k != "projected_inputs"}
-    wire["max_work"] = 10000
-    root = frozenset(proof["belief"])
-    successors, ranks, missing, interrupted = projection_guarantees(wire)
     if interrupted or root not in ranks or ranks[root] != result["rank"]:
         raise ValueError("Unreconstructed common-policy rank")
     common = set.intersection(*(set(map(tuple, r["actions"])) for r in proof["enabled"] if r["state"] in root))
@@ -680,6 +686,10 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
         if version not in (5, 6) or receipt is None or not isinstance(category, dict):
             raise ValueError("Unregistered action category")
         checked_category(event, receipt, check, extended=version >= 6)
+    service = []
+    if decision.get("family_audit_version") == 1:
+        from scripts.v19_family_audit import family_ledger
+        service = family_ledger(decision, check, event, [r for r in roles if r.get("kind") == "family_control"])
     if not (offers or roles or sources or basis or withdrawals or category):
         return None
     if (version not in (1, 2, 3, 4, 5, 6) or decision.get("recursive_discovery_version") != version
@@ -711,7 +721,7 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
         if role.get("kind") == "family_control":
             if version not in (4, 5, 6):
                 raise ValueError("Unregistered family policy")
-            checked_family_control(role, arb)
+            checked_family_control(role, arb, decision)
             policies.append(role)
             continue
         if role.get("kind") == "context_gap":
@@ -843,6 +853,8 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
         step["conditional_history"] = history
     if policies:
         step.update(family_control=policies)
+    if service:
+        step.update(family_service=service)
     if withdrawals:
         step.update(withdrawals=withdrawals)
     if gaps:

@@ -198,22 +198,76 @@ function family_control(model,roots,goal;max_work=10000)
     return (;status=:solved,plan.rank,plan.work,plan.complete,plan.front,policy)
 end
 
+# Freeze each subtree once. Descendants precede parents, so an independent
+# reader can replay the tree without trusting the recorded depth.
+function family_tree(root)
+    nodes=NamedTuple[]
+    seen=IdDict{Any,Int}()
+    function visit(node)
+        haskey(seen,node) && return seen[node]
+        branches=[(;label,child=visit(node.branches[label])) for label in sort!(collect(keys(node.branches));by=repr)]
+        push!(nodes,(;belief=sort!(collect(node.belief);by=repr),node.action,branches,node.dependencies))
+        return seen[node]=length(nodes)
+    end
+    isnothing(root) || visit(root)
+    return nodes
+end
+
 # Retain the certified incumbent on an equal rank if calibrated weights
 # are available. An incomplete search can never exclude an old solution.
 function joint_goal_policy(model,roots,goal,incumbent;max_work=10000)
     start=time_ns()
     joint=family_control(model,roots,goal;max_work)
-    chosen=false
-    outcome=(;scope=:declared_model,joint.status,joint.work)
-    if joint.status==:solved
-        old=incumbent.policy
-        rank=isnothing(old) ? nothing : projected_rank(old)
-        chosen=isnothing(old) || joint.rank<rank ||
-            (joint.rank==rank && all(isnothing(t.weights) for t in values(model.effects))) ||
-            !finite_policy_certificate(model,old,roots,goal)
-        outcome=merge(outcome,(;joint.rank,joint.front,joint.complete,prior_rank=rank,command=joint.policy.action))
+    old=incumbent.policy
+    valid=!isnothing(old) && finite_policy_certificate(model,old,roots,goal)
+    rank=isnothing(old) ? nothing : projected_rank(old)
+    weighted=any(!isnothing(t.weights) for t in values(model.effects))
+    certified=joint.status==:solved
+    reason=!certified ? (valid ? :retained_after_failure : :no_certified_policy) :
+        isnothing(old) ? :first_solution : !valid ? :invalid_incumbent :
+        joint.rank<rank ? :shorter : joint.rank>rank ? :longer :
+        weighted ? :retained_weighted_tie : :unweighted_tie
+    chosen=reason in (:first_solution,:invalid_incumbent,:shorter,:unweighted_tie)
+    outcome=(;scope=:declared_model,joint.status,joint.work,limit=max_work,weighted,reason,certified,
+        feasible=certified || joint.status==:uncertified,prior=family_tree(old),prior_valid=valid,prior_rank=rank)
+    if certified
+        outcome=merge(outcome,(;joint.rank,joint.front,joint.complete,command=joint.policy.action,
+            certified_tree=family_tree(joint.policy)))
     end
     evidence=merge(outcome,(;chosen,elapsed_ns=Int(time_ns()-start)))
-    result=chosen ? merge(incumbent,(;status=joint.rank==0 ? "achieved" : "policy",joint.policy,joint.rank)) : incumbent
+    result=chosen ? merge(incumbent,(;status=joint.rank==0 ? "achieved" : "policy",joint.policy,joint.rank)) :
+        valid || isnothing(old) ? incumbent : merge(incumbent,(status="incomplete",policy=nothing,rank=nothing))
     return merge(result,(;work=incumbent.work+joint.work,family=evidence))
+end
+
+# Record the attempt at the planning boundary. A rejected offer can never
+# be reconstructed from the arbitration winner alone.
+function register_family_search!(decision,goal,proof,family)
+    projection=semantic_hash(proof)
+    index=length(decision.family_searches)+1
+    identity=(before=decision.family_before,goal=goal,projection=projection,index=index)
+    task=semantic_hash(identity)
+    decision.family_proofs[projection]=proof
+    push!(decision.family_searches,task)
+    push!(decision.discovery_obligations,(;kind=:family_control,identity...,task,family))
+    return task
+end
+
+function freeze_family_searches!(record,decision,arb,policy)
+    record["family_audit_version"]=1
+    record["family_searches"]=decision.family_searches
+    isempty(decision.family_searches) && return
+    extra=Dict(k=>v for (k,v) in decision.family_proofs if !haskey(arb.planning_proofs,k))
+    isempty(extra) || (record["family_proofs"]=extra)
+    for (i,row) in pairs(decision.discovery_obligations)
+        get(row,:kind,nothing)==:family_control || continue
+        questions=sort!([p.question for p in arb.candidates if get(p,:family_task,nothing)==row.task])
+        direct=!isnothing(policy) && get(policy,"family_task",nothing)==row.task
+        selected=direct || arb.goal_ticket_question in questions
+        ready=row.family.chosen || row.family.prior_valid
+        stage=!ready ? :not_certified : selected ? :selected :
+            isempty(questions) ? :not_nominated : :not_selected
+        ready || isempty(questions) && !direct || error("An uncertified family was nominated")
+        decision.discovery_obligations[i]=merge(row,(service=(;stage,questions,direct),))
+    end
 end
