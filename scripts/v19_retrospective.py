@@ -19,7 +19,7 @@ def run_discovery_julia(script, payload):
     root = Path(__file__).resolve().parents[1]
     runtime = runtime_paths(root)
     command = julia_command(root, runtime, root / "scripts" / script)
-    command[1:1] = ["--compiled-modules=existing", "--compile=min", "-O0", "-t1"]
+    command[1:1] = ["-t1"]
     result = subprocess.run(command, cwd=root, env=julia_environment(runtime), input=json.dumps(payload),
                             text=True, stdout=subprocess.PIPE, check=True)
     return json.loads(result.stdout)

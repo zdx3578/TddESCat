@@ -113,7 +113,7 @@ def project_categories(public, receipts):
 
 
 def compact_windows(public, report):
-    """Small, portable projection of a freshly audited prefix. No launch promotion."""
+    """Report categories and discovery results for an independently audited prefix."""
     from scripts.v19_context import experiment_report
 
     if report["audit_status"] != "audited_prefix" or report["supervision"]["launch_identity"] != "verified":
@@ -128,6 +128,8 @@ def compact_windows(public, report):
     recorded = 0
     for action, step, row in zip(actions, steps, projected["observations"], strict=True):
         unit = (action.get("audit") or {}).get("action_object_unit")
+        if row["target"] != action["event"] or row["command"] != action_key(action["receipt"]["action"]):
+            raise ValueError("A category changed its original command")
         if unit and unit["initial"]["unit"] != row["unit"]:
             raise ValueError("Category is detached from its action-object observation")
         if step.get("category") is not None:
@@ -149,41 +151,14 @@ def compact_windows(public, report):
     return dict(scope="audited_public_prefix", game=report["game"], through=report["audited_head"],
                 provenance=provenance, resets=len(report["confirmed_resets"]), windows=windows,
                 state=report["independent_audit"]["state"], win=report["independent_audit"]["win"],
-                recorded_categories=recorded, read_only_categories=projected, context_experiments=summary)
+                recorded_categories=recorded, read_only_categories=projected, context_experiments=summary,
+                action_coverage={"ACTION"+str(k): report["action_coverage"].get(k, dict(
+                    predecessors=0, legal_parameters=0, dispatched=0, unvisited=0, distinct_commands=0))
+                    for k in range(1, 8)})
 
 
-def public_action_categories(public):
-    """Read the confirmed ledger without decoding policy graphs or large effect tables."""
-    from scripts.v14_public_prefix import live_cognitive_progress
-    from scripts.v14_public_windows import action_coverage, original_run_status
-
-    for _ in range(3):
-        snapshot = live_cognitive_progress(public, verify_receipts=True, include_windows=True)
-        if snapshot is not None:
-            break
-    if not snapshot or not snapshot["committed_counts_match"]:
-        raise ValueError("No stable verified action prefix")
-    actions, resets = snapshot["confirmed_actions"], snapshot["confirmed_resets"]
-    proof = snapshot["receipt_verification"]
-    if len(actions) != proof["sealed_dispatches"] or len(actions)+len(resets) != proof["receipts"]:
-        raise ValueError("Incomplete action dispatch evidence")
-    ordered = sorted([*resets, *actions], key=lambda r: r["sequence"])
-    projected = project_categories(public, [dict(event=r["event"], response_sha256=r["response"]) for r in ordered])
-    if len(actions) != projected["actions"]:
-        raise ValueError("Action classification skipped a confirmed receipt")
-    for a, row in zip(actions, projected["observations"], strict=True):
-        if row["target"] != a["event"] or row["command"] != action_key(a["evidence"]["action"]):
-            raise ValueError("A category changed its original command")
-    domain = action_coverage([dict(before=a["before"], receipt=a["evidence"]) for a in actions])
-    coverage = {}
-    # No offer, control or objective claims are available in this projection.
-    fields = ("predecessors", "legal_parameters", "dispatched", "unvisited", "distinct_commands",
-              "public_reads", "public_effects")
-    for k in range(1, 8):
-        item = domain.get(k, {})
-        coverage["ACTION"+str(k)] = {name: item.get(name, 0) for name in fields}
-    launch = original_run_status(public)
-    return dict(scope="read_only_confirmed_actions", receipt_verification=proof,
-                implementation_commit=launch.get("implementation_commit"), launch_identity=launch.get("launch_identity"),
-                resets=len(resets), through=snapshot["confirmed"], action_coverage=coverage,
-                read_only_categories=projected)
+def public_action_categories(public, report):
+    """Use the same verified windows, with output restricted to actions and their coverage."""
+    result = compact_windows(public, report)
+    return {key: result[key] for key in ("scope", "game", "through", "provenance", "resets", "action_coverage",
+                                         "recorded_categories", "read_only_categories")}

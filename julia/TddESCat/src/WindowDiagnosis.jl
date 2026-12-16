@@ -43,37 +43,7 @@ function diagnosis_public_observation(store,event)
             after=Dict(k=>get(after,k,nothing) for k in fields),phases)
 end
 
-# Keep the sealed check as the only copy of the full effect table. Some
-# checks contain hundreds of MiB in coverage.queries and effect_query_checks.
-# Iterate once over the top-level members, without expanding those tables.
-function diagnosis_projection(raw,seal)
-    check=Dict{String,Any}()
-    materialize(x)=JSON.parse(x;dicttype=Dict{String,Any})
-    foreach(JSON.lazy(raw;allownan=false)) do (name,value)
-        if name=="coverage"
-            coverage=Dict{String,Any}()
-            foreach(value) do (key,part)
-                key in ("domain","unexplained_pixels") && (coverage[key]=materialize(part))
-            end
-            check[name]=coverage
-        elseif name=="effect_query_checks"
-            count=0
-            foreach(value) do _
-                count+=1
-            end
-            check[name]=(;version=1,check=seal,field=name,count)
-        elseif name in ("event_ref","public_relation_feedback","control_qualifications","role_control_withdrawals",
-                "question_settlement","discovery_offers","discovery_obligations","discovery_sources",
-                "generation_withdrawals","action_category","action_object_unit","abstract_query_obligations",
-                "policy","history_prediction_feedback","window_history_wait","window_construction_feedback")
-            check[name]=materialize(value)
-        end
-    end
-    haskey(check,"effect_query_checks") || error("Missing original effect query table")
-    return check
-end
-
-function diagnosis_intervention(store,event,state,progress;version=1,reference_queries=false)
+function diagnosis_intervention(store,event,state,progress;version=1)
     ref=event["event_id"]
     path=store_path(store,"checks",event["command_ref"]*".json")
     result=(;event=ref,command=event["command_ref"],before=event["before_ref"],response=event["response_blob"],
@@ -89,7 +59,7 @@ function diagnosis_intervention(store,event,state,progress;version=1,reference_q
     end
     raw=read(path,String)
     check_digest=content_hash(raw)
-    check=reference_queries ? diagnosis_projection(raw,check_digest) : parse_json(raw)
+    check=parse_json(raw)
     check["event_ref"]==ref || error("Window diagnosis found another intervention's check")
     relation=something(get(check,"public_relation_feedback",nothing),Dict())
     coverage=something(get(check,"coverage",nothing),Dict())
@@ -621,8 +591,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     revision && (prior_step=old["start_step"]-1)
     start_ns=time_ns()
     receipts=n==0 ? Dict{String,Any}[] : diagnosis_receipts(store,event,n-prior_step)
-    reference_queries=get(run,:recursive_discovery_version,0)>=5
-    interventions=[diagnosis_intervention(store,e,run.state,progress;version,reference_queries) for e in receipts]
+    interventions=[diagnosis_intervention(store,e,run.state,progress;version) for e in receipts]
     first_event=isempty(receipts) ? event["event_id"] : first(receipts)["event_id"]
     last_event=isempty(receipts) ? event["event_id"] : last(receipts)["event_id"]
     game=event["version_refs"]["game"]

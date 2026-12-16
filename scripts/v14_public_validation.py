@@ -7,11 +7,11 @@ from fractions import Fraction
 from functools import lru_cache
 import gzip
 import hashlib
-from io import TextIOWrapper
 import json
 import math
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import statistics
 import sys
@@ -65,10 +65,7 @@ def read_diagnostic_report(directory):
 
 
 def write_diagnostic_report(directory, report):
-    def encode(stream):
-        with TextIOWrapper(stream, encoding="utf-8", newline="\n") as text:
-            json.dump(report, text, ensure_ascii=False, indent=2)
-            text.write("\n")
+    data = (json.dumps(report,ensure_ascii=False,indent=2)+"\n").encode()
 
     def publish(path, *, compressed=False):
         temporary = None
@@ -77,20 +74,21 @@ def write_diagnostic_report(directory, report):
                 temporary=Path(stream.name)
                 if compressed:
                     with gzip.GzipFile(filename="",fileobj=stream,mode="wb",compresslevel=3,mtime=0) as zipped:
-                        encode(zipped)
+                        zipped.write(data)
                 else:
-                    encode(stream)
+                    stream.write(data)
             temporary.replace(path)
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
 
-    try:
-        publish(directory/"diagnostic.json")
-        return
-    except OSError as exc:
-        if exc.errno not in (errno.ENOSPC,errno.EDQUOT):
-            raise
+    if len(data) <= shutil.disk_usage(directory).free:
+        try:
+            publish(directory/"diagnostic.json")
+            return
+        except OSError as exc:
+            if exc.errno not in (errno.ENOSPC,errno.EDQUOT):
+                raise
     publish(directory/"diagnostic.json.gz",compressed=True)
 
 
@@ -12505,12 +12503,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             checked_action_object_contract_version(decision, action_object_version)
             check_stability_dispatch(decision, stability_version)
             verify_endpoint_reuses = receipt_endpoint_reuse_at_dispatch(decision, closure_session)
-            raw_check = (public / "checks" / (command + ".json")).read_bytes()
-            check = json.loads(raw_check)
-            if discovery_version >= 5 and window_rows is not None:
-                query_table = dict(version=1, check=hashlib.sha256(raw_check).hexdigest(),
-                                   field="effect_query_checks", count=len(check["effect_query_checks"]))
-            del raw_check
+            check = json.loads((public / "checks" / (command + ".json")).read_bytes())
             query_obligations=decision.get("abstract_query_obligations")
             if query_obligations != check.get("abstract_query_obligations"):
                 raise ValueError("Receipt settlement changed the frozen abstraction queries")
@@ -13180,7 +13173,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 if discovery_version >= 4:
                     window_rows[ref]["discovery_group"] = control_groups.get(ref, ref)
                 if discovery_version >= 5:
-                    window_rows[ref]["effect_query_table"] = query_table
+                    window_rows[ref]["effect_query_checks"] = check["effect_query_checks"]
                 if ref in forecasts:
                     window_rows[ref]["binary_forecasts"] = forecasts[ref]
                 if probe_audit["problems"] or probe_audit.get("open_problems") or probe_audit["selected"] or probe_audit["reread"]:
@@ -13461,7 +13454,6 @@ def checked_capture(directory):
     if not isinstance(env, dict):
         raise ValueError("The original diagnostic has no completed environment run")
     public = selected_public(root, identity, env)
-    result.pop("independent_verification", None)
     audited = audit_game(public, identity["game"], measure_costs=True)
     return summarize_capture(root, identity, result, public, audited)
 
@@ -13569,7 +13561,7 @@ def main():
     full.add_argument("--output", required=True, type=Path)
     ledger = sub.add_parser("ledger",help="Read confirmed ordinary actions and effective verdicts from the original records")
     ledger.add_argument("--public",required=True,type=Path)
-    categories = sub.add_parser("action-categories", help="Project verified public actions without loading solver graphs")
+    categories = sub.add_parser("action-categories", help="Report the action categories and coverage of an independently audited prefix")
     categories.add_argument("--public", type=Path, required=True)
     categories.add_argument("--output", type=Path, required=True)
     windows = sub.add_parser("windows", help="Independently audit groups of five confirmed ordinary actions")
@@ -13645,10 +13637,12 @@ def main():
         return 0 if summary["origin"]["status"] == "verified_bounded_launch" else 1
     if args.operation == "action-categories":
         from scripts.v19_action_category import public_action_categories
+        from scripts.v14_public_windows import public_action_window_report
 
         if args.output.resolve().is_relative_to(args.public.resolve()):
             parser.error("Write the category report outside the original public evidence directory")
-        write_json(args.output, public_action_categories(args.public.resolve()))
+        report = public_action_window_report(args.public, audit_game)
+        write_json(args.output, public_action_categories(args.public.resolve(), report))
         return 0
     if args.operation == "windows":
         from scripts.v14_public_windows import public_action_window_report, public_window_summary

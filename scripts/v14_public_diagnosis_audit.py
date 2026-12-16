@@ -760,6 +760,12 @@ def native_window_feedback(public, notice, ledger, *, build, consumer):
     return ledger.publish(window, findings, consumer=consumer)
 
 
+def checked_effect_query_table(row, checked):
+    expected = checked["effect_query_checks"]
+    if not isinstance(expected, list) or row.get("effect_queries") != expected:
+        raise ValueError("Window changed the original effect queries or their answers")
+
+
 def compare_runtime_diagnosis(public, snapshot, report):
     session_path = Path("learning/session.json")
     session = json.loads(read_public_file(public, session_path)[0]) if (public / session_path).is_file() else {}
@@ -925,9 +931,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                         raise ValueError("Runtime diagnosis changed the recorded waiting decision")
                     if action["event"] in adjudicated and checked is not None:
                         if session.get("recursive_discovery_version", 0) >= 5:
-                            table = checked["effect_query_table"]
-                            if row.get("check") != table["check"] or row.get("effect_queries") != table:
-                                raise ValueError("Window changed the original effect query table or count")
+                            checked_effect_query_table(row, checked)
                         step = checked.get("recursive_discovery") or {}
                         reported = row.get("discovery") or {}
                         if ([r["definition"] for r in reported.get("sources", ())] != step.get("sources", [])

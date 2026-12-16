@@ -33,18 +33,3 @@ using Test, TddESCat
     result=T.action_category(nothing,click)
     @test result.command==(6,12,27) && result.phases==2 && result.status==:boundary
 end
-
-@testset "五步诊断按哈希引用完整查询表" begin
-    T=TddESCat
-    check=Dict("event_ref"=>"paid","coverage"=>Dict("domain"=>[1,6],"unexplained_pixels"=>5,
-        "queries"=>["unused"]),"effect_query_checks"=>[Dict("status"=>"supported"),Dict("status"=>"refuted")],
-        "action_category"=>Dict("status"=>"initial"),"revisions"=>["unused"],"policy"=>nothing)
-    raw=T.JSON.json(check)
-    seal=T.content_hash(raw)
-    compact=T.diagnosis_projection(raw,seal)
-    @test compact["effect_query_checks"]==(;version=1,check=seal,field="effect_query_checks",count=2)
-    @test compact["coverage"]==Dict("domain"=>[1,6],"unexplained_pixels"=>5)
-    @test compact["action_category"]==check["action_category"]
-    @test compact["policy"]===nothing && !haskey(compact,"revisions")
-    @test_throws ErrorException T.diagnosis_projection("{}",seal)
-end

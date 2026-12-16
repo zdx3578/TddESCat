@@ -45,6 +45,9 @@ const T=TddESCat
         finalized=last(actual["interventions"])
         @test finalized["check"]==T.content_hash(raw_check)
         @test finalized["effect_queries"]==effect_checks
+        current=merge(run,(;recursive_discovery_version=5))
+        published=T.next_window_diagnosis(store,last_event,"settled",second,prior,"timeout-root",current,nothing)
+        @test last(read(published.record)["interventions"])["effect_queries"]==effect_checks
         elapsed=T.next_window_diagnosis(store,last_event,"settled",second,
             Dict("self_diagnosis"=>T.parse_json(T.JSON.json(closed))),"completed",run,nothing)
         @test elapsed["record"]==closed.record

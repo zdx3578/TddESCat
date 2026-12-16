@@ -4,6 +4,16 @@ from scripts.v19_action_category import action_category, category_report, checke
 
 
 class ActionCategoryTests(unittest.TestCase):
+    def test_window_preserves_every_original_query_and_its_answer(self):
+        from scripts.v14_public_diagnosis_audit import checked_effect_query_table
+
+        rows = [dict(query_ref="a", status="supported"), dict(query_ref="b", status="refuted")]
+        audit = dict(effect_query_checks=rows)
+        checked_effect_query_table(dict(effect_queries=rows), audit)
+        for altered in (rows[::-1], rows[:1], [rows[0], rows[0]], dict(count=2), None):
+            with self.assertRaises(ValueError):
+                checked_effect_query_table(dict(effect_queries=altered), audit)
+
     def test_readout_equivalence_does_not_identify_occurrences(self):
         rows = [dict(before=str(i), event=str(i+1), command=[a, -1, -1], summary=s, detail=s)
                 for i, (a, s) in enumerate([(1, "a"), (2, "b")]*2)]
@@ -39,17 +49,21 @@ class ActionCategoryTests(unittest.TestCase):
         from unittest.mock import patch
         from scripts.v19_action_category import compact_windows
 
-        report = dict(audit_status="audited_prefix", game="case", audited_head={},
+        report = dict(audit_status="audited_prefix", game="case", audited_head={}, action_coverage={},
                       supervision=dict(launch_identity="verified", implementation_commit="commit",
                                        solver_source_sha256="source", config_sha256="config"),
                       confirmed_resets=[], confirmed_ordinary=1, independent_audit=dict(win=False, state="NOT_FINISHED"),
                       origin=dict(receipts=1), windows=[dict(start=1, end=1, actions=[
-                          dict(event="r", sequence=1, step=1, response="sha", audit={})])])
-        row = dict(unit="u", command=[2, -1, -1], phases=1, status="initial")
+                          dict(event="r", sequence=1, step=1, response="sha", receipt=dict(action=dict(id=2)), audit={})])])
+        row = dict(unit="u", target="r", command=[2, -1, -1], phases=1, status="initial")
         with patch("scripts.v19_action_category.project_categories", return_value=category_report([row])):
             before = compact_windows(None, report)
             self.assertEqual(before["recorded_categories"], 0)
             self.assertEqual(before["scope"], "audited_public_prefix")
+            from scripts.v19_action_category import public_action_categories
+            categories = public_action_categories(None, report)
+            self.assertEqual(categories["action_coverage"]["ACTION6"]["predecessors"], 0)
+            self.assertNotIn("context_experiments", categories)
             audit = report["windows"][0]["actions"][0]["audit"]
             audit["recursive_discovery"] = dict(category=row)
             self.assertEqual(compact_windows(None, report)["recorded_categories"], 1)
@@ -68,32 +82,3 @@ class ActionCategoryTests(unittest.TestCase):
         with patch("scripts.v14_public_windows.verify_capture_windows", return_value={"recorded_categories": 4}):
             with self.assertRaises(ValueError):
                 publish_v19_report(dict(summary=dict(actual_actions=5)), None)
-
-    def test_ledger_projection_counts_opportunities_separately_from_confirmations(self):
-        from unittest.mock import patch
-        from scripts.v19_action_category import public_action_categories
-
-        raw = dict(before=dict(available_actions=[1, 6]), phases=[dict(changed=1)])
-        event = dict(before="start", sequence=2, event="click", response="sha",
-                     evidence=dict(action=dict(id=6, x=4, y=5), public=raw))
-        snapshot = dict(committed_counts_match=True, confirmed_actions=[event], confirmed="click",
-                        confirmed_resets=[dict(event="start", sequence=1, response="s")],
-                        receipt_verification=dict(receipts=2, sealed_dispatches=1, final_verdicts=0))
-        view = category_report([dict(target="click", command=[6, 4, 5], phases=1, status="initial")])
-        with (patch("scripts.v14_public_prefix.live_cognitive_progress", return_value=snapshot),
-              patch("scripts.v14_public_windows.original_run_status", return_value={}),
-              patch("scripts.v19_action_category.project_categories", return_value=view)):
-            result = public_action_categories(None)
-            self.assertEqual(result["scope"], "read_only_confirmed_actions")
-            self.assertEqual(result["receipt_verification"]["final_verdicts"], 0)
-            coverage = result["action_coverage"]
-            self.assertEqual(coverage["ACTION1"]["unvisited"], 1)
-            self.assertEqual(coverage["ACTION6"]["dispatched"], 1)
-            self.assertEqual(coverage["ACTION6"]["unvisited"], 4095)
-            self.assertEqual(coverage["ACTION7"]["predecessors"], 0)
-            event["evidence"]["action"]["x"] = 3
-            with self.assertRaises(ValueError):
-                public_action_categories(None)
-            snapshot["receipt_verification"]["sealed_dispatches"] = 0
-            with self.assertRaises(ValueError):
-                public_action_categories(None)
