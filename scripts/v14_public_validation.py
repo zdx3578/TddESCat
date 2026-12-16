@@ -7,11 +7,11 @@ from fractions import Fraction
 from functools import lru_cache
 import gzip
 import hashlib
+from itertools import chain, islice
 import json
 import math
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import statistics
 import sys
@@ -64,32 +64,50 @@ def read_diagnostic_report(directory):
     return json.loads(report.read_bytes())
 
 
+def diagnostic_chunks(report):
+    """Keep JSON whitespace and ordering exact without a second report-sized string."""
+    tokens = chain(json.JSONEncoder(ensure_ascii=False, indent=2).iterencode(report), ("\n",))
+    while text := "".join(islice(tokens, 8192)):
+        yield text.encode("utf-8")
+
+
+def publish_diagnostic(path, chunks):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with NamedTemporaryFile(mode="wb", dir=path.parent, prefix=".diagnostic-", delete=False) as stream:
+            temporary = Path(stream.name)
+            if path.suffix == ".gz":
+                with gzip.GzipFile(filename="", fileobj=stream, mode="wb", compresslevel=3, mtime=0) as zipped:
+                    zipped.writelines(chunks)
+            else:
+                stream.writelines(chunks)
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def write_diagnostic_report(directory, report):
-    data = (json.dumps(report,ensure_ascii=False,indent=2)+"\n").encode()
-
-    def publish(path, *, compressed=False):
-        temporary = None
-        try:
-            with NamedTemporaryFile(mode="wb",dir=directory,prefix=".diagnostic-",delete=False) as stream:
-                temporary=Path(stream.name)
-                if compressed:
-                    with gzip.GzipFile(filename="",fileobj=stream,mode="wb",compresslevel=3,mtime=0) as zipped:
-                        zipped.write(data)
-                else:
-                    stream.write(data)
-            temporary.replace(path)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
-
-    if len(data) <= shutil.disk_usage(directory).free:
-        try:
-            publish(directory/"diagnostic.json")
-            return
-        except OSError as exc:
-            if exc.errno not in (errno.ENOSPC,errno.EDQUOT):
-                raise
-    publish(directory/"diagnostic.json.gz",compressed=True)
+    chunks = diagnostic_chunks(report)
+    sample = bytearray()
+    for block in chunks:
+        sample.extend(block)
+        if len(sample) >= 1024 * 1024:
+            break
+    # The launch creates a fresh evidence directory. Preserve an existing
+    # report's filename on replacement so the normal reader sees the new copy.
+    plain, archive = directory / "diagnostic.json", directory / "diagnostic.json.gz"
+    if not plain.exists() and (archive.exists() or
+            (len(sample) >= 1024 * 1024 and len(gzip.compress(sample, compresslevel=3)) < len(sample))):
+        publish_diagnostic(archive, chain((sample,), chunks))
+        return
+    try:
+        publish_diagnostic(plain, chain((sample,), chunks))
+    except OSError as exc:
+        if exc.errno not in (errno.ENOSPC, errno.EDQUOT) or plain.exists():
+            raise
+        publish_diagnostic(archive, diagnostic_chunks(report))
 
 
 def diagnostic(root, args):
@@ -13778,7 +13796,7 @@ def main():
             summary["read_only_categories"] = project_categories(capture["public"], capture["receipts"],
                                                                  extended=summary["learning_discovery_version"] >= 6)
             summary["category_verification"] = verify_category_views(summary)
-        write_json(args.output, summary)
+        publish_diagnostic(args.output, diagnostic_chunks(summary))
         return 0 if summary["origin"]["status"] == "verified_bounded_launch" else 1
     if args.operation == "action-categories":
         from scripts.v19_action_category import public_action_categories

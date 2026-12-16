@@ -16,6 +16,23 @@ from scripts import evaluate_public25 as campaign, v14_public_validation as orac
 
 
 class PublicCampaignTest(unittest.TestCase):
+    def test_large_diagnostic_stream_preserves_full_report_and_atomic_replacement(self):
+        payload = {"rows": [{"i": i, "text": "原始命令和回执", "nested": [True, None]} for i in range(12000)]}
+        expected = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode()
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            oracle.write_diagnostic_report(output, payload)
+            path = output / "diagnostic.json.gz"
+            self.assertEqual(set(output.iterdir()), {path})
+            self.assertLess(path.stat().st_size, len(expected))
+            self.assertEqual(gzip.decompress(path.read_bytes()), expected)
+            with self.assertRaises(TypeError):
+                oracle.write_diagnostic_report(output, dict(payload, invalid=object()))
+            self.assertEqual(set(output.iterdir()), {path})
+            self.assertEqual(oracle.read_diagnostic_report(output), payload)
+            oracle.write_diagnostic_report(output, {"final": True})
+            self.assertEqual(oracle.read_diagnostic_report(output), {"final": True})
+
     def test_bounded_report_retains_the_full_payload_when_plain_storage_fails(self):
         payload={"environment_run":{"verified":True},"independent_verification":{"queries":["原回执"]*1000}}
         expected=(json.dumps(payload,ensure_ascii=False,indent=2)+"\n").encode()
