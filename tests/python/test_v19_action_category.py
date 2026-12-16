@@ -42,6 +42,18 @@ class ActionCategoryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 checked_effect_query_table(dict(effect_queries=altered), audit)
 
+    def test_spatial_refinement_needs_a_real_collision_and_a_pre_action_difference(self):
+        rows = [dict(event=str(i+1), before=str(i), command=[1+i%2, -1, -1], summary="base",
+                     detail=d, spatial="same") for i, d in enumerate(["x", "a", "x", "b"])]
+        self.assertEqual(partition(rows)["status"], "fixed_conflict")
+        self.assertEqual(partition(rows, extended=True)["status"], "insufficient_reads")
+        rows[3]["spatial"] = "after"
+        self.assertNotIn("class_id", partition(rows, extended=True))
+        rows[2]["spatial"] = "before"
+        self.assertEqual(partition(rows, extended=True)["columns"], [dict(lag=0, field="spatial")])
+        rows[2]["command"] = [3, -1, -1]
+        self.assertEqual(partition(rows, extended=True)["columns"], [dict(lag=0, field="command")])
+
     def test_null_category_cannot_disappear_from_a_paid_step(self):
         from scripts.v19_discovery import checked_discovery_step
 

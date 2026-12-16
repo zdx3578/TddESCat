@@ -44,13 +44,13 @@ def replay_discovery(capture):
             repeat = json.loads(decision).get("repeat_confirmation")
             groups[ref] = repeat["group"] if repeat else ref
         records.append(dict(event=event, response=response, group=groups.get(ref)))
-    task = dict(records=records, game=summary["game_id"])
+    task = dict(records=records, game=summary["game_id"], extended=summary.get("learning_discovery_version", 0) >= 6)
     replay = run_discovery_julia("v19_replay_discovery.jl", task)
-    validate_replay(replay, receipts, groups)
+    validate_replay(replay, receipts, groups, extended=task["extended"])
     return dict(scope="read_only_same_commands", **replay)
 
 
-def validate_replay(replay, receipts, groups):
+def validate_replay(replay, receipts, groups, *, extended=False):
     from scripts.v19_action_category import action_category, checked_observation, projected_unit
 
     ordinary = [ref for ref, (event, _) in receipts.items() if event["action"]["id"]]
@@ -89,7 +89,7 @@ def validate_replay(replay, receipts, groups):
             if view["phases"] != changes:
                 raise ValueError("Changed public receipt phases")
             prev = receipts[event["before_ref"]][0]
-            expected = action_category(event, receipts.__getitem__, projected_unit(prev, event))
+            expected = action_category(event, receipts.__getitem__, projected_unit(prev, event), extended=extended)
             checked_observation(r["category"], expected, receipts.__getitem__)
         discovery = window["discovery"]
         definitions = checked_discovery_sources(discovery["sources"], ())
@@ -110,7 +110,8 @@ def validate_replay(replay, receipts, groups):
         if positions[ref] <= last:
             raise ValueError("Nonchronological replay")
         last = positions[ref]
-        expected = checked_prediction(query, event["before_ref"], event["action"], receipts.__getitem__, version=4)
+        expected = checked_prediction(query, event["before_ref"], event["action"], receipts.__getitem__,
+                                      version=6 if extended else 4)
         m = query["material"]
         scope = canonical([m["input"], m["command"]])
         if "rebound" in query and registered.get(scope) != (query["definition"], query["rebound"]):

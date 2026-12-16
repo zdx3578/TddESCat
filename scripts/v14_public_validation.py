@@ -12163,7 +12163,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     joint_count_version = closure_session.get("joint_count_reads_version", 0)
     rebound_version = closure_session.get("rebound_refinement_version", 0)
     discovery_version = closure_session.get("recursive_discovery_version", 0)
-    if type(discovery_version) is not int or discovery_version not in (0, 1, 2, 3, 4, 5):
+    if type(discovery_version) is not int or discovery_version not in (0, 1, 2, 3, 4, 5, 6):
         raise ValueError("Unknown recursive discovery contract")
     future_version = closure_session.get("future_distinction_version", 0)
     if (any(type(v) is not int or v not in (0, 1) for v in (joint_count_version, rebound_version, future_version))
@@ -13641,7 +13641,8 @@ def main():
             summary["read_only_discovery"] = replay_discovery(capture)
         if args.recheck_categories:
             from scripts.v19_action_category import project_categories, verify_category_views
-            summary["read_only_categories"] = project_categories(capture["public"], capture["receipts"])
+            summary["read_only_categories"] = project_categories(capture["public"], capture["receipts"],
+                                                                 extended=summary["learning_discovery_version"] >= 6)
             summary["category_verification"] = verify_category_views(summary)
         write_json(args.output, summary)
         return 0 if summary["origin"]["status"] == "verified_bounded_launch" else 1

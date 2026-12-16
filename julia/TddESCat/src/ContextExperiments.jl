@@ -1,6 +1,6 @@
 # A query on ordered public screen edits. Equality of this readout is not
 # equality of scenes, of object identities or of hidden states.
-function context_readout(pattern)
+function context_readout(pattern;spatial=false)
     isnothing(pattern) && return nothing
     prior,current=pattern.public_before,pattern.public_after
     pattern.boundary==:continuous && !isnothing(prior) && !isempty(pattern.windows) &&
@@ -29,7 +29,11 @@ function context_readout(pattern)
         push!(moments,signed)
     end
     summary=semantic_hash((prior.levels_completed,prior.available_actions,current.available_actions,phases))
-    return (;summary,detail=semantic_hash((summary,moments)))
+    basic=(;summary,detail=semantic_hash((summary,moments)))
+    spatial || return basic
+    # Preserve phase order and the original column-major pixel edits. No
+    # identifiers or unobserved state enter this additional public reading.
+    return (;basic...,spatial=semantic_hash([Int.(w.edits) for w in pattern.windows]))
 end
 
 const CONTEXT_SPAN=16
@@ -41,7 +45,7 @@ function context_prefix(agenda,before)
         row=agenda.samples[i]
         effect=row.effects
         effect.event_id==before && effect.action["id"] in 1:6 || break
-        readout=context_readout(effect.pattern)
+        readout=context_readout(effect.pattern;spatial=true)
         isnothing(readout) && break
         effect.pattern.event==before && effect.pattern.before==effect.before_id || return NamedTuple[]
         push!(rows,(;event=before,before=effect.before_id,command=action_key(effect.action),readout...))
@@ -97,6 +101,20 @@ function context_revision(rows,command;max_work=20000)
     return fit_context(rows,command,true,max_work)
 end
 
+function context_columns(rows,targets,answers,input,width,fields,work)
+    left=contextual_closure([getproperty.(rows,f) for f in fields],
+        [(;image=[i==1 ? nothing : i-1 for i in eachindex(rows)])];max_depth=width,work)
+    left.status==:work_limit && return (;status=:work_limit)
+    reads=[(;values=[t.values[i] for i in targets],cost=1+length(t.path),updatable=true) for t in left.tests]
+    # Occurrences are separate ports until full input equality is proven.
+    # Only the selected public reads can split a shared summary.
+    joint=discover_section([[a] for a in answers],();summaries=fill(input,length(targets)),reads,work)
+    joint.status==:solved || return (;status=joint.status)
+    selected=left.tests[joint.selected]
+    columns=[(;lag=length(t.path),field=string(fields[t.test])) for t in selected]
+    return (;status=:solved,selected,columns)
+end
+
 function fit_context(rows,command,revision,max_work;probe=false)
     n=length(rows)
     3<=n<=CONTEXT_SPAN || return (;status=:insufficient_history)
@@ -111,19 +129,15 @@ function fit_context(rows,command,revision,max_work;probe=false)
     right.status==:work_limit && return (;status=:work_limit)
     follow=only(t.values for t in right.tests if t.path==[1])
     width=min(3,first(targets)-1)
-    fields=(:command,:detail)
-    left=contextual_closure([getproperty.(rows,f) for f in fields],
-        [(;image=[i==1 ? nothing : i-1 for i in 1:n])];max_depth=width,work)
-    left.status==:work_limit && return (;status=:work_limit)
-    columns=[(;lag=length(t.path),field=string(fields[t.test])) for t in left.tests]
-    values(i)=Tuple(t.values[i] for t in left.tests)
     answers=[follow[i] for i in targets]
     revision && allequal(answers) && return (;status=:expired)
-    reads=[(;values=[t.values[i] for i in targets],cost=1+length(t.path),updatable=true) for t in left.tests]
-    joint=discover_section([[a] for a in answers],();public_keys=values.(targets),
-        summaries=fill(input,length(targets)),reads,work)
+    spatial=all(r->hasproperty(r,:spatial),rows)
+    joint=context_columns(rows,targets,answers,input,width,(:command,:detail),work)
+    if joint.status==:insufficient_reads && spatial
+        joint=context_columns(rows,targets,answers,input,width,(:command,:detail,:spatial),work)
+    end
     joint.status==:solved || return (;status=joint.status)
-    binding(i)=Tuple(left.tests[j].values[i] for j in joint.selected)
+    binding(i)=Tuple(t.values[i] for t in joint.selected)
     cases=[(;lead=rows[i].event,event=rows[i+1].event,key=binding(i),answer=follow[i]) for i in targets]
     key=binding(bind_at)
     known=any(c->c.key==key,cases)
@@ -140,7 +154,7 @@ function fit_context(rows,command,revision,max_work;probe=false)
     classifier=context_classifier(cases,known ? key : first(cases).key;max_work=work.remaining)
     classifier.status==:predicted || return classifier
     training=sort!(unique!([r for i in targets for j in i-width:i+1 for r in (rows[j].before,rows[j].event)]))
-    material=(;version=1,span=CONTEXT_SPAN,input,command,width,selected=columns[joint.selected],
+    material=(;version=spatial ? 2 : 1,span=CONTEXT_SPAN,input,command,width,selected=joint.columns,
         cases,training,classifier.program)
     if revision
         classifier.expected==last(rows).detail || error("Refinement lost its counterexample")

@@ -168,7 +168,7 @@ def checked_suffix_offers(decision, event, receipt, visits, version, registry=No
     if not offers and not contracts:
         return evidence
     served = {p["question"] for p in offers} & set(arbitration["served"])
-    if (version not in (1, 2, 3, 4, 5) or decision.get("recursive_discovery_version") != version
+    if (version not in (1, 2, 3, 4, 5, 6) or decision.get("recursive_discovery_version") != version
             or {c["question"] for c in contracts} != served or len(contracts) != len(served)
             or any(not any(all(c[k] == p[k] for k in ("source", "action", "subject", "question"))
                            for p in offers) for c in contracts)):
@@ -178,13 +178,13 @@ def checked_suffix_offers(decision, event, receipt, visits, version, registry=No
         if p["reason"] == "test_conditional_history":
             from scripts.v19_conditional_history import checked_history_offer
 
-            if version != 5:
+            if version not in (5, 6):
                 raise ValueError("Unregistered conditional test")
             checked_history_offer(p, event["before_ref"], receipt, registry, arbitration["remaining_actions"])
             continue
         if p["reason"] == "test_context_transfer":
             from scripts.v19_context import binding_evidence, checked_prediction
-            if (version not in (2, 3, 4, 5) or p["source"] != "relation" or p["control"] is not False
+            if (version not in (2, 3, 4, 5, 6) or p["source"] != "relation" or p["control"] is not False
                     or p["question"] != canonical(["relation", ["context_transfer", query["definition"], query["key"]]])):
                 raise ValueError("Invalid or unregistered public context experiment")
             checked_prediction(query, event["before_ref"], p["action"], receipt, version=version)
@@ -608,23 +608,25 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
         if candidate["reason"] == "test_context_transfer":
             contexts[candidate["question"]] = candidate
     reported = [p["question"] for p in offers if p["kind"] == "context_transfer"]
-    if (contexts and version not in (2, 3, 4, 5) or sorted(contexts) != sorted(reported) or set(contexts) != set(bindings or ())):
+    if (contexts and version not in (2, 3, 4, 5, 6) or sorted(contexts) != sorted(reported) or set(contexts) != set(bindings or ())):
         raise ValueError("Context discovery omitted or duplicated an actual candidate")
     category = check.get("action_category")
     if "action_category" in check:
         from scripts.v19_action_category import checked_category
-        if version != 5 or receipt is None or not isinstance(category, dict):
+        if version not in (5, 6) or receipt is None or not isinstance(category, dict):
             raise ValueError("Unregistered action category")
-        checked_category(event, receipt, check)
+        checked_category(event, receipt, check, extended=version >= 6)
     if not (offers or roles or sources or basis or withdrawals or category):
         return None
-    if (version not in (1, 2, 3, 4, 5) or decision.get("recursive_discovery_version") != version
+    if (version not in (1, 2, 3, 4, 5, 6) or decision.get("recursive_discovery_version") != version
             or offers != check.get("discovery_offers", []) or roles != check.get("discovery_obligations", [])):
         raise ValueError("Discovery changed the frozen candidate list")
     for source in sources:
         material = source["material"]
+        if version >= 6 and event["before_ref"] not in material["reads"]:
+            raise ValueError("Missing solver input predecessor")
         if "receipt" in material:
-            if version not in (4, 5) or receipt is None:
+            if version not in (4, 5, 6) or receipt is None:
                 raise ValueError("Receipt solver evidence requires the recorded public inputs")
             checked_receipt_source(material, event, receipt)
         if (material["event"] != event["event_id"] or digest(material) != source["definition"]
@@ -635,7 +637,7 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
         causes = withdrawal["causes"]
         kept = withdrawal["kept"]
         refs = {path["definition"], path["question"], path["catalog"], *path["sources"], *path["methods"]}
-        if (version != 5 or withdrawal["stage"] not in ("cached", "candidate")
+        if (version not in (5, 6) or withdrawal["stage"] not in ("cached", "candidate")
                 or digest({k: v for k, v in path.items() if k != "definition"}) != path["definition"]
                 or not causes or sorted(set(causes)) != causes or not set(causes) <= refs
                 or path["definition"] in kept or len(kept) != len(set(kept))):
@@ -643,7 +645,7 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
     gaps, policies = [], []
     for role in roles:
         if role.get("kind") == "family_control":
-            if version not in (4, 5):
+            if version not in (4, 5, 6):
                 raise ValueError("Unregistered family policy")
             checked_family_control(role, arb)
             policies.append(role)
@@ -651,7 +653,7 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
         if role.get("kind") == "context_gap":
             from scripts.v19_context import prefix
             rows = prefix(event["before_ref"], receipt)
-            if (version not in (4, 5) or role["before"] != event["before_ref"] or len(rows) < 3
+            if (version not in (4, 5, 6) or role["before"] != event["before_ref"] or len(rows) < 3
                     or role["reads"] != [r["event"] for r in rows] or role["input"] != rows[-1]["summary"]
                     or not any(r["command"] == role["command"] for r in rows[1:-1])
                     or role["status"] not in ("withdrawn", "new_response", "work_limit", "fixed_conflict",

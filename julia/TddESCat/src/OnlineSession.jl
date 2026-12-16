@@ -1699,7 +1699,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     rebound_refinement_version===0 || (rebound_refinement_version===1 && effect_preparation_version>=4) ||
         error("Unknown effect recheck contract")
     recursive_discovery_version=get(session_contract,"recursive_discovery_version",0)
-    recursive_discovery_version isa Int && recursive_discovery_version in 0:5 ||
+    recursive_discovery_version isa Int && recursive_discovery_version in 0:6 ||
         error("Unknown recursive discovery contract")
     future_distinction_version=get(session_contract,"future_distinction_version",0)
     future_distinction_version===0 || future_distinction_version===1 || error("Unknown shared-command conflict contract")

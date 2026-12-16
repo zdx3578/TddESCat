@@ -19,7 +19,9 @@ using Test, TddESCat
     @test firstuse.class_id==repeated.class_id && firstuse.path!=repeated.path
     rows[4]=row(4,2,"b","another")
     unresolved=T.action_partition(rows)
-    @test unresolved.status==:fixed_conflict && unresolved.conflict==["r2","r4"]
+    @test unresolved.status==:insufficient_reads && unresolved.conflict==["r2","r4"]
+    located=[merge(r,(;spatial=i==3 ? "other" : "same")) for (i,r) in pairs(rows)]
+    @test T.action_partition(located).columns==[(lag=0,field="spatial")]
     @test !hasproperty(unresolved,:class_id)
     @test T.action_partition([rows;row(5,4,"a");row(6,2,"c")]).conflict==["r2","r4"]
     rows[3]=row(3,4,"a")

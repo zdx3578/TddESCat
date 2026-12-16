@@ -7,12 +7,12 @@ from scripts.v14_public_prefix import receipt_boundary
 from tests.bench.v14_computation_process import action_key, canonical
 
 
-def change_readout(prior, after):
+def change_readout(prior, after, *, spatial=False):
     """Read adjacent public frames directly, without planner edits or identities."""
     if after["state"] != "NOT_FINISHED" or not after["frame"]:
         return None
     old = prior["frame"][-1]
-    phases, moments = [], []
+    phases, moments, locations = [], [], []
     for new in after["frame"]:
         shape = [len(new), len(new[0])]
         if len(old) != shape[0] or any(len(row) != shape[1] for row in old + new):
@@ -30,9 +30,15 @@ def change_readout(prior, after):
                 signed.append([a, b, *(sum(p[i]-q[i] for p, q in zip(points, other)) for i in (0, 1))])
         phases.append([shape, counts])
         moments.append(signed)
+        if spatial:
+            edits = sorted((x, y, a, b) for (a, b), points in by_pair.items() for x, y in points)
+            locations.append([v for point in edits for v in point])
         old = new
     summary = canonical([prior["levels_completed"], prior["available_actions"], after["available_actions"], phases])
-    return dict(summary=summary, detail=canonical([summary, moments]))
+    result = dict(summary=summary, detail=canonical([summary, moments]))
+    if spatial:
+        result.update(spatial=canonical(locations))
+    return result
 
 
 def prefix(before, receipt):
@@ -45,7 +51,7 @@ def prefix(before, receipt):
         _, prior = receipt(parent)
         if receipt_boundary(event, prior, raw) != "continuous":
             break
-        reading = change_readout(prior, raw)
+        reading = change_readout(prior, raw, spatial=True)
         if reading is None:
             break
         if (event["event_id"] != before or event["action"]["id"] not in prior["available_actions"]
@@ -56,16 +62,21 @@ def prefix(before, receipt):
     return rows[::-1]
 
 
-def minimum_columns(rows, examples, width):
-    """Exhaust the at most eight public columns, independently of conflict cuts."""
-    columns = [(lag, field) for lag in range(width + 1) for field in ("command", "detail")]
+def minimum_columns(rows, examples, width, *, extended=False):
+    """Exhaust the public columns. Locations enter only for a proven collision."""
+    fields = ("command", "detail")
+    columns = [(lag, field) for lag in range(width + 1) for field in fields]
     conflicts = [(i, j) for i, j in combinations(examples, 2) if rows[i+1]["detail"] != rows[j+1]["detail"]]
     if not conflicts:
         return []
     cuts = [{k for k, (lag, field) in enumerate(columns) if rows[i-lag][field] != rows[j-lag][field]}
             for i, j in conflicts]
+    if any(not cut for cut in cuts) and extended:
+        columns = [(lag, field) for lag in range(width + 1) for field in (*fields, "spatial")]
+        cuts = [{k for k, (lag, field) in enumerate(columns) if rows[i-lag][field] != rows[j-lag][field]}
+                for i, j in conflicts]
     if any(not cut for cut in cuts):
-        raise ValueError("The public context is still inconsistent")
+        raise ValueError("Available readings do not separate these contexts")
     choices = (s for n in range(1, len(columns)+1) for s in combinations(range(len(columns)), n)
                if all(not cut.isdisjoint(s) for cut in cuts))
     best = min(choices, key=lambda s: (sum(1+columns[k][0] for k in s), len(s), s))
@@ -138,7 +149,7 @@ def checked_prediction(query, before, action, receipt, *, version=3):
     if not ids:
         raise ValueError("No earlier witness for this context")
     width = min(3, ids[0])
-    columns = minimum_columns(rows, ids, width)
+    columns = minimum_columns(rows, ids, width, extended=version >= 6)
 
     def binding(i):
         return [rows[i-c["lag"]][c["field"]] for c in columns]
@@ -155,7 +166,7 @@ def checked_prediction(query, before, action, receipt, *, version=3):
     if rebound is not None:
         reason, cutoff = rebound["reason"], rebound["cutoff"]
         paid = next((i for i, r in enumerate(rows) if r["event"] == cutoff), -1)
-        if (version not in (4, 5) or set(rebound) != {"reason", "cutoff"} or paid < 1
+        if (version not in (4, 5, 6) or set(rebound) != {"reason", "cutoff"} or paid < 1
                 or reason not in ("context_supported", "context_refuted", "context_measured")
                 or not eligible(paid-1) or paid == len(rows)-1):
             raise ValueError("Rebinding has no applicable earlier test")
@@ -173,7 +184,7 @@ def checked_prediction(query, before, action, receipt, *, version=3):
         if check_program(cases, c["key"], program) != c["answer"]:
             raise ValueError("Invalid program on its training domain")
     expected = check_program(cases, key, program) if known else None
-    material = dict(version=1, span=16, input=current, command=command, width=width,
+    material = dict(version=2 if version >= 6 else 1, span=16, input=current, command=command, width=width,
                     selected=columns, cases=cases, training=training, program=program)
     reads = sorted([rows[0]["before"], *(r["event"] for r in rows)])
     rebuilt = dict(before=before, definition=canonical(material), material=material,
@@ -380,13 +391,13 @@ def revision_basis(query, event, receipt):
         return dict(status="expired")
     width = min(3, ids[0])
     try:
-        columns = minimum_columns(rows, ids, width)
+        columns = minimum_columns(rows, ids, width, extended=original["version"] == 2)
     except ValueError:
-        return dict(status="fixed_conflict")
+        return dict(status="insufficient_reads" if original["version"] == 2 else "fixed_conflict")
     cases = [dict(lead=rows[i]["event"], event=rows[i+1]["event"],
                   key=[rows[i-c["lag"]][c["field"]] for c in columns], answer=rows[i+1]["detail"]) for i in ids]
     training = sorted({r[f] for i in ids for r in rows[i-width:i+2] for f in ("before", "event")})
-    return dict(status="refined", material=dict(version=1, span=16, input=current, command=command,
+    return dict(status="refined", material=dict(version=original["version"], span=16, input=current, command=command,
                                                 width=width, selected=columns, cases=cases, training=training))
 
 
@@ -447,7 +458,8 @@ def replay_refutations(capture):
         for ref in refs:
             source, _ = receipt(ref)
             records.append(dict(event=source, response=public_blob(public, source["response_blob"]).decode()))
-        tasks.append(dict(game=summary["game_id"], prefix=records, rebound=offers[0].get("rebound")))
+        tasks.append(dict(game=summary["game_id"], prefix=records, rebound=offers[0].get("rebound"),
+                          extended=offers[0]["material"]["version"] == 2))
     if not tasks:
         return []
     replay = run_discovery_julia("v19_replay_context.jl", tasks)

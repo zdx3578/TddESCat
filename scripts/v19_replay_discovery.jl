@@ -50,7 +50,7 @@ function replay_discovery(task)
         groups[ref]=record["group"]
         number+=1
         pattern=T.receipt_pattern(prior,entry)
-        observed=T.context_readout(pattern)
+        observed=T.context_readout(pattern;spatial=task["extended"])
         if isnothing(observed) || action["id"] ∉ 1:6
             empty!(samples)
         else
@@ -65,6 +65,9 @@ function replay_discovery(task)
                 isnothing(o.expected) ? :context_measured : actual==o.expected ? :context_supported : :context_refuted
             revision=reason in (:context_measured,:context_refuted) ?
                 (;retired=o.definition,cutoff=ref,T.context_revision(samples,key)...) : nothing
+            if !task["extended"] && !isnothing(revision) && revision.status==:insufficient_reads
+                revision=merge(revision,(;status=:fixed_conflict))
+            end
             T.register_context!(revisions,o,reason,ref,revision)
             push!(probes,(;event=ref,query=o,actual,reason,revision))
         end
@@ -75,7 +78,8 @@ function replay_discovery(task)
         menu(x)=Dict("state"=>x.state,"available_actions"=>collect(x.available_actions))
         public_observation=(;before=menu(prior.observation),after=menu(observation),phases)
         source=T.action_object_source(prior,entry,event["dispatch"]["decision_sha256"])
-        category=T.classify_intervention(samples,source,T.semantic_hash(source),string(pattern.boundary),length(phases))
+        category=T.classify_intervention(samples,source,T.semantic_hash(source),string(pattern.boundary),length(phases);
+            extended=task["extended"])
         push!(interventions,(;event=ref,before=pattern.before,action,public_observation,category))
         if length(interventions)==T.PUBLIC_DIAGNOSIS_INTERVAL
             body=measure_window(interventions,groups,methods,previous,number)

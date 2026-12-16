@@ -8,6 +8,8 @@ using Test, TddESCat
     reversed=T.ReceiptWindow((3,5),(3,5),:aligned,[2,1,2,1,3,1,1,2])
     readout(w...)=T.context_readout(T.ReceiptPattern("later","now",0,:continuous,collect(w),counts,counts))
     @test readout(edits)==readout(shifted)
+    located(w)=T.context_readout(T.ReceiptPattern("later","now",0,:continuous,[w],counts,counts);spatial=true)
+    @test located(edits).spatial!=located(shifted).spatial
     @test readout(edits).summary==readout(reversed).summary
     @test readout(edits).detail!=readout(reversed).detail
     @test readout(edits,reversed)!=readout(reversed,edits)
@@ -44,7 +46,7 @@ using Test, TddESCat
     @test query().obligation.expected=="B"
     add(2,"A";input="v")
     add(3,"right")
-    @test query().status==:fixed_conflict
+    @test query().status==:insufficient_reads
     action=Dict("id"=>2)
     proposal=(;action,intent=:test_context_transfer,tests=NamedTuple[],reads=refined.reads,obligation=refined)
     item=(;action,reason="observe_new_menu")
@@ -96,7 +98,16 @@ end
     rebound=T.context_experiment(rows,cmd).obligation
     @test rebound.definition==revision.definition && rebound.expected=="B"
     add(5,"A","end")
-    @test T.context_revision(rows,cmd).status==:fixed_conflict
+    @test T.context_revision(rows,cmd).status==:insufficient_reads
+    # The same counts and moments can hide different locations. A raw
+    # location from the pre-dispatch input resolves the failed summary.
+    located=[merge(r,(;spatial=i==5 ? "translated" : "same")) for (i,r) in pairs(rows)]
+    repaired=T.context_revision(located,cmd)
+    @test repaired.status==:refined && repaired.material.version==2
+    @test repaired.material.selected==[(lag=0,field="spatial")]
+    push!(located,merge(located[5],(;event="new",before="v9")))
+    @test T.context_experiment(located,cmd).obligation.expected=="B"
+    @test T.context_experiment([merge(r,(;spatial="same")) for r in located],cmd).status==:insufficient_reads
 end
 
 @testset "已结算定义重绑，未知值只申请测量，受影响来源撤销" begin

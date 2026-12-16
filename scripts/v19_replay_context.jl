@@ -16,7 +16,7 @@ function replay_refutation(task)
         if !isnothing(prior)
             event["before_ref"]==prior.event["event_id"] && action["id"] in 1:6 &&
                 action["id"] in prior.observation.available_actions || error("Invalid replay edge")
-            reading=T.context_readout(T.receipt_pattern(prior,entry))
+            reading=T.context_readout(T.receipt_pattern(prior,entry);spatial=task["extended"])
             isnothing(reading) && error("Unobserved or discontinuous replay input")
             push!(rows,(;event=event["event_id"],before=event["before_ref"],command=T.action_key(action),reading...))
         end
@@ -40,6 +40,7 @@ function replay_refutation(task)
     o=proposal.obligation
     o.expected!=final.detail || error("Unrefuted forecast cannot train a repair")
     fitted=T.context_revision(last(rows,min(length(rows),T.CONTEXT_SPAN)),final.command)
+    !task["extended"] && fitted.status==:insufficient_reads && (fitted=(;status=:fixed_conflict))
     return (;event=final.event,query=o,revision=(;retired=o.definition,cutoff=final.event,fitted...))
 end
 

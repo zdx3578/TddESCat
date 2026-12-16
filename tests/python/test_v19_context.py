@@ -36,6 +36,8 @@ class ContextTests(unittest.TestCase):
         a, b, c = [1, 0, 0], [0, 1, 0], [0, 0, 1]
         f = change_readout(grid(a), grid(b))
         self.assertEqual(f, change_readout(grid(b), grid(c)))
+        self.assertNotEqual(change_readout(grid(a), grid(b), spatial=True)["spatial"],
+                            change_readout(grid(b), grid(c), spatial=True)["spatial"])
         self.assertEqual(f["summary"], change_readout(grid(b), grid(a))["summary"])
         self.assertNotEqual(f["detail"], change_readout(grid(b), grid(a))["detail"])
         self.assertNotEqual(change_readout(grid(b), grid(a, b)), change_readout(grid(b), grid(c, b)))

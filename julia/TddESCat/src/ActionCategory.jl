@@ -51,13 +51,15 @@ function action_partition(rows;max_work=20000)
         # branch checker as the next dispatch, even on unrequested answers.
         revision=context_revision(rows,r.command;max_work)
         if revision.status!=:refined
-            # The fixed collision can predate this action. The latest
+            # A collision of the available columns can predate this action. The latest
             # example may itself be distinguishable from both endpoints.
             width=min(3,first(leads)-1)
+            spatial=all(r->hasproperty(r,:spatial),rows)
             same(i,j)=all(k->rows[i-k].command==rows[j-k].command &&
-                rows[i-k].detail==rows[j-k].detail,0:width)
+                rows[i-k].detail==rows[j-k].detail &&
+                (!spatial || rows[i-k].spatial==rows[j-k].spatial),0:width)
             pair=first((i,j) for i in eachindex(answers) for j in i+1:length(leads)
-                if answers[i]!=answers[j] && (revision.status!=:fixed_conflict || same(leads[i],leads[j])))
+                if answers[i]!=answers[j] && (revision.status!=:insufficient_reads || same(leads[i],leads[j])))
             return (;partition...,revision.status,conflict=[events[first(pair)],events[last(pair)]])
         end
         columns=revision.material.selected
@@ -77,13 +79,17 @@ function action_category(agenda,unit)
     return classify_intervention(rows,source,unit.initial.unit,unit.boundary,length(unit.phases))
 end
 
-function classify_intervention(rows,source,unit,boundary,phases)
+function classify_intervention(rows,source,unit,boundary,phases;extended=true)
     command=action_key(source.action)
-    base=(;version=1,unit,source=source.before,target=source.event,command,boundary,phases)
+    base=(;version=extended ? 2 : 1,unit,source=source.before,target=source.event,command,boundary,phases)
     first(command)==7 && return (;base...,status=:isolated)
     boundary=="continuous" || return (;base...,status=:boundary)
     isempty(rows) && return (;base...,status=:unreadable)
     r=last(rows)
     r.before==source.before && r.command==command || error("Category lost the paid intervention")
-    return (;base...,action_partition(rows)...)
+    result=action_partition(rows)
+    if !extended && result.status==:insufficient_reads
+        result=merge(result,(;status=:fixed_conflict))
+    end
+    return (;base...,result...)
 end

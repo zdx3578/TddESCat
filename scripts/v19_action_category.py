@@ -11,7 +11,7 @@ from scripts.v19_context import minimum_columns, prefix
 from tests.bench.v14_computation_process import action_key, canonical
 
 
-def partition(rows):
+def partition(rows, *, extended=False):
     """Project paths into a readout class. Event IDs never enter the class key."""
     r = rows[-1]
     path = dict(source=rows[0]["before"], target=r["event"],
@@ -28,37 +28,39 @@ def partition(rows):
     view.update(input=label, events=events)
     width = min(3, leads[0])
     try:
-        columns = minimum_columns(rows, leads, width)
+        columns = minimum_columns(rows, leads, width, extended=extended)
     except ValueError:
+        fields = ("command", "detail", "spatial") if extended else ("command", "detail")
         pair = next((i, j) for i, j in combinations(leads, 2) if rows[i+1]["detail"] != rows[j+1]["detail"]
                     and all(rows[i-lag][field] == rows[j-lag][field]
-                            for lag in range(width+1) for field in ("command", "detail")))
-        return dict(**view, status="fixed_conflict", conflict=[rows[i+1]["event"] for i in pair])
+                            for lag in range(width+1) for field in fields))
+        return dict(**view, status="insufficient_reads" if extended else "fixed_conflict",
+                    conflict=[rows[i+1]["event"] for i in pair])
     key = [rows[-2-c["lag"]][c["field"]] for c in columns]
     status = "refined" if columns else "repeated" if len(leads) > 1 else "new_input"
     return dict(**view, status=status, columns=columns, key=key,
                 class_id=canonical([label, r["command"], columns, key, r["detail"]]))
 
 
-def action_category(event, receipt, unit):
+def action_category(event, receipt, unit, *, extended=True):
     ref, source = event["event_id"], event["before_ref"]
     _, before = receipt(source)
     _, after = receipt(ref)
     boundary = receipt_boundary(event, before, after)
-    base = dict(version=1, unit=unit, source=source, target=ref, command=action_key(event["action"]),
+    base = dict(version=2 if extended else 1, unit=unit, source=source, target=ref, command=action_key(event["action"]),
                 boundary=boundary, phases=len(after["frame"]))
     if event["action"]["id"] == 7:
         return dict(**base, status="isolated")
     if boundary != "continuous":
         return dict(**base, status="boundary")
     rows = prefix(ref, receipt)
-    return dict(**base, **(partition(rows) if rows else dict(status="unreadable")))
+    return dict(**base, **(partition(rows, extended=extended) if rows else dict(status="unreadable")))
 
 
 def checked_observation(actual, expected, receipt=None, *, details=None):
     if canonical(actual) != canonical(expected):
         # Exhaustion may only decline a split. It cannot certify a class.
-        if (expected["status"] not in ("refined", "fixed_conflict")
+        if (expected["status"] not in ("refined", "fixed_conflict", "insufficient_reads")
                 or not isinstance(actual, dict) or actual.get("status") != "work_limit"):
             raise ValueError("Action category changed an occurrence, path, condition or readout")
         if details is None:
@@ -74,8 +76,8 @@ def checked_observation(actual, expected, receipt=None, *, details=None):
     return actual
 
 
-def checked_category(event, receipt, check):
-    expected = action_category(event, receipt, check["action_object_unit"]["initial"]["unit"])
+def checked_category(event, receipt, check, *, extended=True):
+    expected = action_category(event, receipt, check["action_object_unit"]["initial"]["unit"], extended=extended)
     return checked_observation(check.get("action_category"), expected, receipt)
 
 
@@ -143,7 +145,7 @@ def projected_unit(prior, event):
                           response=event["response_blob"], decision=event["dispatch"]["decision_sha256"]))
 
 
-def project_categories(public, receipts):
+def project_categories(public, receipts, *, extended=True):
     """Read-only projection of a checked receipt sequence, including pre-V5 records."""
     @lru_cache(maxsize=18)
     def receipt(ref):
@@ -159,7 +161,7 @@ def project_categories(public, receipts):
         if event["response_blob"] != item["response_sha256"]:
             raise ValueError("Category projection changed a public receipt")
         if event["action"]["id"]:
-            rows.append(action_category(event, receipt, projected_unit(prior, event)))
+            rows.append(action_category(event, receipt, projected_unit(prior, event), extended=extended))
         prior = event
     return category_report(rows)
 
@@ -175,8 +177,10 @@ def compact_windows(public, report):
     if (len(actions) != report["confirmed_ordinary"] or len(ordered) != report["origin"]["receipts"]
             or [r["step"] for r in actions] != list(range(1, len(actions)+1))):
         raise ValueError("The V19 summary cannot skip a confirmed action")
-    projected = project_categories(public, [dict(event=a["event"], response_sha256=a["response"]) for a in ordered])
     steps = [(a.get("audit") or {}).get("recursive_discovery") or {} for a in actions]
+    extended = not any((s.get("category") or {}).get("version") == 1 for s in steps)
+    projected = project_categories(public, [dict(event=a["event"], response_sha256=a["response"]) for a in ordered],
+                                   extended=extended)
     recorded = 0
     details = {r["target"]: r["detail"] for r in projected["observations"] if "detail" in r}
     for action, step, row in zip(actions, steps, projected["observations"], strict=True):
