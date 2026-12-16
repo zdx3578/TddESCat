@@ -134,6 +134,17 @@ def check_program(cases, key, program):
     return matches.pop()
 
 
+def first_revision_review(rows, paid, columns, before, training, expected):
+    """Reconstruct eligibility from the ordered prefix without using the new response."""
+    if expected is None or before in training or not 0 < paid < len(rows)-1:
+        return False
+    def key(i):
+        return [rows[i-c["lag"]][c["field"]] for c in columns]
+    live = rows[-1]
+    return before == live["event"] and not any(
+        rows[i]["summary"] == live["summary"] and key(i) == key(len(rows)-1) for i in range(paid+1, len(rows)-1))
+
+
 def checked_prediction(query, before, action, receipt, *, version=3):
     rows = prefix(before, receipt)
     command = action_key(action)
@@ -191,6 +202,9 @@ def checked_prediction(query, before, action, receipt, *, version=3):
                    key=key, expected=expected, reads=reads)
     if rebound is not None:
         rebuilt["rebound"] = rebound
+        if (version >= 6 and reason == "context_refuted"
+                and first_revision_review(rows, paid, columns, before, training, expected)):
+            rebuilt["revision_review"] = True
     if canonical(query) != canonical(rebuilt):
         raise ValueError("Context experiment does not reconstruct from the available prefix")
     return expected
@@ -242,6 +256,9 @@ def revision_lineages(steps):
                     parent["uses"].append(dict(event=event, before=use["before"], question=use["question"],
                         selected=use["selected"], dispatched=use["outcome"] != "not_served",
                         command_changed=changed, outside=use.get("outside"), outcome=use["outcome"],
+                        ranking_ready=use.get("ranking_ready"), review=use.get("revision_review", False),
+                        comparison=ranking if use["selected"] else None,
+                        prediction_changed=use["expected"]!=parent["expected"] if use["expected"] is not None else None,
                         expected=use["expected"], actual=use.get("actual")))
             revision = use.get("post_receipt") or {}
             if (use["outcome"] == "context_refuted" and use.get("outside") is True

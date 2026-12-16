@@ -190,6 +190,23 @@ function register_context!(index,o,reason,event,revision)
     register_consumer!(index,id,origin;reads)
 end
 
+"""One review opportunity per repaired, observed key. Recompute from the
+paid prefix so a later coincidental visit cannot renew its priority."""
+function first_revision_review(rows,o)
+    rebound=get(o,:rebound,nothing)
+    m=o.material
+    m.version==2 && !isnothing(rebound) && rebound.reason==:context_refuted &&
+        !isnothing(o.expected) && o.before ∉ m.training && o.before==last(rows).event || return false
+    cutoff=findfirst(r->r.event==rebound.cutoff,rows)
+    !isnothing(cutoff) && cutoff<length(rows) || return false
+    for i in cutoff+1:length(rows)-1
+        rows[i].summary==m.input || continue
+        key=Tuple(getproperty(rows[i-c.lag],Symbol(c.field)) for c in m.selected)
+        key==o.key && return false
+    end
+    return true
+end
+
 function active_context(index,rows,command;max_work=20000)
     id=context_owner(last(rows).summary,command)
     entry=get(index.owners,id,nothing)
@@ -213,7 +230,11 @@ function active_context(index,rows,command;max_work=20000)
                     any(p->p.key==c.key && p.answer==c.answer,m.cases)
                 end
             rebound=(;prior.cutoff,prior.reason)
-            return (;result.status,obligation=merge(o,(;material=m,prior.definition,rebound)))
+            obligation=merge(o,(;material=m,prior.definition,rebound))
+            if first_revision_review(rows,obligation)
+                obligation=merge(obligation,(;revision_review=true))
+            end
+            return (;result.status,obligation)
         end
     end
     return result

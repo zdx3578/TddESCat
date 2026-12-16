@@ -122,6 +122,7 @@ const T = TddESCat
     @test ambiguous.measured.reason == :role_binding_ambiguous
     @test ambiguous.answer.compatible == [left] && ambiguous.answer.refuted == [right]
     @test ambiguous.answer.possible == [left,outside]
+    observed_case("no-hidden-read",other;before_frame=other,expect_offer=false)
 
     adjacent = (11,7)
     merging = scene(left,right,adjacent;width=17)
@@ -129,6 +130,21 @@ const T = TddESCat
     @test measured.measured.reason == :role_binding_ambiguous
     @test measured.answer.possible == [left,right]
     @test only(c for c in measured.offer.role_binding_probe.premise.cases if c.origin==right).forecast == "unread"
+
+    # The other object would merge with its neighbor, but the vacated
+    # support of each candidate remains publicly observable.
+    neighbor=(12,7)
+    near=scene(left,right,neighbor;width=18)
+    moved=scene(moved_left,right,neighbor;width=18)
+    parent=observed_case("prior-ambiguous",moved;before_frame=near)
+    @test parent.answer.possible==[left,right]
+    result=observed_case("measure-vacancy",moved;before_frame=near)
+    child=result.offer.role_binding_probe.residual
+    @test child.material.parent==parent.answer.scope && child.material.parents==["prior-ambiguous"]
+    @test child.material.origins==[left,right] && child.material.cover.selected==[1]
+    @test result.answer.residual.actual==[true,false] && result.answer.current.possible==[left]
+    @test !result.answer.current.distinct_groups && !hasproperty(result.offer,:control_use)
+    observed_case("no-repeated-read",moved;before_frame=near,expect_offer=false)
 
     stationary = scene(left,right;width=16)
     rejected = observed_case("no-motion",stationary;before_frame=stationary)

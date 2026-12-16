@@ -712,6 +712,8 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
             scope = canonical([material["version"], material["span"], material["input"], material["command"]])
             details = dict(bindings[q])
             details["question"] = q
+            details.update(ranking_ready=q in arb.get("ranking_ready", arb.get("ready", ())),
+                           revision_review=query.get("revision_review", False))
             if served:
                 record = check["question_settlement"]["questions"]
                 reading = next(r["observed"] for r in record if r["question"] == q)

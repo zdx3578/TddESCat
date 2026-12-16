@@ -11,6 +11,17 @@ from tests.bench.v14_computation_process import canonical
 
 
 class ContextTests(unittest.TestCase):
+    def test_first_review_recomputes_the_repaired_key_and_cutoff(self):
+        from scripts.v19_context import first_revision_review
+        rows = [dict(event=str(i), summary="shared", command=k) for i, k in enumerate([1, 2, 1, 3])]
+        cols = [dict(lag=0, field="command")]
+        self.assertTrue(first_revision_review(rows, 1, cols, "3", ["0", "1"], "B"))
+        self.assertFalse(first_revision_review(rows, 1, cols, "3", ["0", "1"], None))
+        self.assertFalse(first_revision_review(rows, 1, cols, "3", ["3"], "B"))
+        self.assertFalse(first_revision_review(rows, 1, cols, "2", ["0"], "B"))
+        rows[2]["command"] = 3
+        self.assertFalse(first_revision_review(rows, 1, cols, "3", ["0", "1"], "B"))
+
     def test_only_the_specific_refuted_child_can_claim_a_changed_dispatch(self):
         from scripts.v19_context import revision_lineages
 
@@ -26,6 +37,9 @@ class ContextTests(unittest.TestCase):
         result = revision_lineages(steps)
         self.assertEqual([r["event"] for r in result[0]["uses"]], ["rebound"])
         self.assertTrue(result[0]["uses"][0]["command_changed"])
+        self.assertTrue(result[0]["uses"][0]["prediction_changed"])
+        use["expected"] = "x"
+        self.assertFalse(revision_lineages(steps)[0]["uses"][0]["prediction_changed"])
         ranking["actual"]["question"] = "other"
         self.assertFalse(revision_lineages(steps)[0]["uses"][0]["command_changed"])
 

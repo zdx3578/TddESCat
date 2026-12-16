@@ -2707,7 +2707,11 @@ class Fairness:
             verify(observed==set(arb["history_continuations"]), "History continuation lost its previous confirmed question")
         expected.update(priority)
         continued=set(projected_continuations)
+        allow_review=not any(p["control"] or p["source"]=="repeat_confirmation" for p in offers)
         for p in offers:
+            if allow_review and p["source"]=="relation" and p["reason"]=="test_context_transfer":
+                if p["subject"][-1].get("revision_review") is True:
+                    continued.add(p["question"])
             if p["source"]=="relation" and p["reason"]=="test_conditional_history":
                 from scripts.v19_conditional_history import paid_history_continuation
                 if paid_history_continuation(p["subject"][-1],event["before_ref"]):

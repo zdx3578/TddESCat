@@ -804,7 +804,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         domain=if !isnothing(scoped)
             (task.intent,scoped.scope)
         elseif !isnothing(role_binding)
-            (task.intent,role_binding.scope)
+            (task.intent,hasproperty(role_binding,:residual) ? role_binding.residual.definition : role_binding.scope)
         elseif !isnothing(preparation)
             frontier_preparation_identity(preparation)
         elseif !isnothing(continuation)
@@ -982,6 +982,14 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         return false
     end
     branch_continuations=Set(p.question for p in available if continues_branch(p))
+    # A counterexample has already been paid for. The first subsequent
+    # binding can test its repair in this round, but has no control grant.
+    if !any(p->p.control || p.source==:repeat_confirmation,available)
+        for p in available
+            p.source==:relation && p.reason=="test_context_transfer" || continue
+            get(last(p.subject),:revision_review,false) && push!(branch_continuations,p.question)
+        end
+    end
     round_ready = fresh ? questions : union(active,resumed,history_continuations,branch_continuations)
     if protect_opportunities
         for p in available

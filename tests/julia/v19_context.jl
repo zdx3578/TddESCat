@@ -148,6 +148,28 @@ end
     fixed=ask().obligation
     @test fixed.rebound.reason==:context_refuted
     @test fixed.definition==revision.definition && fixed.expected=="B"
+    extended=[merge(r,(;spatial="same")) for r in rows]
+    upgraded=T.DependencyIndex()
+    failed=T.active_context(upgraded,extended[1:11],cmd).obligation
+    child=T.context_revision(extended[1:12],cmd)
+    T.register_context!(upgraded,failed,:context_refuted,"p12",child)
+    review=T.active_context(upgraded,extended,cmd).obligation
+    @test review.revision_review && review.definition==child.definition
+    @test !T.first_revision_review(extended,merge(review,(;expected=nothing)))
+    repeated=[extended;merge(last(extended),(;before="p14",event="p15"))]
+    @test !T.first_revision_review(repeated,merge(review,(;before="p15")))
+    item=(;action=Dict("id"=>1),reason="observe_new_menu")
+    task=(;action=Dict("id"=>5),intent=:test_context_transfer,tests=NamedTuple[],
+        reads=review.reads,obligation=review)
+    function choose(service)
+        T.task_arbitration(item,nothing,nothing,[task],nothing;program=false,protect_opportunities=true,
+            continuing_contact=false,conditional=false,object_probes=false,service)
+    end
+    round=T.ServiceRound()
+    push!(round.remaining,choose(round).baseline.question)
+    recheck=choose(round)
+    @test recheck.choice.question in recheck.branch_continuations
+    @test recheck.choice.action==task.action && !recheck.choice.control
     rows[end-1]=merge(rows[end-1],(;command=(6,2,4)))
     @test ask().status==:probe
     @test isnothing(ask().obligation.expected)
