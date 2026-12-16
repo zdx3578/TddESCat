@@ -30,6 +30,22 @@ class EvidenceIndexTests(unittest.TestCase):
                                                discovery=dict(effect_queries=counts)))
             self.report["terminal_diagnosis"]["settled_windows"].append(dict(events=[event], phase="settled"))
 
+    def test_boundary_reason_never_reclassifies_support_or_moves_readers(self):
+        self.cost["version"] = 4
+        for row in self.cost["actions"]:
+            row["families"] = dict(count=1)
+        e = self.cost["group_evidence"]
+        e.update(direct_read_reasons=dict(reset_only=2), reasons_by_family=dict(count=dict(reset_only=2)),
+                 reasons_by_event={k: dict(reset_only=1) for k in ("a", "b")})
+        reconcile(self.report, self.cost, "head")
+        for key, changed in (("query_read_overlap", dict(disjoint_recorded_reads=2)),
+                             ("reasons_by_event", dict(b=dict(reset_only=2))),
+                             ("reasons_by_family", dict(count=dict(reset_only=1, empty_reads=1)))):
+            invalid = deepcopy(self.cost)
+            invalid["group_evidence"][key] = changed
+            with self.assertRaises(ValueError):
+                reconcile(self.report, invalid, "head")
+
     def test_same_sources_can_share_a_confirmation_group(self):
         reconcile(self.report, self.cost, "head")
         self.cost["actions"][0]["confirmation_group"] = None

@@ -85,27 +85,64 @@ class GroupEvidence:
         self.receipts = {}
         self.answers = defaultdict(dict)
         self.sources = Counter()
+        self.boundaries = {}
+        self.by_origin = Counter()
+        self.by_family = defaultdict(Counter)
+        self.by_event = defaultdict(Counter)
+        self.by_reset = Counter()
+        self.by_missing = Counter()
+
+    def register_reset(self, event, kind):
+        if (not event or event in self.receipts or event in self.boundaries
+                or kind not in ("initial_reset", "reset", "session_reset")):
+            raise ValueError("Invalid or conflicting confirmed reset")
+        self.boundaries[event] = kind
+
+    def classify(self, group, refs):
+        # Keep the original conservative overlap count. Explain the evidence
+        # needed for each unresolved answer without making RESET a trial.
+        known, boundaries, missing, ungrouped = set(), set(), set(), set()
+        for ref in refs:
+            if ref in self.boundaries:
+                boundaries.add(ref)
+            elif ref not in self.receipts:
+                missing.add(ref)
+            elif self.receipts[ref] is None:
+                ungrouped.add(ref)
+            else:
+                known.add(self.receipts[ref])
+        self.by_reset.update(boundaries)
+        self.by_missing.update(missing | ungrouped)
+        if group is None:
+            return "ungrouped", "current_ungrouped"
+        if group in known:
+            return "overlap", "same_group"
+        if missing or ungrouped:
+            return "unresolved", "unregistered_read" if missing else "ungrouped_action"
+        if boundaries:
+            return "unresolved", "reset_and_separate_actions" if known else "reset_only"
+        if not known:
+            return "unresolved", "empty_reads"
+        return "disjoint_recorded_reads", "separate_actions"
 
     def register(self, event, group):
-        if event in self.receipts or (group is not None and (not isinstance(group, str) or not group)):
+        if event in self.receipts or event in self.boundaries or (
+                group is not None and (not isinstance(group, str) or not group)):
             raise ValueError("Malformed confirmation group or repeated receipt")
         self.receipts[event] = group
 
     def observe(self, event, q, verdict):
         group = self.receipts[event]
+        status, reason = self.classify(group, q["reads"])
+        self.sources[status] += 1
+        self.by_origin[reason] += 1
+        self.by_event[event][reason] += 1
+        self.by_family[channel_family(q["channel"])][reason] += 1
         if group is None:
-            self.sources["ungrouped"] += 1
             return
         key = hashlib.sha256(wire([q[k] for k in self.fields]).encode()).digest()
         groups = self.answers[key]
         groups[group] = groups.get(group, 0) | self.bits[verdict]
-        reads = {self.receipts.get(ref) for ref in q["reads"]}
-        if group in reads:
-            self.sources["overlap"] += 1
-        elif not reads or None in reads:
-            self.sources["unresolved"] += 1
-        else:
-            self.sources["disjoint_recorded_reads"] += 1
 
     def report(self):
         patterns = Counter()
@@ -121,7 +158,10 @@ class GroupEvidence:
         labels = {"+".join(k for k, bit in self.bits.items() if mask & bit): n for mask, n in patterns.items()}
         return dict(claim_fields=list(self.fields), claims=len(self.answers), groups_per_claim=dict(frequencies),
                     claim_groups=sum(patterns.values()), verdict_sets=labels, claims_with_both_answers=conflicting,
-                    query_read_overlap=dict(self.sources))
+                    query_read_overlap=dict(self.sources),
+                    direct_read_reasons=dict(self.by_origin), reasons_by_family=dict(self.by_family),
+                    reasons_by_event=dict(self.by_event), missing_action_reads=dict(self.by_missing),
+                    reset_reads={k: dict(kind=self.boundaries[k], queries=n) for k, n in self.by_reset.items()})
 
 
 def query_counts(declarations, check, before, action, event, *, evidence=None, role_sets=None, decision_sha256=None):
@@ -290,13 +330,18 @@ def profile(public, *, steps=None):
         raise ValueError("Requested actions lack committed verdicts")
     groups = GroupEvidence()
     rows, predecessors = [], {}
+    resets = iter(progress["confirmed_resets"])
+    boundary = next(resets, None)
     for row in actions[:steps]:
+        while boundary is not None and boundary["sequence"] < row["sequence"]:
+            groups.register_reset(boundary["event"], boundary["kind"])
+            boundary = next(resets, None)
         if rows and row["before"] != rows[-1]["event"]:
             predecessors.clear()
         rows.append(cost_row(public, row, groups=groups, predecessors=predecessors))
         predecessors[row["event"]] = row["before"]
     assigned = {v for v in groups.receipts.values() if v is not None}
-    return dict(version=3, manifest=progress["receipt_verification"]["manifest"], group_evidence=groups.report(),
+    return dict(version=4, manifest=progress["receipt_verification"]["manifest"], group_evidence=groups.report(),
                 confirmed_at_snapshot=len(actions), profiled_actions=steps,
                 distinct_confirmation_groups=len(assigned),
                 ungrouped_actions=sum(v is None for v in groups.receipts.values()),

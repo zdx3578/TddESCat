@@ -199,6 +199,29 @@ class QueryCostTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             evidence.register("receipt", "another_group")
 
+    def test_resets_explain_missing_ancestry_without_becoming_confirmation_groups(self):
+        evidence = GroupEvidence()
+        evidence.register_reset("base", "initial_reset")
+        for ref, group in (("origin", "a"), ("unknown", None), ("trial", "b"), ("alias", "b")):
+            evidence.register(ref, group)
+        for refs in (["base", "base", "origin"], ["base"], ["base", "unknown"],
+                     ["base", "other"], ["origin"], [], ["base", "alias"]):
+            evidence.observe("trial", dict(self.rows[0], reads=refs), "supported")
+        result = evidence.report()
+        self.assertEqual(result["query_read_overlap"], dict(overlap=1, unresolved=5, disjoint_recorded_reads=1))
+        self.assertEqual(result["direct_read_reasons"], dict(same_group=1, reset_only=1,
+                         reset_and_separate_actions=1, ungrouped_action=1,
+                         unregistered_read=1, separate_actions=1, empty_reads=1))
+        self.assertEqual(result["reasons_by_family"]["count"], result["direct_read_reasons"])
+        self.assertEqual(result["reasons_by_event"]["trial"], result["direct_read_reasons"])
+        self.assertEqual(result["reset_reads"], {"base": dict(kind="initial_reset", queries=5)})
+        self.assertEqual(result["missing_action_reads"], {"unknown": 1, "other": 1})
+        self.assertNotIn("base", evidence.receipts)
+        with self.assertRaises(ValueError):
+            evidence.register("base", "wrong")
+        with self.assertRaises(ValueError):
+            evidence.register_reset("origin", "reset")
+
     def test_missing_confirmation_group_never_counts_as_a_shared_source(self):
         evidence = GroupEvidence()
         self.check["coverage"]["confirmation_group"] = None

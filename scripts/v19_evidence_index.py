@@ -9,6 +9,30 @@ from scripts.v19_query_cost import profile
 from tests.bench.v14_computation_process import action_key
 
 
+def reconcile_direct_reads(actions, evidence):
+    statuses = {"current_ungrouped": "ungrouped", "same_group": "overlap", "separate_actions": "disjoint_recorded_reads",
+                **dict.fromkeys(("unregistered_read", "ungrouped_action", "empty_reads",
+                                 "reset_only", "reset_and_separate_actions"), "unresolved")}
+    totals = Counter(evidence["direct_read_reasons"])
+    aggregate = Counter()
+    for reason, n in totals.items():
+        if reason not in statuses or type(n) is not int or n <= 0:
+            raise ValueError("Unknown direct evidence reason")
+        aggregate[statuses[reason]] += n
+    if dict(aggregate) != evidence["query_read_overlap"]:
+        raise ValueError("Direct evidence reason altered the original overlap qualification")
+    for field, counts in (("reasons_by_event", {a["event"]: a["queries"] for a in actions}),
+                          ("reasons_by_family", sum((Counter(a["families"]) for a in actions), Counter()))):
+        observed = Counter()
+        for key, group in evidence[field].items():
+            if (any(type(n) is not int or n <= 0 for n in group.values())
+                    or counts.get(key) != sum(group.values())):
+                raise ValueError("Changed direct evidence count for a reader")
+            observed.update(group)
+        if observed != totals:
+            raise ValueError("Missing direct evidence readers")
+
+
 def reconcile(report, costs, manifest):
     """Require one final snapshot and one intervention order across all three reads."""
     origin = report["origin"]
@@ -35,6 +59,8 @@ def reconcile(report, costs, manifest):
             or costs["ungrouped_actions"] != sum(a["confirmation_group"] is None for a in actions)
             or sum(costs["group_evidence"]["query_read_overlap"].values()) != costs["queries"]):
         raise ValueError("Duplicate or mismatched terminal intervention")
+    if costs.get("version", 0) >= 4:
+        reconcile_direct_reads(actions, costs["group_evidence"])
     observations = report["read_only_categories"]["observations"]
     for row, a in zip(observations, actions, strict=True):
         if (row["source"] != a["before"] or row["target"] != a["event"]
