@@ -13,7 +13,7 @@ from scripts.v14_role_binding import checked_role_bindings, checked_shared_role_
 from tests.bench.v14_program_process import CoverageHistory, select_frozen_offer
 
 
-def replay(rows, *, controls=False, clicks=False, joint_roles=False):
+def replay(rows, *, controls=False, clicks=False, joint_roles=False, control_steps=None):
     by_id = {row["event"]["event_id"]: row for row in rows}
     coverage, history, counts = CoverageHistory(), {}, Counter()
     registry = {} if controls else None
@@ -47,6 +47,10 @@ def replay(rows, *, controls=False, clicks=False, joint_roles=False):
                 scopes = checked_control_results(decision, check, prediction, event, prior, response, (), (),
                     receipt=receipt, registry=registry, groups=groups, before_typed=(), typed=(), role_bindings=answers)
                 withdrawals = checked_shared_role_control(decision, check, answers, registry)
+                if control_steps is not None:
+                    from scripts.v19_control_lineages import control_step
+                    control_steps.append(dict(event=ref, control_evidence=control_step(
+                        event, decision, answers, scopes, withdrawals)))
             outcomes = checked_question_outcomes(decision, check, event, prior, response, (), (),
                 prediction=prediction, role_bindings=answers, control_uses=scopes)
             counts.update(outcomes[q][1] for q in answers)

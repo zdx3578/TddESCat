@@ -12,7 +12,15 @@ from tests.bench.replay_role_binding import replay
 def main():
     rows = json.loads(Path(sys.argv[1]).read_bytes())
     joint = "--joint" in sys.argv[2:]
-    counts = replay(rows, controls=True, joint_roles=joint)
+    from scripts.v19_control_lineages import control_report
+    steps = []
+    counts = replay(rows, controls=True, joint_roles=joint, control_steps=steps)
+    summary = control_report(steps)
+    if (summary["grants"] != 3 or len(summary["withdrawals"]) != 3
+            or summary["refined_role_adoptions"] != 1
+            or [r["event"] for r in summary["receipts"] if r.get("independent_adoption") and "refinement" in r]
+            != ["vacancy-use"]):
+        raise AssertionError("Lost a scoped role adoption or its original child")
     expected = dict(role_binding_distinguished=3, role_binding_confirmed=3, control_use_supported=7,
                     control_use_unread=2, control_use_refuted=2, role_binding_conflicted=1,
                     verified_grants=3, verified_role_control_uses=3, verified_withdrawals=3,

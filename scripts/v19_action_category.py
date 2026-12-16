@@ -170,6 +170,7 @@ def compact_windows(public, report):
     """Report categories and discovery results for an independently audited prefix."""
     from scripts.v19_context import experiment_report
     from scripts.v19_conditional_history import history_report
+    from scripts.v19_control_lineages import control_report
 
     if report["audit_status"] != "audited_prefix" or report["supervision"]["launch_identity"] != "verified":
         raise ValueError("The V19 summary requires a verified public prefix")
@@ -210,6 +211,7 @@ def compact_windows(public, report):
                 state=report["independent_audit"]["state"], win=report["independent_audit"]["win"],
                 recorded_categories=recorded, read_only_categories=projected, context_experiments=summary,
                 conditional_history=history_report(steps),
+                scoped_control=control_report(steps),
                 action_coverage={"ACTION"+str(k): report["action_coverage"].get(k, dict(
                     predecessors=0, legal_parameters=0, dispatched=0, unvisited=0, distinct_commands=0))
                     for k in range(1, 8)})

@@ -13085,6 +13085,13 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                 residual_omission_history.update(residual_omission_probe(declared_by_ref[q])["scope"]
                     for q, reading in residual_omission_readings.items() if reading["actual"] is not None)
             role_control_withdrawals=checked_shared_role_control(decision,check,role_bindings,control_grants)
+            if discovery_version >= 5 and discovery_step is not None and not closure_session.get("frozen"):
+                from scripts.v19_control_lineages import control_step
+                settled_scopes = scoped_controls or ({} if scoped_control is None else
+                                                      {scoped_control["receipt"]["question"]: scoped_control})
+                if role_bindings or settled_scopes or role_control_withdrawals:
+                    discovery_step["control_evidence"] = control_step(
+                        event, decision, role_bindings, settled_scopes, role_control_withdrawals)
             preceding_control=scoped_control
             if ranked_control is not None and (ranked_control["retired"] or scoped_control or scoped_controls or role_control_withdrawals or goal_recheck):
                 evidence=dict(ranked_control,confirmation=scoped_control,shared_withdrawals=role_control_withdrawals)

@@ -53,8 +53,13 @@ class ContextTests(unittest.TestCase):
         result = revision_lineages(steps)
         self.assertEqual([r["event"] for r in result[0]["uses"]], ["rebound"])
         self.assertTrue(result[0]["uses"][0]["command_changed"])
+        self.assertTrue(result[0]["uses"][0]["changed_and_supported"])
+        self.assertIsNone(result[0]["parent_publication"])
+        original["rebound"] = dict(reason="context_supported", cutoff="prior")
+        self.assertEqual(revision_lineages(steps)[0]["parent_publication"]["cutoff"], "prior")
         self.assertTrue(result[0]["uses"][0]["prediction_changed"])
         use["expected"] = "x"
+        self.assertFalse(revision_lineages(steps)[0]["uses"][0]["changed_and_supported"])
         self.assertFalse(revision_lineages(steps)[0]["uses"][0]["prediction_changed"])
         ranking["actual"]["question"] = "other"
         self.assertFalse(revision_lineages(steps)[0]["uses"][0]["command_changed"])

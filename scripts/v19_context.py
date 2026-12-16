@@ -256,6 +256,9 @@ def revision_lineages(steps):
                     parent["uses"].append(dict(event=event, before=use["before"], question=use["question"],
                         selected=use["selected"], dispatched=use["outcome"] != "not_served",
                         command_changed=changed, outside=use.get("outside"), outcome=use["outcome"],
+                        changed_and_supported=bool(changed and use.get("outside") is True
+                                                   and use["outcome"] == "context_supported"
+                                                   and use["expected"] is not None and use.get("actual") == use["expected"]),
                         ranking_ready=use.get("ranking_ready"), review=use.get("revision_review", False),
                         comparison=ranking if use["selected"] else None,
                         prediction_changed=use["expected"]!=parent["expected"] if use["expected"] is not None else None,
@@ -265,6 +268,7 @@ def revision_lineages(steps):
                     and revision.get("runtime") == "refined" and revision.get("definition")):
                 key = (event, revision["definition"], use["scope"])
                 revisions[key] = dict(refutation=event, parent=use["definition"], child=revision["definition"],
+                                      parent_publication=use.get("rebound"), parent_selected=use.get("selected"),
                                       question=use["question"], scope=use["scope"], expected=use["expected"],
                                       actual=use["actual"], deletion=revision["deletion"], uses=[])
     return list(revisions.values())
