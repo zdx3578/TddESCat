@@ -22,6 +22,10 @@ root = normpath(joinpath(@__DIR__, "../.."))
             write(path, replace(base, before => after))
             @test_throws ArgumentError load_run_config(path)
         end
+        write(path,replace(base,"[execution]"=>"[execution]\njulia_trace_compile = 1"))
+        @test_throws ArgumentError load_run_config(path)
+        write(path,replace(base,"[execution]"=>"[execution]\njulia_trace_compile = true"))
+        @test load_run_config(path).execution["julia_trace_compile"] === true
         for level in ("-1","4","true","0.0")
             write(path,replace(base,"[execution]"=>"[execution]\njulia_opt_level = $level"))
             @test_throws ArgumentError load_run_config(path)

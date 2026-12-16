@@ -146,7 +146,7 @@ function load_run_config(path::AbstractString)
 
     exec = require_keys(data["execution"], ("max_public_commands", "one_inflight_per_guid",
         "post_retry", "redirect", "memory_enforcement");
-        optional=("solver_memory_bytes", "learning_memory_bytes", "solver_heap_hint_bytes", "julia_opt_level",
+        optional=("solver_memory_bytes", "learning_memory_bytes", "solver_heap_hint_bytes", "julia_opt_level", "julia_trace_compile",
             "frozen_evaluation", "max_ordinary_actions","compute_shutdown_grace_seconds","required_cognition_seconds"), at="execution")
     seconds(get(exec,"compute_shutdown_grace_seconds",2)) || throw(ArgumentError("Invalid compute shutdown grace"))
     haskey(exec,"required_cognition_seconds") && !seconds(exec["required_cognition_seconds"]) &&
@@ -155,6 +155,7 @@ function load_run_config(path::AbstractString)
         value -> value == "unlimited" || positive_integer(value), "execution")
     exec["one_inflight_per_guid"] === true && exec["post_retry"] === false &&
         exec["redirect"] === false || throw(ArgumentError("Invalid retry or inflight policy"))
+    get(exec,"julia_trace_compile",false) isa Bool || throw(ArgumentError("Invalid execution.julia_trace_compile"))
     if haskey(exec,"julia_opt_level")
         level=exec["julia_opt_level"]
         level isa Int && 0<=level<=3 || throw(ArgumentError("Invalid execution.julia_opt_level"))

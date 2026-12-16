@@ -123,6 +123,11 @@ def _solver_arguments(root, runtime, config, public, data, *, recovery, resume=F
         if type(level) is not int or level not in range(4):
             raise ValueError("Invalid execution.julia_opt_level")
         solver.insert(1, f"--optimize={level}")
+    trace = data["execution"].get("julia_trace_compile", False)
+    if type(trace) is not bool:
+        raise ValueError("Invalid execution.julia_trace_compile")
+    if trace and not (recovery or resume):
+        solver[1:1] = ["--trace-compile=stderr", "--trace-compile-timing"]
     heap_hint = data["execution"].get("solver_heap_hint_bytes")
     if heap_hint is not None:
         if type(heap_hint) is not int or heap_hint <= 0:

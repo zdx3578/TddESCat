@@ -129,6 +129,10 @@ def run_diagnostic(root, args, suite, out):
         lines[options[0]] = f"max_ordinary_actions = {args.budget}"
     else:
         lines.insert(lines.index("[execution]") + 1, f"max_ordinary_actions = {args.budget}")
+    if getattr(args, "julia_trace_compile", False):
+        if "julia_trace_compile" in tomllib.loads(cfg.read_text())["execution"]:
+            raise ValueError("Compiler tracing already specified by the agent")
+        lines.insert(lines.index("[execution]") + 1, "julia_trace_compile = true")
     level = getattr(args, "julia_opt_level", None)
     if level is not None:
         if "julia_opt_level" in tomllib.loads(cfg.read_text())["execution"]:
@@ -12195,6 +12199,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if (type(configured) is not int or configured not in range(4)
                     or type(seen_level) is not int or seen_level != configured):
                 raise ValueError("Julia optimization level changed at solver launch")
+        if "julia_trace_compile" in runtime_options:
+            trace = runtime_options["julia_trace_compile"]
+            if type(trace) is not bool or closure_session.get("julia_trace_compile") is not trace:
+                raise ValueError("Julia compiler tracing changed at solver launch")
     control_groups=confirmation_groups(closure_session)
     capabilities = CapabilityEvidence(closure_session)
     distinctions = DistinctionUses(closure_session.get("distinction_cover_version", 0))
@@ -13632,6 +13640,8 @@ def main():
     small.add_argument("--output", required=True, type=Path)
     small.add_argument("--agent", required=True, type=Path)
     small.add_argument("--bundle", required=True, type=Path)
+    small.add_argument("--julia-trace-compile", action="store_true",
+                       help="Log Julia compilation timings to solver.log during the initial solver launch")
     small.add_argument("--julia-opt-level", type=int, choices=range(4),
                        help="Override native Julia optimization for this bounded diagnostic only")
     small.add_argument("--v19-report", type=Path,
