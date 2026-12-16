@@ -1,6 +1,8 @@
 import copy
+from collections import Counter
 import unittest
 
+from scripts.v19_meter_roles import partition_inputs
 from scripts.v19_query_cost import (GroupEvidence, PortExpansion, check_query_composition, diagnose_expansion,
                                     motion_evidence, query_counts, wire)
 from tests.bench.v14_computation_process import canonical
@@ -84,13 +86,56 @@ class QueryCostTests(unittest.TestCase):
 
     def test_dispatch_summary_must_match_actual_role_inputs_with_multiplicity(self):
         self.rows[0]["expression"] = dict(ports=["definition-role/a", "definition-role/b"])
-        counts = query_counts(self.rows, self.check, "before", self.action, "receipt")
+        usage = Counter()
+        counts = query_counts(self.rows, self.check, "before", self.action, "receipt", role_sets=usage)
+        self.assertEqual(usage, {("definition-role/a", "definition-role/b"): 1})
         summary = dict(queries=2, count_queries=2, translations=0, role_count_queries=1)
         check_query_composition({}, counts)
         check_query_composition(dict(query_composition=summary), counts)
         for error in (True, 2, 0):
             with self.assertRaises(ValueError):
                 check_query_composition(dict(query_composition=dict(summary, role_count_queries=error)), counts)
+
+    def test_count_sources_require_a_unique_observed_template_and_a_readable_meter(self):
+        frame = [[0] * 9 for _ in range(6)]
+        frame[1][1:7] = [3, 3, 7, 7, 7, 7]
+        frame[3][2] = 5
+        binding = dict(face=dict(box=dict(x=1, y=1, width=6, height=1), fill=7, rim=0,
+                                 source="before"), blank=3, from_end=True)
+        catalog = {}
+
+        def role(port, shape):
+            name = "definition-role/producer/" + canonical([port, shape])
+            catalog[name] = dict(parent="producer", port=port, template=shape, observed_at="event")
+            return name
+
+        a, b = (role(i, [[0, 0, 3], [1, 0, 3]]) for i in [1, 2])
+        c = role(3, [[0, 0, 5]])
+        usage = {(a,): 18, (b,): 11, (c,): 4, (b, c): 2, ("absent",): 1}
+
+        def report(current=frame):
+            return partition_inputs(usage, catalog, [binding], {"event": "before"}, lambda key: frame, current)
+
+        r = report()
+        self.assertEqual(r["queries"], dict(display=29, outside=4, mixed=2, unknown=1))
+        self.assertEqual(r["roles"]["display"], 2)
+        self.assertEqual(r["distinct_templates"]["display"], 1)
+        self.assertEqual(r["absent_display_queries"], 0)
+        shorter = copy.deepcopy(frame)
+        shorter[1][3] = 3
+        self.assertEqual(report(shorter)["absent_display_queries"], 29)
+        self.assertEqual(report(shorter)["absent_display_roles"], 2)
+        frame[4][4:6] = [3, 3]
+        self.assertEqual(report()["queries"], dict(outside=4, unknown=32))
+        frame[4][4:6] = [0, 0]
+        frame[1][4] = 3
+        self.assertEqual(report()["queries"], dict(outside=4, unknown=32))
+        frame[1][4] = 7
+        catalog[a]["observed_at"] = "future"
+        self.assertEqual(report()["queries"]["unknown"], 19)
+        catalog[b]["port"] = 7
+        with self.assertRaises(ValueError):
+            report()
 
     def test_expansion_review_counts_actual_role_queries_and_keeps_motion_independent(self):
         expansion = PortExpansion()
@@ -119,6 +164,8 @@ class QueryCostTests(unittest.TestCase):
                                             "check_exact_frozen_inputs_before_sharing"])
         self.assertEqual(low["review"], ["check_exact_frozen_inputs_before_sharing",
                                          "check_role_binding_and_motion_conditions"])
+        b["count_role_sources"] = dict(queries=dict(display=2, mixed=1))
+        self.assertIn("review_meter_and_discrete_count_overlap", diagnose_expansion([b])[0]["review"])
 
     def test_unknown_ancestors_and_scope_changes_do_not_inflate_support(self):
         evidence = GroupEvidence()
