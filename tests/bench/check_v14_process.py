@@ -11,6 +11,9 @@ from scripts.v14_public_validation import audit_game
 from tddesc_tools.run import M1_PROCESS_IDS, STATUS_EXIT, aggregate_status, append_status, write_json
 
 def load(path):
+    if path.parent.name == "checks":
+        from scripts.v14_public_prefix import read_public_check
+        return read_public_check(path.parent.parent, path.name)
     return json.loads(path.read_bytes())
 
 

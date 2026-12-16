@@ -101,10 +101,16 @@ function diagnosis_intervention(store,event,state,progress;version=1,reference_v
     if reference_version===1
         # The verdict proof already commits to the exact bytes of the ordered answers.
         answers=get(check,"effect_query_checks",nothing)
-        answers isa AbstractVector || error("Missing ordered effect answers")
+        count_answers=answers isa AbstractDict ? checked_verdict_table(check)["count"] :
+            answers isa AbstractVector ? length(answers) : error("Missing ordered effect answers")
         result=merge(result,(effect_query_ref=(version=1,check=check_digest,
-            field="effect_query_checks",count=length(answers)),))
+            field="effect_query_checks",count=count_answers),))
     elseif reference_version===0
+        if get(check,"effect_query_checks",nothing) isa AbstractDict
+            filename=event["command_ref"]*".json"
+            expanded=read_public_decision(store,filename)
+            expand_stored_verdicts!(store,filename,check,expanded["effect_declarations"])
+        end
         result=merge(result,(effect_queries=get(check,"effect_query_checks",()),))
     else
         error("Unknown window effect reference")

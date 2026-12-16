@@ -25,7 +25,7 @@ if __name__ == "__main__":
 from scripts.evaluate_public25 import prepare_cases, evaluate_game, official_bundle, sha256_file
 from scripts.check_v13_process import audit_case, check_profile, check_command_binding, public_response
 from scripts.v14_public_prefix import (
-    checked_source_epoch, coverage_triples, expand_public_decision, joint_composition_path, live_cognitive_progress, public_blob,
+    checked_source_epoch, coverage_triples, expand_effect_verdicts, read_public_check, expand_public_decision, joint_composition_path, live_cognitive_progress, public_blob,
     public_decision_matches, read_public_decision_and_prediction, read_public_file, read_public_prediction, tracks_cognitive_closure,
     tracks_source_semantics, indexed_transient_questions, receipt_boundary,
 )
@@ -4673,7 +4673,7 @@ def read_revision_sources(public, events, numeric_versions):
         output=public_response(public,event)
         command=item["command"]+".json"
         decision,prediction=read_public_decision_and_prediction(public, command)
-        check=json.loads((public/"checks"/command).read_bytes())
+        check=read_public_check(public,command)
         earlier={ref for ref in descriptors if int(ref.rsplit("-c",1)[1])<event["sequence"]}
         item["verified_ports"]=revision_ports(item["verified_ports"],item["action_consumer"],decision,check,prediction,event,
             prior,output,earlier,prior_event["action"]["id"],set(),watched=wanted)
@@ -7931,7 +7931,7 @@ def confirmed_resumptions(public, ledger_events, obligations, paths, *, head=Non
                 if session["cognitive_closure_version"]>=8:
                     name=cut["command_ref"]+".json"
                     decision=json.loads((public/"decisions"/name).read_bytes())
-                    check=json.loads((public/"checks"/name).read_bytes())
+                    check=read_public_check(public,name)
                     bound=tomllib.loads((public/"agent.toml").read_text())["execution"].get("required_cognition_seconds")
                     requested=required_endpoint_revisions(decision,check,session["frozen"],public=public,event=cut)
                     scoped=(deadline.get("timing_scope")=="required_endpoint_optimization"
@@ -8000,7 +8000,7 @@ def confirmed_resumptions(public, ledger_events, obligations, paths, *, head=Non
                         raise ValueError("Earlier active fitting has no original measured timeout")
                     frozen=sorted(required_endpoint_revisions(
                         json.loads((public/"decisions"/name).read_bytes()),
-                        json.loads((public/"checks"/name).read_bytes()),False,public=public,event=source_event))
+                        read_public_check(public,name),False,public=public,event=source_event))
                     timeout=root["failure"]
                     if (not frozen or root["dispatch"]!=work["dispatch"] or root["decision"]!=work["decision"]
                             or root.get("isolated_endpoint_fits")!=frozen or work.get("required_endpoints")!=frozen
@@ -8128,7 +8128,7 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
         original=event["command_ref"]+".json"
         previous=json.loads((public/"decisions"/original).read_bytes())
         raw_check=(public/"checks"/original).read_bytes()
-        observed=json.loads(raw_check)
+        observed=read_public_check(public,original,raw=raw_check)
         requested=sorted(required_endpoint_revisions(previous,observed,False,public=public,event=event))
         if work.get("required_endpoints",[])!=requested:
             raise ValueError("Independent action omitted an original required optimization scope")
@@ -12421,7 +12421,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     @lru_cache(maxsize=4)
     def effect_check_at(ref):
         command=json.loads(read_public_file(public, Path("events")/(ref+".json"))[0])["command_ref"]
-        return json.loads(read_public_file(public, Path("checks")/(command+".json"))[0])
+        return read_public_check(public, command+".json")
     circuit_learning=closure_session.get("cognitive_closure_version",0)>=13 and not closure_session["frozen"]
     effect_learning=closure_session.get("cognitive_closure_version",0)>=21 and circuit_learning
     public_output_learning=closure_session.get("cognitive_closure_version",0)>=31 and circuit_learning
@@ -12522,6 +12522,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             check_stability_dispatch(decision, stability_version)
             verify_endpoint_reuses = receipt_endpoint_reuse_at_dispatch(decision, closure_session)
             check = json.loads((public / "checks" / (command + ".json")).read_bytes())
+            check = expand_effect_verdicts(check, decision.get("effect_declarations", ()),
+                                           hashlib.sha256(decision_bytes).hexdigest())
             if closure_session.get("cognitive_closure_version", 0) >= 29 or any(
                     k in check for k in ("control_qualification", "control_qualifications")):
                 record_confirmation_group(control_groups, event, decision, check, receipt)

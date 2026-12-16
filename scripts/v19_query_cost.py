@@ -9,7 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from scripts.v14_public_prefix import coverage_triples, effect_declaration_rows, live_cognitive_progress, read_public_file
+from scripts.v14_public_prefix import coverage_triples, effect_declaration_rows, expand_effect_verdicts, live_cognitive_progress, read_public_file
 from scripts.v18_scalar_work import check_scalar_stream, check_scalar_summary
 from scripts.v19_meter_roles import meter_input_sources
 from tests.bench.v14_computation_process import canonical
@@ -250,7 +250,7 @@ def cost_row(public, row, *, groups=None, predecessors=None):
     decision = json.loads(raw)
     check = verified_bytes(public, Path("checks") / name, evidence["check_sha256"])
     size = len(check)
-    check = json.loads(check)
+    check = expand_effect_verdicts(json.loads(check), effect_declaration_rows(public, decision), evidence["decision_sha256"])
     if (decision["command_id"] != row["command"] or decision["action"] != evidence["action"]
             or decision["before_ref"] != row["before"]):
         raise ValueError("Cost row changed its sealed command")

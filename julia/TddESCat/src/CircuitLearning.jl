@@ -4888,6 +4888,9 @@ function recover_response_observations!(memory,store,agenda)
             if isfile(after)
                 record = read_json(after)
                 get(record,"event_ref",event)==event || error("Mismatched response check source")
+                if get(record,"effect_query_checks",nothing) isa AbstractDict
+                    expand_stored_verdicts!(store,command*".json",record,only(declarations).claims)
+                end
                 checks = get(record,"effect_query_checks",[])
             end
         end
@@ -5000,6 +5003,7 @@ function restore_effect_evidence(prior,features,store,row,decision,recovered)
         check["event_ref"]==event || error("Output experiment received another action's check")
         boundary=receipt_query_boundary(previous.observation,original.observation)
         readable=query_window(boundary,:final,-1;global_extent=true).readable
+        expand_stored_verdicts!(store,p["command"]*".json",check,only(declarations).claims)
         raw=get(check,"effect_query_checks",())
         verified=Set{String}()
         if !isempty(experiment_views)

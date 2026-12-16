@@ -361,6 +361,100 @@ function expand_effect_declarations!(store,record)
     return record
 end
 
+# A verdict stores only what was learned after dispatch. Its input columns
+# belong to the sealed, ordered declarations. Never mix rows across actions.
+const SEALED_VERDICT_FORMAT="sealed-effect-verdicts/v1"
+const VERDICT_INPUTS=(:definition,:channel,:context,:qualification,:query_ref,:definition_version,:semantic_digest)
+const VERDICT_OUTPUTS=(:actual,:raw_value,:raw_effect,:observable,:observation_reason,:applicability,:agreement,
+    :status,:independent,:joint_status,:phase,:window,:event)
+
+function verdict_slot!(positions,templates,c)
+    # Additional per-query evidence must stay in the original representation.
+    keys(c)==(VERDICT_INPUTS...,VERDICT_OUTPUTS...) || return 0
+    result=NamedTuple{VERDICT_OUTPUTS}(c)
+    # Distinct typed verdicts (e.g. true and 1) must not alias in a Julia Dict.
+    return get!(positions,(typeof(result),result)) do
+        push!(templates,result)
+        length(templates)
+    end
+end
+
+function pack_effect_verdicts(checks,view)
+    view isa NamedTuple && get(view,:format,nothing)=="sealed-effect-coverage/v1" || return checks
+    view.count==length(checks)>EFFECT_DECLARATIONS_CHUNK_ROWS || return checks
+    positions=Dict{Tuple,Int}()
+    templates=NamedTuple[]
+    slots=Vector{Int}(undef,length(checks))
+    order=SHA.SHA256_CTX()
+    for (i,c) in pairs(checks)
+        slot=verdict_slot!(positions,templates,c)
+        # An unprofitable layout falls back to the complete original rows.
+        (slot==0 || 2length(templates)>length(checks)) && return checks
+        ncodeunits(c.query_ref)==64 || return checks
+        SHA.update!(order,codeunits(c.query_ref))
+        slots[i]=slot
+    end
+    return (;format=SEALED_VERDICT_FORMAT,view.decision_sha256,view.count,
+        query_sha256=bytes2hex(SHA.digest!(order)),output_sha256=response_digest((;templates,slots)),templates,slots)
+end
+
+function checked_verdict_table(check)
+    table=check["effect_query_checks"]
+    view=check["coverage"]["queries"]
+    n=table["count"]
+    n isa Int && n>EFFECT_DECLARATIONS_CHUNK_ROWS && table["slots"] isa AbstractVector &&
+        table["templates"] isa AbstractVector && length(table["slots"])==n &&
+        table["format"]==SEALED_VERDICT_FORMAT && length(table)==7 &&
+        view==Dict("format"=>"sealed-effect-coverage/v1","decision_sha256"=>table["decision_sha256"],"count"=>n) ||
+        error("Invalid sealed verdict metadata")
+    seen=0
+    for i in table["slots"]
+        i isa Int && 1<=i<=seen+1 || error("Invalid ordered verdict slot")
+        seen=max(seen,i)
+    end
+    seen==length(table["templates"]) && 2seen<=n || error("Unreferenced verdict template")
+    fields=Set(string.(VERDICT_OUTPUTS))
+    for row in table["templates"]
+        keys(row)==fields && row["event"]==check["event_ref"] || error("Changed verdict output columns or event")
+    end
+    compute_digest(Dict(k=>table[k] for k in ("templates","slots")))==table["output_sha256"] ||
+        error("Changed sealed verdict assignment")
+    return table
+end
+
+function expand_effect_verdicts!(check,claims,decision_sha256)
+    get(check,"effect_query_checks",nothing) isa AbstractDict || return check
+    table=checked_verdict_table(check)
+    table["decision_sha256"]==decision_sha256 && length(claims)==table["count"] ||
+        error("Wrong sealed decision for effect verdicts")
+    order=SHA.SHA256_CTX()
+    restored=Vector{Dict{String,Any}}(undef,length(claims))
+    fields=string.(VERDICT_INPUTS)
+    refs=Set{String}()
+    for (i,q) in pairs(claims)
+        ref=q["query_ref"]
+        ncodeunits(ref)==64 || error("Invalid verdict query")
+        push!(refs,ref)
+        SHA.update!(order,codeunits(ref))
+        row=Dict{String,Any}(k=>q[k] for k in fields)
+        merge!(row,table["templates"][table["slots"][i]])
+        for key in ("actual","raw_value")
+            row[key] isa Union{AbstractArray,AbstractDict} && (row[key]=deepcopy(row[key]))
+        end
+        restored[i]=row
+    end
+    length(refs)==length(claims) && bytes2hex(SHA.digest!(order))==table["query_sha256"] ||
+        error("Changed order of sealed effect verdicts")
+    check["effect_query_checks"]=restored
+    return check
+end
+
+function expand_stored_verdicts!(store,filename,check,claims)
+    get(check,"effect_query_checks",nothing) isa AbstractDict || return check
+    digest=content_hash_file(store_path(store,"decisions",filename))
+    return expand_effect_verdicts!(check,claims,digest)
+end
+
 function read_public_decision(store, filename)
     return expand_public_decision!(store, read_json(store_path(store, "decisions", filename)))
 end

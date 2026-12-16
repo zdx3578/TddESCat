@@ -13,6 +13,9 @@ from tests.bench.v14_program_process import public_context, verify
 
 
 def read(path):
+    if path.parent.name == "checks":
+        from scripts.v14_public_prefix import read_public_check
+        return read_public_check(path.parent.parent, path.name)
     return json.loads(path.read_bytes())
 
 

@@ -16,6 +16,9 @@ def digest(value):
 
 
 def load(path):
+    if path.parent.name == "checks":
+        from scripts.v14_public_prefix import read_public_check
+        return read_public_check(path.parent.parent, path.name)
     return json.loads(path.read_bytes())
 
 

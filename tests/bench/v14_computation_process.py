@@ -26,6 +26,9 @@ IDS = ("P28", "P29", "P30", "P31", "P35", "P41", "I08", "I09", "I10", "I13", "I1
 
 
 def load(path):
+    if path.parent.name == "checks":
+        from scripts.v14_public_prefix import read_public_check
+        return read_public_check(path.parent.parent, path.name)
     return json.loads(path.read_bytes())
 
 

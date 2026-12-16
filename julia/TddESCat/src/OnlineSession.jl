@@ -31,9 +31,13 @@ OnlineKnowledge() = OnlineKnowledge(JointMechanism[],ActiveMechanism[],Dict(),Pu
 
 # Keep the checks type-specialized even when a dispatch contains multiple
 # claim layouts. A shared template need not be expanded into a wide row here.
-function verify_coverage_row!(seen,bindings,q,c,ref,definition)
+function verify_coverage_row!(seen,bindings,q,c,ref,definition,qualification)
     ref==c.query_ref && definition==c.definition && q.definition_version==c.definition_version &&
         q.context==c.context && q.channel==c.channel || error("Coverage verdict changed its frozen declaration")
+    if hasproperty(c,:semantic_digest)
+        q.semantic_digest==c.semantic_digest && qualification==c.qualification ||
+            error("Changed verdict qualification or semantics")
+    end
     bindings[q.port]==effect_operand_digest(q) || error("Coverage binding changed after dispatch")
     push!(seen,ref)
     return nothing
@@ -45,10 +49,10 @@ function verify_coverage_group!(seen,bindings,claims,checks,offset)
         c=checks[offset+j]
         if claims isa SharedReceiptClaims
             q=claims.templates[claims.slots[j]]
-            verify_coverage_row!(seen,bindings,q,c,claims.references[j],claims.definitions[j])
+            verify_coverage_row!(seen,bindings,q,c,claims.references[j],claims.definitions[j],claims.qualifications[j])
         else
             q=claims[j]
-            verify_coverage_row!(seen,bindings,q,c,q.query_ref,q.definition)
+            verify_coverage_row!(seen,bindings,q,c,q.query_ref,q.definition,get(q,:qualification,nothing))
         end
     end
     return offset+length(claims)
@@ -1249,7 +1253,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         check_record["window_history_feedback"]=(;id=request["id"],window=request["window"],context,receipt,status)
     end
     check_path = store_path(store,"checks",id * ".json")
-    check_digest = atomic_json(check_path,check_record;digest=compact_fit)
+    stored=pack_effect_verdicts(query_checks,check_record["coverage"]["queries"])
+    wire=stored===query_checks ? check_record : merge(check_record,Dict("effect_query_checks"=>stored))
+    check_digest = atomic_json(check_path,wire;digest=compact_fit)
     if !frozen && !isempty(revisions)
         recalculation = stitch_refutation_reads(revisions,claims,query_checks,sample.event_id)
         if !isempty(recalculation)

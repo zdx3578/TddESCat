@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 from statistics import median
 
-from scripts.v14_public_prefix import expand_effect_question_lists, prefix_identity, public_blob, read_public_file
+from scripts.v14_public_prefix import expand_effect_question_lists, prefix_identity, public_blob, read_public_check, read_public_file
 from tests.bench.v14_computation_process import digest, insist
 
 
@@ -112,7 +112,7 @@ def _consumers(public, selected):
         if not event["action"]["id"]:
             continue
         command = event["command_ref"]
-        check = json.loads(read_public_file(public, f"checks/{command}.json")[0])
+        check = read_public_check(public, f"{command}.json")
         data = read_public_file(public, f"decisions/{command}.json")[0]
         insist(sha256(data).hexdigest() == event["dispatch"]["decision_sha256"], "changed_frozen_decision")
         decision = expand_effect_question_lists(public, json.loads(data))

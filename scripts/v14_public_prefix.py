@@ -100,6 +100,69 @@ def effect_declarations_storage(record):
     return storage
 
 
+VERDICT_INPUTS = ("definition", "channel", "context", "qualification", "query_ref", "definition_version", "semantic_digest")
+VERDICT_OUTPUTS = {"actual", "raw_value", "raw_effect", "observable", "observation_reason", "applicability",
+                   "agreement", "status", "independent", "joint_status", "phase", "window", "event"}
+
+
+def expand_effect_verdicts(check, declarations, decision_sha256):
+    """Recover each ordered verdict only from its own sealed dispatch."""
+    table = check.get("effect_query_checks")
+    if not isinstance(table, dict):
+        return check
+    if (set(table) != {"format", "decision_sha256", "count", "query_sha256", "output_sha256", "templates", "slots"}
+            or table["format"] != "sealed-effect-verdicts/v1" or type(table["count"]) is not int
+            or not isinstance(decision_sha256, str) or not re.fullmatch("[0-9a-f]{64}", decision_sha256)
+            or table["decision_sha256"] != decision_sha256 or not isinstance(table["slots"], list)
+            or not isinstance(table["templates"], list) or not table["count"] == len(table["slots"]) > 2048
+            or 2 * len(table["templates"]) > table["count"]
+            or check["coverage"]["queries"] != dict(format="sealed-effect-coverage/v1",
+                                                   decision_sha256=decision_sha256, count=table["count"])):
+        raise ValueError("Invalid sealed verdict metadata")
+    templates = table["templates"]
+    if any(not isinstance(t, dict) or t.keys() != VERDICT_OUTPUTS or t["event"] != check["event_ref"] for t in templates):
+        raise ValueError("Changed verdict columns or receipt event")
+    from copy import deepcopy
+    from tests.bench.v14_computation_process import digest
+
+    if digest(dict(templates=templates, slots=table["slots"])) != table["output_sha256"]:
+        raise ValueError("Changed sealed verdict assignment")
+    order = hashlib.sha256()
+    seen, used, restored = set(), 0, []
+    for q, slot in zip(declarations, table["slots"], strict=True):
+        if type(slot) is not int or not 1 <= slot <= min(used + 1, len(templates)):
+            raise ValueError("Unknown or out-of-order verdict template")
+        used = max(used, slot)
+        ref = q["query_ref"]
+        if ref in seen or not re.fullmatch("[0-9a-f]{64}", ref):
+            raise ValueError("Invalid verdict identity")
+        seen.add(ref)
+        order.update(ref.encode("ascii"))
+        row = {k: q[k] for k in VERDICT_INPUTS}
+        row.update(templates[slot - 1])
+        for key in ("actual", "raw_value"):
+            if isinstance(row[key], (dict, list)):
+                row[key] = deepcopy(row[key])
+        restored.append(row)
+    if used != len(templates) or order.hexdigest() != table["query_sha256"]:
+        raise ValueError("Changed order or unused verdict templates")
+    return dict(check, effect_query_checks=restored)
+
+
+def read_public_check(public, filename, *, raw=None):
+    if raw is None:
+        raw, _ = read_public_file(public, Path("checks") / filename)
+    check = json.loads(raw)
+    if not isinstance(check.get("effect_query_checks"), dict):
+        return check
+    encoded, _ = read_public_file(public, Path("decisions") / filename)
+    digest = hashlib.sha256(encoded).hexdigest()
+    decision = json.loads(encoded)
+    if decision["command_id"] + ".json" != filename:
+        raise ValueError("Wrong decision for stored verdicts")
+    return expand_effect_verdicts(check, effect_declaration_rows(public, decision), digest)
+
+
 def coverage_triples(declarations, check, decision_sha256=None):
     """Stream each original coverage row from the sealed dispatch and ordered verdicts."""
     units = check["coverage"]["queries"]
