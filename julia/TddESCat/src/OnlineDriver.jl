@@ -462,7 +462,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         resumed_goal=resume_public_goal(goal_pending,relations,knowledge,obs,history,decision,coordinates,meters,remaining;
             before_ref=rec.before_ref,observable_successors,explain=bind_public_goals)
         query_obligations=NamedTuple[]
-        goal_offers = public_goal_offers(shared_goals,relations,knowledge,obs,history,decision,
+        # An empty public goal set cannot supply an offer. Pending and effect
+        # offers are appended independently below, including on the first action.
+        goal_offers = isempty(shared_goals) ? NamedTuple[] : public_goal_offers(shared_goals,relations,knowledge,obs,history,decision,
             coordinates,meters,remaining;before_ref=rec.before_ref,observable_successors,receipt_census,
             plan_command=learned_goal_plans ? command_id(rec.next_sequence) : nothing,compare_actions=action_comparison,
             query_obligations=frozen ? nothing : query_obligations,joint_goal_plans,

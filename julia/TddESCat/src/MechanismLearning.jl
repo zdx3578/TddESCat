@@ -43,15 +43,22 @@ function activate_trial_domain!(knowledge,obs,limits)
     domain = trial_domain(obs)
     domain == knowledge.trial_scope && return
     if !isnothing(knowledge.trial_scope)
-        knowledge.trial_archive[knowledge.trial_scope] = knowledge.trials
-        knowledge.condition_archive[knowledge.trial_scope] = knowledge.observed_conditions
-        knowledge.trials = pop!(knowledge.trial_archive,domain,PublicTrial[])
-        knowledge.observed_conditions = pop!(knowledge.condition_archive,domain,Dict{String,ActiveMechanism}())
-        frame_components=trial_component_reader()
-        knowledge.active = [fit_joint_condition(rule,knowledge.trials,limits;knowledge,association_scope=domain,
-            frame_components) for rule in knowledge.rules]
+        # A cold RESET has no prior domain. Defer compilation of the complete
+        # refit until a real boundary is crossed.
+        Base.invokelatest(refit_trial_domain!,knowledge,domain,limits)
     end
     knowledge.trial_scope = domain
+end
+
+function refit_trial_domain!(knowledge,domain,limits)
+    knowledge.trial_archive[knowledge.trial_scope] = knowledge.trials
+    knowledge.condition_archive[knowledge.trial_scope] = knowledge.observed_conditions
+    knowledge.trials = pop!(knowledge.trial_archive,domain,PublicTrial[])
+    knowledge.observed_conditions = pop!(knowledge.condition_archive,domain,Dict{String,ActiveMechanism}())
+    frame_components=trial_component_reader()
+    knowledge.active = [fit_joint_condition(rule,knowledge.trials,limits;knowledge,association_scope=domain,
+        frame_components) for rule in knowledge.rules]
+    return nothing
 end
 
 function prior_trials(config)

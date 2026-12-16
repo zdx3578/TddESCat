@@ -7,18 +7,25 @@ const Dispatch = TddESCat
     base = (;action=Dict("id"=>2),reason="uncovered",unvisited=true)
     repeat = (;action=Dict("id"=>1),origin="seed",ordinal=1)
     experiment = (;action=base.action,round=1,cursor=1)
-    choose(endpoint=nothing) = Dispatch.task_arbitration(base,nothing,nothing,endpoint,experiment;
-        confirmation=repeat,program=false,continuing_contact=false,conditional=false,object_probes=false,service)
+    choose(endpoint=nothing;coverage_service=true) = Dispatch.task_arbitration(base,nothing,nothing,endpoint,experiment;
+        confirmation=repeat,program=false,continuing_contact=false,conditional=false,object_probes=false,service,
+        coverage_service)
     with_endpoint = choose((;action=repeat.action,intent=:test_endpoint_transform,
-        separation=2,reads=["seed"],tests=[],transitions=[]))
+        separation=2,reads=["seed"],tests=[],transitions=[]);coverage_service=false)
     @test with_endpoint.choice.action==repeat.action
     @test Set(with_endpoint.sources)==Set([:relation,:repeat_confirmation])
+    @test choose(;coverage_service=false).choice.action==repeat.action
     after_revision = choose()
+    @test after_revision.coverage_start
     @test after_revision.choice.action==base.action
     @test after_revision.without_comparison.action==base.action
     @test isempty(service.receipts)
-    Dispatch.settle_service!(service,after_revision,
-        Dict("event_id"=>"heldout","action"=>base.action,"completion"=>"confirmed"))
+    contracts=Dispatch.freeze_question_contracts(after_revision,(;action=base.action),"before",[],nothing)
+    ticket=merge(after_revision,(;contracts))
+    event=Dict("event_id"=>"heldout","before_ref"=>"before","action"=>base.action,"completion"=>"confirmed")
+    @test_throws ErrorException Dispatch.settle_service!(service,ticket,merge(event,Dict("action"=>repeat.action)))
+    Dispatch.settle_service!(service,ticket,event)
+    @test !choose().coverage_start
     @test choose().choice.action==repeat.action
 end
 

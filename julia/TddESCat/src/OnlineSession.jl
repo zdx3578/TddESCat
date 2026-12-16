@@ -1692,7 +1692,7 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
         end
     end
     if !isnothing(get(ticket,:cognitive_independence,nothing))
-        interleaving_blocked(state,entry.event["event_id"],entry.observation,remaining_public_actions(rec);
+        Base.invokelatest(interleaving_blocked,state,entry.event["event_id"],entry.observation,remaining_public_actions(rec);
             all_levels=get(ticket,:all_levels,false),
             rebound_preparation=get(ticket,:rebound_preparation,false),
             rebound_refinement_version=get(ticket,:rebound_refinement_version,0)) &&
@@ -1706,7 +1706,9 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
             command["completion"];command=command["command_id"],status=:blocked))
         return nothing
     end
-    return settle_confirmed_intervention!(rec.store,entry,resulting,state,ticket,config,responses,backends;
+    # A receipt is required before ingestion. Avoid compiling its transitive
+    # fitting and repair methods on the pre-dispatch path of every ticket type.
+    return Base.invokelatest(settle_confirmed_intervention!,rec.store,entry,resulting,state,ticket,config,responses,backends;
         frozen,remaining=remaining_public_actions(rec),elapsed,commit)
 end
 
