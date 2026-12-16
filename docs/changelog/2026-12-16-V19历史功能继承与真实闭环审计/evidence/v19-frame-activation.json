@@ -1,0 +1,1319 @@
+{
+  "schema": 1,
+  "scope": "ls20 single game native public receipts, activated prefix deliberately paused",
+  "matching_public_responses_without_guid": [
+    "a7fba7b195f08b16f121641075dd08f6727855ac4f5a24715cd2f0c5c2c57335",
+    "6a37e93cce3b3ff0478ff4874b5cba6c1b4fa6e81c2bc5bde3e0ff127bbbb111",
+    "c45d7a6146f944e511d0a981a964c7f61227bd8315ce0e21d2b0d6047df8f0f7",
+    "56afa38e0c2ccbac745a73511106f2e084aa2fd3a2afd10b7c5262ac28857f19",
+    "e5fdd7a9b2fb946f0b7e4ce4448cee57b31e0cf1696c15b64333a5340984a0c3",
+    "3473c16748c0141a54121888be9e4374d25db4cf3faee0b0168a31a16ae4b4f1",
+    "f9fea457c3952deb04b99c2b5a3171180f80c992e91a71c00549a0b3747c0273",
+    "619ef7654d700efacc1746bc91bd25b3ff22122412eead0f2293de569e277ea7",
+    "657e6af5f71323a5b565bea8d15a10a29b69032e27837233c97dc0d40af7def7",
+    "0ced5447630c2c430883924734fb6b9cbce22f4a8bed75251f0847c7b33b5c6d",
+    "aacc7a639747dcbc29f9b5cd86fc6e10cd2e9eb0b4c30f4df1e6bddff046349c",
+    "bd45b18049b2fdcdb3db104a6628c97870884604d70d61b4462e6b14d981f6de"
+  ],
+  "comparison": [
+    {
+      "run": "contact-2158",
+      "implementation": "ea30774a826413c0b3d3b6562229a06fee38577f",
+      "manifest": "0dc2e7940a561c68535dc1105da0372818200f2b04d6b4719665f4d34a41ebc1",
+      "finalized_actions": 11,
+      "supervision": "FINISHED",
+      "first_interval_by_event_mtimes_s": 210.295,
+      "total": 394160,
+      "all_candidates": 474950,
+      "absent": 355350,
+      "statuses": {
+        "inapplicable": 19,
+        "refuted": 14234,
+        "supported": 336484,
+        "unknown": 43423
+      },
+      "steps": [
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-c2a5ceeba5b040c2-c000000003",
+          "decision_sha256": "30beefd4e57b1b7fbdeea9d27454826e88e6a2782efcb5cec737037109f3cd5a",
+          "check_sha256": "e1c016c8a053a44a6011c8ce8b080ecbce2308ad022828bc6aa2101d1b0ab868",
+          "queries": 0,
+          "statuses": {},
+          "decision_seconds": 97.301369622,
+          "frame_evidence": {
+            "after_regions": 21,
+            "before_regions": 20,
+            "before_response": "9d744b66a13c8051b0ceaadf40855e5505aa9984f8aebcd416c8d40ac601b811",
+            "before_shapes": 17,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "6efa1701227a903f8d9c4405ed2fdb5a6abf79c52ade2f9799503164fe1bd684",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 0,
+          "motion": {
+            "destination": null,
+            "landing": [
+              34,
+              40
+            ],
+            "matched": null,
+            "spatial_primary": false
+          },
+          "occupied": 0,
+          "source_nodes": 4175,
+          "source_ns": 13288491281,
+          "absent": 0,
+          "event_to_check_mtime_s": 160.466
+        },
+        {
+          "action": {
+            "id": 2
+          },
+          "event": "e-c2a5ceeba5b040c2-c000000004",
+          "decision_sha256": "de580e93c5d06358c54eb000c9efa11161f9e5b3159b3a44ea7b8e7639c343e2",
+          "check_sha256": "1dae383cdc3a2d5407e5637b00b6e8bfd7a5655f5f999453b6dee3f696da3138",
+          "queries": 0,
+          "statuses": {},
+          "decision_seconds": 31.069885947,
+          "frame_evidence": {
+            "after_regions": 21,
+            "before_regions": 21,
+            "before_response": "6efa1701227a903f8d9c4405ed2fdb5a6abf79c52ade2f9799503164fe1bd684",
+            "before_shapes": 18,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "3c6e7e005d846d10755d21fc0835f3fc4ea1dbe52c2dbad72c8531c14ccf145f",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 0,
+          "motion": {
+            "destination": null,
+            "landing": [
+              34,
+              45
+            ],
+            "matched": null,
+            "spatial_primary": false
+          },
+          "occupied": 552,
+          "source_nodes": 3305,
+          "source_ns": 2580156231,
+          "absent": 0,
+          "event_to_check_mtime_s": 7.472
+        },
+        {
+          "action": {
+            "id": 3
+          },
+          "event": "e-c2a5ceeba5b040c2-c000000005",
+          "decision_sha256": "cf69a8ac27fa8dce202be627c221b4d3914f51a3dcc103f78e974ece7fa5d667",
+          "check_sha256": "e6de354a3211e94e45b0b8ca773b12906eba394fc3498431f4a1765e00cd5784",
+          "queries": 0,
+          "statuses": {},
+          "decision_seconds": 4.513709709,
+          "frame_evidence": {
+            "after_regions": 21,
+            "before_regions": 21,
+            "before_response": "3c6e7e005d846d10755d21fc0835f3fc4ea1dbe52c2dbad72c8531c14ccf145f",
+            "before_shapes": 18,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "2966b6383a8b25375474d5e77c21e2f7de952da0ca30ddb166f81b3ae6463613",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 0,
+          "motion": {
+            "destination": null,
+            "landing": [
+              29,
+              45
+            ],
+            "matched": null,
+            "spatial_primary": true
+          },
+          "occupied": 1286,
+          "source_nodes": 4494,
+          "source_ns": 2562516155,
+          "absent": 0,
+          "event_to_check_mtime_s": 2.072
+        },
+        {
+          "action": {
+            "id": 4
+          },
+          "event": "e-c2a5ceeba5b040c2-c000000006",
+          "decision_sha256": "a415d2bb4e391c1ec851bed12220ecdcd2d3294d79187560af2ea7ecbc616fc3",
+          "check_sha256": "3fb2aad7ea91a0483e1189ca86afdb2561f86feb0506125e7b06371ea3945e04",
+          "queries": 0,
+          "statuses": {},
+          "decision_seconds": 5.130518261,
+          "frame_evidence": {
+            "after_regions": 21,
+            "before_regions": 21,
+            "before_response": "2966b6383a8b25375474d5e77c21e2f7de952da0ca30ddb166f81b3ae6463613",
+            "before_shapes": 18,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "c2f3269f5a1a8558ebaa7058067f94e3dbb3ba6f5930dc600e2437841407c9f0",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 0,
+          "motion": {
+            "destination": null,
+            "landing": [
+              34,
+              45
+            ],
+            "matched": null,
+            "spatial_primary": true
+          },
+          "occupied": 2020,
+          "source_nodes": 5764,
+          "source_ns": 371774397,
+          "absent": 0,
+          "event_to_check_mtime_s": 0.728
+        },
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-c2a5ceeba5b040c2-c000000007",
+          "decision_sha256": "45e8b2ac6fba0c885f3f76d15e412c220bc04942b4f939e3f087eb3358fb61ee",
+          "check_sha256": "3056e6ac0b7693134b761138cefe9edec1781ec56113f37ac816951b9921957d",
+          "queries": 552,
+          "statuses": {
+            "inapplicable": 14,
+            "refuted": 280,
+            "supported": 156,
+            "unknown": 102
+          },
+          "decision_seconds": 9.177535785,
+          "frame_evidence": {
+            "after_regions": 21,
+            "before_regions": 21,
+            "before_response": "c2f3269f5a1a8558ebaa7058067f94e3dbb3ba6f5930dc600e2437841407c9f0",
+            "before_shapes": 18,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "7bc22fdfc3f007a5b7febc0342c9bfb6f54c76749b2e5797b87b09a08dd5dd6c",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 10,
+          "motion": {
+            "destination": [
+              34,
+              40
+            ],
+            "landing": [
+              34,
+              40
+            ],
+            "matched": true,
+            "spatial_primary": true
+          },
+          "occupied": 2788,
+          "source_nodes": 8843,
+          "source_ns": 4655996396,
+          "absent": 0,
+          "event_to_check_mtime_s": 33.428
+        },
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-c2a5ceeba5b040c2-c000000008",
+          "decision_sha256": "a0c7847033c92f1cd237b8b97b82a93bcc7fe909f5d008b434983a0b7a7beebc",
+          "check_sha256": "f42f691cf42889351acc664cc23691a362d8ebec74b2e5649f4d852140ce1419",
+          "queries": 1652,
+          "statuses": {
+            "refuted": 248,
+            "supported": 1152,
+            "unknown": 252
+          },
+          "decision_seconds": 18.160912042,
+          "frame_evidence": {
+            "after_regions": 21,
+            "before_regions": 21,
+            "before_response": "7bc22fdfc3f007a5b7febc0342c9bfb6f54c76749b2e5797b87b09a08dd5dd6c",
+            "before_shapes": 18,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "5316e2306a17c3c5ddf427f82d16a455757274efbd673e974940bff21b9d9cc5",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 20,
+          "motion": {
+            "destination": [
+              34,
+              35
+            ],
+            "landing": [
+              34,
+              35
+            ],
+            "matched": true,
+            "spatial_primary": true
+          },
+          "occupied": 3888,
+          "source_nodes": 28664,
+          "source_ns": 4773180106,
+          "absent": 0,
+          "event_to_check_mtime_s": 12.216
+        },
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-c2a5ceeba5b040c2-c000000009",
+          "decision_sha256": "725cf9bfb836903e495856cef5ebf83c77203d5317f54c703d27d99d8bda9e1f",
+          "check_sha256": "17a5f3d43c0c9b30b24695671cb10ad67fe8fce0f7fcde76694722444fc728c1",
+          "queries": 2260,
+          "statuses": {
+            "refuted": 316,
+            "supported": 1884,
+            "unknown": 60
+          },
+          "decision_seconds": 6.461983358,
+          "frame_evidence": {
+            "after_regions": 21,
+            "before_regions": 21,
+            "before_response": "5316e2306a17c3c5ddf427f82d16a455757274efbd673e974940bff21b9d9cc5",
+            "before_shapes": 18,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "5726852dda9dc5178aaf0a2ad5e4fe939a7f86a0edac5fdf093732e9afc1d59d",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 22,
+          "motion": {
+            "destination": [
+              34,
+              30
+            ],
+            "landing": [
+              34,
+              30
+            ],
+            "matched": true,
+            "spatial_primary": true
+          },
+          "occupied": 4496,
+          "source_nodes": 27900,
+          "source_ns": 2620416073,
+          "absent": 0,
+          "event_to_check_mtime_s": 6.024
+        },
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-c2a5ceeba5b040c2-c000000010",
+          "decision_sha256": "57ee37065991a7533e0b0afa34675e81542a275453963ee8a8a5a63d6bd1b839",
+          "check_sha256": "289e242ba90273fb7340e5fe3a445e48e4dcde428f762e7694753f43814ec829",
+          "queries": 1884,
+          "statuses": {
+            "refuted": 60,
+            "supported": 1824
+          },
+          "decision_seconds": 6.592977774,
+          "frame_evidence": {
+            "after_regions": 22,
+            "before_regions": 21,
+            "before_response": "5726852dda9dc5178aaf0a2ad5e4fe939a7f86a0edac5fdf093732e9afc1d59d",
+            "before_shapes": 18,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "3f6d43235181994d0905a967c6c18acfa1a56da2934616e112bd4199d3bb3a1b",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 12,
+          "motion": {
+            "destination": [
+              34,
+              25
+            ],
+            "landing": [
+              34,
+              25
+            ],
+            "matched": true,
+            "spatial_primary": true
+          },
+          "occupied": 4120,
+          "source_nodes": 28794,
+          "source_ns": 1497686219,
+          "absent": 0,
+          "event_to_check_mtime_s": 9.488
+        },
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-c2a5ceeba5b040c2-c000000011",
+          "decision_sha256": "5e9b21534b13691a2e173f36ac371e644984baac370ebad5854499d9d79fdd9d",
+          "check_sha256": "dc7bfdd97a0eb58b197667da23d1784de52a6984ad028e964935738647f5ce7f",
+          "queries": 89328,
+          "statuses": {
+            "refuted": 11520,
+            "supported": 77088,
+            "unknown": 720
+          },
+          "decision_seconds": 24.697957526,
+          "frame_evidence": {
+            "after_regions": 22,
+            "before_regions": 22,
+            "before_response": "3f6d43235181994d0905a967c6c18acfa1a56da2934616e112bd4199d3bb3a1b",
+            "before_shapes": 19,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "367efb1581f4c2a28c6d3f46ac5cba1b16cc24fb9ab67b7519bd5eb6152e1f97",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 25,
+          "motion": {
+            "destination": [
+              34,
+              20
+            ],
+            "landing": [
+              34,
+              20
+            ],
+            "matched": true,
+            "spatial_primary": true
+          },
+          "occupied": 112116,
+          "source_nodes": 258245,
+          "source_ns": 9482086796,
+          "absent": 79410,
+          "event_to_check_mtime_s": 30.676
+        },
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-c2a5ceeba5b040c2-c000000012",
+          "decision_sha256": "94369db11c71d50916b934fe95df578ff3785ce8ec97a78b788c9ed438dd2b7c",
+          "check_sha256": "1ec50ed02be195c38702c992f0328fbfab8ed2b4f9a81c69316acf98cf385488",
+          "queries": 150584,
+          "statuses": {
+            "inapplicable": 5,
+            "refuted": 1754,
+            "supported": 148008,
+            "unknown": 817
+          },
+          "decision_seconds": 11.871353766,
+          "frame_evidence": {
+            "after_regions": 22,
+            "before_regions": 22,
+            "before_response": "367efb1581f4c2a28c6d3f46ac5cba1b16cc24fb9ab67b7519bd5eb6152e1f97",
+            "before_shapes": 19,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "836806ba0cdcb674165fac4ef464aaca7ad20aab0f8ba5953e5ef7d3709d53ae",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 34,
+          "motion": {
+            "destination": [
+              34,
+              15
+            ],
+            "landing": [
+              34,
+              15
+            ],
+            "matched": true,
+            "spatial_primary": true
+          },
+          "occupied": 173184,
+          "source_nodes": 310496,
+          "source_ns": 13035495396,
+          "absent": 137970,
+          "event_to_check_mtime_s": 28.828
+        },
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-c2a5ceeba5b040c2-c000000013",
+          "decision_sha256": "520bd9038e8d17a1c0e1b471ca6fa3fe88bfdf1d7356062ce925468381173fe4",
+          "check_sha256": "15f7c8f992aa11bb926070f29c4a66afeca6394387e80ac03c38729b403cc962",
+          "queries": 147900,
+          "statuses": {
+            "refuted": 56,
+            "supported": 106372,
+            "unknown": 41472
+          },
+          "decision_seconds": 9.862065452,
+          "frame_evidence": {
+            "after_regions": 22,
+            "before_regions": 22,
+            "before_response": "836806ba0cdcb674165fac4ef464aaca7ad20aab0f8ba5953e5ef7d3709d53ae",
+            "before_shapes": 19,
+            "changed_from_before": [
+              76,
+              76,
+              76,
+              76,
+              76,
+              0
+            ],
+            "colors": 9,
+            "final_changed_pixels": 0,
+            "frames": 6,
+            "height": 64,
+            "max_changed_over_predecessor": 76,
+            "response": "225c7da4895bda7cfebea51eb9af95b26409be4c145bdc4a7154e5c125ffedb2",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 18,
+          "motion": {
+            "destination": [
+              34,
+              10
+            ],
+            "landing": [
+              34,
+              15
+            ],
+            "matched": false,
+            "spatial_primary": true
+          },
+          "occupied": 170500,
+          "source_nodes": 353059,
+          "source_ns": 15250611560,
+          "absent": 137970,
+          "event_to_check_mtime_s": 277.414
+        }
+      ],
+      "verified": {
+        "recorded_categories": 11,
+        "state": "NOT_FINISHED",
+        "win": false,
+        "progress": []
+      },
+      "verified_sha256": "26fc04d7fe58a4f0a243bfcab8bb42356bcf028f4d8cc9763cf071c3d0acbf3e",
+      "cold_close_s": 1400.72,
+      "first_dispatch_ns": 210295006216,
+      "grants": 0,
+      "join": {
+        "requests": 270,
+        "distinct": 81,
+        "ordinary": {
+          "workload": {
+            "consumer": "exact-relation-join",
+            "left": 54,
+            "right": 3,
+            "columns": 1,
+            "types": {
+              "left": [
+                "RoleBefore"
+              ],
+              "right": [
+                "RoleBefore"
+              ]
+            },
+            "schedule": "default",
+            "first": true,
+            "cold": true
+          },
+          "backend": "galley",
+          "lane": "ordinary",
+          "counts": {
+            "requests": 0,
+            "attempts": 1,
+            "deliveries": 0,
+            "failures": 0,
+            "pairs": 11,
+            "repeated": 0,
+            "verified_reuses": 0,
+            "fragments": 0,
+            "cache_hits": 0,
+            "invalidations": 0,
+            "wall_ns": 167659504596,
+            "allocated": 6055319032,
+            "exclusive_ns": 167190881112,
+            "bridge_ns": 468623484,
+            "nested_ns": 0,
+            "lock_wait_ns": 468623484,
+            "identity_ns": 0,
+            "identity_allocated": 0
+          }
+        },
+        "read_only_index": {
+          "operation": "7c8d5691ad41197b28c51184ab0d280933b336721d54854239f1fec24162dea7",
+          "request": "344369-83137300553656/1",
+          "left": 54,
+          "right": 3,
+          "pairs": 11,
+          "matched": true,
+          "rows": [
+            {
+              "seconds": 11.272399088,
+              "bytes": 2850033856,
+              "order_matches": false
+            },
+            {
+              "seconds": 2.2252e-05,
+              "bytes": 4240,
+              "order_matches": false
+            },
+            {
+              "seconds": 7.564e-06,
+              "bytes": 4240,
+              "order_matches": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "run": "active-2216",
+      "implementation": "d510ecebed8371d2e9fdfed9081ec7c39092a4b5",
+      "manifest": "1045543844e9199c5e337c301d3271f0c6446ec6556b45161f367508d176a723",
+      "finalized_actions": 11,
+      "supervision": "FAILED",
+      "first_interval_by_event_mtimes_s": 179.357,
+      "total": 318342,
+      "all_candidates": 399132,
+      "absent": 279532,
+      "statuses": {
+        "inapplicable": 19,
+        "refuted": 14234,
+        "supported": 270578,
+        "unknown": 33511
+      },
+      "steps": [
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-77bfa7f1139c6492-c000000003",
+          "decision_sha256": "91b419a0142a72e4bd31a914595622ba94a32a0f53cc486b6916db7a4123ee36",
+          "check_sha256": "3453919596d41442ced429204b7f9548091d854a049deb6943adb4cb26ebf05a",
+          "queries": 0,
+          "statuses": {},
+          "decision_seconds": 82.687808874,
+          "frame_evidence": {
+            "after_regions": 21,
+            "before_regions": 20,
+            "before_response": "d48bfbf2f3702d3c3df4d6947d1d4273fa4de552b3be12672cf5df42b221c5d6",
+            "before_shapes": 17,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "d517a39d8519f5cbd088b379388da2365d5d28698f6389987b2b7627fc143552",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 0,
+          "motion": {
+            "destination": null,
+            "landing": [
+              34,
+              40
+            ],
+            "matched": null,
+            "spatial_primary": false
+          },
+          "occupied": 0,
+          "source_nodes": 4175,
+          "source_ns": 10217123117,
+          "absent": 0,
+          "event_to_check_mtime_s": 127.009
+        },
+        {
+          "action": {
+            "id": 2
+          },
+          "event": "e-77bfa7f1139c6492-c000000004",
+          "decision_sha256": "af73ef9a0f79ff01fafe29855372699115665f7e5e0f15145f7e6def09a454ff",
+          "check_sha256": "159fd6896c6d1ecf9ecfece2784b89085de0c9210d3273d8beafc6c76be296ad",
+          "queries": 0,
+          "statuses": {},
+          "decision_seconds": 25.509074982,
+          "frame_evidence": {
+            "after_regions": 21,
+            "before_regions": 21,
+            "before_response": "d517a39d8519f5cbd088b379388da2365d5d28698f6389987b2b7627fc143552",
+            "before_shapes": 18,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "797b71270933d7ac559d67339b2bcd196fadeeb40689e4f63a84fb1c340568c7",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 0,
+          "motion": {
+            "destination": null,
+            "landing": [
+              34,
+              45
+            ],
+            "matched": null,
+            "spatial_primary": false
+          },
+          "occupied": 552,
+          "source_nodes": 3305,
+          "source_ns": 2174919514,
+          "absent": 0,
+          "event_to_check_mtime_s": 7.176
+        },
+        {
+          "action": {
+            "id": 3
+          },
+          "event": "e-77bfa7f1139c6492-c000000005",
+          "decision_sha256": "bac47f423c09312522203fd6ae9a00af2451fa2f290309b6156affe51e50a1ab",
+          "check_sha256": "769be250c8f9e1e33fc5f53d6fc96d75ca277b3136092dc705b1d5a7dfa072da",
+          "queries": 0,
+          "statuses": {},
+          "decision_seconds": 3.17636767,
+          "frame_evidence": {
+            "after_regions": 21,
+            "before_regions": 21,
+            "before_response": "797b71270933d7ac559d67339b2bcd196fadeeb40689e4f63a84fb1c340568c7",
+            "before_shapes": 18,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "613ce8763269327cd2bb027f4264c68fc49eb29f77dfa5dba2f8e5ccaf0585f1",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 0,
+          "motion": {
+            "destination": null,
+            "landing": [
+              29,
+              45
+            ],
+            "matched": null,
+            "spatial_primary": true
+          },
+          "occupied": 1286,
+          "source_nodes": 4494,
+          "source_ns": 1614000357,
+          "absent": 0,
+          "event_to_check_mtime_s": 1.556
+        },
+        {
+          "action": {
+            "id": 4
+          },
+          "event": "e-77bfa7f1139c6492-c000000006",
+          "decision_sha256": "87ceadce01a26fc7753433ed3afcfdf80a1f6607bb3d73be62e357852e986ec6",
+          "check_sha256": "7aaa3675150cdfffee1fa3fc222c21a7f2e5c76f8a93834a40b66c52f1ef51bb",
+          "queries": 0,
+          "statuses": {},
+          "decision_seconds": 3.72076415,
+          "frame_evidence": {
+            "after_regions": 21,
+            "before_regions": 21,
+            "before_response": "613ce8763269327cd2bb027f4264c68fc49eb29f77dfa5dba2f8e5ccaf0585f1",
+            "before_shapes": 18,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "c6ac91d3c711d81b5b2ce717e141683001c88ccc1bb763cf9a91e9f34b507ab8",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 0,
+          "motion": {
+            "destination": null,
+            "landing": [
+              34,
+              45
+            ],
+            "matched": null,
+            "spatial_primary": true
+          },
+          "occupied": 2020,
+          "source_nodes": 5764,
+          "source_ns": 381796185,
+          "absent": 0,
+          "event_to_check_mtime_s": 0.56
+        },
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-77bfa7f1139c6492-c000000007",
+          "decision_sha256": "0b50b2abaeeb87e51cd74f9793d70f9308e2f985a1bd1034d55f5c9c95636c07",
+          "check_sha256": "956588e4941a16c969c3893fea184ebca38ec72ca0bc8d10d9642099e951d51c",
+          "queries": 552,
+          "statuses": {
+            "inapplicable": 14,
+            "refuted": 280,
+            "supported": 156,
+            "unknown": 102
+          },
+          "decision_seconds": 6.753495028,
+          "frame_evidence": {
+            "after_regions": 21,
+            "before_regions": 21,
+            "before_response": "c6ac91d3c711d81b5b2ce717e141683001c88ccc1bb763cf9a91e9f34b507ab8",
+            "before_shapes": 18,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "031a0144dee58a23ebce003854b6a4bceda240dff12878a0caa1db7e83bb9e0d",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 10,
+          "motion": {
+            "destination": [
+              34,
+              40
+            ],
+            "landing": [
+              34,
+              40
+            ],
+            "matched": true,
+            "spatial_primary": true
+          },
+          "occupied": 2788,
+          "source_nodes": 8843,
+          "source_ns": 3221455858,
+          "absent": 0,
+          "event_to_check_mtime_s": 23.128
+        },
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-77bfa7f1139c6492-c000000008",
+          "decision_sha256": "052bcc0432de963b6d3385b28eb94d7229580e0e71f6bcffc88fe3e30da05456",
+          "check_sha256": "71b6eb004c5d8c0b76dd5f9cf638afaedc4088d46fb5f5faab07ec5a59ace081",
+          "queries": 1652,
+          "statuses": {
+            "refuted": 248,
+            "supported": 1152,
+            "unknown": 252
+          },
+          "decision_seconds": 12.677953594,
+          "frame_evidence": {
+            "after_regions": 21,
+            "before_regions": 21,
+            "before_response": "031a0144dee58a23ebce003854b6a4bceda240dff12878a0caa1db7e83bb9e0d",
+            "before_shapes": 18,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "fee6e90b53c398bd81d200ef6fb07343acd5bc190d1dd4d10a5417c7be60adf6",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 20,
+          "motion": {
+            "destination": [
+              34,
+              35
+            ],
+            "landing": [
+              34,
+              35
+            ],
+            "matched": true,
+            "spatial_primary": true
+          },
+          "occupied": 3888,
+          "source_nodes": 28664,
+          "source_ns": 3528722078,
+          "absent": 0,
+          "event_to_check_mtime_s": 9.332
+        },
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-77bfa7f1139c6492-c000000009",
+          "decision_sha256": "e2fcb1eaff7b6fa584505c67a7226f50aa4d67bdd0ebf1524b35ed3eb6b76e7b",
+          "check_sha256": "70e01accba4b05b821bdfbc24c416bf4cd56234e5055bd41f2e0a25f3f2958c6",
+          "queries": 2260,
+          "statuses": {
+            "refuted": 316,
+            "supported": 1884,
+            "unknown": 60
+          },
+          "decision_seconds": 5.046061386,
+          "frame_evidence": {
+            "after_regions": 21,
+            "before_regions": 21,
+            "before_response": "fee6e90b53c398bd81d200ef6fb07343acd5bc190d1dd4d10a5417c7be60adf6",
+            "before_shapes": 18,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "5fe4c12b4cce3e8abd00a36e923142f4c162cbe86505cd0eac2db872e0256f25",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 22,
+          "motion": {
+            "destination": [
+              34,
+              30
+            ],
+            "landing": [
+              34,
+              30
+            ],
+            "matched": true,
+            "spatial_primary": true
+          },
+          "occupied": 4496,
+          "source_nodes": 27900,
+          "source_ns": 1866722612,
+          "absent": 0,
+          "event_to_check_mtime_s": 5.152
+        },
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-77bfa7f1139c6492-c000000010",
+          "decision_sha256": "00adc49dbc46a728af33b9026f90e7c72e2632ecdbe4536b9be39cfad04b5d4f",
+          "check_sha256": "ae7242abe0a86610b74b8e9759b4010711f5b4c8abc720d2815b3362e11408ec",
+          "queries": 1884,
+          "statuses": {
+            "refuted": 60,
+            "supported": 1824
+          },
+          "decision_seconds": 5.390338474,
+          "frame_evidence": {
+            "after_regions": 22,
+            "before_regions": 21,
+            "before_response": "5fe4c12b4cce3e8abd00a36e923142f4c162cbe86505cd0eac2db872e0256f25",
+            "before_shapes": 18,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "a58bf5d11ca50664acd21ae6623ecfde92b0707fe196c64af09d02d4a9a32c3d",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 12,
+          "motion": {
+            "destination": [
+              34,
+              25
+            ],
+            "landing": [
+              34,
+              25
+            ],
+            "matched": true,
+            "spatial_primary": true
+          },
+          "occupied": 4120,
+          "source_nodes": 28800,
+          "source_ns": 1195584077,
+          "absent": 0,
+          "event_to_check_mtime_s": 7.184
+        },
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-77bfa7f1139c6492-c000000011",
+          "decision_sha256": "097e99aa76f19317eb2b05e11073ff6d855248f69964fd79b7269d15851f5b80",
+          "check_sha256": "a0f37bc83642bebb1bec1991f2ba2e923b3219cef3ae96fd671cff77486a18dc",
+          "queries": 73308,
+          "statuses": {
+            "refuted": 11520,
+            "supported": 61068,
+            "unknown": 720
+          },
+          "decision_seconds": 19.636549197,
+          "frame_evidence": {
+            "after_regions": 22,
+            "before_regions": 22,
+            "before_response": "a58bf5d11ca50664acd21ae6623ecfde92b0707fe196c64af09d02d4a9a32c3d",
+            "before_shapes": 19,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "fb5dcd35ecbf1c551445deed3b7772dfcbd8fa5b7fb22202d72718def97c7e71",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 25,
+          "motion": {
+            "destination": [
+              34,
+              20
+            ],
+            "landing": [
+              34,
+              20
+            ],
+            "matched": true,
+            "spatial_primary": true
+          },
+          "occupied": 96096,
+          "source_nodes": 258281,
+          "source_ns": 7824609767,
+          "absent": 63390,
+          "event_to_check_mtime_s": 26.9,
+          "activation_audit": {
+            "step": 9,
+            "dispatch": "056968c610f22baa9605cbdb28f5951f7809ed446a943ca88b6422b66639f649",
+            "decision_sha256": "097e99aa76f19317eb2b05e11073ff6d855248f69964fd79b7269d15851f5b80",
+            "ports": 13,
+            "reduced_ports": 5,
+            "retained": 73020,
+            "omitted": 16020,
+            "display": {
+              "manifest": "056968c610f22baa9605cbdb28f5951f7809ed446a943ca88b6422b66639f649",
+              "queries": {
+                "display": 16020
+              },
+              "roles": {
+                "display": 35
+              },
+              "absent_display_roles": 35,
+              "absent_display_queries": 16020,
+              "distinct_templates": {
+                "display": 15
+              }
+            },
+            "activation": {
+              "version": 1,
+              "ports": 11,
+              "candidates": 29520,
+              "protected": 13500,
+              "dormant": 16020,
+              "before_filter": 89328
+            }
+          }
+        },
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-77bfa7f1139c6492-c000000012",
+          "decision_sha256": "7e79da91641eeb11912cb976394466a919453dd4354436e8621be06ca3b9dd6d",
+          "check_sha256": "6c6933778941b6a8efcf577ac0caa5843f700f6f84e276a6aff5a7a5790b4b11",
+          "queries": 119654,
+          "statuses": {
+            "inapplicable": 5,
+            "refuted": 1754,
+            "supported": 117078,
+            "unknown": 817
+          },
+          "decision_seconds": 8.768235273,
+          "frame_evidence": {
+            "after_regions": 22,
+            "before_regions": 22,
+            "before_response": "fb5dcd35ecbf1c551445deed3b7772dfcbd8fa5b7fb22202d72718def97c7e71",
+            "before_shapes": 19,
+            "changed_from_before": [
+              52
+            ],
+            "colors": 9,
+            "final_changed_pixels": 52,
+            "frames": 1,
+            "height": 64,
+            "max_changed_over_predecessor": 52,
+            "response": "77835e476e371efa2f77aae868c50c1f33a817af49066aae2853c08ad0bc20f3",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 34,
+          "motion": {
+            "destination": [
+              34,
+              15
+            ],
+            "landing": [
+              34,
+              15
+            ],
+            "matched": true,
+            "spatial_primary": true
+          },
+          "occupied": 142254,
+          "source_nodes": 310535,
+          "source_ns": 9926784990,
+          "absent": 107040,
+          "event_to_check_mtime_s": 25.908,
+          "activation_audit": {
+            "step": 10,
+            "dispatch": "6f97b54920d5edf01ea85c27f7510ec22e316d56929e5a0f57fac8dbb025d28a",
+            "decision_sha256": "7e79da91641eeb11912cb976394466a919453dd4354436e8621be06ca3b9dd6d",
+            "ports": 17,
+            "reduced_ports": 7,
+            "retained": 119340,
+            "omitted": 30930,
+            "display": {
+              "manifest": "6f97b54920d5edf01ea85c27f7510ec22e316d56929e5a0f57fac8dbb025d28a",
+              "queries": {
+                "display": 30930
+              },
+              "roles": {
+                "display": 35
+              },
+              "absent_display_roles": 35,
+              "absent_display_queries": 30930,
+              "distinct_templates": {
+                "display": 15
+              }
+            },
+            "activation": {
+              "version": 1,
+              "ports": 13,
+              "candidates": 50250,
+              "protected": 19320,
+              "dormant": 30930,
+              "before_filter": 150584
+            }
+          }
+        },
+        {
+          "action": {
+            "id": 1
+          },
+          "event": "e-77bfa7f1139c6492-c000000013",
+          "decision_sha256": "47f3e1b9ac8a257f9bfa91d511b48d82b1f79bc067f80f7b1feae26883a0511c",
+          "check_sha256": "5fda8f40bf3d88d5e4aae3464c68c47892f10e134ea0795e7ca1b3201891ce2d",
+          "queries": 119032,
+          "statuses": {
+            "refuted": 56,
+            "supported": 87416,
+            "unknown": 31560
+          },
+          "decision_seconds": 7.986655675,
+          "frame_evidence": {
+            "after_regions": 22,
+            "before_regions": 22,
+            "before_response": "77835e476e371efa2f77aae868c50c1f33a817af49066aae2853c08ad0bc20f3",
+            "before_shapes": 19,
+            "changed_from_before": [
+              76,
+              76,
+              76,
+              76,
+              76,
+              0
+            ],
+            "colors": 9,
+            "final_changed_pixels": 0,
+            "frames": 6,
+            "height": 64,
+            "max_changed_over_predecessor": 76,
+            "response": "00c4094e339aafee1263dce2da8be7f9f080a94470cba62578be210d65c78f07",
+            "status": "readable",
+            "width": 64
+          },
+          "channel_operand_binding_values": 18,
+          "motion": {
+            "destination": [
+              34,
+              10
+            ],
+            "landing": [
+              34,
+              15
+            ],
+            "matched": false,
+            "spatial_primary": true
+          },
+          "occupied": 141632,
+          "source_nodes": 353098,
+          "source_ns": 14469825478,
+          "absent": 109102,
+          "event_to_check_mtime_s": 170.769,
+          "activation_audit": {
+            "step": 11,
+            "dispatch": "aee3f6ad7868ed056dc0d3d1eab75fe486c30fac3534af1b0befa45a93da1a3b",
+            "decision_sha256": "47f3e1b9ac8a257f9bfa91d511b48d82b1f79bc067f80f7b1feae26883a0511c",
+            "ports": 17,
+            "reduced_ports": 7,
+            "retained": 119002,
+            "omitted": 28868,
+            "display": {
+              "manifest": "aee3f6ad7868ed056dc0d3d1eab75fe486c30fac3534af1b0befa45a93da1a3b",
+              "queries": {
+                "display": 28868
+              },
+              "roles": {
+                "display": 35
+              },
+              "absent_display_roles": 35,
+              "absent_display_queries": 28868,
+              "distinct_templates": {
+                "display": 15
+              }
+            },
+            "activation": {
+              "version": 1,
+              "ports": 15,
+              "candidates": 52220,
+              "protected": 23352,
+              "dormant": 28868,
+              "before_filter": 147900
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "paused": [
+    {
+      "run": "route-1908",
+      "commit": "b8c2c0eb52967ae7550f8e975af7596d6c728a78",
+      "observed": 21,
+      "settled": 20,
+      "last_event": "e-ed2883667a3840c6-c000000023",
+      "manifest": "ecefce3f978a6b664a75cf18f89fca3b21db022333086db1bf3c9fe2a32a5ea8",
+      "phase": "dispatch",
+      "supervision": "FAILED"
+    },
+    {
+      "run": "retry-2100",
+      "commit": "f4a64f052b9af7439ce317396a63ef0b4d1653db",
+      "observed": 19,
+      "settled": 18,
+      "last_event": "e-a80fdd9eafadfe74-c000000021",
+      "manifest": "57a5238a996b71850ab5655a5e58298b7b8106a244949412e24ed2aa51487a4c",
+      "phase": "dispatch",
+      "supervision": "FAILED"
+    },
+    {
+      "run": "active-2216",
+      "commit": "d510ecebed8371d2e9fdfed9081ec7c39092a4b5",
+      "observed": 11,
+      "settled": 11,
+      "last_event": "e-77bfa7f1139c6492-c000000013",
+      "manifest": "1045543844e9199c5e337c301d3271f0c6446ec6556b45161f367508d176a723",
+      "phase": "settled",
+      "supervision": "FAILED"
+    }
+  ]
+}
