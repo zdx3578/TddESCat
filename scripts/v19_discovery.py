@@ -444,7 +444,7 @@ def checked_menu_transfer(body, groups):
     for lane, methods in ((targets, menu["methods"]), (body["preservation_problems"], discovery["methods"])):
         for target, result in zip(lane, methods, strict=True):
             proof = result["audit"]
-            if proof["status"] != "not_triggered" and proof.get("primary") != "base_search":
+            if proof["status"] not in ("not_triggered", "withdrawn") and proof.get("primary") != "base_search":
                 checked_ablation(target, proof, discovery["sources"], discovery["version"])
 
 
@@ -469,6 +469,16 @@ def checked_primary_problem(row, audit, sources):
         return True
     if audit.get("problem") != digest(task):
         raise ValueError("Primary search changed its frozen task")
+    if audit["status"] == "withdrawn":
+        definition = audit.get("definition")
+        method = dict(version=1, programs=[dict(op="different", outer="all", inner="any")], sources=sources)
+        actual = digest(method)
+        if (len(sources) != 2 or not isinstance(definition, str) or not definition or actual == definition
+                or audit != dict(status="withdrawn", reason="changed_definition", method=method,
+                                 problem=digest(task), definition=definition, actual=actual,
+                                 invalid_sources=[definition], producer=None)):
+            raise ValueError("Missing invalidated method identity or spurious output")
+        return True
     if len(sources) == 2:
         return False
     grammar = dict(version=1, programs=[dict(op=op, outer="all", inner="any") for op in ("equal", "different")],

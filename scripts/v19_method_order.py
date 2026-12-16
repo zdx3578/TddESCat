@@ -100,6 +100,15 @@ def checked_lane(previous, body):
     fields = ("event", "group", "before", "prior_group")
     for task, method in zip(body["preservation_problems"], current["methods"], strict=True):
         audit = method["audit"]
+        # Non-producing records never enter the order-learning domain.
+        if version == 4 and audit["status"] in ("not_triggered", "withdrawn"):
+            from scripts.v19_discovery import checked_primary_problem
+            from tests.bench.v14_computation_process import digest
+
+            sources = sorted(digest(s) for s in current.get("sources", ()))
+            if not checked_primary_problem(task, audit, sources):
+                raise ValueError("Unverified non-producing method")
+            continue
         if version == 4 and audit.get("primary") == "base_search":
             if "rewrite" in audit or current.get("learning") == "generated":
                 raise ValueError("Base search cannot claim a transferred method")

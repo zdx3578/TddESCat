@@ -65,6 +65,9 @@ using TddESCat, Test
     end
     removed=T.discover_preservation(merge(method,(;definition="stale")),needs,strategies)
     @test removed.audit.status==:withdrawn && isnothing(removed.result.cover) && isnothing(removed.audit.producer)
+    @test removed.audit.invalid_sources==["stale"] && removed.audit.actual==method.definition
+    @test !hasproperty(removed.audit,:comparison) && !hasproperty(removed.audit,:paths)
+    @test_throws ErrorException T.discover_preservation((;status=:no_verified_lowering),needs,strategies)
     for i in 0:7, j in 0:7
         rows=[(;menu=[k for k in 1:3 if !iszero(v & (1<<(k-1)))],event=e) for (e,v) in enumerate([i,j])]
         @test T.discover_preservation(method,needs,rows).result==T.preservation_problem(needs,rows)

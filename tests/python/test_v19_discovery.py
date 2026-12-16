@@ -184,6 +184,32 @@ class TransferTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             checked_transfers([dict(task, cohort="public", status=result, cover=cover)], methods, [], 4)
 
+    def test_nonproducers_do_not_enter_order_learning(self):
+        from scripts.v19_discovery import checked_transfers
+        from scripts.v19_method_order import checked_lane
+
+        traces = [dict(event="a"), dict(event="b")]
+        sources = sorted(map(digest, traces))
+        task = dict(needs=[dict(action=dict(id=1))], strategies=[dict(menu=[2], event="x")])
+        method = dict(version=1, programs=[dict(op="different", outer="all", inner="any")], sources=sources)
+        audit = dict(status="withdrawn", reason="changed_definition", method=method, problem=digest(task),
+                     definition="stale", actual=digest(method), invalid_sources=["stale"], producer=None)
+        row = dict(task, status="pending_method", cover=None, cohort="held")
+        methods = [dict(cohort="held", audit=audit)]
+        checked_transfers([row], methods, sources, 4)
+        body = dict(preservation_problems=[row], discovery=dict(version=4, sources=traces, methods=methods))
+        checked_lane(None, body)
+        for change in (dict(producer="default_order"), dict(invalid_sources=[]), dict(paths=[]),
+                       dict(definition=digest(method)), dict(status="not_triggered")):
+            with self.assertRaises(ValueError):
+                checked_transfers([row], [dict(methods[0], audit=dict(audit, **change))], sources, 4)
+        row.update(strategies=[dict(menu=None)], status="await_readable_menu")
+        methods[0]["audit"] = dict(status="not_triggered", reason="await_readable_menu")
+        checked_lane(None, body)
+        methods[0]["audit"]["producer"] = "fallback"
+        with self.assertRaises(ValueError):
+            checked_lane(None, body)
+
     def test_transfer_arms_and_recovery(self):
         checked_discovery_window(self.body)
         self.audit["comparison"].pop()

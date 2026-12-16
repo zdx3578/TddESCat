@@ -375,18 +375,22 @@ function discover_preservation(learned,needs,strategies;previous=nothing,cohort=
     # Choose exactly one producer before executing any target-specific work.
     # An absent transfer still has a typed base grammar. An invalidated
     # transfer or exhausted generation cannot borrow the comparison answer.
-    base=isnothing(learned) || learned.status!=:generated
+    base=isnothing(learned) || learned.status==:insufficient_sources
+    base || learned.status==:generated || error("No verified lowering for this discovery record")
     search=base ? base_cover_search() : learned
     problem=response_digest((;needs,strategies))
+    actual=response_digest(search.method)
+    if actual!=search.definition
+        audit=(;problem,status=:withdrawn,reason=:changed_definition,search.method,search.definition,
+            actual,invalid_sources=[search.definition],producer=nothing)
+        return (;result=(;status="pending_method",cover=nothing),audit)
+    end
     order=base ? nothing : learn_method_order(search,previous,cohort,strategies)
     use_order=!isnothing(order) && order.status==:generated
     primary=base ? :base_search : use_order ? :learned_order : :default_order
     measured=run_preservation(search,needs,strategies;max_work,order=use_order ? order : nothing)
     proof=measured.proof
-    if proof.status==:withdrawn
-        return (;result=(;status="pending_method",cover=nothing),
-            audit=(;primary,problem,search.definition,proof.status,producer=nothing,measured.elapsed_ns))
-    end
+    proof.status==:withdrawn && error("Method changed within the frozen generation")
     result=if proof.status==:verified
         cover=proof.solution.cover
         (;status=cover.status==:covered ? "new_requirement" : "reuse_available",cover)
