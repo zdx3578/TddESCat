@@ -5,6 +5,73 @@ from collections import Counter
 from tests.bench.v14_computation_process import action_key
 
 
+def retry_priority_comparison(arb):
+    """Remove only the repeat exemption. Keep offers, ready set and service index frozen."""
+    from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking
+
+    offered = [p for p in arb["candidates"] if p["ready"]]
+    ranked = set(arb["ranking_ready"])
+    priority = frozen_history_priority(arb)
+
+    def pick(selected, *, original=False):
+        return frozen_offer_ranking(offered, ranked, arb["service_index"], priority=selected, compatible=True,
+                                    arbitration=arb, check_report=original)[0]
+
+    leader = pick(priority, original=True)
+    if leader != arb["choice"] or arb["service_vote_version"] != 1:
+        raise ValueError("The original retry ranking changed")
+    active = set(arb.get("visual_continuations") or arb["spatial_starts"])
+    commands = [p["action"] for p in offered if p["question"] in active]
+    exempt = [p["contact_retry"]["before"] for p in offered
+              if p["question"] in active and "contact_retry" in p]
+    conflicts = [p["question"] for p in offered if p["source"] == "repeat_confirmation"
+                 and p["question"] in ranked and p["action"] not in commands and
+                 any(p["subject"] == [e, "reproduce_response", "sequential"] for e in exempt)]
+    # Other duties, including visual continuations in the protected service
+    # tiers, are never removed. Only the explicit priority can change.
+    changed = bool(conflicts and active == priority)
+    other = pick(set()) if changed else leader
+    return dict(scope="priority_only", candidates=len(offered), ranked=len(ranked), conflicts=conflicts,
+                removed=changed, actual=leader["action"], actual_question=leader["question"],
+                alternative=other["action"], alternative_question=other["question"],
+                command_changed=other["action"] != leader["action"])
+
+
+def contact_use(decision, check, event):
+    """Use only after checked_contact_candidates has reconstructed the complete training relation."""
+    arb = decision.get("task_arbitration") or {}
+    model = decision.get("contact_candidate")
+    if arb.get("spatial_start_version") != 4 or not model:
+        return None
+    trial = model["contact_trial"]
+    conditions = model["contact"]["conditions"]
+    offer, = [p for p in arb["candidates"] if p["source"] == "spatial" and p["reason"] == model["reason"]]
+    paid = offer["question"] in arb["served"]
+    retry = offer.get("contact_retry")
+    actual = check.get("spatial_feedback") if paid else None
+    if paid and (event["action"] != offer["action"] or decision.get("spatial_experiment") != model or
+                 actual and actual["event"] != event["event_id"]):
+        raise ValueError("Contact is not attached to the paid intervention")
+    endpoint = paid and model["executes_contact"]
+    sample = (check.get("contact_feedback") or {}) if endpoint else {}
+    observed = actual.get("first_landing") if actual else None
+    result = dict(binding=trial["binding"], point=model["frontier"], terminal=trial["terminal"],
+                  signature=conditions["signature"], event=event["event_id"], action=event["action"],
+                  paid=paid, endpoint=endpoint, destination=model["destination"], first_landing=observed,
+                  matched=None if observed is None else observed == model["destination"],
+                  outcome=sample.get("outcome"), selected_at=model["contact"]["selected_at"])
+    if retry:
+        rows = [r for r in conditions["occurrences"] if r["event"] in retry["sources"]]
+        if (not rows or sorted(r["event"] for r in rows) != retry["sources"] or
+                retry["binding"] != result["binding"] or retry["current"] != result["signature"] or
+                any(r["admitted"] or r["signature"] == retry["current"] or
+                    r["binding"] != retry["binding"] for r in rows)):
+            raise ValueError("Retry lost a failed binding or the changed condition")
+        result.update(rejections=[dict(event=r["event"], signature=r["signature"]) for r in rows],
+                      priority=retry_priority_comparison(arb))
+    return result
+
+
 def recursive_service_step(decision, check, event, binding):
     if binding["event"] != event["event_id"] or event["completion"] != "confirmed":
         raise ValueError("Recursive service lost its confirmed intervention")
@@ -28,7 +95,8 @@ def recursive_service_step(decision, check, event, binding):
         roles.append(dict(scope=r["scope"], reason=witness["reason"], stage=service["stage"],
                           candidates=len(witness["origins"]), readouts=len(receipts),
                           outcomes=[a["status"] for a in receipts]))
-    return dict(binding=binding, eligible=eligible, previous=prior, role_readouts=roles)
+    return dict(binding=binding, eligible=eligible, previous=prior, role_readouts=roles,
+                contact=contact_use(decision, check, event))
 
 
 def recursive_report(steps):
@@ -41,10 +109,22 @@ def recursive_report(steps):
     positions = {ref: i for i, ref in enumerate(events, 1)}
     trials, phases, stage, roles = Counter(), Counter(), Counter(), Counter()
     methods, comparisons, withdrawals, consumption, families = {}, [], [], [], []
+    contacts = {}
     work = Counter()
     for i, step in enumerate(steps, 1):
         run = step["recursive_service"]
         audit = run["binding"]
+        contact = run.get("contact")
+        if contact:
+            if contact["event"] != step["event"] or contact["action"] != step["action"]:
+                raise ValueError("Contact changed the paid command")
+            for row in contact.get("rejections", ()):
+                earlier = contacts.get(row["event"])
+                if (not earlier or not earlier["endpoint"] or earlier["outcome"] != "blocked" or
+                        earlier["signature"] != row["signature"] or earlier["signature"] == contact["signature"] or
+                        any(earlier[k] != contact[k] for k in ("binding", "point", "terminal"))):
+                    raise ValueError("Retry has no earlier rejected contact in the same scope")
+            contacts[step["event"]] = dict(step=i, **contact)
         if audit["event"] != step["event"] or any(positions[ref] >= i for ref in run["previous"]):
             raise ValueError("Binding lookup leaked a current or future answer")
         for trial in audit["trials"]:
@@ -80,7 +160,10 @@ def recursive_report(steps):
             stage[r["stage"]] += 1
             families.append(dict(step=i, **r))
     held = [r for r in comparisons if r["phase"] == "holdout"]
+    retries = [c for c in contacts.values() if "priority" in c]
     return dict(actions=len(events), trials=dict(trials), phases=dict(phases), methods=list(methods.values()),
+                contacts=list(contacts.values()), priority_changes=sum(c["priority"]["command_changed"] for c in retries),
+                paid_retries=sum(c["paid"] for c in retries), terminal_retries=sum(c["endpoint"] for c in retries),
                 comparisons=comparisons, holdouts=len(held), new_on_holdout=sum(r["new_solution"] for r in held),
                 lost_on_holdout=sum(r["lost"] for r in held), comparison_work=dict(work),
                 withdrawals=withdrawals, coverage_reads=consumption,

@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 from scripts.v14_effect_alternatives import ConfirmationGroups, record_confirmation_group
+from scripts.v14_public_prefix import read_public_decision
 from scripts.v14_public_validation import public_response
 from scripts.v19_binding_methods import BindingReplay, TYPES
 from scripts.v19_recursive_review import recursive_report, recursive_service_step
@@ -57,7 +58,7 @@ def read_study(capture, report, commit):
         decision_bytes = (public / "decisions" / filename).read_bytes()
         require(sha256(decision_bytes).hexdigest() == event["dispatch"]["decision_sha256"],
                 "Frozen decision differs from its command")
-        decision = json.loads(decision_bytes)
+        decision = read_public_decision(public, filename)
         check = json.loads((public / "checks" / filename).read_bytes())
         prior = observations[event["before_ref"]][1]
         record_confirmation_group(groups, event, decision, check, observations.__getitem__)
