@@ -35,6 +35,30 @@ using Test, TddESCat
     @test [s["id"] for s in proof["states"]]==[1,3]
     @test T.semantic_hash(proof)==chosen.note["preparation_sha256"]
     @test all(r["complete"] for r in chosen.note["comparisons"])
+    # Two different prefixes converge on exactly the same state pair.
+    # The first lacks the peer receipt and must not consume the second.
+    c=(3,-1,-1)
+    for i in (1,2)
+        push!(states[i].actions,3)
+        push!(enabled[i],c)
+        effects[(i,c)]=effect(i+2)
+    end
+    expanded=merge(decision,(;ranked=[(;action=T.concrete_action(x)) for x in (a,c)]))
+    census(game,level,source,command,targets)=source["id"]==2 && Tuple(command)==a ?
+        nothing : [(;before="input",event=string(source["id"]))]
+    blocked=NamedTuple[]
+    later=offer(expanded;receipt_census=census,reachability=blocked)
+    @test any(r->r.status=="unverified_competing_path",blocked)
+    @test any(r->r.status=="missing_prefix_receipt" && r.position==1 && r.target==2,blocked)
+    @test later.item.action==T.concrete_action(c)
+    @test later.note["preparation"]["delayed"]["peer"][1]["action"]==collect(c)
+    @test offer(merge(decision,(;ranked=[(;action=T.concrete_action(c))]))).item.action==T.concrete_action(c)
+    @test isnothing(offer(expanded;remaining=1,receipt_census=census))
+    for i in (1,2)
+        pop!(states[i].actions)
+        delete!(enabled[i],c)
+        delete!(effects,(i,c))
+    end
     model.versions["r4"]="withdrawn"
     @test isnothing(offer())
     model.versions["r4"]="v4"

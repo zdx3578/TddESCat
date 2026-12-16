@@ -286,9 +286,11 @@ function public_deterministic_change(model::PlanningModel{S,A,O},state,action) w
     return (;legal=true,output=(only(output),),next=target,reads=scope.dependencies)
 end
 
-function future_public_distinction(model::PlanningModel{S,A},left,right,queries) where {S,A}
+function future_public_distinction(model::PlanningModel{S,A},left,right,queries;
+                                   accept=nothing,prefix=nothing,depth=nothing) where {S,A}
     internal = nothing
     nodes = Tuple{S,S}[(left,right)]
+    levels = Int[0]
     parents = Int[0]
     steps = NamedTuple[]
     seen = Set(nodes)
@@ -304,6 +306,7 @@ function future_public_distinction(model::PlanningModel{S,A},left,right,queries)
             versions=Dict(ref=>get(model.versions,ref,nothing) for ref in refs),qualification=:declared_model)
     end
     for (i,(first_state,second_state)) in enumerate(nodes)
+        !isnothing(depth) && levels[i]>=depth && continue
         for action in sort!(collect(common_actions(model,[first_state,second_state]));by=repr)
             a = public_deterministic_change(model,first_state,action)
             b = public_deterministic_change(model,second_state,action)
@@ -313,7 +316,10 @@ function future_public_distinction(model::PlanningModel{S,A},left,right,queries)
             step = (;action,left=first_state,right=second_state,left_successor=a.next,right_successor=b.next,
                 left_output=a.output,right_output=b.output,left_reads=sort!(collect(a.reads)),right_reads=sort!(collect(b.reads)))
             if answer.status == :distinguished
-                i == 1 || return evidence(i,step,answer.witness)
+                if i!=1
+                    trial=evidence(i,step,answer.witness)
+                    (isnothing(accept) || accept(trial)) && return trial
+                end
                 continue
             end
             for (index,query) in enumerate(queries)
@@ -327,9 +333,22 @@ function future_public_distinction(model::PlanningModel{S,A},left,right,queries)
                 break
             end
             pair = (a.next,b.next)
-            (isequal(pair[1],pair[2]) || pair in seen) && continue
-            push!(seen,pair)
+            isequal(pair[1],pair[2]) && continue
+            if isnothing(accept)
+                pair in seen && continue
+                push!(seen,pair)
+            else
+                # Distinct prefixes can carry different receipts and commands
+                # to the same pair. Suppress only cycles on this exact path.
+                j=i
+                while j!=0 && nodes[j]!=pair
+                    j=parents[j]
+                end
+                j==0 || continue
+                !isnothing(prefix) && !prefix(step,levels[i]+1) && continue
+            end
             push!(nodes,pair)
+            push!(levels,levels[i]+1)
             push!(parents,i)
             push!(steps,step)
         end

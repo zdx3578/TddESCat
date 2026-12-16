@@ -49,6 +49,60 @@ function delayed_witnesses(projection,gap)
     return sort!(result;by=w->w.delayed.start!=1)
 end
 
+"""Keep looking on the same frozen graph when a visible distinction is not payable."""
+function next_delayed_offer(propose,projection,gap,remaining,census,game,log)
+    initial=gap.query.future
+    initial.distinction.kind==:output || return nothing
+    model=projection.model
+    original=getproperty.(initial.steps,:action)
+    found=Ref{Any}(nothing)
+    # A refusal applies to this directed edge in this version only. Cache
+    # evidence locally so that a second path does not rescan the receipt log.
+    paid=Dict{Tuple{Int,ConcreteAction,Int},Bool}()
+    function qualified(step,position)
+        reason=nothing
+        for side in (:left,:right)
+            s=getproperty(step,side)
+            t=getproperty(step,Symbol(side,:_successor))
+            refs=getproperty(step,Symbol(side,:_reads))
+            if !legal_projected_experiment(projection.states[s],step.action)
+                reason="target_action_unavailable"
+            elseif any(r->!haskey(model.versions,r) || get(initial.versions,r,model.versions[r])!=model.versions[r],refs)
+                reason="changed_version"
+            elseif !isnothing(census)
+                present=get!(paid,(s,step.action,t)) do
+                    state(k)=parse_json(JSON.json(experiment_state(projection,k)))
+                    rows=census(game,projection.level,state(s),step.action,[state(t)])
+                    !isnothing(rows) && !isempty(rows)
+                end
+                present || (reason="missing_prefix_receipt")
+            end
+            if !isnothing(reason)
+                push!(log,(;question=semantic_hash([s,t,step.action,refs]),target=s,command=step.action,
+                    status=reason,position,side,reads=refs))
+                return false
+            end
+        end
+        return true
+    end
+    function take(future)
+        getproperty.(future.steps,:action)==original && return false
+        all(r->!isnothing(future.versions[r]) &&
+            get(initial.versions,r,future.versions[r])==future.versions[r],future.reads) || return false
+        other=merge(gap,(query=merge(gap.query,(;future)),))
+        for witness in delayed_witnesses(projection,other)
+            offered=propose(witness)
+            isnothing(offered) && continue
+            found[]=offered
+            return true
+        end
+        return false
+    end
+    start=first(initial.steps)
+    future_public_distinction(model,start.left,start.right,();accept=take,prefix=qualified,depth=remaining)
+    return found[]
+end
+
 """The unvisited side of a comparison also needs public support for its
 preconditions. Keep it separate from the executable policy and its receipts."""
 function delayed_peer_evidence(projection,probe,census,game)

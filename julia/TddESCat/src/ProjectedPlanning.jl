@@ -1640,10 +1640,12 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
             end
         end
     end
+    retry_gaps=NamedTuple[]
     if observable_successors && get(decision,:recursive_discovery_version,0)>=1
         delayed=NamedTuple[]
         for gap in projection.gaps
             gap.reason=="no_public_distinguishing_command" && hasproperty(gap.query,:future) || continue
+            push!(retry_gaps,gap)
             candidates=delayed_witnesses(projection,gap)
             if isempty(candidates)
                 push!(reachability,(question=semantic_hash(parse_json(JSON.json(gap.query.future))),target=gap.state,
@@ -1653,33 +1655,31 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         end
         append!(witnesses,sort!(delayed;by=w->(w.delayed.start!=1,length(w.delayed.future.steps))))
     end
-    ordinary=filter(g->g.reason=="abstract_intervention_disagreement",projection.gaps)
-    append!(witnesses,sort!(ordinary;by=g->(g.state!=1,g.state,repr(g.action))))
-    for witness in witnesses
+    function propose(witness)
         states = (witness.state,witness.other)
         delayed=get(witness,:delayed,nothing)
         conflict=hasproperty(witness,:problem)
         prepared=conflict && hasproperty(witness,:targets)
         if conflict && !prepared && (partition_probes || get(witness,:pending,false))
             original=projection.edges[(1,witness.action)]
-            all(s->complete_comparison_rules(original,projection.edges[(s,witness.action)]),states) || continue
+            all(s->complete_comparison_rules(original,projection.edges[(s,witness.action)]),states) || return nothing
         end
         if prepared
             # State 1 is the original unfactored decision. A loop back
             # to that same input cannot establish a future distinction.
-            1 in witness.belief && continue
-            all(s->legal_projected_experiment(projection.states[s],witness.action),witness.belief) || continue
+            1 in witness.belief && return nothing
+            all(s->legal_projected_experiment(projection.states[s],witness.action),witness.belief) || return nothing
             # The public prefix must apply to both sides. Never infer a
             # contrast by comparing different history cells at the endpoint.
             allsame=[experiment_state(projection,s) for s in witness.belief]
-            allequal([(v.frame,v.shape,v.actions,v.history,v.history_version) for v in allsame]) || continue
+            allequal([(v.frame,v.shape,v.actions,v.history,v.history_version) for v in allsame]) || return nothing
             # A mechanism with multiple possible outcomes cannot be
             # refuted by comparing just one of its bindings.
             all(enumerate(states)) do (i,s)
                 edges=projection.edges[(s,witness.action)]
                 rules=Set(e.rule for e in edges if e.target==witness.targets[i])
                 !isempty(rules) && all(e->e.rule ∉ rules || e.target==witness.targets[i],edges)
-            end || continue
+            end || return nothing
         end
         # Both factored roots represent the actual public input. Their ids
         # distinguish hypotheses, not locations to navigate to.
@@ -1732,12 +1732,12 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
             (second_case["complete"] && !issubset(first_outcomes,second_outcomes))
         if !comparable || !separated
             push!(reachability,(;question,target=witness.state,command=witness.action,status="predictions_not_distinguishable"))
-            continue
+            return nothing
         end
         if !isnothing(knowledge) && !isnothing(obs) && any(r->r["question"]==question &&
                 r["game"]==obs.game_id && r["level"]==obs.levels_completed && r["status"]=="resolved",
                 values(knowledge.projections.abstraction_trials))
-            continue
+            return nothing
         end
         note=Dict{String,Any}("operation"=>"test_control_abstraction","status"=>"experimental","goal"=>obligation,
                 "phase"=>target==1 && !prepared && isnothing(delayed) ? "intervention" : "preparation","event_reads"=>unique(events),
@@ -1749,8 +1749,20 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         if conflict
             note["policy_conflict_probe"]=witness
         end
-        offer=abstraction_experiment_offer(projection,decision,target,note,reachability;remaining,receipt_census,game,
+        return abstraction_experiment_offer(projection,decision,target,note,reachability;remaining,receipt_census,game,
             comparison=prepared ? witness : nothing,delayed)
+    end
+    for witness in witnesses
+        offer=propose(witness)
+        isnothing(offer) || return offer
+    end
+    for gap in retry_gaps
+        offer=next_delayed_offer(propose,projection,gap,remaining,receipt_census,game,reachability)
+        isnothing(offer) || return offer
+    end
+    ordinary=filter(g->g.reason=="abstract_intervention_disagreement",projection.gaps)
+    for witness in sort!(ordinary;by=g->(g.state!=1,g.state,repr(g.action)))
+        offer=propose(witness)
         isnothing(offer) || return offer
     end
     return nothing
