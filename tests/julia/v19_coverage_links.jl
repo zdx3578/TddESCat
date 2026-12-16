@@ -32,4 +32,15 @@ using Test, TddESCat
     @test search.outcomes[previous][(7,-1,-1)]==[3,5]
     @test isnothing(T.frontier_successor(agenda,[3,5]))
     @test length(T.frontier_response_matrix(search,agenda,first(empty)).rows)==2
+    earlier=obs("e7","e6",1)
+    T.observe_relations!(agenda,before,earlier,T.observed_effects(before,earlier),nothing,NamedTuple[],nothing)
+    failed=(event=Dict("event_id"=>"e8","before_ref"=>"e7"),
+        observation=T.PublicObservation("game","a",[scene],"GAME_OVER",0,1,Dict("id"=>7),[1,7],false))
+    r=T.observe_relations!(agenda,earlier,failed,T.observed_effects(earlier,failed),nothing,NamedTuple[],nothing)
+    @test isnothing(r.prior) && r.coverage_prior=="e7"
+    @test T.observed_failure_index(agenda,first(empty),(7,-1,-1),7)==8
+    @test !T.observed_failure(agenda,first(empty),(7,-1,-1),0)
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(agenda))))
+    @test T.observed_failure(restored,first(empty),(7,-1,-1),7)
+    @test !T.observed_failure(restored,first(empty),(7,-1,-1),0)
 end

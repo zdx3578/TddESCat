@@ -113,7 +113,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "sequence_phase_dependency_version"=>1,"visual_preparation_version"=>2,"spatial_start_version"=>4,
                 "open_query_rechecks_version"=>2,"frontier_preparation_version"=>2,"projected_distinction_version"=>7,
                 "action_comparison_version"=>3,"control_use_collection_version"=>2,"history_protocol_learning_version"=>2,
-                "coverage_predecessor_version"=>1,"action_domain_coverage_version"=>1,"coverage_service_version"=>1,
+                "coverage_predecessor_version"=>1,"action_domain_coverage_version"=>1,"coverage_service_version"=>1,"survey_history_version"=>1,
                 "self_diagnosis_version"=>3,"window_history_routing_version"=>2,"construction_use_audit_version"=>1,
                 "window_effect_reference_version"=>1,
                 "guard_method_generation_version"=>1,

@@ -7329,6 +7329,34 @@ def verified_history_transfer(coverage, context, scope, known, receipt, availabl
     return None
 
 
+def checked_survey_history(arbitration, coverage, context, scope, receipt):
+    """A survey cannot use a command that already ended the same history cell."""
+    from tests.bench.v14_computation_process import action_key
+
+    for offer in arbitration["candidates"]:
+        survey = offer["source"] == "spatial" and offer["reason"] == "inspect_unseen_neighborhood"
+        if not survey:
+            if "survey_gate" in offer:
+                raise ValueError("Survey evidence attached to an unrelated offer")
+            continue
+        gate = offer.get("survey_gate")
+        if not isinstance(gate, dict) or set(gate) != {"survey", "failed"}:
+            raise ValueError("A survey lost its history contract")
+        history, _ = coverage.suffix(coverage.previous, scope)
+        command = action_key(offer["action"])
+        failure = None
+        for ref in reversed(coverage.contexts[context]):
+            prior, key, _ = coverage.rows[ref]
+            if (command == key and coverage.suffix(prior, scope)[0] == history and
+                    receipt(ref)[1]["state"] == "GAME_OVER"):
+                failure = ref
+                break
+        eligible = failure is None and gate["survey"] is not None and "control_refutation" not in offer
+        if (gate["failed"] != failure or offer["ready"] is not eligible
+                or not eligible and offer["question"] in arbitration["served"]):
+            raise ValueError("Survey escaped a prior failure or lost its eligible history")
+
+
 def checked_history_transfer_offers(decision, coverage, context, scope, known, receipt, available):
     from tests.bench.v14_computation_process import digest
 
@@ -12598,6 +12626,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                          if effect_dependencies>=2 and not closure_session["frozen"] else None)
     effect_choice_history=[]
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
+    survey_version = closure_session.get("survey_history_version", 0)
+    if type(survey_version) is not int or survey_version not in (0, 1):
+        raise ValueError("Unsupported survey history protocol")
     frontier_preparation_version=closure_session.get("frontier_preparation_version",0)
     if type(frontier_preparation_version) is not int or frontier_preparation_version not in (0,1,2):
         raise ValueError("Unsupported frontier preparation version")
@@ -12936,6 +12967,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 raise ValueError("Binding discovery lost its original public scope")
             if frontier_coverage is not None:
                 scope=frontier_scopes.get(raw_context,{"width":1,"receipts":False})
+                if survey_version and "task_arbitration" in decision:
+                    checked_survey_history(decision["task_arbitration"], frontier_coverage, raw_context, scope, receipt)
                 if projection_version and "task_arbitration" in decision:
                     history_transfers=checked_history_transfer_offers(decision,frontier_coverage,raw_context,
                         scope,history_bases.get(raw_context),receipt,prior["available_actions"])

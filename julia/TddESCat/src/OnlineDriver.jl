@@ -881,6 +881,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         end
         # A co-served terminal probe still predicts the landing when the
         # program owns the same command. An unserved proposal cannot do so.
+        if !isnothing(spatial_offer) && spatial_offer.reason=="inspect_unseen_neighborhood" &&
+                !any(p->p.source==:spatial && p.ready && p.question in arbitration.served,arbitration.candidates)
+            spatial_choice=nothing
+        end
         if spatial_start_version>=4 && !isnothing(spatial_offer) && !isnothing(get(spatial_offer,:contact,nothing))
             spatial_choice=any(p->p.source==:spatial && p.question in arbitration.served,arbitration.candidates) ?
                 spatial_offer : nothing

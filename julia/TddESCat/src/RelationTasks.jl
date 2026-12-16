@@ -112,15 +112,19 @@ function effect_experiment_scope(level,action,history,test)
     return (level,action,history,test.key,conditions,semantic_hash(inputs),String(canonical_bytes(test.expected)))
 end
 
-function observed_failure(agenda,context,action,previous)
+function observed_failure_index(agenda,context,action,previous)
     !refined_history(history_scope(agenda,context)) &&
-        return haskey(agenda.failures,(context,previous_key(agenda,previous),action))
+        return get(agenda.failures,(context,previous_key(agenda,previous),action),nothing)
     current = relation_history_key(agenda,context,previous)
-    return any(get(agenda.visits,(context,action),Int[])) do index
+    for index in Iterators.reverse(get(agenda.visits,(context,action),Int[]))
         row = agenda.samples[index]
-        row.state == "GAME_OVER" && relation_history_key(agenda,context,row.coverage_previous) == current
+        row.state == "GAME_OVER" && relation_history_key(agenda,context,row.coverage_previous) == current && return index
     end
+    return nothing
 end
+
+observed_failure(agenda,context,action,previous) =
+    !isnothing(observed_failure_index(agenda,context,action,previous))
 
 function visible_role_multiset(groups)
     total = sum(length,groups;init=0)
@@ -652,7 +656,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         end
     end
     failure = if next.state == "GAME_OVER"
-        scope = (sample.context,previous,action)
+        scope = (sample.context,previous_key(agenda,sample.coverage_previous),action)
         novel = !haskey(agenda.failures,scope)
         agenda.failures[scope] = index
         (;scope,novel,context=sample.context,history=relation_ref.(agenda.samples[agenda.start:end]),

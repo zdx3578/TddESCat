@@ -828,8 +828,15 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         if !isnothing(continuation)
             identity=(identity,continuation.previous.event,continuation.next.before,continuation.next.landing)
         end
-        add(:spatial,action,spatial.reason,subject;identity,
+        survey_gate=if !isnothing(frontier) && spatial.reason=="inspect_unseen_neighborhood"
+            agenda=frontier.agenda
+            failed=observed_failure_index(agenda,frontier.context,action_key(action),agenda.previous)
+            (;survey=get(spatial,:survey,nothing),failed=isnothing(failed) ? nothing : relation_ref(agenda.samples[failed]))
+        end
+        survey_ready=isnothing(survey_gate) || (!isnothing(survey_gate.survey) && isnothing(survey_gate.failed))
+        add(:spatial,action,spatial.reason,subject;identity,available=survey_ready,
             control,contrast=observe_frontier || !isnothing(spatial_use) && !control)
+        isnothing(survey_gate) || (proposals[end]=merge(last(proposals),(;survey_gate)))
         if spatial_start_version>=2 && !control
             retry=contact_retry_witness(spatial,science_scope;require_binding=spatial_start_version>=4)
             isnothing(retry) || (proposals[end]=merge(last(proposals),(contact_retry=retry,)))

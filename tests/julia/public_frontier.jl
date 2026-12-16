@@ -230,18 +230,34 @@ end
     obs = before.observation
     context = TC.relation_context(obs)
     item = (action=Dict("id"=>1),reason="uncovered")
-    ordinary = (action=Dict("id"=>2),)
+    ordinary = (action=Dict("id"=>2),round=1,reason="ordinary")
     decision = (ranked=[item,ordinary],)
     frontier = (;search,agenda,observation=obs,decision,context)
     @test isnothing(TC.frontier_choice(search,agenda,obs,decision,nothing,item.action))
-    decided = TC.task_arbitration(item,nothing,nothing,nothing,ordinary;
+    # The frozen baseline is the item. Experiments are separately registered
+    # offers and do not overwrite it. Exercise both possible baselines.
+    offers = TC.task_arbitration(item,nothing,nothing,nothing,ordinary;
         program=false,continuing_contact=false,conditional=false,object_probes=false,frontier)
-    @test decided.baseline.action == ordinary.action && decided.baseline.source == :experiment
-    @test decided.choice.action == item.action && decided.choice.source == :relation
+    @test offers.baseline.action == item.action && offers.baseline.source == :base
+    @test isnothing(offers.frontier_task)
+    experiment=only(p for p in offers.candidates if p.source==:experiment)
+    @test experiment.action == ordinary.action && experiment.subject[1]==(:public_parameters,ordinary.round)
+    decided = TC.task_arbitration(ordinary,nothing,nothing,nothing,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false,coverage_service=true,frontier)
+    @test decided.baseline.action == ordinary.action && decided.baseline.source == :base
+    @test decided.choice.action == item.action && decided.choice.source == :frontier
+    @test only(p for p in decided.candidates if p.source==:frontier)==decided.choice
+    @test decided.choice.question in decided.served
     @test decided.frontier_task.obligation.baseline == ordinary.action
     @test decided.frontier_task.reads == ["repeat-2","repeat-1"]
-    kept = TC.task_arbitration(item,(id=2,reason="continue_contact"),nothing,nothing,ordinary;
-        program=false,continuing_contact=true,conditional=false,object_probes=false,frontier)
+    service = TC.ServiceRound()
+    contact() = TC.task_arbitration(item,(id=2,reason="continue_contact"),nothing,nothing,ordinary;
+        program=false,continuing_contact=true,conditional=false,object_probes=false,frontier,service)
+    starting=contact()
+    pending=only(p for p in starting.candidates if p.source==:spatial)
+    @test pending.control && pending.action==ordinary.action
+    push!(service.remaining,pending.question)
+    kept = contact()
     @test kept.choice.action == ordinary.action && kept.choice.source == :spatial
     @test isnothing(kept.frontier_task)
 end
@@ -271,11 +287,19 @@ end
     choose(proposal) = TC.task_arbitration(options[2],proposal,nothing,nothing,nothing;
         program=false,continuing_contact=false,conditional=false,object_probes=false,frontier)
     @test choose((id=1,reason=task.reason)).choice.action == Dict("id"=>2)
+    @test !only(p for p in choose((id=1,reason=task.reason)).candidates if p.source==:spatial).ready
     @test choose(task).choice.source == :spatial
     @test choose(task).choice.action == Dict("id"=>1)
     @test isnothing(choose(task).frontier_task)
-    agenda.failures[(context,(0,-1,-1),(1,-1,-1))] = 1
+    loss=recorded("survey-loss",origin.event["event_id"],shifted,1,available;state="GAME_OVER")
+    TC.observe_relations!(agenda,origin,loss,TC.observed_effects(origin,loss),nothing,NamedTuple[],nothing)
+    TC.frontier_observe!(search,agenda)
+    TC.begin_relation_attempt!(agenda,nothing;observation=origin.observation)
+    @test agenda.failures[(context,(0,-1,-1),(1,-1,-1))] == 2
     @test choose(task).choice.action == Dict("id"=>2)
+    denied=only(p for p in choose(task).candidates if p.source==:spatial)
+    @test !denied.ready && denied.survey_gate.failed=="survey-loss"
+    @test denied.question ∉ choose(task).served
 end
 
 @testset "A recovery task and a program can propose the same primitive" begin
@@ -287,8 +311,14 @@ end
     @test competing.choice.action == action
     @test competing.choice.source == :relation
     @test any(candidate->candidate.source == :program && candidate.action == action,competing.candidates)
-    ordinary = TC.task_arbitration(item,nothing,nothing,(;action,intent=:test_delayed_effect),nothing;
-        program=true,continuing_contact=false,conditional=false,object_probes=false)
+    service=TC.ServiceRound()
+    delayed() = TC.task_arbitration(item,nothing,nothing,(;action,intent=:test_delayed_effect),nothing;
+        program=true,continuing_contact=false,conditional=false,object_probes=false,service)
+    shared=delayed()
+    @test Set(shared.sources)==Set((:relation,:program))
+    @test all(p->p.question in shared.served,shared.candidates)
+    push!(service.remaining,only(p.question for p in shared.candidates if p.source==:program))
+    ordinary = delayed()
     @test ordinary.choice.source == :program && ordinary.choice.action == action
 end
 
@@ -345,8 +375,15 @@ end
     @test revision.intent == :explore_observed_frontier_path && revision.action == Dict("id"=>3)
     @test "loss" in revision.reads && "consume" in revision.reads
     recovering_view = merge(view,(;agenda=restart_agenda,search=restart_search))
-    recovery = TC.task_arbitration((;action=preferred,reason="coverage"),nothing,nothing,revision,nothing;
-        program=false,continuing_contact=false,conditional=false,object_probes=false,frontier=recovering_view)
+    service=TC.ServiceRound()
+    recover() = TC.task_arbitration((;action=preferred,reason="coverage"),nothing,nothing,revision,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false,frontier=recovering_view,service)
+    shared=recover()
+    @test shared.choice.action==revision.action
+    @test shared.relation_offer==revision && shared.frontier_task.action==revision.action
+    @test Set(shared.sources)==Set((:frontier,:relation))
+    push!(service.remaining,only(p.question for p in shared.candidates if p.source==:relation))
+    recovery = recover()
     @test recovery.choice.action == revision.action && isnothing(recovery.frontier_task)
     @test TC.relation_task_record(revision).revises_failure == "loss"
     arrived = recorded("after-reopen","new-reset",origin,3,options)

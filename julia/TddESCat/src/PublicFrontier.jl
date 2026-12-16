@@ -1210,7 +1210,7 @@ function frontier_offers(search,agenda,obs,decision,intervention,preferred;allow
     found = frontier_path(search,agenda,node)
     if isnothing(found)
         fresh = frontier_new_configuration(search,node,obs.available_actions;tried=covered)
-        if !isnothing(fresh)
+        if !isnothing(fresh) && fresh ∉ untried
             obligation = (previous=relation_ref(latest),baseline=preferred,context,
                 source="untried_public_configuration")
             push!(offers,(;action=concrete_action(fresh),intent=:distinguish_public_frontier,
