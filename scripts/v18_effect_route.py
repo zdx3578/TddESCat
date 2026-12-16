@@ -83,7 +83,7 @@ def route_reads(cap):
     return list(dict.fromkeys(refs))
 
 
-def route_plan(proof, condition, remaining):
+def route_plan(proof, condition, remaining, *, level=0):
     """The producer is fixed. Subsequent commands minimize worst-case remaining steps."""
     inputs = proof["projected_inputs"]
     views = {v["id"]: v for v in inputs["views"]}
@@ -91,7 +91,7 @@ def route_plan(proof, condition, remaining):
     root = frozenset(proof["belief"])
     action = tuple(action_key(condition["producer"]))
     consumer = action_key(condition["consumer"])
-    contexts = {s: canonical([0, v["shape"], v["frame"], v["actions"]]) for s, v in views.items()}
+    contexts = {s: canonical([level, v["shape"], v["frame"], v["actions"]]) for s, v in views.items()}
     targets = {s for s, context in contexts.items() if context == condition["prepared"]
                and projected_command_legal(views[s], consumer)}
     work = sum(len(menu) for s, menu in menus.items() if s == 1 or s not in root)
@@ -146,7 +146,7 @@ def route_plan(proof, condition, remaining):
                 label = canonical(visible)
                 following = choices[label]
                 follow = condition["consumer"] if following is None else concrete(following)
-                successor = dict(visible, level=0, history_version=proof["versions"].get(f"public-history-state-{target}"),
+                successor = dict(visible, level=level, history_version=proof["versions"].get(f"public-history-state-{target}"),
                                  next_action=follow, prepares=following is None)
                 refs = sorted({ref for r in binding["receipts"] if r["rule"] == rule for ref in r["reads"]})
                 step = dict(before=state, after=target, action=list(command), rule=rule, expected=edge["expected"],
@@ -423,7 +423,7 @@ def checked_live_route(cap, proof, rejected, ranking, event, prediction, *, hist
                                    receipt_checker=receipt_checker, declared_reads=route_reads(cap))
 
 
-def checked_routes(expected, pending_proof, decision, event, remaining, scopes, prediction, evidence):
+def checked_routes(expected, pending_proof, decision, event, remaining, scopes, prediction, evidence, *, level=0):
     """Rebuild all opportunities before matching the candidates selected by the arbiter."""
     arb = decision["task_arbitration"]
     rejected = arb.get("effect_route_rejections")
@@ -455,7 +455,7 @@ def checked_routes(expected, pending_proof, decision, event, remaining, scopes, 
         if not proof or digest != canonical(proof):
             raise ValueError("Experimental route lost its original planning proof")
         if fresh:
-            reason, steps = route_plan(proof, condition, remaining)
+            reason, steps = route_plan(proof, condition, remaining, level=level)
             cap = dict(cap, route=dict(root_command=event["command_ref"], confirmed=[], steps=steps, proof=digest))
         else:
             steps = cap["route"]["steps"]

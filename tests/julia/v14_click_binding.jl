@@ -135,6 +135,9 @@ end
     @test effects.complete && only(effects.effects).family==:translation
     learned=T.observe_relations!(agenda,before,after,effects,nothing,NamedTuple[],nothing;click_trace=training.trace)
     @test learned.binding.click_target.kind==:object
+    @test T.rebound_click_matches(only(agenda.samples),before.observation)
+    @test !T.rebound_click_matches(only(agenda.samples),entry(role_rows,"moved",[initial]).observation)
+    @test !T.rebound_click_matches(only(agenda.samples),entry(role_rows,"shift",[board((3,2),left)]).observation)
     push!(knowledge.rules,agenda.producers[learned.producer.key].rule)
     save!(role_rows,after;decision=(action=source_action,click_binding_domain=training.domain),
         check=(public_relation_feedback=learned,click_binding=training.trace))

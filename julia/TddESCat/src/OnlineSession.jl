@@ -1389,7 +1389,8 @@ function dispatch_proofs(backends,obs,before_ref,factor_role_memo)
     return check
 end
 
-function interleaving_blocked(state,before,obs,remaining;rebound_preparation=false,rebound_refinement_version=0)
+function interleaving_blocked(state,before,obs,remaining;rebound_preparation=false,rebound_refinement_version=0,
+                              all_levels=true)
     # The isolated probe has no branch proof. Keep every live cursor for
     # revalidation by the ordinary arbiter after the outstanding fit.
     any(!isnothing,(state.goal_pending,state.contact_pending,state.continuation,state.program_cursor,
@@ -1409,11 +1410,11 @@ function interleaving_blocked(state,before,obs,remaining;rebound_preparation=fal
     end && return true
     if remaining>1
         opportunities=NamedTuple[]
-        effect_preparations!(opportunities,state.relations,obs)
+        effect_preparations!(opportunities,state.relations,obs;all_levels)
         isempty(opportunities) || return true
-        if rebound_preparation && obs.levels_completed==0
+        if rebound_preparation
             omission=rebound_omission_experiment(state.relations,obs,(;),context)
-            isnothing(rebound_effect_preparation(state.relations,obs,omission;rebound_refinement_version)) || return true
+            isnothing(rebound_effect_preparation(state.relations,obs,omission;rebound_refinement_version,all_levels)) || return true
         end
     end
     trial=get(state.knowledge.projections.abstraction_trials,before,nothing)
@@ -1424,11 +1425,12 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
                                   action_domain_version=0,action_object_contract_version=0,visual_preparation_version=0,
                                   action_object_stability_version=0,rebound_preparation=false,rebound_refinement_version=0,
                                   receipt_endpoint_reuse_version=0,history_input_carrier_version=0,history_projection_version=0,
-                                  recursive_discovery_version=0)
+                                  recursive_discovery_version=0,all_levels=true)
     isempty(state.intervention_closure.unfinished) && return nothing
     obs=entry.observation
     remaining=remaining_public_actions(rec)
-    interleaving_blocked(state,entry.event["event_id"],obs,remaining;rebound_preparation,rebound_refinement_version) && return nothing
+    interleaving_blocked(state,entry.event["event_id"],obs,remaining;rebound_preparation,rebound_refinement_version,
+        all_levels) && return nothing
     obs.state=="NOT_FINISHED" && !isempty(obs.available_actions) || return nothing
     started=time_ns()
     view=public_action_candidates(obs,coordinates)
@@ -1490,7 +1492,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         confirmation=state.confirmations.pending,
         comparison_context=relation_context(obs),decision=(;view.groups,ranked=[(;action)]),
         arbitration=(;receipt.choice,ar.round,ar.ready,ar.served,ar.blocked,ar.endpoint_blocked,contracts),
-        cognitive_independence,action_object_contract_version,action_object_stability_version,visual_preparation_version,
+        cognitive_independence,action_object_contract_version,action_object_stability_version,visual_preparation_version,all_levels,
         dispatch_scope=(;before,command=action_key(action),remaining,grants=()))
     rebound_preparation && (ticket=merge(ticket,(;rebound_preparation,rebound_refinement_version)))
     return (;ticket,prediction)
@@ -1542,6 +1544,7 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
     end
     if !isnothing(get(ticket,:cognitive_independence,nothing))
         interleaving_blocked(state,entry.event["event_id"],entry.observation,remaining_public_actions(rec);
+            all_levels=get(ticket,:all_levels,false),
             rebound_preparation=get(ticket,:rebound_preparation,false),
             rebound_refinement_version=get(ticket,:rebound_refinement_version,0)) &&
             error("An isolated action would interrupt a continuation")
@@ -1685,13 +1688,13 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     bind_public_goals=action_comparison && action_comparison_version==3 && public_goal_plan_version==3 &&
         public_goal_binding_version==1 && !frozen && !composing
     effect_preparation_version=get(session_contract,"effect_preparation_version",1)
-    effect_preparation_version isa Int && effect_preparation_version in 1:4 ||
+    effect_preparation_version isa Int && effect_preparation_version in 1:5 ||
         error("Unsupported effect preparation contract")
     effect_route_planning=action_comparison && action_comparison_version==3 && !frozen && !composing &&
-        effect_preparation_version in (3,4)
-    rebound_preparation=effect_route_planning && effect_preparation_version==4
+        effect_preparation_version in (3,4,5)
+    rebound_preparation=effect_route_planning && effect_preparation_version>=4
     rebound_refinement_version=get(session_contract,"rebound_refinement_version",0)
-    rebound_refinement_version===0 || (rebound_refinement_version===1 && effect_preparation_version==4) ||
+    rebound_refinement_version===0 || (rebound_refinement_version===1 && effect_preparation_version>=4) ||
         error("Unknown effect recheck contract")
     recursive_discovery_version=get(session_contract,"recursive_discovery_version",0)
     recursive_discovery_version isa Int && recursive_discovery_version in 0:5 ||
@@ -1784,7 +1787,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 click_evidence,compatible_service_votes,action_domain_version,action_object_contract_version,
                 action_object_stability_version,rebound_preparation,rebound_refinement_version,
                 visual_preparation_version,receipt_endpoint_reuse_version,history_input_carrier_version,history_projection_version,
-                recursive_discovery_version=frozen ? 0 : recursive_discovery_version) : nothing
+                recursive_discovery_version=frozen ? 0 : recursive_discovery_version,
+                all_levels=effect_preparation_version>=5) : nothing
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
             else
@@ -1955,7 +1959,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         capabilities=NamedTuple[]
         shared_goals = relation_tasks ?
             public_preparations(relations,obs,learned_goal,contact_domain;access=knowledge.access,
-                capabilities=action_comparison_version==3 && !composing ? capabilities : nothing) : PublicPreparation[]
+                capabilities=action_comparison_version==3 && !composing ? capabilities : nothing,
+                all_levels=effect_preparation_version>=5) : PublicPreparation[]
         public_goal_bindings=if bind_public_goals
             bind_public_goal_commands!(decision,shared_goals,goal_pending,obs.available_actions,rec.before_ref)
         end
@@ -2194,7 +2199,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             # arm competes as an ordinary experimental goal, never a control.
             for omission in relation_offers
                 omission.intent==:test_rebound_omission || continue
-                candidate=rebound_effect_preparation(relations,obs,omission;rebound_refinement_version)
+                candidate=rebound_effect_preparation(relations,obs,omission;rebound_refinement_version,
+                    all_levels=effect_preparation_version>=5)
                 isnothing(candidate) || append!(goal_offers,effect_preparation_offers(
                     [candidate],nothing,decision,obs,rec.before_ref,remaining))
             end

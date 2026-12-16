@@ -36,6 +36,17 @@ function click_binding_site(view,point)
     return (;point,kind,component,alternatives=view.alternatives[i])
 end
 
+function rebound_click_matches(row,obs)
+    action=row.effects.action
+    action["id"]==6 || return true
+    original=get(something(row.binding,(;)),:click_target,nothing)
+    point=(action["x"],action["y"])
+    !isnothing(original) && original.kind==:object && original.point==point || return false
+    current=click_binding_site(click_binding_view(frame_regions(last(obs.frames))),point)
+    return current.kind==:object && original.component.template==current.component.template &&
+        original.component.relative==current.component.relative && original.component.pigment==current.component.pigment
+end
+
 function frozen_click_domain(obs,view,before,action,previous)
     6 in obs.available_actions || return nothing
     area=prod(view.extent)

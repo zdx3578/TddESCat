@@ -164,7 +164,7 @@ function effect_preparation_chain(agenda,start,first,since)
     for j in start+1:length(agenda.samples)
         use,producer=agenda.samples[j],agenda.samples[j-1]
         use.preceding==j-1 && use.state=="NOT_FINISHED" && !use.advanced &&
-            use.level==0 && use.attempt==agenda.attempt && use.context==producer.next_context &&
+            use.level==producer.level && use.attempt==producer.attempt==agenda.attempt && use.context==producer.next_context &&
             use.context ∉ seen && use.context!=use.next_context && use.next_context ∉ seen &&
             use.effects.before_id==relation_ref(producer) || break
         action=use.effects.action
@@ -242,17 +242,21 @@ end
 """The paired arm of a confounded omission question. It tests whether the
 same local uses can recur. It supplies neither an omission result nor a
 prediction of the full successor, even if both observed roles recur."""
-function rebound_effect_preparation(agenda,obs,omission;rebound_refinement_version=0)
+function rebound_effect_preparation(agenda,obs,omission;rebound_refinement_version=0,all_levels=true)
     isnothing(omission) && return nothing
-    obs.levels_completed==0 && obs.state=="NOT_FINISHED" && omission.intent==:test_rebound_omission ||
+    all_levels || obs.levels_completed==0 || return nothing
+    obs.state=="NOT_FINISHED" && omission.intent==:test_rebound_omission ||
         return nothing
     trial=omission.obligation
     trial.history_width==1 && !trial.history_receipts && trial.consumer==trial.writer+1 &&
         trial.writer>agenda.start && trial.consumer<=agenda.previous || return nothing
     a,b=agenda.samples[trial.writer],agenda.samples[trial.consumer]
     producer,consumer=a.effects.action,b.effects.action
-    producer!=consumer && producer["id"]!=6 && consumer["id"]!=6 && consumer==omission.action &&
+    producer!=consumer && consumer==omission.action &&
         producer["id"] in obs.available_actions && consumer["id"] in obs.available_actions || return nothing
+    if producer["id"]==6 || consumer["id"]==6
+        all_levels && rebound_click_matches(a,obs) && rebound_click_matches(b,obs) || return nothing
+    end
     a.effects.complete && b.effects.complete && a.attempt==b.attempt==agenda.attempt &&
         a.effects.before_id==trial.source_event && relation_ref(a)==trial.writer_event==b.effects.before_id &&
         relation_ref(b)==trial.consumer_event && b.preceding==trial.writer &&
@@ -262,7 +266,8 @@ function rebound_effect_preparation(agenda,obs,omission;rebound_refinement_versi
     relation_trial_origin(agenda,trial.writer)!=relation_trial_origin(agenda,trial.consumer) || return nothing
     for i in trial.writer-1:agenda.previous
         row=agenda.samples[i]
-        row.level==0 && row.attempt==agenda.attempt && !row.advanced && row.state=="NOT_FINISHED" &&
+        row.level==obs.levels_completed && row.attempt==agenda.attempt && !row.advanced && row.state=="NOT_FINISHED" &&
+            (!all_levels || row.effects.action["id"] in 1:6) &&
             !haskey(row.effects.public_delta,"object_boundary") || return nothing
     end
     origin=trial.comparison_context
@@ -340,7 +345,8 @@ function settle_rebound_preparation!(agenda,note,action,previous,next,event)
             return !isnothing(fact) && fact.writer==index && fact.output_port==port
         end
         ports=rebound_matched_ports(written,row.effects.effects,[p.output_port for p in c.ports],established)
-        all(>(0),ports) && Set(next.available_actions)==Set(b.available) ? :rebound_prepared : :rebound_mismatch
+        all(>(0),ports) && Set(next.available_actions)==Set(b.available) && rebound_click_matches(b,next) ?
+            :rebound_prepared : :rebound_mismatch
     else
         preceding=agenda.samples[row.preceding].effects.effects
         outputs=rebound_matched_ports(written,preceding,[p.output_port for p in c.ports],(_,_) -> true)
@@ -369,20 +375,26 @@ The same full command was unavailable or left the final public context
 unchanged before preparation. An adjacent pair subsequently enabled an
 observable change. Replaying that order is a test, not causal attribution.
 """
-function effect_preparations!(candidates,agenda,obs)
-    obs.levels_completed==0 && obs.state=="NOT_FINISHED" || return
+function effect_preparations!(candidates,agenda,obs;all_levels=true)
+    all_levels || obs.levels_completed==0 || return
+    obs.state=="NOT_FINISHED" || return
     current=relation_context(obs)
     seen=Set{Tuple}()
     since=agenda.start
     for i in length(agenda.samples):-1:since
-        haskey(agenda.samples[i].effects.public_delta,"object_boundary") || continue
+        row=agenda.samples[i]
+        if row.level==obs.levels_completed && row.attempt==agenda.attempt && !row.advanced &&
+                row.state=="NOT_FINISHED" && (!all_levels || row.effects.action["id"] in 1:6) &&
+                !haskey(row.effects.public_delta,"object_boundary")
+            continue
+        end
         since=i+1
         break
     end
     for i in since+1:length(agenda.samples)
         use=agenda.samples[i]
         use.preceding==i-1 && use.state=="NOT_FINISHED" && !use.advanced &&
-            use.level==0 && use.context!=use.next_context || continue
+            use.level==obs.levels_completed && use.context!=use.next_context || continue
         producer=agenda.samples[i-1]
         producer.context==current && producer.next_context==use.context!=current &&
             producer.attempt==use.attempt==agenda.attempt && producer.state=="NOT_FINISHED" &&
@@ -516,9 +528,9 @@ function public_preparation_definition(level,source_level,actions,action,conditi
     return semantic_hash([level,source_level,sort(actions),action,public_condition,sort(reads)])
 end
 
-function public_preparations(agenda,obs,learned,domain;access=nothing,capabilities=nothing)
+function public_preparations(agenda,obs,learned,domain;access=nothing,capabilities=nothing,all_levels=true)
     goals = PublicPreparation[]
-    isnothing(capabilities) || effect_preparations!(capabilities,agenda,obs)
+    isnothing(capabilities) || effect_preparations!(capabilities,agenda,obs;all_levels)
     function remember(action,condition,refs;model=nothing,source_level=obs.levels_completed)
         reads = unique(collect(String,refs))
         scope = public_preparation_definition(obs.levels_completed,source_level,obs.available_actions,action,condition,reads)

@@ -90,7 +90,8 @@ class ReboundIndex:
     Live roles are invalidated or replaced at settlement. Historical trials
     survive loss of a role, but cannot be dispatched across a reset or level.
     """
-    def __init__(self):
+    def __init__(self, *, all_levels=False):
+        self.all_levels = all_levels
         self.rows = [None]
         self.visits = defaultdict(list)
         self.pending = {}
@@ -124,7 +125,7 @@ class ReboundIndex:
         return False
 
     def _offer(self, prior, context, scopes, receipt):
-        if not self.previous or prior["levels_completed"] or prior["state"] != "NOT_FINISHED":
+        if not self.previous or (not self.all_levels and prior["levels_completed"]) or prior["state"] != "NOT_FINISHED":
             return None
         last = self.rows[self.previous]
         records = self.active.get((tuple(sorted(prior["available_actions"])),last.action))
@@ -300,7 +301,7 @@ class ReboundIndex:
             self.active.clear()
         origin = response_context(prior)
         expected = self._offer(prior,origin,scopes,receipt)
-        if not prior["levels_completed"]:
+        if self.all_levels or not prior["levels_completed"]:
             actual = [{k:p[k] for k in ("source","reason","action","subject")}
                       for p in decision["task_arbitration"]["candidates"]
                       if p["source"] == "relation" and p["reason"] == "test_rebound_omission"]
@@ -320,7 +321,7 @@ class ReboundIndex:
         self.rows.append(row)
         advanced = response["levels_completed"] > prior["levels_completed"]
         ended = advanced or response["state"] != "NOT_FINISHED"
-        if not prior["levels_completed"]:
+        if self.all_levels or not prior["levels_completed"]:
             visible = (any(prior[k] != response[k] for k in ("levels_completed","state","available_actions"))
                        or any(f != prior["frame"][-1] for f in response["frame"]))
             opened = []

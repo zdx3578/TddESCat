@@ -181,7 +181,22 @@ def refinement_query(family, condition, source, event, seen, scopes, access, che
     return dict(key, question=question, parent=parent) if question else None
 
 
-def rebound_goal(offer, event, prior, scopes, access, check_at, seen, *, rebound_refinement_version=0):
+def rebound_click_matches(action, source, current):
+    from scripts.v14_click_binding import click_partition, click_site
+    from scripts.v14_public_validation import semantic_digest
+
+    if action["id"] != 6:
+        return True
+    original = (source.get("click_binding") or {}).get("selected")
+    point = [action["x"], action["y"]]
+    if not original or original["kind"] != "object" or original["point"] != point:
+        return False
+    site = click_site(click_partition(current["frame"][-1]), point, semantic_digest)
+    return site["kind"] == "object" and all(
+        original["component"][k] == site["component"][k] for k in ("template", "relative", "pigment"))
+
+
+def rebound_goal(offer, event, prior, scopes, access, check_at, seen, *, rebound_refinement_version=0, all_levels=False):
     """Return an eligible goal solely from an existing, pre-dispatch omission and past observations."""
     from scripts.v14_public_validation import semantic_digest, transition_condition_continuous
     if type(rebound_refinement_version) is not int or rebound_refinement_version not in (0, 1):
@@ -189,7 +204,7 @@ def rebound_goal(offer, event, prior, scopes, access, check_at, seen, *, rebound
     receipt = access["receipt"]
     trial = offer["subject"][4]
     if (trial["history_width"] != 1 or trial["history_receipts"] or trial["consumer"] != trial["writer"]+1
-            or prior["levels_completed"] or prior["state"] != "NOT_FINISHED"):
+            or not all_levels and prior["levels_completed"] or prior["state"] != "NOT_FINISHED"):
         return None
     first, second = trial["writer_event"], trial["consumer_event"]
     source = trial["source_event"]
@@ -197,7 +212,8 @@ def rebound_goal(offer, event, prior, scopes, access, check_at, seen, *, rebound
     writer, prepared = receipt(first)
     user, result = receipt(second)
     action, consumer = writer["action"], user["action"]
-    if (action == consumer or any(a["id"] == 6 or a["id"] not in prior["available_actions"] for a in (action,consumer))
+    if (action == consumer or any((not all_levels and a["id"] == 6) or a["id"] not in prior["available_actions"]
+                                  for a in (action, consumer))
             or consumer != offer["action"] or not earlier["action"]["id"]):
         return None
     origin = response_context(prior)
@@ -217,6 +233,8 @@ def rebound_goal(offer, event, prior, scopes, access, check_at, seen, *, rebound
            for ref in (first, second)):
         return None
     a, b = check_at(first), check_at(second)
+    if not rebound_click_matches(action, a, prior) or not rebound_click_matches(consumer, b, prior):
+        return None
     out, use = a["public_relation_feedback"], b["public_relation_feedback"]
     if (not a["evidence"]["complete"] or not b["evidence"]["complete"]
             or out["confirmation_group"] == use["confirmation_group"]):
@@ -226,8 +244,8 @@ def rebound_goal(offer, event, prior, scopes, access, check_at, seen, *, rebound
         raise ValueError("Rebound experiment changed its one-command prefix")
     while True:
         step, reply = receipt(ref)
-        if (not step["action"]["id"] or step["sequence"] < earlier["sequence"]
-                or reply["levels_completed"] or reply["state"] != "NOT_FINISHED"
+        if (not step["action"]["id"] or all_levels and step["action"]["id"] == 7 or step["sequence"] < earlier["sequence"]
+                or reply["levels_completed"] != prior["levels_completed"] or reply["state"] != "NOT_FINISHED"
                 or not transition_condition_continuous(step,receipt(step["before_ref"])[1],reply)):
             return None
         original = check_at(ref)
@@ -324,7 +342,8 @@ def rebound_outcome(cap, event, prior, response, check, scopes, access, check_at
 
         ports = rebound_matches(written, observed, outputs, established)
         same_menu = set(response["available_actions"]) == set(receipt(c["first"])[1]["available_actions"])
-        status = "rebound_prepared" if all(ports) and same_menu else "rebound_mismatch"
+        bound = rebound_click_matches(c["consumer"], b, response)
+        status = "rebound_prepared" if all(ports) and same_menu and bound else "rebound_mismatch"
     else:
         actual = rebound_matches(written, previous["evidence"]["effects"], outputs, lambda *_: True)
         bindings = {p["input_port"]: port for p, port in zip(c["ports"], actual)}
@@ -377,11 +396,11 @@ def rebound_outcome(cap, event, prior, response, check, scopes, access, check_at
     return status, result
 
 
-def check_rebound_contract(decision, check, *, enabled):
+def check_rebound_contract(decision, check, *, enabled, preparation_version=4):
     arb = decision.get("task_arbitration") or {}
     version = arb.get("effect_preparation_version", 0)
-    if type(version) is not int or version != (4 if enabled else 0):
-        raise ValueError("Pre-progress proposal changed its rebound protocol")
+    if type(version) is not int or version != (preparation_version if enabled else 0):
+        raise ValueError("Effect proposal changed its rebound protocol")
     if enabled:
         if "effect_route_rejections" not in arb or arb.get("action_comparison_version") != 3:
             raise ValueError("Rebound contract lost the ordinary protected comparison")

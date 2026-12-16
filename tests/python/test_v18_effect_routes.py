@@ -50,6 +50,30 @@ class ExperimentalRouteTest(unittest.TestCase):
     def plan(self, remaining=3):
         return route_plan(self.proof, self.condition, remaining)
 
+    def test_route_and_preparations_follow_the_current_level(self):
+        def key(view):
+            return canonical([3, view["shape"], view["frame"], view["actions"]])
+
+        condition = dict(self.condition, origin=key(self.views[1]), prepared=key(self.views[2]))
+        reason, steps = route_plan(self.proof, condition, 3, level=3)
+        self.assertIsNone(reason)
+        checked_public_branches(steps, condition["consumer"], 3, 2)
+        with self.assertRaises(ValueError):
+            route_plan(self.proof, condition, 3, level=2)
+        prior = dict(game_id="test", guid="s", state="NOT_FINISHED", levels_completed=3,
+                     frame=[[[0]]], available_actions=[1, 7])
+        event = dict(action=dict(id=1), event_id="e", before_ref="r")
+        audit = EffectPreparationAudit(dict(execution={}), version=5)
+        audit.observe(event, prior, prior, "origin")
+        self.assertEqual(len(audit.rows), 1)
+        audit.observe(dict(event, action=dict(id=7)), prior, prior, "origin")
+        self.assertFalse(audit.rows)
+        audit.observe(event, prior, dict(prior, levels_completed=4), "origin")
+        self.assertFalse(audit.rows)
+        old = EffectPreparationAudit(dict(execution={}), version=4)
+        old.observe(event, prior, prior, "origin")
+        self.assertFalse(old.rows)
+
     def test_only_public_output_selects_the_exact_suffix(self):
         reason, steps = self.plan()
         self.assertIsNone(reason)
@@ -193,8 +217,8 @@ class ExperimentalRouteTest(unittest.TestCase):
 
     def test_protocol_versions_are_not_coerced(self):
         config = dict(execution=dict(max_public_commands=8))
-        for v in (1, 2, 3, 4):
+        for v in (1, 2, 3, 4, 5):
             self.assertEqual(EffectPreparationAudit(config, version=v).version, v)
-        for bad in (None, False, 3.0, 4.0, 5):
+        for bad in (None, False, 3.0, 4.0, 5.0, 6):
             with self.assertRaises(ValueError):
                 EffectPreparationAudit(config, version=bad)

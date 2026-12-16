@@ -6,6 +6,22 @@ from itertools import permutations
 from scripts.v18_rebound_preparation import rebound_matches, rebound_ports
 
 
+class ClickRebindingTests(unittest.TestCase):
+    def test_recheck_object_and_relative_position_at_the_paid_point(self):
+        from scripts.v14_click_binding import click_partition, click_site
+        from scripts.v14_public_validation import semantic_digest
+        from scripts.v18_rebound_preparation import rebound_click_matches
+
+        action = dict(id=6, x=2, y=1)
+        frame = [[0]*5, [0, 1, 1, 0, 0], [0]*5]
+        site = click_site(click_partition(frame), [2, 1], semantic_digest)
+        source = dict(click_binding=dict(selected=site))
+        self.assertTrue(rebound_click_matches(action, source, dict(frame=[frame])))
+        for changed in ([0, 0, 1, 1, 0], [0, 2, 2, 0, 0], [0]*5):
+            current = dict(frame=[[frame[0], changed, frame[2]]])
+            self.assertFalse(rebound_click_matches(action, source, current))
+
+
 def edge(a, b):
     return dict(family="translation", before=[a], after=[b], values=[b-a])
 

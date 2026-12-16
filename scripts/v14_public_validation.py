@@ -11737,8 +11737,8 @@ class EffectPreparationAudit:
 
     def __init__(self, config, *, version=1, rebound_refinement_version=0):
         self.rebound_refinement_version = rebound_refinement_version
-        if type(version) is not int or version not in (1,2,3,4):
-            raise ValueError("Unsupported pre-progress effect preparation version")
+        if type(version) is not int or version not in (1,2,3,4,5):
+            raise ValueError("Unsupported effect preparation version")
         self.rebound_seen = set()
         self.rebound_index = None
         self.version = version
@@ -11768,7 +11768,9 @@ class EffectPreparationAudit:
         from tests.bench.v14_computation_process import action_key
         self.commands += 1
         self.ordinary += 1
-        if (not self.enabled or prior["levels_completed"] or response["levels_completed"]
+        if (not self.enabled or prior["levels_completed"] != response["levels_completed"]
+                or (self.version < 5 and prior["levels_completed"])
+                or (self.version >= 5 and event["action"]["id"] not in range(1, 7))
                 or response["state"] != "NOT_FINISHED"
                 or self.version >= 2 and not transition_condition_continuous(event, prior, response)):
             self.clear()
@@ -11923,11 +11925,11 @@ class EffectPreparationAudit:
         if self.version >= 4 and self.enabled:
             from scripts.v18_rebound_index import ReboundIndex
             if self.rebound_index is None:
-                self.rebound_index = ReboundIndex()
+                self.rebound_index = ReboundIndex(all_levels=self.version >= 5)
             omission = self.rebound_index.consume(event, prior, response, decision, check, scopes, route_evidence, check_at, raw=raw)
             if omission is not None and remaining > 1:
                 goal = rebound_goal(omission, event, prior, scopes, route_evidence, check_at, self.rebound_seen,
-                                    rebound_refinement_version=self.rebound_refinement_version)
+                                    rebound_refinement_version=self.rebound_refinement_version, all_levels=self.version >= 5)
                 if goal is not None:
                     eligible.append(goal)
         if raw and (eligible or any(
@@ -11952,7 +11954,8 @@ class EffectPreparationAudit:
                 expected[goal["definition"]] = dict(goal=goal, previous=None)
         proofs = {}
         if self.version >= 3 and self.enabled and not raw:
-            proofs = checked_routes(expected, self.pending_proof, decision, event, remaining, scopes, prediction, route_evidence)
+            proofs = checked_routes(expected, self.pending_proof, decision, event, remaining, scopes, prediction,
+                                    route_evidence, level=prior["levels_completed"])
         elif "effect_route_rejections" in arb:
             raise ValueError("Experimental routes are unavailable for this dispatch")
         self.pending_proof = None
@@ -12165,7 +12168,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     future_version = closure_session.get("future_distinction_version", 0)
     if (any(type(v) is not int or v not in (0, 1) for v in (joint_count_version, rebound_version, future_version))
             or joint_count_version and closure_session.get("count_dependency_version") != 2
-            or rebound_version and closure_session.get("effect_preparation_version") != 4):
+            or rebound_version and closure_session.get("effect_preparation_version") not in (4, 5)):
         raise ValueError("Unsupported joint count, recheck or shared-command conflict protocol")
     if any(type(v) is not int or v not in (0, 1) for v in (
             prefix_version, repair_version, attribution_version, deadline_version)):
@@ -12300,7 +12303,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     click_coordinates=defaultdict(set)
     click_confirmations, click_phases=Counter(), Counter()
     preparation_version=closure_session.get("effect_preparation_version",1)
-    if type(preparation_version) is not int or preparation_version not in (1,2,3,4):
+    if type(preparation_version) is not int or preparation_version not in (1,2,3,4,5):
         raise ValueError("Unsupported effect preparation contract")
     joint_version=closure_session.get("joint_distinction_version",0)
     if type(joint_version) is not int or joint_version not in (0,1):
@@ -12670,7 +12673,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             raw_dispatch="verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions",())
             from scripts.v18_rebound_preparation import check_rebound_contract
             check_rebound_contract(decision, check, enabled=bool(
-                effect_preparations and effect_preparations.enabled and preparation_version == 4 and not raw_dispatch))
+                effect_preparations and effect_preparations.enabled and preparation_version >= 4 and not raw_dispatch),
+                preparation_version=preparation_version)
             joint_contract = arbitration.get("joint_distinction_version", 0)
             if (type(joint_contract) is not int
                     or joint_contract != (joint_version if arbitration.get("action_comparison_version") else 0)):
