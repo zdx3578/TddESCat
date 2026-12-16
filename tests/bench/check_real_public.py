@@ -653,6 +653,7 @@ def checked_opportunities(offers, groups, ready, arbitration):
     if type(remaining) is not int or remaining < 1:
         raise ValueError("Invalid remaining action budget")
     duties, cache = {}, {}
+    preparing, direct = set(), set()
     history = set(arbitration["history_continuations"])
     branches = set(arbitration["branch_continuations"])
     for p in offers:
@@ -666,7 +667,13 @@ def checked_opportunities(offers, groups, ready, arbitration):
         elif q in history:
             duties["2:history:" + q] = {q}
         elif q in branches:
-            duties["3:branch:" + q] = {q}
+            label = "3:branch:" + q
+            duties[label] = {q}
+            visual = p.get("visual_continuation")
+            if visual and visual["next"]["prepares"] and not p["control"]:
+                preparing.add(label)
+            else:
+                direct.add(label)
         if "root_consequence" not in p:
             continue
         root = checked_root_consequence(p["root_consequence"], arbitration, cache)
@@ -694,6 +701,13 @@ def checked_opportunities(offers, groups, ready, arbitration):
     conflict = None
     if not eligible:
         conflict = minimal_distinction_cover(missing.values(), missing.keys())
+        if arbitration.get("revision_service_version") == 3:
+            tiers = [{d for d in labels if d.startswith(str(i) + ":")} for i in range(5)]
+            tiers.insert(4, tiers[3] - (preparing - direct))
+            losses = {i: [len(t & {labels[j-1] for j in lost}) for t in tiers] for i, lost in missing.items()}
+            best = min(losses.values())
+            return dict(duties=labels, eligible=[i for i in missing if losses[i] == best],
+                        conflict=conflict, unserved_by_priority=best)
         eligible = list(missing)
         for j in range(1, len(labels) + 1):
             eligible = [i for i in eligible if j not in missing[i]] or eligible

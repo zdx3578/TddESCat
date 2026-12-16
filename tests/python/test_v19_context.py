@@ -21,6 +21,8 @@ class ContextTests(unittest.TestCase):
             self.assertEqual(revision_continuations(offers, {"other"}, 1), set())
             self.assertEqual(revision_continuations(offers, {"other"}, 2), {"repair"})
             self.assertEqual(revision_continuations(offers, {"paid"}, 2), set())
+            self.assertEqual(revision_continuations(offers, {"other"}, 3), {"repair"})
+            self.assertEqual(revision_continuations(offers, {"paid"}, 3), set())
         self.assertEqual(revision_continuations([dict(probe, subject=[{}])], {"other"}, 2), set())
         with self.assertRaises(ValueError):
             revision_continuations(offers, {"other"}, True)

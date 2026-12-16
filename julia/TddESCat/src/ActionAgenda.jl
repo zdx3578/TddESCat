@@ -162,6 +162,8 @@ only in this frozen offer set, never a proof of global unreachability.
 """
 function continuation_opportunities(offers,grouped,ready,inputs)
     labels=Dict{String,Vector{String}}()
+    preparations=Set{String}()
+    immediate=Set{String}()
     for p in offers
         p.question in ready || continue
         q=p.question
@@ -173,7 +175,11 @@ function continuation_opportunities(offers,grouped,ready,inputs)
         elseif q in inputs.history
             push!(required,"2:history:"*q)
         elseif q in inputs.branches
-            push!(required,"3:branch:"*q)
+            label="3:branch:"*q
+            push!(required,label)
+            visual=get(p,:visual_continuation,nothing)
+            preparing=!p.control && !isnothing(visual) && visual.next.prepares
+            push!(preparing ? preparations : immediate,label)
         end
         root=get(p,:root_consequence,nothing)
         if !isnothing(root)
@@ -205,6 +211,23 @@ function continuation_opportunities(offers,grouped,ready,inputs)
     conflict=nothing
     if isempty(feasible)
         conflict=minimal_distinction_cover(missing;sources=leaders)
+        if get(inputs,:joint_service,false)
+            # Duty names are content addresses, never measures of urgency.
+            # Within a tier keep *all* leaders with maximum joint coverage.
+            # At equal branch coverage defer an unqualified intermediate
+            # visual move before dropping a non-preparatory continuation.
+            deferred=setdiff(preparations,immediate)
+            tiers=[Int(first(d)-'0')+1 for d in duties]
+            function loss(row)
+                counts=ntuple(k->count(j->tiers[j]==k,row),5)
+                direct=count(j->tiers[j]==4 && duties[j] ∉ deferred,row)
+                return (counts[1],counts[2],counts[3],counts[4],direct,counts[5])
+            end
+            losses=loss.(missing)
+            best=minimum(losses)
+            eligible=leaders[findall(==(best),losses)]
+            return (;duties,eligible,conflict,unserved_by_priority=best)
+        end
         # Keep confirmed goal and history continuations ahead of new plans.
         # Never represent a partial service decision as a joint guarantee.
         feasible=collect(eachindex(leaders))
@@ -445,7 +468,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           literal_worker=nothing,literal_available=nothing,receipt_goal=nothing,
                           projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,
-                          protect_opportunities=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
+                          protect_opportunities=false,joint_service=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
                           construction_offers=(),window_history=nothing,coverage_service=false,preservation=(),preservation_feedback_version=1)
     experiment_deadline_version===0 || (experiment_deadline_version===1 && protect_opportunities &&
         action_comparison && compatible_service_votes && coverage_service) ||
@@ -1025,7 +1048,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     comparison_inputs=(;preservation,preservation_feedback_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
         coverage_start,compact=compact_distinction,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
-        remaining=remaining_actions,experiment_deadline_version)
+        remaining=remaining_actions,experiment_deadline_version,joint_service)
     ranked_group=select_action_group(available,selection,round_ready,service_index,comparison_inputs)
     history_review=nothing
     history_wait=nothing

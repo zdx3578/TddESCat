@@ -318,7 +318,7 @@ def experiment_report(steps):
 
 def revision_continuations(offers, eligible, version):
     """Check protection before adding expiring reviews, without trusting the reported ready list."""
-    if type(version) is not int or version not in (1, 2):
+    if type(version) is not int or version not in (1, 2, 3):
         raise ValueError("Unknown revision service version")
     if any((version == 1 or p["question"] in eligible) and
            (p["control"] or p["source"] == "repeat_confirmation") for p in offers):

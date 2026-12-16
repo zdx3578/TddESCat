@@ -12165,6 +12165,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     discovery_version = closure_session.get("recursive_discovery_version", 0)
     if type(discovery_version) is not int or discovery_version not in (0, 1, 2, 3, 4, 5, 6):
         raise ValueError("Unknown recursive discovery contract")
+    revision_service = closure_session.get("revision_service_version", 0)
+    if type(revision_service) is not int or revision_service not in (0, 3) or revision_service and discovery_version < 6:
+        raise ValueError("Unknown revision service contract")
     future_version = closure_session.get("future_distinction_version", 0)
     if (any(type(v) is not int or v not in (0, 1) for v in (joint_count_version, rebound_version, future_version))
             or joint_count_version and closure_session.get("count_dependency_version") != 2
@@ -12693,6 +12696,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
                     arbitration.get("coverage_service_version",0)!=coverage_service_version):
                 raise ValueError("Ordinary dispatch changed its comparison or control collection contract")
             reported_deadline = arbitration.get("experiment_deadline_version", 0)
+            reported_service = arbitration.get("revision_service_version", 1)
+            legacy = (1, 2) if discovery_version >= 6 else (1,)
+            expected_service = ((1,) if raw_dispatch or closure_session.get("frozen", False)
+                                else (revision_service,) if revision_service else legacy)
+            if type(reported_service) is not int or reported_service not in expected_service:
+                raise ValueError("Dispatch changed its revision service contract")
             if (type(reported_deadline) is not int or reported_deadline != int(deadline_enabled and not raw_dispatch)
                     or not reported_deadline and "deadline" in (arbitration.get("comparison") or {})):
                 raise ValueError("Experiment rotation changed its frozen protocol")
