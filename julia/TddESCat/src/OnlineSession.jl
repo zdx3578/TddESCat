@@ -29,7 +29,45 @@ end
 OnlineKnowledge() = OnlineKnowledge(JointMechanism[],ActiveMechanism[],Dict(),PublicTrial[],0,Dict{String,Int}(),
     Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing,Dict(),Dict(),Dict(),Tuple{Symbol,String,Int}[],Dict(),Dict(),DependencyIndex(),RelationConstructionBank(),KnowledgeAccess())
 
-function coverage_record(decision, item, effects, assessment;checks=(),service=nothing,confirmation=nothing,
+# The dispatched declaration already contains the full operand, guard,
+# prediction and source order. Reuse it only after checking the concrete
+# binding and the exact one-to-one settlement order. Never omit a verdict.
+function coverage_queries(forecasts,checks,decision_sha256)
+    if !isnothing(decision_sha256) && length(checks)>EFFECT_DECLARATIONS_CHUNK_ROWS
+        length(decision_sha256)==64 && occursin(r"^[0-9a-f]+$",decision_sha256) ||
+            error("Missing sealed coverage decision")
+        refs=Set{String}()
+        i=0
+        for f in forecasts
+            bindings=[semantic_hash(isnothing(part) ? nothing : program_input(part)) for part in f.choice.fragments]
+            for q in f.claims
+                i+=1
+                i<=length(checks) || error("Missing coverage verdict")
+                c=checks[i]
+                q.query_ref==c.query_ref && q.definition==c.definition && q.definition_version==c.definition_version &&
+                    q.context==c.context && q.channel==c.channel && q.query_ref ∉ refs ||
+                    error("Coverage verdict changed its frozen declaration")
+                bindings[q.port]==effect_operand_digest(q) || error("Coverage binding changed after dispatch")
+                push!(refs,q.query_ref)
+            end
+        end
+        i==length(checks) || error("Extra coverage verdict")
+        return (;format="sealed-effect-coverage/v1",decision_sha256,count=i)
+    end
+    verdicts = Dict(get(c,:query_ref,nothing)=>c.status for c in checks)
+    units = NamedTuple[]
+    for f in forecasts
+        bindings = [isnothing(part) ? nothing : program_input(part) for part in f.choice.fragments]
+        for q in f.claims
+            push!(units,(;q.definition,q.query_ref,q.definition_version,q.channel,q.context,guard=q.predicate,q.semantics,
+                role=bindings[q.port],pre_action_references=q.reads,expected=q.value,asserted=q.holds,
+                verdict=get(verdicts,q.query_ref,:unknown)))
+        end
+    end
+    return units
+end
+
+function coverage_record(decision, item, effects, assessment;checks=(),service=nothing,confirmation=nothing,decision_sha256=nothing,
                          public_input=nothing,context_coverage=nothing,history=(),frames=nothing,program=nothing,
                          relation_task=nothing,relation_result=nothing,action_domain_version=0)
     scope = if isnothing(item.chosen)
@@ -52,16 +90,7 @@ function coverage_record(decision, item, effects, assessment;checks=(),service=n
             !isnothing(action_domain) && any(r->r.id==6 && !isnothing(r.unvisited) && r.unvisited>0,action_domain.actions)
         push!(obligations,"unprobed_click_coordinates")
     end
-    verdicts = Dict(get(c,:query_ref,nothing)=>c.status for c in checks)
-    units = NamedTuple[]
-    for f in get(item,:forecasts,())
-        bindings = [isnothing(part) ? nothing : program_input(part) for part in f.choice.fragments]
-        for q in f.claims
-            push!(units,(;q.definition,q.query_ref,q.definition_version,q.channel,q.context,guard=q.predicate,q.semantics,
-                role=bindings[q.port],pre_action_references=q.reads,expected=q.value,asserted=q.holds,
-                verdict=get(verdicts,q.query_ref,:unknown)))
-        end
-    end
+    units=coverage_queries(get(item,:forecasts,()),checks,decision_sha256)
     transitions = NamedTuple[]
     feedback = isnothing(relation_result) ? nothing : relation_result.feedback
     contrasts = isnothing(feedback) ? () : get(feedback,:transition_checks,())
@@ -1111,6 +1140,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "independent_response_feedback"=>model_comparison,
             "evidence"=>public_effect_record(effects),"coverage"=>coverage_record(decision,item,effects,assessment;checks=query_checks,
                 service=arbitration,confirmation=confirmation_feedback,public_input=obs,history,
+                decision_sha256=compact_fit ? ticket.decision_sha256 : nothing,
                 context_coverage=get(decision_record,"context_coverage",nothing),
                 frames=[(;ordinal=i-1,blob=event["response_blob"],shape=size(frame))
                     for (i,frame) in enumerate(resulting.observation.frames)],program=program_note,

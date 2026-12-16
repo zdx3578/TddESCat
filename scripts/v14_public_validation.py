@@ -25,7 +25,7 @@ if __name__ == "__main__":
 from scripts.evaluate_public25 import prepare_cases, evaluate_game, official_bundle, sha256_file
 from scripts.check_v13_process import audit_case, check_profile, check_command_binding, public_response
 from scripts.v14_public_prefix import (
-    checked_source_epoch, expand_public_decision, joint_composition_path, live_cognitive_progress, public_blob,
+    checked_source_epoch, coverage_triples, expand_public_decision, joint_composition_path, live_cognitive_progress, public_blob,
     public_decision_matches, read_public_decision_and_prediction, read_public_file, read_public_prediction, tracks_cognitive_closure,
     tracks_source_semantics, indexed_transient_questions, receipt_boundary,
 )
@@ -7714,7 +7714,7 @@ def checked_service_votes(arbitration, event, prior, *, required=False):
     return counts
 
 
-def check_ledger(decision, check, event, prior, response, preceding_pending, *, interface_recoveries=None,
+def check_ledger(decision, check, event, prior, response, preceding_pending, *, decision_sha256=None, interface_recoveries=None,
                  recovered_refutations=None, prior_sequence=None, require_literals=False, retired_controls=(),
                  require_service_votes=False, receipt=None, require_phase_companion=False):
     settled = check.get("question_settlement")
@@ -7772,14 +7772,21 @@ def check_ledger(decision, check, event, prior, response, preceding_pending, *, 
         raise ValueError("Coverage ledger changed the public trajectory or unresolved evidence")
     outputs = {r["query_ref"]:r for r in check["effect_query_checks"]}
     declarations = {q["query_ref"]:q for q in decision.get("effect_declarations", ())}
-    if set(declarations) != set(outputs) or {r["query_ref"] for r in data["queries"]} != set(outputs):
-        raise ValueError("Coverage ledger omitted a frozen effect query")
-    for unit in data["queries"]:
-        ref = unit["query_ref"]
-        q = declarations[ref]
-        if (unit["role"] != q["operand"] or unit["pre_action_references"] != q["reads"] or
-                unit["expected"] != q["value"] or unit["asserted"] != q["holds"] or unit["verdict"] != outputs[ref]["status"]):
-            raise ValueError("Role, context or verdict differs from its frozen query")
+    if (set(declarations) != set(outputs) or len(outputs) != len(check["effect_query_checks"])
+            or len(declarations) != len(decision.get("effect_declarations", ()))):
+        raise ValueError("Coverage ledger omitted or repeated a frozen effect query")
+    if isinstance(data["queries"], list):
+        if len(data["queries"]) != len(outputs) or {r["query_ref"] for r in data["queries"]} != set(outputs):
+            raise ValueError("Coverage ledger omitted a frozen effect query")
+        for unit in data["queries"]:
+            ref = unit["query_ref"]
+            q = declarations[ref]
+            if (unit["role"] != q["operand"] or unit["pre_action_references"] != q["reads"] or
+                    unit["expected"] != q["value"] or unit["asserted"] != q["holds"] or unit["verdict"] != outputs[ref]["status"]):
+                raise ValueError("Role, context or verdict differs from its frozen query")
+    else:
+        for _ in coverage_triples(decision.get("effect_declarations", ()), check, decision_sha256):
+            pass
     recovered=settled.get("recovered",())
     expected={g["question"]:dict(question=g["question"],event=g["proof"]["event"],
                                  observed_at=event["event_id"],confirmation=stamp)
@@ -13138,6 +13145,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             retired_controls=tuple(r["question"] for r in ranked_control["retired"]) if ranked_control is not None else ()
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending,
+                                             decision_sha256=hashlib.sha256(decision_bytes).hexdigest(),
                                              interface_recoveries=interface_recoveries,recovered_refutations=recovered_refutations,
                                              prior_sequence=previous[0]["sequence"],retired_controls=retired_controls,
                                              require_literals=literal_distinction_version==1 and not closure_session["frozen"],

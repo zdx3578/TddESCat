@@ -46,3 +46,24 @@ end
         @test T.ranking_disagreement(fs)==plain(fs)
     end
 end
+
+@testset "大批覆盖按封存顺序回读，角色或次序漂移不得签发引用" begin
+    T=TddESCat
+    n=T.EFFECT_DECLARATIONS_CHUNK_ROWS+1
+    digest=repeat("a",64)
+    role=T.semantic_hash(nothing)
+    rows=[(;channel="count",definition="d-$i",definition_version="v",context="c",query_ref="query-$i",
+        operand_digest=role,port=1,predicate="g",semantics=:total,reads=["origin"],value=0,holds=true) for i in 1:n]
+    forecasts=[(;choice=(;fragments=[nothing]),claims=rows)]
+    checks=[(;q.channel,q.definition,q.definition_version,q.context,q.query_ref,status=:supported) for q in rows]
+    @test T.coverage_queries(forecasts,checks,digest)==
+        (format="sealed-effect-coverage/v1",decision_sha256=digest,count=n)
+    @test length(T.coverage_queries(forecasts,checks,nothing))==n
+    @test_throws ErrorException T.coverage_queries(forecasts,reverse(checks),digest)
+    @test_throws ErrorException T.coverage_queries(forecasts,checks,"unsealed")
+    rows[1]=merge(rows[1],(;operand_digest="different"))
+    @test_throws ErrorException T.coverage_queries(forecasts,checks,digest)
+    rows[1]=rows[2]
+    checks[1]=checks[2]
+    @test_throws ErrorException T.coverage_queries(forecasts,checks,digest)
+end

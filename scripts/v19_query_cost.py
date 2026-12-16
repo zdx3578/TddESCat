@@ -9,7 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from scripts.v14_public_prefix import effect_declaration_rows, live_cognitive_progress, read_public_file
+from scripts.v14_public_prefix import coverage_triples, effect_declaration_rows, live_cognitive_progress, read_public_file
 from scripts.v18_scalar_work import check_scalar_stream, check_scalar_summary
 from scripts.v19_meter_roles import meter_input_sources
 from tests.bench.v14_computation_process import canonical
@@ -124,7 +124,7 @@ class GroupEvidence:
                     query_read_overlap=dict(self.sources))
 
 
-def query_counts(declarations, check, before, action, event, *, evidence=None, role_sets=None):
+def query_counts(declarations, check, before, action, event, *, evidence=None, role_sets=None, decision_sha256=None):
     coverage = check["coverage"]
     if (check["event_ref"] != event or coverage["before"] != before or coverage["action"] != action):
         raise ValueError("Query costs belong to a different intervention")
@@ -136,8 +136,7 @@ def query_counts(declarations, check, before, action, event, *, evidence=None, r
     sources, refs, groups, commitments = set(), set(), set(), set()
     expansion = PortExpansion(role_sets)
     statuses, families, breakdown = Counter(), Counter(), defaultdict(Counter)
-    # The two arrays are emitted from the same ordered frozen declarations.
-    for q, outcome, unit in zip(declarations, check["effect_query_checks"], coverage["queries"], strict=True):
+    for q, outcome, unit in coverage_triples(declarations, check, decision_sha256):
         ref = q["query_ref"]
         binding = dict(action=action, before_ref=before, binding=q["operand"], context=q["context"],
                        definition_version=q["definition_version"], phase=q["phase"], window=q["window"],
@@ -257,7 +256,8 @@ def cost_row(public, row, *, groups=None, predecessors=None):
         raise ValueError("Cost row changed its sealed command")
     role_sets = Counter()
     counts = query_counts(effect_declaration_rows(public, decision), check,
-                          row["before"], evidence["action"], row["event"], evidence=groups, role_sets=role_sets)
+                          row["before"], evidence["action"], row["event"], evidence=groups, role_sets=role_sets,
+                          decision_sha256=evidence["decision_sha256"])
     check_query_composition(decision, counts)
     if role_sets and predecessors is not None:
         counts["count_role_sources"] = meter_input_sources(public, row, role_sets, predecessors)

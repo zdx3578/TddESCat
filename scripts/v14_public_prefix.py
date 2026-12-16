@@ -100,6 +100,28 @@ def effect_declarations_storage(record):
     return storage
 
 
+def coverage_triples(declarations, check, decision_sha256=None):
+    """Stream each original coverage row from the sealed dispatch and ordered verdicts."""
+    units = check["coverage"]["queries"]
+    results = check["effect_query_checks"]
+    if isinstance(units, list):
+        yield from zip(declarations, results, units, strict=True)
+        return
+    if (not isinstance(units, dict) or type(units.get("count")) is not int or not results
+            or not isinstance(decision_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", decision_sha256)
+            or units != dict(format="sealed-effect-coverage/v1", count=len(results), decision_sha256=decision_sha256)):
+        raise ValueError("Invalid coverage reference or decision identity")
+    seen = set()
+    for q, outcome in zip(declarations, results, strict=True):
+        common = {key: q[key] for key in ("definition", "query_ref", "definition_version", "channel", "context")}
+        if q["query_ref"] in seen or any(outcome[k] != value for k, value in common.items()):
+            raise ValueError("Changed or repeated ordered coverage verdict")
+        seen.add(q["query_ref"])
+        yield q, outcome, dict(common, guard=q["predicate"], semantics=q["semantics"], role=q["operand"],
+                               pre_action_references=q["reads"], expected=q["value"], asserted=q["holds"],
+                               verdict=outcome["status"])
+
+
 def effect_declaration_rows(public, record):
     storage = effect_declarations_storage(record)
     if storage is None:

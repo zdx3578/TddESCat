@@ -29,6 +29,25 @@ class QueryCostTests(unittest.TestCase):
                 verdict=verdict))
             self.check["effect_query_checks"].append(dict(details, event="receipt", status=verdict))
 
+    def test_sealed_coverage_view_recovers_all_queries_and_rejects_substitution(self):
+        from scripts.v14_public_prefix import coverage_triples
+
+        sha = "a" * 64
+        original = query_counts(self.rows, self.check, "before", self.action, "receipt")
+        units = self.check["coverage"]["queries"]
+        self.check["coverage"]["queries"] = dict(format="sealed-effect-coverage/v1",
+                                                  decision_sha256=sha, count=len(self.rows))
+        self.assertEqual(units, [u for _, _, u in coverage_triples(self.rows, self.check, sha)])
+        self.assertEqual(original, query_counts(iter(self.rows), self.check, "before", self.action, "receipt",
+                                                 decision_sha256=sha))
+        for rows, decision in ((self.rows, None), (self.rows, "f" * 64), (self.rows[::-1], sha),
+                               (self.rows[:-1], sha), ([self.rows[0]] * 2, sha)):
+            with self.assertRaises(ValueError):
+                list(coverage_triples(rows, self.check, decision))
+        self.check["coverage"]["queries"]["count"] += 1
+        with self.assertRaises(ValueError):
+            list(coverage_triples(self.rows, self.check, sha))
+
     def test_shared_inputs_keep_conflicting_verdicts_and_separate_obligations(self):
         result = query_counts(iter(self.rows), self.check, "before", self.action, "receipt")
         self.assertEqual(result["families"], {"count": 2})
