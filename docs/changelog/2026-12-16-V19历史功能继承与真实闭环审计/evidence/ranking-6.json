@@ -1,0 +1,449 @@
+{
+  "machine": "zdx-2070",
+  "reference": "26b264d744c4e116a2bf152cbf2356b1c90ae885",
+  "candidate_file_sha256": "9b4171738daf9d466b9eb468761b2ed866c69b015520884cf1bf5a39e61f2c87",
+  "log_root": "/home/zdx/github/VSAHDC/.runtime/TddESCat/v19-20261216-114221",
+  "drivers": {
+    "rank_source.py": "6021d70f7dd346deeb8615f89dfd0f1ecb0d713631b3b0f05c2a5f05eec4e3e9",
+    "rank_ab.jl": "1bea7a03e82457a43c60e1248823414c9fb8be6a7aa6b90aa1526927f6ff4ea5",
+    "rank-ab-1.log": "98630edb0bcff89cd45e12e741fd052b31dd2bf6c6836933b901f7f34ad39d68",
+    "rank-ab-2.log": "5035725360b4b06b587c8d7688d760738bfef103df3b07a6ea7ef374905916b8"
+  },
+  "scope": "frozen chosen-action projection, definition/channel/holds/value, disagreement scoring only",
+  "seconds": "median of 6 per arm after warmup, alternating order",
+  "bytes": "allocated per scoring call, median",
+  "observations": [
+    {
+      "capture": "ls20-104078c",
+      "ordinal": 10,
+      "manifest": "3b2fca754354be94f9d5cbfe700b698bdb4a59f24efc9d0085c136b9cae57d76",
+      "check_sha256": "3f223c2141e6180741121b2faf530cb86d15fc03f5a49bc611fae46d6de2c9ed",
+      "decision_sha256": "0db325ab01b3be1ff300869b7a0265891e4907e490d37fa8491a1667df797af8",
+      "file": "ls20-104078c-ranking-10.jsonl",
+      "sha256": "5e51971f6e8894badc1c548b9d80b11263381565ad4789762f21f483fd0b39a1",
+      "score": 0,
+      "n": 1614,
+      "kept": 76,
+      "full": {
+        "seconds": 0.0021567945,
+        "bytes": 912112.0,
+        "rows": [
+          {
+            "seconds": 0.002827667,
+            "bytes": 912112
+          },
+          {
+            "seconds": 0.002544466,
+            "bytes": 912112
+          },
+          {
+            "seconds": 0.002077271,
+            "bytes": 912112
+          },
+          {
+            "seconds": 0.002075347,
+            "bytes": 912112
+          },
+          {
+            "seconds": 0.002236318,
+            "bytes": 912112
+          },
+          {
+            "seconds": 0.002054328,
+            "bytes": 912112
+          }
+        ]
+      },
+      "filtered": {
+        "seconds": 0.0003478465,
+        "bytes": 78336.0,
+        "rows": [
+          {
+            "seconds": 0.000433382,
+            "bytes": 78336
+          },
+          {
+            "seconds": 0.000342431,
+            "bytes": 78336
+          },
+          {
+            "seconds": 0.000353262,
+            "bytes": 78336
+          },
+          {
+            "seconds": 0.000267841,
+            "bytes": 78336
+          },
+          {
+            "seconds": 0.000387787,
+            "bytes": 78336
+          },
+          {
+            "seconds": 0.000301344,
+            "bytes": 78336
+          }
+        ]
+      }
+    },
+    {
+      "capture": "ls20-104078c",
+      "ordinal": 11,
+      "manifest": "3b2fca754354be94f9d5cbfe700b698bdb4a59f24efc9d0085c136b9cae57d76",
+      "check_sha256": "0c3acd5720b16f8a564df448cd47ce1d21e0ff8686eaf87bb7e8eba3505be41a",
+      "decision_sha256": "2c7f78176dd2fd3e2169b264c1b172be6597bb2784468efb32eda210260d00ad",
+      "file": "ls20-104078c-ranking-11.jsonl",
+      "sha256": "6799c10475f972e127155f94446d9ea7c8e2a6f8a81539a65561407324ac9118",
+      "score": 600,
+      "n": 198094,
+      "kept": 6064,
+      "full": {
+        "seconds": 0.32691024,
+        "bytes": 122271688.0,
+        "rows": [
+          {
+            "seconds": 0.327512665,
+            "bytes": 122271688
+          },
+          {
+            "seconds": 0.34249499,
+            "bytes": 122271688
+          },
+          {
+            "seconds": 0.321080179,
+            "bytes": 122271688
+          },
+          {
+            "seconds": 0.30650003,
+            "bytes": 122271688
+          },
+          {
+            "seconds": 0.326307815,
+            "bytes": 122271688
+          },
+          {
+            "seconds": 0.342275895,
+            "bytes": 122271688
+          }
+        ]
+      },
+      "filtered": {
+        "seconds": 0.0479491745,
+        "bytes": 7646320.0,
+        "rows": [
+          {
+            "seconds": 0.048014186,
+            "bytes": 7646320
+          },
+          {
+            "seconds": 0.049165832,
+            "bytes": 7646320
+          },
+          {
+            "seconds": 0.04621719,
+            "bytes": 7646320
+          },
+          {
+            "seconds": 0.043042474,
+            "bytes": 7646320
+          },
+          {
+            "seconds": 0.048059922,
+            "bytes": 7646320
+          },
+          {
+            "seconds": 0.047884163,
+            "bytes": 7646320
+          }
+        ]
+      }
+    },
+    {
+      "capture": "ls20-104078c",
+      "ordinal": 12,
+      "manifest": "3b2fca754354be94f9d5cbfe700b698bdb4a59f24efc9d0085c136b9cae57d76",
+      "check_sha256": "8027e51c4e9a2a94046e9f74cd9215224d5d6e0a87bd3d5dad9b61bb51076e5b",
+      "decision_sha256": "7db2df882bf15419cb096bfbccd3c17a1c5f3bbd98e069658d04a9af309fff83",
+      "file": "ls20-104078c-ranking-12.jsonl",
+      "sha256": "38ef89326c2c18ca5300d05b499c50bbf8cc617866476ff7e3569a08a6269142",
+      "score": 0,
+      "n": 189348,
+      "kept": 220,
+      "full": {
+        "seconds": 0.498815169,
+        "bytes": 116615904.0,
+        "rows": [
+          {
+            "seconds": 0.511606619,
+            "bytes": 116615904
+          },
+          {
+            "seconds": 0.506585568,
+            "bytes": 116615904
+          },
+          {
+            "seconds": 0.49104477,
+            "bytes": 116615904
+          },
+          {
+            "seconds": 0.544242993,
+            "bytes": 116615904
+          },
+          {
+            "seconds": 0.489827276,
+            "bytes": 116615904
+          },
+          {
+            "seconds": 0.489062345,
+            "bytes": 116615904
+          }
+        ]
+      },
+      "filtered": {
+        "seconds": 0.076832652,
+        "bytes": 6132000.0,
+        "rows": [
+          {
+            "seconds": 0.0956937,
+            "bytes": 6132000
+          },
+          {
+            "seconds": 0.103764308,
+            "bytes": 6132000
+          },
+          {
+            "seconds": 0.075048058,
+            "bytes": 6132000
+          },
+          {
+            "seconds": 0.074726587,
+            "bytes": 6132000
+          },
+          {
+            "seconds": 0.076643598,
+            "bytes": 6132000
+          },
+          {
+            "seconds": 0.077021706,
+            "bytes": 6132000
+          }
+        ]
+      }
+    },
+    {
+      "capture": "ls20-9f00a92",
+      "ordinal": 10,
+      "manifest": "626cae5eaad6f401ce85086caf2271f0b7a3e7dd956f35794b1cc726bced4053",
+      "check_sha256": "2075360a0e152a2f134a075d3feb31dad331ca8f37fce2779b30016bd0e70347",
+      "decision_sha256": "036928c873700331b5070aaa9881cdfde57d395e162f1a589252160e3f771a9d",
+      "file": "ls20-9f00a92-ranking-10.jsonl",
+      "sha256": "e54e42939ae1292afc5970e856164b49585cf762b8139032c0c5194d73bb2f57",
+      "score": 4880,
+      "n": 113516,
+      "kept": 113516,
+      "full": {
+        "seconds": 0.3227661485,
+        "bytes": 70531592.0,
+        "rows": [
+          {
+            "seconds": 0.336226706,
+            "bytes": 70531592
+          },
+          {
+            "seconds": 0.319461054,
+            "bytes": 70531592
+          },
+          {
+            "seconds": 0.304063594,
+            "bytes": 70531592
+          },
+          {
+            "seconds": 0.301597574,
+            "bytes": 70531592
+          },
+          {
+            "seconds": 0.332221413,
+            "bytes": 70531592
+          },
+          {
+            "seconds": 0.326071243,
+            "bytes": 70531592
+          }
+        ]
+      },
+      "filtered": {
+        "seconds": 0.17508779,
+        "bytes": 36842680.0,
+        "rows": [
+          {
+            "seconds": 0.175656034,
+            "bytes": 36842680
+          },
+          {
+            "seconds": 0.211255651,
+            "bytes": 36842680
+          },
+          {
+            "seconds": 0.174519546,
+            "bytes": 36842680
+          },
+          {
+            "seconds": 0.170144502,
+            "bytes": 36842680
+          },
+          {
+            "seconds": 0.197393798,
+            "bytes": 36842680
+          },
+          {
+            "seconds": 0.168101677,
+            "bytes": 36842680
+          }
+        ]
+      }
+    },
+    {
+      "capture": "ls20-9f00a92",
+      "ordinal": 11,
+      "manifest": "626cae5eaad6f401ce85086caf2271f0b7a3e7dd956f35794b1cc726bced4053",
+      "check_sha256": "3ba86fcae8a427429431853198500b72c5f1dfabae518e2dc24a17a0ae45841b",
+      "decision_sha256": "64a421b60974f4e204229065fa60a0d9a5e560b62acb431db5fc9ff67cc5b556",
+      "file": "ls20-9f00a92-ranking-11.jsonl",
+      "sha256": "c71a0b927315b26dd5bbcc9956613d8efc3dbd357d2995978b70c861a0d22d85",
+      "score": 1170,
+      "n": 227044,
+      "kept": 69604,
+      "full": {
+        "seconds": 0.6500960984999999,
+        "bytes": 142881272.0,
+        "rows": [
+          {
+            "seconds": 0.671955657,
+            "bytes": 142881272
+          },
+          {
+            "seconds": 0.75204706,
+            "bytes": 142881272
+          },
+          {
+            "seconds": 0.658229877,
+            "bytes": 142881272
+          },
+          {
+            "seconds": 0.64196232,
+            "bytes": 142881272
+          },
+          {
+            "seconds": 0.626488468,
+            "bytes": 142881272
+          },
+          {
+            "seconds": 0.635905736,
+            "bytes": 142881272
+          }
+        ]
+      },
+      "filtered": {
+        "seconds": 0.184152339,
+        "bytes": 27351552.0,
+        "rows": [
+          {
+            "seconds": 0.192702269,
+            "bytes": 27351552
+          },
+          {
+            "seconds": 0.188474319,
+            "bytes": 27351552
+          },
+          {
+            "seconds": 0.191223412,
+            "bytes": 27351552
+          },
+          {
+            "seconds": 0.179830359,
+            "bytes": 27351552
+          },
+          {
+            "seconds": 0.178727495,
+            "bytes": 27351552
+          },
+          {
+            "seconds": 0.178172746,
+            "bytes": 27351552
+          }
+        ]
+      }
+    },
+    {
+      "capture": "ls20-9f00a92",
+      "ordinal": 12,
+      "manifest": "626cae5eaad6f401ce85086caf2271f0b7a3e7dd956f35794b1cc726bced4053",
+      "check_sha256": "2bed9fa9ab34fb86eaeb7057de8899423fa24a47ca7c3fc053b24ea00d8612a5",
+      "decision_sha256": "bb86eeefc82278295d6b0c75694cc5eb3da7bda04a6121f299ccae7366900dc5",
+      "file": "ls20-9f00a92-ranking-12.jsonl",
+      "sha256": "791e6a37ca6f701e38fc8a7d90cda4333293ece9df3873115b25d6f246005054",
+      "score": 530,
+      "n": 87600,
+      "kept": 18352,
+      "full": {
+        "seconds": 0.2608123295,
+        "bytes": 53535912.0,
+        "rows": [
+          {
+            "seconds": 0.245256393,
+            "bytes": 53535912
+          },
+          {
+            "seconds": 0.238967682,
+            "bytes": 53535912
+          },
+          {
+            "seconds": 0.276368266,
+            "bytes": 53535912
+          },
+          {
+            "seconds": 0.414523535,
+            "bytes": 53535912
+          },
+          {
+            "seconds": 0.405286191,
+            "bytes": 53535912
+          },
+          {
+            "seconds": 0.22736444,
+            "bytes": 53535912
+          }
+        ]
+      },
+      "filtered": {
+        "seconds": 0.0501321115,
+        "bytes": 6355048.0,
+        "rows": [
+          {
+            "seconds": 0.049713641,
+            "bytes": 6355048
+          },
+          {
+            "seconds": 0.049700276,
+            "bytes": 6355048
+          },
+          {
+            "seconds": 0.050136965,
+            "bytes": 6355048
+          },
+          {
+            "seconds": 0.091474836,
+            "bytes": 6355048
+          },
+          {
+            "seconds": 0.054127481,
+            "bytes": 6355048
+          },
+          {
+            "seconds": 0.050127258,
+            "bytes": 6355048
+          }
+        ]
+      }
+    }
+  ]
+}

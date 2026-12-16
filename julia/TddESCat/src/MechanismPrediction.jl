@@ -620,15 +620,23 @@ query_identity(q) = (get(q,:definition,q),get(q,:context,nothing))
 
 query_disagreement(queries) = query_disagreement(queries,query_identity,Any)
 
+function record_statement!(statements,identity,q)
+    answer=(q.holds,q.value)
+    prior=get!(statements,identity,answer)
+    !isnothing(prior) && prior!=answer && (statements[identity]=nothing)
+    return nothing
+end
+
 function query_disagreement(queries,identify,::Type{Key}) where Key
     domains=Dict{String,Dict{Key,Union{Nothing,Tuple{Any,Any}}}}()
     for q in queries
         statements=get!(Dict{Key,Union{Nothing,Tuple{Any,Any}}},domains,q.channel)
-        identity=identify(q)
-        answer=(q.holds,q.value)
-        prior=get!(statements,identity,answer)
-        !isnothing(prior) && prior!=answer && (statements[identity]=nothing)
+        record_statement!(statements,identify(q),q)
     end
+    return worst_disagreement(domains)
+end
+
+function worst_disagreement(domains)
     best=0
     for statements in values(domains)
         counts=Dict{Any,Tuple{Int,Int}}()
@@ -658,6 +666,46 @@ end
 
 independent_effect_port(q) = get(q,:independent_port,
     !isnothing(get(q,:source_slice,nothing)) && !isnothing(get(q,:binding,nothing)))
+
+# All claims in one action ranking share the public context. A channel
+# whose only assertions are for one integer has a zero worst-case split:
+# that value satisfies every assertion. Even removing contradictory
+# identities can only leave a subset. Keep the original identity table
+# for all other channels, including their abstentions.
+function observe_ranking_answer!(answers,q)
+    isnothing(q.holds) && return
+    if q.holds===true && q.value isa Int
+        prior=get!(answers,q.channel,q.value)
+        !isnothing(prior) && prior!=q.value && (answers[q.channel]=nothing)
+    else
+        answers[q.channel]=nothing
+    end
+    return nothing
+end
+
+function disputed_ranking_channels(forecasts)
+    answers=Dict{String,Union{Int,Nothing}}()
+    for group in forecasts
+        foreach(q->observe_ranking_answer!(answers,q),group.claims)
+    end
+    return Set{String}(channel for (channel,value) in answers if isnothing(value))
+end
+
+function record_disputed_statement!(domains,q)
+    statements=get(domains,q.channel,nothing)
+    isnothing(statements) || record_statement!(statements,q.definition,q)
+    return nothing
+end
+
+function ranking_disagreement(forecasts)
+    channels=disputed_ranking_channels(forecasts)
+    isempty(channels) && return 0
+    domains=Dict(c=>Dict{String,Union{Nothing,Tuple{Any,Any}}}() for c in channels)
+    for group in forecasts
+        foreach(q->record_disputed_statement!(domains,q),group.claims)
+    end
+    return worst_disagreement(domains)
+end
 
 function public_action_candidates(observation, max_action_coordinates;object_probes=false,regions=nothing)
     frame = last(observation.frames)
@@ -1073,8 +1121,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         elseif isnothing(chosen) && action["id"] == 6 && last(history) == 6
             priority += 1
         end
-        # All declarations in this ranking share the fixed public context.
-        separation = query_disagreement(Iterators.flatten(group.claims for group in forecasts),q->q.definition,String)
+        separation = ranking_disagreement(forecasts)
         effect_rechecks=isempty(pending_choices) ? () :
             effect_choice_rechecks(knowledge.dependencies,pending_choices,rechecked_queries,chosen;
                 complete_uses=complete_effect_choices,revision_inputs)
