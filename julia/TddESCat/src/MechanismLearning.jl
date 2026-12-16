@@ -662,7 +662,21 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
             end
         end
         first_check=length(checks)+1
-        for q in group.claims
+        # A template is local to one measured joint response. Per-query program
+        # outputs and output-relation history can change individual verdicts.
+        shared=group.claims isa SharedReceiptClaims && isempty(original_program_outputs) &&
+            all(p->!hasproperty(p,:output_relation) || isnothing(p.output_relation),group.choice.model.effects)
+        first_answers=shared ? zeros(Int,length(group.claims.templates)) : nothing
+        for (ordinal,q) in enumerate(group.claims)
+            if shared
+                slot=group.claims.slots[ordinal]
+                prior_index=first_answers[slot]
+                if prior_index!=0
+                    push!(checks,merge(checks[prior_index],(;q.definition,q.qualification,q.query_ref)))
+                    continue
+                end
+                first_answers[slot]=length(checks)+1
+            end
             reread=get(original_program_outputs,get(q,:query_ref,nothing),nothing)
             actual = get(measured.actual,q.channel,nothing)
             reason = get(measured.reasons,q.channel,:unbound_role)

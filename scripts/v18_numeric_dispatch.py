@@ -130,6 +130,26 @@ class DispatchGraph:
             mapping = self.mapping(atom)
         return {k: self.value(v, depth + 1) for k, v in mapping.items()}
 
+    def receipt_claims(self, ref):
+        record = self.node(ref, "struct")
+        if self.type_name(record[1]) == "FrozenReceiptClaims":
+            for value in self.vector(self.struct(ref, "FrozenReceiptClaims", 1)[0]):
+                yield self.named(value)
+            return
+        columns = self.struct(ref, "SharedReceiptClaims", 5)
+        templates, slots, definitions, qualifications, references = map(self.vector, columns)
+        rows = [self.named(value) for value in templates]
+        require(all(row.get("definition") == row.get("qualification") == row.get("query_ref") == ""
+                    and type(row.get("value")) is int and "operand_digest" in row
+                    and not {"open_owner", "parent_predictions", "residual_omissions",
+                             "output_reads", "joint_prediction"}.intersection(row) for row in rows),
+                "Invalid shared scalar template")
+        for index, definition, qualification, query in zip(slots, definitions, qualifications, references, strict=True):
+            require(type(index) is int and 1 <= index <= len(rows)
+                    and all(type(v) is str for v in (definition, qualification, query)),
+                    "Invalid shared scalar identity")
+            yield dict(rows[index - 1], definition=definition, qualification=qualification, query_ref=query)
+
     def forecasts(self, event, decision_sha):
         run = self.named(self.named(self.root)["run"])
         ticket = self.named(run["ticket"])
@@ -308,10 +328,10 @@ class NumericDispatchAudit:
             require(rule[1] == event["action"]["id"] and len(effects) == len(fragments),
                     "Dispatch forecast changed its original intervention")
             readers = defaultdict(list)
-            for value in view.vector(view.struct(group["claims"], "FrozenReceiptClaims", 1)[0]):
-                frozen, q = view.named(value), next(declarations, None)
+            for frozen in view.receipt_claims(group["claims"]):
+                q = next(declarations, None)
                 require(q and all(frozen[k] == q[k] for k in ("query_ref", "port", "channel", "definition",
-                                                             "definition_version", "semantic_digest")) and
+                                                             "definition_version", "semantic_digest", "qualification")) and
                         1 <= frozen["port"] <= len(effects), "Dispatch dropped or reassigned an effect declaration")
                 readers[frozen["port"]].append(q)
             for port, claims in readers.items():

@@ -199,6 +199,57 @@ Base.size(claims::FrozenReceiptClaims) = size(claims.rows)
 Base.IndexStyle(::Type{<:FrozenReceiptClaims}) = IndexLinear()
 Base.getindex(claims::FrozenReceiptClaims,index::Int) = claims.rows[index]
 
+"""Share only the frozen inputs. Every qualification retains its own ordered identity."""
+struct SharedReceiptClaims <: AbstractVector{NamedTuple}
+    templates::Vector{NamedTuple}
+    slots::Vector{Int}
+    definitions::Vector{String}
+    qualifications::Vector{String}
+    references::Vector{String}
+    function SharedReceiptClaims(templates,slots,definitions,qualifications,references)
+        length(slots)==length(definitions)==length(qualifications)==length(references) &&
+            all(i->1<=i<=length(templates),slots) &&
+            all(q->q.definition==q.qualification==q.query_ref=="" && plain_scalar_receipt(q),templates) ||
+            error("Invalid shared receipt layout")
+        new(templates,slots,definitions,qualifications,references)
+    end
+end
+
+Base.size(claims::SharedReceiptClaims)=size(claims.slots)
+Base.IndexStyle(::Type{SharedReceiptClaims})=IndexLinear()
+function Base.getindex(claims::SharedReceiptClaims,i::Int)
+    return merge(claims.templates[claims.slots[i]],(definition=claims.definitions[i],
+        qualification=claims.qualifications[i],query_ref=claims.references[i]))
+end
+
+plain_scalar_receipt(q) = hasproperty(q,:operand_digest) && q.value isa Int &&
+    q.definition isa String && q.qualification isa String && q.query_ref isa String &&
+    !any(k->hasproperty(q,k),(:open_owner,:parent_predictions,:residual_omissions,:output_reads,:joint_prediction))
+
+function freeze_receipt_claims(rows)
+    # One index and three identity columns replace wide records. Recover the
+    # ordinary layout when there is too little repetition to pay for the columns.
+    (length(rows)<8 || !all(plain_scalar_receipt,rows)) && return FrozenReceiptClaims(rows)
+    templates=NamedTuple[]
+    positions=IdDict{Any,Int}()
+    slots=Int[]
+    reads=Dict{Vector{String},Vector{String}}()
+    intern(v)=v isa Vector{String} ? get!(reads,v,v) : v
+    for q in rows
+        template=merge(q,(definition="",qualification="",query_ref="",
+            reads=intern(q.reads),definition_reads=intern(q.definition_reads)))
+        # Identity comparison deliberately retains distinct mutable bindings.
+        index=get!(positions,template) do
+            push!(templates,template)
+            length(templates)
+        end
+        2length(templates)>length(rows) && return FrozenReceiptClaims(rows)
+        push!(slots,index)
+    end
+    return SharedReceiptClaims(templates,slots,String[q.definition for q in rows],
+        String[q.qualification for q in rows],String[q.query_ref for q in rows])
+end
+
 """The original decision carries the full declaration. Retain the fields read by receipt settlement."""
 function receipt_action_item(item;contracts=())
     fields = (:state_history,:projected_choices,:program_choice,:program_ports,:program_probe,
@@ -226,7 +277,7 @@ function receipt_action_item(item;contracts=())
     # Snapshot the retained data once for the whole dispatch. One copy preserves
     # sharing between claims and detaches their evidence from live bindings.
     forecasts = map(item.forecasts,deepcopy(claim_groups)) do group,claims
-        (;group.choice,group.qualification,claims=FrozenReceiptClaims(claims))
+        (;group.choice,group.qualification,claims=freeze_receipt_claims(claims))
     end
     observations=[o for o in get(item,:output_observations,())
         if any(c->get(c,:output_observation,nothing)==o.probe,contracts)]

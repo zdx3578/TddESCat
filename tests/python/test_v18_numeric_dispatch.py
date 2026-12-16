@@ -58,6 +58,26 @@ class GuardDisclosure(unittest.TestCase):
 
 
 class DispatchPageMath(unittest.TestCase):
+    def test_shared_receipt_identity_and_layout(self):
+        def recover(slots, refs, *, value=3):
+            ref = lambda i: ["ref", i]
+            keys = ["definition", "qualification", "query_ref", "value", "operand_digest"]
+            rows = [["struct", 1, list(map(ref, range(2, 7)))]]
+            for column in ([ref(7)], slots, ["a", "b"], ["g1", "g2"], refs):
+                rows.append(["array", 2, [len(column)], column, False])
+            rows.append(["named", keys, ["", "", "", value, "port"]])
+            storage = {"types": b'[["type","SharedReceiptClaims"]]', "page": json.dumps(rows).encode()}
+            graph = dict(root=ref(1), nodes=7, page_size=128, types="types", pages=["page"])
+            return list(DispatchGraph(graph, storage.__getitem__).receipt_claims(ref(1)))
+        rows = recover([1, 1], ["r1", "r2"])
+        self.assertEqual([(r["query_ref"], r["definition"], r["qualification"]) for r in rows],
+                         [("r1", "a", "g1"), ("r2", "b", "g2")])
+        for slots, refs in (([0, 1], ["r1", "r2"]), ([1, True], ["r1", "r2"]), ([1, 1], ["r1"])):
+            with self.assertRaises(ValueError):
+                recover(slots, refs)
+        with self.assertRaises(ValueError):
+            recover([1, 1], ["r1", "r2"], value=True)
+
     def test_random_access_does_not_read_unrelated_pages(self):
         storage = {"types": b"[]", "last": b'[["tuple",[1,2,3]]]'}
         graph = dict(root=["ref", 129], nodes=129, page_size=128, types="types", pages=["unread", "last"])

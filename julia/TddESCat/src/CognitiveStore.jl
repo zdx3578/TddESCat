@@ -13,7 +13,7 @@ const COGNITIVE_TYPES = let
         RecentAction HistorySuffix GuardSearch GuardFrontier CompetingGuards RoleBoundary EffectPortPredicate
         RelationPredicate PublicEffects LocalEffect CountDomain MeterContext MeterBinding MeterFace
         EffectModel FramePatch ClickBinding JointMechanism ActiveMechanism OnlineKnowledge PublicTrial
-        JointTrialAssessment ProjectionTrial ProjectionScope ProjectionMemory EffectConfirmationGroup FrozenReceiptClaims
+        JointTrialAssessment ProjectionTrial ProjectionScope ProjectionMemory EffectConfirmationGroup FrozenReceiptClaims SharedReceiptClaims
         EffectConfirmationState EffectSeries EffectComparisons ExperimentSchedule PublicFrontier
         RelationHistoryScope FrontierRoute FrontierBranchRoute InterventionMemory RelationSample RelationAgenda RelationProducer
         OutcomeRelationWitness RelationUseIndex TransitionMemory TransitionCandidate EndpointTransform
@@ -159,7 +159,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             slot in seen && return ["ref",slot]
             # Observations, historical samples, and owned receipt claims are sealed.
             # Scalar records cannot reach mutable owners, even if they carry strings.
-            if (isbits(x) || x isa Union{PublicObservation,PublicEffects,RelationSample,FrozenReceiptClaims,CognitiveScalarRecord} ||
+            if (isbits(x) || x isa Union{PublicObservation,PublicEffects,RelationSample,FrozenReceiptClaims,SharedReceiptClaims,CognitiveScalarRecord} ||
                     !isnothing(stable_owners) && x in stable_owners) &&
                     !isnothing(nodes[slot])
                 push!(reused,slot)
@@ -197,6 +197,8 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             ["tuple",[pack(v) for v in x]]
         elseif x isa FrozenReceiptClaims
             ["struct",typeid(typeof(x)),[pack(x.rows)]]
+        elseif x isa SharedReceiptClaims
+            ["struct",typeid(typeof(x)),[pack(getfield(x,i)) for i in 1:fieldcount(typeof(x))]]
         elseif x isa AbstractArray
             element = eltype(x)
             data = if element === UInt8 && !isnothing(store) && length(x) >= 256
