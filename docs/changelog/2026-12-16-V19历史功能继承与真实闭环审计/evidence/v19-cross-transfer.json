@@ -1,0 +1,106 @@
+{
+  "scope": "offline_only",
+  "source": "b7f8bb45275130069e6153b788da36ade7b8bb731d72e2bb234f18de07c013eb",
+  "target": "61a211afe6916cbb69a21d4a5a215b7d6b00b12f2db5d45bd2a55dfb2133061d",
+  "template": {
+    "op": "join_equal",
+    "restore": "witness",
+    "left": "$field",
+    "right": "$field",
+    "definition": "a4c252c77ca72e48e40540e1561ab07dc3544de77960a9b509ff3ed189bf7934",
+    "certified": true,
+    "dependencies": [
+      "e-4f58a50f39d50d2a-c000000003",
+      "e-4f58a50f39d50d2a-c000000004",
+      "e-4f58a50f39d50d2a-c000000005",
+      "e-4f58a50f39d50d2a-c000000006",
+      "e-4f58a50f39d50d2a-c000000007",
+      "e-4f58a50f39d50d2a-c000000008",
+      "e-4f58a50f39d50d2a-c000000014",
+      "e-4f58a50f39d50d2a-c000000015"
+    ],
+    "groups": [
+      "e-4f58a50f39d50d2a-c000000003",
+      "e-4f58a50f39d50d2a-c000000004",
+      "e-4f58a50f39d50d2a-c000000005",
+      "e-4f58a50f39d50d2a-c000000006",
+      "e-4f58a50f39d50d2a-c000000007",
+      "e-4f58a50f39d50d2a-c000000014"
+    ]
+  },
+  "program": {
+    "op": "join_equal",
+    "input": "command_parameters",
+    "left": "point",
+    "right": "point",
+    "restore": "witness"
+  },
+  "evaluations": [
+    {
+      "step": 13,
+      "source": "e-6bdd2035851e807d-c000000014",
+      "groups": [
+        "e-6bdd2035851e807d-c000000012",
+        "e-6bdd2035851e807d-c000000013",
+        "e-6bdd2035851e807d-c000000014"
+      ],
+      "predictions": {
+        "cold": [
+          true,
+          true
+        ],
+        "order": [
+          true,
+          true
+        ],
+        "reuse": [
+          true,
+          true
+        ],
+        "unadapted_source": [
+          true,
+          true
+        ],
+        "transferred": [
+          true,
+          false
+        ]
+      },
+      "expected": [
+        true,
+        false
+      ],
+      "success": {
+        "cold": false,
+        "order": false,
+        "reuse": false,
+        "unadapted_source": false,
+        "transferred": true
+      },
+      "work": {
+        "cold": 2,
+        "order": 2,
+        "reuse": 1,
+        "unadapted_source": 4,
+        "transferred": 4
+      },
+      "new": true,
+      "lost": false
+    }
+  ],
+  "live_transfer": false,
+  "derived_withdrawal": {
+    "removed": "e-4f58a50f39d50d2a-c000000003",
+    "output": null
+  },
+  "status": "scored",
+  "new": 1,
+  "lost": 0,
+  "registration_sha256": "79b40017c091fc7457358834050bccabdc68fe8aa532664376832fe640cd2695",
+  "supervisor_launches_utc": {
+    "source": "2026-12-16T17:26:18.745245+00:00",
+    "target": "2026-12-16T17:41:23.020356+00:00"
+  },
+  "replication_plan_sha256": "c50c7c994b4d0c78f0c57fc8cc84d9e9a412b4ccf2e3ce046d2c464ef31eae0a",
+  "prefix_sha256": "a3e5aad1120b41abc9d74037e3802e912e46a0244ca01553022c6e10df62aae9"
+}

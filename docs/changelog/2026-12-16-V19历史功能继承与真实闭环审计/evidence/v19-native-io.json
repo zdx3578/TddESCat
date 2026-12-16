@@ -1,0 +1,30 @@
+{
+  "report_scopes": {
+    "write": {
+      "wait_inclusive": 8388608,
+      "surviving": 0
+    }
+  },
+  "run": "native_proc_io",
+  "write_bytes": 8388608,
+  "writing": {
+    "surviving": 2,
+    "entered": 0,
+    "left": 0,
+    "wait_inclusive_read_bytes": 0,
+    "surviving_read_bytes": 0,
+    "wait_inclusive_write_bytes": 8388608,
+    "surviving_write_bytes": 8388608
+  },
+  "reaping": {
+    "surviving": 1,
+    "entered": 0,
+    "left": 1,
+    "wait_inclusive_read_bytes": 0,
+    "surviving_read_bytes": 0,
+    "wait_inclusive_write_bytes": 8388608,
+    "surviving_write_bytes": 0
+  },
+  "median_probe_ns": 644725,
+  "probes": 21
+}

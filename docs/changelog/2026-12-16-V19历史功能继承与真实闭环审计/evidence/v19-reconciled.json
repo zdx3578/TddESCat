@@ -1,0 +1,545 @@
+{
+  "records": [
+    {
+      "name": "v19-ticket-20.json",
+      "run": "ticket-0126",
+      "version": "dae027560d6a5432758b17ac0a56b8ef35460082",
+      "evidence_sha256": "6aac44383001b4ff8bc80b99b2ce3f58f08382cc71b446238c03e4282b725a95",
+      "native_sha256": "40adb5f17eb439bd14825be01cd05f5a9ed1931748860d964afccfa129bcdc01",
+      "audit_added": [
+        "window_feedback"
+      ],
+      "file_classes": {
+        ".writer.lock": {
+          "files": 1,
+          "bytes": 0
+        },
+        "agent.toml": {
+          "files": 1,
+          "bytes": 1373
+        },
+        "arc-source.json": {
+          "files": 1,
+          "bytes": 388
+        },
+        "artifact-index.json": {
+          "files": 1,
+          "bytes": 3965400
+        },
+        "blobs": {
+          "files": 14923,
+          "bytes": 413380452
+        },
+        "checks": {
+          "files": 20,
+          "bytes": 49636523
+        },
+        "commands": {
+          "files": 23,
+          "bytes": 21809
+        },
+        "decisions": {
+          "files": 20,
+          "bytes": 26998826
+        },
+        "effect-confirmations": {
+          "files": 12,
+          "bytes": 28928
+        },
+        "events": {
+          "files": 21,
+          "bytes": 21636
+        },
+        "events.jsonl": {
+          "files": 1,
+          "bytes": 2142
+        },
+        "experiments": {
+          "files": 8,
+          "bytes": 2210
+        },
+        "generalization.json": {
+          "files": 1,
+          "bytes": 5463
+        },
+        "grounding": {
+          "files": 21,
+          "bytes": 55059
+        },
+        "learning": {
+          "files": 9,
+          "bytes": 375956
+        },
+        "learning/circuit-jobs": {
+          "files": 2,
+          "bytes": 486
+        },
+        "learning/circuit-obligations": {
+          "files": 1,
+          "bytes": 552
+        },
+        "learning/cognitive-journal": {
+          "files": 101,
+          "bytes": 27678
+        },
+        "learning/compression": {
+          "files": 1,
+          "bytes": 35825939
+        },
+        "learning/compression-operands": {
+          "files": 1403,
+          "bytes": 1741550
+        },
+        "learning/compression-publication": {
+          "files": 1,
+          "bytes": 145
+        },
+        "learning/guard-proofs": {
+          "files": 882,
+          "bytes": 4867423
+        },
+        "learning/job-000001": {
+          "files": 21,
+          "bytes": 257839
+        },
+        "learning/job-000002": {
+          "files": 28,
+          "bytes": 147092
+        },
+        "learning/job-000003": {
+          "files": 25,
+          "bytes": 879164
+        },
+        "learning/job-000004": {
+          "files": 22,
+          "bytes": 7177093
+        },
+        "learning/job-000005": {
+          "files": 25,
+          "bytes": 158543
+        },
+        "learning/job-000006": {
+          "files": 19,
+          "bytes": 686015
+        },
+        "learning/obligations": {
+          "files": 21,
+          "bytes": 7047
+        },
+        "learning/operations": {
+          "files": 540,
+          "bytes": 10897056
+        },
+        "learning/policy-inputs": {
+          "files": 2,
+          "bytes": 1864
+        },
+        "learning/public-frames": {
+          "files": 22,
+          "bytes": 4906
+        },
+        "learning/self-diagnosis": {
+          "files": 9,
+          "bytes": 6043
+        },
+        "learning/stitch-counterexamples": {
+          "files": 10,
+          "bytes": 13671936
+        },
+        "learning/synthesis": {
+          "files": 20,
+          "bytes": 51906
+        },
+        "native-access.json": {
+          "files": 1,
+          "bytes": 2012
+        },
+        "predictions": {
+          "files": 21,
+          "bytes": 45674431
+        },
+        "public-run.json": {
+          "files": 1,
+          "bytes": 11412
+        },
+        "publication": {
+          "files": 21,
+          "bytes": 12228233
+        },
+        "replay.json": {
+          "files": 1,
+          "bytes": 50569
+        },
+        "solver-usage.txt": {
+          "files": 1,
+          "bytes": 1272
+        },
+        "solver.log": {
+          "files": 1,
+          "bytes": 11581
+        },
+        "supervision.json": {
+          "files": 1,
+          "bytes": 2808
+        },
+        "supervisor.lock": {
+          "files": 1,
+          "bytes": 0
+        }
+      }
+    },
+    {
+      "name": "v19-point-16.json",
+      "run": "point-retest",
+      "version": "dae027560d6a5432758b17ac0a56b8ef35460082",
+      "evidence_sha256": "af390193a82d83a88dd1e1f576ee54fa9da9938cc7b211769d10a1cf93a7b1e7",
+      "native_sha256": "ec682eb48eec130b5dfd95d49d41437845668e55065aee15a642ad233f004838",
+      "audit_added": [
+        "window_feedback"
+      ],
+      "file_classes": {
+        ".writer.lock": {
+          "files": 1,
+          "bytes": 0
+        },
+        "agent.toml": {
+          "files": 1,
+          "bytes": 1373
+        },
+        "arc-source.json": {
+          "files": 1,
+          "bytes": 388
+        },
+        "artifact-index.json": {
+          "files": 1,
+          "bytes": 289264
+        },
+        "blobs": {
+          "files": 1027,
+          "bytes": 22115504
+        },
+        "checks": {
+          "files": 16,
+          "bytes": 10360481
+        },
+        "commands": {
+          "files": 19,
+          "bytes": 18013
+        },
+        "decisions": {
+          "files": 16,
+          "bytes": 12969856
+        },
+        "effect-confirmations": {
+          "files": 17,
+          "bytes": 38252
+        },
+        "events": {
+          "files": 17,
+          "bytes": 18084
+        },
+        "events.jsonl": {
+          "files": 1,
+          "bytes": 1734
+        },
+        "experiments": {
+          "files": 2,
+          "bytes": 40054
+        },
+        "generalization.json": {
+          "files": 1,
+          "bytes": 2710
+        },
+        "grounding": {
+          "files": 17,
+          "bytes": 132894
+        },
+        "learning": {
+          "files": 10,
+          "bytes": 264411
+        },
+        "learning/circuit-jobs": {
+          "files": 1,
+          "bytes": 242
+        },
+        "learning/cognitive-journal": {
+          "files": 81,
+          "bytes": 23192
+        },
+        "learning/compression": {
+          "files": 1,
+          "bytes": 2066598
+        },
+        "learning/compression-operands": {
+          "files": 7,
+          "bytes": 7807
+        },
+        "learning/compression-publication": {
+          "files": 1,
+          "bytes": 143
+        },
+        "learning/guard-proofs": {
+          "files": 27,
+          "bytes": 862504
+        },
+        "learning/histories": {
+          "files": 5,
+          "bytes": 108874
+        },
+        "learning/history-feedback": {
+          "files": 10,
+          "bytes": 10875
+        },
+        "learning/job-000001": {
+          "files": 4,
+          "bytes": 23010
+        },
+        "learning/job-000002": {
+          "files": 4,
+          "bytes": 23010
+        },
+        "learning/obligations": {
+          "files": 17,
+          "bytes": 5903
+        },
+        "learning/operations": {
+          "files": 21,
+          "bytes": 303579
+        },
+        "learning/policy-inputs": {
+          "files": 2,
+          "bytes": 925
+        },
+        "learning/public-frames": {
+          "files": 2,
+          "bytes": 446
+        },
+        "learning/self-diagnosis": {
+          "files": 8,
+          "bytes": 5019
+        },
+        "learning/synthesis": {
+          "files": 16,
+          "bytes": 6060
+        },
+        "native-access.json": {
+          "files": 1,
+          "bytes": 2014
+        },
+        "predictions": {
+          "files": 17,
+          "bytes": 1853909
+        },
+        "public-run.json": {
+          "files": 1,
+          "bytes": 915
+        },
+        "replay.json": {
+          "files": 1,
+          "bytes": 192425
+        },
+        "solver-usage.txt": {
+          "files": 1,
+          "bytes": 1266
+        },
+        "solver.log": {
+          "files": 1,
+          "bytes": 915
+        },
+        "supervision.json": {
+          "files": 1,
+          "bytes": 2726
+        },
+        "supervisor.lock": {
+          "files": 1,
+          "bytes": 0
+        }
+      }
+    },
+    {
+      "name": "v19-columns-11.json",
+      "run": "columns-0144",
+      "version": "179cac485224be4659d16338b06211dd5c342250",
+      "evidence_sha256": "e8991e9cf5ec492d99a3ee12774131db84cd27e21ce6cd1b56f60cbd81a2dca5",
+      "native_sha256": "e56a73400cbda93d96dd03ec40a87c4069a0eddb1f3c1a7376d9c0ce005f31db",
+      "audit_added": [
+        "window_feedback"
+      ],
+      "file_classes": {
+        ".writer.lock": {
+          "files": 1,
+          "bytes": 0
+        },
+        "agent.toml": {
+          "files": 1,
+          "bytes": 1376
+        },
+        "arc-source.json": {
+          "files": 1,
+          "bytes": 388
+        },
+        "artifact-index.json": {
+          "files": 1,
+          "bytes": 551515
+        },
+        "blobs": {
+          "files": 1463,
+          "bytes": 62833955
+        },
+        "checks": {
+          "files": 11,
+          "bytes": 18432698
+        },
+        "commands": {
+          "files": 14,
+          "bytes": 12665
+        },
+        "decisions": {
+          "files": 11,
+          "bytes": 9959307
+        },
+        "effect-confirmations": {
+          "files": 6,
+          "bytes": 15327
+        },
+        "events": {
+          "files": 12,
+          "bytes": 12173
+        },
+        "events.jsonl": {
+          "files": 1,
+          "bytes": 1224
+        },
+        "experiments": {
+          "files": 3,
+          "bytes": 687
+        },
+        "generalization.json": {
+          "files": 1,
+          "bytes": 4968
+        },
+        "grounding": {
+          "files": 12,
+          "bytes": 30174
+        },
+        "learning": {
+          "files": 9,
+          "bytes": 205119
+        },
+        "learning/circuit-jobs": {
+          "files": 1,
+          "bytes": 242
+        },
+        "learning/cognitive-journal": {
+          "files": 56,
+          "bytes": 14829
+        },
+        "learning/compression": {
+          "files": 1,
+          "bytes": 3429782
+        },
+        "learning/compression-operands": {
+          "files": 265,
+          "bytes": 318564
+        },
+        "learning/compression-publication": {
+          "files": 1,
+          "bytes": 143
+        },
+        "learning/guard-proofs": {
+          "files": 416,
+          "bytes": 2386850
+        },
+        "learning/job-000001": {
+          "files": 21,
+          "bytes": 257841
+        },
+        "learning/job-000002": {
+          "files": 28,
+          "bytes": 147097
+        },
+        "learning/job-000003": {
+          "files": 25,
+          "bytes": 879299
+        },
+        "learning/obligations": {
+          "files": 12,
+          "bytes": 4014
+        },
+        "learning/operations": {
+          "files": 46,
+          "bytes": 746514
+        },
+        "learning/policy-inputs": {
+          "files": 1,
+          "bytes": 664
+        },
+        "learning/public-frames": {
+          "files": 12,
+          "bytes": 2676
+        },
+        "learning/self-diagnosis": {
+          "files": 6,
+          "bytes": 3741
+        },
+        "learning/stitch-counterexamples": {
+          "files": 2,
+          "bytes": 1160452
+        },
+        "learning/synthesis": {
+          "files": 11,
+          "bytes": 18572
+        },
+        "native-access.json": {
+          "files": 1,
+          "bytes": 2015
+        },
+        "predictions": {
+          "files": 12,
+          "bytes": 14439232
+        },
+        "public-run.json": {
+          "files": 1,
+          "bytes": 7851
+        },
+        "publication": {
+          "files": 9,
+          "bytes": 3603672
+        },
+        "replay.json": {
+          "files": 1,
+          "bytes": 26997
+        },
+        "solver-usage.txt": {
+          "files": 1,
+          "bytes": 1274
+        },
+        "solver.log": {
+          "files": 1,
+          "bytes": 8020
+        },
+        "supervision.json": {
+          "files": 1,
+          "bytes": 2766
+        },
+        "supervisor.lock": {
+          "files": 1,
+          "bytes": 0
+        }
+      }
+    }
+  ],
+  "matched_first_eleven": [
+    "action",
+    "queries",
+    "statuses",
+    "families",
+    "family_statuses",
+    "distinct",
+    "channel_operands",
+    "channel_operand_binding_values"
+  ],
+  "registration_verified": true,
+  "cross_transfer_sha256": "ca87c3251eb52c1ac9a7885be53242ab1419b0e87dcbab1fc396f966d90d5ca8",
+  "same_pause": true
+}

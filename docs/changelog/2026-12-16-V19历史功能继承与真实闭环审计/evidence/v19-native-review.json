@@ -1,0 +1,808 @@
+{
+  "host": "zdx-2070",
+  "implementation": "b9803c6d7909f826e89b8e6acd2afa48bd3044b2",
+  "resource_summary": {
+    "host": "zdx-2070",
+    "runs": 172,
+    "open": [],
+    "samples": 12861,
+    "missing": {
+      "process_tree_partial": 32,
+      "task_io_partial": 5
+    },
+    "alerts": {
+      "resource_change": 1119,
+      "child_failed": 20,
+      "io_accounting_scope": 1
+    },
+    "changes": {
+      "tree.rss_bytes": 293,
+      "tree.threads": 94,
+      "host.rx_bps": 263,
+      "host.tx_bps": 243,
+      "tree.cpu_percent": 195,
+      "tree.write_bps": 484,
+      "tree.read_bps": 2
+    },
+    "peaks": {
+      "host.available_bytes": [
+        60752596992,
+        "retry-derived"
+      ],
+      "host.free_bytes": [
+        126420008960,
+        "baseline-frontier"
+      ],
+      "host.gpu0.gpu_mib": [
+        379,
+        "winrows-py"
+      ],
+      "host.gpu0.gpu_percent": [
+        1,
+        "visnew"
+      ],
+      "host.rx_bps": [
+        963803.34,
+        "recursive-0036"
+      ],
+      "host.tx_bps": [
+        1916912.3,
+        "recursive-0036"
+      ],
+      "tree.cpu_percent": [
+        301.98,
+        "ticket-0126"
+      ],
+      "tree.read_bps": [
+        1073080.21,
+        "compat-all"
+      ],
+      "tree.rss_bytes": [
+        9230594048,
+        "ticket-0126"
+      ],
+      "tree.threads": [
+        51,
+        "point-0046"
+      ],
+      "tree.write_bps": [
+        403539168.25,
+        "recursive-0036"
+      ]
+    },
+    "minima": {
+      "host.available_bytes": [
+        40285847552,
+        "check-recovery"
+      ],
+      "host.free_bytes": [
+        123279134720,
+        "prefix-recovery4"
+      ]
+    }
+  },
+  "jobs": [
+    {
+      "role": "columns-0144",
+      "closed": true,
+      "seconds": 1395.865,
+      "samples": 698,
+      "longest_sample": 2.0003205349930795,
+      "alerts": {
+        "resource_change": 67
+      },
+      "missing": {
+        "process_tree_partial": 2
+      },
+      "changes": {
+        "tree.rss_bytes": 7,
+        "tree.threads": 2,
+        "tree.cpu_percent": 19,
+        "tree.write_bps": 44,
+        "host.rx_bps": 12,
+        "host.tx_bps": 14
+      },
+      "peaks": {
+        "host.available_bytes": 51468931072,
+        "host.free_bytes": 124846112768,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 1,
+        "host.rx_bps": 337270.53,
+        "host.tx_bps": 238114.87,
+        "tree.cpu_percent": 214.49,
+        "tree.read_bps": 6143.66,
+        "tree.rss_bytes": 4785135616,
+        "tree.threads": 42,
+        "tree.write_bps": 131227111.83
+      },
+      "minima": {
+        "host.available_bytes": 40292110336,
+        "host.free_bytes": 123686502400,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 0.0,
+        "host.tx_bps": 0.0,
+        "tree.cpu_percent": 1.0,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 786432,
+        "tree.threads": 1,
+        "tree.write_bps": 0.0
+      },
+      "version": 1,
+      "stream_sha256": "a9ed29aa8d93171ff600f5e833fbb5be37d7b14dc023d28c5283da015df768fe",
+      "log_sha256": "bf33d7872f3a85624bfc62c42848c8730f77b8aa7d82068946b4ae85eaa27ea4",
+      "time_sha256": "e979481f2a7a149bfddaa82fa47a84f91babd9656ccbc630bf31edc75fd26ed1"
+    },
+    {
+      "role": "columns-recovery2",
+      "closed": true,
+      "seconds": 823.488,
+      "samples": 412,
+      "longest_sample": 2.0008798930066405,
+      "alerts": {
+        "resource_change": 32
+      },
+      "missing": {
+        "process_tree_partial": 2,
+        "task_io_partial": 1
+      },
+      "changes": {
+        "tree.rss_bytes": 1,
+        "tree.threads": 1,
+        "host.rx_bps": 9,
+        "host.tx_bps": 9,
+        "tree.write_bps": 11,
+        "tree.cpu_percent": 11
+      },
+      "peaks": {
+        "host.available_bytes": 56897908736,
+        "host.free_bytes": 123597291520,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 1,
+        "host.rx_bps": 250908.81,
+        "host.tx_bps": 178828.81,
+        "tree.cpu_percent": 128.99,
+        "tree.read_bps": 4095.79,
+        "tree.rss_bytes": 5731323904,
+        "tree.threads": 16,
+        "tree.write_bps": 62847864.88
+      },
+      "minima": {
+        "host.available_bytes": 46119497728,
+        "host.free_bytes": 123285549056,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 39.0,
+        "host.tx_bps": 0.0,
+        "tree.cpu_percent": 0.0,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 3276800,
+        "tree.threads": 2,
+        "tree.write_bps": 0.0
+      },
+      "version": 2,
+      "stream_sha256": "f99a899dade4f8213045fcd95d310be470eb23025d5e01db05759d14e44fede0",
+      "log_sha256": "594840fcdccae2d5ece7502b7b626259cafc41a79ccbe2a72b6a0aecf234e428",
+      "time_sha256": "90d1ed44f65b4aae8ca6d20c93f69a8a4a68c0da85d3ca299e052faec02e0ac8"
+    },
+    {
+      "role": "merge-final-bench",
+      "closed": true,
+      "seconds": 2.743,
+      "samples": 2,
+      "longest_sample": 2.0001024180091918,
+      "alerts": {
+        "resource_change": 1
+      },
+      "missing": {},
+      "changes": {
+        "tree.rss_bytes": 1
+      },
+      "peaks": {
+        "host.available_bytes": 49321373696,
+        "host.free_bytes": 123311546368,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 11217.43,
+        "host.tx_bps": 10247.98,
+        "tree.cpu_percent": 72.5,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 106622976,
+        "tree.threads": 1,
+        "tree.write_bps": 1333179.73
+      },
+      "minima": {
+        "host.available_bytes": 49148264448,
+        "host.free_bytes": 123306749952,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 11217.43,
+        "host.tx_bps": 10247.98,
+        "tree.cpu_percent": 72.5,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 393216,
+        "tree.threads": 1,
+        "tree.write_bps": 1333179.73
+      },
+      "version": 2,
+      "stream_sha256": "48b86cc306b7eabca011ec42090b117649ffb70f1f4b3a905d784ef7747278b9",
+      "log_sha256": "a1c741d5ef60563d3bac23fc8004489a44bdd6ac36c0daa67664d0bccda69f07",
+      "time_sha256": "a9b859e566b07fa415650387df3fb74d71ec1d8c0e432a40f7d23e4b6a161a10"
+    },
+    {
+      "role": "merge-final-py",
+      "closed": true,
+      "seconds": 4.418,
+      "samples": 3,
+      "longest_sample": 2.0001350850070594,
+      "alerts": {
+        "resource_change": 2
+      },
+      "missing": {},
+      "changes": {
+        "tree.rss_bytes": 2
+      },
+      "peaks": {
+        "host.available_bytes": 49413386240,
+        "host.free_bytes": 123320254464,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 27889.15,
+        "host.tx_bps": 28833.6,
+        "tree.cpu_percent": 70.0,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 273010688,
+        "tree.threads": 3,
+        "tree.write_bps": 1253315.15
+      },
+      "minima": {
+        "host.available_bytes": 49145696256,
+        "host.free_bytes": 123313082368,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 7994.46,
+        "host.tx_bps": 4686.18,
+        "tree.cpu_percent": 30.5,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 393216,
+        "tree.threads": 1,
+        "tree.write_bps": 845766.87
+      },
+      "version": 2,
+      "stream_sha256": "e73370aab438d690dda9bd1593140145862631ecf75adf72f747b58fe9720a88",
+      "log_sha256": "3279171024a92e6b828c6d7de88d81dfa11ab2887b093ce6f75dff00e69b473d",
+      "time_sha256": "523b6b0d0334449a1f52c7e1d823a111eb30996da239f11727b85258bcb186e8"
+    },
+    {
+      "role": "point-retest",
+      "closed": true,
+      "seconds": 805.417,
+      "samples": 403,
+      "longest_sample": 2.0002294959995197,
+      "alerts": {
+        "resource_change": 29
+      },
+      "missing": {},
+      "changes": {
+        "tree.rss_bytes": 6,
+        "tree.threads": 5,
+        "tree.cpu_percent": 14,
+        "host.rx_bps": 4,
+        "host.tx_bps": 4,
+        "tree.write_bps": 16
+      },
+      "peaks": {
+        "host.available_bytes": 54319042560,
+        "host.free_bytes": 125200584704,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 257108.46,
+        "host.tx_bps": 150736.85,
+        "tree.cpu_percent": 205.49,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 4018946048,
+        "tree.threads": 40,
+        "tree.write_bps": 62100280.34
+      },
+      "minima": {
+        "host.available_bytes": 42235256832,
+        "host.free_bytes": 124378902528,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 24380.19,
+        "host.tx_bps": 24581.49,
+        "tree.cpu_percent": 1.0,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 655360,
+        "tree.threads": 1,
+        "tree.write_bps": 0.0
+      },
+      "version": 1,
+      "stream_sha256": "7822e0ad04918d9f01064f2c71b11261cc4a85211f8019db6497e65b70ffd5d7",
+      "log_sha256": "1bc815c017db57c0103ab9f2a7c5e8c295a0d2c2d9baf47316d17d928953887a",
+      "time_sha256": "59f8ed25f99440ea70865a064fdbe6f91ec6955581a459d3acce9b922477236e"
+    },
+    {
+      "role": "prefix-recovery4",
+      "closed": true,
+      "seconds": 847.742,
+      "samples": 424,
+      "longest_sample": 2.0002337180048926,
+      "alerts": {
+        "resource_change": 37
+      },
+      "missing": {
+        "process_tree_partial": 2,
+        "task_io_partial": 2
+      },
+      "changes": {
+        "tree.rss_bytes": 1,
+        "tree.threads": 1,
+        "host.rx_bps": 11,
+        "host.tx_bps": 9,
+        "tree.write_bps": 14,
+        "tree.cpu_percent": 11
+      },
+      "peaks": {
+        "host.available_bytes": 56969805824,
+        "host.free_bytes": 123597291520,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 1,
+        "host.rx_bps": 198380.05,
+        "host.tx_bps": 223190.69,
+        "tree.cpu_percent": 128.49,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 6469386240,
+        "tree.threads": 16,
+        "tree.write_bps": 66484106.57
+      },
+      "minima": {
+        "host.available_bytes": 46092742656,
+        "host.free_bytes": 123279134720,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 30.0,
+        "host.tx_bps": 0.0,
+        "tree.cpu_percent": 0.0,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 131072,
+        "tree.threads": 1,
+        "tree.write_bps": 0.0
+      },
+      "version": 2,
+      "stream_sha256": "5e5238605f4e67bb730dc0f56e24280011f111223de51304c72dd6d72dc60047",
+      "log_sha256": "678993943d924b3c53b7c0f54b07a6ba3676569b77edc80474b34ca430f2c6a7",
+      "time_sha256": "531e162cc77d1d902c493bbcf6ee135c64bbeb88f9489bf6095cb08b5b8625ad"
+    },
+    {
+      "role": "rehash-repro",
+      "closed": true,
+      "seconds": 22.094,
+      "samples": 12,
+      "longest_sample": 2.0001460350031266,
+      "alerts": {
+        "resource_change": 2
+      },
+      "missing": {
+        "process_tree_partial": 1,
+        "task_io_partial": 1
+      },
+      "changes": {
+        "tree.rss_bytes": 2,
+        "tree.threads": 2
+      },
+      "peaks": {
+        "host.available_bytes": 49772650496,
+        "host.free_bytes": 123331231744,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 1,
+        "host.rx_bps": 35310.45,
+        "host.tx_bps": 29662.27,
+        "tree.cpu_percent": 128.99,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 1135509504,
+        "tree.threads": 11,
+        "tree.write_bps": 0.0
+      },
+      "minima": {
+        "host.available_bytes": 48859897856,
+        "host.free_bytes": 123331039232,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 138.99,
+        "host.tx_bps": 150.99,
+        "tree.cpu_percent": 99.49,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 0,
+        "tree.threads": 1,
+        "tree.write_bps": 0.0
+      },
+      "version": 2,
+      "stream_sha256": "c2214e95326f938daa8a9fdf733322bb76143caf9c0e10cae8620234647e61a0",
+      "log_sha256": "817426e9258f7e71f9d9149283eb3bef89d27b410fdf2c9c48f8ba8f378cfd80",
+      "time_sha256": "bd844e7f5f4f4c81636ad8babf60bf322c4c39a04bed5cd02629aa407fcacf59"
+    },
+    {
+      "role": "scalar-order2",
+      "closed": true,
+      "seconds": 95.13,
+      "samples": 48,
+      "longest_sample": 2.0001807880034903,
+      "alerts": {
+        "resource_change": 1
+      },
+      "missing": {},
+      "changes": {
+        "tree.rss_bytes": 1,
+        "tree.threads": 1
+      },
+      "peaks": {
+        "host.available_bytes": 51220856832,
+        "host.free_bytes": 123332997120,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 59571.69,
+        "host.tx_bps": 51145.16,
+        "tree.cpu_percent": 128.99,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 2137980928,
+        "tree.threads": 11,
+        "tree.write_bps": 620509.43
+      },
+      "minima": {
+        "host.available_bytes": 46098583552,
+        "host.free_bytes": 123328765952,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 138.99,
+        "host.tx_bps": 183.99,
+        "tree.cpu_percent": 99.49,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 262144,
+        "tree.threads": 1,
+        "tree.write_bps": 0.0
+      },
+      "version": 2,
+      "stream_sha256": "0fd6a855875c58e1c5b654c0eb0f2336732af041a9db623558312b02dcaf2cd3",
+      "log_sha256": "9ecacbf89222e3886c183cbd70e827928ad7277a19e204b353538db17ce5ed16",
+      "time_sha256": "7e99175b69aca5206ff0d10cc69928e73876db71871429ccdf1f26fed81ffb44"
+    },
+    {
+      "role": "ticket-0126",
+      "closed": true,
+      "seconds": 2953.71,
+      "samples": 1477,
+      "longest_sample": 2.000302586995531,
+      "alerts": {
+        "resource_change": 171
+      },
+      "missing": {
+        "process_tree_partial": 1
+      },
+      "changes": {
+        "tree.rss_bytes": 7,
+        "tree.threads": 4,
+        "tree.cpu_percent": 18,
+        "tree.write_bps": 130,
+        "host.rx_bps": 30,
+        "host.tx_bps": 26
+      },
+      "peaks": {
+        "host.available_bytes": 59030982656,
+        "host.free_bytes": 125327675392,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 1,
+        "host.rx_bps": 350810.4,
+        "host.tx_bps": 799613.88,
+        "tree.cpu_percent": 301.98,
+        "tree.read_bps": 198645.14,
+        "tree.rss_bytes": 9230594048,
+        "tree.threads": 42,
+        "tree.write_bps": 370155913.71
+      },
+      "minima": {
+        "host.available_bytes": 40422551552,
+        "host.free_bytes": 123590586368,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 0.0,
+        "host.tx_bps": 0.0,
+        "tree.cpu_percent": 0.5,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 393216,
+        "tree.threads": 1,
+        "tree.write_bps": 0.0
+      },
+      "version": 1,
+      "stream_sha256": "4d1f92ec414b10d8ab76fa7a3892405f396e59cc4994e5f71dc461840ee48f62",
+      "log_sha256": "996c91e1a522be3653950540c4c5ea1bbf41e46686633415703a61768caf8a76",
+      "time_sha256": "252d95a0046e3a65a8209a8ab37e1e05f3a720f4e13fb11818eecc97879fbbdc"
+    },
+    {
+      "role": "v18v19-scopes",
+      "closed": true,
+      "seconds": 501.096,
+      "samples": 251,
+      "longest_sample": 2.0004293430101825,
+      "alerts": {
+        "resource_change": 9
+      },
+      "missing": {},
+      "changes": {
+        "tree.rss_bytes": 1,
+        "tree.threads": 1,
+        "tree.cpu_percent": 4,
+        "host.rx_bps": 4,
+        "host.tx_bps": 4
+      },
+      "peaks": {
+        "host.available_bytes": 55439503360,
+        "host.free_bytes": 123597291520,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 1,
+        "host.rx_bps": 221463.21,
+        "host.tx_bps": 115051.13,
+        "tree.cpu_percent": 100.99,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 2574340096,
+        "tree.threads": 12,
+        "tree.write_bps": 253935.38
+      },
+      "minima": {
+        "host.available_bytes": 46141132800,
+        "host.free_bytes": 123298459648,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 0.0,
+        "host.tx_bps": 0.0,
+        "tree.cpu_percent": 0.0,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 655360,
+        "tree.threads": 1,
+        "tree.write_bps": 0.0
+      },
+      "version": 2,
+      "stream_sha256": "8e500b20bb7bd69552ba4dab3c8be2425a608c3f0999a9b8c81c0a4a3c5b5a6b",
+      "log_sha256": "1ce293f52234e39616d3896df8bc8547d7b0232ed6466140cbd09f877e44c0b1",
+      "time_sha256": "414daf0982ffb10ecfbbe925a8194aac013d9d401c6027373714e99ef3460d1f"
+    },
+    {
+      "role": "verify-columns-0144",
+      "closed": true,
+      "seconds": 257.868,
+      "samples": 129,
+      "longest_sample": 2.000242647001869,
+      "alerts": {
+        "resource_change": 7
+      },
+      "missing": {},
+      "changes": {
+        "tree.rss_bytes": 3,
+        "host.rx_bps": 4,
+        "host.tx_bps": 4
+      },
+      "peaks": {
+        "host.available_bytes": 49884782592,
+        "host.free_bytes": 123698851840,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 247876.62,
+        "host.tx_bps": 137361.36,
+        "tree.cpu_percent": 100.5,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 1350467584,
+        "tree.threads": 1,
+        "tree.write_bps": 0.0
+      },
+      "minima": {
+        "host.available_bytes": 44145725440,
+        "host.free_bytes": 123634847744,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 108.99,
+        "host.tx_bps": 150.99,
+        "tree.cpu_percent": 99.49,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 393216,
+        "tree.threads": 1,
+        "tree.write_bps": 0.0
+      },
+      "version": 1,
+      "stream_sha256": "0169438222de0de5fc50296346f22edb8c8fd3f02534c35c1b7c9d7c20fbd267",
+      "log_sha256": "3a3cfa61d51f301f6bffbf3a6be0b0f79a6a27d96ae6cd5047d3c716fb5a0192",
+      "time_sha256": "6c631a239fa3fb86362a6d94186bd1584a3ee31e727a50ed17b4b87bca465ecb"
+    },
+    {
+      "role": "verify-point-retest",
+      "closed": true,
+      "seconds": 11.707,
+      "samples": 6,
+      "longest_sample": 2.000125314996694,
+      "alerts": {
+        "resource_change": 2
+      },
+      "missing": {},
+      "changes": {
+        "tree.rss_bytes": 1,
+        "host.rx_bps": 1
+      },
+      "peaks": {
+        "host.available_bytes": 46264795136,
+        "host.free_bytes": 124379136000,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 148335.73,
+        "host.tx_bps": 93472.1,
+        "tree.cpu_percent": 99.99,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 276758528,
+        "tree.threads": 1,
+        "tree.write_bps": 0.0
+      },
+      "minima": {
+        "host.available_bytes": 45706362880,
+        "host.free_bytes": 124374642688,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 30504.79,
+        "host.tx_bps": 31100.76,
+        "tree.cpu_percent": 99.49,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 1048576,
+        "tree.threads": 1,
+        "tree.write_bps": 0.0
+      },
+      "version": 1,
+      "stream_sha256": "1a2b71a04c96fedac0266769cfb1d64655131e752fd9bc13ebeefad27924ebf3",
+      "log_sha256": "8dcf53d66a0712282975c231d0fd7db26da9e30976f49bf64bbb11c844d8dc9f",
+      "time_sha256": "9151434ba4bc401c28e41647ddab6f0afc7355c93fbad9216d3f0bc73d566d85"
+    },
+    {
+      "role": "verify-ticket-0126",
+      "closed": true,
+      "seconds": 672.932,
+      "samples": 337,
+      "longest_sample": 2.001111089004553,
+      "alerts": {
+        "resource_change": 18
+      },
+      "missing": {},
+      "changes": {
+        "tree.rss_bytes": 10,
+        "host.rx_bps": 6,
+        "host.tx_bps": 7,
+        "tree.write_bps": 1
+      },
+      "peaks": {
+        "host.available_bytes": 58489704448,
+        "host.free_bytes": 123635011584,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 1,
+        "host.rx_bps": 398743.91,
+        "host.tx_bps": 801644.62,
+        "tree.cpu_percent": 100.5,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 4614787072,
+        "tree.threads": 1,
+        "tree.write_bps": 1544112.34
+      },
+      "minima": {
+        "host.available_bytes": 42333732864,
+        "host.free_bytes": 123572146176,
+        "host.gpu0.gpu_mib": 379,
+        "host.gpu0.gpu_percent": 0,
+        "host.rx_bps": 108.99,
+        "host.tx_bps": 150.99,
+        "tree.cpu_percent": 99.49,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 262144,
+        "tree.threads": 1,
+        "tree.write_bps": 0.0
+      },
+      "version": 1,
+      "stream_sha256": "ced3a8a0c8110c14d3762b051f322972013c05a0a2176d52711f4b29df527d5d",
+      "log_sha256": "128ad2b5e23abd3053f4f1d595ae931a259a541fcaada9a8eb9483444dcbe479",
+      "time_sha256": "364d7a32126a0b8fb4e3c2a9936e4841313e684d3d092e10be0cdb85236ff4ff"
+    }
+  ],
+  "recovery": [
+    {
+      "event": "e-607c6e8f4a0a6c3c-c000000013",
+      "prefix": "e-607c6e8f4a0a6c3c-c000000012",
+      "confirmed": 11,
+      "repeated_settlements": 2,
+      "extra_dispatches": 0,
+      "queries": 9930,
+      "run": "prefix-recovery4",
+      "assertions": [
+        10,
+        6,
+        1826
+      ],
+      "wire": "cc0ed7eb0441c2b32ae3f744abef5209857065d45bda2b39c0d85b9d67702800"
+    },
+    {
+      "event": "e-345c51bafe45c751-c000000013",
+      "prefix": "e-345c51bafe45c751-c000000012",
+      "confirmed": 11,
+      "repeated_settlements": 2,
+      "extra_dispatches": 0,
+      "queries": 9930,
+      "run": "columns-recovery2",
+      "assertions": [
+        10,
+        6,
+        1826
+      ],
+      "wire": "a59e9bdb2a25b0668f3505d26d5ba8a95a77e3bdeac971b77c6f01db3209fa7f"
+    }
+  ],
+  "unchanged_pause_sha256": "cc36375c66432638eb92f456e8e03aeaac20c594b2ebbc36ae75a2217846f276",
+  "read_ledger_sha256": "193f16634a9d9e0b249e926b7eb587214be9115269ba7a56be6da89074653947",
+  "julia_regression_files": [
+    "tests/julia/v18_common_policy.jl",
+    "tests/julia/v18_count_necessity.jl",
+    "tests/julia/v18_count_rebind.jl",
+    "tests/julia/v18_count_transfer.jl",
+    "tests/julia/v18_decoder_search.jl",
+    "tests/julia/v18_distinction_cover.jl",
+    "tests/julia/v18_effect_preparation.jl",
+    "tests/julia/v18_experiment_deadlines.jl",
+    "tests/julia/v18_future_distinctions.jl",
+    "tests/julia/v18_guard_generation.jl",
+    "tests/julia/v18_guard_repair_attribution.jl",
+    "tests/julia/v18_guard_repair_cover.jl",
+    "tests/julia/v18_history_columns.jl",
+    "tests/julia/v18_join_consumers.jl",
+    "tests/julia/v18_join_updates.jl",
+    "tests/julia/v18_joint_census.jl",
+    "tests/julia/v18_joint_count_consumers.jl",
+    "tests/julia/v18_joint_goal.jl",
+    "tests/julia/v18_joint_refresh.jl",
+    "tests/julia/v18_numeric_cover.jl",
+    "tests/julia/v18_opportunities.jl",
+    "tests/julia/v18_ordered_control.jl",
+    "tests/julia/v18_partition_rewrite.jl",
+    "tests/julia/v18_policy_determinacy.jl",
+    "tests/julia/v18_preparation_identity.jl",
+    "tests/julia/v18_preservation.jl",
+    "tests/julia/v18_projection_prefix.jl",
+    "tests/julia/v18_query_costs.jl",
+    "tests/julia/v18_rebound_refinement.jl",
+    "tests/julia/v18_receipt_partition.jl",
+    "tests/julia/v18_role_count.jl",
+    "tests/julia/v18_scalar_work.jl",
+    "tests/julia/v18_startup.jl",
+    "tests/julia/v18_three_join.jl",
+    "tests/julia/v19_action_category.jl",
+    "tests/julia/v19_binding_methods.jl",
+    "tests/julia/v19_branch_synthesis.jl",
+    "tests/julia/v19_conditional_history.jl",
+    "tests/julia/v19_confirmation_sources.jl",
+    "tests/julia/v19_context.jl",
+    "tests/julia/v19_coverage_links.jl",
+    "tests/julia/v19_declaration_columns.jl",
+    "tests/julia/v19_declaration_projection.jl",
+    "tests/julia/v19_delayed_distinctions.jl",
+    "tests/julia/v19_digest_pairs.jl",
+    "tests/julia/v19_effect_preparation.jl",
+    "tests/julia/v19_endpoint_identity.jl",
+    "tests/julia/v19_finite_route.jl",
+    "tests/julia/v19_generators.jl",
+    "tests/julia/v19_history.jl",
+    "tests/julia/v19_meter_projection.jl",
+    "tests/julia/v19_method_order.jl",
+    "tests/julia/v19_methods.jl",
+    "tests/julia/v19_numeric_partitions.jl",
+    "tests/julia/v19_object_paths.jl",
+    "tests/julia/v19_online_driver.jl",
+    "tests/julia/v19_prediction_cache.jl",
+    "tests/julia/v19_public_family.jl",
+    "tests/julia/v19_query_expansion.jl",
+    "tests/julia/v19_recursive_discovery.jl",
+    "tests/julia/v19_revision_terms.jl",
+    "tests/julia/v19_runtime.jl",
+    "tests/julia/v19_sealed_verdicts.jl",
+    "tests/julia/v19_section_exhaustive.jl"
+  ]
+}

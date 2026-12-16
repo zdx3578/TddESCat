@@ -1,0 +1,2044 @@
+{
+  "version": 1,
+  "run": "point-retest",
+  "game": "ft09-0d8bbf25",
+  "commit": "dae027560d6a5432758b17ac0a56b8ef35460082",
+  "manifest": "5cc943e1b3d8bbd8305387c75969d402efbd91b6f24ba43b7fe5d56fa4cdf29f",
+  "identity_sha256": "62199100f7065d9ac007aacc1bed0fa36d41a29fb124b08a28fcb2be6ea2c4af",
+  "report_sha256": "dbd8d44c55eada5cab82bc5d18dcb5dc046d0fac01de03eb3c9684cd4bae1f32",
+  "cost_sha256": "eaa6c743505dafc233514c50ed697e75aedd1aa478df5100e3645a80de9b96c3",
+  "meter_sha256": null,
+  "origin": {
+    "status": "verified_bounded_launch",
+    "launch_identity": "verified",
+    "commit": "dae027560d6a5432758b17ac0a56b8ef35460082",
+    "diagnostic_overrides": {
+      "julia_opt_level": 0
+    },
+    "source_sha256": "cff2008603d2934db5114428c546755c8ca2df0bfac0c555306445b2af05b027",
+    "config_sha256": "29582dc1ffffc96ab7877ff11221ce97cd5cf324edf5ad3a5cf653594daabd44",
+    "agent_template": "e652800d404bdd4a3adcf5773fb359b771c3fc139ab9a70679ecddfdd6285532",
+    "receipt_chain_sha256": "61a211afe6916cbb69a21d4a5a215b7d6b00b12f2db5d45bd2a55dfb2133061d",
+    "official": {
+      "environment": "official_offline_http",
+      "game_id": "ft09-0d8bbf25",
+      "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+      "game_source_sha256": "aa5b54f48a29da9f276c3df0dc04de728002f523384ab868c85d56d819cd0783",
+      "metadata_sha256": "f14fa6b516066501710ce915bc7fec3c78769df69aa38eee619ab74dc6dbed2c",
+      "toolkit": "0.9.10",
+      "engine": "0.9.3"
+    },
+    "replay_verified": true,
+    "attempt_completed_or_won": true,
+    "attempt": "initial",
+    "earlier_launch_identity": null,
+    "earlier_charges": 0,
+    "remaining_budget": 16
+  },
+  "window_feedback": {
+    "revisions": [
+      {
+        "start": 1,
+        "end": 5,
+        "record": "19ff8b578750a3c66b42d64f21807879684a679c52b33bbbc462dcb5ede07055",
+        "pending": [],
+        "promoted": [],
+        "moves": 0,
+        "settled": []
+      },
+      {
+        "start": 6,
+        "end": 10,
+        "record": "6972f76bcba770c11a39c8db55eb6cc681edc3bb2233b37182b0069299ec0d41",
+        "pending": [
+          {
+            "id": "bd6fcc0677c904b740f467b041c8a9ccdce8153742aa6718240bbab8fe73c3db",
+            "owner": "history",
+            "window": "aeba66be006946215a3e7de08be3d9fc2032f0ad8846694dea00caf6cdb8efef"
+          }
+        ],
+        "promoted": [],
+        "moves": 0,
+        "settled": []
+      },
+      {
+        "start": 11,
+        "end": 15,
+        "record": "b2f051a1f7d7d1e03ecea77f4e169e4f23c42e887a4a2c122eac2a5587c9c977",
+        "pending": [
+          {
+            "id": "8f9a184cb2700051e1c61175cdcf4af558f769d3d4e857ad7596d1f6b1483b59",
+            "owner": "history",
+            "window": "2df8a0b234d9147b435f9a93d92678638f0d56c70f50d7fa088cd30cbd9d5d34"
+          }
+        ],
+        "promoted": [],
+        "moves": 0,
+        "settled": [
+          {
+            "id": "bd6fcc0677c904b740f467b041c8a9ccdce8153742aa6718240bbab8fe73c3db",
+            "owner": "history",
+            "window": "aeba66be006946215a3e7de08be3d9fc2032f0ad8846694dea00caf6cdb8efef",
+            "event": "e-6bdd2035851e807d-c000000014",
+            "status": "same_public_response"
+          }
+        ]
+      },
+      {
+        "start": 16,
+        "end": 16,
+        "record": "f91fc2f5af1071ed9fe557511e354f23f056cb3ad1d8bd2a74e45f30cd8bfe82",
+        "pending": [
+          {
+            "id": "8f9a184cb2700051e1c61175cdcf4af558f769d3d4e857ad7596d1f6b1483b59",
+            "owner": "history",
+            "window": "2df8a0b234d9147b435f9a93d92678638f0d56c70f50d7fa088cd30cbd9d5d34"
+          }
+        ],
+        "promoted": [],
+        "moves": 0,
+        "settled": []
+      }
+    ],
+    "settled_by_owner": {
+      "history": 1
+    },
+    "promotions": [],
+    "unique_promoted": 0,
+    "reported_back": 0,
+    "selected_slices": 0,
+    "changed_slices": 0,
+    "promotion_completion": null
+  },
+  "state": "NOT_FINISHED",
+  "win": false,
+  "progress": [],
+  "confirmed": 16,
+  "settled": 16,
+  "distinct_groups": 16,
+  "missing_groups": 0,
+  "control": {
+    "scope_receipts": 0,
+    "grants": 0,
+    "selected_adoptions": 0,
+    "independently_supported": 0,
+    "refined_role_adoptions": 0,
+    "receipts": [],
+    "withdrawals": []
+  },
+  "recursive_service": {
+    "actions": 16,
+    "trials": {
+      "missing_origin": 2,
+      "compared": 13
+    },
+    "phases": {
+      "induction": 2,
+      "shared_ancestor": 8,
+      "selection": 1,
+      "holdout": 1,
+      "ordinary": 1
+    },
+    "methods": [
+      {
+        "column": "point",
+        "parent": null,
+        "sources": [
+          "e-6bdd2035851e807d-c000000005",
+          "e-6bdd2035851e807d-c000000008",
+          "e-6bdd2035851e807d-c000000011",
+          "e-6bdd2035851e807d-c000000014"
+        ],
+        "reads": [
+          "e-6bdd2035851e807d-c000000004",
+          "e-6bdd2035851e807d-c000000005",
+          "e-6bdd2035851e807d-c000000003",
+          "e-6bdd2035851e807d-c000000007",
+          "e-6bdd2035851e807d-c000000008",
+          "e-6bdd2035851e807d-c000000006",
+          "e-6bdd2035851e807d-c000000010",
+          "e-6bdd2035851e807d-c000000011",
+          "e-6bdd2035851e807d-c000000009",
+          "e-6bdd2035851e807d-c000000013",
+          "e-6bdd2035851e807d-c000000014",
+          "e-6bdd2035851e807d-c000000012"
+        ],
+        "groups": [
+          "e-6bdd2035851e807d-c000000003",
+          "e-6bdd2035851e807d-c000000004",
+          "e-6bdd2035851e807d-c000000005",
+          "e-6bdd2035851e807d-c000000006",
+          "e-6bdd2035851e807d-c000000007",
+          "e-6bdd2035851e807d-c000000008",
+          "e-6bdd2035851e807d-c000000009",
+          "e-6bdd2035851e807d-c000000010",
+          "e-6bdd2035851e807d-c000000011",
+          "e-6bdd2035851e807d-c000000012",
+          "e-6bdd2035851e807d-c000000013",
+          "e-6bdd2035851e807d-c000000014"
+        ],
+        "program": [
+          {
+            "op": "join_equal",
+            "left": "point",
+            "right": "point",
+            "input": "command_parameters",
+            "restore": "witness"
+          }
+        ],
+        "status": "certified",
+        "definition": "445eeee60d11845c13f66d9c43427ab042f3c8e0ba98fd16ac5520c0d714bf5a"
+      }
+    ],
+    "contacts": [],
+    "priority_changes": 0,
+    "paid_retries": 0,
+    "terminal_retries": 0,
+    "comparisons": [
+      {
+        "step": 4,
+        "source": "e-6bdd2035851e807d-c000000005",
+        "groups": [
+          "e-6bdd2035851e807d-c000000003",
+          "e-6bdd2035851e807d-c000000004",
+          "e-6bdd2035851e807d-c000000005"
+        ],
+        "phase": "induction",
+        "column": "point",
+        "status": "induction",
+        "new_solution": true,
+        "lost": false
+      },
+      {
+        "step": 7,
+        "source": "e-6bdd2035851e807d-c000000008",
+        "groups": [
+          "e-6bdd2035851e807d-c000000006",
+          "e-6bdd2035851e807d-c000000007",
+          "e-6bdd2035851e807d-c000000008"
+        ],
+        "phase": "induction",
+        "column": "point",
+        "status": "generated",
+        "new_solution": true,
+        "lost": false
+      },
+      {
+        "step": 10,
+        "source": "e-6bdd2035851e807d-c000000011",
+        "groups": [
+          "e-6bdd2035851e807d-c000000009",
+          "e-6bdd2035851e807d-c000000010",
+          "e-6bdd2035851e807d-c000000011"
+        ],
+        "phase": "selection",
+        "column": "point",
+        "status": "selected",
+        "new_solution": true,
+        "lost": false
+      },
+      {
+        "step": 13,
+        "source": "e-6bdd2035851e807d-c000000014",
+        "groups": [
+          "e-6bdd2035851e807d-c000000012",
+          "e-6bdd2035851e807d-c000000013",
+          "e-6bdd2035851e807d-c000000014"
+        ],
+        "phase": "holdout",
+        "column": "point",
+        "status": "certified",
+        "new_solution": true,
+        "lost": false
+      },
+      {
+        "step": 16,
+        "source": "e-6bdd2035851e807d-c000000017",
+        "groups": [
+          "e-6bdd2035851e807d-c000000015",
+          "e-6bdd2035851e807d-c000000016",
+          "e-6bdd2035851e807d-c000000017"
+        ],
+        "phase": "ordinary",
+        "column": "point",
+        "status": "certified",
+        "new_solution": true,
+        "lost": false
+      }
+    ],
+    "holdouts": 1,
+    "new_on_holdout": 1,
+    "lost_on_holdout": 0,
+    "comparison_work": {
+      "cold": 10,
+      "order": 10,
+      "reuse": 5,
+      "generated": 20
+    },
+    "withdrawals": [],
+    "coverage_reads": [
+      {
+        "step": 13,
+        "event": "e-6bdd2035851e807d-c000000015",
+        "action": {
+          "id": 6,
+          "x": 6,
+          "y": 4
+        },
+        "eligible": true,
+        "earlier": [],
+        "matches": 0,
+        "index_work": 24,
+        "methods": [
+          "445eeee60d11845c13f66d9c43427ab042f3c8e0ba98fd16ac5520c0d714bf5a"
+        ]
+      },
+      {
+        "step": 14,
+        "event": "e-6bdd2035851e807d-c000000016",
+        "action": {
+          "id": 6,
+          "x": 6,
+          "y": 12
+        },
+        "eligible": true,
+        "earlier": [
+          "e-6bdd2035851e807d-c000000006",
+          "e-6bdd2035851e807d-c000000012"
+        ],
+        "matches": 1,
+        "index_work": 14,
+        "methods": [
+          "445eeee60d11845c13f66d9c43427ab042f3c8e0ba98fd16ac5520c0d714bf5a"
+        ]
+      },
+      {
+        "step": 15,
+        "event": "e-6bdd2035851e807d-c000000017",
+        "action": {
+          "id": 6,
+          "x": 6,
+          "y": 20
+        },
+        "eligible": true,
+        "earlier": [],
+        "matches": 1,
+        "index_work": 15,
+        "methods": [
+          "445eeee60d11845c13f66d9c43427ab042f3c8e0ba98fd16ac5520c0d714bf5a"
+        ]
+      },
+      {
+        "step": 16,
+        "event": "e-6bdd2035851e807d-c000000018",
+        "action": {
+          "id": 6,
+          "x": 0,
+          "y": 0
+        },
+        "eligible": true,
+        "earlier": [
+          "e-6bdd2035851e807d-c000000010"
+        ],
+        "matches": 1,
+        "index_work": 16,
+        "methods": [
+          "445eeee60d11845c13f66d9c43427ab042f3c8e0ba98fd16ac5520c0d714bf5a"
+        ]
+      }
+    ],
+    "eligible_commands": 4,
+    "repeated_commands": 2,
+    "role_readouts": {},
+    "family_stages": {},
+    "families": [],
+    "family_paid": 0,
+    "family_reused": 0
+  },
+  "action_coverage": {
+    "ACTION1": {
+      "predecessors": 0,
+      "legal_parameters": 0,
+      "dispatched": 0,
+      "unvisited": 0,
+      "distinct_commands": 0
+    },
+    "ACTION2": {
+      "predecessors": 0,
+      "legal_parameters": 0,
+      "dispatched": 0,
+      "unvisited": 0,
+      "distinct_commands": 0
+    },
+    "ACTION3": {
+      "predecessors": 0,
+      "legal_parameters": 0,
+      "dispatched": 0,
+      "unvisited": 0,
+      "distinct_commands": 0
+    },
+    "ACTION4": {
+      "predecessors": 0,
+      "legal_parameters": 0,
+      "dispatched": 0,
+      "unvisited": 0,
+      "distinct_commands": 0
+    },
+    "ACTION5": {
+      "predecessors": 0,
+      "legal_parameters": 0,
+      "dispatched": 0,
+      "unvisited": 0,
+      "distinct_commands": 0
+    },
+    "ACTION6": {
+      "predecessors": 16,
+      "legal_parameters": 65536,
+      "dispatched": 16,
+      "frozen_ready_bindings": 1067,
+      "unvisited": 65520,
+      "distinct_commands": 6,
+      "legal_command_union": 4096,
+      "parameter_coverage": 0.00146484375,
+      "opportunity_adoption": 0.000244140625,
+      "public_reads": 16,
+      "public_effects": 16,
+      "verified_control_uses": 0
+    },
+    "ACTION7": {
+      "predecessors": 0,
+      "legal_parameters": 0,
+      "dispatched": 0,
+      "unvisited": 0,
+      "distinct_commands": 0
+    }
+  },
+  "contexts": {
+    "offers": 46,
+    "served": 0,
+    "selected": 0,
+    "outcomes": {
+      "not_served": 46
+    },
+    "command_changes": 0,
+    "measured": 0,
+    "rebound": 0,
+    "repaired_rebound": 0,
+    "revision_lineages": []
+  },
+  "conditional": {
+    "offered_nodes": 0,
+    "served_nodes": 0,
+    "selected_nodes": 0,
+    "paid_continuations": 0,
+    "supported_trials": 0,
+    "interrupted_trials": 0,
+    "trials": []
+  },
+  "queries": 0,
+  "statuses": {},
+  "source_overlap": {},
+  "reasons": {},
+  "reset_reads": {},
+  "missing_reads": {},
+  "ranked": {
+    "before_filter": 0,
+    "dormant": 0,
+    "total": 0,
+    "selected": 0,
+    "selected_dormant": 0,
+    "withdrawn": 0,
+    "bodies": 0,
+    "aliases": 0
+  },
+  "unranked_steps": [
+    2,
+    6,
+    8,
+    16
+  ],
+  "selected_dormant": 0,
+  "absent_inputs": 0,
+  "scalar": {
+    "calls": 0,
+    "unshared": 0,
+    "reused": 0,
+    "aliases": 0,
+    "checks": 0,
+    "evaluations": 0,
+    "saved": 0
+  },
+  "cold_seconds": 720.427,
+  "startup": {
+    "supervisor_lock_to_confirmed_reset_seconds": 25.280093097,
+    "supervisor_lock_to_first_confirmed_action_seconds": 230.024852458,
+    "first_dispatch": {
+      "status": "measured",
+      "reason": null,
+      "total_ns": 204744759361,
+      "segments_ns": {
+        "reset_to_backends": 10632039204,
+        "backends_to_policy": 8592031702,
+        "policy_to_settled_manifest": 48432179028,
+        "settled_manifest_to_decision": 130964486595,
+        "decision_to_dispatch_manifest": 4988018597,
+        "dispatch_manifest_to_prediction": 884003296,
+        "prediction_to_action": 252000939
+      },
+      "markers": {
+        "reset": {
+          "path": "events/e-6bdd2035851e807d-c000000002.json",
+          "mtime_ns": 1797442908300449546
+        },
+        "backends": {
+          "path": "learning/backends.json",
+          "mtime_ns": 1797442918932488750
+        },
+        "policy": {
+          "path": "effect-confirmations/policy.json",
+          "mtime_ns": 1797442927524520452
+        },
+        "settled_manifest": {
+          "path": "blobs/f1e8a9f466d5f27f7a8f4e4f46e134f8ffdff75479ffad536d944274c6b4ab30",
+          "mtime_ns": 1797442975956699480
+        },
+        "decision": {
+          "path": "decisions/c000000003.json",
+          "mtime_ns": 1797443106921186075
+        },
+        "dispatch_manifest": {
+          "path": "blobs/45129171e29fc6f4d3d6e43a228326c1f5789c3f33da8e679e0ef9d480f5fa5b",
+          "mtime_ns": 1797443111909204672
+        },
+        "prediction": {
+          "path": "predictions/c000000003.json",
+          "mtime_ns": 1797443112793207968
+        },
+        "action": {
+          "path": "events/e-6bdd2035851e807d-c000000003.json",
+          "mtime_ns": 1797443113045208907
+        }
+      },
+      "monotonic_seconds": {
+        "ready_to_decision": 117.898765993,
+        "submit_action": 0.49032258
+      },
+      "process_counters": {
+        "status": "reported",
+        "manifest": "f1e8a9f466d5f27f7a8f4e4f46e134f8ffdff75479ffad536d944274c6b4ab30",
+        "native_online_precompile": false,
+        "intervals_ns": {
+          "online": {
+            "elapsed": 612307190,
+            "compile": 612270762,
+            "recompile": 0,
+            "gc": 0
+          },
+          "recorded": {
+            "elapsed": 5742946043,
+            "compile": 5742291783,
+            "recompile": 0,
+            "gc": 311416803
+          },
+          "before_checkpoint": {
+            "elapsed": 13782514913,
+            "compile": 13760980613,
+            "recompile": 790,
+            "gc": 300344734
+          },
+          "settled": {
+            "elapsed": 37076765593,
+            "compile": 36964635295,
+            "recompile": 761,
+            "gc": 1641800766
+          }
+        }
+      }
+    }
+  },
+  "solver_usage": {
+    "cpu_user_seconds": 753.56,
+    "cpu_system_seconds": 6.57,
+    "peak_rss_kib": 3165100.0
+  },
+  "public_bytes": 51755375,
+  "windows": [
+    {
+      "start": 1,
+      "end": 5,
+      "record": "19ff8b578750a3c66b42d64f21807879684a679c52b33bbbc462dcb5ede07055",
+      "paid": 5,
+      "settled": 5,
+      "pending": 0,
+      "queries": {
+        "per_action": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "total": 0,
+        "status": {}
+      },
+      "trials": {
+        "induction": 1
+      },
+      "ordinary_reads": 0,
+      "paid_retries": 0,
+      "controls": 0,
+      "conditional_tests": 0,
+      "settlements": {},
+      "gaps": {},
+      "requests": [],
+      "moves": [],
+      "consumed": [],
+      "new_requests": 0,
+      "residual": {
+        "residual_reads": 10,
+        "residual_phase_color_domains": 2,
+        "unread_interventions": 0
+      },
+      "control_pressure": {
+        "attempts": 0,
+        "refuted": 0,
+        "unread": 0
+      },
+      "max_decision_seconds": 113.615456,
+      "max_source_walk_seconds": 5.438413183
+    },
+    {
+      "start": 6,
+      "end": 10,
+      "record": "6972f76bcba770c11a39c8db55eb6cc681edc3bb2233b37182b0069299ec0d41",
+      "paid": 5,
+      "settled": 5,
+      "pending": 0,
+      "queries": {
+        "per_action": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "total": 0,
+        "status": {}
+      },
+      "trials": {
+        "induction": 1,
+        "selection": 1
+      },
+      "ordinary_reads": 0,
+      "paid_retries": 0,
+      "controls": 0,
+      "conditional_tests": 0,
+      "settlements": {},
+      "gaps": {},
+      "requests": [
+        {
+          "id": "bd6fcc0677c904b740f467b041c8a9ccdce8153742aa6718240bbab8fe73c3db",
+          "owner": "history"
+        }
+      ],
+      "moves": [],
+      "consumed": [],
+      "new_requests": 1,
+      "residual": {
+        "residual_reads": 10,
+        "residual_phase_color_domains": 2,
+        "unread_interventions": 0
+      },
+      "control_pressure": {
+        "attempts": 0,
+        "refuted": 0,
+        "unread": 0
+      },
+      "max_decision_seconds": 6.869419,
+      "max_source_walk_seconds": 0.863362542
+    },
+    {
+      "start": 11,
+      "end": 15,
+      "record": "b2f051a1f7d7d1e03ecea77f4e169e4f23c42e887a4a2c122eac2a5587c9c977",
+      "paid": 5,
+      "settled": 5,
+      "pending": 0,
+      "queries": {
+        "per_action": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "total": 0,
+        "status": {}
+      },
+      "trials": {
+        "holdout": 1
+      },
+      "ordinary_reads": 3,
+      "paid_retries": 0,
+      "controls": 0,
+      "conditional_tests": 0,
+      "settlements": {},
+      "gaps": {},
+      "requests": [
+        {
+          "id": "8f9a184cb2700051e1c61175cdcf4af558f769d3d4e857ad7596d1f6b1483b59",
+          "owner": "history"
+        }
+      ],
+      "moves": [],
+      "consumed": [
+        {
+          "owner": "history",
+          "id": "bd6fcc0677c904b740f467b041c8a9ccdce8153742aa6718240bbab8fe73c3db",
+          "window": "aeba66be006946215a3e7de08be3d9fc2032f0ad8846694dea00caf6cdb8efef",
+          "event": "e-6bdd2035851e807d-c000000014",
+          "status": "same_public_response",
+          "verdict": "L"
+        }
+      ],
+      "new_requests": 1,
+      "residual": {
+        "residual_reads": 10,
+        "residual_phase_color_domains": 2,
+        "unread_interventions": 0
+      },
+      "control_pressure": {
+        "attempts": 0,
+        "refuted": 0,
+        "unread": 0
+      },
+      "max_decision_seconds": 7.686535,
+      "max_source_walk_seconds": 1.117800892
+    },
+    {
+      "start": 16,
+      "end": 16,
+      "record": "f91fc2f5af1071ed9fe557511e354f23f056cb3ad1d8bd2a74e45f30cd8bfe82",
+      "paid": 1,
+      "settled": 1,
+      "pending": 0,
+      "queries": {
+        "per_action": [
+          0
+        ],
+        "total": 0,
+        "status": {}
+      },
+      "trials": {
+        "ordinary": 1
+      },
+      "ordinary_reads": 1,
+      "paid_retries": 0,
+      "controls": 0,
+      "conditional_tests": 0,
+      "settlements": {},
+      "gaps": {},
+      "requests": [
+        {
+          "id": "8f9a184cb2700051e1c61175cdcf4af558f769d3d4e857ad7596d1f6b1483b59",
+          "owner": "history"
+        }
+      ],
+      "moves": [],
+      "consumed": [],
+      "new_requests": 0,
+      "residual": {
+        "residual_reads": 2,
+        "residual_phase_color_domains": 2,
+        "unread_interventions": 0
+      },
+      "control_pressure": {
+        "attempts": 0,
+        "refuted": 0,
+        "unread": 0
+      },
+      "max_decision_seconds": 4.247654,
+      "max_source_walk_seconds": 0.332669932
+    }
+  ],
+  "medians_after_first": {
+    "decision_seconds": 5.174877,
+    "confirmed_to_decision_seconds": 5.730009,
+    "transport_round_trip_seconds": 0.096685,
+    "durable_receipt_to_receipt_seconds": 17.964068,
+    "check_mtime_after_event": 2.304009,
+    "settled_mtime_after_event": 7.532028
+  },
+  "census": [],
+  "steps": [
+    {
+      "step": 1,
+      "event": "e-6bdd2035851e807d-c000000003",
+      "command": {
+        "id": 6,
+        "x": 12,
+        "y": 10
+      },
+      "consumer": "base",
+      "group": "e-6bdd2035851e807d-c000000003",
+      "decision": "5961f01fd4903b3b053d736b7181119a42834dba232dcd74571d9585e13622cd",
+      "check": "507549e0c4b2f2049e5a9b0d236a6b9faa0bf05f362957653ab6a492c2cec1e7",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": 0,
+        "selected_dormant": 0,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": null,
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 113.615456,
+        "confirmed_to_decision_seconds": 117.898766,
+        "transport_round_trip_seconds": 0.490323,
+        "durable_receipt_to_receipt_seconds": 204.744759,
+        "check_mtime_after_event": 141.70853,
+        "settled_mtime_after_event": 159.240596
+      },
+      "source_checkpoint": {
+        "manifest": "5b1394be0ac84b8f2fab641d7d141de8bced186d36ab4b41299ced1e881caefa",
+        "examined": 1820,
+        "reachable": 10153,
+        "before_publication": 6.523070376,
+        "walk": 5.438413183
+      }
+    },
+    {
+      "step": 2,
+      "event": "e-6bdd2035851e807d-c000000004",
+      "command": {
+        "id": 6,
+        "x": 0,
+        "y": 0
+      },
+      "consumer": "intervention",
+      "group": "e-6bdd2035851e807d-c000000004",
+      "decision": "92760657a4cfbbfb92682d426966cd4ec783a916b6ae07fe5f56d5a7c1fe7464",
+      "check": "bf21647a7fe51a5e4c071d779de53239cbed1927cdd548715c07235fa45601f1",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": null,
+        "selected_dormant": null,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": {
+        "candidates": {
+          "aliases": 0,
+          "before_filter": 0,
+          "bodies": 0,
+          "candidates": 1,
+          "deferred": 0,
+          "dormant": 0,
+          "expanded": 0,
+          "largest": {
+            "action": [
+              6,
+              0,
+              0
+            ],
+            "total": 0
+          },
+          "other_candidates": 0,
+          "projection_rows_reused": 0,
+          "projection_rows_verified": 0,
+          "selected": 0,
+          "selected_dormant": 0,
+          "total": 0,
+          "withdrawn": 0
+        },
+        "elapsed_ns": 70091,
+        "physical": {
+          "aliases": 0,
+          "calls": 0,
+          "checks": 0,
+          "evaluations": 0,
+          "reused": 0,
+          "saved": 0,
+          "unshared": 0
+        }
+      },
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 12.390295,
+        "confirmed_to_decision_seconds": 13.089065,
+        "transport_round_trip_seconds": 0.191806,
+        "durable_receipt_to_receipt_seconds": 181.160678,
+        "check_mtime_after_event": 20.648078,
+        "settled_mtime_after_event": 28.144106
+      },
+      "source_checkpoint": {
+        "manifest": "819aa81efe02c25c4310f0cff43544a6258fc1cdc76afe3e2d3baea023d0cb06",
+        "examined": 2333,
+        "reachable": 11285,
+        "before_publication": 2.968186391,
+        "walk": 2.03809885
+      }
+    },
+    {
+      "step": 3,
+      "event": "e-6bdd2035851e807d-c000000005",
+      "command": {
+        "id": 6,
+        "x": 6,
+        "y": 4
+      },
+      "consumer": "intervention",
+      "group": "e-6bdd2035851e807d-c000000005",
+      "decision": "edbdb8c2c2f8a27079be24a20dc8e1b5a0c38fbe9a3d2dd418ee8980261a8e71",
+      "check": "d70c3c374b60a8250cc5558b60cc56a5ef350f7d68b2f2ee25be36ef86b84716",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": 0,
+        "selected_dormant": 0,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": null,
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 7.715604,
+        "confirmed_to_decision_seconds": 7.715956,
+        "transport_round_trip_seconds": 0.096685,
+        "durable_receipt_to_receipt_seconds": 41.300155,
+        "check_mtime_after_event": 4.896018,
+        "settled_mtime_after_event": 9.876037
+      },
+      "source_checkpoint": {
+        "manifest": "9a06168d28e67dba5c2b8b0e60d074c19c129ac074d58daedde2f1fdc7a220d8",
+        "examined": 2597,
+        "reachable": 11953,
+        "before_publication": 2.11576452,
+        "walk": 1.231754694
+      }
+    },
+    {
+      "step": 4,
+      "event": "e-6bdd2035851e807d-c000000006",
+      "command": {
+        "id": 6,
+        "x": 6,
+        "y": 12
+      },
+      "consumer": "intervention",
+      "group": "e-6bdd2035851e807d-c000000006",
+      "decision": "fde800a33d6901c08e7ee0a0297eb250317590c237fd716fcc37848d6bcc9420",
+      "check": "11e6ca36dbc05f11ec023e7685a4f7a7ff051a30044a0e5c69c6ebe2a41c26a6",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": 0,
+        "selected_dormant": 0,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": null,
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 2.733308,
+        "confirmed_to_decision_seconds": 2.733556,
+        "transport_round_trip_seconds": 0.142656,
+        "durable_receipt_to_receipt_seconds": 15.540058,
+        "check_mtime_after_event": 2.100008,
+        "settled_mtime_after_event": 2.812011
+      },
+      "source_checkpoint": {
+        "manifest": "24c3096752e715f25a895d6a5e5784f717740f20254cff4b06dc2e5911639195",
+        "examined": 2880,
+        "reachable": 12610,
+        "before_publication": 0.529705576,
+        "walk": 0.45683475
+      }
+    },
+    {
+      "step": 5,
+      "event": "e-6bdd2035851e807d-c000000007",
+      "command": {
+        "id": 6,
+        "x": 12,
+        "y": 10
+      },
+      "consumer": "relation",
+      "group": "e-6bdd2035851e807d-c000000007",
+      "decision": "6a490d0f1747a15b2563d375811aab3ec2ba834496d4048125db4c92264f0bba",
+      "check": "abf14912dabde86ce2126ee75086cca84b4906033871f23c39bd57af4c129222",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": 0,
+        "selected_dormant": 0,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": null,
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 9.740472,
+        "confirmed_to_decision_seconds": 10.961237,
+        "transport_round_trip_seconds": 0.127698,
+        "durable_receipt_to_receipt_seconds": 24.412092,
+        "check_mtime_after_event": 8.384032,
+        "settled_mtime_after_event": 20.492077
+      },
+      "source_checkpoint": {
+        "manifest": "72537df29a58211ea772d773303c744c8d13aabb52827b99657a49ad7fe10d3b",
+        "examined": 8087,
+        "reachable": 18535,
+        "before_publication": 2.759532273,
+        "walk": 1.523319238
+      }
+    },
+    {
+      "step": 6,
+      "event": "e-6bdd2035851e807d-c000000008",
+      "command": {
+        "id": 6,
+        "x": 0,
+        "y": 0
+      },
+      "consumer": "relation",
+      "group": "e-6bdd2035851e807d-c000000008",
+      "decision": "981ec36709ec6164027d6002ddaad713fa23204b977e39e588151c745535b032",
+      "check": "ab97493cae8fc5e3bff789b4ef713843e6c19797d9940ad180c1c4d7086b99b7",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": null,
+        "selected_dormant": null,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": {
+        "candidates": {
+          "aliases": 0,
+          "before_filter": 0,
+          "bodies": 0,
+          "candidates": 1,
+          "deferred": 0,
+          "dormant": 0,
+          "expanded": 0,
+          "largest": {
+            "action": [
+              6,
+              0,
+              0
+            ],
+            "total": 0
+          },
+          "other_candidates": 0,
+          "projection_rows_reused": 0,
+          "projection_rows_verified": 0,
+          "selected": 0,
+          "selected_dormant": 0,
+          "total": 0,
+          "withdrawn": 0
+        },
+        "elapsed_ns": 71805,
+        "physical": {
+          "aliases": 0,
+          "calls": 0,
+          "checks": 0,
+          "evaluations": 0,
+          "reused": 0,
+          "saved": 0,
+          "unshared": 0
+        }
+      },
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 5.17134,
+        "confirmed_to_decision_seconds": 5.1716,
+        "transport_round_trip_seconds": 0.085754,
+        "durable_receipt_to_receipt_seconds": 30.592115,
+        "check_mtime_after_event": 4.440017,
+        "settled_mtime_after_event": 9.856037
+      },
+      "source_checkpoint": {
+        "manifest": "33107a82cd9c1dec28f5712a281139c6276f058eac7da65c6d497a9271a4d917",
+        "examined": 3445,
+        "reachable": 13508,
+        "before_publication": 1.809484708,
+        "walk": 0.863362542
+      }
+    },
+    {
+      "step": 7,
+      "event": "e-6bdd2035851e807d-c000000009",
+      "command": {
+        "id": 6,
+        "x": 6,
+        "y": 20
+      },
+      "consumer": "intervention",
+      "group": "e-6bdd2035851e807d-c000000009",
+      "decision": "15585b2b76226a1e6eb576db6e1b03b44553886ed35c1c6273a5e57db59931ad",
+      "check": "6e07a1d6bed563cfbdb11dc1353a757e1d4bd70075afa2e78e5d96d888c32fd8",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": 0,
+        "selected_dormant": 0,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": null,
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 5.174877,
+        "confirmed_to_decision_seconds": 5.175162,
+        "transport_round_trip_seconds": 0.073569,
+        "durable_receipt_to_receipt_seconds": 17.520066,
+        "check_mtime_after_event": 2.152008,
+        "settled_mtime_after_event": 6.280024
+      },
+      "source_checkpoint": {
+        "manifest": "a228a46c628396043847635580676e24169ccb616a2c9d8f28ecd248f5e67010",
+        "examined": 4662,
+        "reachable": 15233,
+        "before_publication": 1.444986936,
+        "walk": 0.74136093
+      }
+    },
+    {
+      "step": 8,
+      "event": "e-6bdd2035851e807d-c000000010",
+      "command": {
+        "id": 6,
+        "x": 0,
+        "y": 0
+      },
+      "consumer": "relation",
+      "group": "e-6bdd2035851e807d-c000000010",
+      "decision": "5ed2bee2d04d4ed25263886c9596a1ce3145a49b8c06e4cc3f6a8be843d63bbd",
+      "check": "b57a56a09c4cb79aa6f73379ab80658684599691010e1ab8f2974c7e55229e7f",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": null,
+        "selected_dormant": null,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": {
+        "candidates": {
+          "aliases": 0,
+          "before_filter": 0,
+          "bodies": 0,
+          "candidates": 1,
+          "deferred": 0,
+          "dormant": 0,
+          "expanded": 0,
+          "largest": {
+            "action": [
+              6,
+              0,
+              0
+            ],
+            "total": 0
+          },
+          "other_candidates": 0,
+          "projection_rows_reused": 0,
+          "projection_rows_verified": 0,
+          "selected": 0,
+          "selected_dormant": 0,
+          "total": 0,
+          "withdrawn": 0
+        },
+        "elapsed_ns": 40386,
+        "physical": {
+          "aliases": 0,
+          "calls": 0,
+          "checks": 0,
+          "evaluations": 0,
+          "reused": 0,
+          "saved": 0,
+          "unshared": 0
+        }
+      },
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 4.99994,
+        "confirmed_to_decision_seconds": 5.931518,
+        "transport_round_trip_seconds": 0.046857,
+        "durable_receipt_to_receipt_seconds": 14.636055,
+        "check_mtime_after_event": 7.276027,
+        "settled_mtime_after_event": 12.460047
+      },
+      "source_checkpoint": {
+        "manifest": "92dca1b28a8a3086c396a08a00115192824fd591033e8c065d96cedd3a6c9dc5",
+        "examined": 5548,
+        "reachable": 16196,
+        "before_publication": 1.828422905,
+        "walk": 0.779082562
+      }
+    },
+    {
+      "step": 9,
+      "event": "e-6bdd2035851e807d-c000000011",
+      "command": {
+        "id": 6,
+        "x": 6,
+        "y": 4
+      },
+      "consumer": "relation",
+      "group": "e-6bdd2035851e807d-c000000011",
+      "decision": "0d38f2be10aa54a4353527569f0c014b8536894541b99b3fef8efb499c612c2d",
+      "check": "b82067324790448832b3ae84b26a4f2cc1557ce1bcc1102215199eae29944d16",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": 0,
+        "selected_dormant": 0,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": null,
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 6.869419,
+        "confirmed_to_decision_seconds": 29.024758,
+        "transport_round_trip_seconds": 1.724064,
+        "durable_receipt_to_receipt_seconds": 44.720169,
+        "check_mtime_after_event": 0.684003,
+        "settled_mtime_after_event": 4.380017
+      },
+      "source_checkpoint": {
+        "manifest": "de6264f8887b082b715abd11ca1ab26160937c5779c469f37c629c20c5c07da6",
+        "examined": 4741,
+        "reachable": 15224,
+        "before_publication": 1.516687773,
+        "walk": 0.560736424
+      }
+    },
+    {
+      "step": 10,
+      "event": "e-6bdd2035851e807d-c000000012",
+      "command": {
+        "id": 6,
+        "x": 6,
+        "y": 12
+      },
+      "consumer": "relation",
+      "group": "e-6bdd2035851e807d-c000000012",
+      "decision": "85fd4fcd65b18b5a234ffe7d3a023012dba5480c014bf5f2ff57689a7138a443",
+      "check": "7bda5f8835578da9f5919d05a486e27af87ea7fdb91f1c7ea6485b6c5ac39cb6",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": 0,
+        "selected_dormant": 0,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": null,
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 6.309326,
+        "confirmed_to_decision_seconds": 10.174234,
+        "transport_round_trip_seconds": 0.836603,
+        "durable_receipt_to_receipt_seconds": 18.068068,
+        "check_mtime_after_event": 1.744007,
+        "settled_mtime_after_event": 7.532028
+      },
+      "source_checkpoint": {
+        "manifest": "020fb1e481de957676571c44ccc222d2376f476a916a68baccd1775930230bb0",
+        "examined": 5039,
+        "reachable": 15567,
+        "before_publication": 1.522495176,
+        "walk": 0.738332546
+      }
+    },
+    {
+      "step": 11,
+      "event": "e-6bdd2035851e807d-c000000013",
+      "command": {
+        "id": 6,
+        "x": 12,
+        "y": 10
+      },
+      "consumer": "relation",
+      "group": "e-6bdd2035851e807d-c000000013",
+      "decision": "0d17466300dcc2313a1dd99b794bf7049999faed6b942d4bee9bbc2b29a3f47a",
+      "check": "37a21c7e64a49434cdd1c9bf1569bddcbc313fd4c5f56ec54947bc1b3632b9f9",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": 0,
+        "selected_dormant": 0,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": null,
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 7.686535,
+        "confirmed_to_decision_seconds": 7.691152,
+        "transport_round_trip_seconds": 0.703659,
+        "durable_receipt_to_receipt_seconds": 18.964072,
+        "check_mtime_after_event": 3.864015,
+        "settled_mtime_after_event": 8.452032
+      },
+      "source_checkpoint": {
+        "manifest": "3b8d6b42bba4978fc622c8d8dd70a709ac3a0f3c179076139fcfd6d3e47b43b6",
+        "examined": 14028,
+        "reachable": 25039,
+        "before_publication": 1.812309763,
+        "walk": 0.94268634
+      }
+    },
+    {
+      "step": 12,
+      "event": "e-6bdd2035851e807d-c000000014",
+      "command": {
+        "id": 6,
+        "x": 6,
+        "y": 38
+      },
+      "consumer": "intervention",
+      "group": "e-6bdd2035851e807d-c000000014",
+      "decision": "7969e7cbb6c585e071257b935b14068c7bc8c2a87fd0a80eae9c88d572b4d2d6",
+      "check": "719a6e9b1623eabd91f7c58fd7b6408d93570c5dda032b29aff6014588af1723",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": 0,
+        "selected_dormant": 0,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": null,
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 5.043372,
+        "confirmed_to_decision_seconds": 5.043475,
+        "transport_round_trip_seconds": 0.359517,
+        "durable_receipt_to_receipt_seconds": 17.964068,
+        "check_mtime_after_event": 4.544017,
+        "settled_mtime_after_event": 9.604036
+      },
+      "source_checkpoint": {
+        "manifest": "655306f8652eae3eaa9a61ac3f7acd21143b5305f004cef0240ac4bf51323a6c",
+        "examined": 9869,
+        "reachable": 20928,
+        "before_publication": 1.902582227,
+        "walk": 1.117800892
+      }
+    },
+    {
+      "step": 13,
+      "event": "e-6bdd2035851e807d-c000000015",
+      "command": {
+        "id": 6,
+        "x": 6,
+        "y": 4
+      },
+      "consumer": "relation",
+      "group": "e-6bdd2035851e807d-c000000015",
+      "decision": "d982a497c7de609a4762283a7ec9cbc8c80040f03fdd646d2b4e1560cad687d2",
+      "check": "be01e06d2d7015a94246674f68c2c631ed8492108bf0d5b43939e5573931b4af",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": 0,
+        "selected_dormant": 0,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": null,
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 5.729893,
+        "confirmed_to_decision_seconds": 5.730009,
+        "transport_round_trip_seconds": 0.079642,
+        "durable_receipt_to_receipt_seconds": 16.368062,
+        "check_mtime_after_event": 0.904003,
+        "settled_mtime_after_event": 2.148008
+      },
+      "source_checkpoint": {
+        "manifest": "1ca52a184c271ac1e923f0097858dbaabc4828a02f1b450d73a8f65887a762d2",
+        "examined": 9163,
+        "reachable": 20645,
+        "before_publication": 0.752960992,
+        "walk": 0.352599755
+      }
+    },
+    {
+      "step": 14,
+      "event": "e-6bdd2035851e807d-c000000016",
+      "command": {
+        "id": 6,
+        "x": 6,
+        "y": 12
+      },
+      "consumer": "relation",
+      "group": "e-6bdd2035851e807d-c000000016",
+      "decision": "40f49a74322354f607e461996c4cb5de8e31c6294acf1ffec7eb6910e6e23ba2",
+      "check": "de2183e63451e25bcd2e0cbfda2cf8e6cb68b5cfd4fa726dd1b2dc7deded9c98",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": 0,
+        "selected_dormant": 0,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": null,
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 3.6581,
+        "confirmed_to_decision_seconds": 3.66322,
+        "transport_round_trip_seconds": 0.075086,
+        "durable_receipt_to_receipt_seconds": 7.688029,
+        "check_mtime_after_event": 1.048004,
+        "settled_mtime_after_event": 4.976019
+      },
+      "source_checkpoint": {
+        "manifest": "4a981c53800da1bf1a6dd4fa6e14305cec8bc5691bc1c19251d8e059cf599026",
+        "examined": 9599,
+        "reachable": 21415,
+        "before_publication": 1.476485881,
+        "walk": 0.657018708
+      }
+    },
+    {
+      "step": 15,
+      "event": "e-6bdd2035851e807d-c000000017",
+      "command": {
+        "id": 6,
+        "x": 6,
+        "y": 20
+      },
+      "consumer": "relation",
+      "group": "e-6bdd2035851e807d-c000000017",
+      "decision": "15de2c2a638148eaf71c2202f5ede41b5c4d368b428655af99c8b26dc3564709",
+      "check": "76b150754abc1c2e1b81a1a8709b5c3b6b21abb1d0fdd345c3bfec4e091c62ca",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": 0,
+        "selected_dormant": 0,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": null,
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 3.872262,
+        "confirmed_to_decision_seconds": 3.872373,
+        "transport_round_trip_seconds": 0.067705,
+        "durable_receipt_to_receipt_seconds": 11.084042,
+        "check_mtime_after_event": 2.304009,
+        "settled_mtime_after_event": 7.340028
+      },
+      "source_checkpoint": {
+        "manifest": "0aa1c43097bf1bca989d5a86e9207fd255112c9d260a195095d9568b8e879532",
+        "examined": 9800,
+        "reachable": 21610,
+        "before_publication": 1.590490622,
+        "walk": 0.762824935
+      }
+    },
+    {
+      "step": 16,
+      "event": "e-6bdd2035851e807d-c000000018",
+      "command": {
+        "id": 6,
+        "x": 0,
+        "y": 0
+      },
+      "consumer": "relation",
+      "group": "e-6bdd2035851e807d-c000000018",
+      "decision": "eb8cbd1d88f312e4e1de9b260f8544862fecd2ec34ccba3c7372aa68540ca224",
+      "check": "5df1752a801d9682ecec1aa25def7ee6a36c481fc75c94b6cafcd3e1d37c59d9",
+      "queries": 0,
+      "statuses": {},
+      "source_reasons": {},
+      "disjoint_read_sets": [],
+      "expansion": {
+        "scoped_ports": 0,
+        "scoped_expressions": 0,
+        "grid": 0,
+        "occupied": 0,
+        "single_prediction_queries": 0
+      },
+      "ranked": {
+        "before_filter": 0,
+        "dormant": 0,
+        "total": 0,
+        "selected": null,
+        "selected_dormant": null,
+        "withdrawn": 0,
+        "bodies": 0,
+        "aliases": 0
+      },
+      "supplement": {
+        "candidates": {
+          "aliases": 0,
+          "before_filter": 0,
+          "bodies": 0,
+          "candidates": 1,
+          "deferred": 0,
+          "dormant": 0,
+          "expanded": 0,
+          "largest": {
+            "action": [
+              6,
+              0,
+              0
+            ],
+            "total": 0
+          },
+          "other_candidates": 0,
+          "projection_rows_reused": 0,
+          "projection_rows_verified": 0,
+          "selected": 0,
+          "selected_dormant": 0,
+          "total": 0,
+          "withdrawn": 0
+        },
+        "elapsed_ns": 47930,
+        "physical": {
+          "aliases": 0,
+          "calls": 0,
+          "checks": 0,
+          "evaluations": 0,
+          "reused": 0,
+          "saved": 0,
+          "unshared": 0
+        }
+      },
+      "selected_dormant": 0,
+      "absent_inputs": 0,
+      "scalar_physical": {
+        "calls": 0,
+        "unshared": 0,
+        "reused": 0,
+        "aliases": 0,
+        "checks": 0,
+        "evaluations": 0,
+        "saved": 0
+      },
+      "changes": [
+        0,
+        80,
+        0,
+        80,
+        0
+      ],
+      "returned": 80,
+      "time_seconds": {
+        "decision_seconds": 4.247654,
+        "confirmed_to_decision_seconds": 4.253307,
+        "transport_round_trip_seconds": 0.073453,
+        "durable_receipt_to_receipt_seconds": 12.248046,
+        "check_mtime_after_event": 0.544002,
+        "settled_mtime_after_event": 6.628025
+      },
+      "source_checkpoint": {
+        "manifest": "fe9493bf84cb06b8fcaebfdd41884134f9b1c3617e49535bcd80ce4c1ffa9fd0",
+        "examined": 11321,
+        "reachable": 23357,
+        "before_publication": 0.63565896,
+        "walk": 0.332669932
+      }
+    }
+  ],
+  "prefixes": [
+    {
+      "ordinary": 16,
+      "reset": 1,
+      "sha256": "3d971689b307d96b45204f4cc1eacaeac54d6363f32acdc948f3c9baa751c660",
+      "baseline_sha256": "ec05fd88433742f76d65f841127f65cd1bb1d0a7a703a48a56bddb4ebaac26cc",
+      "changed_commands": [
+        8,
+        9,
+        10,
+        11,
+        13,
+        15,
+        16
+      ],
+      "changed_observations": [],
+      "baseline": "point-0046"
+    }
+  ],
+  "inventory": {
+    "files": 1378,
+    "public_bytes": 51755375,
+    "bytes": 239589,
+    "sha256": "d800b8d8be18e831f1d2c297a7e214d00a28e3e6cffd2505e84861b30596830a"
+  }
+}
