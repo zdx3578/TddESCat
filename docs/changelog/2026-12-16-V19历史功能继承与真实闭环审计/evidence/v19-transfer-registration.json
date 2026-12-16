@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "registered": "2026-12-17T00:51:54.523067+08:00",
+  "scope": "independent_offline_projection_transfer",
+  "source": "recursive-0036",
+  "target": "point-0046",
+  "source_column": "context",
+  "target_column": "point",
+  "source_events": [
+    "e-dc7734527008033f-c000000004",
+    "e-dc7734527008033f-c000000006"
+  ],
+  "source_prefix_sha256": "76771d7b4b6b4ea125f91b789b3bd52f728e86a2a4279dfdf633df16c6e78749",
+  "source_commit": "0676cb8ec11d0b912ec2e1c5dd4e30e72fb93078",
+  "target_commit": "b9149a2226144f318ce9961956fc403233df6648",
+  "witnesses": "first two independent induction repairs of source, verify selection then require certified source",
+  "transfer": "each typed column follows the same variable on both sides, restore witnessed binding",
+  "scoring": "all first-use holdout trials of the target point type according to its frozen production groups, never train the transferred program from target verdicts",
+  "baselines": [
+    "cold",
+    "order",
+    "reuse",
+    "unadapted_source"
+  ],
+  "include_revision": "no re-ranking after failure",
+  "withdrawal": "remove a necessary source in a separate derived negative control, demand no output or use"
+}
