@@ -75,3 +75,76 @@ end
         @test isempty(isolated.patterns)
     end
 end
+
+@testset "数值声明按列归档，判决内容共享而可变表独立" begin
+    T=TddESCat
+    terms=T.ScalarProgram.(1:10)
+    guard(j)=(("feature",j),)
+    key(i,j)=(terms[i],guard(j))
+    table=T.ScalarClaimTable()
+    evidence=[1]
+    for i in eachindex(terms), j in 1:6
+        answers=Dict("p"=>:positive,"q"=>:outside)
+        expression=(;code=string(i),ports=(),guard=guard(j))
+        table[key(i,j)]=j==1 ? (;answers) : j==2 ? (;answers,cover_only=true) :
+            j==3 ? (;answers,numeric_cover=nothing) : (;answers,cover_only=false,numeric_cover=(;expression,evidence))
+    end
+    shared=table[key(1,1)].answers
+    other=table[key(2,1)].answers
+    table[key(1,2)]=(;answers=shared)
+    long=Dict("e$i"=>:positive for i in 1:200)
+    epoch=T.CognitiveEpoch()
+    work=Tuple[collect(keys(table)); [key(1,1),key(1,1)]]
+    function save_columns()
+        root=T.pack_cognition((;table,shared,other,evidence,long,work);epoch).root
+        T.parse_json(T.JSON.json((;schema_version=1,types=epoch.types,nodes=epoch.nodes,root)))
+    end
+    raw=save_columns()
+    entry(w)=w["nodes"][epoch.objects[table]]
+    snapshot(w,d)=w["nodes"][epoch.objects[d]]
+    @test entry(raw)[1]=="scalar_claims"
+    @test snapshot(raw,shared)[1]=="answer_map"
+    @test snapshot(raw,shared)==snapshot(raw,other)
+    @test snapshot(raw,long)[1]=="dict"
+    @test snapshot(raw,work)[1]=="scalar_work"
+    @test length(epoch.objects)<2length(table)
+    restored_epoch=T.CognitiveEpoch()
+    # A live writer owns its decoded node vector. Keep the original wire image separate.
+    r=T.unpack_cognition(deepcopy(raw);epoch=restored_epoch)
+    @test r.table==table && r.long==long && r.work==work
+    @test r.shared===r.table[key(1,1)].answers===r.table[key(1,2)].answers
+    @test r.other===r.table[key(2,1)].answers && r.shared!==r.other
+    @test r.table[key(1,4)].numeric_cover.evidence===r.evidence
+    @test length(Set(objectid(v.answers) for v in values(r.table)))==length(table)-1
+    @test !isempty(restored_epoch.nodes)
+    r.shared["p"]=:counterexample
+    @test r.other["p"]==:positive
+    packed=T.pack_cognition(r;epoch=restored_epoch)
+    current=T.parse_json(T.JSON.json((;schema_version=1,types=restored_epoch.types,
+        nodes=restored_epoch.nodes,packed.root)))
+    @test T.unpack_cognition(current).table==r.table
+    @test T.unpack_cognition(raw).table==table
+    other["p"]=:unresolved
+    second=save_columns()
+    @test T.unpack_cognition(second).table==table
+    @test snapshot(second,shared)!=snapshot(second,other)
+    @test T.unpack_cognition(raw).other["p"]==:positive
+    for bad in (0,true,3,100)
+        broken=deepcopy(raw)
+        entry(broken)[5][1][1]=bad
+        @test_throws ErrorException T.unpack_cognition(broken)
+    end
+    broken=deepcopy(raw)
+    pop!(entry(broken)[6])
+    @test_throws ErrorException T.unpack_cognition(broken)
+    broken=deepcopy(raw)
+    cells=broken["nodes"][snapshot(broken,shared)[2][2]][2]
+    cells[3]=cells[1]
+    @test_throws ErrorException T.unpack_cognition(broken)
+    table[key(1,3)]=table[key(1,4)]
+    @test entry(save_columns())[1]=="dict"
+    @test T.unpack_cognition(save_columns()).table==table
+    table[key(1,3)]=(;answers=shared,unknown=true)
+    @test entry(save_columns())[1]=="dict"
+    @test T.unpack_cognition(save_columns()).table==table
+end

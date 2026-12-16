@@ -98,10 +98,56 @@ class DispatchGraph:
         return dict(zip(keys, items, strict=True))
 
     def mapping(self, ref):
-        entries = self.node(ref, "dict")[2]
+        row = self.node(ref)
+        if row[0] == "answer_map":
+            require(len(row) == 2, "Invalid answer map")
+            items = self.node(row[1], "tuple")[1]
+            require(len(items) % 2 == 0 and all(isinstance(v, list) and len(v) == 2 and v[0] == "symbol"
+                                               and isinstance(v[1], str) for v in items[1::2]),
+                    "Invalid scalar answers")
+            entries = list(zip(items[::2], items[1::2], strict=True))
+        else:
+            require(row[0] == "dict", "Expected dispatch dictionary")
+            entries = row[2]
         require(all(isinstance(k, str) for k, _ in entries) and len(dict(entries)) == len(entries),
                 "Repeated or invalid scalar dictionary key")
         return dict(entries)
+
+    def scalar_claims(self, ref):
+        """Expand the two factored products in the original iteration order."""
+        block = self.node(ref)
+        if block[0] == "dict":
+            for key, record in block[2]:
+                term, guard = self.node(key, "tuple")[1]
+                yield term, guard, self.named(record)
+            return
+        require(block[0] == "scalar_claims" and len(block) == 6 and
+                all(isinstance(c, list) for c in block[1:]), "Invalid scalar claim layout")
+        _, programs, guards, extras, indices, answers = block
+        require(len(indices) == len(answers) >= 32, "Invalid scalar claim count")
+        suffixes = [self.named(v) for v in extras]
+        for s in suffixes:
+            require(tuple(s) in ((), ("cover_only",), ("numeric_cover",), ("cover_only", "numeric_cover"))
+                    and isinstance(s.get("cover_only", False), bool), "Invalid claim suffix")
+        for term in programs:
+            self.struct(term, "ScalarProgram", 2)
+        for guard in guards:
+            self.node(guard, "tuple")
+        used = [0, 0, 0]
+        seen = set()
+        for slots, answer in zip(indices, answers, strict=True):
+            require(isinstance(slots, list) and len(slots) == 3, "Invalid scalar claim row")
+            for j, k in enumerate(slots):
+                require(type(k) is int and 1 <= k <= min(used[j] + 1, len(block[j + 1])),
+                        "Invalid scalar claim index")
+                used[j] = max(k, used[j])
+            i, j, k = slots
+            term, guard = programs[i - 1], guards[j - 1]
+            key = (term[1], guard[1])
+            require(key not in seen, "Repeated scalar claim")
+            seen.add(key)
+            yield term, guard, dict(answers=answer, **suffixes[k - 1])
+        require(used == list(map(len, block[1:4])), "Unused scalar claim column")
 
     def digest_pairs(self, ref):
         """Yield dictionary keys and value references without restoring Julia objects."""
@@ -231,19 +277,19 @@ def frontier_proofs(view, frontier, rows, expressions):
     wanted = {digest(expr) for expr in expressions}
     terms = {term_key(expr) for expr in expressions if expr["guard"]}
     answers, attached = {}, {}
-    for key, ref in view.node(frontier[9], "dict")[2]:
-        term, guard = view.node(key, "tuple")[1]
-        claim = view.named(ref)
+    factored = view.node(frontier[9])[0] == "scalar_claims"
+    for term, guard, claim in view.scalar_claims(frontier[9]):
         if claim.get("numeric_cover") is not None:
             proof = view.named(claim["numeric_cover"])
-            expr = view.value(proof["expression"])
+            code, ports = view.struct(term, "ScalarProgram", 2)
+            owner = dict(code=str(view.value(code)), ports=view.value(ports), guard=view.value(guard))
+            require(("expression" in proof) != factored, "Unexpected expression layout")
+            expr = owner if factored else view.value(proof["expression"])
             identity = digest(expr)
             if identity in wanted:
-                code, ports = view.struct(term, "ScalarProgram", 2)
-                owner = dict(code=str(view.value(code)), ports=view.value(ports), guard=view.value(guard))
-                require(identity not in attached and identity == digest(owner),
+                require(identity not in attached and expr == owner,
                         "Repeated or misassigned scalar cover in the dispatch frontier")
-                attached[identity] = view.value(claim["numeric_cover"])
+                attached[identity] = dict(view.value(claim["numeric_cover"]), expression=owner)
         if not terms or view.node(guard, "tuple")[1]:
             continue
         code, ports = view.struct(term, "ScalarProgram", 2)

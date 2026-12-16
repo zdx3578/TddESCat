@@ -6,7 +6,7 @@ import unittest
 import zlib
 
 from scripts.v18_numeric_cover import term_proofs
-from scripts.v18_numeric_dispatch import DispatchGraph, check_envelope, decoded_page, expected_proofs
+from scripts.v18_numeric_dispatch import DispatchGraph, check_envelope, decoded_page, expected_proofs, frontier_proofs
 from tests.bench.v14_numeric_process import digest
 
 
@@ -19,6 +19,45 @@ class GuardDisclosure(unittest.TestCase):
         self.expr = self.proof["expression"]
         self.vocabulary = [["a", 0], ["b", 0], ["a", 1], ["b", 1]]
         self.attached = {digest(self.expr): self.proof}
+
+    def test_cover_reconstructed_from_two_axes_is_independently_checked(self):
+        nodes = []
+
+        def put(node):
+            nodes.append(node)
+            return ["ref", len(nodes)]
+
+        def encode(x):
+            if isinstance(x, list):
+                return put(["tuple", list(map(encode, x))])
+            if isinstance(x, dict):
+                return put(["named", list(x), list(map(encode, x.values()))])
+            return x
+
+        proof = {k: v for k, v in self.proof.items() if k != "expression"}
+        term = put(["struct", 1, [["number", 2, "0"], encode([])]])
+        guards = [encode([]), encode(self.expr["guard"])] + [encode([["z", i]]) for i in range(30)]
+        suffixes = [encode({}), encode(dict(numeric_cover=proof))]
+        slots = [[1, j + 1, 2 if j == 1 else 1] for j in range(32)]
+        known = self.answers[("0", ())]
+        data = [x for e, v in known.items() for x in (e, ["symbol", v])]
+        answers = put(["answer_map", put(["tuple", data])])
+        table = put(["scalar_claims", [term], guards, suffixes, slots, [answers] * len(slots)])
+        frontier = {7: encode(self.vocabulary), 9: table}
+
+        def verify():
+            storage = {"types": b'[["type","ScalarProgram"],["type","BigInt"]]', "page": json.dumps(nodes).encode()}
+            graph = dict(root=table, nodes=len(nodes), page_size=128, types="types", pages=["page"])
+            return frontier_proofs(DispatchGraph(graph, storage.__getitem__), frontier, self.rows, [self.expr])
+
+        self.assertEqual([self.proof], verify())
+        guards[1], guards[2] = guards[2], guards[1]
+        with self.assertRaises(ValueError):
+            verify()
+        guards[1], guards[2] = guards[2], guards[1]
+        data[1] = ["symbol", "outside"]
+        with self.assertRaises(ValueError):
+            verify()
 
     def test_no_duplicates_from_repeated_readers(self):
         actual = expected_proofs(self.rows, [self.expr] * 3, self.vocabulary, self.answers, self.attached)
@@ -58,6 +97,37 @@ class GuardDisclosure(unittest.TestCase):
 
 
 class DispatchPageMath(unittest.TestCase):
+    def test_scalar_claim_palettes_and_answer_identity(self):
+        def view(rows):
+            storage = {"types": b'[["type","ScalarProgram"]]', "page": json.dumps(rows).encode()}
+            graph = dict(root=["ref", 1], nodes=len(rows), page_size=128, types="types", pages=["page"])
+            return DispatchGraph(graph, storage.__getitem__)
+
+        def ref(i):
+            return ["ref", i]
+
+        cells = ["x", ["symbol", "positive"], "y", ["symbol", "counterexample"]]
+        slots = [[1, i + 1, 1] for i in range(32)]
+        rows = [["scalar_claims", [ref(2)], list(map(ref, range(6, 38))), [ref(3)], slots, [ref(4)] * 32],
+                ["struct", 1, [["number", 2, "0"], ref(6)]], ["named", ["cover_only"], [True]],
+                ["answer_map", ref(5)], ["tuple", cells]]
+        rows.extend([["tuple", [i]] for i in range(32)])
+        graph = view(rows)
+        claims = list(graph.scalar_claims(ref(1)))
+        self.assertEqual(len(claims), 32)
+        self.assertEqual(claims[0], (ref(2), ref(6), dict(answers=ref(4), cover_only=True)))
+        self.assertEqual(graph.value(ref(4)), dict(x="positive", y="counterexample"))
+        for bad in (True, 0, 2, 32):
+            broken = deepcopy(rows)
+            broken[0][4][0][1] = bad
+            with self.assertRaises(ValueError):
+                list(view(broken).scalar_claims(ref(1)))
+        for bad in (cells[:-1], cells[:2] * 2, ["x", "wrong"], ["x", ["other", "outside"]]):
+            broken = deepcopy(rows)
+            broken[4][1] = bad
+            with self.assertRaises(ValueError):
+                view(broken).value(ref(4))
+
     def test_digest_pairs_keep_both_keys_and_reject_corruption(self):
         def decode(raw, slots):
             rows = [["digest_pairs", 1, "keys", slots, [["ref", 2], ["ref", 3]]], ["named"], ["named"]]

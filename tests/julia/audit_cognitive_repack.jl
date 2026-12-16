@@ -17,6 +17,34 @@ function check_feedback(data, feedback)
     length(seen)
 end
 
+# Re-read the actual factored rows, including the independently mutable
+# dictionaries, after the last measured pass. This work is not timed as packing.
+function check_columns(epoch, store)
+    tables=Any[x for (x,i) in epoch.objects if epoch.nodes[i][1] in ("scalar_work","scalar_claims")]
+    isempty(tables) && return
+    fresh=T.CognitiveEpoch()
+    root=T.pack_cognition(tables;store,epoch=fresh).root
+    encoded=T.JSON.json((;schema_version=1,types=fresh.types,nodes=fresh.nodes,root))
+    restored=T.unpack_cognition(T.parse_json(encoded);store)
+    @assert tables==restored
+    observed=IdDict{Any,Any}()
+    rows=work=claims=0
+    for (table,other) in zip(tables,restored)
+        if table isa AbstractVector
+            work+=length(table)
+            continue
+        end
+        claims+=1
+        for (k,value) in table
+            rows+=1
+            @assert get!(observed,value.answers,other[k].answers)===other[k].answers
+        end
+    end
+    @assert length(observed)==length(IdDict(v=>nothing for v in values(observed)))
+    snapshots=Set(row[2][2] for row in fresh.nodes if row[1]=="answer_map")
+    println(T.JSON.json((;claims,rows,work,mutable_maps=length(observed),patterns=length(snapshots))))
+end
+
 function profile(p, journal, feedback)
     store = T.RunStore(p)
     digest = T.read_json(journal)["manifest"]
@@ -47,6 +75,7 @@ function profile(p, journal, feedback)
                 encode_s=io.time, encode_gc=io.gctime, encode_bytes=io.bytes, size=io.value)))
             flush(stdout)
         end
+        check_columns(epoch, target)
     end
 end
 

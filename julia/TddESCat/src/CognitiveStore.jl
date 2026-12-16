@@ -166,6 +166,115 @@ function restore_digest_pairs(entry,types,store,unpack)
     return table
 end
 
+# One declaration per (program, guard) is logically required. Both the key
+# tuple and the wrapper around each answer map are immutable. Factor those
+# two products into columns, keeping every mutable descendant in the graph.
+const ScalarClaimTable = Dict{Tuple,NamedTuple}
+const ScalarClaimKey = Tuple{ScalarProgram,Tuple{Vararg{NumericAtom}}}
+const ScalarAnswerMap = Dict{String,Symbol}
+valid_scalar_suffix(v) = v isa NamedTuple &&
+    keys(v) in ((),(:numeric_cover,),(:cover_only,),(:cover_only,:numeric_cover)) &&
+    get(v,:cover_only,false) isa Bool && get(v,:numeric_cover,nothing) isa Union{Nothing,NamedTuple}
+
+function derived_scalar_suffix(suffix,key,code)
+    proof=get(suffix,:numeric_cover,nothing)
+    isnothing(proof) && return suffix
+    # Verify the entire expression first. An unfamiliar proof keeps the old
+    # representation, including any mismatched expression, for investigation.
+    !isempty(proof) && first(keys(proof))===:expression &&
+        proof.expression===(;code,ports=key[1].ports,guard=key[2]) || return nothing
+    return merge(suffix,(numeric_cover=Base.tail(proof),))
+end
+
+function packed_scalar_claims(table::ScalarClaimTable,pack)
+    n=length(table)
+    n>=32 || return nothing
+    programs=IdDict{Any,Int}()
+    guards=IdDict{Any,Int}()
+    extras=IdDict{Any,Int}()
+    indices=Vector{Int}[]
+    codes=String[]
+    for (key,claim) in table
+        key isa ScalarClaimKey && !isempty(claim) && first(keys(claim))===:answers &&
+            claim.answers isa ScalarAnswerMap && valid_scalar_suffix(Base.tail(claim)) || return nothing
+        program=get!(programs,key[1],length(programs)+1)
+        program>length(codes) && push!(codes,string(key[1].code))
+        suffix=derived_scalar_suffix(Base.tail(claim),key,codes[program])
+        isnothing(suffix) && return nothing
+        row=Int[program,get!(guards,key[2],length(guards)+1),get!(extras,suffix,length(extras)+1)]
+        push!(indices,row)
+        # No benefit if the palettes would grow as fast as the two products.
+        length(programs)+length(guards)+length(extras)<2n || return nothing
+    end
+    function palette(slots)
+        entries=Vector{Any}(undef,length(slots))
+        for (value,i) in slots
+            entries[i]=pack(value)
+        end
+        return entries
+    end
+    answers=[pack(claim.answers) for claim in values(table)]
+    return Any["scalar_claims",palette(programs),palette(guards),palette(extras),indices,answers]
+end
+
+function restore_scalar_claims(entry,unpack)
+    length(entry)==6 || error("Invalid scalar claim table")
+    n=length(entry[5])
+    n==length(entry[6]) && n>=32 || error("Invalid scalar claim count")
+    columns=map(c->[unpack(v) for v in c],entry[2:4])
+    all(v->v isa ScalarProgram,columns[1]) &&
+        all(v->v isa Tuple{Vararg{NumericAtom}},columns[2]) &&
+        all(valid_scalar_suffix,columns[3]) || error("Invalid scalar claim palette")
+    codes=[string(v.code) for v in columns[1]]
+    used=zeros(Int,3)
+    table=ScalarClaimTable()
+    for (indices,ref) in zip(entry[5],entry[6])
+        length(indices)==3 || error("Invalid scalar claim row")
+        for j in 1:3
+            k=indices[j]
+            strict_integer(k) && 1<=k<=min(used[j]+1,length(columns[j])) || error("Invalid scalar claim slot")
+            used[j]=max(used[j],k)
+        end
+        answers=unpack(ref)
+        answers isa ScalarAnswerMap || error("Invalid scalar answers")
+        key=(columns[1][indices[1]],columns[2][indices[2]])
+        suffix=columns[3][indices[3]]
+        proof=get(suffix,:numeric_cover,nothing)
+        if !isnothing(proof)
+            hasproperty(proof,:expression) && error("Duplicate scalar expression")
+            expression=(;code=codes[indices[1]],ports=key[1].ports,guard=key[2])
+            suffix=merge(suffix,(numeric_cover=merge((;expression),proof),))
+        end
+        table[key]=merge((;answers),suffix)
+    end
+    length(table)==n && used==length.(columns) || error("Incomplete scalar claim table")
+    return table
+end
+
+# A map remains its own mutable object. Only the ordered immutable contents
+# are interned in the epoch, so the next observation can split any pair.
+function scalar_answer_snapshot(table::ScalarAnswerMap)
+    cells=Vector{Union{String,Symbol}}(undef,2length(table))
+    for (i,(key,value)) in enumerate(table)
+        cells[2i-1]=key
+        cells[2i]=value
+    end
+    return Tuple(cells)
+end
+
+function restore_scalar_answers(entry,unpack)
+    length(entry)==2 || error("Invalid answer snapshot")
+    cells=unpack(entry[2])
+    cells isa Tuple && iseven(length(cells)) || error("Invalid answer columns")
+    answers=ScalarAnswerMap()
+    for j in 1:2:length(cells)
+        cells[j] isa String && cells[j+1] isa Symbol || error("Invalid answer entry")
+        answers[cells[j]]=cells[j+1]
+    end
+    2length(answers)==length(cells) || error("Duplicate answer")
+    return answers
+end
+
 Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing,stable_owners=nothing)
     nodes,types = isnothing(epoch) ? (Any[],Any[]) : (epoch.nodes,epoch.types)
     objects = isnothing(epoch) ? IdDict{Any,Int}() : epoch.objects
@@ -249,6 +358,10 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             ["struct",typeid(typeof(x)),[pack(x.rows)]]
         elseif x isa SharedReceiptClaims
             ["struct",typeid(typeof(x)),[pack(getfield(x,i)) for i in 1:fieldcount(typeof(x))]]
+        elseif x isa Vector{Tuple} && !isnothing(epoch) && length(x)>=32 && all(k->k isa ScalarClaimKey,x)
+            # Work shares both axes with the claim table but has its own order
+            # and may revisit the same pair. Never deduplicate the work list.
+            Any["scalar_work",[[pack(k[1]),pack(k[2])] for k in x]]
         elseif x isa AbstractArray
             element = eltype(x)
             data = if element === UInt8 && !isnothing(store) && length(x) >= 256
@@ -264,7 +377,13 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             # object identities and are repopulated by the ordinary evaluator.
             columns=x isa DigestPairTable && !isnothing(epoch) && !isnothing(store) ?
                 digest_pair_columns(x,store) : nothing
-            if isnothing(columns)
+            claims=x isa ScalarClaimTable && !isnothing(epoch) ? packed_scalar_claims(x,pack) : nothing
+            if !isnothing(claims)
+                claims
+            elseif x isa ScalarAnswerMap && !isnothing(epoch) && 2<=length(x)<=32
+                # Very long histories avoid specializing Julia on a large tuple.
+                Any["answer_map",pack(scalar_answer_snapshot(x))]
+            elseif isnothing(columns)
                 entries = x isa IdDict ? [] : [[pack(k),pack(v)] for (k,v) in x]
                 ["dict",typeid(typeof(x)),entries]
             else
@@ -374,6 +493,20 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             end
             shaped = reshape(raw,dims)
             entry[5] ? BitArray(shaped) : shaped
+        elseif kind == "scalar_work"
+            length(entry)==2 || error("Invalid scalar work list")
+            work=Tuple[]
+            for row in entry[2]
+                length(row)==2 || error("Invalid scalar work item")
+                key=(unpack(row[1]),unpack(row[2]))
+                key isa ScalarClaimKey || error("Invalid scalar work operands")
+                push!(work,key)
+            end
+            work
+        elseif kind == "scalar_claims"
+            restore_scalar_claims(entry,unpack)
+        elseif kind == "answer_map"
+            restore_scalar_answers(entry,unpack)
         elseif kind == "digest_pairs"
             restore_digest_pairs(entry,types,store,unpack)
         elseif kind == "dict"
