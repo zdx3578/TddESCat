@@ -1702,7 +1702,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     recursive_discovery_version isa Int && recursive_discovery_version in 0:6 ||
         error("Unknown recursive discovery contract")
     revision_service_version=get(session_contract,"revision_service_version",2)
-    revision_service_version===2 || (revision_service_version===3 && recursive_discovery_version>=6) ||
+    revision_service_version===2 || ((revision_service_version===3 || revision_service_version===4) &&
+        recursive_discovery_version>=6) ||
         error("Unknown revision service contract")
     future_distinction_version=get(session_contract,"future_distinction_version",0)
     future_distinction_version===0 || future_distinction_version===1 || error("Unknown shared-command conflict contract")
@@ -2191,7 +2192,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             if !frozen && recursive_discovery_version>=1 && !isnothing(exploration_frontier)
                 append!(proposed,delayed_history_offers(relations,obs,decision,rec.before_ref))
                 recursive_discovery_version>=2 &&
-                    append!(proposed,context_transfer_offers(relations,obs,decision,rec.before_ref))
+                    append!(proposed,context_transfer_offers(relations,obs,decision,rec.before_ref;
+                        until_observed=revision_service_version==4))
                 if recursive_discovery_version>=5
                     program=history_program_offer(relations,obs,decision,rec.before_ref,remaining)
                     isnothing(program) || push!(proposed,program)
@@ -2299,7 +2301,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing,
             compatible_service_votes,receipt_frontier_routes,action_comparison,compact_distinction,action_tradeoffs=action_comparison_version>=2,
             protect_opportunities=action_comparison && action_comparison_version==3,remaining_actions=remaining,
-            joint_service=!frozen && revision_service_version==3,
+            joint_service=!frozen && revision_service_version>=3,
             control_collection,construction_offers,window_history,preservation,preservation_feedback_version,
             coverage_service=coverage_service_version==1 && !frozen,experiment_deadline_version)
         arbitration = attach_phase_response(arbitration,phase_reader)

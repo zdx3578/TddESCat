@@ -701,7 +701,7 @@ def checked_opportunities(offers, groups, ready, arbitration):
     conflict = None
     if not eligible:
         conflict = minimal_distinction_cover(missing.values(), missing.keys())
-        if arbitration.get("revision_service_version") == 3:
+        if arbitration.get("revision_service_version") in (3, 4):
             tiers = [{d for d in labels if d.startswith(str(i) + ":")} for i in range(5)]
             tiers.insert(4, tiers[3] - (preparing - direct))
             losses = {i: [len(t & {labels[j-1] for j in lost}) for t in tiers] for i, lost in missing.items()}

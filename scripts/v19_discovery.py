@@ -187,7 +187,8 @@ def checked_suffix_offers(decision, event, receipt, visits, version, registry=No
             if (version not in (2, 3, 4, 5, 6) or p["source"] != "relation" or p["control"] is not False
                     or p["question"] != canonical(["relation", ["context_transfer", query["definition"], query["key"]]])):
                 raise ValueError("Invalid or unregistered public context experiment")
-            checked_prediction(query, event["before_ref"], p["action"], receipt, version=version)
+            checked_prediction(query, event["before_ref"], p["action"], receipt, version=version,
+                               service_version=arbitration.get("revision_service_version", 1))
             if "rebound" in query:
                 scope = canonical([query["material"]["input"], query["material"]["command"]])
                 if (registry or {}).get(scope) != (query["definition"], query["rebound"]):

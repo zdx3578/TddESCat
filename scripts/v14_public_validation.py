@@ -7389,7 +7389,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             from scripts.v19_context import checked_answer
 
             expected = checked_answer(c, row, event, prior, response, receipt, prediction, history_groups,
-                                      version=decision.get("recursive_discovery_version", 0))
+                                      version=decision.get("recursive_discovery_version", 0),
+                                      service_version=decision["task_arbitration"].get("revision_service_version", 1))
         elif source == "relation" and c["reason"] == "test_context_suffix":
             from scripts.v19_discovery import checked_suffix_answer
 
@@ -12166,7 +12167,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     if type(discovery_version) is not int or discovery_version not in (0, 1, 2, 3, 4, 5, 6):
         raise ValueError("Unknown recursive discovery contract")
     revision_service = closure_session.get("revision_service_version", 0)
-    if type(revision_service) is not int or revision_service not in (0, 3) or revision_service and discovery_version < 6:
+    if type(revision_service) is not int or revision_service not in (0, 3, 4) or revision_service and discovery_version < 6:
         raise ValueError("Unknown revision service contract")
     future_version = closure_session.get("future_distinction_version", 0)
     if (any(type(v) is not int or v not in (0, 1) for v in (joint_count_version, rebound_version, future_version))

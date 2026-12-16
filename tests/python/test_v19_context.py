@@ -23,6 +23,8 @@ class ContextTests(unittest.TestCase):
             self.assertEqual(revision_continuations(offers, {"paid"}, 2), set())
             self.assertEqual(revision_continuations(offers, {"other"}, 3), {"repair"})
             self.assertEqual(revision_continuations(offers, {"paid"}, 3), set())
+            self.assertEqual(revision_continuations(offers, {"other"}, 4), {"repair"})
+            self.assertEqual(revision_continuations(offers, {"paid"}, 4), set())
         self.assertEqual(revision_continuations([dict(probe, subject=[{}])], {"other"}, 2), set())
         with self.assertRaises(ValueError):
             revision_continuations(offers, {"other"}, True)
@@ -37,6 +39,18 @@ class ContextTests(unittest.TestCase):
         self.assertFalse(first_revision_review(rows, 1, cols, "2", ["0"], "B"))
         rows[2]["command"] = 3
         self.assertFalse(first_revision_review(rows, 1, cols, "3", ["0", "1"], "B"))
+
+    def test_only_the_executed_command_consumes_a_repaired_binding(self):
+        from scripts.v19_context import first_revision_review
+        rows = [dict(event=str(i), summary="shared", command=k)
+                for i, k in enumerate([[1, -1, -1], [3, -1, -1], [1, -1, -1], [6, 3, 5]])]
+        def review(command):
+            return first_revision_review(rows, 1, [], "3", ["0", "1"], "B", command=command)
+        self.assertTrue(review([3, -1, -1]))
+        self.assertTrue(review([6, 3, 4]))
+        self.assertFalse(review([6, 3, 5]))
+        rows[2]["summary"] = "different input"
+        self.assertTrue(review([6, 3, 5]))
 
     def test_only_the_specific_refuted_child_can_claim_a_changed_dispatch(self):
         from scripts.v19_context import revision_lineages

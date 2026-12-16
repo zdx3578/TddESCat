@@ -158,6 +158,15 @@ end
     @test !T.first_revision_review(extended,merge(review,(;expected=nothing)))
     repeated=[extended;merge(last(extended),(;before="p14",event="p15"))]
     @test !T.first_revision_review(repeated,merge(review,(;before="p15")))
+    next_review=merge(review,(;before="p15"))
+    @test T.first_revision_review(repeated,next_review;until_observed=true)
+    repeated[end]=merge(last(repeated),(;command=cmd))
+    @test !T.first_revision_review(repeated,next_review;until_observed=true)
+    clicked=merge(next_review,(;material=merge(review.material,(;command=(6,3,4)))))
+    repeated[end]=merge(last(repeated),(;command=(6,3,5)))
+    @test T.first_revision_review(repeated,clicked;until_observed=true)
+    repeated[end]=merge(last(repeated),(;command=(6,3,4)))
+    @test !T.first_revision_review(repeated,clicked;until_observed=true)
     item=(;action=Dict("id"=>1),reason="observe_new_menu")
     task=(;action=Dict("id"=>5),intent=:test_context_transfer,tests=NamedTuple[],
         reads=review.reads,obligation=review)

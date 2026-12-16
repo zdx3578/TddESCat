@@ -134,7 +134,7 @@ def check_program(cases, key, program):
     return matches.pop()
 
 
-def first_revision_review(rows, paid, columns, before, training, expected):
+def first_revision_review(rows, paid, columns, before, training, expected, *, command=None):
     """Reconstruct eligibility from the ordered prefix without using the new response."""
     if expected is None or before in training or not 0 < paid < len(rows)-1:
         return False
@@ -142,10 +142,11 @@ def first_revision_review(rows, paid, columns, before, training, expected):
         return [rows[i-c["lag"]][c["field"]] for c in columns]
     live = rows[-1]
     return before == live["event"] and not any(
-        rows[i]["summary"] == live["summary"] and key(i) == key(len(rows)-1) for i in range(paid+1, len(rows)-1))
+        rows[i]["summary"] == live["summary"] and key(i) == key(len(rows)-1)
+        and (command is None or rows[i+1]["command"] == command) for i in range(paid+1, len(rows)-1))
 
 
-def checked_prediction(query, before, action, receipt, *, version=3):
+def checked_prediction(query, before, action, receipt, *, version=3, service_version=1):
     rows = prefix(before, receipt)
     command = action_key(action)
     if (len(rows) < 3 or action["id"] not in receipt(before)[1]["available_actions"]
@@ -203,14 +204,15 @@ def checked_prediction(query, before, action, receipt, *, version=3):
     if rebound is not None:
         rebuilt["rebound"] = rebound
         if (version >= 6 and reason == "context_refuted"
-                and first_revision_review(rows, paid, columns, before, training, expected)):
+                and first_revision_review(rows, paid, columns, before, training, expected,
+                                          command=command if service_version == 4 else None)):
             rebuilt["revision_review"] = True
     if canonical(query) != canonical(rebuilt):
         raise ValueError("Context experiment does not reconstruct from the available prefix")
     return expected
 
 
-def checked_answer(contract, row, event, prior, response, receipt, prediction, groups, *, version):
+def checked_answer(contract, row, event, prior, response, receipt, prediction, groups, *, version, service_version=1):
     q = contract["question"]
     query = contract["subject"][-1]
     question = dict(kind="context_transfer", window="ordered_receipt", question=q, obligation=query)
@@ -219,7 +221,8 @@ def checked_answer(contract, row, event, prior, response, receipt, prediction, g
             or not set(query["reads"]) <= set(prediction["event_reads"])
             or q != canonical(["relation", ["context_transfer", query["definition"], query["key"]]])):
         raise ValueError("Unfrozen context prediction")
-    expected = checked_prediction(query, event["before_ref"], event["action"], receipt, version=version)
+    expected = checked_prediction(query, event["before_ref"], event["action"], receipt,
+                                  version=version, service_version=service_version)
     reading = change_readout(prior, response) if receipt_boundary(event, prior, response) == "continuous" else None
     actual = reading and reading["detail"]
     outside = outside_confirmation_sources(groups, event["event_id"], query["material"]["training"])
@@ -322,7 +325,7 @@ def experiment_report(steps):
 
 def revision_continuations(offers, eligible, version):
     """Check protection before adding expiring reviews, without trusting the reported ready list."""
-    if type(version) is not int or version not in (1, 2, 3):
+    if type(version) is not int or version not in (1, 2, 3, 4):
         raise ValueError("Unknown revision service version")
     if any((version == 1 or p["question"] in eligible) and
            (p["control"] or p["source"] == "repeat_confirmation") for p in offers):

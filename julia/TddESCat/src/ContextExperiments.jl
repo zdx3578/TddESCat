@@ -190,9 +190,10 @@ function register_context!(index,o,reason,event,revision)
     register_consumer!(index,id,origin;reads)
 end
 
-"""One review opportunity per repaired, observed key. Recompute from the
-paid prefix so a later coincidental visit cannot renew its priority."""
-function first_revision_review(rows,o)
+"""Reconstruct review eligibility from the paid prefix. A competing
+command supplies no observation of the requested transition. Earlier
+service contracts consumed the opportunity on the first matching input."""
+function first_revision_review(rows,o;until_observed=false)
     rebound=get(o,:rebound,nothing)
     m=o.material
     m.version==2 && !isnothing(rebound) && rebound.reason==:context_refuted &&
@@ -201,13 +202,14 @@ function first_revision_review(rows,o)
     !isnothing(cutoff) && cutoff<length(rows) || return false
     for i in cutoff+1:length(rows)-1
         rows[i].summary==m.input || continue
+        until_observed && rows[i+1].command!=m.command && continue
         key=Tuple(getproperty(rows[i-c.lag],Symbol(c.field)) for c in m.selected)
         key==o.key && return false
     end
     return true
 end
 
-function active_context(index,rows,command;max_work=20000)
+function active_context(index,rows,command;max_work=20000,until_observed=false)
     id=context_owner(last(rows).summary,command)
     entry=get(index.owners,id,nothing)
     if id in index.invalid || any(r->r.event in index.invalid || r.before in index.invalid,rows)
@@ -231,7 +233,7 @@ function active_context(index,rows,command;max_work=20000)
                 end
             rebound=(;prior.cutoff,prior.reason)
             obligation=merge(o,(;material=m,prior.definition,rebound))
-            if first_revision_review(rows,obligation)
+            if first_revision_review(rows,obligation;until_observed)
                 obligation=merge(obligation,(;revision_review=true))
             end
             return (;result.status,obligation)
@@ -240,7 +242,7 @@ function active_context(index,rows,command;max_work=20000)
     return result
 end
 
-function context_transfer_offers(agenda,obs,decision,before)
+function context_transfer_offers(agenda,obs,decision,before;until_observed=false)
     offers=NamedTuple[]
     rows=context_prefix(agenda,before)
     length(rows)>=3 || return offers
@@ -250,7 +252,7 @@ function context_transfer_offers(agenda,obs,decision,before)
         command=action_key(item.action)
         command in commands && first(command) in obs.available_actions || continue
         live=get(decision,:recursive_discovery_version,0)>=4
-        result=live ? active_context(agenda.transitions.dependencies,rows,command) : context_experiment(rows,command)
+        result=live ? active_context(agenda.transitions.dependencies,rows,command;until_observed) : context_experiment(rows,command)
         if result.status ∉ (:predicted,:probe)
             if live && result.status!=:no_witness
                 push!(decision.discovery_obligations,(;kind=:context_gap,before,command,
