@@ -2868,6 +2868,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 arbitration.shared_role_controls,
                 program_binding_questions=[b.question for b in arbitration.program_binding_offers],arbitration.service_index,
                 arbitration.scientific_questions,arbitration.literal_comparisons)
+            if !frozen && recursive_discovery_version>=6
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (;revision_service_version=2))
+            end
             if compatible_service_votes
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;service_vote_version=1,arbitration.ranking_ready))

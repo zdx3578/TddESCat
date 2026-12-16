@@ -316,6 +316,17 @@ def experiment_report(steps):
                 revision_lineages=revision_lineages(steps))
 
 
+def revision_continuations(offers, eligible, version):
+    """Check protection before adding expiring reviews, without trusting the reported ready list."""
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError("Unknown revision service version")
+    if any((version == 1 or p["question"] in eligible) and
+           (p["control"] or p["source"] == "repeat_confirmation") for p in offers):
+        return set()
+    return {p["question"] for p in offers if p["source"] == "relation" and p["reason"] == "test_context_transfer"
+            and p["subject"][-1].get("revision_review") is True}
+
+
 def rank_dependency(arb, *, rebound_only=False):
     """Remove the family, or only the selected rebound ticket, before reranking."""
     from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking

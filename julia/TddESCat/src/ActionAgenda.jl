@@ -982,14 +982,6 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         return false
     end
     branch_continuations=Set(p.question for p in available if continues_branch(p))
-    # A counterexample has already been paid for. The first subsequent
-    # binding can test its repair in this round, but has no control grant.
-    if !any(p->p.control || p.source==:repeat_confirmation,available)
-        for p in available
-            p.source==:relation && p.reason=="test_context_transfer" || continue
-            get(last(p.subject),:revision_review,false) && push!(branch_continuations,p.question)
-        end
-    end
     round_ready = fresh ? questions : union(active,resumed,history_continuations,branch_continuations)
     if protect_opportunities
         for p in available
@@ -999,6 +991,16 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
     end
     committed_control=any(p->p.question in round_ready && (p.control || p.source==:repeat_confirmation),available)
+    # The first binding after a counterexample may expire with this input.
+    # A control or confirmation waiting for the next round has no vote yet.
+    if !committed_control
+        for p in available
+            p.source==:relation && p.reason=="test_context_transfer" || continue
+            get(last(p.subject),:revision_review,false) || continue
+            push!(branch_continuations,p.question)
+            push!(round_ready,p.question)
+        end
+    end
     history_starts=isempty(history_continuations) && !committed_control ?
         Set(p.question for p in available if starts_history(p)) : Set{String}()
     union!(round_ready,history_starts)

@@ -161,15 +161,25 @@ end
     item=(;action=Dict("id"=>1),reason="observe_new_menu")
     task=(;action=Dict("id"=>5),intent=:test_context_transfer,tests=NamedTuple[],
         reads=review.reads,obligation=review)
-    function choose(service)
+    function choose(service;confirmation=nothing)
         T.task_arbitration(item,nothing,nothing,[task],nothing;program=false,protect_opportunities=true,
-            continuing_contact=false,conditional=false,object_probes=false,service)
+            continuing_contact=false,conditional=false,object_probes=false,service,confirmation)
     end
     round=T.ServiceRound()
     push!(round.remaining,choose(round).baseline.question)
     recheck=choose(round)
     @test recheck.choice.question in recheck.branch_continuations
     @test recheck.choice.action==task.action && !recheck.choice.control
+    confirmation=(;action=Dict("id"=>2),origin="changed")
+    waiting=choose(round;confirmation)
+    repeat=only(p for p in waiting.candidates if p.source==:repeat_confirmation)
+    @test repeat.ready && repeat.question ∉ waiting.ready
+    @test waiting.choice.question==recheck.choice.question && waiting.choice.question in waiting.branch_continuations
+    push!(round.remaining,repeat.question)
+    protected=choose(round;confirmation)
+    @test repeat.question in protected.ready
+    @test recheck.choice.question ∉ protected.branch_continuations && recheck.choice.question ∉ protected.ready
+    @test isempty(choose(T.ServiceRound();confirmation).branch_continuations)
     rows[end-1]=merge(rows[end-1],(;command=(6,2,4)))
     @test ask().status==:probe
     @test isnothing(ask().obligation.expected)

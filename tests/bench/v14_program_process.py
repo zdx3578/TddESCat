@@ -2705,13 +2705,8 @@ class Fairness:
         if "history_continuations" in arb:
             observed={q for q in self.history_pending & current.keys() if prospective_history_offer(current[q]).get("continuation")}
             verify(observed==set(arb["history_continuations"]), "History continuation lost its previous confirmed question")
-        expected.update(priority)
         continued=set(projected_continuations)
-        allow_review=not any(p["control"] or p["source"]=="repeat_confirmation" for p in offers)
         for p in offers:
-            if allow_review and p["source"]=="relation" and p["reason"]=="test_context_transfer":
-                if p["subject"][-1].get("revision_review") is True:
-                    continued.add(p["question"])
             if p["source"]=="relation" and p["reason"]=="test_conditional_history":
                 from scripts.v19_conditional_history import paid_history_continuation
                 if paid_history_continuation(p["subject"][-1],event["before_ref"]):
@@ -2756,12 +2751,16 @@ class Fairness:
                    (target is terminal or previous[1]==prep["node"]),
                    "Residual branch continuation lacks its previous confirmed question")
             continued.add(p["question"])
-        verify(continued==set(arb.get("branch_continuations",())), "A verified branch continuation lost its service slot")
-        expected.update(continued)
+        expected.update(arb.get("history_continuations", ()))
         if arb.get("action_comparison_version")==3:
             expected.update(p["question"] for p in offers if p["control"] and
                             (p.get("root_consequence") or {}).get("guaranteed") is not None and
                             p["root_consequence"]["guaranteed"] < arb["remaining_actions"])
+        from scripts.v19_context import revision_continuations
+        continued.update(revision_continuations(offers, expected | continued, arb.get("revision_service_version", 1)))
+        verify(continued==set(arb.get("branch_continuations",())), "A verified branch continuation lost its service slot")
+        expected.update(continued)
+        expected.update(priority)
         aliases=[p for p in offers if "scientific_question" in p]
         def vote_domain(p):
             return p["scientific_question"], p["comparison_scope"], offer_merit(p)

@@ -11,6 +11,20 @@ from tests.bench.v14_computation_process import canonical
 
 
 class ContextTests(unittest.TestCase):
+    def test_revision_protection_is_limited_to_current_service(self):
+        from scripts.v19_context import revision_continuations
+
+        probe = dict(question="repair", source="relation", reason="test_context_transfer",
+                     subject=[dict(revision_review=True)], control=False)
+        for source in ("repeat_confirmation", "program"):
+            offers = [probe, dict(question="paid", source=source, control=source == "program")]
+            self.assertEqual(revision_continuations(offers, {"other"}, 1), set())
+            self.assertEqual(revision_continuations(offers, {"other"}, 2), {"repair"})
+            self.assertEqual(revision_continuations(offers, {"paid"}, 2), set())
+        self.assertEqual(revision_continuations([dict(probe, subject=[{}])], {"other"}, 2), set())
+        with self.assertRaises(ValueError):
+            revision_continuations(offers, {"other"}, True)
+
     def test_first_review_recomputes_the_repaired_key_and_cutoff(self):
         from scripts.v19_context import first_revision_review
         rows = [dict(event=str(i), summary="shared", command=k) for i, k in enumerate([1, 2, 1, 3])]
