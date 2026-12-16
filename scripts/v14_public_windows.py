@@ -1030,7 +1030,16 @@ def public_window_summary(report):
         if work := w.get("scalar_work"):
             lines.append(f'  初次候选排序中核验 {work["requests"]} 次标量请求，求值 {work["evaluations"]} 次，'
                          f'共享 {work["hits"]} 次，其中来源和读者均关联本次声明 {work["paired_bound_hits"]} 次。'
-                         f'未计入核验的额外请求 {work["bypassed"]} 次。')
+                         f'逐项复算样本外另有 {work["bypassed"]} 次请求。')
+            if detail := work.get("verified_work"):
+                scalar, meter, ranking = (detail[k] for k in ("physical", "projection", "competition"))
+                lines.append(f'  有完整计数的 {detail["rankings"]} 次排序共请求算术 {scalar["calls"]} 次，'
+                             f'实际求值 {scalar["evaluations"]} 次，含复核 {scalar["checks"]} 次，'
+                             f'省去 {scalar["saved"]} 次求值。逐项复算了 {detail["replayed"]} 条请求。')
+                lines.append(f'  计量投影覆盖 {meter["covered"]}/{meter["requests"]} 次角色读取，'
+                             f'其中复用 {meter["reused"]} 次，拒用模板 {meter["rejected"]} 个。'
+                             f'在 {ranking["candidates"]} 个候选上比较 {ranking["total"]} 条声明，'
+                             f'逐定义展开 {ranking["expanded"]} 条，延后 {ranking["deferred"]} 条。')
         if reads := w.get("numeric_followups"):
             lines.append(f'  后续检验 {reads["definitions"]} 个修订定义，涉及 {reads["queries"]} 条数值查询，'
                          f'支持 {reads["supported"]}、反驳 {reads["refuted"]}、未判明 {reads["unread"]}，'

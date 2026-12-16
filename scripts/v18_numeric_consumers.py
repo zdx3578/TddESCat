@@ -76,6 +76,23 @@ def scalar_totals(work):
     fields = ("requests", "hits", "evaluations", "bypassed", "bound_requests", "bound_hits",
               "paired_bound_hits", "declared_queries", "projection_ns", "evaluation_ns", "maintenance_ns", "wall_ns")
     result = {k: sum(row[k] for row in work) for k in fields}
+    measured = [w for w in work if w.get("version") == 2]
+    if measured:
+        # Per-call totals include work outside the replay sample. No reuse
+        # credit carries over to another frame, ranking or window.
+        def totals(rows, keys):
+            return {key: sum(r[key] for r in rows) for key in keys}
+
+        competitors = [candidate for row in measured for candidate in row["competition"]]
+        result["verified_work"] = dict(
+            rankings=len(measured), replayed=sum(row["replayed"] for row in measured),
+            physical=totals([w["physical"] for w in measured],
+                            ("calls", "evaluations", "reused", "checks", "saved", "aliases", "unshared")),
+            projection=totals([w["projection"] for w in measured],
+                              ("requests", "covered", "templates", "verified", "rejected", "reused")),
+            routes=dict(Counter(w["route"] for w in measured)),
+            competition=dict(candidates=len(competitors),
+                             **totals(competitors, ("total", "expanded", "deferred", "disputed"))))
     return dict(result, rankings=len(work), nonempty=sum(bool(w["requests"]) for w in work))
 
 

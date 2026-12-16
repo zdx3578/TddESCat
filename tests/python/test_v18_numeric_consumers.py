@@ -31,3 +31,21 @@ class ConsumerAccounting(unittest.TestCase):
                     maintenance_ns=1, wall_ns=12)
         measured = scalar_totals([task, task, dict.fromkeys(task, 0)])
         self.assertEqual(measured, dict(rankings=3, nonempty=2, **{k: v*2 for k, v in task.items()}))
+
+    def test_window_separates_replay_sample_from_measured_cost_and_candidates(self):
+        task = dict(requests=4, hits=1, evaluations=3, bypassed=1, bound_requests=2, bound_hits=1,
+                    paired_bound_hits=0, declared_queries=5, projection_ns=3, evaluation_ns=8,
+                    maintenance_ns=1, wall_ns=12)
+        measured = dict(task, version=2, replayed=4, route="verified_projection",
+                        physical=dict(calls=5, evaluations=4, reused=2, checks=1, saved=1, aliases=1, unshared=0),
+                        projection=dict(requests=6, covered=5, templates=2, verified=1, rejected=0, reused=4),
+                        competition=[dict(total=24, expanded=4, deferred=20, disputed=2)])
+        mixed = scalar_totals([task, measured, measured])
+        self.assertEqual(mixed["rankings"], 3)
+        actual = mixed["verified_work"]
+        self.assertEqual((actual["rankings"], actual["replayed"]), (2, 8))
+        self.assertEqual(actual["routes"], {"verified_projection": 2})
+        self.assertEqual(actual["physical"]["evaluations"], 8)
+        self.assertEqual(actual["physical"]["saved"], 2)
+        self.assertEqual(actual["projection"]["reused"], 8)
+        self.assertEqual(actual["competition"], dict(candidates=2, total=48, expanded=8, deferred=40, disputed=4))
