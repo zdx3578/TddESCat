@@ -199,6 +199,14 @@ class QueryCostTests(unittest.TestCase):
         self.assertEqual(report["non_product_count_queries"], 0)
         self.assertTrue(report["ranking_total_matches"])
         self.assertEqual(report["ranking"]["projection"], forecast["projection"])
+        other = dict(action=[2, -1, -1], total=90, expanded=12, deferred=78)
+        row["scalar_ranking"]["competition"].append(other)
+        all_votes = declaration_pressure(row)["all_candidates"]
+        self.assertEqual((all_votes["selected"], all_votes["other_candidates"], all_votes["total"]), (8, 90, 98))
+        self.assertEqual((all_votes["bodies"], all_votes["aliases"]), (92, 6))
+        self.assertEqual(all_votes["largest"]["action"], other["action"])
+        self.assertEqual((all_votes["expanded"], all_votes["deferred"]), (14, 84))
+        row["scalar_ranking"]["competition"].pop()
         grid["occupied"] = 7
         self.assertEqual(declaration_pressure(row)["count_products"], [])
         self.assertEqual(declaration_pressure(row)["non_product_count_queries"], 8)
@@ -206,6 +214,7 @@ class QueryCostTests(unittest.TestCase):
         self.assertFalse(declaration_pressure(row)["ranking_total_matches"])
         row["action"]["id"] = 2
         self.assertNotIn("ranking", declaration_pressure(row))
+        self.assertIsNone(declaration_pressure(row)["all_candidates"]["other_candidates"])
 
     def test_checkpoint_traversal_is_bound_to_digest_phase_and_watermark(self):
         import hashlib

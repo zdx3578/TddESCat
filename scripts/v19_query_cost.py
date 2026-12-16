@@ -286,6 +286,25 @@ def checkpoint_profile(public, event):
     return result
 
 
+def candidate_pressure(ranking, action):
+    """Count the logical rows consumed by ranking, including discarded candidates."""
+    from scripts.v18_scalar_work import action_key
+    votes = ranking.get("competition", ())
+    picked = [v for v in votes if tuple(v["action"]) == action_key(action)]
+    selected = picked[0] if len(picked) == 1 else None
+    total = sum(v["total"] for v in votes)
+    projected = [v["projection"] for v in votes if v.get("projection")]
+    aliases = sum(p["aliases"] for p in projected)
+    unseen = None if selected is None else total - selected["total"]
+    peak = max(votes, key=lambda v: v["total"], default=None)
+    return dict(candidates=len(votes), total=total, bodies=total-aliases, aliases=aliases,
+                expanded=sum(v["expanded"] for v in votes), deferred=sum(v["deferred"] for v in votes),
+                selected=None if selected is None else selected["total"], other_candidates=unseen,
+                largest=None if peak is None else dict(action=peak["action"], total=peak["total"]),
+                projection_rows_verified=sum(p.get("verified", 0) for p in projected),
+                projection_rows_reused=sum(p.get("reused_rows", 0) for p in projected))
+
+
 def declaration_pressure(row):
     """Identify a candidate for factorization without folding different evidence or grants."""
     from scripts.v18_scalar_work import action_key
@@ -304,6 +323,8 @@ def declaration_pressure(row):
                    observable_binding_values=row.get("channel_operand_binding_values"),
                    source_sets=row.get("distinct", {}).get("reads"))
     ranking = row.get("scalar_ranking", {})
+    if "competition" in ranking:
+        results["all_candidates"] = candidate_pressure(ranking, row["action"])
     matched = [p for p in ranking.get("competition", ()) if tuple(p["action"]) == action_key(row["action"])]
     if len(matched) == 1:
         forecast = matched[0]
@@ -343,6 +364,9 @@ def diagnose_expansion(rows):
         elif motion["destination"] is not None and motion["landing"] is None:
             review.append("inspect_missing_spatial_feedback")
         pressure = declaration_pressure(row)
+        candidates = pressure.get("all_candidates", {})
+        if candidates.get("selected") is not None and candidates["largest"]["total"] > candidates["selected"]:
+            review.append("inspect_larger_unselected_candidates")
         ranking = pressure.get("ranking", {})
         projection = ranking.get("projection")
         if projection and projection["aliases"] > projection["bodies"]:
@@ -399,7 +423,32 @@ def cost_row(public, row, *, groups=None, predecessors=None):
                 scalar_ranking=dict(stream, bypassed=work["bypassed"]), **counts)
 
 
-def profile(public, *, steps=None):
+def ranking_profile(public, progress, actions):
+    """Use the committed action receipts, without decoding declaration or verdict columns."""
+    rows = []
+    for step, row in enumerate(actions, 1):
+        evidence = row["evidence"]
+        name = row["command"] + ".json"
+        decision = json.loads(verified_bytes(public, Path("decisions") / name, evidence["decision_sha256"]))
+        work = decision["scalar_work"]
+        if (work["before"] != row["before"] or decision["action"] != evidence["action"] or
+                decision["command_id"] != row["command"]):
+            raise ValueError("Ranking differs from committed action")
+        stream = check_scalar_stream(work["rows"], work["version"])
+        ranking = check_scalar_summary(work, stream)
+        if "competition" not in ranking:
+            raise ValueError("No candidate accounting for this execution")
+        counts = candidate_pressure(ranking, evidence["action"])
+        rows.append(dict(step=step, event=row["event"], decision_sha256=evidence["decision_sha256"],
+                         action=evidence["action"], decision_seconds=decision["decision_seconds"],
+                         timing_seconds=decision["timing_seconds"], candidates=counts, physical=ranking["physical"],
+                         checkpoints=checkpoint_profile(public, row["event"])))
+    return dict(version=1, scope="committed_ranking_only", manifest=progress["receipt_verification"]["manifest"],
+                profiled_actions=len(rows), candidate_rows=sum(x["candidates"]["total"] for x in rows),
+                peak_step=max(rows, key=lambda x: x["candidates"]["total"])["step"], actions=rows)
+
+
+def profile(public, *, steps=None, ranking_only=False):
     progress = live_cognitive_progress(public, verify_receipts=True)
     if progress is None or not progress["committed_counts_match"]:
         raise ValueError("No consistent committed receipt snapshot")
@@ -408,6 +457,8 @@ def profile(public, *, steps=None):
         steps = len(actions)
     if not 0 < steps <= len(actions) or any(a["source"] != "committed_verdict" for a in actions[:steps]):
         raise ValueError("Requested actions lack committed verdicts")
+    if ranking_only:
+        return ranking_profile(public, progress, actions[:steps])
     groups = GroupEvidence()
     rows, predecessors = [], {}
     resets = iter(progress["confirmed_resets"])
@@ -432,8 +483,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--public", required=True, type=Path)
     parser.add_argument("--steps", type=int)
+    parser.add_argument("--ranking-only", action="store_true", help="Inspect candidate work without a per-claim audit")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    result = profile(args.public, steps=args.steps)
+    result = profile(args.public, steps=args.steps, ranking_only=args.ranking_only)
     args.output.write_text(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
-    print(result["profiled_actions"], result["queries"])
+    print(result["profiled_actions"], result["candidate_rows" if args.ranking_only else "queries"])
