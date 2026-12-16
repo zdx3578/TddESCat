@@ -1,0 +1,586 @@
+{
+  "verified_through_step_8": {
+    "scope": "audited_public_prefix",
+    "game": "ls20-9607627b",
+    "through": {
+      "event": "e-e29b81cbbd9e192b-c000000010",
+      "manifest": "753cfd2ce1c79e0621ffcb047f1196bb1fa323feafecc6fdff91a0dc920e763c",
+      "sequence": 10
+    },
+    "provenance": {
+      "implementation_commit": "0d48d21de032616e97bd3c865b70b24310f12e4e",
+      "solver_source_sha256": "74f4f05dd796b1dd29ce6fbe737cae6bda068955cfe2946731eef757a8882b37",
+      "config_sha256": "3c025c4d1d19d65bcf11af3a9b555bb018ff8514fefc5ba029d86c5e49b1addd",
+      "launch_identity": "verified"
+    },
+    "resets": 1,
+    "windows": [
+      {
+        "start": 1,
+        "end": 5,
+        "publication": "committed",
+        "adjudicated": 5,
+        "discovery": {
+          "learning": "insufficient_sources",
+          "sources": [],
+          "control": {
+            "tasks": 0,
+            "results": {},
+            "generation": {},
+            "comparison": [],
+            "rewrite": {},
+            "same_recovery": 0,
+            "rewritten_work": 0
+          },
+          "menu": {
+            "tasks": 5,
+            "results": {
+              "reuse_available": 5
+            },
+            "generation": {
+              "not_triggered": 5
+            },
+            "comparison": [],
+            "rewrite": {},
+            "same_recovery": 0,
+            "rewritten_work": 0
+          },
+          "context_gaps": {},
+          "joint_plans": {},
+          "conditional_tests": 0,
+          "settlements": {}
+        }
+      },
+      {
+        "start": 6,
+        "end": 8,
+        "publication": "not_due",
+        "adjudicated": 3,
+        "discovery": {}
+      }
+    ],
+    "state": "NOT_FINISHED",
+    "win": false,
+    "recorded_categories": 0,
+    "read_only_categories": {
+      "actions": 8,
+      "phases": 8,
+      "status": {
+        "initial": 1,
+        "new_input": 5,
+        "repeated": 2
+      },
+      "readout_classes": 5,
+      "by_command": {
+        "1": 3,
+        "2": 3,
+        "3": 1,
+        "4": 1
+      },
+      "observations": [
+        {
+          "version": 1,
+          "unit": "a6ad30163f6ce03537001d7f47e1dd0350746a8ab74c140ecb4c9802296c227b",
+          "source": "e-e29b81cbbd9e192b-c000000002",
+          "target": "e-e29b81cbbd9e192b-c000000003",
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "boundary": "continuous",
+          "phases": 1,
+          "summary": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+          "detail": "3f8fbdf61a3253c453836101dc85fdcfa905f7c46001ecc8395c30765a5c6029",
+          "start": "e-e29b81cbbd9e192b-c000000002",
+          "length": 1,
+          "path": "811c7300805e1a9c63aa161865f154f73a8958e25fa4d1b490fba89b07b99a6b",
+          "status": "initial"
+        },
+        {
+          "version": 1,
+          "unit": "c8900d320e076f1df5fd358dcff1f711a60291d86b54cc615fb449d9e9aec568",
+          "source": "e-e29b81cbbd9e192b-c000000003",
+          "target": "e-e29b81cbbd9e192b-c000000004",
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "boundary": "continuous",
+          "phases": 1,
+          "summary": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+          "detail": "3b62e0705f6c5b6b7ef8c4e08b990e97a196bfb65467f12cbd1abe60a937d566",
+          "start": "e-e29b81cbbd9e192b-c000000002",
+          "length": 2,
+          "path": "8a71573104ef4b75d4f63b63dd54f35bf4def74c5eca13ff73c5f48e8c56bd5f",
+          "input": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+          "events": [
+            "e-e29b81cbbd9e192b-c000000004"
+          ],
+          "status": "new_input",
+          "columns": [],
+          "key": [],
+          "class_id": "d22ff43697827f8273b022a46da2f081f8283e5c17f6f561fe12646eb7dca22a"
+        },
+        {
+          "version": 1,
+          "unit": "9ba0098117304ff11fcd2f23c50aca409f9ffddecf2542ad856adc295a79fed1",
+          "source": "e-e29b81cbbd9e192b-c000000004",
+          "target": "e-e29b81cbbd9e192b-c000000005",
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "boundary": "continuous",
+          "phases": 1,
+          "summary": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+          "detail": "3f8fbdf61a3253c453836101dc85fdcfa905f7c46001ecc8395c30765a5c6029",
+          "start": "e-e29b81cbbd9e192b-c000000002",
+          "length": 3,
+          "path": "585e98375e3af9b6b4442a53cb5927877940479d16c63a86caa8210763ff4385",
+          "input": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+          "events": [
+            "e-e29b81cbbd9e192b-c000000005"
+          ],
+          "status": "new_input",
+          "columns": [],
+          "key": [],
+          "class_id": "fbad963f7d84a8e562e4c34e792e41df93bd53030d81edc967308baea2b5563c"
+        },
+        {
+          "version": 1,
+          "unit": "3e91c7448f1a820ed09dfcbf54c22d78a58c570b4db8adc01d6b96b1fa2260b0",
+          "source": "e-e29b81cbbd9e192b-c000000005",
+          "target": "e-e29b81cbbd9e192b-c000000006",
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "boundary": "continuous",
+          "phases": 1,
+          "summary": "f57cd79aa8794e5943a2397e13e718fa58dd216efd6c82c80c9e4274f5574aea",
+          "detail": "892003ef86f0161b569e6ef4355630e191723335e2f418a83d64f01d43b9b282",
+          "start": "e-e29b81cbbd9e192b-c000000002",
+          "length": 4,
+          "path": "5689897da1e34e1ac78bdf4c0e54d3e6895372ee7c04492cfe2b1c302f2bab73",
+          "input": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+          "events": [
+            "e-e29b81cbbd9e192b-c000000006"
+          ],
+          "status": "new_input",
+          "columns": [],
+          "key": [],
+          "class_id": "7475d434738ef4d24b16144a332af8dc1e7265a9c72172b0701ba082d27e3175"
+        },
+        {
+          "version": 1,
+          "unit": "c35cb2a2dabc7f2ffd8c3c63803e12d64d4af1c4dfa7a97924463ede338132ab",
+          "source": "e-e29b81cbbd9e192b-c000000006",
+          "target": "e-e29b81cbbd9e192b-c000000007",
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "boundary": "continuous",
+          "phases": 1,
+          "summary": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+          "detail": "3f8fbdf61a3253c453836101dc85fdcfa905f7c46001ecc8395c30765a5c6029",
+          "start": "e-e29b81cbbd9e192b-c000000002",
+          "length": 5,
+          "path": "4c413205db7c8c4f25193bc3d58303ad49ef77d33d118f73c678627a6ab91769",
+          "input": "f57cd79aa8794e5943a2397e13e718fa58dd216efd6c82c80c9e4274f5574aea",
+          "events": [
+            "e-e29b81cbbd9e192b-c000000007"
+          ],
+          "status": "new_input",
+          "columns": [],
+          "key": [],
+          "class_id": "288bb696dcdc828f3c4242a3cd474eedbd2d1ce71ac75c2a6226494eb02e21bb"
+        },
+        {
+          "version": 1,
+          "unit": "c0ec8753256eba27cac4e153ea3fcefe19840d52def92efd27d7becb628905d0",
+          "source": "e-e29b81cbbd9e192b-c000000007",
+          "target": "e-e29b81cbbd9e192b-c000000008",
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "boundary": "continuous",
+          "phases": 1,
+          "summary": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+          "detail": "3b62e0705f6c5b6b7ef8c4e08b990e97a196bfb65467f12cbd1abe60a937d566",
+          "start": "e-e29b81cbbd9e192b-c000000002",
+          "length": 6,
+          "path": "cda8e60f39b0b955ece3c309e2d0b811df9262d8b94a3b0a8df52df650168d74",
+          "input": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+          "events": [
+            "e-e29b81cbbd9e192b-c000000004",
+            "e-e29b81cbbd9e192b-c000000008"
+          ],
+          "status": "repeated",
+          "columns": [],
+          "key": [],
+          "class_id": "d22ff43697827f8273b022a46da2f081f8283e5c17f6f561fe12646eb7dca22a"
+        },
+        {
+          "version": 1,
+          "unit": "cc333e0e83d03229d321918e402bd65c2a0cb2720f062d94d49d94f4bd651f0b",
+          "source": "e-e29b81cbbd9e192b-c000000008",
+          "target": "e-e29b81cbbd9e192b-c000000009",
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "boundary": "continuous",
+          "phases": 1,
+          "summary": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+          "detail": "59308d17aebd681a8a0bb2189feae77ec3e77c95a864fbebbd6dc127a50783fe",
+          "start": "e-e29b81cbbd9e192b-c000000002",
+          "length": 7,
+          "path": "f34092b7673fbd062852091c7df0de00a6b03295fe575c568c1d50135258c16c",
+          "input": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+          "events": [
+            "e-e29b81cbbd9e192b-c000000009"
+          ],
+          "status": "new_input",
+          "columns": [],
+          "key": [],
+          "class_id": "ee4d8f8809418035c0264acb27cdb7badc93dec6a57b4d4eda5059b06fa19954"
+        },
+        {
+          "version": 1,
+          "unit": "b08ac7d1daced6707645395cfd9b02e0ed30546e35cc9b3ac87d78cea5ee107b",
+          "source": "e-e29b81cbbd9e192b-c000000009",
+          "target": "e-e29b81cbbd9e192b-c000000010",
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "boundary": "continuous",
+          "phases": 1,
+          "summary": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+          "detail": "3b62e0705f6c5b6b7ef8c4e08b990e97a196bfb65467f12cbd1abe60a937d566",
+          "start": "e-e29b81cbbd9e192b-c000000002",
+          "length": 8,
+          "path": "97afe7a1618cbeff6a8387914c3ed8abad643aceaea1d4957e142bbf4f96a378",
+          "input": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+          "events": [
+            "e-e29b81cbbd9e192b-c000000004",
+            "e-e29b81cbbd9e192b-c000000008",
+            "e-e29b81cbbd9e192b-c000000010"
+          ],
+          "status": "repeated",
+          "columns": [],
+          "key": [],
+          "class_id": "d22ff43697827f8273b022a46da2f081f8283e5c17f6f561fe12646eb7dca22a"
+        }
+      ]
+    },
+    "context_experiments": {
+      "offers": 10,
+      "served": 2,
+      "selected": 2,
+      "rank_tests": 4,
+      "command_changes": 1,
+      "rankings": [
+        {
+          "event": "e-e29b81cbbd9e192b-c000000010",
+          "status": "compared",
+          "actual": {
+            "action": {
+              "id": 2
+            },
+            "question": "6399a2c66a261e38898b3dde3d31004bcd6f9b1bdc9571d1d2cf00072cdd0f70",
+            "reason": "test_context_transfer",
+            "scope": "a9c3cc1e335c5495f66789f4d0b1b44169ad5c2ba6446aa302933bdfb02d8e11"
+          },
+          "without_context": {
+            "action": {
+              "id": 3
+            },
+            "question": "70ef851fde5c6a90fdf328b411061885230b0adc82d8dc279ce5717f81a9524a",
+            "reason": "test_endpoint_transform",
+            "scope": "bc5f0590bdd9b5c17f05021619ccf38c7372bcb1711ddc2779fd8091cea9c3e7"
+          },
+          "command_changed": true,
+          "leader_changed": true,
+          "scope_changed": true
+        }
+      ],
+      "outcomes": {
+        "not_served": 8,
+        "context_supported": 2
+      },
+      "repeated_bindings": 1,
+      "same_definition": 1,
+      "measured": 0,
+      "rebound_rankings": [
+        {
+          "event": "e-e29b81cbbd9e192b-c000000010",
+          "status": "compared",
+          "actual": {
+            "action": {
+              "id": 2
+            },
+            "question": "6399a2c66a261e38898b3dde3d31004bcd6f9b1bdc9571d1d2cf00072cdd0f70",
+            "reason": "test_context_transfer",
+            "scope": "a9c3cc1e335c5495f66789f4d0b1b44169ad5c2ba6446aa302933bdfb02d8e11"
+          },
+          "without_rebound": {
+            "action": {
+              "id": 1
+            },
+            "question": "52ef09bfd734bd2aa4f1912f843db4e15339338c974765b951aa67a1d5ae4558",
+            "reason": "test_context_transfer",
+            "scope": "f0150e98778a6a7b517452ac34fc25f243c9ba54192c577a9ea4131e32ed5261"
+          },
+          "command_changed": true,
+          "leader_changed": true,
+          "scope_changed": true
+        }
+      ],
+      "rebound_command_changes": 1,
+      "rebound": 1,
+      "repaired_rebound": 0,
+      "refined": 0,
+      "observations": [
+        {
+          "event": "e-e29b81cbbd9e192b-c000000008",
+          "scope": "d6f78dd4a80601dada767e7e7a845ca5c299634c68429fc6fb4e109ba6c67df7",
+          "definition": "be8036d2ac1bd2ce2f068d1c2a505f2687a68eeb17ec696bb62c599d17005d34",
+          "before": "e-e29b81cbbd9e192b-c000000007",
+          "lead_command": [
+            1,
+            -1,
+            -1
+          ],
+          "prior_full_context_visits": 0,
+          "witnesses": [
+            {
+              "lead": "e-e29b81cbbd9e192b-c000000003",
+              "response": "e-e29b81cbbd9e192b-c000000004",
+              "command": [
+                1,
+                -1,
+                -1
+              ],
+              "same_detail": true
+            }
+          ],
+          "deletion": [],
+          "binding": "39fcd8f821063b12d6989d79f808370e5451ade1ccb630d83aed29f142737bc8",
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "expected": "3b62e0705f6c5b6b7ef8c4e08b990e97a196bfb65467f12cbd1abe60a937d566",
+          "columns": [],
+          "training_cases": 1,
+          "selected": true,
+          "outcome": "context_supported",
+          "reuse": "first_binding",
+          "previous_dispatch": null,
+          "after_refutation": false
+        },
+        {
+          "event": "e-e29b81cbbd9e192b-c000000010",
+          "scope": "d6f78dd4a80601dada767e7e7a845ca5c299634c68429fc6fb4e109ba6c67df7",
+          "definition": "be8036d2ac1bd2ce2f068d1c2a505f2687a68eeb17ec696bb62c599d17005d34",
+          "before": "e-e29b81cbbd9e192b-c000000009",
+          "lead_command": [
+            4,
+            -1,
+            -1
+          ],
+          "prior_full_context_visits": 0,
+          "witnesses": [
+            {
+              "lead": "e-e29b81cbbd9e192b-c000000003",
+              "response": "e-e29b81cbbd9e192b-c000000004",
+              "command": [
+                1,
+                -1,
+                -1
+              ],
+              "same_detail": false
+            }
+          ],
+          "deletion": [],
+          "rebound": {
+            "cutoff": "e-e29b81cbbd9e192b-c000000008",
+            "reason": "context_supported"
+          },
+          "binding": "39fcd8f821063b12d6989d79f808370e5451ade1ccb630d83aed29f142737bc8",
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "expected": "3b62e0705f6c5b6b7ef8c4e08b990e97a196bfb65467f12cbd1abe60a937d566",
+          "columns": [],
+          "training_cases": 1,
+          "selected": true,
+          "outcome": "context_supported",
+          "reuse": "same_definition",
+          "previous_dispatch": "e-e29b81cbbd9e192b-c000000008",
+          "after_refutation": false
+        }
+      ]
+    }
+  },
+  "step_9_context_check": {
+    "event": "e-e29b81cbbd9e192b-c000000011",
+    "decision": "45f259c2c6500dcae15b728d0bf5abb40ac7ff8022c18a0fec9e648190e44a58",
+    "response": "80a52aa8faa555a59a7f8940e5f3047e5d6098bbc2168640216eb6911a2e93ca",
+    "query": {
+      "before": "e-e29b81cbbd9e192b-c000000010",
+      "definition": "4640e9c4005b04458a7ddeab29e102756fe6df1457cecea9a6eab75326465a6f",
+      "material": {
+        "version": 1,
+        "span": 16,
+        "input": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "width": 2,
+        "selected": [],
+        "cases": [
+          {
+            "lead": "e-e29b81cbbd9e192b-c000000005",
+            "event": "e-e29b81cbbd9e192b-c000000006",
+            "key": [],
+            "answer": "892003ef86f0161b569e6ef4355630e191723335e2f418a83d64f01d43b9b282"
+          }
+        ],
+        "training": [
+          "e-e29b81cbbd9e192b-c000000002",
+          "e-e29b81cbbd9e192b-c000000003",
+          "e-e29b81cbbd9e192b-c000000004",
+          "e-e29b81cbbd9e192b-c000000005",
+          "e-e29b81cbbd9e192b-c000000006"
+        ],
+        "program": null
+      },
+      "key": [],
+      "expected": "892003ef86f0161b569e6ef4355630e191723335e2f418a83d64f01d43b9b282",
+      "reads": [
+        "e-e29b81cbbd9e192b-c000000002",
+        "e-e29b81cbbd9e192b-c000000003",
+        "e-e29b81cbbd9e192b-c000000004",
+        "e-e29b81cbbd9e192b-c000000005",
+        "e-e29b81cbbd9e192b-c000000006",
+        "e-e29b81cbbd9e192b-c000000007",
+        "e-e29b81cbbd9e192b-c000000008",
+        "e-e29b81cbbd9e192b-c000000009",
+        "e-e29b81cbbd9e192b-c000000010"
+      ]
+    },
+    "observed": {
+      "definition": "4640e9c4005b04458a7ddeab29e102756fe6df1457cecea9a6eab75326465a6f",
+      "actual": "aa795edc049649f1cda5268cd0d95e9fe7f98c0dee3d9c9dd67aac8ea6f166d5",
+      "outside": true,
+      "revision": {
+        "retired": "4640e9c4005b04458a7ddeab29e102756fe6df1457cecea9a6eab75326465a6f",
+        "cutoff": "e-e29b81cbbd9e192b-c000000011",
+        "status": "refined",
+        "definition": "aed4e3b36503f26355145b7c6a8582b17f83e96c29266a8d949ece1dd78943a1",
+        "material": {
+          "version": 1,
+          "span": 16,
+          "input": "303efef8c8b6df823f48fd44d65a5c4346cba2a8554bb8d75a7303ac6c0147c6",
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "width": 2,
+          "selected": [
+            {
+              "lag": 0,
+              "field": "command"
+            }
+          ],
+          "cases": [
+            {
+              "lead": "e-e29b81cbbd9e192b-c000000005",
+              "event": "e-e29b81cbbd9e192b-c000000006",
+              "key": [
+                [
+                  1,
+                  -1,
+                  -1
+                ]
+              ],
+              "answer": "892003ef86f0161b569e6ef4355630e191723335e2f418a83d64f01d43b9b282"
+            },
+            {
+              "lead": "e-e29b81cbbd9e192b-c000000010",
+              "event": "e-e29b81cbbd9e192b-c000000011",
+              "key": [
+                [
+                  2,
+                  -1,
+                  -1
+                ]
+              ],
+              "answer": "aa795edc049649f1cda5268cd0d95e9fe7f98c0dee3d9c9dd67aac8ea6f166d5"
+            }
+          ],
+          "training": [
+            "e-e29b81cbbd9e192b-c000000002",
+            "e-e29b81cbbd9e192b-c000000003",
+            "e-e29b81cbbd9e192b-c000000004",
+            "e-e29b81cbbd9e192b-c000000005",
+            "e-e29b81cbbd9e192b-c000000006",
+            "e-e29b81cbbd9e192b-c000000007",
+            "e-e29b81cbbd9e192b-c000000008",
+            "e-e29b81cbbd9e192b-c000000009",
+            "e-e29b81cbbd9e192b-c000000010",
+            "e-e29b81cbbd9e192b-c000000011"
+          ],
+          "program": {
+            "atoms": [
+              {
+                "port": 1,
+                "value": [
+                  2,
+                  -1,
+                  -1
+                ]
+              }
+            ],
+            "programs": [
+              {
+                "answer": "892003ef86f0161b569e6ef4355630e191723335e2f418a83d64f01d43b9b282",
+                "groups": [
+                  [
+                    1
+                  ]
+                ]
+              },
+              {
+                "answer": "aa795edc049649f1cda5268cd0d95e9fe7f98c0dee3d9c9dd67aac8ea6f166d5",
+                "groups": [
+                  [
+                    1
+                  ]
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
