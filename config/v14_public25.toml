@@ -16,7 +16,7 @@ one_inflight_per_guid = true
 post_retry = false
 redirect = false
 memory_enforcement = "native_process"
-solver_heap_hint_bytes = 1342177280
+# Leave Julia's GC target adaptive. A deployment may set solver_heap_hint_bytes.
 learning_memory_bytes = 6442450944
 
 [learning]

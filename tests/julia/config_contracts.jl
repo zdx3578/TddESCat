@@ -3,6 +3,9 @@ using TddESCat
 
 root = normpath(joinpath(@__DIR__, "../.."))
 @testset "Run configuration" begin
+    native = load_run_config(joinpath(root, "config/v14_public25.toml"))
+    @test native.execution["memory_enforcement"] == "native_process"
+    @test !haskey(native.execution, "solver_heap_hint_bytes")
     cfg = load_run_config(joinpath(root, "config/real_public.toml"))
     @test cfg.run_root == joinpath(TddESCat.runtime_home(root), "runs")
     @test cfg.environment["credentials_file"] == joinpath(root, "config/secrets.local.toml")
@@ -11,6 +14,14 @@ root = normpath(joinpath(@__DIR__, "../.."))
     mktempdir() do folder
         path = joinpath(folder, "agent.toml")
         base = read(joinpath(root, "config/bench_agent.toml"), String)
+        for hint in (0, 1342177280)
+            write(path,replace(base,"[execution]"=>"[execution]\nsolver_heap_hint_bytes = $hint"))
+            if hint==0
+                @test_throws ArgumentError load_run_config(path)
+            else
+                @test load_run_config(path).execution["solver_heap_hint_bytes"]==hint
+            end
+        end
         for (before, after) in (("schema_version = 2", "schema_version = 1"),
                 ("memory_enforcement = \"cooperative\"", "memory_enforcement = \"cgroup_v2\""),
                 ("post_retry = false", "post_retry = true"),

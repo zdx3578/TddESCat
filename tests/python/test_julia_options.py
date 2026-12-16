@@ -56,6 +56,12 @@ class NativeJuliaOptions(unittest.TestCase):
             return _solver_arguments(Path("."), {"julia": {"executable": "julia"}},
                                      "agent.toml", Path("public"), dict(execution=execution), recovery=False)
         self.assertFalse(any(str(arg).startswith("--optimize=") for arg in flags()))
+        self.assertFalse(any(str(arg).startswith("--heap-size-hint=") for arg in flags()))
+        command = flags(solver_heap_hint_bytes=1342177280)
+        self.assertLess(command.index("--heap-size-hint=1342177280"), command.index("--startup-file=no"))
+        for hint in (0, False, -1, "12"):
+            with self.assertRaises(ValueError):
+                flags(solver_heap_hint_bytes=hint)
         for level in range(4):
             command = flags(julia_opt_level=level)
             self.assertLess(command.index(f"--optimize={level}"), command.index("--startup-file=no"))
