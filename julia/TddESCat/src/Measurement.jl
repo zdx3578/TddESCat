@@ -843,27 +843,36 @@ function bound_numeric_state(n,family,frame,groups,members,action;meters=(),hist
     if !isnothing(history) && !isempty(history)
         features["previous-public-action"] = last(history)
     end
-    counts = zeros(Int,16)
-    for shape in groups
-        counts[Int(first(shape)[3])+1] += 1
+    has_roles=!isnothing(language) && !isempty(language)
+    projection=if has_roles && !isnothing(work) && work.version==2
+        plan=get!(work.projections,(frame,groups,meters)) do
+            meter_role_projection(frame,groups,meters)
+        end
+        plan.inputs+=1
+        plan
     end
+    counts=isnothing(projection) ? numeric_component_counts(groups) : projection.counts
     for (k,count) in zip(COMPONENT_COUNT_FEATURES,counts)
         features[k] = count
         family==:count && (slots[k]=count)
     end
-    for m in meters
-        v = read_meter(frame,m)
-        isnothing(v) && continue
-        name = "display/$(meter_identity(m))"
-        features[name] = v
-        family==:measurement && (slots[name]=v)
-    end
-    if !isnothing(language) && !isempty(language)
-        projection=if !isnothing(work) && work.version==2
-            get!(work.projections,(frame,groups,meters)) do
-                meter_role_projection(frame,groups,meters)
-            end
+    if isnothing(projection)
+        for m in meters
+            v=read_meter(frame,m)
+            isnothing(v) && continue
+            name="display/$(meter_identity(m))"
+            features[name]=v
+            family==:measurement && (slots[name]=v)
         end
+    else
+        # Only the observations are shared. Each port still receives its
+        # own family-specific slots, action, history, members and guards.
+        for (name,v) in projection.readings
+            features[name]=v
+            family==:measurement && (slots[name]=v)
+        end
+    end
+    if has_roles
         observed=isnothing(projection) ? group_by_shape(groups) : nothing
         for (name,role) in language
             count=isnothing(projection) ? length(get(observed,role.template,())) :

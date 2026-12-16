@@ -17,6 +17,11 @@ class ScalarColumns(TestCase):
         summary = dict(totals, rows=rows, version=2, physical=physical, projection=projection, bypassed=0,
                        route="verified_projection", competition=[dict(total=9, expanded=2, deferred=7, disputed=1)])
         self.assertEqual(check_scalar_summary(summary, totals)["physical"], physical)
+        frames = dict(projection, inputs=2, scans=1, meter_reads=1, meter_reuses=1)
+        self.assertEqual(check_scalar_summary(dict(summary, projection=frames), totals)["projection"], frames)
+        for invalid in (dict(frames, scans=0), dict(frames, meter_reuses=2), dict(projection, scans=1)):
+            with self.assertRaises(ValueError):
+                check_scalar_summary(dict(summary, projection=invalid), totals)
         for extra in (dict(physical=dict(physical, checks=0)), dict(projection=dict(projection, verified=0)),
                       dict(route="recheck_components"), dict(competition=[dict(total=9, expanded=3, deferred=7, disputed=1)])):
             with self.assertRaises(ValueError):

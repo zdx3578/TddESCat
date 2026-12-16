@@ -111,6 +111,14 @@ def check_scalar_summary(work, totals):
             and projection["verified"] + projection["rejected"] <= projection["templates"] <= projection["requests"]
             and projection["verified"] + projection["reused"] == projection["covered"] <= projection["requests"],
             "Meter projection accounting is inconsistent")
+    frame_fields = {"inputs", "scans", "meter_reads", "meter_reuses"}
+    if frame_fields.intersection(projection):
+        require(frame_fields <= projection.keys() and all(natural(projection[k]) for k in frame_fields)
+                and projection["scans"] <= projection["inputs"] <= projection["requests"]
+                and bool(projection["scans"]) == bool(projection["inputs"])
+                and (not projection["meter_reads"] or projection["scans"] > 0)
+                and projection["meter_reuses"] <= (projection["inputs"] - projection["scans"]) * projection["meter_reads"],
+                "Frame and meter input accounting is inconsistent")
     route = ("recheck_components" if projection["rejected"] else
              "verified_projection" if projection["reused"] else "no_repeated_projection")
     require(work["route"] == route, "Meter reuse did not follow its verification")

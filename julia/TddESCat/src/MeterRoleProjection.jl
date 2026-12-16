@@ -3,6 +3,10 @@
 mutable struct MeterRoleProjection
     observed::Dict{MotionShape,Vector{MotionShape}}
     displays::Vector{NamedTuple}
+    counts::Vector{Int}
+    readings::Vector{Tuple{String,Int}}
+    bindings::Int
+    inputs::Int
     templates::Dict{MotionShape,Tuple{Int,Bool}}
     names::Dict{String,Tuple{MotionShape,Int,Bool}}
     requests::Int
@@ -10,16 +14,27 @@ mutable struct MeterRoleProjection
     rejected::Int
 end
 
+function numeric_component_counts(groups)
+    counts=zeros(Int,16)
+    for shape in groups
+        counts[Int(first(shape)[3])+1]+=1
+    end
+    return counts
+end
+
 function meter_role_projection(frame,groups,meters)
     displays=NamedTuple[]
+    readings=Tuple{String,Int}[]
     for m in meters
-        b=m.face.box
-        m.face.fill!=m.blank && m.face.rim ∉ (m.face.fill,m.blank) || continue
         n=read_meter(frame,m)
         isnothing(n) && continue
+        push!(readings,("display/$(meter_identity(m))",n))
+        b=m.face.box
+        m.face.fill!=m.blank && m.face.rim ∉ (m.face.fill,m.blank) || continue
         push!(displays,(;binding=m,n,capacity=meter_length(b),thickness=meter_thickness(b)))
     end
-    return MeterRoleProjection(group_by_shape(groups),displays,Dict(),Dict(),0,0,0)
+    return MeterRoleProjection(group_by_shape(groups),displays,numeric_component_counts(groups),readings,
+        length(meters),0,Dict(),Dict(),0,0,0)
 end
 
 # A historical template is a candidate only if it is exactly a homogeneous
@@ -79,12 +94,17 @@ end
 
 function projection_snapshot(projections)
     requests=covered=templates=verified=rejected=0
+    scans=inputs=meter_reads=meter_reuses=0
     for p in values(projections)
+        scans+=1
+        inputs+=p.inputs
+        meter_reads+=p.bindings
+        meter_reuses+=max(0,p.inputs-1)*p.bindings
         requests+=p.requests
         covered+=p.covered
         templates+=length(p.templates)
         verified+=count(last,values(p.templates))
         rejected+=p.rejected
     end
-    return (;requests,covered,templates,verified,rejected,reused=covered-verified)
+    return (;requests,covered,templates,verified,rejected,reused=covered-verified,inputs,scans,meter_reads,meter_reuses)
 end

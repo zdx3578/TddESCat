@@ -31,6 +31,15 @@ using TddESCat, Test
         proof=T.scalar_work_snapshot(work).projection
         @test proof.rejected==0 && proof.verified==8
         @test proof.covered==18 && proof.reused==10
+        @test (proof.inputs,proof.scans,proof.meter_reads,proof.meter_reuses)==(2,1,1,1)
+        other(w)=T.bound_numeric_state(n,:measurement,frame,groups,(),Dict("id"=>2);
+            language,meters,work=w,history=[3])
+        @test other(work)==other(nothing)
+        @test run(work)==original
+        @test T.scalar_work_snapshot(work).projection.scans==1
+        copied=copy(frame)
+        T.bound_numeric_state(n,:count,copied,groups,(),action;language,meters,work)
+        @test T.scalar_work_snapshot(work).projection.scans==2
         # An incomplete component reader cannot invent a positive occurrence.
         @test last(T.project_meter_template(T.meter_role_projection(frame,(),meters),
             language[n==0 ? "10-2" : "$n-5"].template))==false

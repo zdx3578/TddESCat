@@ -93,6 +93,10 @@ def scalar_totals(work):
             routes=dict(Counter(w["route"] for w in measured)),
             competition=dict(candidates=len(competitors),
                              **totals(competitors, ("total", "expanded", "deferred", "disputed"))))
+        frames = [w["projection"] for w in measured if "scans" in w["projection"]]
+        if frames:
+            result["verified_work"]["frames"] = dict(
+                rankings=len(frames), **totals(frames, ("scans", "inputs", "meter_reads", "meter_reuses")))
     return dict(result, rankings=len(work), nonempty=sum(bool(w["requests"]) for w in work))
 
 

@@ -1040,6 +1040,10 @@ def public_window_summary(report):
                              f'其中复用 {meter["reused"]} 次，拒用模板 {meter["rejected"]} 个。'
                              f'在 {ranking["candidates"]} 个候选上比较 {ranking["total"]} 条声明，'
                              f'逐定义展开 {ranking["expanded"]} 条，延后 {ranking["deferred"]} 条。')
+                if frames := detail.get("frames"):
+                    lines.append(f'  有角色读取的 {frames["inputs"]} 次端口绑定共做 '
+                                 f'{frames["scans"]} 次连通块计数、{frames["meter_reads"]} 次计量读数，'
+                                 f'复用计量读数 {frames["meter_reuses"]} 次。')
         if reads := w.get("numeric_followups"):
             lines.append(f'  后续检验 {reads["definitions"]} 个修订定义，涉及 {reads["queries"]} 条数值查询，'
                          f'支持 {reads["supported"]}、反驳 {reads["refuted"]}、未判明 {reads["unread"]}，'

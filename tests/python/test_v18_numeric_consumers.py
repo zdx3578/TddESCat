@@ -48,4 +48,7 @@ class ConsumerAccounting(unittest.TestCase):
         self.assertEqual(actual["physical"]["evaluations"], 8)
         self.assertEqual(actual["physical"]["saved"], 2)
         self.assertEqual(actual["projection"]["reused"], 8)
+        new = dict(measured, projection=dict(measured["projection"], scans=1, inputs=3, meter_reads=2, meter_reuses=4))
+        combined = scalar_totals([task, measured, new, new])["verified_work"]["frames"]
+        self.assertEqual(combined, dict(rankings=2, scans=2, inputs=6, meter_reads=4, meter_reuses=8))
         self.assertEqual(actual["competition"], dict(candidates=2, total=48, expanded=8, deferred=40, disputed=4))
