@@ -42,7 +42,7 @@ OutcomeRelationWitness(steps,comparison,outcome) = OutcomeRelationWitness(steps,
 mutable struct RelationAgenda
     transitions::TransitionMemory
     samples::Vector{RelationSample}
-    confirmation_groups::Dict{Int,String}
+    confirmation_groups::Dict{Int,Union{String,Nothing}}
     producers::Dict{String,RelationProducer}
     by_action::Dict{String,Vector{String}}
     by_relation::Dict{String,Vector{String}}
@@ -87,6 +87,11 @@ end
 relation_ref(row::RelationSample) = row.effects.event_id
 relation_refs(row::RelationSample) = [row.effects.before_id,relation_ref(row)]
 relation_trial_origin(agenda,index) = agenda.confirmation_groups[index]
+known_trial_groups(agenda,indices) = Set(g for i in indices for g in (relation_trial_origin(agenda,i),) if !isnothing(g))
+function distinct_trial_groups(agenda,indices)
+    groups=[relation_trial_origin(agenda,i) for i in indices]
+    return nothing ∉ groups && allunique(groups)
+end
 
 function observed_action_gain(row)
     change = get(row.effects.public_delta,"available_actions",nothing)
@@ -484,7 +489,9 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
             isnothing(click_trace) ? binding : merge(binding,(click_target=click_trace.selected,))
         end
     end
-    prior = agenda.previous == 0 ? nothing : agenda.samples[agenda.previous]
+    boundary=receipt_query_boundary(prev,next)
+    preceding=boundary.history==:isolated || effects.action["id"]==7 ? 0 : agenda.previous
+    prior = preceding == 0 ? nothing : agenda.samples[preceding]
     dependency = !isnothing(prior) && !isnothing(proposal) &&
         proposal.intent in (:distinguish_changed_context,:test_delayed_effect,:test_history_response,:test_context_suffix,
             :test_context_transfer,:test_conditional_history,:prepare_history_response,
@@ -493,11 +500,11 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     next_context = relation_context(next)
     depth = isnothing(prior) ? 1 : prior.history_depth+1
     sample = RelationSample(effects,prev.levels_completed,agenda.attempt,relation_context(prev),
-        next_context,relation_receipt(next,next_context),agenda.previous,depth,next.state,advanced,nothing_visible,prev.available_actions,
+        next_context,relation_receipt(next,next_context),preceding,depth,next.state,advanced,nothing_visible,prev.available_actions,
         binding,dependency,contact,site_changes)
     push!(agenda.samples,sample)
     index = length(agenda.samples)
-    agenda.confirmation_groups[index] = isnothing(confirmation_group) ? effects.event_id : confirmation_group
+    agenda.confirmation_groups[index] = confirmation_group
     role_bindings=if !isempty(role_binding_contracts)
         settle_role_binding_probes!(agenda,role_binding_contracts,before,after,index;
             groups=isnothing(groups) ? public_components(last(prev.frames)) : groups,
@@ -645,7 +652,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         (;scope,novel,context=sample.context,history=relation_ref.(agenda.samples[agenda.start:end]),
             attribution=:unresolved)
     end
-    agenda.previous = advanced ? 0 : index
+    agenda.previous = boundary.history==:continuous ? index : 0
     unresolved = copy(effects.alternatives)
     isempty(effects.residual) || push!(unresolved,"unexplained_pixel_changes")
     nothing_visible && push!(unresolved,"possible_delayed_effect")
@@ -944,12 +951,12 @@ function verified_instance(agenda,producer,context,action,previous,level;conditi
             if row.level == level && row.state == "NOT_FINISHED" &&
                 first(previous_key(agenda,row.preceding)) == first(previous_key(agenda,previous))]
         contexts = Set(agenda.samples[index].context for index in comparable)
-        origins = Set(relation_trial_origin(agenda,index) for index in comparable)
+        origins = known_trial_groups(agenda,comparable)
         return length(contexts) >= 2 && length(origins) >= 2 && !contradicted ? :replicated : :unverified
     end
     return length(Set(agenda.samples[index].binding.point for index in witnesses)) >= 2 &&
         length(Set(agenda.samples[index].binding.lineage for index in witnesses)) >= 2 &&
-        length(Set(relation_trial_origin(agenda,index) for index in witnesses)) >= 2 &&
+        length(known_trial_groups(agenda,witnesses)) >= 2 &&
         !contradicted ? :replicated : :unverified
 end
 
@@ -1679,7 +1686,7 @@ function object_effect_followups(agenda::RelationAgenda,obs,context,candidates;
             isempty(witnesses) && continue
             x,y = action_key(last(witnesses).effects.action)[2:3]
             distance = sum(abs,candidate.point .- (x,y))
-            independent = length(Set(relation_trial_origin(agenda,index) for index in support))
+            independent = length(known_trial_groups(agenda,support))
             push!(options,(;candidate,distance,witnesses=independent))
         end
     end
@@ -1935,8 +1942,8 @@ function finish_relation_dispatch!(agenda,proposal;feedback=nothing)
         row=last(agenda.samples)
         source=agenda.samples[plan.index]
         row.unchanged && readable_ordered_response(row) && row.effects.before_id==plan.before &&
-            row.effects.action==plan.first && all(i->relation_trial_origin(agenda,i)!=relation_trial_origin(agenda,length(agenda.samples)),
-                (plan.control,source.preceding,plan.index)) || return
+            row.effects.action==plan.first && distinct_trial_groups(agenda,
+                (plan.control,source.preceding,plan.index,length(agenda.samples))) || return
         agenda.preparing=merge(plan,(event=relation_ref(row),))
     elseif proposal.intent in (:establish_outcome_relation,:continue_outcome_preparation) &&
             !isnothing(feedback) && feedback.result == :established

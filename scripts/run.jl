@@ -103,7 +103,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "raw_action_dispatch_version"=>1,"effect_read_dependencies_version"=>8,"effect_choice_rechecks_version"=>4,
                 "effect_read_grouping_version"=>1,
                 "phase_response_contract_version"=>2,"action_object_contract_version"=>6,
-                "action_object_stability_version"=>1,
+                "action_object_stability_version"=>1,"confirmation_source_version"=>1,
                 "receipt_endpoint_reuse_version"=>1,
                 "count_dependency_version"=>2,"join_dependency_version"=>2,"query_cost_version"=>1,
                 "distinction_cover_version"=>TddESCat.DISTINCTION_COVER_VERSION,

@@ -137,7 +137,7 @@ def role_state(trials, initial):
     distinguished = len(points) == 1 and all(r["status"] == "distinguished" for r in evidence)
     status = "distinguished" if distinguished else ("ambiguous" if points else "refuted")
     return dict(status=status, possible=list(map(list, points)),
-                distinct_groups=distinguished and len({r["group"] for r in evidence}) > 1)
+                distinct_groups=distinguished and len({r["group"] for r in evidence if r["group"] is not None}) > 1)
 
 
 def role_outcome(probe, answer):
@@ -162,7 +162,7 @@ def role_validation(trials, state):
         return None
     groups, reads = set(), []
     for row in role_evidence(trials):
-        if row["status"] == "distinguished" and row["group"] not in groups:
+        if row["status"] == "distinguished" and row["group"] is not None and row["group"] not in groups:
             groups.add(row["group"])
             reads.append(row["event"])
         if len(reads) == 2:
@@ -191,7 +191,7 @@ def role_control_definition(probe, prior, previous_action):
 
 def checked_role_bindings(decision, check, event, prior, response, receipt, check_at, coverage, scopes, history, *,
                           enabled=False, control_grants=None, clicked_roles=False, joint_roles=False,
-                          action_objects=None):
+                          action_objects=None, strict_origins=False):
     arbitration = decision.get("task_arbitration") or {}
     relation = check.get("public_relation_feedback") or {}
     reported = relation.get("role_bindings", {})
@@ -343,7 +343,10 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
         elif use is not None:
             raise ValueError("An auxiliary motion-role reader claimed the selected control")
         group = (decision.get("repeat_confirmation") or {}).get("group", ref)
-        if relation["confirmation_group"] != group or ((check.get("coverage") or {}).get("confirmation_group") or ref) != group:
+        covered = (check.get("coverage") or {}).get("confirmation_group")
+        if strict_origins and check.get("repeat_confirmation") is None:
+            group = None
+        if relation["confirmation_group"] != group or (covered if strict_origins else covered or ref) != group:
             raise ValueError("Motion-role observation changed its confirmation group")
         frames = response["frame"]
         boundary = receipt_boundary(event, prior, response)

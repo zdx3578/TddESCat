@@ -2,6 +2,8 @@
 
 from collections import Counter, defaultdict
 
+from scripts.v14_effect_alternatives import ConfirmationGroups, source_assessment
+
 
 def stability_contract(session):
     version = session.get("action_object_stability_version", 0)
@@ -36,16 +38,20 @@ def phase_reading(expected, observed):
     return ("refuted" if conflict else "unread" if missing else "supported"), missing
 
 
-def reader_scope(contract, read, issued, phase, group, groups, digest):
+def reader_scope(contract, read, issued, phase, group, groups, digest, event=None):
     refs = sorted(training_refs(contract, phase).union(issued["training"], read["reads"]))
-    sources = sorted({groups.get(r, r) for r in refs})
+    if isinstance(groups, ConfirmationGroups):
+        assessment = source_assessment(groups, event, refs)
+    else:
+        sources = sorted({groups.get(r, r) for r in refs})
+        assessment = dict(source_groups=sources, source_outside=group not in sources)
     stage, definition = ("ordered_phase", read["model"]) if phase else ("joint_role_final", read["origin"])
     if phase and len(read["expected"]) == 1:
         stage = "endpoint_phase"
     purpose = dict(reason=contract["reason"], selected_control=contract.get("control_use") is not None)
     identity = digest([stage, purpose, read["unit"], read["version"], read["context"], read["scope"],
                        read["action"], definition, read["expected"]])
-    return dict(group=group, source_groups=sources, source_outside=group not in sources,
+    return dict(group=group, **assessment,
                 stage=stage, purpose=purpose, identity=identity, inputs=digest(refs))
 
 
@@ -85,7 +91,7 @@ def checked_stability(decision, check, verified, roles, event, units, groups, us
         if (issued["version"] != read["version"] or issued["issued_sequence"] >= event["sequence"]
                 or read["before_ref"] != event["before_ref"] or read["action"] != event["action"]):
             raise ValueError("Stability reader detached from its original version, cutoff or command")
-        scope = reader_scope(contract, read, issued, phase, group, groups, digest)
+        scope = reader_scope(contract, read, issued, phase, group, groups, digest, ref)
         consumer = None
         if not missing:
             consumer = "action-object-read/" + digest([ref, question, read["unit"], read["version"]])
@@ -157,11 +163,14 @@ def stability_outcomes(units, *, whole_prefix=False):
         rows = [r for items in groups.values() for r in items]
         # A repeat may already have entered the later reader's training set.
         # Exclude that entire group from the outside denominator, never just its last answer.
+        ungrouped = sorted({r["event"] for r in groups.pop(None, ())})
+        unknown = {g for g, rs in groups.items() if any(r.get("source_status") == "unknown" for r in rs)}
         outside = {g: rs for g, rs in groups.items() if all(r["source_outside"] for r in rs)}
-        overlap = {g: rs for g, rs in groups.items() if g not in outside}
+        overlap = {g: rs for g, rs in groups.items() if g not in outside and g not in unknown}
         description = {k: rows[0][k] for k in ("stage", "purpose", "source", "issued_at", "version", "scope", "action")}
         scopes.append(dict(identity=identity, **description, probes=len(rows), missing=sum(bool(r["missing"]) for r in rows),
                            events={g: sorted({r["event"] for r in rs}) for g, rs in groups.items()},
+                           ungrouped=ungrouped, unknown_groups=sorted(unknown),
                            required=_group_rates(groups), outside=_group_rates(outside), overlap=_group_rates(overlap),
                            withdrawals=[withdrawn[r["consumer"]] for r in rows if r["consumer"] in withdrawn],
                            unwithdrawn=[r["consumer"] for r in rows if r["consumer"] and r["consumer"] not in withdrawn]))

@@ -436,8 +436,24 @@ function settle_control_use!(index,use,before,after,event,prior_sequence,confirm
     return apply_control_evidence!(index,use,evidence,event;changes=learning_changes,learn)
 end
 
+function control_source_outside(groups,ref,training,grant,aliases,stability)
+    outside_confirmation_sources(groups,ref,training) || return false
+    if !isnothing(grant)
+        confirmation_group(groups,grant.event)==grant.group &&
+            outside_confirmation_sources(groups,ref,(grant.event,)) || return false
+    end
+    isnothing(stability) && return true
+    for row in stability.rows
+        row.question in aliases || continue
+        row.event==ref && row.group==confirmation_group(groups,ref) ||
+            error("Stale action-object evidence for control")
+        row.source_outside && row.result=="supported" || return false
+    end
+    return true
+end
+
 function settle_control_uses!(index,uses,before,after,event,prior_sequence,groups;
-                              learning_changes=nothing,learn=true,options...)
+                              learning_changes=nothing,learn=true,stability=nothing,options...)
     uses=sort!(collect(uses);by=u->u.question)
     allunique(u.question for u in uses) || error("A frozen question has multiple formal control uses")
     scopes=Dict{String,Vector{NamedTuple}}()
@@ -457,7 +473,7 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
         primary=rows[something(selected,1)]
         aliases=[r.use.question for r in rows]
         training=sort!(unique([ref for r in rows for ref in r.use.training]))
-        outside=outside_confirmation_sources(groups,event["event_id"],training)
+        outside=control_source_outside(groups,event["event_id"],training,primary.use.grant,aliases,stability)
         compatible=all(r->r.use.definition==primary.use.definition && r.use.ports==primary.use.ports &&
             r.evidence.result==primary.evidence.result && r.evidence.ports==primary.evidence.ports,rows)
         evidence=merge(primary.evidence,(;source_outside=outside))

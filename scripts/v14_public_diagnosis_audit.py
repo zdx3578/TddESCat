@@ -130,7 +130,8 @@ def checked_preservation_proposals(actions, body, adjudicated, requests, groups=
                             group=answer["group"], menu=successor_menu(action))
             if body.get("discovery", {}).get("version") in (2, 3):
                 before = action["before"]
-                strategy.update(before=before, prior_group=(groups or {}).get(before, before))
+                from scripts.v14_effect_alternatives import source_group
+                strategy.update(before=before, prior_group=source_group(groups if groups is not None else {}, before))
             scope["strategies"].append(strategy)
     problems, proposals = [], []
     for key in sorted(cohorts):
@@ -812,7 +813,8 @@ def compare_runtime_diagnosis(public, snapshot, report):
     indexed_contract = session.get("indexed_residual_version", 0) >= 1 and not session.get("frozen")
     names = report["windows"]
     source_windows = {}
-    discovery_groups = {}
+    from scripts.v14_effect_alternatives import confirmation_groups
+    discovery_groups = confirmation_groups(session)
     prior_diagnoses = {}
     for window in names:
         actions = window["actions"]

@@ -214,8 +214,8 @@ end
     @test length(probes)==1 && only(probes).item.action == click.action
     @test only(probes).note["observes_selection"] && isempty(only(probes).note["definitions"])
     @test cursor.next_step==2 && isnothing(cursor.repair)
-    @test isempty(T.unresolved_sequence_reads(Dict((11,11)=>"e1"),[local_effect],nothing))
-    @test T.unresolved_sequence_reads(Dict((2,3)=>"r2"),[local_effect],nothing) == ["r2"]
+    @test isempty(T.unresolved_sequence_reads(Dict((11,11)=>Set(["e1"])),[local_effect],nothing))
+    @test T.unresolved_sequence_reads(Dict((2,3)=>Set(["r2"])),[local_effect],nothing) == ["r2"]
     inputs = [agent[1:2],agent[3:4]]
     @test T.program_interfaces_match([(0,0),(0,1)],[agent],inputs)
     @test !T.program_interfaces_match([(0,0),(0,1)],[agent],[agent[1:2],agent[2:3]])

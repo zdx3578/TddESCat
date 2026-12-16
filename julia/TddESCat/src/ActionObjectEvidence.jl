@@ -328,7 +328,10 @@ function action_object_revisions!(index,event,history,contracts,phase_answers,ro
                 history=premise.history,cohorts=premise.joint.cohorts,phase=answer.window.index,
                 assignments,observed_anchors=answer.anchors,status=string(answer.status),dependencies)
             if dynamic_interpretations
-                evidence=merge(evidence,(;premise.context,distinction=probe.action_object.distinction))
+                # The cover is a runtime proof. Hash the public spelling of its status.
+                proof=probe.action_object.distinction
+                cover=merge(proof.cover,(status=string(proof.cover.status),))
+                evidence=merge(evidence,(;premise.context,distinction=merge(proof,(;cover))))
             end
             revision=apply_action_object_revision!(index,source,event,evidence;
                 interpretation_reads,scoped_interpretations,dynamic_interpretations,training=issuing_refs)
@@ -441,7 +444,8 @@ function action_object_stability(index,event,groups,contracts,phase_answers,role
             read.before_ref==event["before_ref"] && read.action==event["action"] ||
             error("Action–object probe detached from the pre-action interpretation")
         refs=sort!(unique!([training;issued.training;read.reads]))
-        source_groups=sort!(unique!([confirmation_group(groups,r) for r in refs]))
+        assessment=assess_source_independence(groups,ref,refs)
+        source_groups=assessment.source_groups
         purpose=(;reason=string(c.reason),selected_control=!isnothing(get(c,:control_use,nothing)))
         identity=semantic_hash([stage,purpose,read.unit,read.version,read.context,read.scope,read.action,definition,read.expected])
         consumer=nothing
@@ -450,17 +454,17 @@ function action_object_stability(index,event,groups,contracts,phase_answers,role
             use.result==result || error("Action–object stability verdict differs from the actual reader")
             consumer=use.consumer
         end
-        push!(rows,(;event=ref,c.question,group,source_groups,source_outside=group ∉ source_groups,
+        push!(rows,(;event=ref,c.question,group,source_groups,source_outside=assessment.status==:separate,
+            source_status=assessment.status,missing_sources=assessment.missing,overlapping_sources=assessment.overlap,
             stage,purpose,identity,read.source,read.issued_at,read.version,read.scope,read.action,
             inputs=semantic_hash(refs),result,missing,consumer))
     end
     return (;version=1,rows)
 end
 
-function record_action_object!(index, before, after, pattern, decision, history, contracts, phase_answers;
-                               role_answers=(;),interpretation_reads=false,scoped_interpretations=false,
-                               dynamic_interpretations=false,history_distinction=nothing,endpoint_view=nothing,
-                               stability_groups=nothing)
+function read_action_object!(index,before,after,pattern,decision,contracts,phase_answers;
+                             role_answers=(;),interpretation_reads=false,dynamic_interpretations=false,
+                             endpoint_view=nothing,stability_groups=nothing)
     observation=action_object_observation(pattern,before,after,decision;endpoint_view)
     source, initial=observation.source,observation.initial
     id=action_object_owner(source.event)
@@ -474,6 +478,22 @@ function record_action_object!(index, before, after, pattern, decision, history,
     track_training=!isnothing(stability_groups)
     stability=track_training ? action_object_stability(index,after.event,stability_groups,
         contracts,phase_answers,role_answers,uses) : nothing
+    return (;observation,uses,stability)
+end
+
+function record_action_object!(index, before, after, pattern, decision, history, contracts, phase_answers;
+                               role_answers=(;),interpretation_reads=false,scoped_interpretations=false,
+                               dynamic_interpretations=false,history_distinction=nothing,endpoint_view=nothing,
+                               stability_groups=nothing,prepared=nothing)
+    if isnothing(prepared)
+        prepared=read_action_object!(index,before,after,pattern,decision,contracts,phase_answers;
+            role_answers,interpretation_reads,dynamic_interpretations,endpoint_view,stability_groups)
+    end
+    (;observation,uses,stability)=prepared
+    observation.source==action_object_source(before,after,decision) ||
+        error("Action-object reading belongs to a different dispatch")
+    track_training=!isnothing(stability_groups)
+    track_training==!isnothing(stability) || error("Action-object stability contract changed after reading")
     revisions=action_object_revisions!(index,after.event,history,contracts,phase_answers,role_answers;
         interpretation_reads,scoped_interpretations,dynamic_interpretations,history_distinction,track_training)
     result=(;contract_version=1,observation...,revisions)

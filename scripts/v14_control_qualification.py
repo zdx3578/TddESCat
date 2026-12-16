@@ -1161,7 +1161,7 @@ def check_selected_goal_feedback(decision, check, target, status, ref, result):
 
 def checked_control_uses(decision, check, prediction, event, prior, response, facts, windows, *, receipt,
                          registry, groups, before_typed, typed, role_bindings=None, frozen=False):
-    from scripts.v14_public_validation import outside_confirmation_sources
+    from scripts.v14_effect_alternatives import ConfirmationGroups, outside_confirmation_sources
 
     arbitration=decision["task_arbitration"]
     contracts={c["question"]:c for c in decision["question_contracts"] if "control_use" in c}
@@ -1190,6 +1190,16 @@ def checked_control_uses(decision, check, prediction, event, prior, response, fa
         aliases=[r[0]["question"] for r in rows]
         training=sorted({source for r in rows for source in r[0]["training"]})
         outside=outside_confirmation_sources(groups,ref,training)
+        if isinstance(groups, ConfirmationGroups):
+            issued = use["grant"]
+            if issued is not None:
+                outside = (outside and groups.get(issued["event"]) == issued["group"]
+                           and outside_confirmation_sources(groups, ref, [issued["event"]]))
+            for reading in check["action_object_unit"]["stability"]["rows"]:
+                if reading["question"] in aliases:
+                    if reading["event"] != ref or reading["group"] != groups[ref]:
+                        raise ValueError("Stale action-object evidence for control")
+                    outside = outside and reading["source_outside"] and reading["result"] == "supported"
         evidence=dict(evaluated["outcome"],source_outside=outside)
         compatible=all(u["definition"]==use["definition"] and u["ports"]==use["ports"] and
                        e["outcome"]["result"]==evidence["result"] and e["outcome"]["ports"]==evidence["ports"]

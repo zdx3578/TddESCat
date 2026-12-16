@@ -413,9 +413,12 @@ def checked_menu_transfer(body, groups):
     menu = discovery["menu"]
     refs = {r[k] for r in body["interventions"] for k in ("event", "before")}
     sources = checked_discovery_sources(discovery["sources"], refs)
-    blocked = {groups.get(k, k) for k in refs}
+    from scripts.v14_effect_alternatives import source_group
+    blocked = {source_group(groups, k) for k in refs}
     for source in discovery["sources"]:
-        cohort = {groups.get(k, k) for k in [source["event"], *source["reads"]]}
+        cohort = {source_group(groups, k) for k in [source["event"], *source["reads"]]}
+        if None in blocked or None in cohort:
+            raise ValueError("A method source or held-out window lacks confirmed ancestry")
         if blocked & cohort:
             raise ValueError("The held-out menu and learning sources share a confirmation group")
         blocked.update(cohort)
@@ -428,8 +431,8 @@ def checked_menu_transfer(body, groups):
             continue
         needs = [dict(action=dict(id=a)) for a in ids]
         event, prior = r["event"], r["before"]
-        strategies = [dict(event=event, before=prior, group=groups.get(event, event),
-                           prior_group=groups.get(prior, prior), menu=sorted(view["after"]["available_actions"]))]
+        strategies = [dict(event=event, before=prior, group=source_group(groups, event),
+                           prior_group=source_group(groups, prior), menu=sorted(view["after"]["available_actions"]))]
         status, cover = preservation_problem(needs, strategies)
         targets.append(dict(cohort=digest(["menu", prior, event]), needs=needs, strategies=strategies,
                             status=status, cover=cover))

@@ -3069,7 +3069,8 @@ function construction_probe_answer(probe,before,after,pattern,forecasts,groups)
     else
         :changed
     end
-    independent=(!isnothing(probe.source_group) && probe.source_group!=confirmation_group(groups,event["event_id"]))
+    observed_group=confirmation_group(groups,event["event_id"])
+    independent=(!isnothing(probe.source_group) && !isnothing(observed_group) && probe.source_group!=observed_group)
     return (;event=event["event_id"],probe.origin,status,independent,phases,
         reads=readable ? [r.read.digest for r in readings] : String[])
 end

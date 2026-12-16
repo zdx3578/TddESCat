@@ -37,7 +37,7 @@ from scripts.v14_click_binding import checked_click_binding
 from scripts.v14_effect_control_evidence import EffectControlEvidence
 from scripts.v14_effect_alternatives import (
     alternate_validation, effect_basis_witnesses, frozen_effect_alternatives, frozen_effect_primary, joint_effect_proof,
-    outside_confirmation_sources, surviving_effect_basis,
+    outside_confirmation_sources, surviving_effect_basis, confirmation_groups, record_confirmation_group,
 )
 from tests.bench.check_public25 import source_manifest
 from tests.bench.v14_computation_process import response_context
@@ -3223,7 +3223,7 @@ def checked_construction_sources(check, event, prior, response, *, required=Fals
     return rows
 
 
-def checked_construction_probe(contract, row, decision, prediction, event, prior, response, receipt, check_at):
+def checked_construction_probe(contract, row, decision, prediction, event, prior, response, receipt, check_at, groups=None):
     from tests.bench.v14_computation_process import digest
 
     probe=contract["construction_probe"]
@@ -3307,7 +3307,9 @@ def checked_construction_probe(contract, row, decision, prediction, event, prior
             ranges.sort(key=lambda pair: json.dumps(pair,separators=(",",":")))
             reads.append(semantic_digest([columns,True,True,True,ranges]))
     group=(decision.get("repeat_confirmation") or {}).get("group",event["event_id"])
-    independent=probe["source_group"] is not None and probe["source_group"]!=group
+    if groups is not None:
+        group = groups.get(event["event_id"], group)
+    independent=group is not None and probe["source_group"] is not None and probe["source_group"]!=group
     answer=dict(event=event["event_id"],origin=probe["origin"],status=status,independent=independent,phases=phases,reads=reads)
     if row.get("construction")!=answer:
         raise ValueError("Construction probe changed the original ordered phase readings")
@@ -5523,7 +5525,7 @@ def ordered_control_groups(commands, groups, step, reverse):
         raise ValueError("Ordered comparison changed the complete command sequence")
     if len(set(groups[:3])) != 3:
         raise ValueError("Ordered comparison reused a source confirmation group")
-    return len(set(groups)) == len(groups)
+    return None not in groups and len(set(groups)) == len(groups)
 
 
 def ordered_control_result(step, readable, outside, unchanged, same_endpoint):
@@ -5608,7 +5610,7 @@ def checked_ordered_control(contract, row, event, prior, response, receipt, pred
     original = dict(control=read(control, control_before), prefix=read(prefix, origin), consumer=read(consumer, prefix))
     if (not all(readable(pair, original[key]) for pair, key in zip((control, prefix, consumer), original))
             or not unchanged(original["control"]) or not unchanged(original["prefix"]) or unchanged(original["consumer"])
-            or len({groups[ref] for ref in source_refs}) != 3):
+            or any(groups[ref] is None for ref in source_refs) or len({groups[ref] for ref in source_refs}) != 3):
         raise ValueError("Ordered preparation used unread, dependent or non-contrasting evidence")
 
     for ref in visits:
@@ -7165,7 +7167,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             expected = role_outcome(probe, answer)
         elif c.get("construction_probe"):
             if receipt is not None and check_at is not None and prediction is not None:
-                expected = checked_construction_probe(c,row,decision,prediction,event,prior,response,receipt,check_at)
+                expected = checked_construction_probe(c,row,decision,prediction,event,prior,response,receipt,check_at,history_groups)
         elif c.get("projected_distinction"):
             expected = (projected_distinctions or {}).get(c["question"])
             if expected is None:
@@ -12129,7 +12131,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     support_prediction_uses = []
     endpoint_waiting = {}
     qualifications = {}
-    control_grants, control_groups = {}, {}
+    control_grants = {}
     scoped_control_decisions = []
     preceding_control = None
     construction_uses = []
@@ -12150,6 +12152,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
     tracked = tracks_source_semantics(public)
     closure_tracked = tracks_cognitive_closure(public)
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
+    control_groups=confirmation_groups(closure_session)
     capabilities = CapabilityEvidence(closure_session)
     distinctions = DistinctionUses(closure_session.get("distinction_cover_version", 0))
     from scripts.v18_revision_readings import NumericRevisions, checked_services, direct_experiments
@@ -12511,6 +12514,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             check_stability_dispatch(decision, stability_version)
             verify_endpoint_reuses = receipt_endpoint_reuse_at_dispatch(decision, closure_session)
             check = json.loads((public / "checks" / (command + ".json")).read_bytes())
+            if closure_session.get("cognitive_closure_version", 0) >= 29 or any(
+                    k in check for k in ("control_qualification", "control_qualifications")):
+                record_confirmation_group(control_groups, event, decision, check, receipt)
             query_obligations=decision.get("abstract_query_obligations")
             if query_obligations != check.get("abstract_query_obligations"):
                 raise ValueError("Receipt settlement changed the frozen abstraction queries")
@@ -12563,7 +12569,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             role_bindings=checked_role_bindings(decision,check,event,prior,response,receipt,effect_check_at,
                 frontier_coverage,frontier_scopes,role_binding_history,enabled=role_binding_version!=0,
                 control_grants=control_grants if role_binding_version>=2 else None,clicked_roles=click_binding_version==1,
-                joint_roles=role_binding_version>=3,action_objects=action_object_units if action_object_version>=5 else None)
+                joint_roles=role_binding_version>=3,action_objects=action_object_units if action_object_version>=5 else None,
+                strict_origins=bool(closure_session.get("confirmation_source_version")))
             projected_preparation=any(c.get("projected_distinction") for c in decision.get("question_contracts", ()))
             projected_candidates=resume_projected_distinctions and any(
                 (p.get("projected_distinction") or {}).get("previous") is not None
@@ -12785,18 +12792,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             typed_control_gains=[]
             verify_controls=closure_session.get("cognitive_closure_version",0)>=29 or any(k in check for k in
                 ("control_qualification","control_qualifications"))
-            if verify_controls:
-                repeated=check.get("repeat_confirmation")
-                repeat_plan=decision.get("repeat_confirmation")
-                group=ref if repeat_plan is None else repeat_plan["group"]
-                if (repeated is not None and repeated["origin"]!=group) or (repeat_plan is not None and repeated is None):
-                    raise ValueError("Control validation changed its original confirmation group")
-                if repeat_plan is not None:
-                    if (group not in control_groups or repeat_plan.get("group")!=group or
-                            repeat_plan.get("before_ref")!=event["before_ref"] or
-                            repeat_plan.get("action")!=event["action"] or receipt(group)[0]["action"]!=event["action"]):
-                        raise ValueError("Control validation changed its original confirmation group")
-                control_groups[ref]=group
+
             residual_omission_readings = {} if residual_omission_experiments else None
             typed_control_validations = {} if typed_control_sources and typed_control_validation_version else None
             omission_service = checked_residual_omission_offers(decision,event,prior,

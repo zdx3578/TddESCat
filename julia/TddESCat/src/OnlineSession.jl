@@ -1031,13 +1031,24 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     multiple_controls=control_version>=1
     control_contracts=filter(c->hasproperty(c,:control_use),contracts)
     role_bindings=get(something(relation_feedback,(;)),:role_bindings,Dict())
+    # Resolve the original interpretation before granting control. Revision
+    # remains after settlement, so a new definition cannot justify its own data.
+    stability_groups=stability_version==1 ? confirmations.seen : nothing
+    prepared_object=action_object_version<1 ? nothing :
+        read_action_object!(knowledge.dependencies,entry,resulting,after_regions.pattern,
+            ticket.decision_sha256,contracts,phase_responses;
+            role_answers=action_object_version>=2 ? role_bindings : (;),
+            interpretation_reads=action_object_version>=3,dynamic_interpretations=action_object_version>=5,
+            endpoint_view,stability_groups)
     control_inputs=(;effects=query_checks,endpoints=get(something(transition_feedback,(;)),:transition_checks,()),
         before_history=get(ticket,:effect_history,nothing),state_history=resulting_history,typed_observations,role_bindings,
         strict_joint_receipt=control_version>=2)
     control_answers_by_question=Dict{String,NamedTuple}()
     if multiple_controls
         control_answers_by_question=settle_control_uses!(knowledge.dependencies,[c.control_use for c in control_contracts],
-            obs,resulting.observation,event,entry.event["sequence"],confirmations.seen;control_inputs...,learning_changes,learn=!frozen)
+            obs,resulting.observation,event,entry.event["sequence"],confirmations.seen;
+            stability=isnothing(prepared_object) ? nothing : prepared_object.stability,
+            control_inputs...,learning_changes,learn=!frozen)
     elseif !isempty(control_contracts)
         use=only(control_contracts).control_use
         control_answers_by_question[use.question]=settle_control_use!(knowledge.dependencies,use,obs,resulting.observation,
@@ -1140,7 +1151,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             role_answers=action_object_version>=2 ? role_bindings : (;),interpretation_reads=action_object_version>=3,
             scoped_interpretations=action_object_version>=4,dynamic_interpretations=action_object_version>=5,
             history_distinction=action_object_history_distinction,endpoint_view,
-            stability_groups=stability_version==1 ? confirmations.seen : nothing)
+            stability_groups,prepared=prepared_object)
         phase_response=get(something(relation_feedback,(;)),:phase_response,nothing)
         reuse=receipt_endpoint_reuse(endpoint_view,phase_response,check_record["action_object_unit"])
         isnothing(reuse) || (check_record["receipt_endpoint_reuse"]=reuse)

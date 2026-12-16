@@ -205,7 +205,12 @@ function receipt_query_boundary(before,after)
         after.action["id"]==0 || getproperty(after,:full_reset)===true ? :reset :
         before.levels_completed!=after.levels_completed ? :level_boundary :
         before.state!="NOT_FINISHED" ? :inactive_predecessor : :continuous
-    return (;reason,before_size=size(last(before.frames)),sizes=size.(after.frames),
+    before_size=size(last(before.frames))
+    sizes=size.(after.frames)
+    history=reason!=:continuous ? reason : after.action["id"]==7 ? :isolated :
+        after.state!="NOT_FINISHED" ? :terminal :
+        any(!=(before_size),sizes) ? :frame_domain_changed : :continuous
+    return (;reason,history,before_size,sizes,
         levels_before=before.levels_completed,levels_after=after.levels_completed,
         advanced=after.levels_completed>before.levels_completed,state=after.state,
         terminal=after.state in ("GAME_OVER","WIN"))

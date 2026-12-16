@@ -263,7 +263,7 @@ function rebound_effect_preparation(agenda,obs,omission;rebound_refinement_versi
         a.next_context==b.context && trial.before==relation_ref(agenda.samples[agenda.previous]) &&
         trial.comparison_context==relation_context(obs) || return nothing
     any(i->i in agenda.uses.rebound_receipts,(trial.writer,trial.consumer)) && return nothing
-    relation_trial_origin(agenda,trial.writer)!=relation_trial_origin(agenda,trial.consumer) || return nothing
+    distinct_trial_groups(agenda,(trial.writer,trial.consumer)) || return nothing
     for i in trial.writer-1:agenda.previous
         row=agenda.samples[i]
         row.level==obs.levels_completed && row.attempt==agenda.attempt && !row.advanced && row.state=="NOT_FINISHED" &&
@@ -324,7 +324,7 @@ function settle_rebound_preparation!(agenda,note,action,previous,next,event)
     end
     ports=Int[]
     readable=next.state=="NOT_FINISHED" && receipt_query_boundary(previous,next).reason==:continuous &&
-        row.effects.complete && allunique(relation_trial_origin(agenda,i) for i in groups) &&
+        row.effects.complete && distinct_trial_groups(agenda,groups) &&
         !refined_history(history_scope(agenda,row.context))
     if hasproperty(c,:refinement)
         readable &= (:rebound_group,c.refinement.family,relation_trial_origin(agenda,index)) ∉ agenda.checked_effects

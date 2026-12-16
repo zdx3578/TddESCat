@@ -328,7 +328,7 @@ def action_coverage(actions):
 
 
 def confirmed_binary_forecasts(prediction, verified, event, groups):
-    from scripts.v14_effect_alternatives import outside_confirmation_sources
+    from scripts.v14_effect_alternatives import outside_confirmation_sources, source_group
     from tests.bench.v14_computation_process import canonical
 
     if not prediction:
@@ -344,7 +344,7 @@ def confirmed_binary_forecasts(prediction, verified, event, groups):
                   "unread" if reading["outcome"] is None else
                   "training_group" if not outside_confirmation_sources(groups, ref, verified["fit_sources"]) else
                   "scored")
-        answers.append(dict(scope=canonical([scope, target]), target=target, event=ref, group=groups.get(ref) or ref,
+        answers.append(dict(scope=canonical([scope, target]), target=target, event=ref, group=source_group(groups, ref),
                             forecast=prediction["digest"], status=status, **(reading or {})))
     return answers
 

@@ -5,7 +5,7 @@ using Test
 module ConfirmationCore
 using SHA
 import JSON
-import TddESCat: confirmation_response, frame_key
+import TddESCat: confirmation_response, frame_key, receipt_query_boundary, query_window
 include(joinpath(@__DIR__, "../../julia/TddESCat/src/RunStore.jl"))
 include(joinpath(@__DIR__, "../../julia/TddESCat/src/ActionConfirmation.jl"))
 
@@ -125,6 +125,19 @@ end
     @test report.reason == "observation_domain_changed"
     @test report.confirmed_repeats == 0
     @test isnothing(EC.repeat_confirmation_candidate!(state,after.observation,"e1"))
+end
+
+@testset "事件边界与普通历史资格分别保留" begin
+    state=EC.EffectConfirmationState()
+    before=entry("p",nothing;action=Dict("id"=>0))
+    isolated=entry("q","p";action=Dict("id"=>7),color=2)
+    @test EC.receipt_query_boundary(before.observation,isolated.observation).history==:isolated
+    @test isnothing(EC.observe_effect_confirmation!(state,before,isolated,isolated.observation.action))
+    @test isnothing(state.seen["q"]) && isnothing(state.pending)
+    @test EC.receipt_query_boundary(observation(),observation(state="WIN")).history==:terminal
+    @test EC.receipt_query_boundary(observation(),observation(levels_completed=1)).advanced
+    delta=EC.confirmation_delta(observation(),observation(frames=[fill(1,3,4)]))
+    @test delta.changed && isempty(delta.changed_frames) && only(delta.changed_pixels)===nothing
 end
 
 @testset "A single receipt with several changed objects starts one group" begin

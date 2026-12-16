@@ -141,7 +141,7 @@ function delayed_control(agenda,index)
     rebound=agenda.uses.rebound_receipts
     (i in rebound || index in rebound) && return nothing
     groups=(relation_trial_origin(agenda,i),relation_trial_origin(agenda,index))
-    allunique(groups) || return nothing
+    nothing ∉ groups && allunique(groups) || return nothing
     context=prefix.context
     cell=public_history_cell(agenda,context,prefix.preceding)
     a,b=action_key(prefix.effects.action),action_key(consumer.effects.action)
@@ -156,7 +156,7 @@ function delayed_control(agenda,index)
             readable_ordered_response(other) && other.receipt==consumer.receipt || return nothing
         elseif relation_history_key(agenda,context,other.preceding)==cell.value
             readable_ordered_response(other) && other.unchanged || return nothing
-            if j<i && relation_trial_origin(agenda,j) ∉ groups
+            if j<i && !isnothing(relation_trial_origin(agenda,j)) && relation_trial_origin(agenda,j) ∉ groups
                 control=j
             end
         end
@@ -177,7 +177,7 @@ function ordered_control_groups(commands,groups,step,reverse)
     b==commands[3] && (!reverse || a!=b) && commands[4]==(reverse ? b : a) &&
         (step==1 || commands[5]==(reverse ? a : b)) && allunique(groups[1:3]) ||
         error("Ordered contrast substituted a command or its omission group")
-    return allunique(groups)
+    return nothing ∉ groups && allunique(groups)
 end
 
 function ordered_control_status(step,readable,outside,unchanged,same_endpoint)

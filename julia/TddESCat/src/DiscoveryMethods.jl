@@ -91,11 +91,12 @@ function available_discovery_sources(index,excluded;groups=nothing)
     families=Dict("numeric_guard"=>NamedTuple[],"count_decoder"=>NamedTuple[])
     footprint(refs)=Set(confirmation_group(groups,r) for r in refs)
     blocked=footprint(excluded)
+    nothing in blocked && return NamedTuple[]
     for (id,row) in index.owners
         get(row.origin,:kind,nothing)==:discovery_source || continue
         (id in index.invalid || !isdisjoint(row.reads,index.invalid)) && continue
         used=footprint(row.reads)
-        isdisjoint(used,blocked) || continue
+        (nothing in used || !isdisjoint(used,blocked)) && continue
         push!(families[row.origin.material.family],(;row.origin,used))
     end
     for pool in values(families)

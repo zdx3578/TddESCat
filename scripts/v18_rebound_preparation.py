@@ -314,6 +314,7 @@ def rebound_outcome(cap, event, prior, response, check, scopes, access, check_at
         raise ValueError("Rebound preparation crossed an attempt boundary")
     readable = (response["state"] == "NOT_FINISHED" and transition_condition_continuous(event, prior, response)
                 and check["evidence"]["complete"] and origin not in scopes
+                and all(r["confirmation_group"] is not None for r in groups)
                 and len(set(r["confirmation_group"] for r in groups)) == len(groups))
     if "refinement" in c:
         readable &= ("group", c["refinement"]["family"], row["confirmation_group"]) not in seen

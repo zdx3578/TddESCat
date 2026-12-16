@@ -441,7 +441,8 @@ end
     end
     function settle(e,next,t;groups=Dict(),owner=index,endpoints=())
         changes=NamedTuple[]
-        response=T.settle_control_use!(owner,t.use,e.observation,next.observation,next.event,e.event["sequence"],groups;
+        sources=merge(Dict(r=>r for r in [t.use.training;next.event["event_id"]]),groups)
+        response=T.settle_control_use!(owner,t.use,e.observation,next.observation,next.event,e.event["sequence"],sources;
             learning_changes=changes,endpoints)
         @test T.settle_service!(T.ServiceRound(),merge(t.arbitration,(;t.contracts)),next.event;
             observations=(;control_answer=response)).questions[1].reason==Symbol("control_use_",response.status)
@@ -610,7 +611,8 @@ end
             prior.event["sequence"],nothing)
         contracts=T.freeze_question_contracts(arbitration,actual,prior.event["event_id"],(),nothing;control_use=use)
         after=enter(ref,2,x;level,color)
-        measured=T.settle_control_use!(index,use,obs,after.observation,after.event,prior.event["sequence"],Dict())
+        groups=Dict(r=>"source-$r" for r in [use.training;ref])
+        measured=T.settle_control_use!(index,use,obs,after.observation,after.event,prior.event["sequence"],groups)
         settlement=T.settle_service!(service,merge(arbitration,(;contracts)),after.event;
             observations=(;control_answer=measured))
         coverage=(;domain=(available=obs.available_actions,level=obs.levels_completed,parameter_count=2),
@@ -720,7 +722,10 @@ end
     prior=(;event=Dict("event_id"=>"before","sequence"=>3),observation=obs([before]))
     event=Dict("event_id"=>"new","before_ref"=>"before","action"=>action,"sequence"=>4)
     result=(;event,observation=obs([changed,before]))
-    reading=T.construction_probe_answer(probe,prior,result,T.receipt_pattern(prior,result),item.forecasts,Dict())
+    probe_at(groups)=T.construction_probe_answer(probe,prior,result,T.receipt_pattern(prior,result),item.forecasts,groups)
+    @test !probe_at(Dict()).independent
+    @test !probe_at(Dict("new"=>"source")).independent
+    reading=probe_at(Dict("new"=>"new-group"))
     @test reading.status==:changed && reading.independent && reading.phases==[0,1]
     @test reading.reads==["101b6df5304ea1859544218e7cef4dfb421b0c9957dab738f840b1da934fa4cc",
         "57d38e1db350d677891defd4c55c595531d583d18f4194834705832a3683b61d"]
@@ -803,14 +808,18 @@ end
     alias_use=merge(start(control,"also",:accompanying_validation),(training=["independent","witness"],))
     other=start(contrary,"other",:accompanying_validation)
     changes=NamedTuple[]
-    first=T.settle_control_uses!(index,[other,alias_use,primary],prior,result,event,3,Dict();learning_changes=changes)
+    groups=Dict(r=>"source-$r" for r in ("event","training","witness","independent"))
+    blocked=T.settle_control_uses!(deepcopy(index),[alias_use,primary],prior,result,event,3,
+        merge(groups,Dict("independent"=>"source-event"));learning_changes=NamedTuple[])
+    @test !blocked["main"].source_outside && isnothing(blocked["main"].admitted)
+    first=T.settle_control_uses!(index,[other,alias_use,primary],prior,result,event,3,groups;learning_changes=changes)
     @test first["main"].status==first["also"].status==:supported
     @test first["other"].status==:refuted
     @test first["main"].aliases==["also","main"]
     @test first["main"].qualification_change_ref==first["also"].qualification_change_ref
     @test !isnothing(first["main"].admitted) && isnothing(first["also"].admitted)
     @test !isnothing(first["other"].rejection) && length(changes)==1
-    @test first==T.settle_control_uses!(index,[primary,alias_use,other],prior,result,event,3,Dict();learning_changes=changes)
+    @test first==T.settle_control_uses!(index,[primary,alias_use,other],prior,result,event,3,groups;learning_changes=changes)
     @test length(changes)==1
     T.track_reads!(index,"next-plan",[primary.scope])
     shared=deepcopy(index)

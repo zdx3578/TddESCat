@@ -12,7 +12,8 @@ using Test, TddESCat
         end
         T.publish_discovery_traces!(index,traces,event)
     end
-    sources=T.available_discovery_sources(index,[])
+    groups=Dict(r=>"g-"*r for r in ("first","second","l","r"))
+    sources=T.available_discovery_sources(index,[];groups)
     method=T.discover_cover_method(sources)
     @test method.transport.status==:extended
     @test T.discover_cover_method([sources[1],merge(sources[2],(;reads=["l"]))]).status==:insufficient_sources

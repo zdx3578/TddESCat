@@ -187,7 +187,7 @@ end
     end
     function assess(before,after,contracts)
         return TC.observe_relations!(agenda,before,after,TC.observed_effects(before,after),nothing,NamedTuple[],
-            nothing;role_binding_contracts=contracts)
+            nothing;role_binding_contracts=contracts,confirmation_group=after.event["event_id"])
     end
     reset=action_object_entry(1,Dict("id"=>0),[scene((left,),((2,6),))])
     trained=action_object_entry(2,Dict("id"=>1),[scene(((4,2),),((2,8),))])

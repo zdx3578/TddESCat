@@ -110,7 +110,7 @@ function motion_role_state(trials,initial)
     status=isempty(possible) ? :refuted : length(possible)==1 && all(r->r.status==:distinguished,evidence) ?
         :distinguished : :ambiguous
     return (;status,possible,distinct_groups=status==:distinguished && length(evidence)>=2 &&
-        !allequal(row.group for row in evidence))
+        length(Set(row.group for row in evidence if !isnothing(row.group)))>=2)
 end
 
 function motion_role_validation(agenda,trials,state)
@@ -118,7 +118,7 @@ function motion_role_validation(agenda,trials,state)
     groups=Set{String}()
     reads=String[]
     for row in motion_role_evidence(trials)
-        row.status==:distinguished && row.group ∉ groups || continue
+        row.status==:distinguished && !isnothing(row.group) && row.group ∉ groups || continue
         push!(groups,row.group)
         push!(reads,relation_ref(agenda.samples[row.index]))
         length(reads)==2 && break

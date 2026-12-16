@@ -34,9 +34,55 @@ def same_effect_answer(a, b):
     return all(a[k] == b[k] for k in identity)
 
 
+class ConfirmationGroups(dict):
+    """Versioned origin ledger. Legacy archives used event identifiers for absent groups."""
+
+
+def confirmation_groups(session):
+    version = session.get("confirmation_source_version", 0)
+    if type(version) is not int or version not in (0, 1) or version and session.get("action_object_stability_version") != 1:
+        raise ValueError("Unsupported confirmation source contract")
+    return ConfirmationGroups() if version else {}
+
+
+def source_group(groups, ref):
+    return groups.get(ref) if isinstance(groups, ConfirmationGroups) else groups.get(ref, ref)
+
+
+def source_assessment(groups, event, sources):
+    refs = set(sources)
+    group = source_group(groups, event)
+    known = {source_group(groups, r) for r in refs} - {None}
+    missing = sorted(r for r in refs | {event} if source_group(groups, r) is None)
+    overlap = sorted(r for r in refs if r == event or group is not None and source_group(groups, r) == group)
+    status = "overlap" if overlap else "unknown" if missing else "separate"
+    return dict(source_status=status, source_groups=sorted(known), source_outside=status == "separate",
+                missing_sources=missing, overlapping_sources=overlap)
+
+
 def outside_confirmation_sources(groups, event, sources):
-    group = groups.get(event, event)
-    return event not in sources and all(groups.get(ref, ref) != group for ref in sources)
+    group = source_group(groups, event)
+    return group is not None and all(ref != event and source_group(groups, ref) not in (None, group) for ref in sources)
+
+
+def record_confirmation_group(groups, event, decision, check, receipt):
+    ref = event["event_id"]
+    repeated = check.get("repeat_confirmation")
+    plan = decision.get("repeat_confirmation")
+    expected = ref if plan is None else plan["group"]
+    if (repeated is not None and repeated["origin"] != expected) or (plan is not None and repeated is None):
+        raise ValueError("Control validation changed its original confirmation group")
+    if plan is not None and (expected not in groups or groups[expected] != expected
+                             or plan.get("before_ref") != event["before_ref"]
+                             or plan.get("action") != event["action"] or receipt(expected)[0]["action"] != event["action"]):
+        raise ValueError("Control validation changed its original confirmation group")
+    if isinstance(groups, ConfirmationGroups):
+        expected = expected if repeated is not None else None
+        for field in ("coverage", "public_relation_feedback"):
+            reading = check.get(field)
+            if reading is not None and reading.get("confirmation_group") != expected:
+                raise ValueError("Inconsistent confirmation group across receipt readers")
+    groups[ref] = expected
 
 
 def alternate_validation(query, ledger, groups):

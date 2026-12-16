@@ -19,16 +19,19 @@ using TddESCat, Test
         T.count_key_cover([(0,0,1),(1,0,2),(0,1,2)],(),(0,1),(2,))
     end
     @test length(second_use)==1
-    sources=T.available_discovery_sources(index,["held"])
+    groups=Dict(r=>"g-"*r for r in ("first","second","l","r","held"))
+    @test isempty(T.available_discovery_sources(index,["unknown"];groups))
+    @test isempty(T.available_discovery_sources(index,[]))
+    sources=T.available_discovery_sources(index,["held"];groups)
     @test length(sources)==2
     method=T.discover_cover_method(sources)
     @test method.status==:generated && only(method.method.programs)==(;op=:different,outer=:all,inner=:any)
-    @test T.discover_cover_method(T.available_discovery_sources(index,["second"])).status==:insufficient_sources
+    @test T.discover_cover_method(T.available_discovery_sources(index,["second"];groups)).status==:insufficient_sources
     trace=Base.structdiff(only(second_use).material,(;event="second"))
     copied=T.DependencyIndex()
     published=T.publish_discovery_traces!(copied,Dict(:count_decoder=>trace),"fresh";before="pre")
     @test only(published).material.reads==["pre"]
-    @test isempty(T.available_discovery_sources(copied,["pre"]))
+    @test isempty(T.available_discovery_sources(copied,["pre"];groups=Dict("pre"=>"p","fresh"=>"f")))
     @test T.discover_cover_method([sources[1],merge(sources[2],(;event="first"))]).status==:insufficient_sources
     needs=[(;action=Dict("id"=>i),scope="unseen") for i in 1:3]
     strategies=[(;menu=[1,2],event="a"),(;menu=[2,3],event="b")]
@@ -47,7 +50,7 @@ using TddESCat, Test
     @test !isempty(warm.results[4].transfer) && warm.results[4].executions<warm.results[3].executions
     @test isempty(warm.results[3].transfer)
     @test T.discover_cover_method(T.available_discovery_sources(index,["l"])).status==:insufficient_sources
-    @test T.discover_cover_method(T.available_discovery_sources(index,["held"];groups=Dict("held"=>"l"))).status==:insufficient_sources
+    @test T.discover_cover_method(T.available_discovery_sources(index,["held"];groups=merge(groups,Dict("held"=>"g-l")))).status==:insufficient_sources
     @test all(p->p.program.recovery!=:strategy || !p.accepted,candidate.audit.paths)
     @test T.discover_preservation(method,needs,[(;menu=nothing,event=1)]).audit.status==:not_triggered
     for i in 0:7, j in 0:7
@@ -141,17 +144,18 @@ end
         T.publish_discovery_traces!(index,traces,"s$i")
     end
     index=T.DependencyIndex()
+    groups=Dict("s$i"=>"group-$i" for i in 0:4)
     @test length(capture(1))==2
-    @test length(T.available_discovery_sources(index,[]))==1
+    @test length(T.available_discovery_sources(index,[];groups))==1
     @test length(capture(2))==2
     @test length(capture(3))==2
     @test isempty(capture(3))
-    traces=T.available_discovery_sources(index,[])
+    traces=T.available_discovery_sources(index,[];groups)
     @test length(traces)==2 && isempty(intersect(traces[1].reads,traces[2].reads))
     @test length(traces[1].proof.selected)==1 && length(traces[2].proof.selected)==2
     @test T.discover_cover_method(traces).status==:generated
-    @test length(T.available_discovery_sources(index,["s0"]))==1
-    groups=Dict("s0"=>"same","s3"=>"same")
+    @test length(T.available_discovery_sources(index,["s0"];groups))==1
+    groups["s0"]=groups["s3"]="same"
     @test length(T.available_discovery_sources(index,[];groups))==1
     @test length(capture(4))==2
     restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(index))))

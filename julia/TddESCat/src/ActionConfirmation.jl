@@ -26,12 +26,33 @@ end
 
 EffectConfirmationState() = EffectConfirmationState(nothing,Dict(),Dict())
 
-confirmation_group(groups,ref) = something(get(groups,ref,nothing),ref)
-confirmation_group(::Nothing,ref) = ref
+confirmation_group(groups,ref) = get(groups,ref,nothing)
+confirmation_group(::Nothing,ref) = nothing
 
+"""Missing origins cannot establish independence. A known overlap takes precedence."""
+function assess_source_independence(groups,event,sources)
+    group=confirmation_group(groups,event)
+    known=Set{String}()
+    missing=String[]
+    isnothing(group) && push!(missing,event)
+    overlap=String[]
+    for ref in sources
+        origin=confirmation_group(groups,ref)
+        isnothing(origin) ? push!(missing,ref) : push!(known,origin)
+        (ref==event || (!isnothing(group) && origin==group)) && push!(overlap,ref)
+    end
+    status=!isempty(overlap) ? :overlap : !isempty(missing) ? :unknown : :separate
+    return (;status,group,source_groups=sort!(collect(known)),missing=sort!(unique!(missing)),overlap=sort!(unique!(overlap)))
+end
+
+# Keep the hot path allocation-free, with the same admission rule.
 function outside_confirmation_sources(groups,event,sources)
     group=confirmation_group(groups,event)
-    return event ∉ sources && all(ref->confirmation_group(groups,ref)!=group,sources)
+    isnothing(group) && return false
+    return all(sources) do ref
+        source=confirmation_group(groups,ref)
+        !isnothing(source) && source!=group
+    end
 end
 
 function repeat_question(observations)
@@ -79,7 +100,10 @@ function confirmation_delta(before,after)
     before.levels_completed == after.levels_completed || push!(conditions,"levels_completed")
     before.win_levels == after.win_levels || push!(conditions,"win_levels")
     Set(before.available_actions) == Set(after.available_actions) || push!(conditions,"available_actions")
-    return (;changed=!isempty(changed_frames) || !isempty(conditions),changed_frames,changed_pixels,
+    # A change of public domain is observable even when cross-domain pixels
+    # are unreadable. Record the interruption, never a fabricated pixel change.
+    domain_changed=boundary.reason!=:continuous || any(!=(boundary.before_size),boundary.sizes)
+    return (;changed=domain_changed || !isempty(changed_frames) || !isempty(conditions),changed_frames,changed_pixels,
         object_continuity=boundary.reason,
         changed_public_conditions=conditions)
 end
@@ -285,7 +309,7 @@ function observe_effect_confirmation!(state,before,after,action;selected=nothing
         return effect_confirmation_record(group)
     end
     isnothing(state.pending) || error("Unrelated action interleaved with effect confirmation")
-    if action["id"] == 0 || !(delta.changed || controlled_contrast)
+    if action["id"] in (0,7) || !(delta.changed || controlled_contrast)
         state.seen[event] = nothing
         return nothing
     end

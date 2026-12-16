@@ -38,6 +38,7 @@ const T = TddESCat
     end
     function begin_attempt(ref,frame)
         before = entry(ref * "-before",frame)
+        groups[before.event["event_id"]] = "input-$ref"
         save(before)
         T.begin_relation_attempt!(agenda,nothing;observation=before.observation)
         return before
@@ -46,7 +47,7 @@ const T = TddESCat
         before = begin_attempt("train-$id",scene(left))
         after = entry("train-$id",scene((4,2);secondary=[(2,8)]);id)
         effects = T.observed_effects(before,after)
-        trained = T.observe_relations!(agenda,before,after,effects,nothing,NamedTuple[],nothing)
+        trained = T.observe_relations!(agenda,before,after,effects,nothing,NamedTuple[],nothing;confirmation_group=after.event["event_id"])
         rule = agenda.producers[trained.producer.key].rule
         @test length(rule.effects)==(joint ? 2 : 1)
         push!(knowledge.rules,rule)
@@ -83,7 +84,7 @@ const T = TddESCat
         groups[ref] = group_id
         changes = NamedTuple[]
         relation = T.observe_relations!(agenda,before,after,T.observed_effects(before,after),nothing,NamedTuple[],nothing;
-            confirmation_group=group,role_binding_contracts=[c for c in contracts if hasproperty(c,:role_binding_probe)],
+            confirmation_group=group_id,role_binding_contracts=[c for c in contracts if hasproperty(c,:role_binding_probe)],
             learning_changes=changes)
         answers = get(relation,:role_bindings,Dict())
         control = T.settle_control_use!(index,use,obs,after.observation,after.event,before.event["sequence"],
