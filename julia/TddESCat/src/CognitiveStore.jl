@@ -213,12 +213,12 @@ function packed_scalar_claims(table::ScalarClaimTable,pack)
         end
         return entries
     end
-    answers=[pack(claim.answers) for claim in values(table)]
-    return Any["scalar_claims",palette(programs),palette(guards),palette(extras),indices,answers]
+    # Delay the last column until all non-table references have been seen.
+    return Any["scalar_claims",palette(programs),palette(guards),palette(extras),indices,Any[]]
 end
 
 function restore_scalar_claims(entry,unpack)
-    length(entry)==6 || error("Invalid scalar claim table")
+    length(entry) in (6,7) || error("Invalid scalar claim table")
     n=length(entry[5])
     n==length(entry[6]) && n>=32 || error("Invalid scalar claim count")
     columns=map(c->[unpack(v) for v in c],entry[2:4])
@@ -228,6 +228,16 @@ function restore_scalar_claims(entry,unpack)
     codes=[string(v.code) for v in columns[1]]
     used=zeros(Int,3)
     table=ScalarClaimTable()
+    private=ScalarAnswerMap[]
+    if length(entry)==7
+        isempty(entry[7]) && error("Empty private answer palette")
+        for snapshot in entry[7]
+            answers=restore_scalar_answers(("answer_map",snapshot),unpack)
+            2<=length(answers)<=32 || error("Invalid private answer size")
+            push!(private,answers)
+        end
+    end
+    last_private=0
     for (indices,ref) in zip(entry[5],entry[6])
         length(indices)==3 || error("Invalid scalar claim row")
         for j in 1:3
@@ -235,7 +245,14 @@ function restore_scalar_claims(entry,unpack)
             strict_integer(k) && 1<=k<=min(used[j]+1,length(columns[j])) || error("Invalid scalar claim slot")
             used[j]=max(used[j],k)
         end
-        answers=unpack(ref)
+        answers=if strict_integer(ref)
+            1<=ref<=min(last_private+1,length(private)) || error("Invalid private answer index")
+            last_private=max(last_private,ref)
+            copy(private[ref])
+        else
+            ref isa AbstractVector && length(ref)==2 && ref[1]=="ref" || error("Invalid answer reference")
+            unpack(ref)
+        end
         answers isa ScalarAnswerMap || error("Invalid scalar answers")
         key=(columns[1][indices[1]],columns[2][indices[2]])
         suffix=columns[3][indices[3]]
@@ -247,8 +264,61 @@ function restore_scalar_claims(entry,unpack)
         end
         table[key]=merge((;answers),suffix)
     end
-    length(table)==n && used==length.(columns) || error("Incomplete scalar claim table")
+    length(table)==n && used==length.(columns) && last_private==length(private) ||
+        error("Incomplete scalar claim table")
     return table
+end
+
+# Compare the complete ordered contents before reusing a palette slot.
+# Dictionary equality alone loses the order of positive witnesses.
+function scalar_snapshot_slot!(buckets,table::ScalarAnswerMap,slot)
+    h=UInt(0)
+    for (key,value) in table
+        h=hash(value,hash(key,h))
+    end
+    bucket=get!(()->Tuple{ScalarAnswerMap,Int}[],buckets,h)
+    for (previous,index) in bucket
+        length(table)==length(previous) && all(a==b for (a,b) in zip(table,previous)) && return index
+    end
+    push!(bucket,(table,slot))
+    return slot
+end
+
+# An answer with any external reference keeps its ordinary graph identity.
+# The remaining ordered snapshots are values only. Never share a mutable
+# dictionary when reconstructing two different rows from the same slot.
+function finish_scalar_columns!(pending,epoch,pack,enclosing)
+    private=IdDict{ScalarAnswerMap,Bool}()
+    for (_,table,_) in pending, claim in values(table)
+        m=claim.answers
+        if 2<=length(m)<=32 && !haskey(epoch.objects,m)
+            private[m]=!haskey(private,m)
+        end
+    end
+    for (slot,table,kind) in pending
+        push!(enclosing,slot)
+        palette=Any[]
+        indices=Dict{UInt,Vector{Tuple{ScalarAnswerMap,Int}}}()
+        column=kind[6]
+        sizehint!(column,length(table))
+        for claim in values(table)
+            m=claim.answers
+            if get(private,m,false)
+                index=scalar_snapshot_slot!(indices,m,length(palette)+1)
+                index>length(palette) && push!(palette,pack(scalar_answer_snapshot(m)))
+                push!(column,index)
+            else
+                push!(column,pack(m))
+            end
+        end
+        isempty(palette) || push!(kind,palette)
+        pop!(enclosing)
+        if !isequal(epoch.nodes[slot],kind)
+            epoch.nodes[slot]=kind
+            push!(epoch.dirty,cld(slot,epoch.page_nodes))
+        end
+    end
+    return private
 end
 
 # A map remains its own mutable object. Only the ordered immutable contents
@@ -275,7 +345,8 @@ function restore_scalar_answers(entry,unpack)
     return answers
 end
 
-Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing,stable_owners=nothing)
+Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing,stable_owners=nothing,
+                                             full_walk=false)
     nodes,types = isnothing(epoch) ? (Any[],Any[]) : (epoch.nodes,epoch.types)
     objects = isnothing(epoch) ? IdDict{Any,Int}() : epoch.objects
     type_ids = isnothing(epoch) ? IdDict{Any,Int}() : epoch.type_ids
@@ -284,6 +355,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     reused = BitSet()
     enclosing = Int[]
     sealed = Ref(0)
+    pending=Tuple{Int,ScalarClaimTable,Vector{Any}}[]
     function typeid(t)
         return get!(type_ids,t) do
             push!(types,state_type(t))
@@ -318,7 +390,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             slot in seen && return ["ref",slot]
             # Observations, historical samples, and owned receipt claims are sealed.
             # Scalar records cannot reach mutable owners, even if they carry strings.
-            if (isbits(x) || x isa Union{PublicObservation,PublicEffects,RelationSample,FrozenReceiptClaims,SharedReceiptClaims,CognitiveScalarRecord} ||
+            if !full_walk && (isbits(x) || x isa Union{PublicObservation,PublicEffects,RelationSample,FrozenReceiptClaims,SharedReceiptClaims,CognitiveScalarRecord} ||
                     !isnothing(stable_owners) && x in stable_owners) &&
                     !isnothing(nodes[slot])
                 push!(reused,slot)
@@ -379,6 +451,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 digest_pair_columns(x,store) : nothing
             claims=x isa ScalarClaimTable && !isnothing(epoch) ? packed_scalar_claims(x,pack) : nothing
             if !isnothing(claims)
+                push!(pending,(slot,x,claims))
                 claims
             elseif x isa ScalarAnswerMap && !isnothing(epoch) && 2<=length(x)<=32
                 # Very long histories avoid specializing Julia on a large tuple.
@@ -398,7 +471,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             nodes[slot] = kind
         else
             pop!(enclosing)
-            if !isequal(nodes[slot],kind)
+            if kind[1]!="scalar_claims" && !isequal(nodes[slot],kind)
                 nodes[slot] = kind
                 push!(epoch.dirty,cld(slot,epoch.page_nodes))
             end
@@ -407,16 +480,30 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     end
     root = pack(value)
     if !isnothing(epoch)
+        private=finish_scalar_columns!(pending,epoch,pack,enclosing)
         # Packing already marked everything it visited. Only descendants of
         # the reused records can still be missing from the new root.
         examined = length(seen)
-        reachable = seen
+        reachable = isempty(reused) ? seen : copy(seen)
         todo = collect(reused)
         while !isempty(todo)
             slot = pop!(todo)
             slot in reachable && continue
             push!(reachable,slot)
             append!(todo,epoch.edges[slot])
+        end
+        # A previously private answer in a sealed branch might now also be
+        # reachable through a new table or a direct reader. Rebuild the
+        # whole graph before publication so both paths name the same node.
+        if !isempty(reused)
+            for (x,slot) in objects
+                x isa ScalarClaimTable && slot ∉ seen && slot in reachable || continue
+                entry=nodes[slot]
+                entry[1]=="scalar_claims" && length(entry)==7 || continue
+                if any(c->haskey(private,c.answers) || get(objects,c.answers,0) in seen,values(x))
+                    return pack_cognition(value;store,epoch,full_walk=true)
+                end
+            end
         end
         for x in Any[x for (x,slot) in objects if slot ∉ reachable]
             slot = pop!(objects,x)

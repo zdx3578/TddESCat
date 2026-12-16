@@ -107,6 +107,8 @@ end
     @test snapshot(raw,shared)==snapshot(raw,other)
     @test snapshot(raw,long)[1]=="dict"
     @test snapshot(raw,work)[1]=="scalar_work"
+    @test length(entry(raw))==7 && length(entry(raw)[7])==1
+    @test count(T.strict_integer,entry(raw)[6])==length(table)-3
     @test length(epoch.objects)<2length(table)
     restored_epoch=T.CognitiveEpoch()
     # A live writer owns its decoded node vector. Keep the original wire image separate.
@@ -129,6 +131,15 @@ end
     @test T.unpack_cognition(second).table==table
     @test snapshot(second,shared)!=snapshot(second,other)
     @test T.unpack_cognition(raw).other["p"]==:positive
+    for bad in (0,true,2,1.0)
+        broken=deepcopy(raw)
+        column=entry(broken)[6]
+        column[findfirst(T.strict_integer,column)]=bad
+        @test_throws ErrorException T.unpack_cognition(broken)
+    end
+    unused=deepcopy(raw)
+    push!(entry(unused)[7],first(entry(unused)[7]))
+    @test_throws ErrorException T.unpack_cognition(unused)
     for bad in (0,true,3,100)
         broken=deepcopy(raw)
         entry(broken)[5][1][1]=bad
@@ -147,4 +158,55 @@ end
     table[key(1,3)]=(;answers=shared,unknown=true)
     @test entry(save_columns())[1]=="dict"
     @test T.unpack_cognition(save_columns()).table==table
+end
+
+@testset "私有答案遇到外部别名时恢复可变身份" begin
+    T=TddESCat
+    buckets=Dict{UInt,Vector{Tuple{T.ScalarAnswerMap,Int}}}()
+    original=Dict("a"=>:positive,"b"=>:outside)
+    @test T.scalar_snapshot_slot!(buckets,original,1)==1
+    @test T.scalar_snapshot_slot!(buckets,copy(original),2)==1
+    # Force a collision independently of the Julia hash seed.
+    only(values(buckets))[1]=(Dict("a"=>:counterexample,"b"=>:outside),1)
+    @test T.scalar_snapshot_slot!(buckets,original,2)==2
+    @test T.scalar_snapshot_slot!(buckets,copy(original),3)==2
+    key(i)=(T.ScalarProgram(i),())
+    function claims()
+        T.ScalarClaimTable(key(i)=>(;answers=Dict("a"=>:positive,"b"=>:outside)) for i in 1:40)
+    end
+    function save(root,epoch;stable_owners=nothing)
+        packed=T.pack_cognition(root;epoch,stable_owners)
+        wire=T.JSON.json((;schema_version=1,packed.root,epoch.nodes,epoch.types))
+        return T.unpack_cognition(T.parse_json(wire))
+    end
+    for crossed in (false,true)
+        epoch=T.CognitiveEpoch()
+        one=claims()
+        owner=(;one,)
+        initial=save(owner,epoch)
+        @test initial.one==one
+        @test count(m->haskey(epoch.objects,m.answers),values(one))==0
+        @test initial.one[key(1)].answers!==initial.one[key(2)].answers
+        m=one[key(1)].answers
+        extra=if crossed
+            two=claims()
+            two[key(3)]=(;answers=m)
+            two
+        else
+            m
+        end
+        stable=Base.IdSet()
+        push!(stable,owner)
+        root=(;owner,extra)
+        result=save(root,epoch;stable_owners=stable)
+        same=crossed ? result.extra[key(3)].answers : result.extra
+        @test same===result.owner.one[key(1)].answers
+        @test haskey(epoch.objects,m)
+        same["b"]=:counterexample
+        @test result.owner.one[key(1)].answers["b"]==:counterexample
+        @test result.owner.one[key(2)].answers["b"]==:outside
+        @test initial.one[key(1)].answers["b"]==:outside
+        m["a"]=:unresolved
+        @test save(root,epoch).owner.one==one
+    end
 end

@@ -1,0 +1,139 @@
+{
+  "actions": 11,
+  "trials": {
+    "missing_origin": 1,
+    "compared": 9
+  },
+  "phases": {
+    "induction": 2,
+    "shared_ancestor": 6,
+    "selection": 1
+  },
+  "methods": [
+    {
+      "column": "context",
+      "parent": null,
+      "sources": [
+        "e-4f58a50f39d50d2a-c000000004",
+        "e-4f58a50f39d50d2a-c000000006",
+        "e-4f58a50f39d50d2a-c000000008"
+      ],
+      "reads": [
+        "e-4f58a50f39d50d2a-c000000003",
+        "e-4f58a50f39d50d2a-c000000004",
+        "e-4f58a50f39d50d2a-c000000005",
+        "e-4f58a50f39d50d2a-c000000006",
+        "e-4f58a50f39d50d2a-c000000007",
+        "e-4f58a50f39d50d2a-c000000008"
+      ],
+      "groups": [
+        "e-4f58a50f39d50d2a-c000000003",
+        "e-4f58a50f39d50d2a-c000000004",
+        "e-4f58a50f39d50d2a-c000000005",
+        "e-4f58a50f39d50d2a-c000000006",
+        "e-4f58a50f39d50d2a-c000000007"
+      ],
+      "program": [
+        {
+          "op": "join_equal",
+          "left": "context",
+          "right": "context",
+          "input": "public_context",
+          "restore": "witness"
+        }
+      ],
+      "status": "selected",
+      "definition": "a4c252c77ca72e48e40540e1561ab07dc3544de77960a9b509ff3ed189bf7934"
+    }
+  ],
+  "contacts": [
+    {
+      "step": 11,
+      "binding": "8346a63d01968ba8673b626e03a61d258819da52bf665c0339007bc9cb65a7ac",
+      "point": [
+        34,
+        10
+      ],
+      "terminal": 1,
+      "signature": 13,
+      "event": "e-4f58a50f39d50d2a-c000000013",
+      "action": {
+        "id": 1
+      },
+      "paid": true,
+      "endpoint": true,
+      "destination": [
+        34,
+        10
+      ],
+      "first_landing": [
+        34,
+        15
+      ],
+      "matched": false,
+      "outcome": "blocked",
+      "selected_at": "e-4f58a50f39d50d2a-c000000012"
+    }
+  ],
+  "priority_changes": 0,
+  "paid_retries": 0,
+  "terminal_retries": 0,
+  "comparisons": [
+    {
+      "step": 3,
+      "source": "e-4f58a50f39d50d2a-c000000004",
+      "groups": [
+        "e-4f58a50f39d50d2a-c000000003",
+        "e-4f58a50f39d50d2a-c000000004"
+      ],
+      "phase": "induction",
+      "column": "context",
+      "status": "induction",
+      "new_solution": true,
+      "lost": false
+    },
+    {
+      "step": 5,
+      "source": "e-4f58a50f39d50d2a-c000000006",
+      "groups": [
+        "e-4f58a50f39d50d2a-c000000005",
+        "e-4f58a50f39d50d2a-c000000006"
+      ],
+      "phase": "induction",
+      "column": "context",
+      "status": "generated",
+      "new_solution": true,
+      "lost": false
+    },
+    {
+      "step": 7,
+      "source": "e-4f58a50f39d50d2a-c000000008",
+      "groups": [
+        "e-4f58a50f39d50d2a-c000000007"
+      ],
+      "phase": "selection",
+      "column": "context",
+      "status": "selected",
+      "new_solution": true,
+      "lost": false
+    }
+  ],
+  "holdouts": 0,
+  "new_on_holdout": 0,
+  "lost_on_holdout": 0,
+  "comparison_work": {
+    "cold": 6,
+    "order": 6,
+    "reuse": 3,
+    "generated": 12
+  },
+  "withdrawals": [],
+  "coverage_reads": [],
+  "eligible_commands": 0,
+  "repeated_commands": 0,
+  "role_readouts": {},
+  "family_stages": {},
+  "families": [],
+  "family_paid": 0,
+  "family_reused": 0
+}

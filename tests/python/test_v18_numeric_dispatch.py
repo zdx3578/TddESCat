@@ -117,6 +117,24 @@ class DispatchPageMath(unittest.TestCase):
         self.assertEqual(len(claims), 32)
         self.assertEqual(claims[0], (ref(2), ref(6), dict(answers=ref(4), cover_only=True)))
         self.assertEqual(graph.value(ref(4)), dict(x="positive", y="counterexample"))
+        owned = deepcopy(rows)
+        owned[0].append([ref(5)])
+        owned[0][5][1:] = [1] * 31
+        local = view(owned)
+        private = [local.value(c["answers"]) for _, _, c in local.scalar_claims(ref(1))]
+        self.assertEqual(private, [graph.value(ref(4))] * 32)
+        private[1]["x"] = "outside"
+        self.assertEqual(private[2]["x"], "positive")
+        for bad in (0, True, 1.0, 2, ref(0)):
+            broken = deepcopy(owned)
+            broken[0][5][1] = bad
+            with self.assertRaises(ValueError):
+                list(view(broken).scalar_claims(ref(1)))
+        for unused in ([], [ref(5), ref(5)]):
+            broken = deepcopy(owned)
+            broken[0][6] = unused
+            with self.assertRaises(ValueError):
+                list(view(broken).scalar_claims(ref(1)))
         for bad in (True, 0, 2, 32):
             broken = deepcopy(rows)
             broken[0][4][0][1] = bad

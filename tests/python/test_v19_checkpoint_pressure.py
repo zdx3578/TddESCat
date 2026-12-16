@@ -29,6 +29,14 @@ class CheckpointPressureTest(unittest.TestCase):
         self.assertEqual(result["repeated_snapshot_uses"], 3)
         self.assertFalse(result["dominant_repeated_answers"])
 
+    def test_private_rows_are_not_dictionary_nodes(self):
+        manifest, rows = graph()
+        rows[5] = ["scalar_claims", [], [], [], [[1, 1, 1]] * 32, [1] * 32, [["ref", 2]]]
+        result = answer_pressure(manifest, {"types": "[]", "page": json.dumps(rows)}.__getitem__)
+        self.assertEqual(result["answer_maps"], 3)
+        self.assertEqual(result["private_answer_rows"], 32)
+        self.assertEqual(result["private_palette_slots"], 1)
+
     def test_incomplete_pages_and_false_counts(self):
         original, rows = graph()
         for modification in (["ref", 0], ["ref", 9], ["ref", 7], ["ref", 3], ["ref", True]):

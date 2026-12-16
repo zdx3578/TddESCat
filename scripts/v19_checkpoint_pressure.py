@@ -20,6 +20,7 @@ def answer_pressure(manifest, blob):
     kinds = {None: 0, "answer_map": 1, "tuple": 2}
     offsets = array("Q", [0, 0])
     edges = array("Q")
+    inline = {}
 
     def visit(v):
         if type(v) is not list:
@@ -43,6 +44,8 @@ def answer_pressure(manifest, blob):
                 if type(row) is not list or not row or type(row[0]) is not str:
                     raise ValueError("Invalid checkpoint row")
                 kind = row[0]
+                if kind == "scalar_claims" and len(row) == 7:
+                    inline[len(tags)] = (sum(type(k) is int for k in row[5]), len(row[6]))
                 if kind == "answer_map":
                     if (len(row) != 2 or type(row[1]) is not list or len(row[1]) != 2
                             or row[1][0] != "ref" or type(row[1][1]) is not int):
@@ -61,12 +64,17 @@ def answer_pressure(manifest, blob):
     todo = array("Q", [root[1]])
     snapshots = Counter()
     counts = Counter()
+    private_rows = private_slots = 0
     while todo:
         node = todo.pop()
         tag = tags[node]
         if tag == 0:
             raise ValueError("Reachable empty slot")
         counts[tag] += 1
+        if node in inline:
+            n_rows, n_slots = inline[node]
+            private_rows += n_rows
+            private_slots += n_slots
         start, end = offsets[node], offsets[node + 1]
         if tag == kinds["answer_map"]:
             if end != start + 1 or tags[edges[start]] != kinds["tuple"]:
@@ -85,6 +93,7 @@ def answer_pressure(manifest, blob):
     aliases = sum(t == kinds["answer_map"] and n == 2 for t, n in zip(tags, incoming))
     return dict(reachable=total, kinds={k: counts[t] for k, t in kinds.items() if counts[t]},
                 answer_maps=maps, multiple_incoming_maps=aliases, ordered_snapshot_slots=len(snapshots),
+                private_answer_rows=private_rows, private_palette_slots=private_slots,
                 repeated_snapshot_uses=maps - len(snapshots), largest_group=max(snapshots.values(), default=0),
                 dominant_repeated_answers=2 * (maps - len(snapshots)) > total)
 

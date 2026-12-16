@@ -1,0 +1,206 @@
+{
+  "scope": "read_only_derived_repack_of_reachable_tables",
+  "source_capture": "recursive-0036",
+  "source_launch_status": "failed_context_review",
+  "source_commit": "0676cb8ec11d0b912ec2e1c5dd4e30e72fb93078",
+  "baseline_code": "dae027560d6a5432758b17ac0a56b8ef35460082",
+  "writer_hash": "6fa687f661caa4aad42b31beb0ab90bd58b24ace28ce5c2d60af6ee5b094b988",
+  "reader_hash": "52fe3ce05203894c79903d8e8ce16dd66cf396ff2283f1d5faedbfc2fd7f0086",
+  "harness_hash": "533ad1fbdbb88f710f9461a43adba4eb4cc23df3a59fd5aebb744c6fe1505f16",
+  "clock": "Julia @timed on pack_cognition only, -O0 -t1, real tables after one-table warmup, concurrent workloads",
+  "verified": "roundtrip keys values proofs and one-to-one mutable identities",
+  "census": [
+    {
+      "answer_maps": 170121,
+      "dominant_repeated_answers": false,
+      "event": "e-dc7734527008033f-c000000013",
+      "kinds": {
+        "answer_map": 170121,
+        "array": 92333,
+        "associations": 2,
+        "dependency_index": 31,
+        "dict": 18495,
+        "digest_pairs": 1,
+        "knowledge_orders": 1,
+        "named": 55488,
+        "scalar_claims": 79,
+        "scalar_work": 79,
+        "set": 3429,
+        "struct": 14557,
+        "tuple": 15682
+      },
+      "largest_group": 12896,
+      "manifest": "0bce96b3c7b576425674b1ee364c2e24633ae8408b4af66de5a9a9a0108f4aaf",
+      "multiple_incoming_maps": 0,
+      "ordered_snapshot_slots": 506,
+      "reachable": 370298,
+      "repeated_snapshot_uses": 169615,
+      "step": 11
+    },
+    {
+      "answer_maps": 959547,
+      "dominant_repeated_answers": true,
+      "event": "e-dc7734527008033f-c000000019",
+      "kinds": {
+        "answer_map": 959547,
+        "array": 152189,
+        "associations": 2,
+        "dependency_index": 50,
+        "dict": 25978,
+        "digest_pairs": 1,
+        "knowledge_orders": 1,
+        "named": 111542,
+        "scalar_claims": 121,
+        "scalar_work": 118,
+        "set": 5275,
+        "struct": 43146,
+        "tuple": 18799
+      },
+      "largest_group": 53932,
+      "manifest": "64158505bfbd2c376c38a6e47ca80290a21bf1f9fbdfdcb1f125d9e4d737c943",
+      "multiple_incoming_maps": 0,
+      "ordered_snapshot_slots": 702,
+      "reachable": 1316769,
+      "repeated_snapshot_uses": 958845,
+      "step": 17
+    },
+    {
+      "answer_maps": 1275287,
+      "dominant_repeated_answers": true,
+      "event": "e-dc7734527008033f-c000000020",
+      "kinds": {
+        "answer_map": 1275287,
+        "array": 221023,
+        "associations": 4,
+        "dependency_index": 64,
+        "dict": 34746,
+        "digest_pairs": 1,
+        "knowledge_orders": 1,
+        "named": 168408,
+        "scalar_claims": 139,
+        "scalar_work": 136,
+        "set": 5625,
+        "struct": 48701,
+        "tuple": 19812
+      },
+      "largest_group": 53962,
+      "manifest": "3ff0ba69c73481331c95cc96812c63b635c83b19def8c42315922174eb00a484",
+      "multiple_incoming_maps": 0,
+      "ordered_snapshot_slots": 1253,
+      "reachable": 1773947,
+      "repeated_snapshot_uses": 1274034,
+      "step": 18
+    },
+    {
+      "answer_maps": 1054691,
+      "dominant_repeated_answers": true,
+      "event": "e-dc7734527008033f-c000000022",
+      "kinds": {
+        "answer_map": 1054691,
+        "array": 273137,
+        "associations": 4,
+        "dependency_index": 72,
+        "dict": 31401,
+        "digest_pairs": 1,
+        "knowledge_orders": 1,
+        "named": 192890,
+        "scalar_claims": 137,
+        "scalar_work": 134,
+        "set": 19730,
+        "struct": 46778,
+        "tuple": 47005
+      },
+      "largest_group": 53962,
+      "manifest": "c8c20c11c63f1add28d5b437c3e0a39db2719ace9df1dfd5be161e0d5ecd3228",
+      "multiple_incoming_maps": 0,
+      "ordered_snapshot_slots": 765,
+      "reachable": 1665981,
+      "repeated_snapshot_uses": 1053926,
+      "step": 20
+    }
+  ],
+  "ordinary": {
+    "manifest": "3ff0ba69c73481331c95cc96812c63b635c83b19def8c42315922174eb00a484",
+    "event": "e-dc7734527008033f-c000000020",
+    "tables": 139,
+    "rows": 1278528,
+    "identities": 1278528,
+    "stats": [
+      {
+        "stage": "fresh",
+        "reachable": 1517987,
+        "examined": 1517987,
+        "seconds": 15.668154386,
+        "allocated": 2486678680,
+        "gc": 0.0
+      },
+      {
+        "stage": "unchanged",
+        "reachable": 1517987,
+        "examined": 1516201,
+        "seconds": 19.739004194,
+        "allocated": 2041222960,
+        "gc": 0.0
+      }
+    ],
+    "json_bytes": 87608041,
+    "log_sha256": "f6fbafe369d07786a1a0aaef7f67737ec960c4ca39ac610912b7f8ca6d6f2484",
+    "log": "answer-base.log"
+  },
+  "intermediate": {
+    "manifest": "3ff0ba69c73481331c95cc96812c63b635c83b19def8c42315922174eb00a484",
+    "event": "e-dc7734527008033f-c000000020",
+    "tables": 139,
+    "rows": 1278528,
+    "identities": 1278528,
+    "stats": [
+      {
+        "stage": "fresh",
+        "reachable": 242700,
+        "examined": 242700,
+        "seconds": 15.681691029,
+        "allocated": 1704360952,
+        "gc": 0.0
+      },
+      {
+        "stage": "unchanged",
+        "reachable": 242700,
+        "examined": 240914,
+        "seconds": 15.395760861,
+        "allocated": 1578813536,
+        "gc": 0.0
+      }
+    ],
+    "json_bytes": 33965517,
+    "log_sha256": "44ff4c4f8f76de03653c94a558a35feaff8108030c651cb9879423d0c3f699fd",
+    "log": "answer-columns.log"
+  },
+  "ordered": {
+    "manifest": "3ff0ba69c73481331c95cc96812c63b635c83b19def8c42315922174eb00a484",
+    "event": "e-dc7734527008033f-c000000020",
+    "tables": 139,
+    "rows": 1278528,
+    "identities": 1278528,
+    "stats": [
+      {
+        "stage": "fresh",
+        "reachable": 242700,
+        "examined": 242700,
+        "seconds": 12.778634368,
+        "allocated": 1308376096,
+        "gc": 0.0
+      },
+      {
+        "stage": "unchanged",
+        "reachable": 242700,
+        "examined": 240914,
+        "seconds": 13.418350617,
+        "allocated": 1182725344,
+        "gc": 0.0
+      }
+    ],
+    "json_bytes": 33965513,
+    "log_sha256": "67956d7b9df591eaf0141bdf7fd810302415338c046948e72a1c49fef9da885d",
+    "log": "answer-ordered.log"
+  }
+}

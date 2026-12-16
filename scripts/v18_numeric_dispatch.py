@@ -101,16 +101,22 @@ class DispatchGraph:
         row = self.node(ref)
         if row[0] == "answer_map":
             require(len(row) == 2, "Invalid answer map")
-            items = self.node(row[1], "tuple")[1]
-            require(len(items) % 2 == 0 and all(isinstance(v, list) and len(v) == 2 and v[0] == "symbol"
-                                               and isinstance(v[1], str) for v in items[1::2]),
-                    "Invalid scalar answers")
-            entries = list(zip(items[::2], items[1::2], strict=True))
+            return self.answer_snapshot(row[1])
         else:
             require(row[0] == "dict", "Expected dispatch dictionary")
             entries = row[2]
         require(all(isinstance(k, str) for k, _ in entries) and len(dict(entries)) == len(entries),
                 "Repeated or invalid scalar dictionary key")
+        return dict(entries)
+
+    def answer_snapshot(self, ref):
+        items = self.node(ref, "tuple")[1]
+        require(len(items) % 2 == 0 and all(isinstance(v, list) and len(v) == 2 and v[0] == "symbol"
+                                           and isinstance(v[1], str) for v in items[1::2]),
+                "Invalid scalar answers")
+        entries = list(zip(items[::2], items[1::2], strict=True))
+        require(all(isinstance(k, str) for k, _ in entries) and len(dict(entries)) == len(entries),
+                "Repeated or invalid scalar answer key")
         return dict(entries)
 
     def scalar_claims(self, ref):
@@ -121,10 +127,18 @@ class DispatchGraph:
                 term, guard = self.node(key, "tuple")[1]
                 yield term, guard, self.named(record)
             return
-        require(block[0] == "scalar_claims" and len(block) == 6 and
+        require(block[0] == "scalar_claims" and len(block) in (6, 7) and
                 all(isinstance(c, list) for c in block[1:]), "Invalid scalar claim layout")
-        _, programs, guards, extras, indices, answers = block
+        _, programs, guards, extras, indices, answers = block[:6]
         require(len(indices) == len(answers) >= 32, "Invalid scalar claim count")
+        private = []
+        if len(block) == 7:
+            require(block[6], "Empty private answers")
+            for snapshot in block[6]:
+                cells = self.answer_snapshot(snapshot)
+                require(2 <= len(cells) <= 32, "Invalid private answers")
+                private.append(tuple((k, v[1]) for k, v in cells.items()))
+        last = 0
         suffixes = [self.named(v) for v in extras]
         for s in suffixes:
             require(tuple(s) in ((), ("cover_only",), ("numeric_cover",), ("cover_only", "numeric_cover"))
@@ -136,6 +150,13 @@ class DispatchGraph:
         used = [0, 0, 0]
         seen = set()
         for slots, answer in zip(indices, answers, strict=True):
+            if type(answer) is int:
+                require(1 <= answer <= min(last + 1, len(private)), "Invalid private answer index")
+                last = max(last, answer)
+                answer = private[answer - 1]
+            else:
+                require(isinstance(answer, list) and len(answer) == 2 and answer[0] == "ref"
+                        and type(answer[1]) is int and 0 < answer[1] <= self.size, "Invalid answer reference")
             require(isinstance(slots, list) and len(slots) == 3, "Invalid scalar claim row")
             for j, k in enumerate(slots):
                 require(type(k) is int and 1 <= k <= min(used[j] + 1, len(block[j + 1])),
@@ -147,7 +168,7 @@ class DispatchGraph:
             require(key not in seen, "Repeated scalar claim")
             seen.add(key)
             yield term, guard, dict(answers=answer, **suffixes[k - 1])
-        require(used == list(map(len, block[1:4])), "Unused scalar claim column")
+        require(used == list(map(len, block[1:4])) and last == len(private), "Unused scalar claim column")
 
     def digest_pairs(self, ref):
         """Yield dictionary keys and value references without restoring Julia objects."""
@@ -178,6 +199,8 @@ class DispatchGraph:
         require(used == len(refs), "Unused digest pair value")
 
     def value(self, atom, depth=0):
+        if isinstance(atom, tuple):  # Validated private answer cells, never a JSON graph node.
+            return dict(atom)
         if atom is None or type(atom) in (str, bool, int):
             return atom
         require(depth < 24 and isinstance(atom, list) and atom, "Invalid nested scalar value")
