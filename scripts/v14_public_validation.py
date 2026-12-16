@@ -12073,7 +12073,7 @@ class EffectPreparationAudit:
         return result if expected or result.get("route_rejections") else None
 
 
-def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
+def audit_game(public, game, *, window_snapshot=None, measure_costs=False, replay_groups=None):
     from tests.bench.v14_computation_process import (
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
     )
@@ -12527,6 +12527,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False):
             if closure_session.get("cognitive_closure_version", 0) >= 29 or any(
                     k in check for k in ("control_qualification", "control_qualifications")):
                 record_confirmation_group(control_groups, event, decision, check, receipt)
+                if replay_groups is not None and check.get("repeat_confirmation") is not None:
+                    # Only a checked receipt can supply evidence to a fresh read-only replay.
+                    replay_groups[ref] = control_groups[ref]
             query_obligations=decision.get("abstract_query_obligations")
             if query_obligations != check.get("abstract_query_obligations"):
                 raise ValueError("Receipt settlement changed the frozen abstraction queries")
@@ -13483,8 +13486,11 @@ def checked_capture(directory):
     if not isinstance(env, dict):
         raise ValueError("The original diagnostic has no completed environment run")
     public = selected_public(root, identity, env)
-    audited = audit_game(public, identity["game"], measure_costs=True)
-    return summarize_capture(root, identity, result, public, audited)
+    origins = {}
+    audited = audit_game(public, identity["game"], measure_costs=True, replay_groups=origins)
+    capture = summarize_capture(root, identity, result, public, audited)
+    capture["confirmed_origins"] = origins
+    return capture
 
 
 def summarize_capture(root, identity, result, public, audited):

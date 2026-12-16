@@ -1,4 +1,8 @@
+import json
 import unittest
+from unittest.mock import patch
+
+from scripts import v19_retrospective
 
 from scripts.v14_effect_alternatives import (
     confirmation_groups, outside_confirmation_sources, record_confirmation_group, source_assessment,
@@ -36,6 +40,28 @@ class ConfirmationSources(unittest.TestCase):
         with self.assertRaises(ValueError):
             record_confirmation_group(self.groups, dict(event, event_id="y"), plan,
                                       dict(check, repeat_confirmation=dict(origin="x")), None)
+
+    def test_read_only_replay_uses_receipts_even_if_decisions_are_absent(self):
+        events = {key: dict(event_id=key, action=dict(id=int(key != "reset")), response_blob=key)
+                  for key in ("reset", "first", "alias", "unconfirmed")}
+        capture = dict(public=None, receipts=[dict(event=k, response_sha256=k) for k in events],
+                       confirmed_origins={"first": "first", "alias": "first"},
+                       summary=dict(game_id="fixture", origin=dict(status="verified_bounded_launch")))
+
+        def event_only(public, name):
+            self.assertEqual(name.parent.name, "events")
+            return json.dumps(events[name.stem]).encode(), None
+
+        with (patch.object(v19_retrospective, "read_public_file", side_effect=event_only),
+              patch.object(v19_retrospective, "public_blob", return_value=b"{}"),
+              patch.object(v19_retrospective, "run_discovery_julia", return_value={}) as runner,
+              patch.object(v19_retrospective, "validate_replay") as validate):
+            v19_retrospective.replay_discovery(capture)
+        self.assertEqual([r["group"] for r in runner.call_args.args[1]["records"]],
+                         [None, "first", "first", None])
+        groups = validate.call_args.args[2]
+        for ref in ("reset", "alias", "unconfirmed"):
+            self.assertFalse(outside_confirmation_sources(groups, "first", [ref]))
 
     def test_missing_role_and_stability_groups(self):
         trials = [dict(group=g, possible=[[1, 1]], status="distinguished") for g in ("a", None)]

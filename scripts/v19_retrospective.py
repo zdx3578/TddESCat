@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from scripts.v14_effect_alternatives import outside_confirmation_sources
+from scripts.v14_effect_alternatives import ConfirmationGroups, outside_confirmation_sources
 from scripts.v14_public_prefix import public_blob, read_public_file, receipt_boundary
 from scripts.v19_context import change_readout, checked_prediction, checked_revision
 from scripts.v19_discovery import checked_discovery_sources, checked_menu_transfer, checked_receipt_source
@@ -30,7 +30,9 @@ def replay_discovery(capture):
     if summary["origin"]["status"] != "verified_bounded_launch":
         raise ValueError("Discovery replay requires an audited original run")
     public = capture["public"]
-    records, receipts, groups = [], {}, {}
+    records, receipts = [], {}
+    groups = ConfirmationGroups()
+    origins = capture["confirmed_origins"]
     for item in capture["receipts"]:
         ref = item["event"]
         raw = read_public_file(public, Path("events") / (ref+".json"))[0]
@@ -40,9 +42,7 @@ def replay_discovery(capture):
         response = public_blob(public, event["response_blob"]).decode()
         receipts[ref] = event, json.loads(response)
         if event["action"]["id"]:
-            decision = read_public_file(public, Path("decisions") / (event["command_ref"]+".json"))[0]
-            repeat = json.loads(decision).get("repeat_confirmation")
-            groups[ref] = repeat["group"] if repeat else ref
+            groups[ref] = origins.get(ref)
         records.append(dict(event=event, response=response, group=groups.get(ref)))
     task = dict(records=records, game=summary["game_id"], extended=summary.get("learning_discovery_version", 0) >= 6)
     replay = run_discovery_julia("v19_replay_discovery.jl", task)
