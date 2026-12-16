@@ -1,0 +1,901 @@
+{
+  "scope": "read_only_public_receipt_replay",
+  "game": "ls20-9607627b",
+  "origin": "104078c",
+  "profile_code": "aeffe436a580b1acd34f31dce97f8b36af24fde6",
+  "manifest": "3b2fca754354be94f9d5cbfe700b698bdb4a59f24efc9d0085c136b9cae57d76",
+  "actions": 12,
+  "queries": 394952,
+  "windows": [
+    {
+      "first": 1,
+      "last": 5,
+      "original": 1792960,
+      "compact_reencoded": 35197,
+      "results": {
+        "per_action": [
+          0,
+          0,
+          552,
+          0,
+          1482
+        ],
+        "total": 2034,
+        "status": {
+          "refuted": 588,
+          "unknown": 334,
+          "inapplicable": 14,
+          "supported": 1098
+        }
+      },
+      "proposals": {},
+      "pending": 0,
+      "consumed": []
+    },
+    {
+      "first": 6,
+      "last": 10,
+      "original": 4811737,
+      "compact_reencoded": 69153,
+      "results": {
+        "per_action": [
+          734,
+          0,
+          748,
+          2380,
+          1614
+        ],
+        "total": 5476,
+        "status": {
+          "refuted": 922,
+          "inapplicable": 68,
+          "supported": 3919,
+          "unknown": 567
+        }
+      },
+      "proposals": {
+        "computation": 1
+      },
+      "pending": 1,
+      "consumed": []
+    },
+    {
+      "first": 11,
+      "last": 12,
+      "original": 337079484,
+      "compact_reencoded": 40284,
+      "results": {
+        "per_action": [
+          198094,
+          189348
+        ],
+        "total": 387442,
+        "status": {
+          "supported": 383766,
+          "refuted": 2536,
+          "unknown": 1140
+        }
+      },
+      "proposals": {
+        "computation": 1
+      },
+      "pending": 2,
+      "consumed": []
+    }
+  ],
+  "steps": [
+    {
+      "review": {
+        "change": 1632,
+        "count_expressions": 73,
+        "count_role_inputs": 0,
+        "display_input_queries": 0,
+        "event": "e-b5e0b5bb3d9f2519-c000000011",
+        "families": {
+          "count": 2190,
+          "measurement": 114,
+          "translation": 76
+        },
+        "motion": {
+          "destination": [
+            34,
+            35
+          ],
+          "landing": [
+            34,
+            35
+          ],
+          "matched": true,
+          "spatial_primary": false
+        },
+        "queries": 2380,
+        "review": [
+          "check_exact_frozen_inputs_before_sharing"
+        ],
+        "role_grid_queries": 0,
+        "single_prediction_queries": 1846,
+        "step": 9
+      },
+      "checks": "e7a4a9535ded50177477c5577be7cb52bca0aa4ec3dada4a918e2b34b16ad7d0",
+      "decision": "da9e1488fdbc918d4594b688a74402898fdd58fb4b6187b5e3e04ba9494f641f",
+      "decision_seconds": 72.287036569,
+      "check_bytes": 4470822,
+      "source": "relation",
+      "spatial": {
+        "event": "e-b5e0b5bb3d9f2519-c000000011",
+        "action": 1,
+        "point": [
+          34,
+          40
+        ],
+        "landing": [
+          34,
+          35
+        ],
+        "forecast": [
+          34,
+          35
+        ],
+        "translations": [
+          {
+            "size": 15,
+            "offset": [
+              0,
+              -5
+            ]
+          },
+          {
+            "size": 10,
+            "offset": [
+              0,
+              -5
+            ]
+          }
+        ],
+        "role_size": 25,
+        "source": "relation",
+        "role_reads": [
+          "e-b5e0b5bb3d9f2519-c000000002",
+          "e-b5e0b5bb3d9f2519-c000000003"
+        ],
+        "matched": true
+      },
+      "meter_replay": {
+        "step": 9,
+        "command": 1,
+        "n": 1,
+        "controlled": 0,
+        "readings": [
+          {
+            "id": "84ab55791861468f8c546fa01c5fc3538e2378818bf808d211e218b1a95202ba",
+            "box": [
+              13,
+              61,
+              42,
+              2
+            ],
+            "capacity": 42,
+            "x": 34,
+            "source": "e-b5e0b5bb3d9f2519-c000000002",
+            "calibrated": "e-b5e0b5bb3d9f2519-c000000003",
+            "n": 8,
+            "deltas": [
+              -1
+            ],
+            "stationary": 1,
+            "projections": [
+              {
+                "a": 1,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 1,
+                "used": 1,
+                "values": [
+                  33
+                ],
+                "consensus": 33
+              },
+              {
+                "a": 2,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 1,
+                "used": 1,
+                "values": [
+                  33
+                ],
+                "consensus": 33
+              },
+              {
+                "a": 3,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 1,
+                "used": 1,
+                "values": [
+                  33
+                ],
+                "consensus": 33
+              },
+              {
+                "a": 4,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  },
+                  {
+                    "code": "561",
+                    "ports": [],
+                    "guard": []
+                  },
+                  {
+                    "code": "5175629",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 3,
+                "used": 3,
+                "values": [
+                  33,
+                  35,
+                  37
+                ],
+                "consensus": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "review": {
+        "change": -766,
+        "count_expressions": 50,
+        "count_role_inputs": 0,
+        "display_input_queries": 0,
+        "event": "e-b5e0b5bb3d9f2519-c000000012",
+        "families": {
+          "count": 1500,
+          "measurement": 38,
+          "translation": 76
+        },
+        "motion": {
+          "destination": [
+            34,
+            30
+          ],
+          "landing": [
+            34,
+            30
+          ],
+          "matched": true,
+          "spatial_primary": true
+        },
+        "queries": 1614,
+        "review": [
+          "check_exact_frozen_inputs_before_sharing"
+        ],
+        "role_grid_queries": 0,
+        "single_prediction_queries": 1614,
+        "step": 10
+      },
+      "checks": "3f223c2141e6180741121b2faf530cb86d15fc03f5a49bc611fae46d6de2c9ed",
+      "decision": "0db325ab01b3be1ff300869b7a0265891e4907e490d37fa8491a1667df797af8",
+      "decision_seconds": 53.497264089,
+      "check_bytes": 3284918,
+      "source": "spatial",
+      "spatial": {
+        "event": "e-b5e0b5bb3d9f2519-c000000012",
+        "action": 1,
+        "point": [
+          34,
+          35
+        ],
+        "landing": [
+          34,
+          30
+        ],
+        "forecast": [
+          34,
+          30
+        ],
+        "translations": [
+          {
+            "size": 15,
+            "offset": [
+              0,
+              -5
+            ]
+          },
+          {
+            "size": 10,
+            "offset": [
+              0,
+              -5
+            ]
+          }
+        ],
+        "role_size": 25,
+        "source": "spatial",
+        "role_reads": [
+          "e-b5e0b5bb3d9f2519-c000000002",
+          "e-b5e0b5bb3d9f2519-c000000003"
+        ],
+        "matched": true
+      },
+      "meter_replay": {
+        "step": 10,
+        "command": 1,
+        "n": 1,
+        "controlled": 0,
+        "readings": [
+          {
+            "id": "84ab55791861468f8c546fa01c5fc3538e2378818bf808d211e218b1a95202ba",
+            "box": [
+              13,
+              61,
+              42,
+              2
+            ],
+            "capacity": 42,
+            "x": 33,
+            "source": "e-b5e0b5bb3d9f2519-c000000002",
+            "calibrated": "e-b5e0b5bb3d9f2519-c000000003",
+            "n": 9,
+            "deltas": [
+              -1
+            ],
+            "stationary": 1,
+            "projections": [
+              {
+                "a": 1,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 1,
+                "used": 1,
+                "values": [
+                  32
+                ],
+                "consensus": 32
+              },
+              {
+                "a": 2,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 1,
+                "used": 1,
+                "values": [
+                  32
+                ],
+                "consensus": 32
+              },
+              {
+                "a": 3,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 1,
+                "used": 1,
+                "values": [
+                  32
+                ],
+                "consensus": 32
+              },
+              {
+                "a": 4,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  },
+                  {
+                    "code": "561",
+                    "ports": [],
+                    "guard": []
+                  },
+                  {
+                    "code": "5175629",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 3,
+                "used": 3,
+                "values": [
+                  32,
+                  35,
+                  38
+                ],
+                "consensus": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "review": {
+        "change": 196480,
+        "count_expressions": 6589,
+        "count_role_inputs": 6009,
+        "display_input_queries": 177030,
+        "event": "e-b5e0b5bb3d9f2519-c000000013",
+        "families": {
+          "count": 197670,
+          "measurement": 204,
+          "translation": 220
+        },
+        "motion": {
+          "destination": [
+            34,
+            25
+          ],
+          "landing": [
+            34,
+            25
+          ],
+          "matched": true,
+          "spatial_primary": true
+        },
+        "queries": 198094,
+        "review": [
+          "role_input_guard_semantics_product",
+          "review_meter_and_discrete_count_overlap",
+          "review_repeated_zero_counts_of_prior_meter_shapes",
+          "check_exact_frozen_inputs_before_sharing"
+        ],
+        "role_grid_queries": 180270,
+        "single_prediction_queries": 192250,
+        "step": 11
+      },
+      "checks": "0c3acd5720b16f8a564df448cd47ce1d21e0ff8686eaf87bb7e8eba3505be41a",
+      "decision": "2c7f78176dd2fd3e2169b264c1b172be6597bb2784468efb32eda210260d00ad",
+      "decision_seconds": 113.665908196,
+      "check_bytes": 416558855,
+      "source": "spatial",
+      "spatial": {
+        "event": "e-b5e0b5bb3d9f2519-c000000013",
+        "action": 1,
+        "point": [
+          34,
+          30
+        ],
+        "landing": [
+          34,
+          25
+        ],
+        "forecast": [
+          34,
+          25
+        ],
+        "translations": [
+          {
+            "size": 15,
+            "offset": [
+              0,
+              -5
+            ]
+          },
+          {
+            "size": 10,
+            "offset": [
+              0,
+              -5
+            ]
+          }
+        ],
+        "role_size": 25,
+        "source": "spatial",
+        "role_reads": [
+          "e-b5e0b5bb3d9f2519-c000000002",
+          "e-b5e0b5bb3d9f2519-c000000003"
+        ],
+        "matched": true
+      },
+      "meter_replay": {
+        "step": 11,
+        "command": 1,
+        "n": 1,
+        "controlled": 0,
+        "readings": [
+          {
+            "id": "84ab55791861468f8c546fa01c5fc3538e2378818bf808d211e218b1a95202ba",
+            "box": [
+              13,
+              61,
+              42,
+              2
+            ],
+            "capacity": 42,
+            "x": 32,
+            "source": "e-b5e0b5bb3d9f2519-c000000002",
+            "calibrated": "e-b5e0b5bb3d9f2519-c000000003",
+            "n": 10,
+            "deltas": [
+              -1
+            ],
+            "stationary": 1,
+            "projections": [
+              {
+                "a": 1,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 1,
+                "used": 1,
+                "values": [
+                  31
+                ],
+                "consensus": 31
+              },
+              {
+                "a": 2,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 1,
+                "used": 1,
+                "values": [
+                  31
+                ],
+                "consensus": 31
+              },
+              {
+                "a": 3,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 1,
+                "used": 1,
+                "values": [
+                  31
+                ],
+                "consensus": 31
+              },
+              {
+                "a": 4,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  },
+                  {
+                    "code": "561",
+                    "ports": [],
+                    "guard": []
+                  },
+                  {
+                    "code": "5175629",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 3,
+                "used": 3,
+                "values": [
+                  31,
+                  35,
+                  39
+                ],
+                "consensus": null
+              }
+            ]
+          }
+        ]
+      },
+      "count_role_sources": {
+        "absent_display_queries": 177030,
+        "absent_display_roles": 33,
+        "distinct_templates": {
+          "display": 15,
+          "outside": 2
+        },
+        "manifest": "fbfdf50548a3f5bb4186a12526cfd86b02d2672ec0724b5f4c79448fbcd697f2",
+        "queries": {
+          "display": 177030,
+          "outside": 3240
+        },
+        "roles": {
+          "display": 33,
+          "outside": 18
+        }
+      },
+      "claims_before": 198094,
+      "templates_or_rows": 10714,
+      "subgraph": {
+        "before": {
+          "nodes": 205527,
+          "bytes": 161895609
+        },
+        "after": {
+          "nodes": 11731,
+          "bytes": 47182891
+        }
+      },
+      "query_checks_sha256": "8be8258cd79c163bbae26e0f31b69a7ef4a45052b043ea76850ada096b37b0ad"
+    },
+    {
+      "review": {
+        "change": -8746,
+        "count_expressions": 6302,
+        "count_role_inputs": 5747,
+        "display_input_queries": 172410,
+        "event": "e-b5e0b5bb3d9f2519-c000000014",
+        "families": {
+          "count": 189060,
+          "measurement": 68,
+          "translation": 220
+        },
+        "motion": {
+          "destination": [
+            34,
+            20
+          ],
+          "landing": [
+            34,
+            20
+          ],
+          "matched": true,
+          "spatial_primary": true
+        },
+        "queries": 189348,
+        "review": [
+          "role_input_guard_semantics_product",
+          "review_meter_and_discrete_count_overlap",
+          "review_repeated_zero_counts_of_prior_meter_shapes",
+          "check_exact_frozen_inputs_before_sharing"
+        ],
+        "role_grid_queries": 172410,
+        "single_prediction_queries": 189348,
+        "step": 12
+      },
+      "checks": "8027e51c4e9a2a94046e9f74cd9215224d5d6e0a87bd3d5dad9b61bb51076e5b",
+      "decision": "7db2df882bf15419cb096bfbccd3c17a1c5f3bbd98e069658d04a9af309fff83",
+      "decision_seconds": 79.783684624,
+      "check_bytes": 406312104,
+      "source": "spatial",
+      "spatial": {
+        "event": "e-b5e0b5bb3d9f2519-c000000014",
+        "action": 1,
+        "point": [
+          34,
+          25
+        ],
+        "landing": [
+          34,
+          20
+        ],
+        "forecast": [
+          34,
+          20
+        ],
+        "translations": [
+          {
+            "size": 15,
+            "offset": [
+              0,
+              -5
+            ]
+          },
+          {
+            "size": 10,
+            "offset": [
+              0,
+              -5
+            ]
+          }
+        ],
+        "role_size": 25,
+        "source": "spatial",
+        "role_reads": [
+          "e-b5e0b5bb3d9f2519-c000000002",
+          "e-b5e0b5bb3d9f2519-c000000003"
+        ],
+        "matched": true
+      },
+      "meter_replay": {
+        "step": 12,
+        "command": 1,
+        "n": 1,
+        "controlled": 0,
+        "readings": [
+          {
+            "id": "84ab55791861468f8c546fa01c5fc3538e2378818bf808d211e218b1a95202ba",
+            "box": [
+              13,
+              61,
+              42,
+              2
+            ],
+            "capacity": 42,
+            "x": 31,
+            "source": "e-b5e0b5bb3d9f2519-c000000002",
+            "calibrated": "e-b5e0b5bb3d9f2519-c000000003",
+            "n": 11,
+            "deltas": [
+              -1
+            ],
+            "stationary": 1,
+            "projections": [
+              {
+                "a": 1,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 1,
+                "used": 1,
+                "values": [
+                  30
+                ],
+                "consensus": 30
+              },
+              {
+                "a": 2,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 1,
+                "used": 1,
+                "values": [
+                  30
+                ],
+                "consensus": 30
+              },
+              {
+                "a": 3,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 1,
+                "used": 1,
+                "values": [
+                  30
+                ],
+                "consensus": 30
+              },
+              {
+                "a": 4,
+                "terms": [
+                  {
+                    "code": "436",
+                    "ports": [],
+                    "guard": []
+                  },
+                  {
+                    "code": "561",
+                    "ports": [],
+                    "guard": []
+                  },
+                  {
+                    "code": "5175629",
+                    "ports": [],
+                    "guard": []
+                  }
+                ],
+                "n": 3,
+                "used": 3,
+                "values": [
+                  30,
+                  35,
+                  40
+                ],
+                "consensus": null
+              }
+            ]
+          }
+        ]
+      },
+      "count_role_sources": {
+        "absent_display_queries": 172410,
+        "absent_display_roles": 33,
+        "distinct_templates": {
+          "display": 15
+        },
+        "manifest": "de8a2a3322c949f7ba24976c54b2b4e887c15e0746c6cc893ec8e908f25a2e31",
+        "queries": {
+          "display": 172410
+        },
+        "roles": {
+          "display": 33
+        }
+      },
+      "claims_before": 189348,
+      "templates_or_rows": 6498,
+      "subgraph": {
+        "before": {
+          "nodes": 196490,
+          "bytes": 154746916
+        },
+        "after": {
+          "nodes": 7395,
+          "bytes": 42832128
+        }
+      },
+      "query_checks_sha256": "84a71c0a107f75dd3eb6b31aca1ccabeeb545b37688f83cda5a4233978cad4af"
+    }
+  ],
+  "local_sha256": {
+    "spatial.jl": "0ce37b7301c82d943cba905dc4b0b9051944f79854ecc8d43ecce472ae8efeac",
+    "spatial.log": "31c3f5d385b1bcc7772f75a310c4791e159ee79ec5b0afe63cadc547c0a31896",
+    "meter-syntax.jl": "7b10956441a59743519d5a57a0fd54e39c8ad17c01ede58dafd859c89b837fb4",
+    "meter-syntax.log": "e3196e7f7beaa41199d70a2ccfe0795530de9bd312cfec8f0a52d527fb7cdee8",
+    "verify-program.log": "7ff8b739f39de41ac7bcf3e85a50f8980397513d36bdaba38af7bcc8e71533fa",
+    "ls20-meter-9f.json": "527e7c60fd8a533c0e7bb78751c72db09f52ab62fe655341ba29c9bbf6c38469",
+    "meter-claims.log": "6f02383662bbe5a0d4831fff9916e8dc3ce5d9d31fd58d4c8e52302e0a8b1d8e",
+    "meter-refs.py": "2ee2969ce3cba8abe504ab0ce6e3c411a5d891934668e49a54ce705c5f9c0082",
+    "role-weights.py": "6bf14308821b443c977b2957b9887109abf23f5292fc6f80505894b89c210659",
+    "composition.jl": "094cc344f68068075e2c39e674702d286afdc17ceff8c9970ad2f3014b8a6f6e",
+    "composition.log": "02078d4aa621dfead21d91459c23638a12e7691ac86023486f80f5af454ff91c",
+    "observations.py": "e99033f0e784aa3a2fd38080cfb5341a3c0de063e00ff8a2218e5179abbc89f9",
+    "observations.log": "1338d334f33f7a4d40f3407208c9b8085c97e656c8650e72488ab49b11616351",
+    "ls20-origin-zero.json": "9c212354b6258ba41a73f87f2f26f05d34a46950d736f9b4f83dc49f0b3a3edc",
+    "replay_refs.py": "8ca758cccfbc2fe5196a4e5f1bca8c2d356c7eb6272a157dac74a4e243ae48e4",
+    "replay_refs.log": "cfae99c2b5921b5bbdea33b49ddb1cc72febd703ba77f3aac542c3064518bfd0",
+    "settle.jl": "e810d0a0efe520fb888186b5b010cb17ba5c4e6f8bfec5c2c85239054d41761a",
+    "settle4.log": "4b87c06f490454ed8449eb89fe6058c33843a75fc487a79bfcf2511a00c0b61b",
+    "repack.jl": "ae539b656963a8e189575fd8d57798f7b4bf3585d40fca3c28a3e4b72577ec18",
+    "repack2.log": "31bdbaea8d90e6dcd939396b059a4ee4a92c86fb3cf28604abc8b9085d31a058",
+    "pressure.py": "c67aaf69c0183b4a4953bd55ced8d94177211ff269010558093afcfa38658dce",
+    "pressure.log": "019c1fd7d67bbe0cc065f378d997efc81a3e6a893a664f99d6533538428fa826",
+    "compose.log": "743838be9f9b6a7d01501a1ff003141990503c46c05f5c2cd4884ba446e217d6",
+    "py8.log": "cf3fc16f062967878f5d9f504bcfa3cf71a7a20765f17ce371bf864ccad678c9"
+  }
+}
