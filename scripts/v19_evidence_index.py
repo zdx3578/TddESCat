@@ -28,9 +28,12 @@ def reconcile(report, costs, manifest):
             or n != costs["confirmed_at_snapshot"] or n != costs["profiled_actions"]):
         raise ValueError("Incomplete or mismatched terminal snapshot")
     events = [a["event"] for a in actions]
+    groups = {a["confirmation_group"] for a in actions if a["confirmation_group"] is not None}
     if (len(set(events)) != n or events[-1] != report["through"]["event"]
             or costs["queries"] != sum(a["queries"] for a in actions)
-            or costs["distinct_confirmation_groups"] != len({a["confirmation_group"] for a in actions})):
+            or costs["distinct_confirmation_groups"] != len(groups)
+            or costs["ungrouped_actions"] != sum(a["confirmation_group"] is None for a in actions)
+            or sum(costs["group_evidence"]["query_read_overlap"].values()) != costs["queries"]):
         raise ValueError("Duplicate or mismatched terminal intervention")
     observations = report["read_only_categories"]["observations"]
     for row, a in zip(observations, actions, strict=True):
@@ -103,6 +106,7 @@ def archive(root, output):
     index = dict(version=1, game=report["game"], public=public.relative_to(root).as_posix(),
                  origin=report["origin"], through=report["through"], actions=report["recorded_categories"],
                  queries=rows["queries"], confirmation_groups=rows["distinct_confirmation_groups"],
+                 ungrouped_actions=rows["ungrouped_actions"],
                  launch={f.name: fingerprint(f) for f in (root / "identity.json", diagnostic)},
                  evidence={verified.name: fingerprint(verified), costs.name: fingerprint(costs),
                            ledger.name: public_files})

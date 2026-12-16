@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from scripts.v19_query_cost import query_counts
+from scripts.v19_query_cost import GroupEvidence, query_counts
 from tests.bench.v14_computation_process import canonical
 
 
@@ -32,6 +32,46 @@ class QueryCostTests(unittest.TestCase):
         self.assertEqual(result["family_statuses"]["count"], {"supported": 1, "refuted": 1})
         self.assertEqual((result["queries"], result["distinct"]["reads"], result["receipt_sets"]), (2, 2, 1))
         self.assertEqual((result["channel_operands"], result["channel_operand_binding_values"]), (1, 1))
+
+    def test_grouping_keeps_mixed_unread_and_cross_group_disagreement(self):
+        evidence = GroupEvidence()
+        row = self.rows[0]
+        for event, group in [("a", "g"), ("b", "g"), ("c", "h"), ("d", "g"), ("e", "g")]:
+            evidence.register(event, group)
+        for event, status in [("a", "supported"), ("b", "refuted"), ("c", "unknown"),
+                              ("d", "supported"), ("e", "inapplicable")]:
+            evidence.observe(event, row, status)
+        evidence.observe("a", self.rows[1], "supported")
+        evidence.observe("c", self.rows[1], "refuted")
+        result = evidence.report()
+        self.assertEqual(result["claims"], 2)
+        self.assertEqual(result["groups_per_claim"], {"2": 2})
+        self.assertEqual(result["claim_groups"], 4)
+        self.assertEqual(result["claims_with_both_answers"], 2)
+        self.assertEqual(result["verdict_sets"],
+                         {"supported+refuted+inapplicable": 1, "supported": 1, "refuted": 1, "unknown": 1})
+        self.assertEqual(result["query_read_overlap"], {"overlap": 5, "disjoint_recorded_reads": 2})
+
+    def test_unknown_ancestors_and_scope_changes_do_not_inflate_support(self):
+        evidence = GroupEvidence()
+        self.check["coverage"]["confirmation_group"] = "g"
+        query_counts(self.rows, self.check, "before", self.action, "receipt", evidence=evidence)
+        for field, other in [("phase", 2), ("definition_version", "v2"), ("operand", [4, 3]),
+                             ("action", {"id": 2}), ("context", "other"), ("window", "initial")]:
+            evidence.observe("receipt", dict(self.rows[0], **{field: other}), "supported")
+        result = evidence.report()
+        self.assertEqual(result["groups_per_claim"], {"1": 8})
+        self.assertEqual(result["query_read_overlap"], {"unresolved": 8})
+        with self.assertRaises(ValueError):
+            evidence.register("receipt", "another_group")
+
+    def test_missing_confirmation_group_never_counts_as_a_shared_source(self):
+        evidence = GroupEvidence()
+        self.check["coverage"]["confirmation_group"] = None
+        result = query_counts(self.rows, self.check, "before", self.action, "receipt", evidence=evidence)
+        self.assertEqual(result["queries"], 2)
+        self.assertEqual(evidence.report()["claims"], 0)
+        self.assertEqual(evidence.report()["query_read_overlap"], {"ungrouped": 2})
 
     def test_missing_extra_duplicate_or_tampered_results_are_rejected(self):
         for mutate in (lambda q, c, u: c.pop(), lambda q, c, u: u.clear(), lambda q, c, u: q.pop(),

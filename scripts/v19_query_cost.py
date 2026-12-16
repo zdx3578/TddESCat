@@ -18,10 +18,61 @@ def wire(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def query_counts(declarations, check, before, action, event):
+class GroupEvidence:
+    """Retain conflicting and unread answers for each scoped claim and receipt group."""
+    fields = ("definition", "definition_version", "semantic_digest", "qualification", "port", "channel",
+              "action", "operand", "binding", "context", "predicate", "semantics", "phase", "window")
+    bits = {"supported": 1, "refuted": 2, "unknown": 4, "inapplicable": 8}
+
+    def __init__(self):
+        self.receipts = {}
+        self.answers = defaultdict(dict)
+        self.sources = Counter()
+
+    def register(self, event, group):
+        if event in self.receipts or (group is not None and (not isinstance(group, str) or not group)):
+            raise ValueError("Malformed confirmation group or repeated receipt")
+        self.receipts[event] = group
+
+    def observe(self, event, q, verdict):
+        group = self.receipts[event]
+        if group is None:
+            self.sources["ungrouped"] += 1
+            return
+        key = hashlib.sha256(wire([q[k] for k in self.fields]).encode()).digest()
+        groups = self.answers[key]
+        groups[group] = groups.get(group, 0) | self.bits[verdict]
+        reads = {self.receipts.get(ref) for ref in q["reads"]}
+        if group in reads:
+            self.sources["overlap"] += 1
+        elif not reads or None in reads:
+            self.sources["unresolved"] += 1
+        else:
+            self.sources["disjoint_recorded_reads"] += 1
+
+    def report(self):
+        patterns = Counter()
+        frequencies = Counter()
+        conflicting = 0
+        for groups in self.answers.values():
+            frequencies[str(len(groups))] += 1
+            combined = 0
+            for answer in groups.values():
+                patterns[answer] += 1
+                combined |= answer
+            conflicting += (combined & 3) == 3
+        labels = {"+".join(k for k, bit in self.bits.items() if mask & bit): n for mask, n in patterns.items()}
+        return dict(claim_fields=list(self.fields), claims=len(self.answers), groups_per_claim=dict(frequencies),
+                    claim_groups=sum(patterns.values()), verdict_sets=labels, claims_with_both_answers=conflicting,
+                    query_read_overlap=dict(self.sources))
+
+
+def query_counts(declarations, check, before, action, event, *, evidence=None):
     coverage = check["coverage"]
     if (check["event_ref"] != event or coverage["before"] != before or coverage["action"] != action):
         raise ValueError("Query costs belong to a different intervention")
+    if evidence is not None:
+        evidence.register(event, coverage["confirmation_group"])
     fields = ("definition", "definition_version", "predicate", "qualification", "semantic_digest",
               "context", "channel", "expression", "binding", "source_slice", "operand", "reads")
     distinct = {key: set() for key in fields}
@@ -53,6 +104,8 @@ def query_counts(declarations, check, before, action, event):
         commitments.add((group, wire(q["binding"]), wire(q["value"])))
         family = q["channel"].partition("-")[0].partition(":")[0]
         statuses[outcome["status"]] += 1
+        if evidence is not None:
+            evidence.observe(event, q, outcome["status"])
         families[family] += 1
         breakdown[family][outcome["status"]] += 1
     return dict(queries=len(refs), distinct={k: len(v) for k, v in distinct.items()},
@@ -68,7 +121,7 @@ def verified_bytes(public, name, expected):
     return raw
 
 
-def cost_row(public, row):
+def cost_row(public, row, *, groups=None):
     evidence = row["evidence"]
     name = row["command"] + ".json"
     raw = verified_bytes(public, Path("decisions") / name, evidence["decision_sha256"])
@@ -80,7 +133,7 @@ def cost_row(public, row):
             or decision["before_ref"] != row["before"]):
         raise ValueError("Cost row changed its sealed command")
     counts = query_counts(effect_declaration_rows(public, decision), check,
-                          row["before"], evidence["action"], row["event"])
+                          row["before"], evidence["action"], row["event"], evidence=groups)
     storage = decision.get("effect_declarations_storage")
     chunks = storage["chunks"] if storage else []
     work = decision["scalar_work"]
@@ -107,10 +160,13 @@ def profile(public, *, steps=None):
         steps = len(actions)
     if not 0 < steps <= len(actions) or any(a["source"] != "committed_verdict" for a in actions[:steps]):
         raise ValueError("Requested actions lack committed verdicts")
-    rows = [cost_row(public, row) for row in actions[:steps]]
-    return dict(version=1, manifest=progress["receipt_verification"]["manifest"],
+    groups = GroupEvidence()
+    rows = [cost_row(public, row, groups=groups) for row in actions[:steps]]
+    assigned = {v for v in groups.receipts.values() if v is not None}
+    return dict(version=2, manifest=progress["receipt_verification"]["manifest"], group_evidence=groups.report(),
                 confirmed_at_snapshot=len(actions), profiled_actions=steps,
-                distinct_confirmation_groups=len({r["confirmation_group"] for r in rows}),
+                distinct_confirmation_groups=len(assigned),
+                ungrouped_actions=sum(v is None for v in groups.receipts.values()),
                 queries=sum(r["queries"] for r in rows), actions=rows)
 
 

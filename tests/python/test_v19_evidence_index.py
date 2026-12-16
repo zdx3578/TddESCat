@@ -18,7 +18,8 @@ class EvidenceIndexTests(unittest.TestCase):
                            through=dict(manifest="head", event="b"), read_only_categories=dict(observations=[]),
                            terminal_diagnosis=dict(final_verdicts=2, settled_windows=[]), windows=[])
         self.cost = dict(actions=[], manifest="head", confirmed_at_snapshot=2, profiled_actions=2, queries=2,
-                         distinct_confirmation_groups=1)
+                         distinct_confirmation_groups=1, ungrouped_actions=0,
+                         group_evidence=dict(query_read_overlap={"unresolved": 2}))
         for index, (before, event, key) in enumerate([("reset", "a", "supported"), ("a", "b", "refuted")], 1):
             self.cost["actions"].append(dict(event=event, before=before, confirmation_group="one",
                                              action=dict(id=6, x=3, y=index), queries=1, statuses={key: 1}))
@@ -30,6 +31,12 @@ class EvidenceIndexTests(unittest.TestCase):
             self.report["terminal_diagnosis"]["settled_windows"].append(dict(events=[event], phase="settled"))
 
     def test_same_sources_can_share_a_confirmation_group(self):
+        reconcile(self.report, self.cost, "head")
+        self.cost["actions"][0]["confirmation_group"] = None
+        with self.assertRaises(ValueError):
+            reconcile(self.report, self.cost, "head")
+        self.cost["ungrouped_actions"] = 1
+        self.cost["group_evidence"]["query_read_overlap"] = dict(unresolved=1, ungrouped=1)
         reconcile(self.report, self.cost, "head")
 
     def test_refuse_different_launch_snapshot_or_coverage(self):
