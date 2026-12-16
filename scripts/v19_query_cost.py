@@ -18,6 +18,50 @@ def wire(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
+class PortExpansion:
+    """Measure actual occupied cells, including withdrawn gaps and repeated cells."""
+    def __init__(self):
+        self.ports = {}
+
+    def observe(self, q, expression, operand):
+        key = (q["definition_version"], q["port"], q["channel"], q["context"], operand, q["phase"], q["window"])
+        if key not in self.ports:
+            self.ports[key] = dict(guards=set(), expressions={}, cells=set(), semantics=set(), values=set(),
+                                   queries=0, role_inputs=0, role_guards=0)
+        port = self.ports[key]
+        expressions = port["expressions"]
+        if expression not in expressions:
+            expressions[expression] = len(expressions)
+            syntax = q["expression"]
+            if isinstance(syntax, dict):
+                port["role_inputs"] += any(isinstance(name, str) and name.startswith("definition-role/")
+                                          for name in syntax.get("ports") or ())
+                port["role_guards"] += any(isinstance(atom, (list, tuple)) and atom
+                                          and isinstance(atom[0], str) and atom[0].startswith("definition-role/")
+                                          for atom in syntax.get("guard") or ())
+        port["queries"] += 1
+        port["semantics"].add(q["semantics"])
+        port["guards"].add(q["predicate"])
+        port["values"].add(wire(q["value"]))
+        port["cells"].add((q["predicate"], expressions[expression], q["semantics"]))
+
+    def report(self):
+        rows = []
+        for key, port in self.ports.items():
+            guards, expressions, semantics = (len(port[k]) for k in ("guards", "expressions", "semantics"))
+            values = port["values"]
+            rows.append(dict(version=key[0], port=key[1], channel=key[2], scope=canonical(key),
+                             guards=guards, expressions=expressions, semantics=semantics, values=len(values),
+                             single_prediction=len(values) == 1 and "null" not in values,
+                             role_inputs=port["role_inputs"], role_guards=port["role_guards"],
+                             grid=guards * expressions * semantics, occupied=len(port["cells"]), queries=port["queries"]))
+        rows.sort(key=lambda r: (-r["queries"], r["scope"]))
+        return dict(scoped_ports=len(rows), scoped_expressions=sum(r["expressions"] for r in rows),
+                    grid=sum(r["grid"] for r in rows), occupied=sum(r["occupied"] for r in rows),
+                    single_prediction_queries=sum(r["queries"] for r in rows if r["single_prediction"]),
+                    ports=rows)
+
+
 class GroupEvidence:
     """Retain conflicting and unread answers for each scoped claim and receipt group."""
     fields = ("definition", "definition_version", "semantic_digest", "qualification", "port", "channel",
@@ -77,6 +121,7 @@ def query_counts(declarations, check, before, action, event, *, evidence=None):
               "context", "channel", "expression", "binding", "source_slice", "operand", "reads")
     distinct = {key: set() for key in fields}
     sources, refs, groups, commitments = set(), set(), set(), set()
+    expansion = PortExpansion()
     statuses, families, breakdown = Counter(), Counter(), defaultdict(Counter)
     # The two arrays are emitted from the same ordered frozen declarations.
     for q, outcome, unit in zip(declarations, check["effect_query_checks"], coverage["queries"], strict=True):
@@ -94,14 +139,14 @@ def query_counts(declarations, check, before, action, event, *, evidence=None):
                 or unit["asserted"] is not q["holds"] or unit["pre_action_references"] != q["reads"]):
             raise ValueError("Repeated or changed frozen effect query")
         refs.add(ref)
+        encoded = {k: wire(q[k]) for k in ("expression", "binding", "source_slice", "operand", "reads", "value")}
         for key in fields:
-            value = q[key]
-            distinct[key].add(wire(value) if key in ("expression", "binding", "source_slice", "operand", "reads")
-                              else value)
+            distinct[key].add(encoded.get(key, q[key]))
+        expansion.observe(q, encoded["expression"], encoded["operand"])
         sources.add(frozenset(q["reads"]))
-        group = q["channel"], wire(q["operand"]), q["phase"], q["window"]
+        group = q["channel"], encoded["operand"], q["phase"], q["window"]
         groups.add(group)
-        commitments.add((group, wire(q["binding"]), wire(q["value"])))
+        commitments.add((group, encoded["binding"], encoded["value"]))
         family = q["channel"].partition("-")[0].partition(":")[0]
         statuses[outcome["status"]] += 1
         if evidence is not None:
@@ -111,7 +156,7 @@ def query_counts(declarations, check, before, action, event, *, evidence=None):
     return dict(queries=len(refs), distinct={k: len(v) for k, v in distinct.items()},
                 receipt_sets=len(sources), channel_operands=len(groups),
                 channel_operand_binding_values=len(commitments), families=families,
-                statuses=statuses, family_statuses=dict(breakdown))
+                statuses=statuses, family_statuses=dict(breakdown), expansion=expansion.report())
 
 
 def verified_bytes(public, name, expected):
@@ -163,7 +208,7 @@ def profile(public, *, steps=None):
     groups = GroupEvidence()
     rows = [cost_row(public, row, groups=groups) for row in actions[:steps]]
     assigned = {v for v in groups.receipts.values() if v is not None}
-    return dict(version=2, manifest=progress["receipt_verification"]["manifest"], group_evidence=groups.report(),
+    return dict(version=3, manifest=progress["receipt_verification"]["manifest"], group_evidence=groups.report(),
                 confirmed_at_snapshot=len(actions), profiled_actions=steps,
                 distinct_confirmation_groups=len(assigned),
                 ungrouped_actions=sum(v is None for v in groups.receipts.values()),

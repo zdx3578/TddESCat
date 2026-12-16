@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from scripts.v19_query_cost import GroupEvidence, query_counts
+from scripts.v19_query_cost import GroupEvidence, PortExpansion, query_counts, wire
 from tests.bench.v14_computation_process import canonical
 
 
@@ -51,6 +51,21 @@ class QueryCostTests(unittest.TestCase):
         self.assertEqual(result["verdict_sets"],
                          {"supported+refuted+inapplicable": 1, "supported": 1, "refuted": 1, "unknown": 1})
         self.assertEqual(result["query_read_overlap"], {"overlap": 5, "disjoint_recorded_reads": 2})
+
+    def test_cartesian_expansion_distinguishes_missing_and_repeated_cells(self):
+        expansion = PortExpansion()
+        for predicate, code in [("a", "1"), ("b", "2"), ("b", "2"), ("a", "2")]:
+            expression = dict(code=code, ports=["definition-role/a"], guard=[["definition-role/b", 1]])
+            q = dict(self.rows[0], predicate=predicate, expression=expression)
+            expansion.observe(q, wire(expression), wire(q["operand"]))
+        row, = expansion.report()["ports"]
+        self.assertEqual((row["guards"], row["expressions"], row["semantics"]), (2, 2, 1))
+        self.assertEqual((row["grid"], row["occupied"], row["queries"]), (4, 3, 4))
+        self.assertEqual((row["role_inputs"], row["role_guards"]), (2, 2))
+        self.assertTrue(row["single_prediction"])
+        expansion.observe(dict(q, value=None, phase=2), wire(expression), wire(q["operand"]))
+        self.assertEqual(expansion.report()["scoped_ports"], 2)
+        self.assertEqual(expansion.report()["single_prediction_queries"], 4)
 
     def test_unknown_ancestors_and_scope_changes_do_not_inflate_support(self):
         evidence = GroupEvidence()
