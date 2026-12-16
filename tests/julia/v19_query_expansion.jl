@@ -1,5 +1,20 @@
 using Test, TddESCat
 
+@testset "发前读集保序并统计每条声明的实际输入" begin
+    T=TddESCat
+    plan=["first"]
+    claims=NamedTuple[
+        (;channel="translation-x",reads=["a"]),
+        (;channel="count-x",reads=["a","b"],expression=(ports=["definition-role/a","definition-role/b"],)),
+        (;channel="count:y",reads=["c"],expression=Dict("ports"=>["definition-role/a"])),
+        (;channel="count-y",reads=["c"],expression=(ports=["area"],guard=[["definition-role/x",1]])),
+        (;channel="count-z",reads=["d"],expression=nothing),
+        (;channel="measurement-x",reads=["e"],expression=(ports=["definition-role/a"],))]
+    @test T.append_forecast_reads!(plan,claims)==(;queries=6,count_queries=4,role_count_queries=2,translations=1)
+    @test plan==["first","a","a","b","c","c","d","e"]
+    @test T.append_forecast_reads!(plan,[])==(;queries=0,count_queries=0,role_count_queries=0,translations=0)
+end
+
 @testset "只对仍可能分歧的通道逐定义计算最坏分割" begin
     T=TddESCat
     plain(fs)=T.query_disagreement((q for f in fs for q in f.claims),q->q.definition,String)

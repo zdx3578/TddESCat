@@ -48,7 +48,7 @@ def review_targets(changes):
     targets = set()
     for row in changes:
         metric = row["metric"]
-        if metric == "action.queries":
+        if metric.startswith("action.") and metric.endswith(".queries"):
             targets.add("compare_role_inputs_guards_and_distinct_predictions")
         elif metric.endswith((".nodes", ".checkpoint_seconds", ".check_bytes")):
             targets.add("compare_checkpoint_traversal_and_serialized_evidence")
@@ -121,6 +121,21 @@ def gpu_metrics():
     return values
 
 
+def query_metrics(decision):
+    storage = decision.get("effect_declarations_storage")
+    total = storage["count"] if storage else len(decision.get("effect_declarations") or ())
+    metrics = {"action.queries": total}
+    if "query_composition" in decision:
+        summary = decision["query_composition"]
+        counts, roles, moves = summary["count_queries"], summary["role_count_queries"], summary["translations"]
+        if (not all(type(v) is int for v in (counts, roles, moves, summary["queries"]))
+                or summary["queries"] != total or not 0 <= roles <= counts or moves < 0 or counts + moves > total):
+            raise ValueError("Invalid query composition at resource observation")
+        metrics.update({"action.count.queries": counts, "action.role_count.queries": roles,
+                        "action.translation.queries": moves})
+    return metrics
+
+
 class SolverPressure:
     """Visit every committed phase, including those between physical samples."""
     def __init__(self, public, write):
@@ -174,8 +189,9 @@ class SolverPressure:
                 if hashlib.sha256(raw).hexdigest() != receipt["dispatch"]["decision_sha256"]:
                     raise ValueError("Changed decision at resource observation")
                 decision = json.loads(raw)
-                storage = decision.get("effect_declarations_storage")
-                metrics["action.queries"] = storage["count"] if storage else len(decision.get("effect_declarations") or ())
+                metrics.update(query_metrics(decision))
+                if "query_composition" in decision:
+                    info["query_composition"] = decision["query_composition"]
                 metrics["action.decision_seconds"] = decision["decision_seconds"]
                 info["timing_seconds"] = decision.get("timing_seconds", {})
                 info["source"] = decision["task_arbitration"]["choice"]["source"]
@@ -189,7 +205,11 @@ class SolverPressure:
         self.write("checkpoint", values=metrics, **info)
         changes = self.changes.observe(metrics)
         if changes:
-            self.write("alert", reason="solver_work_change", changes=changes, review=review_targets(changes), **info)
+            review = review_targets(changes)
+            if (any(c["metric"].endswith(".queries") for c in changes)
+                    and 2 * metrics.get("action.role_count.queries", 0) > metrics.get("action.queries", 0)):
+                review.append("inspect_role_count_expansion")
+            self.write("alert", reason="solver_work_change", changes=changes, review=review, **info)
 
 
 class ResourceWatch:

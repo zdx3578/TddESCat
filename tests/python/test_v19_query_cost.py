@@ -1,7 +1,8 @@
 import copy
 import unittest
 
-from scripts.v19_query_cost import GroupEvidence, PortExpansion, query_counts, wire
+from scripts.v19_query_cost import (GroupEvidence, PortExpansion, check_query_composition, diagnose_expansion,
+                                    motion_evidence, query_counts, wire)
 from tests.bench.v14_computation_process import canonical
 
 
@@ -62,10 +63,62 @@ class QueryCostTests(unittest.TestCase):
         self.assertEqual((row["guards"], row["expressions"], row["semantics"]), (2, 2, 1))
         self.assertEqual((row["grid"], row["occupied"], row["queries"]), (4, 3, 4))
         self.assertEqual((row["role_inputs"], row["role_guards"]), (2, 2))
+        self.assertEqual(row["role_input_queries"], 4)
         self.assertTrue(row["single_prediction"])
         expansion.observe(dict(q, value=None, phase=2), wire(expression), wire(q["operand"]))
         self.assertEqual(expansion.report()["scoped_ports"], 2)
         self.assertEqual(expansion.report()["single_prediction_queries"], 4)
+
+    def test_spatial_evidence_keeps_missing_and_companion_offers_separate(self):
+        decision = dict(action=self.action, spatial_experiment=dict(id=1, destination=[5, 0]))
+        check = dict(coverage=dict(decision_source="relation"))
+        self.assertIsNone(motion_evidence(decision, check, "e")["matched"])
+        check["spatial_feedback"] = dict(event="e", after=[5, 0])
+        fact = motion_evidence(decision, check, "e")
+        self.assertTrue(fact["matched"])
+        self.assertFalse(fact["spatial_primary"])
+        self.assertIsNone(motion_evidence(dict(decision, action=dict(id=2)), check, "e")["matched"])
+        self.assertIsNone(motion_evidence(dict(action=self.action), check, "e")["matched"])
+        with self.assertRaises(ValueError):
+            motion_evidence(decision, check, "other")
+
+    def test_dispatch_summary_must_match_actual_role_inputs_with_multiplicity(self):
+        self.rows[0]["expression"] = dict(ports=["definition-role/a", "definition-role/b"])
+        counts = query_counts(self.rows, self.check, "before", self.action, "receipt")
+        summary = dict(queries=2, count_queries=2, translations=0, role_count_queries=1)
+        check_query_composition({}, counts)
+        check_query_composition(dict(query_composition=summary), counts)
+        for error in (True, 2, 0):
+            with self.assertRaises(ValueError):
+                check_query_composition(dict(query_composition=dict(summary, role_count_queries=error)), counts)
+
+    def test_expansion_review_counts_actual_role_queries_and_keeps_motion_independent(self):
+        expansion = PortExpansion()
+        def add(role, guard, semantic, value):
+            expr = dict(ports=["definition-role/x"] if role else [])
+            q = dict(self.rows[0], predicate=guard, expression=expr, semantics=semantic, value=value)
+            expansion.observe(q, wire(expr), wire(q["operand"]))
+
+        def report(event, n, landing):
+            return dict(event=event, queries=n, expansion=expansion.report(), families={"count": n},
+                        motion=dict(destination=[0, 0], landing=landing,
+                                    matched=None if landing is None else landing == [0, 0]))
+
+        add(False, "a", "total", 1)
+        add(True, "b", "sufficient", 1)
+        a = report("a", 2, [4, 5])
+        add(True, "a", "total", 1)
+        b = report("b", 3, [0, 0])
+        add(True, "b", "total", 2)
+        c = report("c", 4, None)
+        high, middle, low = diagnose_expansion([a, b, c])
+        self.assertEqual((high["step"], high["change"], high["role_grid_queries"]), (3, 1, 3))
+        self.assertEqual(high["review"], ["role_input_guard_semantics_product",
+                                          "retain_distinct_or_unread_predictions", "inspect_missing_spatial_feedback"])
+        self.assertEqual(middle["review"], ["role_input_guard_semantics_product",
+                                            "check_exact_frozen_inputs_before_sharing"])
+        self.assertEqual(low["review"], ["check_exact_frozen_inputs_before_sharing",
+                                         "check_role_binding_and_motion_conditions"])
 
     def test_unknown_ancestors_and_scope_changes_do_not_inflate_support(self):
         evidence = GroupEvidence()

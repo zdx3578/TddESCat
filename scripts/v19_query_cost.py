@@ -18,6 +18,10 @@ def wire(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
+def channel_family(channel):
+    return channel.partition("-")[0].partition(":")[0]
+
+
 class PortExpansion:
     """Measure actual occupied cells, including withdrawn gaps and repeated cells."""
     def __init__(self):
@@ -27,23 +31,27 @@ class PortExpansion:
         key = (q["definition_version"], q["port"], q["channel"], q["context"], operand, q["phase"], q["window"])
         if key not in self.ports:
             self.ports[key] = dict(guards=set(), expressions={}, cells=set(), semantics=set(), values=set(),
-                                   queries=0, role_inputs=0, role_guards=0)
+                                   queries=0, role_inputs=0, role_guards=0, role_input_queries=0)
         port = self.ports[key]
         expressions = port["expressions"]
         if expression not in expressions:
-            expressions[expression] = len(expressions)
             syntax = q["expression"]
+            role = False
             if isinstance(syntax, dict):
-                port["role_inputs"] += any(isinstance(name, str) and name.startswith("definition-role/")
-                                          for name in syntax.get("ports") or ())
+                role = any(isinstance(name, str) and name.startswith("definition-role/")
+                           for name in syntax.get("ports") or ())
+                port["role_inputs"] += role
                 port["role_guards"] += any(isinstance(atom, (list, tuple)) and atom
                                           and isinstance(atom[0], str) and atom[0].startswith("definition-role/")
                                           for atom in syntax.get("guard") or ())
+            expressions[expression] = (len(expressions), role)
+        index, role = expressions[expression]
+        port["role_input_queries"] += role
         port["queries"] += 1
         port["semantics"].add(q["semantics"])
         port["guards"].add(q["predicate"])
         port["values"].add(wire(q["value"]))
-        port["cells"].add((q["predicate"], expressions[expression], q["semantics"]))
+        port["cells"].add((q["predicate"], index, q["semantics"]))
 
     def report(self):
         rows = []
@@ -54,6 +62,7 @@ class PortExpansion:
                              guards=guards, expressions=expressions, semantics=semantics, values=len(values),
                              single_prediction=len(values) == 1 and "null" not in values,
                              role_inputs=port["role_inputs"], role_guards=port["role_guards"],
+                             role_input_queries=port["role_input_queries"],
                              grid=guards * expressions * semantics, occupied=len(port["cells"]), queries=port["queries"]))
         rows.sort(key=lambda r: (-r["queries"], r["scope"]))
         return dict(scoped_ports=len(rows), scoped_expressions=sum(r["expressions"] for r in rows),
@@ -147,7 +156,7 @@ def query_counts(declarations, check, before, action, event, *, evidence=None):
         group = q["channel"], encoded["operand"], q["phase"], q["window"]
         groups.add(group)
         commitments.add((group, encoded["binding"], encoded["value"]))
-        family = q["channel"].partition("-")[0].partition(":")[0]
+        family = channel_family(q["channel"])
         statuses[outcome["status"]] += 1
         if evidence is not None:
             evidence.observe(event, q, outcome["status"])
@@ -166,6 +175,65 @@ def verified_bytes(public, name, expected):
     return raw
 
 
+def motion_evidence(decision, check, event):
+    """Separate a same-command forecast from the arbitration winner and from missing feedback."""
+    offer = decision.get("spatial_experiment") or {}
+    feedback = check.get("spatial_feedback") or {}
+    if feedback and feedback.get("event") != event:
+        raise ValueError("Spatial feedback belongs to a different intervention")
+    same_command = decision["action"] == {"id": offer.get("id")} and offer.get("id") != 6
+    forecast = offer.get("destination") if same_command else None
+    landing = feedback.get("after")
+    matched = None
+    if forecast is not None and landing is not None:
+        matched = forecast == landing
+    return dict(destination=forecast, landing=landing, matched=matched,
+                spatial_primary=check["coverage"]["decision_source"] == "spatial")
+
+
+def check_query_composition(decision, counts):
+    if "query_composition" not in decision:
+        return
+    roles = sum(p["role_input_queries"] for p in counts["expansion"]["ports"]
+                if channel_family(p["channel"]) == "count")
+    expected = dict(queries=counts["queries"], count_queries=counts["families"].get("count", 0),
+                    role_count_queries=roles, translations=counts["families"].get("translation", 0))
+    observed = decision["query_composition"]
+    if observed != expected or any(type(v) is not int for v in observed.values()):
+        raise ValueError("Dispatch query composition differs from frozen declarations")
+
+
+def diagnose_expansion(rows):
+    """Rank actual work and route it for review. A repeated value cannot authorize merging claims."""
+    findings = []
+    previous = 0
+    for step, row in enumerate(rows, 1):
+        queries = row["queries"]
+        expansion = row["expansion"]
+        counts = [p for p in expansion["ports"] if channel_family(p["channel"]) == "count"]
+        role_grid = sum(p["role_input_queries"] for p in counts if p["guards"] > 1 and p["semantics"] > 1)
+        review = []
+        if role_grid * 2 > queries:
+            review.append("role_input_guard_semantics_product")
+        if expansion["single_prediction_queries"] * 2 > queries:
+            review.append("check_exact_frozen_inputs_before_sharing")
+        elif queries:
+            review.append("retain_distinct_or_unread_predictions")
+        motion = row["motion"]
+        if motion["matched"] is False:
+            review.append("check_role_binding_and_motion_conditions")
+        elif motion["destination"] is not None and motion["landing"] is None:
+            review.append("inspect_missing_spatial_feedback")
+        findings.append(dict(step=step, event=row["event"], queries=queries, change=queries-previous,
+                             families=row["families"], role_grid_queries=role_grid,
+                             count_expressions=sum(p["expressions"] for p in counts),
+                             count_role_inputs=sum(p["role_inputs"] for p in counts),
+                             single_prediction_queries=expansion["single_prediction_queries"],
+                             motion=motion, review=review))
+        previous = queries
+    return sorted(findings, key=lambda r: -r["queries"])
+
+
 def cost_row(public, row, *, groups=None):
     evidence = row["evidence"]
     name = row["command"] + ".json"
@@ -179,6 +247,7 @@ def cost_row(public, row, *, groups=None):
         raise ValueError("Cost row changed its sealed command")
     counts = query_counts(effect_declaration_rows(public, decision), check,
                           row["before"], evidence["action"], row["event"], evidence=groups)
+    check_query_composition(decision, counts)
     storage = decision.get("effect_declarations_storage")
     chunks = storage["chunks"] if storage else []
     work = decision["scalar_work"]
@@ -187,6 +256,7 @@ def cost_row(public, row, *, groups=None):
             or any(not natural(work[k]) or work[k] != stream[k] for k in ("requests", "evaluations", "hits"))):
         raise ValueError("Unverified scalar ranking totals")
     return dict(event=row["event"], before=row["before"], action=evidence["action"],
+                motion=motion_evidence(decision, check, row["event"]),
                 decision_sha256=evidence["decision_sha256"], check_sha256=evidence["check_sha256"],
                 source=check["coverage"]["decision_source"], confirmation_group=check["coverage"]["confirmation_group"],
                 file_bytes=dict(check=size, decision=len(raw),
@@ -212,7 +282,7 @@ def profile(public, *, steps=None):
                 confirmed_at_snapshot=len(actions), profiled_actions=steps,
                 distinct_confirmation_groups=len(assigned),
                 ungrouped_actions=sum(v is None for v in groups.receipts.values()),
-                queries=sum(r["queries"] for r in rows), actions=rows)
+                queries=sum(r["queries"] for r in rows), actions=rows, expansion_review=diagnose_expansion(rows))
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -7,10 +8,23 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tddesc_tools.resource_watch import Changes, ResourceWatch, SolverPressure, process_metrics, watch_resources
+from tddesc_tools.resource_watch import (Changes, ResourceWatch, SolverPressure, process_metrics, query_metrics,
+                                         watch_resources)
 
 
 class ResourceWatchTests(unittest.TestCase):
+    def test_live_query_breakdown_uses_sealed_counts_and_preserves_older_decisions(self):
+        decision = dict(effect_declarations_storage=dict(count=198094))
+        self.assertEqual(query_metrics(decision), {"action.queries": 198094})
+        decision["query_composition"] = dict(queries=198094, count_queries=197670,
+                                             role_count_queries=180270, translations=220)
+        metrics = query_metrics(decision)
+        self.assertEqual(metrics["action.role_count.queries"], 180270)
+        self.assertEqual(metrics["action.translation.queries"], 220)
+        decision["query_composition"]["role_count_queries"] = 198094
+        with self.assertRaises(ValueError):
+            query_metrics(decision)
+
     def test_changes_are_bidirectional_and_track_separate_lanes(self):
         monitor = Changes()
         self.assertFalse(monitor.observe({"action.queries": 1614, "tree.cpu_percent": 90}))
@@ -20,6 +34,27 @@ class ResourceWatchTests(unittest.TestCase):
         self.assertEqual((up["direction"], down["direction"]), ("increase", "decrease"))
         self.assertFalse(monitor.observe({"action.queries": 189348}))
         self.assertTrue(monitor.observe({"host.gpu0.gpu_percent": 96}))
+
+    def test_role_count_pressure_routes_a_change_even_with_constant_total(self):
+        records = []
+        watcher = SolverPressure(Path("."), lambda kind, **data: records.append(dict(kind=kind, **data)))
+        for i, roles in enumerate((0, 800)):
+            decision = dict(effect_declarations_storage=dict(count=1000), decision_seconds=1,
+                            query_composition=dict(queries=1000, count_queries=900,
+                                                   role_count_queries=roles, translations=100),
+                            task_arbitration={"choice": {"source": "spatial"}})
+            raw = json.dumps(decision).encode()
+            receipt = dict(action=dict(id=1), command_ref="cmd",
+                           dispatch=dict(decision_sha256=hashlib.sha256(raw).hexdigest()))
+            epoch = dict(event="e", graph=dict(nodes=1), changes=dict(phase="source_semantics"),
+                         cognitive_progress=dict(counts=dict(N=i)))
+            with patch("scripts.v14_public_prefix.read_public_file",
+                       side_effect=[(json.dumps(receipt).encode(), None), (raw, None)]):
+                watcher.observe(str(i), epoch)
+        alert, = [r for r in records if r["kind"] == "alert"]
+        self.assertEqual(alert["changes"][0]["metric"], "action.role_count.queries")
+        self.assertIn("inspect_role_count_expansion", alert["review"])
+        self.assertEqual(alert["query_composition"]["translations"], 100)
 
     def test_reused_pid_never_inherits_physical_io(self):
         old = {(1, 20): dict(rss=200, threads=1, ticks=2, read=24, write=1)}

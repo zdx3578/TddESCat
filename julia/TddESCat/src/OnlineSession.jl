@@ -250,6 +250,26 @@ function freeze_receipt_claims(rows)
         String[q.qualification for q in rows],String[q.query_ref for q in rows])
 end
 
+"""Count the actual claim mix in the existing read pass, without expanding any additional terms."""
+function append_forecast_reads!(plan_reads,claims)
+    count_queries=role_count_queries=translations=0
+    for q in claims
+        append!(plan_reads,q.reads)
+        channel=q.channel
+        if startswith(channel,"count-") || startswith(channel,"count:") || channel=="count"
+            count_queries+=1
+            expression=get(q,:expression,nothing)
+            expression isa Union{NamedTuple,AbstractDict} || continue
+            ports=response_field(expression,:ports)
+            ports isa Union{Tuple,AbstractVector} || continue
+            role_count_queries+=any(name->name isa AbstractString && startswith(name,"definition-role/"),ports)
+        elseif startswith(channel,"translation-") || startswith(channel,"translation:") || channel=="translation"
+            translations+=1
+        end
+    end
+    return (;queries=length(claims),count_queries,role_count_queries,translations)
+end
+
 """The original decision carries the full declaration. Retain the fields read by receipt settlement."""
 function receipt_action_item(item;contracts=())
     fields = (:state_history,:projected_choices,:program_choice,:program_ports,:program_probe,
@@ -2611,9 +2631,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         residual_omissions && (item=freeze_residual_omissions(item,knowledge,obs,decision.groups))
         compare_parent_predictions && (item=freeze_parent_predictions(item,prediction_training))
         claims = [q for group in item.forecasts for q in group.claims]
-        for claim in claims
-            append!(plan_reads,claim.reads)
-        end
+        query_composition=append_forecast_reads!(plan_reads,claims)
         prediction = predict_public(rec,item;plan_reads,intervention_goal)
         if program_selected && hasproperty(item,:program_probe)
             prediction = freeze_program_probe(rec,item,plan_reads,prediction)
@@ -2685,6 +2703,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             task_arbitration=(prediction_started-tasks_started)/1e9,
             action_binding_and_prediction=(finished_decision-prediction_started)/1e9)
         decision_record = Dict("command_id"=>id,"before_ref"=>rec.before_ref,"action"=>item.action,
+            "query_composition"=>query_composition,
             "reason"=>item.reason,"tried_after_previous"=>get(attempts,action_key(item.action),0),
             "decision_seconds"=>(finished_decision-decision_started)/1e9,
             "confirmed_to_decision_seconds"=>(finished_decision-ready_at)/1e9,
