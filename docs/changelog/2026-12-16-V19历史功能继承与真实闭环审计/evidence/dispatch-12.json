@@ -1,0 +1,74 @@
+{
+  "ordinary_step": 12,
+  "game": "ls20-9607627b",
+  "capture_commit": "104078c5a9d6ec92fe8790f9981e91fb894ada06",
+  "manifest": "3b2fca754354be94f9d5cbfe700b698bdb4a59f24efc9d0085c136b9cae57d76",
+  "decision_sha256": "7db2df882bf15419cb096bfbccd3c17a1c5f3bbd98e069658d04a9af309fff83",
+  "check_sha256": "8027e51c4e9a2a94046e9f74cd9215224d5d6e0a87bd3d5dad9b61bb51076e5b",
+  "scope": "NumericDispatchAudit.check",
+  "peak_unit": "KiB",
+  "time_unit": "s",
+  "repetitions": 1,
+  "machine": "zdx-2070",
+  "log_root": "/home/zdx/github/VSAHDC/.runtime/TddESCat/v19-20261216-114221",
+  "requested_decodes": {
+    "driver": "measure_demand.py",
+    "driver_sha256": "9167c7c5308067ba27a8a1a5da9763f499b2d2cfc6cb6de0e72a74ac2d6bb4a3",
+    "observer_file_sha256": "36c55387d4f3f7f1757e5e687001f0914d1fafd49a446c662403d720039a72b0",
+    "event": "e-b5e0b5bb3d9f2519-c000000014",
+    "domains": "e7fe8b3233f1121b0579a06facc3a82a261e4a13fb9adae44fde17a2de8db757",
+    "report": {
+      "version": 1,
+      "scope": "dispatched_frontiers",
+      "counts": {
+        "scalar_declarations": 189128,
+        "bound_training_rows": 114,
+        "voted_proofs": 6002,
+        "dispatches": 1,
+        "scopes": 19,
+        "pages_read": 1281,
+        "page_decodes": 226990,
+        "pages_available": 2642
+      },
+      "empty_scopes": {
+        "no_voted_guard": 2
+      }
+    },
+    "max_decodes": 476,
+    "blob_requests": 281977,
+    "note": "Requests only. The probe memoizes by page digest. No original timing claim."
+  },
+  "cached": {
+    "driver": "measure_graph.py",
+    "driver_sha256": "82975521f6ae7326e43528d95e184a92578f97d209de8fda833c38c67ff7b196",
+    "observer_file_sha256": "f5f980deff3b5bf4b9f80b95ffb2f1c65f55906085ef10ebc7f78efcbbf4fd5e",
+    "event": "e-b5e0b5bb3d9f2519-c000000014",
+    "wall": 41.727869361006015,
+    "stats": {
+      "gc_0": 0.6758539811416995,
+      "gc_1": 2.0383008850258193,
+      "decode_s": 26.75034825383773,
+      "gc_2": 15.52856689800683
+    },
+    "peak": 2275080,
+    "report": {
+      "version": 1,
+      "scope": "dispatched_frontiers",
+      "counts": {
+        "scalar_declarations": 189128,
+        "bound_training_rows": 114,
+        "voted_proofs": 6002,
+        "dispatches": 1,
+        "scopes": 19,
+        "pages_read": 1281,
+        "page_decodes": 1281,
+        "pages_available": 2642
+      },
+      "empty_scopes": {
+        "no_voted_guard": 2
+      }
+    },
+    "max_decodes": 1,
+    "domains": "e7fe8b3233f1121b0579a06facc3a82a261e4a13fb9adae44fde17a2de8db757"
+  }
+}
