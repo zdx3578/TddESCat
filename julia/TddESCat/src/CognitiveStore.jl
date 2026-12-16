@@ -14,7 +14,7 @@ const COGNITIVE_TYPES = let
         RelationPredicate PublicEffects LocalEffect CountDomain MeterContext MeterBinding MeterFace
         EffectModel FramePatch ClickBinding JointMechanism ActiveMechanism OnlineKnowledge PublicTrial
         JointTrialAssessment ProjectionTrial ProjectionScope ProjectionMemory EffectConfirmationGroup FrozenReceiptClaims SharedReceiptClaims
-        EffectConfirmationState EffectSeries EffectComparisons ExperimentSchedule PublicFrontier
+        EffectConfirmationState EffectSeries EffectComparisons ExperimentSchedule PublicFrontier BindingMethodState
         RelationHistoryScope FrontierRoute FrontierBranchRoute InterventionMemory RelationSample RelationAgenda RelationProducer
         OutcomeRelationWitness RelationUseIndex TransitionMemory TransitionCandidate EndpointTransform
         EdgeTransform EdgeExpression SupportTransform JointSupportTransform SupportFrontier SupportRelationSearch EdgeDisplacement SlotTransfer TransitionCondition OutcomeIncidence

@@ -123,6 +123,23 @@ def diagnostic(root, args):
         return run_diagnostic(root, args, suite, out)
 
 
+def preflight_diagnostic(out, identity, template):
+    """Reopen the exact launch identity with the terminal verifier before evaluating."""
+    from scripts.v18_public_pair import attempt_profile, installed_source, official_pin
+
+    snapshot = json.loads(read_public_file(out, "identity.json")[0])
+    game, limit = identity["game"], identity["ordinary_action_budget"]
+    case = out / game
+    source = identity["official_source"]
+    expected = installed_source(dict(official_pin(), toolkit=source["toolkit"], engine=source["engine"]), game)
+    if (snapshot != identity or source != expected or snapshot["solver_sources"] != snapshot["launch_build"]["source_sha256"]
+            or sha256_file(template) != snapshot["agent_template"]
+            or attempt_profile(case, case, game, limit, limit) != snapshot["case_sha256"]
+            or not same_public_projection(template, case, game, ordinary_cap=limit,
+                                          diagnostic_overrides=snapshot.get("diagnostic_overrides"))):
+        raise ValueError("Original launch identity, official source or effective configuration changed before dispatch")
+
+
 def run_diagnostic(root, args, suite, out):
     from scripts.v18_public_pair import bounded_origin, installed_source
 
@@ -164,6 +181,7 @@ def run_diagnostic(root, args, suite, out):
     cfg.write_text("\n".join(lines) + "\n")
     identity["case_sha256"] = sha256_file(cfg)
     write_json(out / "identity.json", identity)
+    preflight_diagnostic(out, identity, template)
     try:
         result = evaluate_game(case, args.game, runtime)
     except Exception as exc:
@@ -12369,6 +12387,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     history_partitions = []
     history_bases, history_projection_reads = {}, []
     discovery_steps = []
+    from scripts.v19_binding_methods import BindingReplay
+    binding_methods = BindingReplay()
     context_registry = {}
     frontier_visits = defaultdict(list)
     frontier_scopes = {}
@@ -12877,7 +12897,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             role_bindings=checked_role_bindings(decision,check,event,prior,response,receipt,effect_check_at,
                 frontier_coverage,frontier_scopes,role_binding_history,enabled=role_binding_version!=0,
                 control_grants=control_grants if role_binding_version>=2 else None,clicked_roles=click_binding_version==1,
-                joint_roles=role_binding_version>=3,recursive=role_binding_version>=4,
+                joint_roles=role_binding_version>=3,recursive=role_binding_version>=4 and not closure_session["frozen"],
                 action_objects=action_object_units if action_object_version>=5 else None,
                 strict_origins=bool(closure_session.get("confirmation_source_version")))
             projected_preparation=any(c.get("projected_distinction") for c in decision.get("question_contracts", ()))
@@ -12909,6 +12929,11 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     arb.get("preservation_feedback_version",0)!=closure_session.get("preservation_feedback_version",0)):
                 raise ValueError("A preservation request changed its comparison protocol")
             history_transfers={}
+            method_version = closure_session.get("binding_method_version", 0)
+            study = bool(method_version and not closure_session["frozen"])
+            if (type(method_version) is not int or method_version not in (0, 1)
+                    or study != ("binding_method" in decision) or study and frontier_coverage is None):
+                raise ValueError("Binding discovery lost its original public scope")
             if frontier_coverage is not None:
                 scope=frontier_scopes.get(raw_context,{"width":1,"receipts":False})
                 if projection_version and "task_arbitration" in decision:
@@ -12923,6 +12948,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                         or type(decision.get("coverage_predecessor_version", 0)) is not int
                         or decision.get("coverage_predecessor_version", 0) != split):
                     raise ValueError("Changed coverage predecessor protocol")
+                if study:
+                    binding_methods.verify(frontier_coverage, control_groups, scope, decision, prior, event, response)
                 binding_gain=frontier_coverage.consume(event,decision,check,prior,response)
             visits = frontier_visits[raw_context]
             from scripts.v19_discovery import checked_suffix_offers
@@ -13653,6 +13680,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "history_input_recomputations":history_partitions,
         "history_projection_reads":history_projection_reads,
         **({"recursive_discovery": discovery_steps} if discovery_version else {}),
+        **({"binding_methods": binding_methods.audit} if binding_methods.audit else {}),
         **({"learning_discovery_version": discovery_version} if discovery_version and not closure_session["frozen"] else {}),
         "cognitive_closure":dict(counts=dict(closure_counts),fixed_cut=action_closure_totals(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),

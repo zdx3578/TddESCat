@@ -5,7 +5,7 @@ module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
 using ..TddESCat:
-    CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
+    BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,
     ProgramCursor, ProjectedState, PublicFrontier, PublicPreparation, RelationAgenda, RelationPredicate,
     ResponseLearning, ServiceRound, SpatialLearning, Truth, VisualControl, abstraction_followup, action_key,
@@ -79,6 +79,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     service = ServiceRound()
     intervention_closure = InterventionClosure()
     intervention_memory = InterventionMemory()
+    binding_methods=get(session_contract,"binding_method_version",0)==1 && !frozen ?
+        (isnothing(restored) ? BindingMethodState() : restored.state.binding_methods) : nothing
     relations = RelationAgenda()
     relations.transitions.dependencies=knowledge.dependencies
     confirmations = isnothing(restored) ? start_effect_confirmations!(rec.store) : restored.state.confirmations
@@ -246,7 +248,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     frozen_version = frozen ? frozen_knowledge_digest(knowledge) : nothing
     frozen_publication = frozen ? read_published_stitch(store_path(rec.store,"publication")) : nothing
     build = cognitive_build(rec.store,config)
-    current_state() = (;knowledge,relations,attempts,history,pairs,experiments,service,intervention_memory,
+    current_state() = (;knowledge,relations,binding_methods,attempts,history,pairs,experiments,service,intervention_memory,
         confirmations,effect_comparisons,exploration_frontier,intervention_closure,count,continuation,goal_pending,
         contact_pending,program_cursor,program_attempts,program_frontier,program_refutations,sequence_events,
         measurement,policy_needs_review,policy_refutations,pending_policy,policy_counterexample,
@@ -748,6 +750,11 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             terminal_residual_omission_route(exploration_frontier,relations,obs,rec.before_ref) : nothing
         open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback;
             residual_observations,prepared_residual,control_validation,confirmation_groups=confirmations.seen,confirmation) : ()
+        if !isnothing(binding_methods)
+            binding_lookup=binding_probe_index!(binding_methods,relations,confirmations.seen,
+                knowledge.dependencies.invalid,obs)
+            decision=merge(decision,(;binding_lookup))
+        end
         frontier = if relation_tasks && !isnothing(exploration_frontier)
             residual_search=if residual_preparations
                 observations=Dict{String,NamedTuple}()
@@ -1182,7 +1189,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         isempty(query_obligations) || (decision_record["abstract_query_obligations"]=unique(query_obligations))
         if relation_tasks
             get(session_contract,"coverage_predecessor_version",0)==1 && (decision_record["coverage_predecessor_version"]=1)
-            decision_record["context_coverage"] = frozen_context_coverage(exploration_frontier,relations,obs)
+            lookup=get(decision,:binding_lookup,nothing)
+            isnothing(lookup) || (decision_record["binding_method"]=lookup.audit)
+            decision_record["context_coverage"] = frozen_context_coverage(exploration_frontier,relations,obs;lookup)
             action_domain_version==1 && (decision_record["action_domain_coverage_version"]=1)
             history_prediction = freeze_history_prediction(responses,relations,context,item.action,rec.before_ref,id;
                 selected_ticket=history_dispatch_ticket(arbitration))

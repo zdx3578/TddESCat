@@ -148,16 +148,16 @@ function frontier_options!(search,context,ranked,interventions)
     return search.options[context] = frontier_options(search,context,ranked,interventions)
 end
 
-function frozen_context_coverage(frontier,agenda,obs)
+function frozen_context_coverage(frontier,agenda,obs;lookup=nothing)
     context = relation_context(obs)
     cell = public_history_cell(agenda,context,agenda.previous)
-    visits = get(frontier.outcomes,(context,cell.value),nothing)
+    visits = binding_coverage(lookup,get(frontier.outcomes,(context,cell.value),nothing))
     previous = isnothing(visits) ? NamedTuple[] :
         [(;key,event=relation_ref(agenda.samples[first(visits[key])])) for key in sort!(collect(keys(visits)))]
     available = sort(obs.available_actions)
     domain = sum(id->id==6 ? 4096 : 1,available;init=0)
     return (;context,level=obs.levels_completed,available,history=cell,previous,domain,
-        unvisited=domain-length(previous),next_unvisited=frontier_new_configuration(frontier,(context,cell.value),available))
+        unvisited=domain-length(previous),next_unvisited=frontier_new_configuration(frontier,(context,cell.value),available;tried=visits))
 end
 
 """Count confirmed complete commands in the frozen public menu and history cell."""
@@ -601,8 +601,7 @@ function frontier_binding_gain(search,agenda,frozen;changes=nothing)
     return gain
 end
 
-function frontier_new_configuration(search,node,available)
-    tried = get(search.outcomes,node,nothing)
+function frontier_new_configuration(search,node,available;tried=get(search.outcomes,node,nothing))
     untried(key) = isnothing(tried) || !haskey(tried,key)
     for id in available
         id == 6 && continue
@@ -1190,7 +1189,8 @@ function frontier_offers(search,agenda,obs,decision,intervention,preferred;allow
         isnothing(residual) || push!(offers,residual)
     end
     allow_coverage || return offers
-    repeated = get(get(search.outcomes,node,Dict()),action_key(preferred),nothing)
+    covered=binding_coverage(get(decision,:binding_lookup,nothing),get(search.outcomes,node,nothing))
+    repeated=isnothing(covered) ? nothing : get(covered,action_key(preferred),nothing)
     isnothing(repeated) && return offers
     latest = agenda.samples[last(repeated)]
     # Preserve repeated actions backed by a newly observed transition. Search a
@@ -1199,7 +1199,7 @@ function frontier_offers(search,agenda,obs,decision,intervention,preferred;allow
     (latest.advanced || !isnothing(successor) && successor != node &&
         !haskey(search.outcomes,successor)) && return offers
 
-    untried = frontier_untried(search,node;options)
+    untried = filter(k->!haskey(covered,k),options)
     if !isempty(untried)
         obligation = (previous=relation_ref(latest),baseline=preferred,context)
         for key in untried
@@ -1209,7 +1209,7 @@ function frontier_offers(search,agenda,obs,decision,intervention,preferred;allow
     end
     found = frontier_path(search,agenda,node)
     if isnothing(found)
-        fresh = frontier_new_configuration(search,node,obs.available_actions)
+        fresh = frontier_new_configuration(search,node,obs.available_actions;tried=covered)
         if !isnothing(fresh)
             obligation = (previous=relation_ref(latest),baseline=preferred,context,
                 source="untried_public_configuration")
