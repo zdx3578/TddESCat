@@ -116,6 +116,56 @@ function CognitiveEpoch(;page_nodes=COGNITIVE_PAGE_NODES)
         -1,nothing,Dict(),BitSet(),Dict(),ReentrantLock())
 end
 
+# Preserve both digest columns in the same order as ordinary dictionary packing.
+# Mutable descendants of the values must still be visited by the graph writer.
+const DigestPairTable = Dict{Tuple{String,String},NamedTuple}
+function digest_pair_columns(table::DigestPairTable,store)
+    n=length(table)
+    n>=64 || return nothing
+    palette=NamedTuple[]
+    index=IdDict{Any,Int}()
+    slots=Vector{Int}(undef,n)
+    keys=Vector{UInt8}(undef,64n)
+    for (i,((a,b),v)) in enumerate(table)
+        effect_question_digest(a) && effect_question_digest(b) || return nothing
+        slot=get(index,v,0)
+        if slot==0
+            push!(palette,v)
+            slot=length(palette)
+            2slot<=n || return nothing
+            index[v]=slot
+        end
+        slots[i]=slot
+        offset=64(i-1)
+        hex2bytes!(view(keys,offset+1:offset+32),a)
+        hex2bytes!(view(keys,offset+33:offset+64),b)
+    end
+    return (;blob=write_blob(store,keys),slots,palette)
+end
+
+function restore_digest_pairs(entry,types,store,unpack)
+    length(entry)==5 && types[entry[2]]===DigestPairTable && !isnothing(store) ||
+        error("Invalid digest pair table")
+    slots,refs=entry[4],entry[5]
+    slots isa AbstractVector && refs isa AbstractVector && length(slots)>=64 &&
+        1<=length(refs)<=length(slots)÷2 || error("Invalid digest pair layout")
+    keys=read_blob(store,entry[3])
+    length(keys)==64length(slots) || error("Invalid digest pair count")
+    values=NamedTuple[unpack(ref) for ref in refs]
+    table=DigestPairTable()
+    used=0
+    for (i,slot) in enumerate(slots)
+        strict_integer(slot) && 1<=slot<=min(used+1,length(values)) || error("Invalid digest pair index")
+        used=max(used,slot)
+        offset=64(i-1)
+        a=bytes2hex(view(keys,offset+1:offset+32))
+        b=bytes2hex(view(keys,offset+33:offset+64))
+        table[(a,b)]=values[slot]
+    end
+    used==length(values) && length(table)==length(slots) || error("Incomplete digest pair table")
+    return table
+end
+
 Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing,stable_owners=nothing)
     nodes,types = isnothing(epoch) ? (Any[],Any[]) : (epoch.nodes,epoch.types)
     objects = isnothing(epoch) ? IdDict{Any,Int}() : epoch.objects
@@ -212,8 +262,14 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         elseif x isa AbstractDict
             # Trial IdDicts are ephemeral memo tables. Their keys are native
             # object identities and are repopulated by the ordinary evaluator.
-            entries = x isa IdDict ? [] : [[pack(k),pack(v)] for (k,v) in x]
-            ["dict",typeid(typeof(x)),entries]
+            columns=x isa DigestPairTable && !isnothing(epoch) && !isnothing(store) ?
+                digest_pair_columns(x,store) : nothing
+            if isnothing(columns)
+                entries = x isa IdDict ? [] : [[pack(k),pack(v)] for (k,v) in x]
+                ["dict",typeid(typeof(x)),entries]
+            else
+                Any["digest_pairs",typeid(typeof(x)),columns.blob,columns.slots,[pack(v) for v in columns.palette]]
+            end
         elseif x isa AbstractSet
             ["set",typeid(typeof(x)),[pack(v) for v in x]]
         else
@@ -318,6 +374,8 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             end
             shaped = reshape(raw,dims)
             entry[5] ? BitArray(shaped) : shaped
+        elseif kind == "digest_pairs"
+            restore_digest_pairs(entry,types,store,unpack)
         elseif kind == "dict"
             dict = types[entry[2]]()
             for (k,v) in entry[3]

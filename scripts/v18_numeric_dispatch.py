@@ -103,6 +103,34 @@ class DispatchGraph:
                 "Repeated or invalid scalar dictionary key")
         return dict(entries)
 
+    def digest_pairs(self, ref):
+        """Yield dictionary keys and value references without restoring Julia objects."""
+        row = self.node(ref)
+        require(len(row) in (3, 5) and self.type_name(row[1]) == "Dict", "Invalid pair dictionary")
+        seen = set()
+        if row[0] == "dict" and len(row) == 3:
+            for k, v in row[2]:
+                pair = tuple(self.node(k, "tuple")[1])
+                require(len(pair) == 2 and all(isinstance(x, str) for x in pair) and pair not in seen,
+                        "Invalid dictionary pair")
+                seen.add(pair)
+                yield pair, v
+            return
+        require(row[0] == "digest_pairs" and len(row) == 5, "Invalid digest pair table")
+        keys, slots, refs = self.blob(row[2]), row[3], row[4]
+        require(isinstance(slots, list) and isinstance(refs, list) and len(slots) >= 64 and
+                1 <= len(refs) <= len(slots) // 2 and len(keys) == 64 * len(slots), "Invalid digest pair layout")
+        used = 0
+        for i, slot in enumerate(slots):
+            require(type(slot) is int and 1 <= slot <= min(used + 1, len(refs)), "Invalid digest pair index")
+            used = max(used, slot)
+            offset = 64 * i
+            pair = (keys[offset:offset + 32].hex(), keys[offset + 32:offset + 64].hex())
+            require(pair not in seen, "Duplicate digest pair")
+            seen.add(pair)
+            yield pair, refs[slot - 1]
+        require(used == len(refs), "Unused digest pair value")
+
     def value(self, atom, depth=0):
         if atom is None or type(atom) in (str, bool, int):
             return atom

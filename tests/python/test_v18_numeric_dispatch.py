@@ -58,6 +58,23 @@ class GuardDisclosure(unittest.TestCase):
 
 
 class DispatchPageMath(unittest.TestCase):
+    def test_digest_pairs_keep_both_keys_and_reject_corruption(self):
+        def decode(raw, slots):
+            rows = [["digest_pairs", 1, "keys", slots, [["ref", 2], ["ref", 3]]], ["named"], ["named"]]
+            storage = {"types": b'[["type","Dict"]]', "keys": raw, "page": json.dumps(rows).encode()}
+            graph = dict(root=["ref", 1], nodes=3, page_size=128, types="types", pages=["page"])
+            return dict(DispatchGraph(graph, storage.__getitem__).digest_pairs(graph["root"]))
+
+        keys = b"".join(i.to_bytes(64, "big") for i in range(64))
+        slots = [1, 2] * 32
+        self.assertEqual(decode(keys, slots), {("0" * 64, f"{i:064x}"): ["ref", 2 + i % 2] for i in range(64)})
+        for broken in (keys[:-1], keys[:64] + keys[:64] + keys[128:]):
+            with self.assertRaises(ValueError):
+                decode(broken, slots)
+        for bad in ([1] * 64, [True] + slots[1:], [2] + slots[1:], [0] + slots[1:]):
+            with self.assertRaises(ValueError):
+                decode(keys, bad)
+
     def test_shared_receipt_identity_and_layout(self):
         def recover(slots, refs, *, value=3):
             ref = lambda i: ["ref", i]
