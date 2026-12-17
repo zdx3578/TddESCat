@@ -12573,6 +12573,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if (type(relevance_version) is not int or relevance_version not in (0, 1)
             or relevance_version and count_sources != 1):
         raise ValueError("Unsupported numeric relevance protocol")
+    demand_versions = {key: closure_session.get(key, 0) for key in (
+        "numeric_role_demand_version", "count_branch_demand_version")}
+    if (any(type(flag) is not int or flag not in (0, 1) or (flag and not relevance_version)
+            for flag in demand_versions.values())
+            or demand_versions["count_branch_demand_version"] and closure_session.get("meter_activation_version") != 3):
+        raise ValueError("Unsupported pre-generation demand protocol")
     if (type(count_sources) is not int or count_sources not in (0, 1)
             or count_sources and guard_cover_version != 1):
         raise ValueError("Unsupported count expression source protocol")
@@ -12929,6 +12935,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if (type(decision.get("numeric_relevance_version", 0)) is not int
                     or decision.get("numeric_relevance_version", 0) != relevance_version):
                 raise ValueError("Numeric relevance protocol changed during dispatch")
+            if any(type(decision.get(key, 0)) is not int or decision.get(key, 0) != flag
+                   for key, flag in demand_versions.items()):
+                raise ValueError("Pre-generation demand protocol changed during dispatch")
             if (type(decision.get("count_expression_reads_version", 0)) is not int
                     or decision.get("count_expression_reads_version", 0) != count_sources):
                 raise ValueError("Count expression source protocol changed during dispatch")

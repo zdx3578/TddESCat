@@ -105,10 +105,17 @@ function dynamic_state_partition(states,labels,query,transition;complete_domain=
     cached(state,label) = edges[(state,label)]
     for round in 1:length(order)
         function signatures(state)
-            return Tuple(begin
+            # The ordered signature is built once and never mutated. Its
+            # length and which updates are legal vary with the data. Encoding
+            # all of those choices in a Tuple type compiled a separate
+            # dictionary insertion for each proof/legality pattern.
+            result=Any[]
+            sizehint!(result,length(actions))
+            for label in actions
                 edge = cached(state,label)
-                isnothing(edge) || !edge.legal ? edge : (edge.output,get(partition,edge.next,nothing))
-            end for label in actions)
+                push!(result,isnothing(edge) || !edge.legal ? edge : (edge.output,get(partition,edge.next,nothing)))
+            end
+            return result
         end
         next = dynamic_partition_round(order,partition,signatures,unresolved)
         for (left,right) in next.split

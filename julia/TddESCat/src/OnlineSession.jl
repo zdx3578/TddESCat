@@ -620,11 +620,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     capability=get(decision_record,"source_capability_version",0)
     capability===0 || capability===1 || error("Unsupported source capability version")
     source_groups=capability==1 ? receipt_sources(confirmations.seen,effects.event_id) : confirmations.seen
+    settlement_phase!("effect_queries")
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;track_joint,
         learn=!frozen,boundary,before_frame=sample.before,original_program_outputs,sequence=event["sequence"],joint_output_gains,
         dependency_updates=effect_updates,learning_changes,confirmation_groups=source_groups,typed_control_gains,
         residual_omission_queries,remember_residual_omissions=get(ticket,:residual_omission_experiments,false),
         joint_control_receipt=get(ticket,:joint_control_receipt,false),joint_goal_plans=get(ticket,:joint_goal_plans,false))
+    settlement_phase!("effect_dependencies")
     typed_control_validations=settle_typed_control_validations(arbitration.contracts,item.forecasts,query_checks,
         knowledge.query_feedback,confirmations.seen,sample.event_id)
     claims = Iterators.flatten(f.claims for f in item.forecasts)
@@ -653,6 +655,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     frontier_preparations=nothing
     action_object_history=NamedTuple[]
     action_object_history_distinction=nothing
+    settlement_phase!("relation_observation")
     relation_feedback = if relation_tasks
         context_contract = findfirst(c->hasproperty(c,:public_query) && c.public_query.kind==:changed_context_response,
             arbitration.contracts)
@@ -662,6 +665,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin,
             role_binding_contracts=[c for c in arbitration.contracts if hasproperty(c,:role_binding_probe)],learning_changes,
             click_trace,endpoint_view)
+        settlement_phase!("construction_consumers")
         construction_sources=register_construction_source!(knowledge,observation,entry,resulting,effects,contracts;endpoint_view)
         isempty(construction_sources) || (observation=merge(observation,(;construction_sources)))
         construction_uses=settle_construction_consumers!(knowledge,item.forecasts,query_checks,event,
@@ -674,8 +678,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             union!(paused,required_endpoint_repairs(relations.transitions,endpoints,decision_record["adopted_proofs"],
                 arbitration.choice,arbitration.contracts,event["event_id"]))
         end
+        settlement_phase!("transition_frontier")
         expanded = expand_transition_frontier!(relations.transitions,synthesis_work;paused)
         historical=NamedTuple[]
+        settlement_phase!("history")
         finish_relation_dispatch!(relations,relation_proposal;feedback=observation.feedback)
         if !isnothing(exploration_frontier)
             frontier_options!(exploration_frontier,relation_context(obs),decision.ranked,intervention)
@@ -728,6 +734,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         end
         observation
     end
+    settlement_phase!("response_learning")
     policy_conflicts = relation_tasks && !frozen ? invalidate_policy_reads!(knowledge,relations) : NamedTuple[]
     if !isnothing(policy_gap) && policy_gap.truth == :disproven
         relation_policy_cursor = nothing
@@ -772,6 +779,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         request_response_model!(responses,worker,relations,event["event_id"],batch;
             policy=get(config.learning,"circuit_policy",nothing),store)
     end
+    settlement_phase!("program_feedback")
     policy_experiment_after = nothing
     relation_policy_feedback = if !isnothing(relation_policy)
         feedback = confirm_relation_policy!(relation_policy,relations,relation_feedback,resulting;dispatch=confirmed_step)
@@ -1040,16 +1048,22 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         program_cursor = nothing
         close_program_context!(program_frontier,program_refutations,sample.event_id)
     end
+    settlement_phase!("trial_archive")
     new_scene = trial_domain(obs) != trial_domain(resulting.observation)
     old_observed = frozen || new_scene ? empty(knowledge.observed_conditions) : copy(knowledge.observed_conditions)
+    trial_frames=trial_component_reader()
     old=update_trial_archive!(knowledge,PublicTrial(sample,item.action,effects),obs,resulting.observation,
-        limits,required_open;frozen,new_scene)
+        limits,required_open;frozen,new_scene,frame_components=trial_frames)
+    settlement_phase!("output_observations")
     output_observation_gains=NamedTuple[]
     output_observations=settle_output_observations!(knowledge,item,arbitration.contracts,
         entry,resulting,effects,after_groups,boundary,store_path(store,"publication");
         learn=!frozen,gains=output_observation_gains)
+    settlement_phase!("observed_conditions")
     observed_condition_revisions = !frozen && !new_scene && !isnothing(relation_feedback) ?
-        revise_observed_conditions!(knowledge,relations,relation_proposal,relation_feedback,limits) : NamedTuple[]
+        revise_observed_conditions!(knowledge,relations,relation_proposal,relation_feedback,limits;frame_components=trial_frames) : NamedTuple[]
+    frozen || report_trial_work!(trial_frames)
+    settlement_phase!("output_construction")
     window_construction_feedback=nothing
     path_changes=!frozen && get(decision_record,"recursive_discovery_version",0)>=5 ? NamedTuple[] : nothing
     if !frozen
@@ -1066,8 +1080,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         end
     end
     !frozen && !isempty(knowledge.relation_publications) && activate_relation_publications!(knowledge)
+    settlement_phase!("certificate_publication")
     frozen || persist_relation_certificates!(store,
         Iterators.flatten((knowledge.active,values(knowledge.observed_conditions)));knowledge)
+    settlement_phase!("revision_evidence")
     revisions = []
     pairs_to_check = Iterators.flatten((((get(old,m.rule.id,nothing),m) for m in knowledge.active),
         ((get(old_observed,k,nothing),m) for (k,m) in knowledge.observed_conditions)))
@@ -1086,6 +1102,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "outstanding"=>[model.condition.unresolved; model.condition.excluded; model.unknown]))
     end
     count_refinements=count_scope_changes(old,knowledge.active,sample,item.action)
+    settlement_phase!("control_and_service")
     monitored_policy = isnothing(pending_policy) ? policy_task : merge(pending_policy,(recheck=false,))
     policy_result = policy_task_feedback(monitored_policy,contact_feedback,entry,resulting,site_transitions,visual)
     if !isnothing(policy_result) && policy_result.result == :awaiting_visible_result
@@ -1233,6 +1250,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
             program_interface=program_interface_confirmation,program_refutation,
             program_numeric=isnothing(program_note) ? () : get(program_note,"query_judgments",())))
+    settlement_phase!("verdict")
     check_record = Dict("event_ref"=>sample.event_id,"action"=>item.action,"round_trip_seconds"=>elapsed,
             "definition_refs"=>referenced_definitions,"consumed_definition_depth"=>decision_depth,
             "read_events"=>hasproperty(ticket,:read_events) ? ticket.read_events :
@@ -1816,6 +1834,11 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     revalidate_output_head=get(session_contract,"typed_output_revalidation_version",0)>=2
     relevance=get(session_contract,"numeric_relevance_version",0)
     relevance===0 || relevance===1 || error("Unsupported numeric relevance version")
+    demand=get(session_contract,"numeric_role_demand_version",0)
+    branch_demand=get(session_contract,"count_branch_demand_version",0)
+    demand===0 || (demand===1 && relevance===1) || error("Unsupported role demand version")
+    branch_demand===0 || (branch_demand===1 && relevance===1 && get(session_contract,"meter_activation_version",0)===3) ||
+        error("Unsupported count branch demand version")
     source_version=get(session_contract,"source_capability_version",0)
     source_version===0 || (source_version===1 && get(session_contract,"confirmation_source_version",0)===1) ||
         error("Source capability requires a strict confirmation ledger")
@@ -1838,6 +1861,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                                   COUNT_EXPRESSION_READS=>(count_version==1),
                                   COUNT_SINGLETON_SOURCES=>(source_version==1),
                                   NUMERIC_RELEVANCE=>(relevance==1),
+                                  NUMERIC_ROLE_DEMAND=>(demand==1),
+                                  NUMERIC_TRIAL_PROJECTIONS=>(demand==1 ? IdDict{Any,Any}() : nothing),
+                                  COUNT_BRANCH_DEMAND=>(branch_demand==1),
                                   GUARD_REPAIR_COVER=>(repair_cover_version==1),
                                   GUARD_ATTRIBUTION=>(guard_attribution_version==1),
                                   JOINT_COUNT_READS_VERSION=>joint_count_reads_version,

@@ -726,12 +726,14 @@ function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_col
     key(row,side) = Tuple(row[pair[side]+1] for pair in shared)
     left_rows, right_rows = collect(left.rows), collect(right.rows)
     types=(;left=Tuple(left.columns[a+1][1] for (a,_) in shared),right=Tuple(right.columns[b+1][1] for (_,b) in shared))
-    inputs=sort!(unique([(name=r.name,pattern=r.pattern,digest=r.digest,completion=r.completion_ref) for r in reads]);
+    # A varying read pattern, empty input, or tuple width must not specialize
+    # the entire physical planner. Keep all values and column order intact.
+    inputs=sort!(unique(NamedTuple[(name=r.name,pattern=r.pattern,digest=r.digest,completion=r.completion_ref) for r in reads]);
         by=canonical_bytes)
     chain=JOIN_DEFINITION_CONTEXT[]
     definitions=isempty(chain) && !isempty(attribute_columns) ? Tuple(unique(c.definition for c in attribute_columns)) : chain
     context=(;types,layout,definitions,attribute_columns,before=evaluation.scope.frame_ref,cutoff=evaluation.cutoff,reads=inputs)
-    joined=execute_exact_join([key(row,1) for (row,_) in left_rows],[key(row,2) for (row,_) in right_rows];
+    joined=execute_exact_join(Tuple[key(row,1) for (row,_) in left_rows],Tuple[key(row,2) for (row,_) in right_rows];
         consumer="exact-relation-join",request_context=context)
     isnothing(route) || push!(route,joined.backend)
     capture=OPERATION_RECEIPTS[]
@@ -2711,7 +2713,7 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
         push!(receipts,(;join=isnothing(operation) ? "unpriced" : kind,operation,request=root.ref,
             term=wire_text(node),before=evaluation.scope.frame_ref,program=content_hash(root.program)))
     end
-    function try_three_join(node,reads,receipts,delivery)
+    function eligible_three_join(node)
         ledger,capture=COMPRESSION_RUN[],OPERATION_RECEIPTS[]
         (isnothing(ledger) || isnothing(capture) || !isnothing(COMPRESSION_TRIAL[]) ||
             !isdefined(@__MODULE__,:THREE_JOIN_VERSION) || !isempty(evaluation.withdrawn) ||
@@ -2730,6 +2732,10 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             proof=evaluation.witnesses[atom.completion_ref]
             proof["kind"]=="finite_domain" && proof["event_reads"]==[evaluation.scope.frame_ref] || return nothing
         end
+        return (;ledger,shape)
+    end
+    function realize_three_join(plan,node,reads,receipts,delivery)
+        (;ledger,shape)=plan
         layout=(inner=shape.inner,outer=shape.outer)
         inputs=(shape.a,shape.b,shape.c)
         tables=map(arg->evaluate(arg,reads;receipts),inputs)
@@ -2782,8 +2788,11 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             delivery=operation=="Join" && purpose==:observation && !isnothing(receipts) ?
                 Ref{Union{Nothing,String}}(nothing) : nothing
             if operation=="Join" && read_counts && isnothing(range)
-                joint=try_three_join(node,reads,receipts,delivery)
-                if !isnothing(joint)
+                # Binary joins never need to compile the three-table execution
+                # path. Establish shape and evidence before entering it.
+                plan=eligible_three_join(node)
+                if !isnothing(plan)
+                    joint=Base.inferencebarrier(realize_three_join)(plan,node,reads,receipts,delivery)
                     joint.columns==header || error("Joint query changed its ordered header")
                     return joint
                 end
@@ -2798,7 +2807,7 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             end
             pending=read_counts && !isnothing(count_purpose) ? projection[] : nothing
             table = if operation == "ExpectedRows"
-                exact_expected_rows(evaluation,args,op,header,registry,definitions)
+                Base.inferencebarrier(exact_expected_rows)(evaluation,args,op,header,registry,definitions)
             elseif operation == "Join"
                 columns=NamedTuple[]
                 if !isempty(definitions) && evaluation.scope.phase=="before" &&

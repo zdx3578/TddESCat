@@ -1,5 +1,7 @@
 # A projection belongs to one immutable proposal frame. We only share physical
 # counts. Ownership, guards, hypotheses and their evidence stay on every reader.
+const NUMERIC_TRIAL_PROJECTIONS=Base.ScopedValues.ScopedValue{Union{Nothing,IdDict{Any,Any}}}(nothing)
+
 mutable struct MeterRoleProjection
     observed::Dict{MotionShape,Vector{MotionShape}}
     displays::Vector{NamedTuple}
@@ -38,9 +40,55 @@ function meter_role_projection(frame,groups,meters)
         length(meters),0,Dict(),Dict(),0,0,0,false)
 end
 
+# The current learning round can revisit the same archived frame from
+# many historical targets. Reuse component extraction and calibrated reads
+# only when both the original pixels and the complete bindings still match.
+# A new proposal releases these temporary observations. No row or verdict
+# is retained here and neither side of a frame pair can supply the other.
+function numeric_training_view(frame,meters)
+    cache=NUMERIC_TRIAL_PROJECTIONS[]
+    if !NUMERIC_ROLE_DEMAND[] || isnothing(cache)
+        return (;groups=public_components(frame),projection=nothing)
+    end
+    prior=get(cache,frame,nothing)
+    if !isnothing(prior) && prior.snapshot==frame && prior.bindings==Tuple(meters)
+        count_work!("numeric_training_frames_reused")
+        return prior.view
+    end
+    groups=public_components(frame)
+    projection=meter_role_projection(frame,groups,meters)
+    view=(;groups,projection)
+    cache[frame]=(;snapshot=copy(frame),bindings=Tuple(meters),view)
+    count_work!("numeric_training_frames_read")
+    return view
+end
+
+# An all-visible count and a role with the same template read the same
+# components. Use the verified meter projection only for the physical
+# cardinality. Preserve real members for geometry, external lookalikes,
+# click binding and independent output replay. Non-display domains still
+# use their own exclusions and can therefore be unknown.
+function projected_count_members!(plan,template)
+    members=get(plan.observed,template,nothing)
+    if plan.sealed && !haskey(plan.templates,template)
+        # A late template must not retroactively reject an absence already
+        # consumed by another reader. Use the raw frame's exact index.
+        return isnothing(members) ? MotionShape[] : unique(members)
+    end
+    plan.requests+=1
+    n,verified=get!(() -> project_meter_template(plan,template),plan.templates,template)
+    plan.covered+=verified
+    if verified
+        count_work!("numeric_target_projection_verified")
+    end
+    isnothing(members) && return MotionShape[]
+    length(members)==n || error("Count projection lost its component witnesses")
+    return unique(members)
+end
+
 # A historical template is a candidate only if it is exactly a homogeneous
 # rectangular component in the same orientation. Colours are learned bindings.
-function project_meter_template(plan,template)
+function project_meter_template(plan,template;record_rejection=true)
     actual=get(plan.observed,template,())
     direct=length(actual)
     (isempty(template) || isempty(plan.displays)) && return (direct,false)
@@ -74,7 +122,7 @@ function project_meter_template(plan,template)
         any(d->in_display(shape,d.binding),matching) && push!(inside,anchor(shape))
     end
     if expected!=inside
-        plan.rejected+=1
+        record_rejection && (plan.rejected+=1)
         return (direct,false)
     end
     return (length(expected)+(direct-length(inside)),true)

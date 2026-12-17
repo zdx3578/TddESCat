@@ -11,7 +11,7 @@ import zlib
 
 from scripts.v14_public_prefix import read_public_decision, read_public_decision_and_prediction
 from tests.bench.v14_numeric_process import construction_sources, grounded_inputs, unpack_term, digest, load, observe as observe_numeric
-from tests.bench.v14_numeric_process import binding_read, components as public_components, scoped_read
+from tests.bench.v14_numeric_process import binding_read, components as public_components, scoped_read, check_guard_witness_closure
 from scripts.check_v13_process import public_response
 from tests.bench.v16_relation_evidence import component_relations, composed_guard_evidence
 
@@ -475,6 +475,7 @@ def factor_evidence(public,events,used,relation_calls):
             continue
         if digest(cert)!=path.stem or blob["certificate_sha256"]!=path.stem:
             raise ValueError("Incidence certificate differs from its content")
+        check_guard_witness_closure(cert)
         for rec in cert["incidence_views"]:
             view=rec["view"]
             truths=raw_factor_view(public,events,rec,cache)

@@ -1588,6 +1588,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         action_object_stability_version==1 && (decision_record["action_object_stability_version"]=1)
         get(session_contract,"context_source_version",0)==1 && (decision_record["context_source_version"]=1)
         get(session_contract,"numeric_relevance_version",0)==1 && (decision_record["numeric_relevance_version"]=1)
+        for key in ("numeric_role_demand_version","count_branch_demand_version")
+            get(session_contract,key,0)===1 && (decision_record[key]=1)
+        end
         get(session_contract,"source_capability_version",0)==1 && (decision_record["source_capability_version"]=1)
         get(session_contract,"count_expression_reads_version",0)==1 && (decision_record["count_expression_reads_version"]=1)
         replication_version==1 && (decision_record["spatial_replication_version"]=1)

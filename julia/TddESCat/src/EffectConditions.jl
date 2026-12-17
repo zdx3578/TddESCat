@@ -246,7 +246,7 @@ function bound_effect_condition_truth(atoms,roles,default,frame,history;transien
     return uncertain ? unknown_truth : proven
 end
 
-function effect_predicate_pool(rule,rows,chosen,support,limits;components=nothing)
+function effect_predicate_pool(rule,rows,chosen,support,limits;components=nothing,guard_keys=GuardKeys())
     slots = findall(e->e.family in (:translation,:selection,:pigment,:count,:measurement),rule.effects)
     # Frame and history predicates still apply if all ports are numeric.
     isempty(slots) && push!(slots,1)
@@ -259,14 +259,14 @@ function effect_predicate_pool(rule,rows,chosen,support,limits;components=nothin
         delta = effect.family == :translation ? Tuple(effect.values) : (0,0)
         observed_deltas=effect.family==:translation && !isnothing(effect.output_relation) ?
             [trial.roles[slot].delta for trial in chosen] : nothing
-        generated = predicate_pool(rows,effect.template,delta;bindings,relative_support=support,observed_deltas,components,
+        generated = predicate_pool(rows,effect.template,delta;bindings,relative_support=support,observed_deltas,components,guard_keys,
             context_radii=get(limits,:context_radii,(1,2,4)),allow_full_frame=get(limits,:allow_full_frame,true),
             history_lengths=get(limits,:history_lengths,(1,)))
         complete &= generated.complete
         for atom in generated.pool
             candidate = slot != default && atom isa Union{RelativeComponentColor,DestinationColor} ?
                 EffectPortPredicate(slot,atom) : atom
-            pool[predicate_key(candidate)] = candidate
+            pool[guard_keys(candidate)] = candidate
         end
     end
     return (;pool=collect(values(pool)),complete,default)

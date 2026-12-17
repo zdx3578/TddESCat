@@ -109,8 +109,12 @@ def inspect_settlement(public, task):
         raise ValueError("Declaration and verdict counts differ")
     from .obligation_learning import obligation_conflict
     conflict = obligation_conflict(decision, check)
+    growth = {}
+    if decision.get("count_branch_demand_version") == 1:
+        from .generation_diagnosis import inspect_growth
+        growth["generation"] = inspect_growth(decision, check, manifest["changes"], metrics["action.queries"])
     return dict(check=proof["check"], verdict=proof["verdict"], proof=closed[0]["proof"],
-                reported_answers=dict(statuses), queries=metrics["action.queries"],
+                reported_answers=dict(statuses), queries=metrics["action.queries"], **growth,
                 decision_seconds=decision.get("decision_seconds"),
                 aliases=metrics.get("ranking.projection.aliases.rows"),
                 bodies=metrics.get("ranking.projection.bodies.rows"),

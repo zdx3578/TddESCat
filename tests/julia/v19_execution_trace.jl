@@ -38,3 +38,57 @@ using Test,TddESCat
         @test rows[end]["counters"]["reopened_uniform_history_terms"]>0
     end
 end
+
+@testset "结算阶段逐纳秒对账，异步完成不重复计入当前任务等待" begin
+    t=TddESCat
+    mktempdir() do dir
+        trace=t.ExecutionTrace(t.RunStore(dir))
+        Base.ScopedValues.with(t.ACTIVE_EXECUTION=>trace) do
+            t.execution_stage!("startup")
+            for phases in (t.SETTLEMENT_PHASES, [t.SETTLEMENT_PHASES[i] for i in [1:4;8:length(t.SETTLEMENT_PHASES)]])
+                t.execution_stage!("settle_queries")
+                marks=UInt64[time_ns()-UInt64(20-i) for i in 1:7]
+                t.bridge_work!(trace,"worker","op","completed",1,marks,0)
+                @sync @async t.bridge_work!(trace,"worker","op","completed",2,marks,0)
+                for name in phases[2:end]
+                    t.settlement_phase!(name)
+                end
+                t.execution_stage!("persist_check")
+                row=t.parse_json(last(readlines(trace.path)))
+                entries=row["settlement"]["phases"]
+                @test row["settlement"]["complete"] && row["settlement_version"]==1
+                @test Tuple(p["phase"] for p in entries)==Tuple(phases)
+                @test sum(p["wall_ns"] for p in entries)==row["previous_ns"]
+                @test sum(p["owner_wait_read_ns"] for p in entries)==marks[5]-marks[4]
+                @test only(row["calls"])["counts"]["wait_read"]==2*(marks[5]-marks[4])
+                @test all(p->all(v->v isa AbstractString || v>=0,values(p)),entries)
+                @test isnothing(trace.settlement)
+            end
+            t.execution_stage!("settle_queries")
+            t.execution_stage!("failed")
+            last_row=t.parse_json(last(readlines(trace.path)))
+            @test !last_row["settlement"]["complete"]
+            @test only(last_row["settlement"]["phases"])["wall_ns"]==last_row["previous_ns"]
+            @test isnothing(trace.settlement)
+        end
+    end
+end
+
+@testset "历史帧测量与守卫键只在一次拟合批次内复用" begin
+    t=TddESCat
+    frame=fill(UInt8(0),5,5)
+    reader=t.trial_component_reader()
+    first_read=t.trial_measurements(frame,reader)
+    @test t.trial_measurements(frame,reader)===first_read
+    other=t.trial_measurements(copy(frame),reader)
+    @test length(reader.measured)==2 && reader.requests==3
+    @test other!==first_read
+    predicate=t.component_predicate!(reader.keys,only(first_read.groups))
+    @test reader.keys(predicate)==t.predicate_key(predicate)
+    again=t.component_predicate!(reader.keys,only(other.groups))
+    @test reader.keys(again)==t.predicate_key(predicate)
+    @test length(reader.keys.encoded)==1 && reader.keys.requests==2
+    @test reader.keys(t.RelativeComponentColor(predicate.at,predicate.offsets,predicate.pigment))!=reader.keys(predicate)
+    @test length(reader.keys.encoded)==2
+    @test isempty(t.trial_component_reader().measured)
+end

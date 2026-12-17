@@ -90,7 +90,7 @@ def checked_attempts(row):
     fields = {"active", "dormant", "withdrawn", "protected", "attempted", "programs", "aliases"}
     seen = set()
     for g in groups:
-        require(isinstance(g, dict) and set(g) == fields | {"version"}
+        require(isinstance(g, dict) and set(g) in (fields | {"version"}, fields | {"version", "demand"})
                 and isinstance(g["version"], str) and re.fullmatch(r"mechanism-[0-9a-f]{64}", g["version"])
                 and g["version"] not in seen and all(natural(g[k]) for k in fields)
                 and g["attempted"] == g["active"] + g["dormant"] + g["withdrawn"]
@@ -99,6 +99,9 @@ def checked_attempts(row):
                 and (not (g["protected"] or g["aliases"] or g["dormant"]) or g["programs"])
                 and (not g["dormant"] or g["active"]),
                 "Invalid attempted declaration group")
+        if "demand" in g:
+            from tddesc_tools.generation_diagnosis import inspect_branch
+            inspect_branch(g)
         seen.add(g["version"])
     p = row.get("projection", {})
     a = row.get("meter_activation", {})
@@ -210,6 +213,8 @@ def checked_scalar_work(decision, prediction, event, version, *, prior=None, pre
     for stage in [ranking] + ([] if supplement is None else [supplement["work"]]):
         for vote in stage["competition"]:
             require("attempts" in vote, "Missing frozen group inventory")
+            require(all(("demand" in g) == (decision.get("count_branch_demand_version") == 1)
+                        for g in vote["attempts"]), "Missing or unversioned generation inventory")
     result = check_stage(decision, prediction, event, version, prior=prior, previous_action=previous_action)
     result["supplement"] = None
     if supplement is not None:

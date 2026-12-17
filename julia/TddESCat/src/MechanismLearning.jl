@@ -27,12 +27,42 @@ ActiveMechanism(rule,condition,refuted,unknown) = ActiveMechanism(rule,condition
 
 trial_domain(obs) = (obs.game_id,obs.levels_completed,size(last(obs.frames)))
 
+# A reader is owned by a frozen batch of trials. Only physical frame
+# measurements are shared across rules. In particular, trial verdicts still
+# depend on the exact (possibly newly refined) mechanism.
+mutable struct TrialFrameReader
+    parts::IdDict{Matrix{UInt8},NamedTuple{(:groups,:owner),Tuple{Vector{MotionShape},Matrix{Int}}}}
+    measured::IdDict{Matrix{UInt8},NamedTuple{(:groups,:enclosure),Tuple{Vector{MotionShape},Vector{Any}}}}
+    keys::GuardKeys
+    requests::Int
+end
+
 function trial_component_reader(seed_frame=nothing,seed_regions=nothing)
-    parts=IdDict{Matrix{UInt8},NamedTuple{(:groups,:owner),Tuple{Vector{MotionShape},Matrix{Int}}}}()
+    reader=TrialFrameReader(IdDict(),IdDict(),GuardKeys(),0)
     if !isnothing(seed_regions)
-        parts[seed_frame]=(;seed_regions.groups,seed_regions.owner)
+        reader.parts[seed_frame]=(;seed_regions.groups,seed_regions.owner)
     end
-    return frame->get!(() -> color_components(frame),parts,frame)
+    return reader
+end
+(reader::TrialFrameReader)(frame)=get!(() -> color_components(frame),reader.parts,frame)
+
+function trial_measurements(frame,reader)
+    if reader isa TrialFrameReader
+        reader.requests+=1
+        return get!(reader.measured,frame) do
+            groups=sort!(copy(reader(frame).groups);by=public_component_order)
+            (;groups,enclosure=enclosure_pairs(groups))
+        end
+    end
+    groups=isnothing(reader) ? public_components(frame) : trial_public_components(frame,reader)
+    return (;groups,enclosure=enclosure_pairs(groups))
+end
+
+function report_trial_work!(reader)
+    count_work!("guard_key_serializations",length(reader.keys.encoded))
+    count_work!("guard_key_serializations_skipped",reader.keys.requests-length(reader.keys.encoded))
+    count_work!("historical_frame_measurements",length(reader.measured))
+    count_work!("historical_frame_measurements_skipped",reader.requests-length(reader.measured))
 end
 
 # Effect bindings can outlive the component reader. Keep their shapes owned
@@ -109,15 +139,17 @@ function evaluate_joint_trial(rule, trial;frame_components=nothing,numeric_cache
     # additional trials can change the learned conditions.
     return get!(trial.assessments,rule) do
         row = trial.sample
-        groups = isnothing(frame_components) ? public_components(row.before) : trial_public_components(row.before,frame_components)
+        (;groups,enclosure)=trial_measurements(row.before,frame_components)
         meters = isnothing(trial.effects) ? MeterBinding[] : trial_meters(trial.effects)
         # An assessment retains the verdict and bound roles. Ordinary
         # forecasts separately materialize the explanatory alternatives.
-        evaluation = evaluate_joint_rule(rule,row.before,groups,enclosure_pairs(groups),trial.action;
+        evaluation = evaluate_joint_rule(rule,row.before,groups,enclosure,trial.action;
             meters,relative_transfer=true,measurement_transfer=true,history=row.previous_actions,
             before_ref=row.before_id,trial_consensus_only=true,numeric_cache)
         assessable_binding(evaluation) || return nothing
-        assessed = measure_joint((model=rule,fragments=evaluation.fragments),row.after;effects=trial.effects)
+        after=trial_measurements(row.after,frame_components)
+        assessed = measure_joint((model=rule,fragments=evaluation.fragments),row.after;
+            effects=trial.effects,groups=after.groups,enclosure=after.enclosure)
         verdict = joint_query_truth(assessed.assessments)
         return JointTrialAssessment(verdict,effect_role.(evaluation.fragments),measured_scope(evaluation.fragments))
     end
@@ -282,7 +314,8 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
         end
     end
     components = [frame_components(row.before) for row in rows]
-    pool = effect_predicate_pool(rule,rows,chosen,support,limits;components)
+    guard_keys=frame_components isa TrialFrameReader ? frame_components.keys : GuardKeys()
+    pool = effect_predicate_pool(rule,rows,chosen,support,limits;components,guard_keys)
     test = cached_predicate_values((atom,i)->effect_condition_value(atom,chosen[i].roles,default,rows[i].before,rows[i].previous_actions,
         components[i],rows[i].previous_transients,rows[i].before_id))
     function grounded_roles()
@@ -313,19 +346,19 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
         end
     end
     found = search_guard_branches(ids,support,broken,pool.pool,test;frontier,query_scope,groundings=grounded_roles,max_work=get(limits,:guard_work,nothing),
-        max_atoms=nothing,local_scopes=true,keep_frontier=false,certificate,input_population)
+        max_atoms=nothing,local_scopes=true,keep_frontier=false,certificate,input_population,guard_keys)
     found.feasible && append!(alternatives,guard_alternatives(found.atoms))
     if isempty(broken) && !isempty(support)
         # The unconditional explanation and each evidenced sufficient literal
         # agree at the source. A crossed context can distinguish them later.
-        for atom in sort(pool.pool;by=predicate_key)
+        for atom in sort(pool.pool;by=guard_keys)
             all(i->test(atom,i)==proven,support) && push!(alternatives,MotionPredicate[atom])
         end
     end
     feasible = !isempty(alternatives)
     extra(terms) = !isnothing(role) && role.predicate in terms ? role.support : ()
-    coverage = guard_coverage(ids,support,alternatives,test;extra)
-    updated = GuardSearch(feasible ? pack_guards(alternatives) : MotionPredicate[],coverage.common,
+    coverage = guard_coverage(ids,support,alternatives,test;extra,guard_keys)
+    updated = GuardSearch(feasible ? pack_guards(alternatives,guard_keys) : MotionPredicate[],coverage.common,
         feasible ? ids[broken] : String[],feasible ? setdiff(ids[support],coverage.common) : ids[broken],
         found.complete && pool.complete,feasible,found.visited,found.frontier,coverage.separate)
     return ActiveMechanism(rule,updated,ids[broken],unknowns,scopes)
@@ -857,7 +890,7 @@ function add_condition_support!(knowledge,key,model,ref)
         model.unknown,model.meter_scopes)
 end
 
-function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits)
+function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits;frame_components=trial_component_reader())
     revisions = NamedTuple[]
     tests = isnothing(proposal) ? () : proposal.tests
     checked = isnothing(observed.feedback) ? () : observed.feedback.tests
@@ -867,7 +900,7 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits)
             source=agenda.producers[domain.key].rule
             key=relation_condition_key(source)
             haskey(knowledge.observed_conditions,key) && continue
-            fitted=fit_joint_condition(source,knowledge.trials,limits;knowledge)
+            fitted=fit_joint_condition(source,knowledge.trials,limits;knowledge,frame_components)
             knowledge.observed_conditions[key]=fitted
         end
     end
@@ -876,9 +909,9 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits)
     if !isnothing(observed.producer)
         source = agenda.producers[observed.producer.key].rule
         key = relation_condition_key(source)
-        direct = role_contrasts(source,trial)
+        direct = role_contrasts(source,trial;frame_components)
         if !haskey(knowledge.observed_conditions,key) && !(any(r->r.verdict,direct) && any(r->!r.verdict,direct))
-            learned = fit_joint_condition(source,knowledge.trials,limits;knowledge)
+            learned = fit_joint_condition(source,knowledge.trials,limits;knowledge,frame_components)
             if (learned.condition.feasible && (!isempty(learned.condition.support) || !isempty(learned.condition.local_support))) || !isnothing(learned.condition.frontier)
                 knowledge.observed_conditions[key] = learned
                 push!(revisions,(;producer=observed.producer.key,event=observed.event,previous=nothing,
@@ -887,7 +920,7 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits)
             end
         elseif !haskey(knowledge.observed_conditions,key) && any(r->r.verdict,direct) &&
                 any(r->!r.verdict,direct)
-            learned = fit_joint_condition(source,knowledge.trials,limits;knowledge)
+            learned = fit_joint_condition(source,knowledge.trials,limits;knowledge,frame_components)
             if !isnothing(role_boundary_condition(learned.condition))
                 knowledge.observed_conditions[key] = learned
                 push!(revisions,(;producer=observed.producer.key,event=observed.event,previous=nothing,
@@ -900,15 +933,15 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits)
         numeric=any(e->!isnothing(e.numeric),earlier.rule.effects)
         if numeric && earlier.rule.action_id==trial.action["id"] &&
                 any(e->!isnothing(e.numeric) && !haskey(e.numeric.rows,trial.sample.event_id),earlier.rule.effects)
-            earlier=fit_joint_condition(earlier.rule,knowledge.trials,limits;knowledge,frontier=earlier.condition.frontier)
+            earlier=fit_joint_condition(earlier.rule,knowledge.trials,limits;knowledge,frame_components,frontier=earlier.condition.frontier)
             knowledge.observed_conditions[key]=earlier
         elseif !isnothing(earlier.condition.frontier)
-            earlier = fit_joint_condition(earlier.rule,knowledge.trials,limits;knowledge,frontier=earlier.condition.frontier)
+            earlier = fit_joint_condition(earlier.rule,knowledge.trials,limits;knowledge,frame_components,frontier=earlier.condition.frontier)
             knowledge.observed_conditions[key] = earlier
         end
         atom = role_boundary_condition(earlier.condition)
         isnothing(atom) && continue
-        rows = role_contrasts(earlier.rule,trial)
+        rows = role_contrasts(earlier.rule,trial;frame_components)
         isempty(rows) && continue
         # Unknown observations are open. A directly observed disagreement
         # with an admissible appearance triggers re-fitting before the next step.
@@ -919,7 +952,7 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits)
             end
         end
         contradicted || continue
-        updated = fit_joint_condition(earlier.rule,knowledge.trials,limits;knowledge)
+        updated = fit_joint_condition(earlier.rule,knowledge.trials,limits;knowledge,frame_components)
         if updated.condition.feasible && !isempty(updated.condition.atoms)
             knowledge.observed_conditions[key] = updated
         else
@@ -942,7 +975,7 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits)
         previous = get(knowledge.observed_conditions,key,nothing)
         if verdict.status == :refuted
             push!(revised,key)
-            fitted = fit_joint_condition(test.rule,knowledge.trials,limits;knowledge)
+            fitted = fit_joint_condition(test.rule,knowledge.trials,limits;knowledge,frame_components)
             verified = fitted.condition.feasible && ref in fitted.condition.excluded
             if verified || !isnothing(fitted.condition.frontier)
                 knowledge.observed_conditions[key] = fitted
@@ -974,7 +1007,7 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits)
     if truth == proven
         add_condition_support!(knowledge,key,previous,ref)
     else
-        fitted = fit_joint_condition(rule,knowledge.trials,limits;knowledge)
+        fitted = fit_joint_condition(rule,knowledge.trials,limits;knowledge,frame_components)
         verified = fitted.condition.feasible && ref in guard_support_reads(fitted.condition)
         verified && (knowledge.observed_conditions[key] = fitted)
         push!(revisions,(;producer,event=ref,previous=active_id(previous),
@@ -1463,7 +1496,7 @@ function activate_relation_publications!(knowledge)
     end
 end
 
-function update_trial_archive!(knowledge,trial,obs,successor,limits,required_open;frozen,new_scene)
+function update_trial_archive!(knowledge,trial,obs,successor,limits,required_open;frozen,new_scene,frame_components=trial_component_reader())
     return if frozen
         Dict()
     elseif new_scene
@@ -1481,10 +1514,13 @@ function update_trial_archive!(knowledge,trial,obs,successor,limits,required_ope
                 frame === last(obs.frames) && !isempty(receipt.frames) && size(last(receipt.frames).owner)==size(frame)
             last(receipt.frames)
         end
+        if !isnothing(regions)
+            frame_components.parts[frame]=(;regions.groups,regions.owner)
+        end
         archive_trial!(knowledge,trial,limits;
             deferred_open_rules=union(Set(r.rule.id for r in required_open),
                 Set(owner.request.rule for owner in values(knowledge.open_repairs) if owner.request.domain==knowledge.trial_scope)),
-            frame_components=trial_component_reader(frame,regions))
+            frame_components)
     end
 end
 

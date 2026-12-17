@@ -1,0 +1,58 @@
+from copy import deepcopy
+import unittest
+
+from tddesc_tools.generation_diagnosis import inspect_growth, pressure
+
+
+class TestGenerationDiagnosis(unittest.TestCase):
+    def setUp(self):
+        self.change = dict(examined=12, incremental=dict(
+            new_slots=6, changed_slots=4, unchanged_slots=2, proof_references=6, proof_reuses=3,
+            new_leaf_slots=5, new_leaf_prior_matches=1))
+        self.demand = dict(channel="count-"+"f"*64, scope=dict(meter="a"*64, absent=True),
+                           terms=5, hypotheses=24, forms=3, guards=2, representative="a"*64,
+                           deferred=["b"*64], separated=0)
+        self.group = dict(version="mechanism-"+"c"*64, active=6, attempted=6, dormant=0,
+                          protected=0, withdrawn=0, aliases=5, programs=1, demand=self.demand)
+        self.vote = dict(action=[1,-1,-1], attempts=[self.group], total=6, projection=dict(aliases=5, programs=1))
+        self.decision = dict(action=dict(id=1), scalar_work=dict(competition=[self.vote]))
+        self.check = dict(source_independence=dict(requests=6, executions=2, runs=[[1, 1],[2, 4],[1, 1]],
+                                                 proofs=[dict(status="separate"), dict(status="unknown")]))
+
+    def read(self):
+        return inspect_growth(self.decision, self.check, self.change, 6)
+
+    def test_relevance_and_reinspection(self):
+        first = self.read()
+        self.assertEqual(first["counts"]["avoided_combinations"], 6)
+        self.assertEqual(first["targets_per_meter"], {"a"*64:1})
+        self.assertEqual(first["sources"]["separate_read_sets"], 1)
+        self.assertEqual(first["sources"]["separate_requests"], 2)
+        later = deepcopy(first)
+        later["counts"].update(selected=7, active=7)
+        self.assertEqual(pressure([dict(generation=first),dict(generation=later)])[
+            "growth_without_more_separate_read_sets"], 1)
+        self.assertNotIn("growth_without_more_separate_read_sets",
+                         pressure([dict(generation=first), {}, dict(generation=later)]))
+        self.assertEqual(pressure([]), {})
+
+    def test_counterexample_and_source_changes_cannot_sleep(self):
+        for key, value in (("separated", 1), ("representative","b"*64), ("guards",3),
+                           ("deferred",["d"*64]*2), ("scope",None)):
+            prior = self.demand[key]
+            self.demand[key] = value
+            with self.assertRaises(ValueError):
+                self.read()
+            self.demand[key] = prior
+        self.group.update(protected=1)
+        with self.assertRaises(ValueError):
+            self.read()
+
+    def test_cannot_report_a_missing_receipt_or_a_negative_delta_as_clean(self):
+        self.change["examined"] = 11
+        with self.assertRaises(ValueError):
+            self.read()
+        self.change["examined"] = 12
+        self.check["source_independence"]["runs"].pop()
+        with self.assertRaises(ValueError):
+            self.read()

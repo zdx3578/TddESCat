@@ -1,0 +1,59 @@
+using TddESCat, Test
+
+@testset "旧计量目标按需生成，证据独立且两种语义可分" begin
+    T=TddESCat
+    meter=T.MeterBinding(T.MeterFace(T.Window(2,2,10,2),0x05,0x00,"init"),0x02,false,"calibrated")
+    template=T.ColorCell[(x,y,0x05) for x in 0:2 for y in 0:1]
+    effect=T.EffectModel(:count,template,nothing,[1,2],T.ColorCell[],false)
+    rule=T.JointMechanism("test",1,[effect],["definition"],"training",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
+    predicate=T.ComponentColor((15,16),[(0,0)],0x07)
+    branch=T.MotionPredicate[predicate]
+    function run(;enabled=true,ink=0x07,level=7,conflict=false,other=false,feedback=Dict(),extra=false,duplicate=false)
+        condition=T.GuardSearch(T.pack_guards([T.MotionPredicate[],branch]),["training"],String[],String[],true,true,1)
+        extra && (condition.local_support[T.guard_identity(branch)]=["distinct"])
+        model=T.ActiveMechanism(rule,condition,String[],String[])
+        frame=zeros(UInt8,20,20)
+        frame[3:4,3:12].=0x05
+        T.render_meter!(frame,meter,level)
+        frame[17,16]=ink
+        other && (frame[15:16,3:5].=0x05)
+        plan=T.meter_role_projection(frame,T.public_components(frame),duplicate ? [meter,meter] : [meter])
+        images=[(;expression=(code=string(i),ports=(),guard=()),value=Int(conflict && i==3)) for i in 1:8]
+        part=(;family=:count,basis=0,instance="visible",token_support=template,expected=0,images)
+        selected=(;fragments=[part],reason="published_joint_effects")
+        stats=T.MeterActivation(plan,Dict(T.scope_key(part)=>1);version=3,digests=T.covered_feedback_digests(feedback,nothing))
+        retired=NamedTuple[]
+        attempted=Ref(0)
+        demand=enabled ? Ref{Any}(nothing) : nothing
+        claims=Base.ScopedValues.with(T.COUNT_BRANCH_DEMAND=>enabled) do
+            T.frozen_effect_queries(model,selected,frame,[2],"scene",feedback;source="old",action=Dict("id"=>1),
+                retired,attempted,components=T.color_components(frame),transients=nothing,version="v",digest="meaning",
+                project_declarations=true,activation=stats,demand)
+        end
+        return (;claims,retired,attempted=attempted[],demand=enabled ? demand[] : nothing)
+    end
+    raw=run(enabled=false)
+    reduced=run()
+    @test raw.attempted==32 && reduced.attempted==16
+    @test collect(reduced.claims)==collect(raw.claims)[1:16]
+    @test length(reduced.claims.bodies)==1
+    @test reduced.demand.deferred==[raw.claims[17].predicate]
+    @test reduced.demand.representative==raw.claims[1].predicate
+    @test T.ranking_disagreement([reduced])==T.ranking_disagreement([raw])
+    for args in ((ink=0x06,),(ink=0x00,),(level=3,),(conflict=true,),(other=true,),(duplicate=true,),(extra=true,))
+        full=run(;args...,enabled=false)
+        now=run(;args...)
+        @test now.attempted==full.attempted
+        @test collect(now.claims)==collect(full.claims)
+    end
+    q=raw.claims[17]
+    feedback=Dict((q.definition,q.qualification)=>(status=:refuted,event="counterexample"))
+    @test only(run(;feedback).retired).query==q
+    @test collect(run(;feedback).claims)==collect(run(;feedback,enabled=false).claims)
+    negative=run(ink=0x06)
+    @test isnothing(negative.claims[17].holds) && negative.claims[18].holds===false
+    @test length(negative.claims.bodies)==3
+    operands=Dict()
+    @test collect(T.projected_receipt_claims(reduced.claims,operands))==
+        [T.receipt_claim(q,operands) for q in raw.claims[1:16]]
+end

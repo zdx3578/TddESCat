@@ -1,3 +1,5 @@
+include("ProofSharing.jl")
+
 """Portable data-only cognitive snapshots. The reader accepts a closed set of data
 constructors. Process objects, closures and worker handles have no wire encoding."""
 const COGNITIVE_TYPES = let
@@ -18,7 +20,7 @@ const COGNITIVE_TYPES = let
         RelationHistoryScope FrontierRoute FrontierBranchRoute InterventionMemory RelationSample RelationAgenda RelationProducer
         OutcomeRelationWitness RelationUseIndex TransitionMemory TransitionCandidate EndpointTransform
         EdgeTransform EdgeExpression SupportTransform JointSupportTransform SupportFrontier SupportRelationSearch EdgeDisplacement SlotTransfer TransitionCondition OutcomeIncidence
-        ScalarEffect ScalarProgram ScalarFrontier ServiceRound InterventionClosure SpatialLearning ObservedMove MotionContext
+        ScalarEffect ScalarProgram ScalarFrontier FrozenProofColumn ServiceRound InterventionClosure SpatialLearning ObservedMove MotionContext
         VisualControl VisualTransition VisualContact VisualStep VisualContinuation SceneMemory VisualField
         VisualValue VisualSite VisualMeterUse GoalSample ContactSample ContactGuard ContactFacts TileObservation
         LandmarkObservation BoundaryMotion MeterTransition MeterDynamics LearnedProgram ProgramCursor
@@ -102,6 +104,12 @@ mutable struct CognitiveEpoch
     nodes::Vector{Any}
     edges::Vector{Vector{Int}}
     free::Vector{Int}
+    # Live ids and their reverse references avoid scanning all identities to
+    # release a small retired set. Rebuild these transient indexes on recovery.
+    live::BitSet
+    by_slot::Vector{Any}
+    private_tables::BitSet
+    leaf_values::Dict{Tuple{DataType,Any},Int}
     types::Vector{Any}
     type_ids::IdDict{Any,Int}
     saved_types::Int
@@ -118,8 +126,24 @@ end
 
 function CognitiveEpoch(;page_nodes=COGNITIVE_PAGE_NODES)
     valid_cognitive_page_width(page_nodes) || error("Unsupported cognitive page width")
-    return CognitiveEpoch(nothing,page_nodes,IdDict(),Any[],Vector{Int}[],Int[],Any[],IdDict(),
+    return CognitiveEpoch(nothing,page_nodes,IdDict(),Any[],Vector{Int}[],Int[],BitSet(),Any[],BitSet(),Dict(),Any[],IdDict(),
         -1,nothing,Dict(),BitSet(),Dict(),Dict(),Dict(),ReentrantLock())
+end
+
+# The keys point to independent serialized copies. Never index live mutable
+# vectors. Delay the delta until all new slots have queried the same parent.
+const CheckedLeafVector=Union{Vector{Int},Vector{String}}
+function update_leaf_index!(epoch,changes)
+    for (T,values,change) in changes
+        key=(T,values)
+        n=get(epoch.leaf_values,key,0)+change
+        n>=0 || error("Inconsistent cognitive leaf reference count")
+        if n==0
+            delete!(epoch.leaf_values,key)
+        else
+            epoch.leaf_values[key]=n
+        end
+    end
 end
 
 function mark_cognitive_slot!(epoch,slot)
@@ -306,7 +330,7 @@ end
 # An answer with any external reference keeps its ordinary graph identity.
 # The remaining ordered snapshots are values only. Never share a mutable
 # dictionary when reconstructing two different rows from the same slot.
-function finish_scalar_columns!(pending,epoch,pack,enclosing)
+function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots)
     private=IdDict{ScalarAnswerMap,Bool}()
     for (_,table,_) in pending, claim in values(table)
         m=claim.answers
@@ -331,8 +355,14 @@ function finish_scalar_columns!(pending,epoch,pack,enclosing)
             end
         end
         isempty(palette) || push!(kind,palette)
+        if isempty(palette)
+            delete!(epoch.private_tables,slot)
+        else
+            push!(epoch.private_tables,slot)
+        end
         pop!(enclosing)
         if !isequal(epoch.nodes[slot],kind)
+            isnothing(epoch.nodes[slot]) || (changed_slots[]+=1)
             epoch.nodes[slot]=kind
             mark_cognitive_slot!(epoch,slot)
         end
@@ -365,6 +395,7 @@ function restore_scalar_answers(entry,unpack)
 end
 
 Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing,stable_owners=nothing,
+                                             dispatch_forecasts=nothing,
                                              full_walk=false,canonical_claim_index=nothing)
     isnothing(canonical_claim_index) || (isnothing(epoch) && canonical_claim_index isa ScalarClaimTable) ||
         error("Only a standalone scalar checkpoint may reorder its claim index")
@@ -377,6 +408,10 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     enclosing = Int[]
     sealed = Ref(0)
     unchanged_vectors = Ref(0)
+    new_slots,changed_slots=Ref(0),Ref(0)
+    new_leaves,prior_matches=Ref(0),Ref(0)
+    leaf_changes=Tuple{DataType,Any,Int}[]
+    proof_references,proof_reuses,frozen_forecasts=Ref(0),Ref(0),Ref(0)
     inspected_state = !isnothing(epoch) && value isa NamedTuple && haskey(value,:run) &&
         value.run isa NamedTuple ? get(value.run,:state,nothing) : nothing
     first_visits = Dict{String,NamedTuple}()
@@ -401,22 +436,35 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             push!(nodes,nothing)
             objects[x] = slot
         else
+            frozen_suffix=x isa NamedTuple && keys(x) in ((:numeric_cover,),(:cover_only,:numeric_cover)) &&
+                x.numeric_cover isa FrozenNumericBody && get(x,:cover_only,false) isa Bool
+            if frozen_suffix
+                proof_references[]+=1
+                slot==0 || (proof_reuses[]+=1)
+            end
             if slot == 0
+                new_slots[]+=1
                 if isempty(epoch.free)
                     slot = length(nodes)+1
                     push!(nodes,nothing)
                     push!(epoch.edges,Int[])
+                    push!(epoch.by_slot,x)
                 else
                     slot = pop!(epoch.free)
+                    epoch.by_slot[slot]=x
                 end
                 objects[x] = slot
+                push!(epoch.live,slot)
             end
             isempty(enclosing) || push!(epoch.edges[last(enclosing)],slot)
             slot in seen && return Any["ref",slot]
             # Observations, historical samples, and owned receipt claims are sealed.
             # Scalar records cannot reach mutable owners, even if they carry strings.
-            if !full_walk && !isnothing(nodes[slot]) && (isbits(x) || x isa Union{PublicObservation,PublicEffects,RelationSample,FrozenReceiptClaims,SharedReceiptClaims,CognitiveScalarRecord} ||
+            if !full_walk && !isnothing(nodes[slot]) && (isbits(x) || frozen_suffix ||
+                    x isa Union{PublicObservation,PublicEffects,RelationSample,FrozenReceiptClaims,SharedReceiptClaims,CognitiveScalarRecord,FrozenProofColumn,FrozenNumericBody,FrozenNumericCover} ||
+                    x===dispatch_forecasts ||
                     !isnothing(stable_owners) && x in stable_owners)
+                x===dispatch_forecasts && slot ∉ reused && (frozen_forecasts[]+=length(x))
                 push!(reused,slot)
                 sealed[] += 1
                 return Any["ref",slot]
@@ -481,6 +529,8 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             # Work shares both axes with the claim table but has its own order
             # and may revisit the same pair. Never deduplicate the work list.
             Any["scalar_work",[[pack(k[1]),pack(k[2])] for k in x]]
+        elseif x isa FrozenProofColumn
+            Any["proof_column",typeid(eltype(x)),[pack(v) for v in x]]
         elseif x isa AbstractArray
             element = eltype(x)
             data = if element === UInt8 && !isnothing(store) && length(x) >= 256
@@ -525,6 +575,17 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         else
             pop!(enclosing)
             if kind[1]!="scalar_claims" && !isequal(nodes[slot],kind)
+                isnothing(nodes[slot]) || (changed_slots[]+=1)
+                x isa ScalarClaimTable && delete!(epoch.private_tables,slot)
+                if x isa CheckedLeafVector
+                    if isnothing(nodes[slot])
+                        new_leaves[]+=1
+                        haskey(epoch.leaf_values,(typeof(x),kind[4])) && (prior_matches[]+=1)
+                    else
+                        push!(leaf_changes,(typeof(x),nodes[slot][4],-1))
+                    end
+                    push!(leaf_changes,(typeof(x),kind[4],1))
+                end
                 nodes[slot] = kind
                 mark_cognitive_slot!(epoch,slot)
             end
@@ -533,7 +594,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     end
     root = pack(value)
     if !isnothing(epoch)
-        private=finish_scalar_columns!(pending,epoch,pack,enclosing)
+        private=finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots)
         # Packing already marked everything it visited. Only descendants of
         # the reused records can still be missing from the new root.
         examined = length(seen)
@@ -549,33 +610,35 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         # reachable through a new table or a direct reader. Rebuild the
         # whole graph before publication so both paths name the same node.
         if !isempty(reused)
-            for (x,slot) in objects
-                x isa ScalarClaimTable && slot ∉ seen && slot in reachable || continue
-                entry=nodes[slot]
-                entry[1]=="scalar_claims" && length(entry)==7 || continue
+            for slot in epoch.private_tables
+                slot ∉ seen && slot in reachable || continue
+                x=epoch.by_slot[slot]::ScalarClaimTable
                 if any(c->haskey(private,c.answers) || get(objects,c.answers,0) in seen,values(x))
+                    update_leaf_index!(epoch,leaf_changes)
                     return pack_cognition(value;store,epoch,full_walk=true)
                 end
             end
         end
-        for x in Any[x for (x,slot) in objects if slot ∉ reachable]
-            slot = pop!(objects,x)
+        for slot in setdiff(epoch.live,reachable)
+            owner=epoch.by_slot[slot]
+            owner isa CheckedLeafVector && push!(leaf_changes,(typeof(owner),nodes[slot][4],-1))
+            delete!(objects,epoch.by_slot[slot])
+            epoch.by_slot[slot]=nothing
+            delete!(epoch.private_tables,slot)
             nodes[slot] = nothing
-            # These leaf vectors cannot have outgoing object references.
-            # Compare the current, ordered values to the independently packed
-            # copy. Identity alone would miss an in-place edit or a resize.
-            if !full_walk && x isa Union{Vector{Int},Vector{String}} && !isnothing(nodes[slot]) &&
-                    isempty(epoch.edges[slot]) && isequal(x,nodes[slot][4])
-                unchanged_vectors[]+=1
-                return Any["ref",slot]
-            end
             empty!(epoch.edges[slot])
             delete!(epoch.digest_columns,slot)
             push!(epoch.free,slot)
             # A slot outside the new root no longer affects the saved graph.
             # Reusing that slot marks its page dirty before the next publication.
         end
-        return (;root,examined,sealed=sealed[],reachable=length(reachable),unchanged_vectors=unchanged_vectors[],first_visits)
+        update_leaf_index!(epoch,leaf_changes)
+        epoch.live=reachable
+        incremental=(;new_slots=new_slots[],changed_slots=changed_slots[],
+            new_leaf_slots=new_leaves[],new_leaf_prior_matches=prior_matches[],
+            unchanged_slots=examined-new_slots[]-changed_slots[],full_walk,proof_references=proof_references[],
+            proof_reuses=proof_reuses[],dispatch_forecasts=frozen_forecasts[])
+        return (;root,examined,sealed=sealed[],reachable=length(reachable),unchanged_vectors=unchanged_vectors[],first_visits,incremental)
     end
     return (;schema_version=1,types,nodes,root)
 end
@@ -626,6 +689,10 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             NamedTuple{names}(Tuple(unpack(v) for v in entry[3]))
         elseif kind == "tuple"
             Tuple(unpack(v) for v in entry[2])
+        elseif kind == "proof_column"
+            length(entry)==3 && strict_integer(entry[2]) && entry[3] isa AbstractVector ||
+                error("Invalid immutable proof column")
+            FrozenProofColumn{types[entry[2]]}(unpack(v) for v in entry[3])
         elseif kind == "array"
             element = types[entry[2]]
             dims = Tuple(Int.(entry[3]))
@@ -732,6 +799,13 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             epoch.nodes = nodes
             epoch.edges = edges
             epoch.free = Int[]
+            epoch.live=BitSet(keys(objects))
+            epoch.by_slot=Any[get(objects,i,nothing) for i in eachindex(nodes)]
+            epoch.private_tables=BitSet(i for i in epoch.live if
+                nodes[i][1]=="scalar_claims" && length(nodes[i])==7)
+            empty!(epoch.leaf_values)
+            update_leaf_index!(epoch,((typeof(objects[i]),nodes[i][4],1)
+                for i in epoch.live if objects[i] isa CheckedLeafVector))
             for slot in eachindex(nodes)
                 haskey(objects,slot) && continue
                 # Shared pages can still carry older, unreachable rows.
@@ -1037,6 +1111,58 @@ function stable_intervention_owners(owners,phase,previous,event)
     return stable
 end
 
+# Follow a field in the previous committed graph without deserializing its
+# subgraph. The previous manifest may be a pre-column or migrated checkpoint.
+function prior_cognitive_field(epoch,ref,name)
+    ref isa AbstractVector && length(ref)==2 && ref[1]=="ref" && strict_integer(ref[2]) &&
+        checkbounds(Bool,epoch.nodes,ref[2]) || return nothing
+    row=epoch.nodes[ref[2]]
+    !isnothing(row) && row[1]=="named" || return nothing
+    labels=row[2]
+    if length(labels)==2 && labels[1]=="ref" && strict_integer(labels[2])
+        entries=epoch.nodes[labels[2]]
+        entries[1]=="tuple" || return nothing
+        k=findfirst(x->x[1]=="symbol" && x[2]==name,entries[2])
+    else
+        k=findfirst(==(name),labels)
+    end
+    return isnothing(k) ? nothing : row[3][k]
+end
+
+"""Reuse only the original dispatch's read-only forecast list. Live aliases
+outside that list still pass through the normal writer and keep their edges."""
+function prior_dispatch_forecasts(epoch,previous,work,progress)
+    (isnothing(previous) || isnothing(work) || isnothing(progress) ||
+        !haskey(previous,"graph") || isempty(epoch.nodes)) && return nothing
+    ticket=work.ticket
+    get(ticket,:kind,nothing)===:action && hasproperty(ticket,:item) || return nothing
+    forecasts=get(ticket.item,:forecasts,nothing)
+    forecasts isa Vector && !isempty(forecasts) || return nothing
+    anchor=get(progress.open,work.event,nothing)
+    !isnothing(anchor) && anchor["decision"]==ticket.decision_sha256 || return nothing
+    field(ref,name)=prior_cognitive_field(epoch,ref,name)
+    run=field(previous["graph"]["root"],"run")
+    prior=if previous["changes"]["phase"]=="dispatch"
+        anchor["dispatch"]==epoch.parent || return nothing
+        field(run,"ticket")
+    else
+        task=field(run,"intervention")
+        field(task,"event")==work.event || return nothing
+        field(task,"ticket")
+    end
+    field(prior,"decision_sha256")==ticket.decision_sha256 || return nothing
+    list=field(field(prior,"item"),"forecasts")
+    id=get(epoch.objects,forecasts,0)
+    id>0 && list==Any["ref",id] || return nothing
+    saved=epoch.nodes[id]
+    saved[1]=="array" && length(saved[4])==length(forecasts) || return nothing
+    for (group,ref) in zip(forecasts,saved[4])
+        get(group,:claims,nothing) isa Union{FrozenReceiptClaims,SharedReceiptClaims} &&
+            ref isa AbstractVector && ref[1]=="ref" && get(epoch.objects,group,0)==ref[2] || return nothing
+    end
+    return forecasts
+end
+
 function knowledge_release(owners,tx,previous)
     prior=isnothing(previous) ? Dict{String,Any}() : get(get(previous,"knowledge_release",Dict()),"library",Dict())
     tx.base==prior || error("Library preparation belongs to a different committed cognitive root")
@@ -1143,7 +1269,9 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
                 cognitive_progress(event,phase,previous,parent,owners.run,work) : nothing
             metrics=Dict{String,Int}()
             stable=stable_intervention_owners(owners,phase,previous,event)
-            packed = cognitive_duration(()->pack_cognition(owners;store,epoch,stable_owners=stable),metrics,"walk_and_evidence_refs_ns")
+            forecasts=prior_dispatch_forecasts(epoch,previous,work,progress)
+            packed = cognitive_duration(()->pack_cognition(owners;store,epoch,stable_owners=stable,
+                dispatch_forecasts=forecasts),metrics,"walk_and_evidence_refs_ns")
             changed = copy(epoch.dirty)
             pages = copy(epoch.pages)
             storage = publish_cognitive_pages!(pages,epoch,store,changed,metrics)
@@ -1156,7 +1284,7 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
                 sequence=event["sequence"],response=event["response_blob"],build,graph,response_refs,
                 source_watermarks=sources,cognitive_progress=progress,
                 changes=(;phase,writers=isnothing(INTERVENTION_WRITES[]) ? nothing : sort!(string.(collect(INTERVENTION_WRITES[]))),examined=packed.examined,sealed=packed.sealed,reachable=packed.reachable,
-                    changed_pages=collect(changed),reused_pages=count-length(changed),storage,packed.unchanged_vectors,packed.first_visits))
+                    changed_pages=collect(changed),reused_pages=count-length(changed),storage,packed.unchanged_vectors,packed.first_visits,packed.incremental))
             parent_timing=parent_checkpoint_timing(epoch,parent)
             isnothing(parent_timing) || (manifest=merge(manifest,(;parent_timing)))
             release=isnothing(tx) ? nothing : knowledge_release(owners,tx,previous)
@@ -1271,6 +1399,11 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             relevance isa Int && relevance in (0,1) &&
                 get(ticket.decision_record,"numeric_relevance_version",0)===relevance ||
                 error("Recovered numerical grammar differs from the public decision")
+            for key in ("numeric_role_demand_version","count_branch_demand_version")
+                flag=get(record,key,0)
+                (flag===0 || (flag===1 && relevance===1)) &&
+                    get(ticket.decision_record,key,0)===flag || error("Recovered demand version mismatch for $key")
+            end
             count_version=get(record,"count_expression_reads_version",0)
             count_version isa Int && count_version in (0,1) &&
                 get(ticket.decision_record,"count_expression_reads_version",0)===count_version ||

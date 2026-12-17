@@ -15,7 +15,7 @@ from scripts.v14_public_windows import original_run_status
 from scripts.v19_execution import read_execution
 from tddesc_tools import deep_review
 from tddesc_tools.deep_review import coverage, inspect
-from tddesc_tools.execution_pressure import PhaseReader, investigations
+from tddesc_tools.execution_pressure import PhaseReader, investigations, settlement_profile
 from tddesc_tools.resource_watch import checkpoint_reviews
 from tddesc_tools.review_service import continuous_prefix, settings
 from tddesc_tools.window_observer import WINDOW_SIZE
@@ -399,7 +399,7 @@ def worker_coverage(public, actions, windows, reader):
                 partial_tail=execution["partial_tail"])
 
 
-def computation_windows(public, rows, tasks, results, version, bridge_version, trace):
+def computation_windows(public, rows, tasks, results, version, bridge_version, trace, *, settlement_version=None):
     """The live window may close before a final persistence call finishes."""
     due = {task["manifest"]: (k,task) for k,task in tasks.items() if task and task["kind"]=="window"
            and results.get(k,{}).get("status")=="verified"}
@@ -418,10 +418,12 @@ def computation_windows(public, rows, tasks, results, version, bridge_version, t
     profiles = {r["manifest"]:r["evidence"] for r in reported}
     sums = defaultdict(lambda: (Counter(),Counter(),Counter()))
     groups = defaultdict(list)
+    settlements = defaultdict(list)
     generations = defaultdict(set)
     matched = set()
     for line in records.splitlines():
         event = json.loads(line)
+        require(event.get("settlement_version")==settlement_version, "Wrong settlement meter for this launch")
         generation = event["generation"]
         previous = current.get(generation)
         current[generation] = event
@@ -436,6 +438,8 @@ def computation_windows(public, rows, tasks, results, version, bridge_version, t
         if trace.commands[cmd][0]==generation:
             stage[cmd][previous["stage"]] += event["previous_ns"]
         times[previous["stage"]] += event["previous_ns"]
+        if "settlement" in event:
+            settlements[manifest].append(event["settlement"])
         counts.update(event["counters"])
         for call in event["calls"]:
             waits.update({k:v for k,v in call["counts"].items() if k in ("lock","wait_read","service_ns","caller_ns")})
@@ -455,6 +459,10 @@ def computation_windows(public, rows, tasks, results, version, bridge_version, t
         key, task = due[row["manifest"]]
         events, profile = task["events"], row["evidence"]
         names = [e.rsplit("-",1)[-1] for e in events]
+        phases = settlements[row["manifest"]]
+        expected = settlement_profile(phases) if phases else None
+        require(json.dumps(profile.get("settlement_timing"),sort_keys=True)==json.dumps(expected,sort_keys=True),
+                "Settlement timing summary differs from execution prefix")
         require(not profile["missing_commands"] and profile["generations"]==sorted(generations[row["manifest"]]),
                 "Wrong command generation")
         checked_bridge_profile(profile,bridge_version,(item for name in names for item in groups[name]))
@@ -596,7 +604,8 @@ def reflection_report(public, terminal=None):
             cwd=Path(__file__).resolve().parents[1])
         version = investigation_version(pressure,rows)
         bridge_version = bridge_contract(pressure)
-    computational = computation_windows(public,rows,tasks,results,version,bridge_version,trace) if reader else None
+    computational = computation_windows(public,rows,tasks,results,version,bridge_version,trace,
+        settlement_version=1 if b"SETTLEMENT_PROFILE_VERSION = 1\n" in pressure else None) if reader else None
     calls = worker_coverage(public,snap["confirmed_actions"],windows,trace)
     closed = {e for e in actions if "dispatch/"+e in results and "settlement/"+e in results}
     progress = dict(delivered=len(actions),executed=continuous_prefix(actions,closed),

@@ -1340,6 +1340,55 @@ def checked_guard_generation(generation, comparisons, candidates=None):
     return outcomes
 
 
+def check_guard_witness_closure(cert):
+    """Replay all retained guard dependencies, including failed generation paths."""
+    if "witness_closure" not in cert:
+        return  # Historical packets kept the unfiltered evaluation table.
+    account = cert["witness_closure"]
+    if (type(account) is not dict or set(account) != {"version", "offered", "retained"}
+            or not all(type(v) is int for v in account.values()) or account["version"] != 1
+            or not 0 <= account["retained"] <= account["offered"]):
+        raise ValueError("Invalid guard witness accounting")
+    comparisons = cert["comparison"]
+    missing = [[] for _ in comparisons]
+    for proposal in cert.get("guard_generation", {}).get("proposals", ()):
+        for kind in ("counterexample", "unknown"):
+            if kind not in proposal:
+                continue
+            failure = proposal[kind]
+            index = failure["index"]
+            if type(index) is not int or not 1 <= index <= len(comparisons):
+                raise ValueError("Invalid failed guard source")
+            if failure["witness"] is not None:
+                missing[index - 1].append(failure["witness"])
+    retained = 0
+    for row, pending in zip(comparisons, missing, strict=True):
+        dag = row["dag"]
+        if type(dag) is not dict or len(row["witnesses"]) != len(cert["candidates"]):
+            raise ValueError("Changed guard witness population")
+        pending.extend(w for w in row["witnesses"] if w is not None)
+        reached = set()
+        while pending:
+            ref = pending.pop()
+            if type(ref) is not str or ref not in dag:
+                raise ValueError("Omitted guard witness dependency")
+            if ref in reached:
+                continue
+            reached.add(ref)
+            node = dag[ref]
+            if (type(node) is not dict or ref != "witness-" + digest(node)
+                    or type(node.get("parents")) is not list
+                    or not all(type(p) is str for p in node["parents"])
+                    or node["parents"] != sorted(set(node["parents"]))):
+                raise ValueError("Changed guard witness dependency")
+            pending.extend(node["parents"])
+        if reached != dag.keys():
+            raise ValueError("Unreferenced guard witness")
+        retained += len(reached)
+    if retained != account["retained"]:
+        raise ValueError("Incomplete guard witness accounting")
+
+
 def guard_method_packet(public, ref):
     if not re.fullmatch(r"[0-9a-f]{64}", ref):
         raise ValueError("Invalid guard certificate identity")
@@ -1347,6 +1396,7 @@ def guard_method_packet(public, ref):
     if packet["certificate_sha256"] != ref or digest(packet["certificate"]) != ref:
         raise ValueError("Construction method changed its guard certificate")
     cert = packet["certificate"]
+    check_guard_witness_closure(cert)
     if "guard_generation" in cert:
         checked_guard_generation(cert["guard_generation"], cert["comparison"], cert["candidates"])
     elif any("generation" in c.get("construction_method", {}) for c in cert["candidates"]):

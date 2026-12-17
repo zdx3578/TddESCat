@@ -198,8 +198,9 @@ end
 mutable struct NumericPartitionBatch
     eligible::Union{Nothing,Bool}
     partitions::Dict{Tuple,NamedTuple}
+    same_cardinality::Union{Nothing,Bool}
 end
-numeric_partition_batch() = NumericPartitionBatch(nothing,Dict())
+numeric_partition_batch() = NumericPartitionBatch(nothing,Dict(),nothing)
 Base.length(batch::NumericPartitionBatch) = length(batch.partitions)
 
 function numeric_cover_domain(f,batch)
@@ -242,12 +243,13 @@ function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
                 mask_order=length(guard)==1 ? guard : Tuple(x for x in f.literals if x in guard)
                 push!(alternatives,(;proof,guard,mask_order))
             end
-            partition=(;negatives,alternatives)
+            partition=freeze_numeric_partition(negatives,alternatives)
             isnothing(batch) || (batch.partitions[keyset]=partition)
         end
         for (;proof,guard,mask_order) in partition.alternatives
             key=(term,guard)
             existing=get(f.claims,key,nothing)
+            isnothing(existing) && length(guard)==1 && member_alias(f,only(guard)...,batch) && continue
             !isnothing(existing) && !isnothing(get(existing,:numeric_cover,nothing)) && continue
             isnothing(existing) && mask_order!=guard && haskey(f.claims,(term,mask_order)) && continue
             claim=existing
@@ -303,8 +305,9 @@ mutable struct NumericSeedBatch
     patterns::Dict{Vector{Pair{String,Symbol}},Vector{NumericSeed}}
     reuses::Int
     projected::Int
+    same_cardinality::Union{Nothing,Bool}
 end
-NumericSeedBatch()=NumericSeedBatch(Dict(),0,0)
+NumericSeedBatch()=NumericSeedBatch(Dict(),0,0,nothing)
 
 function seed_singletons!(f,term,claim,source,seeds)
     keyset=if !isnothing(seeds) && length(claim.answers)==length(f.order) && all(e->haskey(claim.answers,e),f.order)
@@ -329,6 +332,7 @@ function seed_singletons!(f,term,claim,source,seeds)
         for literal in sort!(collect(row.state.features);by=first)
             atom = (first(literal),last(literal))
             atom in f.literals || continue
+            member_alias(f,atom...,seeds) && continue
             all(r->get(r.state.features,atom[1],nothing) !== nothing &&
                 r.state.features[atom[1]] != atom[2],negatives) || continue
             key=schedule_numeric!(f,term,(atom,);immediate=true,source)
@@ -406,15 +410,18 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
     end
     if !isnothing(x) && !isnothing(y)
         for term in inverted_programs(x,y,capacity)
-            remember_term!(f,term;immediate=true)
+            normalized=count_program_code(f,term.code)
+            remember_term!(f,normalized==term.code ? term : ScalarProgram(normalized);immediate=true)
         end
     end
-    for name in new_role_slots
-        # A new public role is immediately a lawful same-unit operand. These
-        # are regular terms and retain their own scoped counterexamples.
-        remember_term!(f,ScalarProgram(0,(name,));immediate=true)
-        for op in (3,4)
-            remember_term!(f,ScalarProgram(scalar_binary(op,big(0),big(0)),("",name));immediate=true)
+    if NUMERIC_ROLE_DEMAND[]
+        wake_role_seeds!(f,row,new_role_slots)
+    else
+        for name in new_role_slots
+            remember_term!(f,ScalarProgram(0,(name,));immediate=true)
+            for op in (3,4)
+                remember_term!(f,ScalarProgram(scalar_binary(op,big(0),big(0)),("",name));immediate=true)
+            end
         end
     end
     batch=NUMERIC_GUARD_COVER[] ? numeric_partition_batch() : nothing
@@ -464,9 +471,14 @@ function advance_numeric!(f,work;source=nothing)
         _,unit = scalar_children(f.cursor-1)
         syntax,bindings = scalar_children(unit)
         ports = numeric_ports(bindings,input_occurrences(syntax),f.slots)
-        isnothing(ports) || remember_term!(f,ScalarProgram(syntax,ports))
+        if !isnothing(ports)
+            code=isempty(ports) ? count_program_code(f,syntax,seeds) : syntax
+            remember_term!(f,ScalarProgram(code,ports))
+        end
         # A separate monotonically increasing lane reaches every unbound term.
-        next_term=ScalarProgram(f.grammar_cursor)
+        next_code=count_program_code(f,f.grammar_cursor,seeds)
+        next_code==f.grammar_cursor || count_work!("numeric_algebra_aliases")
+        next_term=ScalarProgram(next_code)
         remember_term!(f,next_term)
         NUMERIC_RELEVANCE[] && seed_uniform_history!(f,next_term,source,batch,seeds)
         f.grammar_cursor += 1
@@ -483,7 +495,9 @@ function advance_numeric!(f,work;source=nothing)
                 canonical=Tuple(sort!(collect(guard)))
                 haskey(f.claims,(term,canonical)) && (guard=canonical)
             end
-            schedule_numeric!(f,term,guard)
+            if length(guard)!=1 || !member_alias(f,only(guard)...,seeds)
+                schedule_numeric!(f,term,guard)
+            end
         end
         isempty(f.work) && continue
         key = popfirst!(f.work)
@@ -524,11 +538,12 @@ function refit_numeric_frontier(source)
     return f
 end
 
-function numeric_claims(f)
-    return ((key,c) for (key,c) in f.claims if length(c.answers)==length(f.order) &&
+function valid_numeric_claim(f,c)
+    return length(c.answers)==length(f.order) &&
         (!get(c,:cover_only,false) || !isnothing(get(c,:numeric_cover,nothing))) &&
-        any(==(:positive),values(c.answers)) && !any(==(:counterexample),values(c.answers)))
+        any(==(:positive),values(c.answers)) && !any(==(:counterexample),values(c.answers))
 end
+numeric_claims(f) = ((key,c) for (key,c) in f.claims if valid_numeric_claim(f,c))
 
 # A fit holds its refined frontier fixed while rating historical trials.
 # Consensus depends on which programs have at least one true guard. An
@@ -713,6 +728,23 @@ function numeric_successors(f,state,input;lower=0,upper=nothing,scalar_binding=n
     end
     # A layout-compatible display can belong to a different calibration.
     # Only the ordinary grammar may transfer without this proof.
+    if NUMERIC_ROLE_DEMAND[]
+        # Check the current projection before traversing old answers. Each
+        # guard has one truth in this call. A missing reading still has to
+        # compete, and this temporary map never survives a new binding.
+        guards=Dict{Tuple,Truth}()
+        function required(key,claim)
+            term,guard=key
+            truth=get!(() -> scalar_guard(guard,state),guards,guard)
+            truth==disproven && return false
+            !isnothing(input) && isequal(get(get(f.claims,(term,()),(;)),:contrast_only,nothing),input) &&
+                return false
+            valid_numeric_claim(f,claim) || return false
+            return !get(claim,:cover_only,false) || f.rows[first(f.order)].guard_input.instance==instance
+        end
+        return (successor(key[1],key[2],claim,guards[key[2]])
+            for (key,claim) in f.claims if required(key,claim))
+    end
     bindings = ((term,guard,claim,scalar_guard(guard,state)) for ((term,guard),claim) in numeric_claims(f)
         if (isnothing(input) || !isequal(get(get(f.claims,(term,()),(;)),:contrast_only,nothing),input)) &&
            (!get(claim,:cover_only,false) || f.rows[first(f.order)].guard_input.instance==instance))
@@ -1088,7 +1120,8 @@ end
 
 # A finite interpretation of currently readable operands. Geometry is relative
 # to the named port. Discrete membership is kept as separate components.
-function bound_numeric_state(n,family,frame,groups,members,action;meters=(),history=nothing,language=nothing,work=nothing)
+function bound_numeric_state(n,family,frame,groups,members,action;meters=(),history=nothing,language=nothing,
+                             work=nothing,training_projection=nothing)
     state = numeric_state(n)
     features,slots = state.features,state.slots
     features["command"] = action["id"]
@@ -1096,7 +1129,9 @@ function bound_numeric_state(n,family,frame,groups,members,action;meters=(),hist
         features["previous-public-action"] = last(history)
     end
     has_roles=!isnothing(language) && !isempty(language)
-    projection=if has_roles && !isnothing(work) && work.version==2
+    projection=if !isnothing(training_projection)
+        training_projection
+    elseif has_roles && !isnothing(work) && work.version==2
         plan=get!(work.projections,(frame,groups,meters)) do
             meter_role_projection(frame,groups,meters)
         end

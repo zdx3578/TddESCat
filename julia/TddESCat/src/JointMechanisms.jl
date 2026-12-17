@@ -340,10 +340,15 @@ function observed_meter_transition(trial, instance)
     isnothing(before) || before != after ? nothing : (;before, after, event=trial.sample.event_id)
 end
 
-function numeric_operand(model,frame,groups,meters;visibility=model.visibility)
+function numeric_operand(model,frame,groups,meters;visibility=model.visibility,projection=nothing)
     if model.family==:count
         visible_support(frame,visibility) || return nothing
-        members = discrete_members(model.count_domain,model.template,frame,groups,meters)
+        domain=model.count_domain
+        members = if !isnothing(projection) && domain.include_displays && isempty(domain.exclusions)
+            projected_count_members!(projection,model.template)
+        else
+            discrete_members(domain,model.template,frame,groups,meters)
+        end
         isnothing(members) && return nothing
         return (;kind=:count,instance=count_domain_ref(model.count_domain,model.template),
             unit="discrete-component",members,value=length(members),capacity=nothing,visibility)
@@ -426,14 +431,18 @@ function numeric_training_row(model,trial;language=model.numeric.role_language,s
     isnothing(output) && return nothing
     sample=trial.sample
     meters = trial_meters(output)
-    groups = public_components(sample.before)
-    operand = numeric_operand(model,sample.before,groups,meters)
+    (;groups,projection)=numeric_training_view(sample.before,meters)
+    operand = numeric_operand(model,sample.before,groups,meters;projection)
     isnothing(operand) && return (;before=nothing,after=nothing,state=numeric_state(nothing))
     x = operand.value
     state = bound_numeric_state(x,model.family,sample.before,groups,operand.members,trial.action;
-        meters,history=sample.previous_actions,language)
+        meters,history=sample.previous_actions,language,training_projection=projection)
     if haskey(output.public_delta,"levels_completed") || haskey(output.public_delta,"object_boundary")
         return (;before=x,after=nothing,state)
+    end
+    function read_post()
+        frame=numeric_training_view(sample.after,meters)
+        numeric_operand(model,sample.after,frame.groups,meters;projection=frame.projection)
     end
     post=nothing
     y = if model.family==:measurement
@@ -448,14 +457,14 @@ function numeric_training_row(model,trial;language=model.numeric.role_language,s
             c = only(changed).context
             c.before_count==x ? c.after_count : nothing
         elseif model.count_domain.include_displays || scope_witness || isempty(changed) && isempty(output.residual) && isempty(output.alternatives) && output.complete
-            post = numeric_operand(model,sample.after,public_components(sample.after),meters)
+            post = read_post()
             isnothing(post) ? nothing : post.value
         end
     end
     if NUMERIC_GUARD_COVER[] && !isnothing(y) && numeric_guard_trial(trial)
         # Keep the calibration set that was used for this row. A later
         # display discovery must not silently reinterpret an old count.
-        isnothing(post) && (post=numeric_operand(model,sample.after,public_components(sample.after),meters))
+        isnothing(post) && (post=read_post())
         if !isnothing(post) && post.instance==operand.instance && post.value==y
             return (;before=x,after=y,state,guard_input=(;meters,operand.instance))
         end
@@ -762,7 +771,11 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
     elseif model.family in (:count,:measurement)
         visibility = isnothing(shift) ? model.visibility :
             ColorCell[(x+shift[1],y+shift[2],color) for (x,y,color) in model.visibility]
-        operand = numeric_operand(model,before,groups,meters;visibility)
+        work=numeric_cache isa NamedTuple && numeric_cache.work.before==before_ref ? numeric_cache.work : nothing
+        projection=if NUMERIC_ROLE_DEMAND[] && !isnothing(work) && work.version==2
+            get(work.projections,(before,groups,meters),nothing)
+        end
+        operand = numeric_operand(model,before,groups,meters;visibility,projection)
         isnothing(operand) && return nothing
         if !isnothing(model.output_relation)
             fragment=bound_quantity_fragment(model,operand,meters)
@@ -775,7 +788,6 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         end
         n = operand.value
         guard_instance=visibility==model.visibility ? operand.instance : nothing
-        work=numeric_cache isa NamedTuple && numeric_cache.work.before==before_ref ? numeric_cache.work : nothing
         state = bound_numeric_state(n,model.family,before,groups,operand.members,action;meters,history,
             language=model.numeric.role_language,work)
         if trial_consensus_only
@@ -1056,9 +1068,9 @@ function compiled_joint_observation(fragments,actual)
     return (;prediction,row,status=isnothing(row) ? :unresolved : matching ? :established : :refuted)
 end
 
-function measure_joint(choice, after;effects=nothing,groups=nothing,boundary=nothing,window=:final,phase=-1)
+function measure_joint(choice, after;effects=nothing,groups=nothing,boundary=nothing,window=:final,phase=-1,enclosure=nothing)
     isnothing(groups) && (groups = public_components(after))
-    enclosure = enclosure_pairs(groups)
+    isnothing(enclosure) && (enclosure = enclosure_pairs(groups))
     actual = Dict{String,Any}()
     assessments = Dict{String,String}()
     remaining = Set(groups)

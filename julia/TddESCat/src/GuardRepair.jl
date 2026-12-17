@@ -38,6 +38,30 @@ predicate_record(p::RecentAction) = Dict("kind"=>"previous_public_action", "id"=
 predicate_record(p::HistorySuffix) = Dict("kind"=>"public_action_suffix", "actions"=>p.actions)
 predicate_key(p) = JSON.json(predicate_record(p))
 
+# Private to one fit or one frozen batch of fits. Cache the canonical bytes
+# used in ordering and proofs, never a row's verdict, eligibility or evidence.
+mutable struct GuardKeys
+    encoded::IdDict{MotionPredicate,String}
+    shapes::IdDict{MotionShape,ComponentColor}
+    absolute::Dict{Tuple{Pixel,UInt8,Vector{Pixel}},ComponentColor}
+    relative::Dict{Tuple{Pixel,UInt8,Vector{Pixel}},RelativeComponentColor}
+    histories::Dict{Vector{Int},HistorySuffix}
+    requests::Int
+end
+GuardKeys()=GuardKeys(IdDict(),IdDict(),Dict(),Dict(),Dict(),0)
+
+function (keys::GuardKeys)(p::MotionPredicate)
+    keys.requests+=1
+    return get!(() -> predicate_key(p),keys.encoded,p)
+end
+
+function component_predicate!(keys,shape)
+    get!(keys.shapes,shape) do
+        at,color,offsets=anchor(shape),first(shape)[3],position_offsets(shape)
+        get!(() -> ComponentColor(at,offsets,color),keys.absolute,(at,color,offsets))
+    end
+end
+
 position_offsets(shape) = [(x, y) for (x, y, _) in shape_template(shape)]
 
 function component_color_at(frame,parts,at,offsets,pigment)
@@ -110,12 +134,12 @@ end
 
 function predicate_pool(samples, template, delta; max_atoms=nothing, context_radii=(1, 2, 4),
                         allow_full_frame=true, history_lengths=(1,),bindings=nothing,relative_support=(),observed_deltas=nothing,
-                        components=nothing)
+                        components=nothing,guard_keys=GuardKeys())
     predicates = Dict{String,MotionPredicate}()
     relative_trials = BitSet(relative_support)
     relative_witnesses = Dict{Tuple{Pixel,UInt8,Vector{Pixel}},Pixel}()
     function add!(predicate)
-        key = predicate_key(predicate)
+        key = guard_keys(predicate)
         haskey(predicates, key) && return true
         !isnothing(max_atoms) && length(predicates) >= max_atoms && return false
         predicates[key] = predicate
@@ -136,20 +160,21 @@ function predicate_pool(samples, template, delta; max_atoms=nothing, context_rad
         for n in history_lengths
             0 < n <= length(sample.previous_actions) || continue
             suffix = sample.previous_actions[end - n + 1:end]
-            add!(n == 1 ? RecentAction(only(suffix)) : HistorySuffix(suffix)) ||
+            add!(n==1 ? RecentAction(only(suffix)) : get!(() -> HistorySuffix(suffix),guard_keys.histories,suffix)) ||
                 return (pool=collect(values(predicates)), complete=false)
         end
         parts=isnothing(components) ? color_components(sample.before) : components[index]
         for shape in parts.groups
             allow_full_frame || any(r -> in_context(shape, bound, r), context_radii) || continue
-            at,offsets,color = anchor(shape),position_offsets(shape),first(shape)[3]
-            add!(ComponentColor(at,offsets,color)) ||
+            atom=component_predicate!(guard_keys,shape)
+            at,offsets,color=atom.at,atom.offsets,atom.pigment
+            add!(atom) ||
                 return (pool=collect(values(predicates)), complete=false)
             if index in relative_trials && !isnothing(bound) && at != bound.anchor
                 offset = at .- bound.anchor
                 first_role = get!(relative_witnesses,(offset,color,offsets),bound.anchor)
                 if first_role != bound.anchor
-                    add!(RelativeComponentColor(offset,offsets,color)) ||
+                    add!(get!(() -> RelativeComponentColor(offset,offsets,color),guard_keys.relative,(offset,color,offsets))) ||
                         return (pool=collect(values(predicates)),complete=false)
                 end
             end
@@ -213,12 +238,12 @@ guard_leaves(p::CompetingGuards) = (a for terms in p.alternatives for term in te
 guard_alternatives(terms) = length(terms)==1 && only(terms) isa CompetingGuards ?
     only(terms).alternatives : [terms]
 
-function pack_guards(sets)
-    unique!(s->Tuple(predicate_key.(s)),sets)
+function pack_guards(sets,guard_keys=predicate_key)
+    unique!(s->Tuple(guard_keys.(s)),sets)
     return length(sets)==1 ? only(sets) : MotionPredicate[CompetingGuards(sets)]
 end
 
-guard_identity(terms) = content_hash(JSON.json(sort!(predicate_key.(terms))))
+guard_identity(terms,guard_keys=predicate_key) = content_hash(JSON.json(sort!(guard_keys.(terms))))
 
 function guard_witnesses(guard, terms)
     isempty(guard.local_support) && return guard.support
@@ -233,11 +258,11 @@ end
 
 guard_branch_reads(guard) = [(key, sort(guard.local_support[key])) for key in sort!(collect(keys(guard.local_support)))]
 
-function guard_coverage(ids, positives, alternatives, evaluate; extra=terms -> ())
+function guard_coverage(ids, positives, alternatives, evaluate; extra=terms -> (),guard_keys=predicate_key)
     witnesses = Dict{String,Vector{String}}()
     for terms in alternatives
         events = String[ids[i] for i in positives if all(p -> evaluate(p,i) == proven, terms)]
-        witnesses[guard_identity(terms)] = sort!(unique!(append!(events, extra(terms))))
+        witnesses[guard_identity(terms,guard_keys)] = sort!(unique!(append!(events, extra(terms))))
     end
     common = isempty(witnesses) ? String[] : sort!(reduce(intersect, values(witnesses)))
     separate = Dict(k => setdiff(v, common) for (k,v) in witnesses if v != common)
@@ -574,19 +599,20 @@ function guard_input_information(population,literals,evaluate)
 end
 
 function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_work,local_scopes,frontier,keep_frontier,
-        query_scope=nothing,groundings=nothing,certificate=nothing,input_population=nothing)
+        query_scope=nothing,groundings=nothing,certificate=nothing,input_population=nothing,guard_keys=GuardKeys())
     positives, negatives = BitSet(support), BitSet(broken)
     allunique(ids) && isdisjoint(positives,negatives) || error("Invalid guard evidence partition")
     isnothing(input_population) || getproperty.(input_population,:event)==ids ||
         error("Guard information changed its fixed intervention population")
-    literals = unique(predicate_key,sort(pool;by=predicate_key))
+    literals = unique(guard_keys,sort(pool;by=guard_keys))
     filter!(p -> !isempty(positives) && all(i->evaluate(p,i)==proven,positives),literals)
+    literal_keys=guard_keys.(literals)
     # A negative is excluded only by a witnessed false literal. Share duplicate
     # clauses, never literal identities with equal training truth vectors.
     observed_clauses = [BitSet(j for (j,p) in enumerate(literals) if evaluate(p,i)==disproven)
         for i in negatives]
     if !isnothing(COMPRESSION_RUN[]) && length(observed_clauses)>1
-        evidence = content_hash(JSON.json([ids,collect(positives),collect(negatives),predicate_key.(literals),
+        evidence = content_hash(JSON.json([ids,collect(positives),collect(negatives),literal_keys,
             collect.(observed_clauses)]))
         # Repeated clauses impose exactly the same constraint for every future
         # literal subset. Independent event IDs and candidate identities survive.
@@ -604,13 +630,13 @@ function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_wo
     else
         sort!(clauses;by=c->(length(c),-maximum((priority[i] for i in c);init=0.0),Tuple(c)))
     end
-    signature = content_hash(JSON.json([ids,collect(positives),collect(negatives),predicate_key.(literals),
+    signature = content_hash(JSON.json([ids,collect(positives),collect(negatives),literal_keys,
         collect.(unique(clauses))]))
     isnothing(query_scope) || (signature=semantic_hash([query_scope,signature]))
     isnothing(input_information) || (signature=compute_digest(parse_json(JSON.json([signature,input_information]))))
     f = if isnothing(frontier) || frontier.digest != signature
         fresh=GuardFrontier(signature,1,[BitSet()],Set{Tuple}([()]),BitSet[],BitSet[])
-        fresh.literals=predicate_key.(literals)
+        fresh.literals=literal_keys
         if !isnothing(frontier)
             fresh.parent=frontier.digest
             index=Dict(k=>i for (i,k) in pairs(fresh.literals))
@@ -639,7 +665,7 @@ function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_wo
             remaining = isnothing(max_work) ? nothing : max(0,max_work-visited)
             child = get(f.local_frontiers,i,nothing)
             result = search_guard_branches(ids,[i],broken,pool,evaluate;max_atoms,max_work=remaining,
-                local_scopes=false,frontier=child,keep_frontier=true,query_scope,groundings,certificate)
+                local_scopes=false,frontier=child,keep_frontier=true,query_scope,groundings,certificate,guard_keys)
             f.local_frontiers[i] = result.frontier
             visited += result.visited
             complete &= result.complete
@@ -647,8 +673,8 @@ function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_wo
         end
         if !isempty(partial)
             terms = reduce(vcat,(guard_alternatives(result.atoms) for result in partial))
-            coverage = guard_coverage(ids,positives,terms,evaluate)
-            return GuardSearch(pack_guards(terms),coverage.common,ids[collect(negatives)],
+            coverage = guard_coverage(ids,positives,terms,evaluate;guard_keys)
+            return GuardSearch(pack_guards(terms,guard_keys),coverage.common,ids[collect(negatives)],
                 setdiff(ids[collect(positives)],coverage.common),complete,true,visited,
                 complete && !keep_frontier ? nothing : f,coverage.separate)
         end
@@ -658,7 +684,7 @@ function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_wo
         return GuardSearch(MotionPredicate[],String[],String[],ids[collect(negatives)],complete,false,visited,pending)
     end
     sets = [MotionPredicate[literals[j] for j in group] for group in minimal]
-    return GuardSearch(pack_guards(sets),ids[collect(positives)],ids[collect(negatives)],String[],complete,true,visited,pending)
+    return GuardSearch(pack_guards(sets,guard_keys),ids[collect(positives)],ids[collect(negatives)],String[],complete,true,visited,pending)
 end
 
 struct MotionClaim

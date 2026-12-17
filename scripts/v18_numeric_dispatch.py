@@ -63,6 +63,7 @@ class DispatchGraph:
         self.pages = {}
         self.blocks = {}
         self.contrasts = {}
+        self.role_answers = None
         self.visited = set()
         self.decodes = 0
 
@@ -134,7 +135,15 @@ class DispatchGraph:
         # A uniform-history restriction lives on the unconditional program
         # and applies to every guard of that program. Its row may come last.
         marked = {}
+        seeds = {} if self.role_answers is not None and ref[1] not in self.role_answers else None
         for term, guard, claim in self._scalar_claims(ref):
+            if seeds is not None and not self.node(guard, "tuple")[1]:
+                code, ports = self.struct(term, "ScalarProgram", 2)
+                ports = tuple(self.value(ports))
+                if ports:
+                    key = self.value(code), ports
+                    require(key not in seeds, "Repeated unguarded role program")
+                    seeds[key] = self.value(claim["answers"])
             if "contrast_only" in claim:
                 require(type(claim["contrast_only"]) is int and not self.node(guard, "tuple")[1],
                         "Contrast on a guarded term or invalid input")
@@ -145,6 +154,8 @@ class DispatchGraph:
             yield term, guard, claim
         # Publish only after all index, palette and count checks have run.
         self.contrasts[ref[1]] = marked
+        if seeds is not None:
+            self.role_answers[ref[1]] = seeds
 
     def check_contrasts(self, ref, basis, expressions):
         if basis is None or not expressions:
@@ -253,6 +264,31 @@ class DispatchGraph:
             return int(atom[2])
         record = self.node(atom)
         kind = record[0]
+        if kind == "proof_column":
+            require(len(record) == 3 and type(record[2]) is list, "Invalid immutable proof column")
+            tag = self.type_name(record[1])
+            require(tag in ("Int64", "String", "Tuple", "NamedTuple"), "Unexpected proof column type")
+            entries = record[2]
+            if tag in ("Int64", "String"):
+                require(all(type(v) is (int if tag == "Int64" else str) for v in entries),
+                        "Invalid scalar proof column cell")
+                return entries.copy()
+            for value in entries:
+                if tag == "Tuple":
+                    cells = self.node(value, "tuple")[1]
+                    require(len(cells) == 2 and type(cells[0]) is str and type(cells[1]) is int,
+                            "Invalid frozen guard literal")
+                else:
+                    row = self.named(value)
+                    require(type(row.get("source")) is str, "Invalid frozen proof source")
+                    if tuple(row) == ("source", "columns"):
+                        child = self.node(row["columns"], "proof_column")
+                        require(len(child) == 3 and self.type_name(child[1]) == "Int64",
+                                "Invalid frozen proof requirement")
+                    else:
+                        require(tuple(row) == ("column", "source") and type(row["column"]) is int,
+                                "Invalid frozen deletion witness")
+            return [self.value(x, depth + 1) for x in entries]
         if kind in ("tuple", "array"):
             entries = record[1] if kind == "tuple" else self.vector(atom)
             return [self.value(x, depth + 1) for x in entries]
@@ -418,6 +454,39 @@ def relevance_counts(language, slots, literals, states):
                 historical_literals=len(recorded - contrasts))
 
 
+def verify_role_demand(rows, language, answers):
+    """Rebuild seed eligibility and counterexamples from frozen input/output pairs.
+
+    A zero-valued positive can qualify after a separate, nonzero observation.
+    Missing inputs and missing target readings carry no such authority.
+    """
+    from tests.bench.v14_numeric_process import integer_program
+
+    active = {k for r in rows.values() for k, value in r["state"]["slots"].items()
+              if k in language and value != 0}
+    positive, zeros = set(), set()
+    for row in rows.values():
+        x, y = row["before"], row["after"]
+        if x is None or y is None:
+            continue
+        for k, value in row["state"]["slots"].items():
+            if k not in active:
+                continue
+            for key, target in (((0, (k,)), value), ((4, ("", k)), x + value), ((5, ("", k)), x - value)):
+                if target == y:
+                    (positive if value else zeros).add(key)
+    for key in positive | zeros:
+        code, ports = key
+        expected = {}
+        for event, row in rows.items():
+            x, y = row["before"], row["after"]
+            val = None if x is None or y is None else integer_program(code, iter(ports), x, row["state"]["slots"])
+            expected[event] = "unresolved" if val is None else "positive" if val == y else "counterexample"
+        require(answers.get(key) == expected, "Count role lost a witness or changed an original counterexample")
+    return dict(role_program_obligations=len(positive | zeros), role_zero_only_witnesses=len(zeros - positive),
+                role_programs_without_current_support=len(answers.keys() - positive - zeros))
+
+
 def count_image_reads(view, effect, fragment, *, lineage=None, singletons=None):
     """Rebuild each formula's inputs from its assessed rows, guard and role definitions."""
     frontier = view.struct(effect[9], "ScalarFrontier", 15)
@@ -578,6 +647,10 @@ class NumericDispatchAudit:
         forecasts = view.forecasts(event, seal["decision_sha256"])
         declarations = iter(decision.get("effect_declarations") or ())
         relevance = decision.get("numeric_relevance_version") == 1
+        demand = decision.get("numeric_role_demand_version") == 1
+        require(not demand or relevance, "Numeric role demand requires the observed grammar")
+        if demand:
+            view.role_answers = {}
         if relevance:
             state = view.named(view.named(view.named(view.root)["run"])["state"])
             catalog = view.struct(state["knowledge"], "OnlineKnowledge", 25)
@@ -647,9 +720,15 @@ class NumericDispatchAudit:
                 if relevance:
                     frontier = view.struct(effect[9], "ScalarFrontier", 15)
                     language = scopes[scope]["language"]
-                    states = [view.value(view.named(row)["state"]) for row in view.mapping(frontier[4]).values()]
+                    evidence = {}
+                    for event_id, record in view.mapping(frontier[4]).items():
+                        row = view.named(record)
+                        evidence[event_id] = dict(before=row["before"], after=row["after"], state=view.value(row["state"]))
+                    states = [row["state"] for row in evidence.values()]
                     self.counts.update(relevance_counts(language, view.value(frontier[8]),
                                                         view.value(frontier[7]), states))
+                    if demand and scopes[scope]["family"] == "count":
+                        self.counts.update(verify_role_demand(evidence, language, view.role_answers[frontier[9][1]]))
                     self.counts["relevance_scopes"] += 1
                 domains[scope] = rows
                 if bases is not None:

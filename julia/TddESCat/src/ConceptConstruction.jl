@@ -2573,6 +2573,7 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         end for candidate in candidates])
     count_subject && (certificate["count_domain"] = first(recalled).binding.instance)
     isnothing(generation) || (certificate["guard_generation"]=finish_guard_generation!(generation))
+    guard_witness_closure!(certificate)
     certificate_sha=semantic_hash(certificate)
     isnothing(generation) || record_guard_cost!(generation,certificate["guard_generation"],recalled,certificate_sha)
     return RelationPredicate([candidate.entry["stable_id"] for candidate in candidates],

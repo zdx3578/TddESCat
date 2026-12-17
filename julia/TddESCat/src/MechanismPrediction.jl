@@ -329,6 +329,8 @@ end
 # Keep latent explanations on their source frontier. Only the present
 # action's declaration agenda can omit new questions. Neither knowledge nor
 # previous answers, exclusions, or control grants are rewritten here.
+include("CountDemand.jl")
+
 mutable struct MeterActivation
     projection::MeterRoleProjection
     channels::Dict{String,Int}
@@ -585,8 +587,15 @@ function port_projection(queries,p,truth,memo)
     end
     memory=isnothing(memo) ? DeclarationProjectionMemory() : memo.projection
     plan=discover_projection!(memory,rows)
-    # A full body plus per-alias columns must cost less than the unshared layout.
-    2length(plan.leaders)<=length(rows) || return nothing
+    # For a readable positive or unknown pair one shared body now replaces
+    # both semantic bodies. A false pair must keep both. Compare actual
+    # column counts, not just a fraction of the original expression count.
+    if COUNT_BRANCH_DEMAND[]
+        bodies=sum(i->rows[i][2]===disproven ? 2 : 1,plan.leaders)
+        bodies<length(rows)*2 || return nothing
+    else
+        2length(plan.leaders)<=length(rows) || return nothing
+    end
     push!(queries.programs,(;plan.columns,plan.transferred,plan.refinements,verified=length(rows),reuses=0))
     bodies=zeros(Int,2,length(plan.leaders))
     partitions[truth]=(;plan.slots,index=length(queries.programs),bodies)
@@ -663,11 +672,17 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
             query_ref = frozen_query_ref(p.frozen_scope,definition)
             if !revoked && !isnothing(plan)
                 row,column=semantics==:total ? 2 : 1,plan.slots[position]
+                # Only the pure answer is common. Definition, qualification,
+                # evidence, withdrawal and receipt identities stay separate.
+                paired=COUNT_BRANCH_DEMAND[] && semantics===:total && combined!==disproven &&
+                    plan.bindings[1,column]!=0
+                paired && (row=1)
                 local_slot=plan.bindings[row,column]
                 slot=iszero(local_slot) ? plan.bodies[row,column] : local_slot
                 if slot!=0
                     alias=DeclarationAlias(definition,qualification,query_ref,outcome.expression,
-                        all_reads,outcome.definitions,iszero(local_slot) ? branch : nothing)
+                        all_reads,outcome.definitions,paired ? (;predicate,relation_reads,semantics) :
+                            iszero(local_slot) ? branch : nothing)
                     append_alias!(queries,slot,alias)
                     continue
                 end
@@ -715,7 +730,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                                retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active),
                                output_domain=nothing,output_plans=Dict(),sequences=nothing,typed_control_sources=false,
                                prediction_training=nothing,project_declarations=false,activation=nothing,attempted=nothing,
-                               count_bases=nothing)
+                               count_bases=nothing,demand=nothing)
     parts, rule = selected.fragments, active.rule
     joint=selected.reason=="competing_joint_outputs"
     (active.condition.feasible || joint) && length(parts)==length(rule.effects) || return NamedTuple[]
@@ -810,11 +825,18 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         end
         return queries
     end
-    for terms in guard_alternatives(active.condition.atoms)
+    guards=guard_alternatives(active.condition.atoms)
+    probe(g)=effect_guard_predictions(g,parts,frame,history;source,transients,parts=components,default)
+    evaluated=if !isnothing(demand) && length(ports)==1 && !partial && only(rule.effects).family==:count
+        count_branch_plan!(demand,only(ports),only(rule.effects),activation,digest,guards,active.condition,probe)
+    end
+    for (index,terms) in enumerate(guards)
+        !isnothing(evaluated) && index>1 && !isempty(demand[].deferred) && continue
         witnesses_for_guard=guard_witnesses(active.condition,terms)
         reads_by_port=[unique([rule.training_event;witnesses_for_guard;active.condition.excluded;p.reads;p.slice_reads])
             for p in ports]
-        for branch in effect_guard_predictions(terms,parts,frame,history;source,transients,parts=components,default)
+        branches=isnothing(evaluated) ? probe(terms) : (evaluated[index],)
+        for branch in branches
             guard_bytes=JSON.json(Vector{UInt8},branch.guard)
             predicate=content_hash(guard_bytes)
             relation_reads=get(branch,:relations,())
@@ -1038,14 +1060,15 @@ end
 # The group exists even when every qualification was withdrawn. Protection
 # is an attribute of a tried key, never a fourth disposition.
 activation_counts(a)=isnothing(a) ? (0,0) : (a.dormant,a.protected)
-function record_attempt!(groups,version,claims,retired,activation,start,attempted)
+function record_attempt!(groups,version,claims,retired,activation,start,attempted;demand=nothing)
     dormant,protected=activation_counts(activation) .- start
     active=length(claims)
     withdrawn=length(retired)
     programs=claims isa ProjectedClaims ? length(claims.programs) : 0
     aliases=claims isa ProjectedClaims ? active-length(claims.bodies) : 0
     attempted==active+withdrawn+dormant || error("Unaccounted logical declaration")
-    push!(groups,(;version,attempted,active,withdrawn,dormant,protected,programs,aliases))
+    row=(;version,attempted,active,withdrawn,dormant,protected,programs,aliases)
+    push!(groups,isnothing(demand) ? row : merge(row,(demand=demand[],)))
 end
 
 function ranking_disagreement(forecasts;work=nothing,action=nothing,activation=nothing,attempts=nothing)
@@ -1263,6 +1286,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false,complete_effect_choices=false,
         compare_residual_omissions=false,prediction_training=nothing,committed_effect_refits=nothing,
         receipt_successors=nothing,review_successors=false,scalar_work_version=0,meter_activation=false)
+    isnothing(NUMERIC_TRIAL_PROJECTIONS[]) || empty!(NUMERIC_TRIAL_PROJECTIONS[])
     qualified_state_history=qualified_history_read(state_history)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
@@ -1380,14 +1404,15 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             start=activation_counts(activation)
             attempted=isnothing(ledger) ? nothing : Ref(0)
             count_bases=COUNT_EXPRESSION_READS[] ? NamedTuple[] : nothing
+            demand=COUNT_BRANCH_DEMAND[] && !isnothing(ledger) ? Ref{Any}(nothing) : nothing
             claims = frozen_effect_queries(model,selected,values.frame,history,context,knowledge.query_feedback;count_bases,
                 source=guard_source,transients,components=guard_components,
                 origin=get(knowledge.observations,model.rule.training_event,nothing),
                 source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
                 version=version(model),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event,
                 typed_control_sources=!isnothing(confirmation_groups),prediction_training,
-                project_declarations=scalar_work_version==2,activation,attempted)
-            isnothing(ledger) || record_attempt!(ledger,version(model),claims,retired,activation,start,attempted[])
+                project_declarations=scalar_work_version==2,activation,attempted,demand)
+            isnothing(ledger) || record_attempt!(ledger,version(model),claims,retired,activation,start,attempted[];demand)
             if !isnothing(qualified_state_history)
                 with_history(q) = merge(q,(;reads=union(q.reads,qualified_state_history.reads)))
                 claims = claims isa ProjectedClaims ? add_history_reads!(claims,qualified_state_history.reads) :

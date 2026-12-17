@@ -8,6 +8,17 @@ import stat
 # the original unversioned investigation records only.
 INVESTIGATIONS_VERSION = 2
 BRIDGE_PROFILE_VERSION = 2
+SETTLEMENT_PROFILE_VERSION = 1
+SETTLEMENT_PHASES = (
+    "source_setup", "effect_queries", "effect_dependencies", "relation_observation",
+    "construction_consumers", "transition_frontier", "history", "response_learning", "program_feedback",
+    "trial_archive", "output_observations", "observed_conditions", "output_construction",
+    "certificate_publication", "revision_evidence", "control_and_service", "verdict",
+)
+SETTLEMENT_METRICS = (
+    "wall_ns", "compile_ns", "recompile_ns", "gc_ns", "allocated_bytes", "owner_lock_ns",
+    "owner_wait_read_ns", "missing_wait_reports",
+)
 BRIDGE_COMPONENTS = ("lock", "encode", "write", "wait_read", "decode", "validate", "caller_ns", "service_ns")
 
 
@@ -36,6 +47,63 @@ def bridge_profile(groups, *, incomplete=False):
                 "partial" if reports else "unmeasured", groups=groups)
 
 
+def settlement_interval(old, row):
+    """Return one complete or interrupted interval, preserving the previous stage contract."""
+    version = row.get("settlement_version")
+    if "settlement_version" in row and (type(version) is not int or version != SETTLEMENT_PROFILE_VERSION):
+        raise ValueError("Unknown settlement meter")
+    if old is not None and old.get("settlement_version") != version:
+        raise ValueError("Changed settlement meter")
+    if not version or old is None or old["stage"] != "settle_queries":
+        if "settlement" in row or (version and row["stage"] == "persist_check"):
+            raise ValueError("Unexpected settlement breakdown")
+        return None
+    measurement = row.get("settlement")
+    complete = row["stage"] == "persist_check"
+    if (not isinstance(measurement, dict) or not isinstance(measurement.get("phases"), list)
+            or measurement.get("complete") is not complete
+            or (not complete and row["stage"] not in ("failed", "cancelled"))
+            or type(measurement.get("start_ns")) is not int or measurement["start_ns"] != old["monotonic_ns"]
+            or row["command"] != old["command"] or row["before"] != old["before"]):
+        raise ValueError("Invalid settlement boundary")
+    cursor = old["monotonic_ns"]
+    phases = []
+    waits = Counter()
+    for item in measurement["phases"]:
+        if (not isinstance(item, dict) or any(type(item.get(k)) is not int or item[k] < 0
+                                              for k in (*SETTLEMENT_METRICS, "end_ns"))
+                or item["end_ns"] - cursor != item["wall_ns"]
+                or item["owner_lock_ns"] + item["owner_wait_read_ns"] > item["wall_ns"]):
+            raise ValueError("Invalid settlement costs")
+        cursor = item["end_ns"]
+        phases.append(item.get("phase"))
+        waits.update(lock=item["owner_lock_ns"], wait_read=item["owner_wait_read_ns"],
+                     calls=item["missing_wait_reports"])
+    if any(value > sum(c["counts"].get(key, 0) for c in row["calls"]) for key, value in waits.items()):
+        raise ValueError("Owner waits exceed all bridge completions")
+    # Frozen episodes skip construction, expansion and history learning.
+    allowed = (SETTLEMENT_PHASES, SETTLEMENT_PHASES[:4] + SETTLEMENT_PHASES[7:])
+    if (not phases or not any(tuple(phases) == (order if complete else order[:len(phases)]) for order in allowed)
+            or cursor != row["monotonic_ns"] or cursor - old["monotonic_ns"] != row["previous_ns"]):
+        raise ValueError("Settlement phases do not cover the parent interval")
+    return measurement
+
+
+def settlement_profile(records):
+    """Non-additive process counters are always kept separate from the wall clock."""
+    totals = defaultdict(Counter)
+    complete = interrupted = 0
+    for record in records:
+        if record["complete"]:
+            complete += 1
+        else:
+            interrupted += 1
+        for phase in record["phases"]:
+            totals[phase["phase"]].update({k: phase[k] for k in SETTLEMENT_METRICS})
+    return dict(version=SETTLEMENT_PROFILE_VERSION, completed=complete, interrupted=interrupted,
+                phases={k: dict(v) for k, v in sorted(totals.items())})
+
+
 class PhaseReader:
     def __init__(self, public):
         self.path = public / "learning/execution.jsonl"
@@ -46,6 +114,7 @@ class PhaseReader:
         self.stages = defaultdict(Counter)
         self.waits = defaultdict(Counter)
         self.completed = defaultdict(list)
+        self.settlements = defaultdict(list)
         self.commands = {}
         self.attempts = defaultdict(list)
 
@@ -71,6 +140,7 @@ class PhaseReader:
                         or type(r["sequence"]) is not int):
                     raise ValueError("Invalid stage clock")
                 old = self.last.get(r["generation"])
+                settlement = settlement_interval(old, r)
                 if old is None:
                     if (r["sequence"] != 1 or r["stage"] != "startup" or r["previous_ns"] is not None
                             or r["calls"]):
@@ -81,6 +151,8 @@ class PhaseReader:
                     raise ValueError("Broken stage accounting")
                 else:
                     request = (old["generation"], old["command"])
+                    if settlement is not None:
+                        self.settlements[request].append(settlement)
                     groups = [bridge_group(old, call) for call in r["calls"]]
                     if groups:
                         self.completed[request].extend(groups)
@@ -98,7 +170,7 @@ class PhaseReader:
     def window(self, commands):
         self.refresh()
         totals, work, bridge = Counter(), Counter(), Counter()
-        missing, generations, groups = [], set(), []
+        missing, generations, groups, settlements = [], set(), [], []
         requested = set()
         for command in commands:
             if command in requested:
@@ -115,8 +187,10 @@ class PhaseReader:
                 work.update(self.work[req])
                 bridge.update(self.waits[req])
                 groups.extend(self.completed.get(req, ()))
+                settlements.extend(self.settlements.get(req, ()))
         return dict(exclusive_ns=dict(totals), work=dict(work), bridge_inclusive_ns=dict(bridge),
                     bridge_timing=bridge_profile(groups, incomplete=bool(missing)),
+                    **({"settlement_timing": settlement_profile(settlements)} if settlements else {}),
                     missing_commands=missing, generations=sorted(generations))
 
 
@@ -133,6 +207,15 @@ def investigations(profile, settlements, review_cost_ns, *, version=INVESTIGATIO
     for stage, elapsed in profile["exclusive_ns"].items():
         if elapsed:
             add("stage", stage, elapsed, 0)
+    for phase, costs in profile.get("settlement_timing", {}).get("phases", {}).items():
+        for family, metric in (("settlement", "wall_ns"), ("jit", "compile_ns"),
+                               ("gc", "gc_ns"), ("worker_read", "owner_wait_read_ns"),
+                               ("worker_lock", "owner_lock_ns")):
+            if costs[metric]:
+                add(family, phase, costs[metric], 0)
+        if costs["allocated_bytes"]:
+            add("allocation", phase, None, 0)
+            candidates[-1]["allocated_bytes"] = costs["allocated_bytes"]
     for field, count in profile["work"].items():
         if not count:
             continue
@@ -145,16 +228,25 @@ def investigations(profile, settlements, review_cost_ns, *, version=INVESTIGATIO
                 add("request", field, None, count)
                 continue
         add("construction", field, None, count)
+    if version == 2 and any("generation" in item for item in settlements):
+        from .generation_diagnosis import pressure
+        for label, count in pressure(settlements).items():
+            # Never compare proof references with guards or action rows.
+            add("generation_" + label, label, None, count)
     aliases = sum(row.get("aliases") or 0 for row in settlements)
     if aliases:
         add("representation", "declaration_aliases", None, aliases)
     if review_cost_ns:
         add("review", "independent_worker", review_cost_ns, 0)
     # Do not compare unlike units. Missing measurements are not zero.
+    def magnitude(item):
+        if "allocated_bytes" in item:
+            return item["allocated_bytes"]
+        return item["observed_ns"] if item["observed_ns"] is not None else item["repeated"]
+
     maxima = {}
     for item in candidates:
         family = item["kind"]
-        score = item["observed_ns"] if item["observed_ns"] is not None else item["repeated"]
+        score = magnitude(item)
         maxima[family] = max(maxima.get(family, score), score)
-    return [c for c in candidates if (c["observed_ns"] if c["observed_ns"] is not None else c["repeated"])
-            == maxima[c["kind"]]]
+    return [c for c in candidates if magnitude(c) == maxima[c["kind"]]]

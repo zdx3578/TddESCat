@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from scripts.v14_public_prefix import public_blob, read_public_file
+from tddesc_tools.execution_pressure import settlement_interval, settlement_profile
 
 
 def checkpoint_timings(public, rows, head):
@@ -42,6 +43,7 @@ def execution_intervals(records, identities):
     call is observed on completion, without implying that the owner waited.
     """
     last, totals, work, bridges = {}, defaultdict(Counter), Counter(), defaultdict(Counter)
+    phases = defaultdict(list)
     selected = set()
     terminal = {"failed", "cancelled", "closed"}
     for r in records:
@@ -58,12 +60,15 @@ def execution_intervals(records, identities):
             if (old["stage"] in terminal or r["sequence"] != old["sequence"] + 1
                     or type(r["previous_ns"]) is not int or delta < 0 or r["previous_ns"] != delta):
                 raise ValueError("Missing, repeated or non-monotone execution interval")
+        settlement = settlement_interval(old, r)
         if cid in identities and r["before"] != identities[cid]:
             raise ValueError("Observation changed predecessor")
         last[generation] = r
         if old is None or old["command"] not in identities:
             continue
         selected.add(generation)
+        if settlement is not None:
+            phases[old["command"]].append(settlement)
         totals[old["command"]][old["stage"]] += delta
         for c in r["calls"]:
             counts = c["counts"]
@@ -78,6 +83,7 @@ def execution_intervals(records, identities):
         work.update(r["counters"])
     ended = {k: v["stage"] for k, v in last.items() if k in selected}
     return dict(stage_ns=dict(totals), work=work, ended=ended,
+                settlement_by_command={k: settlement_profile(v) for k, v in phases.items()},
                 incomplete=[k for k, stage in ended.items() if stage not in terminal],
                 missing_commands=sorted(identities.keys() - totals.keys()),
                 bridge=[dict(worker=k[0], operation=k[1], status=k[2], measurements=v,

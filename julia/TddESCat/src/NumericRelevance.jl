@@ -1,6 +1,122 @@
 # The selection is local to one numerical grammar. Knowledge, typed effect
 # ports and transition experiments retain every original definition.
 const NUMERIC_RELEVANCE = Base.ScopedValues.ScopedValue(false)
+const NUMERIC_ROLE_DEMAND = Base.ScopedValues.ScopedValue(false)
+
+# A count operand is exactly the number of bound members. A calibrated
+# measurement, by contrast, can have one member at any reading. Do not infer
+# this identity from two historically equal columns alone. The count reader
+# supplies the complete component palette as *operands*, not just features.
+function count_member_identity(f,batch=nothing)
+    !isnothing(batch) && !isnothing(batch.same_cardinality) && return batch.same_cardinality
+    result=!isempty(f.order) && all(f.order) do e
+        r=f.rows[e]
+        n=r.before
+        isnothing(r.capacity) && !isnothing(n) && n>=0 &&
+            get(r.state.features,"role-members",nothing)==n &&
+            get(r.state.features,"value",nothing)==n &&
+            all(k->haskey(r.state.slots,k),COMPONENT_COUNT_FEATURES)
+    end
+    isnothing(batch) || (batch.same_cardinality=result)
+    return result
+end
+
+# Only a single literal can be replaced here. The complete vocabulary
+# remains available to joint covers, including unreadable contrasts.
+function member_alias(f,name,value,batch=nothing)
+    NUMERIC_ROLE_DEMAND[] && name=="role-members" && ("value",value) in f.literals &&
+        count_member_identity(f,batch)
+end
+
+# Normalize the next unbound arithmetic expression before allocating a
+# program or answers. Keep the dependence on x even for x-x and x*0:
+# a missing input must not turn into a readable constant. Never rewrite
+# previously scheduled terms, named operands or a different numeric sort.
+function count_program_code(f,code,batch=nothing)
+    NUMERIC_ROLE_DEMAND[] && code>1 && count_member_identity(f,batch) || return code
+    payload,tag=divrem(code-1,8)
+    tag==0 && return code
+    z=scalar_constant(0)
+    if tag<=2
+        payload==z && return z
+        tag==2 && iszero(payload) && return big(0)
+        if payload>0
+            child,op=divrem(payload-1,8)
+            op==1 && tag==1 && return child           # -(-t)
+            op==1 && tag==2 && iszero(child) && return child
+            op==2 && tag==2 && return payload
+        end
+        return code
+    end
+    a,b=scalar_children(payload)
+    if tag==3
+        a==z && return b
+        b==z && return a
+    elseif tag==4
+        b==z && return a
+        a==z && return 2+8b
+    elseif tag==5
+        (a==z && iszero(b) || b==z && iszero(a)) && return scalar_binary(4,big(0),big(0))
+    else
+        a==b && return a
+        if a==z && iszero(b) || b==z && iszero(a)
+            return tag==6 ? scalar_binary(4,big(0),big(0)) : big(0)
+        end
+    end
+    return code
+end
+
+# An observed nonzero activates the *column*, not three unconditional
+# seed programs. Use the target before/after pair to identify exactly which
+# candidates can have a positive witness. A zero on a different row can be
+# that witness: keep the rival for its first later nonzero counterexample.
+# Missing observations are never substituted by zeros.
+function role_seed_mask(r,name)
+    x,y=r.before,r.after
+    n=get(r.state.slots,name,nothing)
+    (isnothing(x) || isnothing(y) || isnothing(n)) && return 0
+    # Readings are machine integers. Compare differences in the wider sort.
+    delta=widen(y)-widen(x)
+    return Int(n==y) | (Int(n==delta)<<1) | (Int(n == -delta)<<2)
+end
+
+function wake_role_seeds!(f,row,new_slots)
+    emitted=strong=zero=first_held=0
+    for name in f.slots
+        haskey(f.role_language,name) || continue
+        mask=role_seed_mask(row,name)
+        first=name in new_slots
+        if first
+            for e in f.order
+                mask==7 && break
+                mask |= role_seed_mask(f.rows[e],name)
+            end
+            first_held+=3-count_ones(mask)
+        end
+        iszero(mask) && continue
+        for (bit,code) in ((1,0),(2,4),(4,5))
+            iszero(mask & bit) && continue
+            term=ScalarProgram(big(code),bit==1 ? (name,) : ("",name))
+            prior=get(f.claims,(term,()),nothing)
+            !isnothing(prior) && length(prior.answers)==length(f.order) && continue
+            remember_term!(f,term;immediate=true)
+            emitted+=1
+            if any(e->begin
+                    old=f.rows[e]
+                    !iszero(role_seed_mask(old,name) & bit) && old.state.slots[name]!=0
+                end,f.order)
+                strong+=1
+            else
+                zero+=1
+            end
+        end
+    end
+    count_work!("numeric_role_seeds_considered",3length(new_slots))
+    count_work!("numeric_role_seeds_deferred",first_held)
+    count_work!("numeric_role_seeds_nonzero",strong)
+    count_work!("numeric_role_seeds_zero_contrast",zero)
+    return emitted
+end
 
 # bound_numeric_state reads an integer by exact shape_template equality.
 # Equal templates therefore denote one observable on *every* frame. Equal

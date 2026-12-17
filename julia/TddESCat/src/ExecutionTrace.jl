@@ -1,5 +1,51 @@
 # Diagnostic time and counters are never part of a world proof or a ticket.
 # One append per transition. Async calls only contribute to the counters.
+const SETTLEMENT_PHASES = ("source_setup","effect_queries","effect_dependencies","relation_observation",
+    "construction_consumers","transition_frontier","history","response_learning","program_feedback",
+    "trial_archive","output_observations","observed_conditions","output_construction",
+    "certificate_publication","revision_evidence","control_and_service","verdict")
+
+# Allocation, GC and JIT are Julia-process counters and can overlap. A bridge
+# wait is attributed to the settling task only, never to an async completion.
+mutable struct SettlementClock
+    owner::Task
+    phase::Int
+    start::UInt64
+    last::UInt64
+    compilation::UInt64
+    recompilation::UInt64
+    allocated::Int64
+    gc::UInt64
+    lock_ns::Int
+    read_ns::Int
+    missing::Int
+    rows::Vector{NamedTuple}
+end
+
+function SettlementClock(now)
+    bytes = Ref{Int64}()
+    Base.gc_bytes(bytes)
+    compilation,recompilation = Base.cumulative_compile_time_ns()
+    result=SettlementClock(current_task(),1,now,now,compilation,recompilation,bytes[],
+        Base.gc_time_ns(),0,0,0,NamedTuple[])
+    Base.cumulative_compile_timing(true)
+    return result
+end
+
+function close_settlement_phase!(clock,now)
+    bytes=Ref{Int64}()
+    Base.gc_bytes(bytes)
+    compilation,recompilation=Base.cumulative_compile_time_ns()
+    gc=Base.gc_time_ns()
+    push!(clock.rows,(;phase=SETTLEMENT_PHASES[clock.phase],end_ns=now,
+        wall_ns=now-clock.last,compile_ns=compilation-clock.compilation,
+        recompile_ns=recompilation-clock.recompilation,gc_ns=gc-clock.gc,
+        allocated_bytes=bytes[]-clock.allocated,owner_lock_ns=clock.lock_ns,
+        owner_wait_read_ns=clock.read_ns,missing_wait_reports=clock.missing))
+    clock.last,clock.compilation,clock.recompilation,clock.allocated,clock.gc=now,compilation,recompilation,bytes[],gc
+    clock.lock_ns=clock.read_ns=clock.missing=0
+end
+
 mutable struct ExecutionTrace
     path::String
     generation::String
@@ -10,7 +56,10 @@ mutable struct ExecutionTrace
     previous::UInt64
     counters::Dict{String,Int}
     calls::Dict{Tuple{String,String,String},Dict{String,Int}}
+    settlement::Union{Nothing,SettlementClock}
 end
+ExecutionTrace(path,generation,gate,command,before,sequence,previous,counters,calls)=
+    ExecutionTrace(path,generation,gate,command,before,sequence,previous,counters,calls,nothing)
 
 function ExecutionTrace(store)
     path = store_path(store,"learning","execution.jsonl")
@@ -18,6 +67,20 @@ function ExecutionTrace(store)
     return ExecutionTrace(path,string(getpid(),"-",time_ns()),ReentrantLock(),"","",0,0,Dict(),Dict())
 end
 const ACTIVE_EXECUTION=Base.ScopedValues.ScopedValue{Union{Nothing,ExecutionTrace}}(nothing)
+
+function settlement_phase!(name)
+    trace=ACTIVE_EXECUTION[]
+    isnothing(trace) && return
+    lock(trace.gate) do
+        clock=trace.settlement
+        isnothing(clock) && return
+        next=clock.phase==4 && name=="response_learning" ? 8 : clock.phase+1
+        clock.owner===current_task() && SETTLEMENT_PHASES[next]==name ||
+            error("Unexpected settlement phase")
+        close_settlement_phase!(clock,time_ns())
+        clock.phase=next
+    end
+end
 
 function count_work!(name,amount=1)
     trace=ACTIVE_EXECUTION[]
@@ -29,6 +92,17 @@ end
 
 function bridge_work!(trace,generation,op,status,id,marks,service_ns)
     lock(trace.gate) do
+        clock=trace.settlement
+        if !isnothing(clock) && current_task()===clock.owner
+            if marks[2]!=0
+                clock.lock_ns+=Int(marks[2]-marks[1])
+            end
+            if marks[5]!=0
+                clock.read_ns+=Int(marks[5]-marks[4])
+            elseif marks[2]==0 || marks[4]!=0
+                clock.missing+=1
+            end
+        end
         counts=get!(() -> Dict{String,Int}(),trace.calls,(generation,op,status))
         counts["calls"]=get(counts,"calls",0)+1
         if !isnothing(id)
@@ -63,7 +137,19 @@ function execution_stage!(stage,rec=nothing)
         t.sequence+=1
         t.previous=now
         calls=[(;worker,operation,status,counts) for ((worker,operation,status),counts) in t.calls]
-        row=(;t.generation,t.command,t.before,t.sequence,stage,monotonic_ns=now,previous_ns,t.counters,calls)
+        row=(;t.generation,t.command,t.before,t.sequence,stage,monotonic_ns=now,previous_ns,t.counters,calls,
+            settlement_version=1)
+        if !isnothing(t.settlement)
+            clock=t.settlement
+            try
+                close_settlement_phase!(clock,now)
+                row=merge(row,(;settlement=(;start_ns=clock.start,complete=stage=="persist_check",phases=clock.rows)))
+            finally
+                t.settlement=nothing
+                Base.cumulative_compile_timing(false)
+            end
+        end
+        stage=="settle_queries" && (t.settlement=SettlementClock(now))
         open(t.path,"a") do io
             write(io,JSON.json(row),'\n')
         end
