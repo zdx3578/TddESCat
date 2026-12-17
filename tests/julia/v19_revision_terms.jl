@@ -34,4 +34,31 @@ using Test,TddESCat
     pop!(bad["revisions"][1]["replacement_meaning"]["numeric"]["slots"][2])
     @test_throws ErrorException T.expand_revision_terms!(bad)
     @test T.pack_revision_terms(Dict("revisions"=>[]))==Dict("revisions"=>[])
+
+    # One answer, thousands of scalar terms. No decision blob is needed to
+    # restore the syntax table. Keep each row's metadata and ordered columns.
+    syntax=T.RevisionSyntax()
+    prior=T.revision_evidence!(syntax,meaning)
+    next=T.revision_evidence!(syntax,other)
+    @test length(syntax.terms)==length(syntax.canonical)==2
+    @test prior.digest==row["parent_semantics"] && next.digest==row["replacement_semantics"]
+    @test T.parse_json(T.JSON.json(prior.meaning))==plain["revisions"][1]["parent_meaning"]
+    projected=merge(row,Dict("parent_meaning"=>prior.meaning,"replacement_meaning"=>next.meaning))
+    answers=[Dict("query_ref"=>"original")]
+    stored=Dict{String,Any}("revisions"=>[projected],"effect_query_checks"=>answers)
+    raw=T.parse_json(T.JSON.json(T.pack_revision_terms(stored,syntax)))
+    @test raw==merge(wire,Dict("effect_query_checks"=>answers))
+    full=merge(plain,Dict("effect_query_checks"=>answers))
+    @test T.expand_effect_verdicts!(deepcopy(raw),nothing,nothing)==full
+    @test T.expand_stored_verdicts!(nothing,"unused",deepcopy(raw),nothing)==full
+    @test T.expand_stored_verdicts!(nothing,"unused",full,nothing)===full
+    @test_throws ErrorException T.expand_effect_verdicts!(missing,nothing,nothing)
+    @test_throws ErrorException T.expand_stored_verdicts!(nothing,"unused",bad,nothing)
+    tiny=(numeric=[[a],typeof(a)[]],kind=:test,extra=nothing)
+    tiny_syntax=T.RevisionSyntax()
+    item=T.revision_evidence!(tiny_syntax,tiny)
+    @test item.digest==T.semantic_hash(T.JSON.parse(T.JSON.json(tiny)))
+    small=Dict("revisions"=>[Dict("parent_meaning"=>item.meaning,"replacement_meaning"=>item.meaning)])
+    @test T.pack_revision_terms(small,tiny_syntax)===small
+    @test T.JSON.json(item.meaning)==T.JSON.json(tiny)
 end

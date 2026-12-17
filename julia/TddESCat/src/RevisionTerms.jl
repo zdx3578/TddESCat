@@ -3,39 +3,84 @@
 const REVISION_TERM_FORMAT="mechanism-numeric-terms/v1"
 const REVISION_SIDES=("parent","replacement")
 
-function pack_revision_terms(check)
+# A receipt owns the syntax table. Project a model as soon as its sorted
+# expressions are available, without retaining a second full syntax tree for
+# its semantic digest. Conditions and all proof fields stay on their own rows.
+struct RevisionSyntax
+    indices::Dict{ScalarEffectExpression,Int}
+    terms::Vector{ScalarEffectExpression}
+    canonical::Vector{String}
+end
+RevisionSyntax() = RevisionSyntax(Dict{ScalarEffectExpression,Int}(),ScalarEffectExpression[],String[])
+
+struct RevisionColumn <: AbstractVector{ScalarEffectExpression}
+    syntax::RevisionSyntax
+    slots::Vector{Int}
+end
+Base.size(column::RevisionColumn)=size(column.slots)
+Base.getindex(column::RevisionColumn,i::Int)=column.syntax.terms[column.slots[i]]
+Base.IndexStyle(::Type{RevisionColumn})=IndexLinear()
+
+function canonical_write(io,column::RevisionColumn)
+    print(io,'[')
+    for (i,slot) in enumerate(column.slots)
+        i==1 || print(io,',')
+        write(io,column.syntax.canonical[slot])
+    end
+    print(io,']')
+end
+
+function revision_columns!(syntax,meaning)
+    numeric=RevisionColumn[]
+    for group in meaning.numeric
+        slots=Vector{Int}(undef,length(group))
+        for (i,term) in enumerate(group)
+            term isa ScalarEffectExpression || return meaning
+            slots[i]=get!(syntax.indices,term) do
+                push!(syntax.terms,term)
+                push!(syntax.canonical,canonical_bytes(term))
+                length(syntax.terms)
+            end
+        end
+        push!(numeric,RevisionColumn(syntax,slots))
+    end
+    return merge(meaning,(;numeric))
+end
+
+function revision_evidence!(syntax,meaning)
+    projected=revision_columns!(syntax,meaning)
+    # Other fields can contain e.g. symbols. Keep the same JSON lowering as
+    # mechanism_digest; only the closed scalar vocabulary is canonical already.
+    normalized=JSON.parse(JSON.json(merge(meaning,(numeric=nothing,))))
+    normalized["numeric"]=projected.numeric isa Vector{RevisionColumn} ?
+        projected.numeric : JSON.parse(JSON.json(meaning.numeric))
+    return (;meaning=projected,digest=semantic_hash(normalized))
+end
+
+function pack_revision_terms(check,syntax=nothing)
     revisions=get(check,"revisions",())
     isempty(revisions) && return check
     n=sum(length(col) for r in revisions for side in REVISION_SIDES
         for col in r[side*"_meaning"].numeric;init=0)
     n>EFFECT_DECLARATIONS_CHUNK_ROWS || return check
-    terms=ScalarEffectExpression[]
-    indices=Dict{ScalarEffectExpression,Int}()
+    project=isnothing(syntax)
+    project && (syntax=RevisionSyntax())
+    !project && 2length(syntax.terms)>n && return check
     packed=Any[]
     for row in revisions
         output=copy(row)
         for side in REVISION_SIDES
             field=side*"_meaning"
             meaning=row[field]
-            slots=Vector{Int}[]
-            for group in meaning.numeric
-                column=Int[]
-                for term in group
-                    term isa ScalarEffectExpression || return check
-                    slot=get!(indices,term) do
-                        push!(terms,term)
-                        length(terms)
-                    end
-                    2length(terms)>n && return check
-                    push!(column,slot)
-                end
-                push!(slots,column)
-            end
+            project && (meaning=revision_columns!(syntax,meaning))
+            all(c->c isa RevisionColumn && c.syntax===syntax,meaning.numeric) || return check
+            2length(syntax.terms)>n && return check
+            slots=[column.slots for column in meaning.numeric]
             output[field]=merge(meaning,(numeric=(;slots),))
         end
         push!(packed,output)
     end
-    catalog=(format=REVISION_TERM_FORMAT,count=n,terms=terms)
+    catalog=(format=REVISION_TERM_FORMAT,count=n,terms=copy(syntax.terms))
     return merge(check,Dict("revisions"=>packed,"revision_terms"=>catalog))
 end
 

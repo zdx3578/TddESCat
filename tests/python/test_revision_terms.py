@@ -1,7 +1,8 @@
 from copy import deepcopy
+import json
 from unittest import TestCase
 
-from scripts.v14_public_prefix import expand_revision_terms
+from scripts.v14_public_prefix import expand_effect_verdicts, expand_revision_terms, read_public_check
 from scripts.v14_public_validation import semantic_digest
 
 
@@ -16,6 +17,18 @@ class RevisionTerms(TestCase):
         packed = dict(revision_terms=table, revisions=[change])
         result = expand_revision_terms(packed)
         self.assertEqual(result, dict(revisions=[dict(change, parent_meaning=meaning, replacement_meaning=meaning)]))
+        # The small explicit verdict list has no sealed dispatch table.
+        raw = dict(packed, effect_query_checks=[dict(query_ref="q")])
+        expected = dict(result, effect_query_checks=raw["effect_query_checks"])
+        self.assertEqual(expand_effect_verdicts(raw, None, None), expected)
+        self.assertEqual(read_public_check(None, "unused", raw=json.dumps(raw)), expected)
+        self.assertIs(expand_effect_verdicts(expected, None, None), expected)
+        for altered in (dict(raw, revision_terms=dict(table, count=4103)),
+                        dict(revisions=[change], effect_query_checks=[])):
+            with self.assertRaises(ValueError):
+                expand_effect_verdicts(altered, None, None)
+            with self.assertRaises(ValueError):
+                read_public_check(None, "unused", raw=json.dumps(altered))
         result["revisions"][0]["parent_meaning"]["numeric"][0][0]["ports"][0] = "foreign"
         self.assertEqual(result["revisions"][0]["replacement_meaning"], meaning)
         with self.assertRaisesRegex(ValueError, "Missing numeric revision catalog"):

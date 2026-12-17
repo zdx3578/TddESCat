@@ -180,7 +180,7 @@ def expand_effect_verdicts(check, declarations, decision_sha256):
     """Recover each ordered verdict only from its own sealed dispatch."""
     table = check.get("effect_query_checks")
     if not isinstance(table, dict):
-        return check
+        return expand_revision_terms(check)
     if (set(table) != {"format", "decision_sha256", "count", "query_sha256", "output_sha256", "templates", "slots"}
             or table["format"] != "sealed-effect-verdicts/v1" or type(table["count"]) is not int
             or not isinstance(decision_sha256, str) or not re.fullmatch("[0-9a-f]{64}", decision_sha256)
@@ -224,7 +224,7 @@ def read_public_check(public, filename, *, raw=None):
         raw, _ = read_public_file(public, Path("checks") / filename)
     check = json.loads(raw)
     if not isinstance(check.get("effect_query_checks"), dict):
-        return check
+        return expand_revision_terms(check)
     encoded, _ = read_public_file(public, Path("decisions") / filename)
     digest = hashlib.sha256(encoded).hexdigest()
     decision = json.loads(encoded)

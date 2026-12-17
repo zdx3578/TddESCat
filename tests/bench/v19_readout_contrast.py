@@ -79,7 +79,7 @@ def count_domain(scope, indices):
     return digest(dict(source, exclusions=sorted(aligned, key=wire)))
 
 
-def projections(public, row, indices):
+def projections(public, row, indices, *, on_refutation=None):
     ev = row["evidence"]
     name = row["command"] + ".json"
     decision = json.loads(verified_bytes(public, Path("decisions") / name, ev["decision_sha256"]))
@@ -102,6 +102,7 @@ def projections(public, row, indices):
         if channel_family(q["channel"]) == "count":
             view = {k: q[k] for k in FIELDS}
             key = q.get("numeric_scope")
+            scope = None
             if key:
                 scope = scopes["numeric-scope-" + key]
                 if key not in domains:
@@ -115,6 +116,8 @@ def projections(public, row, indices):
             key = (wire(view), status)
             reading = projected.setdefault(key, key)
             branches[reading, branch_key(q, indices)] += 1
+            if on_refutation is not None and status == "refuted":
+                on_refutation(public, indices, reading, q, verdict, scope)
         queries[status] += 1
     if sum(queries.values()) != decision["query_composition"]["queries"]:
         raise ValueError("Projection missed a declaration")
@@ -125,7 +128,7 @@ def projections(public, row, indices):
         ranked={k: pressure[k] for k in ("before_filter", "total", "dormant", "bodies", "withdrawn")})
 
 
-def contrast(left, right, n):
+def contrast(left, right, n, *, on_refutation=None):
     shared = compare(prefix(right, n), prefix(left, n))
     if shared["changed_observations"] or shared["changed_commands"]:
         raise ValueError("Comparison requires the same commands and public frames")
@@ -135,8 +138,8 @@ def contrast(left, right, n):
     li, ri = {}, {}
     for i, (a, b) in enumerate(zip(rows(left, n), rows(right, n), strict=True), 1):
         li[a["before"]] = ri[b["before"]] = i - 1
-        before, left_rows, ar = projections(left, a, li)
-        after, right_rows, br = projections(right, b, ri)
+        before, left_rows, ar = projections(left, a, li, on_refutation=on_refutation)
+        after, right_rows, br = projections(right, b, ri, on_refutation=on_refutation)
         diff = difference(before, after)
         branches = branch_difference(left_rows, right_rows)
         for k in totals:

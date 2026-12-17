@@ -1085,6 +1085,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         Iterators.flatten((knowledge.active,values(knowledge.observed_conditions)));knowledge)
     settlement_phase!("revision_evidence")
     revisions = []
+    revision_syntax=RevisionSyntax()
     pairs_to_check = Iterators.flatten((((get(old,m.rule.id,nothing),m) for m in knowledge.active),
         ((get(old_observed,k,nothing),m) for (k,m) in knowledge.observed_conditions)))
     for (prior,model) in pairs_to_check
@@ -1093,9 +1094,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         parent = active_id(prior)
         rejected = [q.query_ref for q in query_checks if get(q,:definition_version,nothing)==parent &&
             q.status == :refuted && q.event == sample.event_id]
+        prior_evidence=revision_evidence!(revision_syntax,mechanism_meaning(prior))
+        next_evidence=revision_evidence!(revision_syntax,mechanism_meaning(model))
         push!(revisions,Dict("withdrawn"=>parent,"replacement"=>active_id(model),
-            "parent_meaning"=>mechanism_meaning(prior),"replacement_meaning"=>mechanism_meaning(model),
-            "parent_semantics"=>mechanism_digest(prior),"replacement_semantics"=>mechanism_digest(model),
+            "parent_meaning"=>prior_evidence.meaning,"replacement_meaning"=>next_evidence.meaning,
+            "parent_semantics"=>prior_evidence.digest,"replacement_semantics"=>next_evidence.digest,
             "refuted_queries"=>rejected,"domain_continuous"=>!new_scene,
             "restored"=>!prior.condition.feasible && model.condition.feasible,
             "event_ref"=>sample.event_id,"counterexamples"=>model.counterexamples,
@@ -1361,8 +1364,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     check_path = store_path(store,"checks",id * ".json")
     stored=pack_effect_verdicts(query_checks,check_record["coverage"]["queries"])
-    wire=stored===query_checks ? check_record :
-        pack_revision_terms(merge(check_record,Dict("effect_query_checks"=>stored)))
+    # A small verdict set may still revise a large numerical vocabulary.
+    wire=pack_revision_terms(stored===query_checks ? check_record :
+        merge(check_record,Dict("effect_query_checks"=>stored)),revision_syntax)
     check_digest = atomic_json(check_path,wire;digest=compact_fit)
     if !frozen && !isempty(revisions)
         recalculation = stitch_refutation_reads(revisions,claims,query_checks,sample.event_id)

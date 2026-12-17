@@ -48,7 +48,9 @@ def review_targets(changes):
     targets = set()
     for row in changes:
         metric = row["metric"]
-        if metric.startswith("action.") and metric.endswith(".queries"):
+        if metric.startswith("projection_programs."):
+            targets.add("compare_candidate_selected_and_transferred_programs")
+        elif metric.startswith("action.") and metric.endswith(".queries"):
             targets.add("compare_role_inputs_guards_and_distinct_predictions")
         elif metric.startswith("ranking.projection."):
             targets.add("compare_declaration_bodies_aliases_and_reused_partitions")
@@ -175,6 +177,34 @@ def gpu_metrics():
     return values
 
 
+def program_metrics(decision):
+    """Count program uses per proposal, never distinct definitions or control grants."""
+    action = decision["action"]
+    selected = (action["id"], action.get("x", -1), action.get("y", -1))
+    stages = [decision["scalar_work"]]
+    if decision.get("scalar_supplement"):
+        stages.append(decision["scalar_supplement"]["work"])
+    matches = live = chosen = transferred = chosen_transfers = 0
+    for stage in stages:
+        for vote in stage["competition"]:
+            plan = vote.get("projection", {})
+            count, reused = plan.get("programs", 0), plan.get("transferred", 0)
+            if type(count) is not int or type(reused) is not int or not 0 <= reused <= count:
+                raise ValueError("Invalid program use or transfer count")
+            live += count
+            transferred += reused
+            if tuple(vote["action"]) == selected:
+                matches += 1
+                chosen, chosen_transfers = count, reused
+    if matches != 1:
+        raise ValueError("Missing or ambiguous selected program owner")
+    return {"projection_programs.candidate.operations": live,
+            "projection_programs.selected.operations": chosen,
+            "projection_programs.outside_action.operations": live-chosen,
+            "projection_programs.transferred.operations": transferred,
+            "projection_programs.selected_transfers.operations": chosen_transfers}
+
+
 def query_metrics(decision):
     storage = decision.get("effect_declarations_storage")
     total = storage["count"] if storage else len(decision.get("effect_declarations") or ())
@@ -189,6 +219,8 @@ def query_metrics(decision):
                         "action.translation.queries": moves})
     work = decision.get("scalar_work") or {}
     if work.get("version") == 2:
+        if decision.get("count_branch_demand_version") == 1:
+            metrics.update(program_metrics(decision))
         physical, projection = work["physical"], work["projection"]
         metrics.update({"ranking.evaluation.operations": physical["evaluations"],
                         "ranking.saved.operations": physical["saved"],

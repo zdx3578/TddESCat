@@ -425,7 +425,7 @@ function checked_verdict_table(check)
 end
 
 function expand_effect_verdicts!(check,claims,decision_sha256)
-    get(check,"effect_query_checks",nothing) isa AbstractDict || return check
+    get(check,"effect_query_checks",nothing) isa AbstractDict || return expand_revision_terms!(check)
     table=checked_verdict_table(check)
     table["decision_sha256"]==decision_sha256 && length(claims)==table["count"] ||
         error("Wrong sealed decision for effect verdicts")
@@ -453,7 +453,7 @@ function expand_effect_verdicts!(check,claims,decision_sha256)
 end
 
 function expand_stored_verdicts!(store,filename,check,claims)
-    get(check,"effect_query_checks",nothing) isa AbstractDict || return check
+    get(check,"effect_query_checks",nothing) isa AbstractDict || return expand_revision_terms!(check)
     digest=content_hash_file(store_path(store,"decisions",filename))
     return expand_effect_verdicts!(check,claims,digest)
 end

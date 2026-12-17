@@ -13,6 +13,29 @@ from tddesc_tools.resource_watch import (Changes, ResourceWatch, SolverPressure,
 
 
 class ResourceWatchTests(unittest.TestCase):
+    def test_program_selection_requires_coordinates_and_preserves_transfers(self):
+        from tddesc_tools.resource_watch import program_metrics
+        other = dict(action=[6,1,4], projection=dict(programs=3,transferred=1))
+        click = dict(action=[6,4,1], projection=dict(programs=5,transferred=4))
+        decision = dict(action=dict(id=6,x=4,y=1), scalar_work=dict(competition=[other]),
+                        scalar_supplement=dict(work=dict(competition=[click])))
+        metrics = program_metrics(decision)
+        self.assertEqual(metrics["projection_programs.candidate.operations"],8)
+        self.assertEqual(metrics["projection_programs.selected.operations"],5)
+        self.assertEqual(metrics["projection_programs.outside_action.operations"],3)
+        self.assertEqual(metrics["projection_programs.transferred.operations"],5)
+        self.assertEqual(metrics["projection_programs.selected_transfers.operations"],4)
+        self.assertIn("compare_candidate_selected_and_transferred_programs",
+                      review_targets([{"metric": k} for k in metrics]))
+        with self.assertRaises(ValueError):
+            program_metrics(dict(decision, scalar_supplement=None))
+        with self.assertRaises(ValueError):
+            program_metrics(dict(decision, scalar_work=dict(competition=[click])))
+        for changed in (-1, 6, True):
+            click["projection"]["transferred"] = changed
+            with self.assertRaises(ValueError):
+                program_metrics(decision)
+
     def test_live_query_breakdown_uses_sealed_counts_and_preserves_older_decisions(self):
         decision = dict(effect_declarations_storage=dict(count=198094))
         self.assertEqual(query_metrics(decision), {"action.queries": 198094})

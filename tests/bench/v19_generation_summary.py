@@ -69,7 +69,7 @@ def combine(source, name, run):
         ledger(checks)
     x = counts["execution"]
     work, compare, increments, stages, checkpoints = (Counter() for _ in range(5))
-    details = []
+    details, programs = [], Counter()
     for i, (r,s) in enumerate(zip(observed,reads["steps"],strict=True),1):
         gen = Counter(r["generation"]["counts"])
         votes = list(r["scalar_ranking"]["competition"])
@@ -80,6 +80,22 @@ def combine(source, name, run):
             require(sha256(blob).hexdigest()==r["decision_sha256"], "Supplement digest")
             votes.extend(json.loads(blob)["scalar_supplement"]["work"]["competition"])
         raw = [a for v in votes for a in v["attempts"]]
+        action = r["action"]
+        key = [action["id"],action.get("x",-1),action.get("y",-1)]
+        require(sum(v["action"] == key for v in votes)==1, "No unique chosen program scope")
+        for v in votes:
+            picked = v["action"] == key
+            live = sum(g["programs"] for g in v["attempts"] if g["active"])
+            p = v.get("projection", {})
+            reused = p.get("transferred", 0)
+            require(p.get("programs",0) == live and type(reused) is int and 0 <= reused <= live,
+                    "Unaccounted program or transfer")
+            programs["candidate"] += live
+            programs["transferred"] += reused
+            programs["selected" if picked else "outside_action"] += live
+            if picked:
+                programs["selected_transfers"] += reused
+                programs["selected_forms"] += sum(g["demand"]["forms"] for g in v["attempts"] if g["demand"])
         require(all(sum(g[k] for g in raw)==gen[k] for k in ("attempted","active","dormant","withdrawn"))
                 and gen["active"] == gen["bodies"]+sum(g["aliases"] for g in raw)
                 and gen["attempted"] == gen["active"]+gen["dormant"]+gen["withdrawn"]
@@ -109,7 +125,7 @@ def combine(source, name, run):
             "Missing classification")
     digest = dict(implementation=domains["build"],game=domains["game"],through=through,config=health["config"],
         checker=health["checker"],host=health["host"], files=refs, ordinary=n,state=end["state"],win=end["win"],
-        progress=end["progress"], work=work, comparison=compare, source=reads["totals"]["actual"],
+        progress=end["progress"], work=work, programs=programs, comparison=compare, source=reads["totals"]["actual"],
         reasons=counts["group_evidence"]["direct_read_reasons"], unresolved=reads["totals"]["unknown_origins"],
         service=reads["totals"]["ordinary"], reader=reader, controls=domains["controls"],
         control_opportunities=domains["control_opportunities"],
