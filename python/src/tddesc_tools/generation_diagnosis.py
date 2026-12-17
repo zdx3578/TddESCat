@@ -44,7 +44,9 @@ def inspect_branch(group):
 
     partition = row.get("partition")
     if partition is not None:
-        if (not isinstance(partition, dict) or set(partition) != {"branches", "postponed", "restored", "restore_ns"}
+        fields = {"branches", "postponed", "restored", "restore_ns"}
+        if (not isinstance(partition, dict) or set(partition) not in (
+                fields, fields | {"definition_reads", "definition_ns"})
                 or any(not natural(v) for v in partition.values()) or not scope or not scope["absent"]
                 or not diff or omitted or row["forms"] < 2 or group["protected"] or group["withdrawn"]
                 or not group["active"] or group["programs"] != 2 or group["active"] % (2 * row["guards"])
@@ -53,6 +55,11 @@ def inspect_branch(group):
                 or partition["restored"] not in (0, partition["postponed"])
                 or not partition["restored"] and partition["restore_ns"]):
             raise ValueError("Invalid mixed guard partition or identity restoration")
+        # Only the proven siblings can contribute to a discrimination offer.
+        # A repeat offer reuses its ordered pairs. Never bill it a second time.
+        eligible = (row["guards"] - diff - 1) * (group["active"] // row["guards"])
+        if partition.get("definition_reads", 0) not in (0, eligible):
+            raise ValueError("Unresolved or partial definitions in a discrimination offer")
 
     if "forecast" in row or "generation_ns" in row:
         prediction = row.get("forecast")
@@ -118,6 +125,12 @@ def decision_demand(decision):
                 totals["postponed_rows"] += part["postponed"]
                 totals["restored_rows"] += part["restored"]
                 totals["restore_ns"] += part["restore_ns"]
+                if "definition_reads" in part:
+                    totals["discrimination_definitions"] += part["definition_reads"]
+                    totals["discrimination_ns"] += part["definition_ns"]
+                    if not part["restored"]:
+                        totals["definition_only"] += part["definition_reads"]
+                        totals["unbuilt_definitions"] += part["postponed"] - part["definition_reads"]
                 totals["unbuilt_rows"] += part["postponed"] - part["restored"]
                 if picked:
                     totals["selected_restored_rows"] += part["restored"]

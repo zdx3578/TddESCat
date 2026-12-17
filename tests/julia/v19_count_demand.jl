@@ -104,6 +104,11 @@ using TddESCat, Test
         @test T.disputed_control_channels([(;expected=Dict(channel=>0))],[trial])==Set([channel])
         @test T.ranking_disagreement([trial])==T.ranking_disagreement([full])
         @test isempty(collect(T.contested_claims(c,Set(["other"]))))
+        ids=sort!(unique(String[q.definition for q in full.claims if !isnothing(q.holds)]))
+        @test T.discrimination_definitions([trial])==ids
+        @test T.discrimination_definitions([trial,trial])==ids
+        @test T.discrimination_definitions([full])==ids
+        @test trial.demand.partition["definition_reads"]==48
         @test T.has_pending_count(c) && trial.demand.partition["restored"]==0
         for v in (c,full.claims)
             T.add_history_reads!(v,["history"])

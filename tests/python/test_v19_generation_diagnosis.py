@@ -93,6 +93,14 @@ class TestGenerationDiagnosis(unittest.TestCase):
         self.assertEqual(pressure([dict(generation=self.read())])["outside_selected_action"], 12)
         from tddesc_tools.resource_watch import program_metrics
         self.assertEqual(program_metrics(self.decision)["ranking.unbuilt.identities"], 6)
+        row["partition"] = dict(work, definition_reads=6, definition_ns=11)
+        self.assertEqual(self.read()["counts"]["definition_only"], 6)
+        row["partition"] = dict(work, definition_reads=2, definition_ns=1)
+        with self.assertRaisesRegex(ValueError, "partial definitions"):
+            self.read()
+        row["partition"] = dict(work, definition_reads=6)
+        with self.assertRaises(ValueError):
+            self.read()
         for k,v in (("postponed",8), ("restored",4), ("branches",2), ("restore_ns", 3)):
             row["partition"] = dict(work, **{k:v})
             with self.assertRaises(ValueError):

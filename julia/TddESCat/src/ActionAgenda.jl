@@ -606,7 +606,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     add_circuit(circuit)
     for c in as_offers(contrast)
-        ids = sort!(unique!(String[id.definition for f in c.forecasts for (q,id) in claim_parts(f.claims) if !isnothing(q.holds)]))
+        ids = discrimination_definitions(c.forecasts)
         add(:effect_discrimination,c.action,"distinguish_effect_definitions",ids;separation=c.separation,measure=ids)
     end
     for q in open_questions

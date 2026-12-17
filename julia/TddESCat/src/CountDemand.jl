@@ -173,11 +173,49 @@ function attach_count_partition!(c::ProjectedClaims,plan,p,scope,demand)
     end
     missing=length(plan.branches)*width
     work=Dict("branches"=>length(plan.branches),"postponed"=>missing,
-              "restored"=>0,"restore_ns"=>0)
-    c.pending=(;missing,plan.branches,width,encodings,p.definition_head,p.qualification_tail,
+              "restored"=>0,"restore_ns"=>0,"definition_reads"=>0,"definition_ns"=>0)
+    definitions=Dict{Int,Vector{NTuple{2,String}}}()
+    c.pending=(;missing,plan.branches,width,encodings,definitions,p.definition_head,p.qualification_tail,
                p.frozen_scope,scope.qualification_prefix,work)
     demand[]=merge(demand[],(partition=work,))
     return c
+end
+
+# An effect-discrimination proposal names every definition that predicts a
+# value. A channel dispute elsewhere in this action need not instantiate
+# qualifications, query references, or the unresolved guard's definitions.
+function discrimination_definitions(forecasts)
+    ids=String[]
+    for group in forecasts
+        claims=group.claims
+        pending=has_pending_count(claims)
+        retained=pending ? materialized_count_claims(claims) : claims
+        for (q,id) in claim_parts(retained)
+            isnothing(q.holds) || push!(ids,id.definition)
+        end
+        pending && append_count_definitions!(ids,claims)
+    end
+    return sort!(unique!(ids))
+end
+
+function append_count_definitions!(ids,c::ProjectedClaims)
+    data=c.pending
+    start=time_ns()
+    for b in data.branches
+        b.truth===proven || continue
+        pairs=get(data.definitions,b.index,nothing)
+        if isnothing(pairs)
+            prefix=query_hash_prefix(data.definition_head,b.bytes,",")
+            pairs=NTuple{2,String}[effect_definition_pair(prefix,x) for x in data.encodings]
+            data.definitions[b.index]=pairs
+            data.work["definition_reads"]+=2length(pairs)
+        end
+        for (sufficient,total) in pairs
+            push!(ids,sufficient,total)
+        end
+    end
+    data.work["definition_ns"]+=Int(time_ns()-start)
+    return ids
 end
 
 # Publish all columns atomically to the first identity reader. An early reader
@@ -203,9 +241,10 @@ function restore_count_identities!(c::ProjectedClaims)
         b=data.branches[pending]
         pending+=1
         offset=b.truth===proven ? 0 : width
-        prefix=query_hash_prefix(data.definition_head,b.bytes,",")
+        saved=get(data.definitions,b.index,nothing)
+        prefix=isnothing(saved) ? query_hash_prefix(data.definition_head,b.bytes,",") : nothing
         for (j,bytes) in enumerate(data.encodings)
-            definitions=effect_definition_pair(prefix,bytes)
+            definitions=isnothing(saved) ? effect_definition_pair(prefix,bytes) : saved[j]
             for k in 1:2
                 i=2(j-1)+k
                 source=offset+i
