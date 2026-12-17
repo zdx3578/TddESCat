@@ -7,6 +7,12 @@ using Test,TddESCat
         trace=t.ExecutionTrace(t.RunStore(dir))
         Base.ScopedValues.with(t.ACTIVE_EXECUTION=>trace,t.NUMERIC_RELEVANCE=>true) do
             t.execution_stage!("startup")
+            for (id,elapsed) in enumerate((0,true,4,nothing,-1,typemax(UInt64),typemax(Int)))
+                t.bridge_work!(trace,"worker","op","completed",id,fill(time_ns(),7),elapsed)
+            end
+            counts=only(values(trace.calls))
+            @test counts["calls"]==7
+            @test counts["service_reports"]==2 && counts["service_ns"]==4
             f=t.ScalarFrontier()
             state(x)=(;slots=Dict{String,Int}(),features=Dict("x"=>x))
             t.observe_numeric!(f,"a",0,0,state(0))

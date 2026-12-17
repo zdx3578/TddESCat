@@ -36,7 +36,13 @@ def checkpoint_timings(public, rows, head):
 
 
 def execution_intervals(records, identities):
+    """Validate the trace, charging only intervals owned by the selected commands.
+
+    Each transition carries the *previous* interval's counters. A concurrent
+    call is observed on completion, without implying that the owner waited.
+    """
     last, totals, work, bridges = {}, defaultdict(Counter), Counter(), defaultdict(Counter)
+    selected = set()
     terminal = {"failed", "cancelled", "closed"}
     for r in records:
         generation, cid, tick = r["generation"], r["command"], r["monotonic_ns"]
@@ -44,16 +50,21 @@ def execution_intervals(records, identities):
         if type(tick) is not int or tick < 0 or type(r["sequence"]) is not int:
             raise ValueError("Invalid execution counter")
         if old is None:
-            if r["sequence"] != 1 or r["stage"] != "startup" or r["previous_ns"] is not None:
+            if (r["sequence"] != 1 or r["stage"] != "startup" or r["previous_ns"] is not None
+                    or r["calls"]):
                 raise ValueError("Missing start of execution")
         else:
             delta = tick - old["monotonic_ns"]
             if (old["stage"] in terminal or r["sequence"] != old["sequence"] + 1
-                    or delta < 0 or r["previous_ns"] != delta):
+                    or type(r["previous_ns"]) is not int or delta < 0 or r["previous_ns"] != delta):
                 raise ValueError("Missing, repeated or non-monotone execution interval")
-            totals[old["command"]][old["stage"]] += delta
         if cid in identities and r["before"] != identities[cid]:
             raise ValueError("Observation changed predecessor")
+        last[generation] = r
+        if old is None or old["command"] not in identities:
+            continue
+        selected.add(generation)
+        totals[old["command"]][old["stage"]] += delta
         for c in r["calls"]:
             counts = c["counts"]
             if any(type(n) is not int or n < 0 for n in counts.values()):
@@ -65,9 +76,9 @@ def execution_intervals(records, identities):
             key = (c["worker"], c["operation"], c["status"])
             bridges[key].update({k: n for k, n in counts.items() if not k.endswith("_id")})
         work.update(r["counters"])
-        last[generation] = r
-    return dict(stage_ns=dict(totals), work=work, ended={k: v["stage"] for k, v in last.items()},
-                incomplete=[k for k, v in last.items() if v["stage"] not in terminal],
+    ended = {k: v["stage"] for k, v in last.items() if k in selected}
+    return dict(stage_ns=dict(totals), work=work, ended=ended,
+                incomplete=[k for k, stage in ended.items() if stage not in terminal],
                 missing_commands=sorted(identities.keys() - totals.keys()),
                 bridge=[dict(worker=k[0], operation=k[1], status=k[2], measurements=v,
                              missing_service_reports=v["calls"] - v["service_reports"])

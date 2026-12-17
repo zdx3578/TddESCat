@@ -39,8 +39,11 @@ function bridge_work!(trace,generation,op,status,id,marks,service_ns)
             marks[i+1]==0 && break
             counts[k]=get(counts,k,0)+Int(marks[i+1]-marks[i])
         end
-        if service_ns isa Integer && service_ns>=0
-            counts["service_ns"]=get(counts,"service_ns",0)+service_ns
+        # JSON booleans are Integers in Julia. Treat invalid or unrepresentable
+        # measurements as missing, leaving the call in the coverage denominator.
+        if service_ns isa Integer && !(service_ns isa Bool) &&
+           0<=service_ns<=typemax(Int)-get(counts,"service_ns",0)
+            counts["service_ns"]=get(counts,"service_ns",0)+Int(service_ns)
             counts["service_reports"]=get(counts,"service_reports",0)+1
         end
         counts["caller_ns"]=get(counts,"caller_ns",0)+Int(time_ns()-marks[1])

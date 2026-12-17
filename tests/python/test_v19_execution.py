@@ -9,7 +9,7 @@ class ExecutionTests(unittest.TestCase):
             start = dict(generation="g", command="c", before="b", monotonic_ns=5, sequence=1,
                          previous_ns=None, counters={}, calls=[], stage="startup")
             end = dict(start, sequence=2, previous_ns=4, monotonic_ns=9, calls=[call], stage="closed")
-            return execution_intervals([start, end], {})["bridge"][0]["missing_service_reports"]
+            return execution_intervals([start, end], {"c": "b"})["bridge"][0]["missing_service_reports"]
 
         self.assertEqual(observed(calls=2), 2)
         self.assertEqual(observed(calls=2, service_ns=0, service_reports=1), 1)
@@ -18,6 +18,22 @@ class ExecutionTests(unittest.TestCase):
                         dict(service_ns=1, service_reports=3), dict(service_ns=False, service_reports=1)]:
             with self.assertRaises(ValueError):
                 observed(calls=2, **invalid)
+
+    def test_cutoff_belongs_to_previous_interval(self):
+        a = dict(generation="g", command="1", before="a", monotonic_ns=9, sequence=1,
+                 previous_ns=None, counters={}, calls=[], stage="startup")
+        call = dict(worker="w", operation="train_circuit", status="completed", counts=dict(calls=2))
+        b = dict(a, sequence=2, command="2", before="b", monotonic_ns=11, previous_ns=2,
+                 counters={"early": 10}, calls=[call], stage="learning")
+        c = dict(b, sequence=3, monotonic_ns=13, previous_ns=2, counters={"late": 8}, stage="closed")
+        rows = [a, b, c, dict(a, generation="later", command="3")]
+        first = execution_intervals(rows, {"1": "a"})
+        self.assertEqual(first["stage_ns"], {"1": {"startup": 2}})
+        self.assertEqual(first["work"], {"early": 10})
+        self.assertEqual(first["bridge"][0]["missing_service_reports"], 2)
+        self.assertEqual(first["ended"], {"g": "closed"})
+        self.assertEqual(execution_intervals(rows, {"2": "b"})["work"], {"late": 8})
+        self.assertEqual(execution_intervals(rows, {})["bridge"], [])
 
     def test_restart_and_sealing(self):
         a = dict(generation="a", command="c", before="b", monotonic_ns=5, sequence=1,

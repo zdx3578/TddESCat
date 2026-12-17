@@ -2,14 +2,108 @@
 
 import copy
 from collections import Counter
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.v19_reflection_audit import (
     bind_terminal, capacity, check_windows, compare_review, investigation_version, reconcile, route_checks,
-    sampling, service, window_summary,
+    sampling, service, window_summary, bridge_contract, checked_bridge_profile, worker_coverage,
 )
 from tddesc_tools.deep_review import coverage
-from tddesc_tools.execution_pressure import investigations
+from tddesc_tools.execution_pressure import PhaseReader, bridge_group, investigations
+
+
+class BridgeCoverageTests(unittest.TestCase):
+    def setUp(self):
+        root = TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.public = Path(root.name)
+        (self.public/"learning").mkdir()
+        self.trace = PhaseReader(self.public)
+        self.start = dict(generation="g",command="a",before="q",stage="startup",
+                          sequence=1,monotonic_ns=1,previous_ns=None,counters={},calls=[])
+        self.untimed = dict(worker="worker1",operation="train_circuit",status="completed",
+                            counts=dict(calls=1,caller_ns=9,wait_read=7))
+        self.timed = dict(worker="worker2",operation="compile_bool",status="completed",
+                          counts=dict(calls=2,caller_ns=20,wait_read=12,service_reports=2,service_ns=0))
+        self.transition = dict(self.start,command="b",before="r",sequence=2,stage="ranking",
+                               monotonic_ns=4,previous_ns=3,calls=[self.untimed])
+        self.closed = dict(self.transition,sequence=3,stage="closed",monotonic_ns=10,previous_ns=6,
+                           calls=[self.timed])
+
+    def append(self, *rows):
+        with self.trace.path.open("a") as f:
+            for row in rows:
+                f.write(json.dumps(row)+"\n")
+
+    def test_completion_at_command_change_and_missing_is_distinct_from_zero(self):
+        self.append(self.start,self.transition)
+        first = self.trace.window(["a"])
+        self.assertEqual(first["exclusive_ns"],{"startup":3})
+        self.assertEqual(first["bridge_timing"]["coverage"],"unmeasured")
+        entry = first["bridge_timing"]["groups"][0]
+        self.assertEqual((entry["completion_stage"],entry["command"]),("startup","a"))
+        self.assertNotIn("service_ns",entry["measurements"])
+        self.assertEqual(self.trace.window(["b"])["bridge_timing"]["coverage"],"incomplete_trace")
+        self.append(self.closed)
+        self.assertEqual(self.trace.window(["a"]),first)
+        second = self.trace.window(["b"])
+        self.assertEqual(second["bridge_timing"]["coverage"],"complete")
+        self.assertEqual(second["bridge_timing"]["groups"][0]["measurements"]["service_ns"],0)
+        windows = [dict(start=1,end=1),dict(start=2,end=2)]
+        status = worker_coverage(self.public,[dict(command="a",before="q"),dict(command="b",before="r")],
+                                 windows,self.trace)
+        self.assertEqual((status["coverage"],status["calls"],status["missing_service_reports"]),("partial",3,1))
+        self.assertEqual(windows[0]["bridge_at_close"],first["bridge_timing"])
+        self.assertEqual(windows[1]["bridge_at_close"],second["bridge_timing"])
+
+    def test_restart_and_overlapping_times_are_charged_once(self):
+        self.append(self.start,self.transition,dict(self.start,generation="resumed"),
+                    dict(self.transition,generation="resumed",command="a",stage="closed",before="q",calls=[self.timed]))
+        result = self.trace.window(["a"])
+        self.assertEqual(result["exclusive_ns"],{"startup":6})
+        self.assertEqual(result["generations"],["g","resumed"])
+        self.assertEqual(result["bridge_inclusive_ns"]["caller_ns"],29)
+        self.assertEqual(result["bridge_timing"]["calls"],3)
+        self.assertEqual(result["bridge_timing"]["missing_service_reports"],1)
+        with self.assertRaises(ValueError):
+            self.trace.window(["a","a"])
+
+    def test_versioned_profile_rejects_missing_misattributed_or_fabricated_reports(self):
+        self.assertEqual(bridge_contract(b"INVESTIGATIONS_VERSION = 2\n"),1)
+        self.assertEqual(bridge_contract(b"BRIDGE_PROFILE_VERSION = 2\n"),2)
+        with self.assertRaises(ValueError):
+            bridge_contract(b"BRIDGE_PROFILE_VERSION = 3\n")
+        self.append(self.start,self.transition,self.closed)
+        original = self.trace.window(["a","b"])
+        calls = [(self.start,self.untimed),(self.transition,self.timed)]
+        checked_bridge_profile(original,2,calls)
+        for field, value in (("command","b"),("completion_stage","ranking"),("service_reports",1)):
+            altered = copy.deepcopy(original)
+            altered["bridge_timing"]["groups"][0][field] = value
+            with self.assertRaises(ValueError):
+                checked_bridge_profile(altered,2,calls)
+        with self.assertRaises(ValueError):
+            checked_bridge_profile(original,1,calls)
+        original.pop("bridge_timing")
+        checked_bridge_profile(original,1,calls)
+        with self.assertRaises(ValueError):
+            checked_bridge_profile(original,2,calls)
+
+    def test_invalid_reports_do_not_advance_the_reader(self):
+        for counts in (dict(calls=1,service_ns=1),dict(calls=1,service_reports=True,service_ns=0),
+                       dict(calls=2,service_reports=3,service_ns=3),dict(calls=1,service_reports=1),
+                       dict(calls=1,service_reports=1,service_ns=False)):
+            with self.assertRaises(ValueError):
+                bridge_group(self.start,dict(self.timed,counts=counts))
+        self.append(self.start,dict(self.transition,calls=[self.timed,dict(self.timed,counts={"calls":0})]))
+        for _ in range(2):
+            with self.assertRaises(ValueError):
+                self.trace.refresh()
+            self.assertFalse(self.trace.completed)
+            self.assertFalse(self.trace.stages)
 
 
 class ReflectionAuditTests(unittest.TestCase):

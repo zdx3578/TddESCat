@@ -7,6 +7,33 @@ import stat
 # Version 1 treated every counter as a construction. Retain it for replay of
 # the original unversioned investigation records only.
 INVESTIGATIONS_VERSION = 2
+BRIDGE_PROFILE_VERSION = 2
+BRIDGE_COMPONENTS = ("lock", "encode", "write", "wait_read", "decode", "validate", "caller_ns", "service_ns")
+
+
+def bridge_group(previous, call):
+    """A completed batch belongs to the interval just closed, even at a command switch."""
+    counts = call["counts"]
+    calls, reports = counts.get("calls", 0), counts.get("service_reports", 0)
+    if (any(type(value) is not int or value < 0 for value in counts.values()) or not calls
+            or reports > calls or ("service_ns" in counts) != bool(reports)):
+        raise ValueError("Invalid bridge timing or coverage")
+    # Asynchronous work may start in an earlier interval. Worker service,
+    # read wait and caller time overlap. They are never added to stage time.
+    return dict(generation=previous["generation"], command=previous["command"],
+                sequence=previous["sequence"], completion_stage=previous["stage"],
+                worker=call["worker"], operation=call["operation"], status=call["status"],
+                calls=calls, service_reports=reports, missing_service_reports=calls-reports,
+                measurements={k:counts[k] for k in BRIDGE_COMPONENTS if k in counts})
+
+
+def bridge_profile(groups, *, incomplete=False):
+    calls = sum(r["calls"] for r in groups)
+    reports = sum(r["service_reports"] for r in groups)
+    return dict(version=BRIDGE_PROFILE_VERSION, calls=calls, service_reports=reports,
+                missing_service_reports=calls-reports,
+                coverage="incomplete_trace" if incomplete else "no_opportunity" if not calls else "complete" if calls==reports else
+                "partial" if reports else "unmeasured", groups=groups)
 
 
 class PhaseReader:
@@ -18,7 +45,9 @@ class PhaseReader:
         self.work = defaultdict(Counter)
         self.stages = defaultdict(Counter)
         self.waits = defaultdict(Counter)
+        self.completed = defaultdict(list)
         self.commands = {}
+        self.attempts = defaultdict(list)
 
     def refresh(self):
         try:
@@ -38,15 +67,25 @@ class PhaseReader:
                 if not line.endswith(b"\n"):
                     break
                 r = json.loads(line)
+                if (type(r["monotonic_ns"]) is not int or r["monotonic_ns"] < 0
+                        or type(r["sequence"]) is not int):
+                    raise ValueError("Invalid stage clock")
                 old = self.last.get(r["generation"])
                 if old is None:
-                    if r["sequence"] != 1 or r["stage"] != "startup" or r["previous_ns"] is not None:
+                    if (r["sequence"] != 1 or r["stage"] != "startup" or r["previous_ns"] is not None
+                            or r["calls"]):
                         raise ValueError("Missing process start")
                 elif (r["sequence"] != old["sequence"] + 1 or old["stage"] in {"closed", "failed", "cancelled"}
-                      or r["monotonic_ns"] - old["monotonic_ns"] != r["previous_ns"] or r["previous_ns"] < 0):
+                      or type(r["previous_ns"]) is not int or r["monotonic_ns"] - old["monotonic_ns"] != r["previous_ns"]
+                      or r["previous_ns"] < 0):
                     raise ValueError("Broken stage accounting")
                 else:
                     request = (old["generation"], old["command"])
+                    groups = [bridge_group(old, call) for call in r["calls"]]
+                    if groups:
+                        self.completed[request].extend(groups)
+                    if request not in self.stages:
+                        self.attempts[old["command"]].append(request)
                     self.commands[old["command"]] = request
                     self.stages[request][old["stage"]] += r["previous_ns"]
                     self.work[request].update(r["counters"])
@@ -59,17 +98,25 @@ class PhaseReader:
     def window(self, commands):
         self.refresh()
         totals, work, bridge = Counter(), Counter(), Counter()
-        missing, generations = [], set()
+        missing, generations, groups = [], set(), []
+        requested = set()
         for command in commands:
-            req = self.commands.get(command)
-            if req is None:
+            if command in requested:
+                raise ValueError("Duplicate command in an execution window")
+            requested.add(command)
+            if command not in self.commands:
                 missing.append(command)
                 continue
-            generations.add(req[0])
-            totals.update(self.stages[req])
-            work.update(self.work[req])
-            bridge.update(self.waits[req])
+            # A restart may reuse a pending command. Physical work incurred
+            # by each generation remains chargeable exactly once.
+            for req in self.attempts[command]:
+                generations.add(req[0])
+                totals.update(self.stages[req])
+                work.update(self.work[req])
+                bridge.update(self.waits[req])
+                groups.extend(self.completed.get(req, ()))
         return dict(exclusive_ns=dict(totals), work=dict(work), bridge_inclusive_ns=dict(bridge),
+                    bridge_timing=bridge_profile(groups, incomplete=bool(missing)),
                     missing_commands=missing, generations=sorted(generations))
 
 

@@ -6,7 +6,8 @@ import unittest
 import zlib
 
 from scripts.v18_numeric_cover import term_proofs
-from scripts.v18_numeric_dispatch import DispatchGraph, check_envelope, decoded_page, expected_proofs, frontier_proofs
+from scripts.v18_numeric_dispatch import (DispatchGraph, check_envelope, check_frontier, count_image_reads,
+                                         decoded_page, expected_proofs, frontier_proofs)
 from tests.bench.v14_numeric_process import digest
 
 
@@ -96,10 +97,86 @@ class GuardDisclosure(unittest.TestCase):
                 expected_proofs(self.rows, [self.expr], self.vocabulary, changed, {})
 
 
+class ContrastEligibility(unittest.TestCase):
+    """The unconditional assessment may follow the guarded child in either encoding."""
+
+    @staticmethod
+    def case(*, factored=True, marked=True, reason=None, basis=0):
+        nodes = []
+
+        def put(row):
+            nodes.append(row)
+            return ["ref", len(nodes)]
+
+        def pack(value):
+            if isinstance(value, list):
+                return put(["tuple", [pack(x) for x in value]])
+            if isinstance(value, dict):
+                return put(["named", list(value), [pack(x) for x in value.values()]])
+            return value
+
+        history = [dict(event=event, before=0, after=a, reads=[event], meters=[],
+                        state=dict(slots={}, features=dict(a=a))) for event, a in [("p", 0), ("x", 1)]]
+        proof, = term_proofs(history, "1", []).values()
+        expression = proof["expression"]
+        parent = dict(contrast_only=0) if marked else {}
+        trained = dict(p="positive", x="counterexample")
+        child = dict(p="positive", x="outside")
+        term = put(["struct", 1, [["number", 2, "1"], pack([])]])
+        guard = pack(expression["guard"])
+        if factored:
+            guards = [guard, *[pack([["a", j]]) for j in range(1, 31)], pack([])]
+            cover = {k: v for k, v in proof.items() if k != "expression"}
+            suffixes = [pack(dict(numeric_cover=cover)), pack({})]
+            if marked:
+                suffixes.append(pack(parent))
+            slots = [[1, j, 1 if j == 1 else 2] for j in range(1, 32)] + [[1, 32, len(suffixes)]]
+            claims = put(["scalar_claims", [term], guards, suffixes, slots, [pack(child)] * 31 + [pack(trained)]])
+        else:
+            claims = put(["dict", 4, [
+                [put(["tuple", [term, guard]]), pack(dict(answers=child, numeric_cover=proof))],
+                [put(["tuple", [term, pack([])]]), pack(dict(answers=trained, **parent))]]])
+        source = dict(instance="test", meters=[])
+        phase = "intermediate" if reason == "incomplete_training" else "final"
+        frontier = [None] * 15
+        frontier[4] = put(["dict", 4, [[r["event"], pack(dict(r, capacity=2, phase=phase, guard_input=source))]
+                                       for r in history]])
+        frontier[5] = pack(["p", "x"])
+        frontier[7] = pack([["a", 0], ["a", 1]])
+        frontier[9], frontier[14] = claims, pack({})
+        effect = {0: "count", 1: pack([]), 4: reason != "shifted_visibility", 9: put(["struct", 3, frontier])}
+        item = dict(expression=expression, value=0)
+        image = pack(dict(item, reads=["p", "x"]))
+        state = history[0]["state"]
+        fragment = dict(family="count", instance="test", basis=basis, visibility=True, live_meters=pack([]),
+                        numeric_state=pack(state), reads=pack(["p", "x"]), images=put(["array", 1, [1], [image], False]))
+        scope = dict(family="count", instance="test", before=basis, state=state, capacity=2, language={}, meters=[],
+                     source=dict(template=[], visibility=True),
+                     guard_covers=dict(rows=[] if reason else history, proofs=[] if reason else [proof]))
+        types = [["type", t] for t in ("ScalarProgram", "BigInt", "ScalarFrontier", "Dict")]
+        storage = {"types": json.dumps(types).encode(), "page": json.dumps(nodes).encode()}
+        graph = dict(root=claims, nodes=len(nodes), page_size=1024, types="types", pages=["page"])
+        return DispatchGraph(graph, storage.__getitem__), effect, fragment, [item], scope
+
+    def test_guard_does_not_bypass_parent_contrast(self):
+        for factored in (True, False):
+            for reason in (None, "incomplete_training", "shifted_visibility"):
+                with self.subTest(factored=factored, reason=reason):
+                    args = self.case(factored=factored, reason=reason)
+                    with self.assertRaisesRegex(ValueError, "contrast-only"):
+                        check_frontier(*args)
+                    with self.assertRaisesRegex(ValueError, "contrast-only"):
+                        count_image_reads(*args[:3])
+                    for basis, marked in ((1, True), (0, False)):
+                        valid = self.case(factored=factored, reason=reason, basis=basis, marked=marked)
+                        self.assertEqual(check_frontier(*valid)[1], reason)
+                        self.assertEqual(count_image_reads(*valid[:3])[0], {"p", "x"})
+
+
 class DispatchPageMath(unittest.TestCase):
     def test_scalar_claim_palettes_and_answer_identity(self):
         def view(rows):
-            storage = {"types": b'[["type","ScalarProgram"]]', "page": json.dumps(rows).encode()}
+            storage = {"types": b'[["type","ScalarProgram"],["type","BigInt"]]', "page": json.dumps(rows).encode()}
             graph = dict(root=["ref", 1], nodes=len(rows), page_size=128, types="types", pages=["page"])
             return DispatchGraph(graph, storage.__getitem__)
 

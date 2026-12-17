@@ -12,6 +12,7 @@ import tomllib
 
 from scripts.v14_public_prefix import live_cognitive_progress, public_blob, read_public_file
 from scripts.v14_public_windows import original_run_status
+from scripts.v19_execution import read_execution
 from tddesc_tools import deep_review
 from tddesc_tools.deep_review import coverage, inspect
 from tddesc_tools.execution_pressure import PhaseReader, investigations
@@ -341,7 +342,64 @@ def investigation_version(source, rows):
     return expected or 1
 
 
-def computation_windows(public, rows, tasks, results, version):
+def bridge_contract(source):
+    marker = re.search(rb"^BRIDGE_PROFILE_VERSION = ([0-9]+)$", source, re.MULTILINE)
+    require(not marker or int(marker[1])==2, "Unknown bridge accounting contract")
+    return 2 if marker else 1
+
+
+def checked_bridge_profile(profile, version, calls):
+    """Rebuild attribution from raw previous intervals without trusting the summary."""
+    if version == 1:
+        require("bridge_timing" not in profile, "Unversioned bridge data was retroactively amended")
+        return
+    groups = []
+    for prior, call in calls:
+        counts = call["counts"]
+        n, timed = counts["calls"], counts.get("service_reports",0)
+        times = {k:v for k,v in counts.items() if k not in
+                 ("first_id","last_id","calls","service_reports")}
+        groups.append(dict(command=prior["command"],generation=prior["generation"],sequence=prior["sequence"],
+                           completion_stage=prior["stage"],worker=call["worker"],operation=call["operation"],
+                           status=call["status"],calls=n,service_reports=timed,missing_service_reports=n-timed,
+                           measurements=times))
+    total = sum(g["calls"] for g in groups)
+    reports = sum(g["service_reports"] for g in groups)
+    expected = dict(version=2,groups=groups,calls=total,service_reports=reports,missing_service_reports=total-reports,
+                    coverage="no_opportunity" if not total else "unmeasured" if not reports else
+                    "partial" if reports<total else "complete")
+    require(json.dumps(profile.get("bridge_timing"),sort_keys=True)==json.dumps(expected,sort_keys=True),
+            "Cross-language timing coverage or completion stage changed")
+
+
+def worker_coverage(public, actions, windows, reader):
+    """Count observed calls at shutdown separately from the immutable live-window watermark."""
+    execution = read_execution(public, actions)
+    if execution is None:
+        return dict(coverage="unobserved",calls=None,service_reports=None,missing_service_reports=None)
+    totals = defaultdict(Counter)
+    for window in windows:
+        commands = [a["command"] for a in actions[window["start"]-1:window["end"]]]
+        measured = reader.window(commands)["bridge_timing"]
+        window["bridge_at_close"] = measured
+        for row in measured["groups"]:
+            key = row["worker"], row["operation"], row["status"]
+            totals[key].update(row["measurements"])
+            totals[key].update(calls=row["calls"],service_reports=row["service_reports"])
+    expected = {(r["worker"],r["operation"],r["status"]):Counter(r["measurements"])
+                for r in execution["bridge"]}
+    require(expected == totals, "Per-window bridge records disagree with the complete command ledger")
+    n = sum(row["calls"] for row in totals.values())
+    reports = sum(row["service_reports"] for row in totals.values())
+    incomplete = execution["missing_commands"] or execution["partial_tail"] or execution["incomplete"]
+    status = ("incomplete_trace" if incomplete else "no_opportunity" if not n else "unmeasured"
+              if not reports else "partial" if reports<n else "complete")
+    return dict(coverage=status,calls=n,service_reports=reports,missing_service_reports=n-reports,
+                missing_commands=execution["missing_commands"],incomplete_generations=execution["incomplete"],
+                partial_tail=execution["partial_tail"])
+
+
+def computation_windows(public, rows, tasks, results, version, bridge_version, trace):
     """The live window may close before a final persistence call finishes."""
     due = {task["manifest"]: (k,task) for k,task in tasks.items() if task and task["kind"]=="window"
            and results.get(k,{}).get("status")=="verified"}
@@ -350,7 +408,6 @@ def computation_windows(public, rows, tasks, results, version):
             "Unreviewed computation window")
     if not due:
         return []
-    trace = PhaseReader(public)
     trace.refresh()
     records = read_public_file(public, "learning/execution.jsonl")[0]
     require(trace.offset==len(records), "Partial execution interval")
@@ -360,6 +417,8 @@ def computation_windows(public, rows, tasks, results, version):
     current = {}
     profiles = {r["manifest"]:r["evidence"] for r in reported}
     sums = defaultdict(lambda: (Counter(),Counter(),Counter()))
+    groups = defaultdict(list)
+    generations = defaultdict(set)
     matched = set()
     for line in records.splitlines():
         event = json.loads(line)
@@ -370,14 +429,18 @@ def computation_windows(public, rows, tasks, results, version):
             continue
         cmd = previous["command"]
         manifest = commands[cmd]
-        if manifest in matched:
+        if manifest in matched or (bridge_version==1 and trace.commands[cmd][0]!=generation):
             continue
         times,counts,waits = sums[manifest]
-        stage[cmd][previous["stage"]] += event["previous_ns"]
+        generations[manifest].add(generation)
+        if trace.commands[cmd][0]==generation:
+            stage[cmd][previous["stage"]] += event["previous_ns"]
         times[previous["stage"]] += event["previous_ns"]
         counts.update(event["counters"])
         for call in event["calls"]:
             waits.update({k:v for k,v in call["counts"].items() if k in ("lock","wait_read","service_ns","caller_ns")})
+            if bridge_version==2:
+                groups[cmd].append((previous,call))
         profile = profiles[manifest]
         if (dict(times)==profile["exclusive_ns"] and dict(counts)==profile["work"]
                 and dict(waits)==profile["bridge_inclusive_ns"]):
@@ -392,8 +455,9 @@ def computation_windows(public, rows, tasks, results, version):
         key, task = due[row["manifest"]]
         events, profile = task["events"], row["evidence"]
         names = [e.rsplit("-",1)[-1] for e in events]
-        require(not profile["missing_commands"] and profile["generations"]==
-                sorted({trace.commands[name][0] for name in names}), "Wrong command generation")
+        require(not profile["missing_commands"] and profile["generations"]==sorted(generations[row["manifest"]]),
+                "Wrong command generation")
+        checked_bridge_profile(profile,bridge_version,(item for name in names for item in groups[name]))
         prerequisites = [prefix+"/"+e for prefix in ("dispatch","settlement") for e in events]
         cost = first[key]+sum(first.get(k,0) for k in prerequisites)
         observations = [results["settlement/"+e] for e in events if "settlement/"+e in first]
@@ -524,13 +588,16 @@ def reflection_report(public, terminal=None):
     results,repeated,counts,backlog,reopened = reconcile(
         rows,tasks,revisions,public,reader=reader,previous_checker=b"obligation_conflict" not in checker)
     windows = check_windows(rows,actions,results,repeated,reader=reader)
-    version = None
+    version = bridge_version = None
+    trace = PhaseReader(public)
     if reader:
         pressure = subprocess.check_output(
             ["git","cat-file","blob",commit+":python/src/tddesc_tools/execution_pressure.py"],
             cwd=Path(__file__).resolve().parents[1])
         version = investigation_version(pressure,rows)
-    computational = computation_windows(public,rows,tasks,results,version) if reader else None
+        bridge_version = bridge_contract(pressure)
+    computational = computation_windows(public,rows,tasks,results,version,bridge_version,trace) if reader else None
+    calls = worker_coverage(public,snap["confirmed_actions"],windows,trace)
     closed = {e for e in actions if "dispatch/"+e in results and "settlement/"+e in results}
     progress = dict(delivered=len(actions),executed=continuous_prefix(actions,closed),
                     independent_model=0,repair_confirmed=None)
@@ -555,6 +622,7 @@ def reflection_report(public, terminal=None):
                   sampling=resource, service=supply,backlog=backlog,checkpoint_routes=len(routes),
                   recheck_version=digest(Path(deep_review.__file__).read_bytes()), reopened=reopened,
                   rechecked=rechecked,
+                  live_bridge_version=bridge_version, worker_timing=calls,
                   investigation_version=version, computation_windows=computational,
                   owner_checks=owners, detector_calibration="not_established")
     if terminal:

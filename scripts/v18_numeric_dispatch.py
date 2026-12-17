@@ -62,6 +62,7 @@ class DispatchGraph:
         # Decode each touched page once, then discard it with this graph.
         self.pages = {}
         self.blocks = {}
+        self.contrasts = {}
         self.visited = set()
         self.decodes = 0
 
@@ -130,6 +131,34 @@ class DispatchGraph:
         return dict(entries)
 
     def scalar_claims(self, ref):
+        # A uniform-history restriction lives on the unconditional program
+        # and applies to every guard of that program. Its row may come last.
+        marked = {}
+        for term, guard, claim in self._scalar_claims(ref):
+            if "contrast_only" in claim:
+                require(type(claim["contrast_only"]) is int and not self.node(guard, "tuple")[1],
+                        "Contrast on a guarded term or invalid input")
+                code, ports = self.struct(term, "ScalarProgram", 2)
+                key = str(self.value(code)), tuple(self.value(ports))
+                require(key not in marked, "Repeated contrast restriction")
+                marked[key] = claim["contrast_only"]
+            yield term, guard, claim
+        # Publish only after all index, palette and count checks have run.
+        self.contrasts[ref[1]] = marked
+
+    def check_contrasts(self, ref, basis, expressions):
+        if basis is None or not expressions:
+            return
+        if ref[1] not in self.contrasts:
+            # Shifted visibility and incomplete training skip cover replay.
+            # The original dispatch eligibility still has to be checked.
+            for _ in self.scalar_claims(ref):
+                pass
+        blocked = self.contrasts[ref[1]]
+        require(not any(blocked.get(key) == basis for key in expressions),
+                "Scalar dispatch used a contrast-only program on its original input")
+
+    def _scalar_claims(self, ref):
         """Expand the two factored products in the original iteration order."""
         block = self.node(ref)
         if block[0] == "dict":
@@ -175,8 +204,6 @@ class DispatchGraph:
                 used[j] = max(k, used[j])
             i, j, k = slots
             term, guard = programs[i - 1], guards[j - 1]
-            if "contrast_only" in suffixes[k - 1]:
-                require(not self.node(guard, "tuple")[1], "Contrast on a guarded term")
             key = (term[1], guard[1])
             require(key not in seen, "Repeated scalar claim")
             seen.add(key)
@@ -399,9 +426,12 @@ def count_image_reads(view, effect, fragment, *, lineage=None, singletons=None):
     rows = {k: view.value(table[k]) for k in view.value(frontier[5])}
     current = fragment["instance"] if view.value(effect[4]) == view.value(fragment["visibility"]) else None
     recorded = {}
+    programs = set()
     for image in view.vector(fragment["images"]):
         entry = view.named(image)
-        key = digest(view.value(entry["expression"]))
+        expr = view.value(entry["expression"])
+        programs.add(term_key(expr))
+        key = digest(expr)
         require(key not in recorded, "Repeated formula in frozen count portfolio")
         recorded[key] = set(view.value(entry["reads"]))
     portfolio = set(view.value(fragment["reads"]))
@@ -452,6 +482,7 @@ def count_image_reads(view, effect, fragment, *, lineage=None, singletons=None):
                 origins["display_portfolio"] = portfolio
             lineage[key] = origins
     require(recorded.keys() == checked.keys(), "Count expression missing from the dispatched frontier")
+    view.check_contrasts(frontier[9], fragment["basis"], programs)
     return portfolio, checked
 
 
@@ -496,9 +527,12 @@ def check_frontier(view, effect, fragment, claims, scope):
                 "Measurement guard changed its calibrated binding")
 
     images = {}
+    programs = set()
     for image in view.vector(fragment["images"]):
         frozen = view.named(image)
-        images[digest(view.value(frozen["expression"]))] = view.value(frozen["value"])
+        expr = view.value(frozen["expression"])
+        programs.add(term_key(expr))
+        images[digest(expr)] = view.value(frozen["value"])
     requested = {}
     for claim in claims:
         expr = claim["expression"]
@@ -508,6 +542,7 @@ def check_frontier(view, effect, fragment, claims, scope):
     rows, reason = ([], "shifted_visibility") if shifted else historical_rows(
         view, frontier, scope["instance"], scope["capacity"], language)
     proofs = frontier_proofs(view, frontier, rows, requested.values()) if rows else []
+    view.check_contrasts(frontier[9], fragment["basis"], programs)
     check_envelope(scope["guard_covers"], rows, proofs)
     if not proofs and reason is None:
         reason = "no_applicable_cover" if any(e["guard"] for e in requested.values()) else "no_voted_guard"
