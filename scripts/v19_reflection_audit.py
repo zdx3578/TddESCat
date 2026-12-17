@@ -43,7 +43,22 @@ def ledger(public, name, prefix, clock):
     return rows, digest(raw)
 
 
-def sampling(rows, max_gap):
+def checkpoint_coverage(rows, manifest_order):
+    # The public chain is indexed backwards from its committed head. A live
+    # observer must have published exactly one record per epoch, oldest first.
+    expected = sorted(manifest_order, key=manifest_order.get, reverse=True)
+    observed = [r.get("manifest") for r in rows if r["kind"] == "checkpoint"]
+    counts = Counter(observed)
+    gaps = Counter(k for r in rows if r["kind"] == "coverage_gap"
+                   for k in r["unavailable"] if k in ("checkpoint", "parent_timing"))
+    head = rows[-1].get("unsealed_timing")
+    return dict(expected=len(expected), recorded=len(observed), distinct=len(counts),
+                missing=len(set(expected) - counts.keys()), repeated=len(observed)-len(counts),
+                unexpected=len(counts.keys() - set(expected)), gaps=dict(gaps), head=head,
+                complete=bool(expected) and expected == observed and head == expected[-1] and not gaps)
+
+
+def sampling(rows, max_gap, *, manifest_order=None):
     start, end = rows[0], rows[-1]
     require(start["role"] == "supervisor" and start["max_gap_seconds"] == max_gap, "Changed sampling contract")
     samples = [r for r in rows if r["kind"] == "sample"]
@@ -60,8 +75,13 @@ def sampling(rows, max_gap):
             and peaks == end["peaks"], "Sampler summary lost original measurements")
     reliable = (bool(samples) and gap <= max_gap and state["status"] == "observed"
                 and not state["gaps"] and not state["errors"] and not state["output_failure"]
-                and not any("sampler" in r.get("unavailable", ()) for r in rows))
-    return dict(samples=len(samples), max_gap_seconds=gap, reliable=reliable, partial_samples=dict(missing),
+                and not state.get("checkpoint_errors", 0)
+                and not any({"sampler", "checkpoint", "parent_timing"}.intersection(r.get("unavailable", ()))
+                            for r in rows))
+    checkpoints = checkpoint_coverage(rows, manifest_order) if manifest_order is not None else None
+    return dict(samples=len(samples), max_gap_seconds=gap,
+                reliable=reliable and (checkpoints is None or checkpoints["complete"]),
+                checkpoints=checkpoints, partial_samples=dict(missing),
                 alarms=dict(alarms), peaks=peaks, longest_silence_seconds=max(
                     (r["seconds"] for r in rows if r.get("reason") == "no_new_receipt_or_checkpoint"), default=None))
 
@@ -578,12 +598,12 @@ def reflection_report(public, terminal=None):
                                       cwd=Path(__file__).resolve().parents[1])
     require(digest(checker)==head["checker"], "Unrecognized reviewer version")
     samples, sample_hash = ledger(public,head["sampler"],"resources-supervisor","elapsed")
-    resource = sampling(samples,cfg["max_gap_seconds"])
     supply = service(rows,cfg)
     snap = live_cognitive_progress(public,verify_receipts=True,include_windows=True)
     require(snap and end["manifest"]==snap["receipt_verification"]["manifest"] and
             end["receipts"]==snap["receipt_verification"]["receipts"] and
             end["ordinary"]==len(snap["confirmed_actions"]), "Invalid final public prefix")
+    resource = sampling(samples, cfg["max_gap_seconds"], manifest_order=snap["window_evidence"]["manifest_order"])
     actions,tasks,sources,revisions = obligations(public,snap)
     ordered = [r["obligation"].split("/",1)[1] for r in rows if r["kind"]=="checked" and
                not r["repeat"] and r["obligation"].startswith("settlement/")]

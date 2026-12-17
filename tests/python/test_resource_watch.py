@@ -19,17 +19,40 @@ class ResourceWatchTests(unittest.TestCase):
                         scalar_work=dict(version=2, competition=[vote],
                                          physical=dict(evaluations=0,saved=0,calls=0,checks=0),
                                          projection=dict(covered=0,reused=0,rejected=0,verified=0)))
-        self.assertEqual(query_metrics(decision)["ranking.restore.ns"], 0)
+        changes = Changes()
+        self.assertEqual(changes.observe(query_metrics(decision)), [])
         stats = dict(postponed=12, restored=12, restore_ns=34567)
         vote.update(attempts=[dict(demand=dict(partition=stats))],total=16,deferred=16)
         metrics = query_metrics(decision)
         self.assertEqual(metrics["ranking.restored.identities"],12)
         self.assertEqual(metrics["ranking.restore.ns"],34567)
         self.assertTrue(all(type(v) is int for k,v in metrics.items() if k.startswith("ranking.")))
+        stats.update(postponed=500, restored=200, restore_ns=12_000_000)
+        alerts = changes.observe(query_metrics(decision))
+        self.assertIn("compare_deferred_identities_and_restoration_cost", review_targets(alerts))
+        self.assertEqual({r["metric"] for r in alerts}, {"ranking.postponed.identities",
+                         "ranking.unbuilt.identities", "ranking.restored.identities", "ranking.restore.ns"})
         for bad in (0.0, -1):
             stats["restore_ns"] = bad
             with self.assertRaisesRegex(ValueError, "physical costs"):
                 query_metrics(decision)
+
+    def test_checkpoint_failure_never_advances_pressure_or_reports_health(self):
+        stream = io.StringIO()
+        watch = ResourceWatch(os.getpid(), stream, interval=2, public=Path("."))
+        watch.samples = 1
+        bad = dict(event="e", graph=dict(nodes=8), changes=dict(phase="dispatch"),
+                   cognitive_progress=dict(counts=dict(N=1)))
+        def fail():
+            watch.pressure.changes.observe({"dispatch.nodes": 8, "new.unsupported": 0})
+        with patch.object(watch.pressure, "poll", side_effect=fail):
+            watch.checkpoints()
+        self.assertEqual(watch.pressure.changes.history, {})
+        watch.pressure.observe("ok", bad)
+        self.assertEqual([json.loads(line)["kind"] for line in stream.getvalue().splitlines()],
+                         ["coverage_gap", "checkpoint"])
+        self.assertEqual(watch.health()["checkpoint_errors"], 1)
+        self.assertEqual(watch.health()["status"], "inconclusive")
 
     def test_program_selection_requires_coordinates_and_preserves_transfers(self):
         from tddesc_tools.resource_watch import program_metrics

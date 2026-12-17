@@ -20,7 +20,8 @@ MIB = 1024 * 1024
 FLOORS = dict(cpu_percent=40, rss_bytes=64*MIB, threads=4, read_bps=MIB, write_bps=MIB,
               available_bytes=128*MIB, free_bytes=128*MIB, rx_bps=65536, tx_bps=65536,
               gpu_percent=20, gpu_mib=64, queries=128, decision_seconds=1, check_bytes=MIB,
-              nodes=1024, checkpoint_seconds=1, operations=32, reads=32, templates=1, rows=128, hits=1024)
+              nodes=1024, checkpoint_seconds=1, operations=32, reads=32, templates=1, rows=128, hits=1024,
+              identities=128, ns=1_000_000)
 
 
 class Changes:
@@ -29,9 +30,11 @@ class Changes:
         self.history = {}
 
     def observe(self, values):
+        # Reject an unsupported unit before modifying any rolling baseline.
+        floors = {name: FLOORS[name.rsplit(".", 1)[-1]] for name in values}
         alerts = []
         for name, now in values.items():
-            floor = FLOORS[name.rsplit(".", 1)[-1]]
+            floor = floors[name]
             history = self.history.setdefault(name, deque(maxlen=7))
             if history:
                 base = history[-1]
@@ -54,6 +57,8 @@ def review_targets(changes):
             targets.add("compare_role_inputs_guards_and_distinct_predictions")
         elif metric.startswith("ranking.projection."):
             targets.add("compare_declaration_bodies_aliases_and_reused_partitions")
+        elif metric.startswith("ranking.") and metric.endswith((".identities", ".ns")):
+            targets.add("compare_deferred_identities_and_restoration_cost")
         elif metric.startswith("ranking.") and metric.endswith(".queries"):
             targets.add("inspect_competing_predictions")
         elif metric.startswith("ranking.") and metric.endswith((".reads", ".templates")):
@@ -400,8 +405,8 @@ class SolverPressure:
                 if path.parent == self.public/"checks" and path.is_file():
                     metrics["action.check_bytes"] = path.lstat().st_size
                 self.checked.add(event)
-        self.write("checkpoint", values=metrics, **info)
         changes = self.changes.observe(metrics)
+        self.write("checkpoint", values=metrics, **info)
         if changes:
             review = review_targets(changes)
             if (metrics.get("ranking.total.queries", 0) > 2 * metrics.get("action.queries", 0) and
@@ -429,6 +434,7 @@ class ResourceWatch:
         self.max_observed_gap = 0.
         self.last_success = self.start
         self.errors = self.gaps = 0
+        self.checkpoint_errors = 0
         self.failure = None
         self.activity = None
         self.activity_at = self.start
@@ -442,6 +448,7 @@ class ResourceWatch:
         try:
             self.pressure.poll()
         except (OSError, KeyError, TypeError, ValueError, ImportError) as exc:
+            self.checkpoint_errors += 1
             self.write("coverage_gap", unavailable=["checkpoint"], error=str(exc))
 
     def write(self, kind, **data):
@@ -545,9 +552,10 @@ class ResourceWatch:
 
     def health(self):
         age = monotonic() - self.last_success
-        return dict(samples=self.samples, errors=self.errors, gaps=self.gaps, age_seconds=age,
+        return dict(samples=self.samples, errors=self.errors, checkpoint_errors=self.checkpoint_errors,
+                    gaps=self.gaps, age_seconds=age,
                     max_observed_gap=max(self.max_observed_gap, age), output_failure=self.failure,
-                    status="inconclusive" if (self.failure or not self.samples or self.errors or self.gaps
+                    status="inconclusive" if (self.failure or not self.samples or self.errors or self.gaps or self.checkpoint_errors
                                              or age > self.max_gap) else "observed")
 
     def run(self):

@@ -169,6 +169,27 @@ class ReflectionAuditTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sampling(seq,8)
 
+    def test_healthy_samples_cannot_mask_a_stuck_or_incomplete_checkpoint_reader(self):
+        start = dict(kind="start", elapsed=0, role="supervisor", max_gap_seconds=8)
+        point = dict(kind="sample", elapsed=2, missing=[], values={})
+        end = dict(kind="end", elapsed=3, samples=1, alerts=0, peaks={}, unsealed_timing="c",
+                   coverage=dict(status="observed", samples=1, errors=0, gaps=0, output_failure=None))
+
+        def audit(keys, extra=(), tail=end):
+            phases = [dict(kind="checkpoint", manifest=k) for k in keys]
+            return sampling([start, point, *phases, *extra, tail], 8, manifest_order={"a":2, "b":1, "c":0})
+
+        self.assertTrue(audit("abc")["reliable"])
+        for keys in ("", "ac", "ab", "abbc", "bac", "axb"):
+            self.assertFalse(audit(keys)["reliable"])
+        self.assertFalse(audit("abc", tail=dict(end, unsealed_timing="b"))["reliable"])
+        for lost in ("checkpoint", "parent_timing"):
+            result = audit("abb", [dict(kind="coverage_gap", unavailable=[lost])])
+            self.assertFalse(result["reliable"])
+            c = result["checkpoints"]
+            self.assertEqual((c["missing"], c["repeated"], c["gaps"]), (1, 1, {lost:1}))
+            self.assertFalse(audit("abc", [dict(kind="coverage_gap", unavailable=[lost])])["reliable"])
+
     def test_checker_cannot_self_certify_missing_or_duplicate_attempts(self):
         pulse = dict(kind="heartbeat",elapsed_seconds=4,workers=1,active=0,pending=0,capacity=self.plan,
                      sampler=dict(status="observed"))
