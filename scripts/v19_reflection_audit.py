@@ -12,7 +12,9 @@ import tomllib
 
 from scripts.v14_public_prefix import live_cognitive_progress, public_blob, read_public_file
 from scripts.v14_public_windows import original_run_status
+from tddesc_tools import deep_review
 from tddesc_tools.deep_review import coverage, inspect
+from tddesc_tools.execution_pressure import PhaseReader, investigations
 from tddesc_tools.resource_watch import checkpoint_reviews
 from tddesc_tools.review_service import continuous_prefix, settings
 from tddesc_tools.window_observer import WINDOW_SIZE
@@ -130,9 +132,11 @@ def service(rows, cfg):
                  and all(r["workers"] >= resident and r["sampler"]["status"] == "observed" for r in pulses)
                  and (delay is None or delay <= cfg["review_seconds"]+cfg["max_gap_seconds"])
                  and not any(r["kind"] in ("inventory_gap","execution_gap") for r in rows)
-                 and last["checker"] == "observed" and not last["last_error"]
+                 and not last["last_error"]
                  and last["close_wait_seconds"] is not None and 0 <= last["close_wait_seconds"] <= cfg["catchup_seconds"])
-    return dict(on_duty=available, workers=peak, failures=len(gaps), heartbeat_count=len(pulses),
+    return dict(on_duty=available, reported=last["checker"], workers=peak, failures=len(gaps), heartbeat_count=len(pulses),
+                elapsed_seconds=last["elapsed_seconds"], rotation_checks=coverage(
+                    r["result"]["status"] for r in rotations if not r["superseded"]),
                 max_heartbeat_gap_seconds=gap, physical_replies=len(attempts), service=dict(costs),
                 cpu_seconds=sum(x[1] for x in costs.values()), occupied_seconds=sum(x[2] for x in costs.values()),
                 rotations=len(rotations), rotation_targets=len({r["obligation"] for r in rotations}),
@@ -197,3 +201,342 @@ def route_checks(actions, sources, results, tasks):
             tasks["owners/"+ref] = dict(kind="owners",event=ref,manifest=info["manifest"])
         routes.append(dict(event=ref, targets=targets,inspect_owners=use,decision_seconds=seconds,**info))
     return routes
+
+
+def compare_review(live, current, *, previous_checker):
+    """A newly recognized defect reopens the old result without rewriting it."""
+    if current == live:
+        return None
+    if (previous_checker and current.get("obligation_conflict") and current["status"]=="violated"
+            and live["status"]=="verified"
+            and current==dict(live,status="violated",obligation_conflict=current["obligation_conflict"])):
+        return current["obligation_conflict"]
+    raise ValueError("A reinspection changed the original evidence")
+
+
+def reconcile(rows, tasks, revisions, public, *, reader, previous_checker):
+    """Recheck each sealed revision once. Repeated deliveries are new costs, not new conclusions."""
+    active, finished, inspected = {}, {}, {}
+    pending, stamps, results = {}, {}, {}
+    repeated, reopened = Counter(), {}
+    max_pending = 0
+    delays = []
+    for row in rows:
+        key = row.get("obligation")
+        kind, now = row["kind"], row["elapsed_seconds"]
+        if kind == "revision":
+            require(key.startswith("window/") and active.pop(key) == row["previous"] and
+                    revisions[key,row["previous"]["manifest"]] == row["previous"], "Wrong replaced window")
+            pending[key] = row["incoming"]
+            results.pop(key,None)
+        elif kind == "due":
+            task = row["source"]
+            require(key not in active and key in tasks and
+                    (task == tasks[key] or task == revisions.get((key,task.get("manifest")))) and
+                    task == pending.pop(key,task), "Unknown or duplicate obligation")
+            active[key] = task
+            stamps[key] = now
+            max_pending = max(max_pending,len(stamps))
+        elif kind == "checked":
+            require(key in active, "Completion without arrival")
+            task = active[key]
+            if row["superseded"]:
+                matches = [t for (k,_),t in revisions.items() if k==key and
+                           t != task and json.loads(public_blob(public,t["manifest"]))["self_diagnosis"]["record"]
+                           == row["result"].get("record")]
+                require(len(matches)==1, "Unbound superseded check")
+                task = matches[0]
+            version = (key,task.get("manifest"))
+            require((version in finished) == row["repeat"], "A rotation lost its original result")
+            if version not in inspected:
+                expected = inspect(public, task)
+                if not reader:
+                    expected.pop("reader",None)
+                inspected[version] = expected
+            conflict = compare_review(row["result"], inspected[version],previous_checker=previous_checker)
+            if conflict is not None:
+                reopened[key] = conflict
+            finished[version] = row["result"]
+            if not row["superseded"]:
+                results[key] = row["result"]
+                if not row["repeat"]:
+                    delays.append(now-stamps.pop(key))
+            if row["repeat"]:
+                repeated[key] += 1
+    require(not pending and all(task == tasks[k] for k,task in active.items()), "Unresolved revision")
+    require(all(t is None or active.get(k)==t for k,t in tasks.items()), "A sealed obligation was not delivered")
+    end = rows[-1]
+    missing = sorted(tasks.keys()-results.keys())
+    counts = coverage(results.get(k,{}).get("status","inconclusive") for k in tasks)
+    require(end["unique_outputs"] == len(results) and end["structural_checks"] == counts
+            and sorted(end["pending"]) == missing and not end["conflicts"], "Incomplete closing inventory")
+    backlog = dict(peak_outstanding=max_pending, longest_delivery_to_first_reply_seconds=max(delays,default=None),
+                   oldest_queued_seconds=max((end["elapsed_seconds"]-x for x in stamps.values()),default=None),
+                   pending=missing)
+    return results, repeated, counts, backlog, reopened
+
+
+def window_summary(events, start, results, reader):
+    end = start+len(events)-1
+    key = f"window/{start}/{end}"
+    expected = [k+"/"+e for e in events for k in ("dispatch","settlement")]+[key]
+    counts = coverage(results.get(k,{}).get("status","inconclusive") for k in expected)
+    answers = Counter()
+    for e in events:
+        answers.update(results.get("settlement/"+e,{}).get("reported_answers",{}))
+    verdict = results.get(key,{})
+    return dict(start=start,end=end,events=events,structural_checks=counts,
+                pending=[k for k in expected if k not in results],
+                pending_requests=verdict.get("pending_requests"),record=verdict.get("record"),
+                residual_checks=verdict.get("residuals"),reported_world_answers=dict(answers),
+                independent_model_review="awaiting_terminal_audit", control_success=None,
+                **({"reader":verdict.get("reader")} if reader else {}))
+
+
+def check_windows(rows, actions, results, repeated, *, reader):
+    # A faster worker may finish a window while another is still checking an
+    # action in that window. Preserve both the first watermark and the close.
+    emitted, available = Counter(), {}
+    for row in rows:
+        kind = row.get("kind")
+        if kind=="checked" and not row["superseded"]:
+            available[row["obligation"]] = row["result"]
+        elif kind=="revision":
+            available.pop(row["obligation"],None)
+        elif kind=="window":
+            start,end = row["start"],row["end"]
+            expected = window_summary(actions[start-1:end],start,available,reader)
+            require(row["record"] and all(row[k]==v for k,v in expected.items()),"Wrong interim window evidence")
+            emitted[row["record"]] += 1
+    summaries = [window_summary(actions[i:i+WINDOW_SIZE],i+1,results,reader)
+                 for i in range(0,len(actions),WINDOW_SIZE)]
+    require(rows[-1]["windows"] == summaries, "Closing window lost a receipt or changed its verdict")
+    output = []
+    for w in summaries:
+        key = f"window/{w['start']}/{w['end']}"
+        if w["record"]:
+            require(emitted[w["record"]]==1+repeated[key], "Window result was lost before shutdown")
+        residual = w["residual_checks"]
+        output.append(dict(start=w["start"],end=w["end"],tail=len(w["events"]) < WINDOW_SIZE,
+                           record=w["record"],structural=w["structural_checks"],rechecks=repeated[key],
+                           world_answers=w["reported_world_answers"],pending_requests=w["pending_requests"],
+                           live_residuals=None if not residual else
+                               {k:residual[k] for k in ("due","verified","violated","inconclusive")},
+                           **({"reader":w["reader"]} if w.get("reader") else {})))
+    return output
+
+
+def investigation_version(source, rows):
+    """A missing tag is legal only for a launch predating versioned routing."""
+    marker = re.search(rb"^INVESTIGATIONS_VERSION = ([0-9]+)$", source, re.MULTILINE)
+    if not marker:
+        require(b"def investigations(profile, settlements, review_cost_ns):" in source,
+                "Unknown computation routing contract")
+    expected = int(marker[1]) if marker else None
+    require(expected in (None,2), "Unsupported launch investigation version")
+    for row in rows:
+        if row["kind"] in ("start","computation_window"):
+            require(row.get("investigation_version")==expected and
+                    ("investigation_version" in row)==bool(marker), "Investigation version differs from launch")
+    return expected or 1
+
+
+def computation_windows(public, rows, tasks, results, version):
+    """The live window may close before a final persistence call finishes."""
+    due = {task["manifest"]: (k,task) for k,task in tasks.items() if task and task["kind"]=="window"
+           and results.get(k,{}).get("status")=="verified"}
+    reported = [r for r in rows if r["kind"]=="computation_window"]
+    require(len(reported)==len(due) and {r["manifest"] for r in reported}==due.keys(),
+            "Unreviewed computation window")
+    if not due:
+        return []
+    trace = PhaseReader(public)
+    trace.refresh()
+    records = read_public_file(public, "learning/execution.jsonl")[0]
+    require(trace.offset==len(records), "Partial execution interval")
+    first = {}
+    commands = {ref.rsplit("-",1)[-1]:m for m,(_,t) in due.items() for ref in t["events"]}
+    stage = defaultdict(Counter)
+    current = {}
+    profiles = {r["manifest"]:r["evidence"] for r in reported}
+    sums = defaultdict(lambda: (Counter(),Counter(),Counter()))
+    matched = set()
+    for line in records.splitlines():
+        event = json.loads(line)
+        generation = event["generation"]
+        previous = current.get(generation)
+        current[generation] = event
+        if not previous or previous["command"] not in commands:
+            continue
+        cmd = previous["command"]
+        manifest = commands[cmd]
+        if manifest in matched:
+            continue
+        times,counts,waits = sums[manifest]
+        stage[cmd][previous["stage"]] += event["previous_ns"]
+        times[previous["stage"]] += event["previous_ns"]
+        counts.update(event["counters"])
+        for call in event["calls"]:
+            waits.update({k:v for k,v in call["counts"].items() if k in ("lock","wait_read","service_ns","caller_ns")})
+        profile = profiles[manifest]
+        if (dict(times)==profile["exclusive_ns"] and dict(counts)==profile["work"]
+                and dict(waits)==profile["bridge_inclusive_ns"]):
+            matched.add(manifest)
+    require(matched==due.keys(), "Window accounting is not an execution prefix")
+    summary, previous = [], {}
+    for row in rows:
+        if row["kind"]=="checked" and not row["repeat"] and not row["superseded"]:
+            first[row["obligation"]] = round(row["elapsed"]*1e9)
+        if row["kind"]!="computation_window":
+            continue
+        key, task = due[row["manifest"]]
+        events, profile = task["events"], row["evidence"]
+        names = [e.rsplit("-",1)[-1] for e in events]
+        require(not profile["missing_commands"] and profile["generations"]==
+                sorted({trace.commands[name][0] for name in names}), "Wrong command generation")
+        prerequisites = [prefix+"/"+e for prefix in ("dispatch","settlement") for e in events]
+        cost = first[key]+sum(first.get(k,0) for k in prerequisites)
+        observations = [results["settlement/"+e] for e in events if "settlement/"+e in first]
+        targets = investigations(profile,observations,cost,version=version)
+        current = {t["kind"]:t["source"] for t in targets}
+        selected = None
+        if current!=previous and all(k in first for k in prerequisites):
+            largest = max(events,key=lambda e:stage[e.rsplit("-",1)[-1]][current["stage"]])
+            prefix = "dispatch" if current["stage"] in ("public_roundtrip","verify_ticket") else "settlement"
+            selected = prefix+"/"+largest
+        require(row["method"]==results[key]["reader"] and targets==row["targets"]
+                and row["previous"]==previous and selected==row["due_recheck"], "Changed computation routing")
+        later = any(r["kind"]=="checked" and r["repeat"] and r["obligation"]==selected
+                    and r["elapsed_seconds"]>row["elapsed_seconds"] for r in rows)
+        revised = investigations(profile,observations,cost) if version==1 else targets
+        summary.append(dict(window=key,focus=current,selected=selected,subsequent_recheck=later if selected else None,
+                            **({"recomputed_focus_v2":{t["kind"]:t["source"] for t in revised}}
+                               if revised != targets else {})))
+        previous = current
+    return summary
+
+
+def bind_terminal(terminal, report, windows):
+    """Attach an existing independently audited residual ledger without rerunning the solver."""
+    sealed = terminal["terminal_diagnosis"]
+    audit = sealed["introspection"]
+    require(terminal["scope"]=="verified_bounded_launch" and terminal["through"]==report["through"]
+            and terminal["origin"]["commit"] == report["implementation"] and
+            terminal["provenance"]["config_sha256"] == report["config"] and
+            terminal["origin"]["status"]=="verified_bounded_launch" and
+            sealed["final_verdicts"] == report["ordinary"] and
+            audit["sha256"] == report["ledger_sha256"] and
+            audit["checker_version"] == report["checker"] and
+            audit["sample_check"]["sha256"]==report["sampler_sha256"] and
+            audit["sample_check"]["samples"]==report["sampling"]["samples"] and
+            audit["physical_replies"] == report["service"]["physical_replies"] and
+            audit["summary_match"] and audit["ledger_closed"], "Terminal report belongs to another launch")
+    validated = []
+    for w, outcome in zip(windows, audit["independent_residuals"],strict=True):
+        n = w["end"]-w["start"]+1
+        require(all(w[k]==outcome[k] for k in ("start","end","record")) and
+                outcome["due"] == 3*n and outcome["violated"] == len(outcome["inconsistent"]) and
+                outcome["due"] == sum(outcome[k] for k in ("verified","violated","inconclusive")) and
+                all(type(outcome[k]) is int and outcome[k] >= 0 for k in ("verified","violated","inconclusive")),
+                "Wrong terminal residual denominator")
+        verified = outcome["verified"] == outcome["due"] and not outcome["unresolved"]
+        require((outcome["status"]=="verified")==verified, "Invalid terminal residual status")
+        w["terminal_residuals"] = {k:outcome[k] for k in ("due","verified","violated","inconclusive")}
+        if verified and audit["status"]=="verified":
+            validated.extend(range(w["start"],w["end"]+1))
+    return continuous_prefix(range(1, report["ordinary"]+1),set(validated))
+
+
+def reflection_report(public, terminal=None):
+    public = Path(public).resolve()
+    state = original_run_status(public)
+    frozen = read_public_file(public, "agent.toml")[0]
+    cfg = settings(tomllib.loads(frozen.decode()))
+    require(state.get("launch_identity")=="verified" and state["state"] in ("FINISHED","FAILED")
+            and cfg and cfg == state["introspection"] and digest(frozen)==state["config_sha256"],
+            "A sealed original launch with a dedicated reviewer is required")
+    rows, identity = ledger(public,state["introspection_log"],"introspection","elapsed_seconds")
+    head, end = rows[0], rows[-1]
+    commit = state["implementation_commit"]
+    require(re.fullmatch("[0-9a-f]{40}",commit) and head["version"]==1 and head["settings"]==cfg
+            and head["build"]==state["solver_source_sha256"] and head["implementation"]==commit
+            and head["config"]==state["config_sha256"], "Reviewer launch identity mismatch")
+    checker = subprocess.check_output(["git","cat-file","blob",commit+":python/src/tddesc_tools/deep_review.py"],
+                                      cwd=Path(__file__).resolve().parents[1])
+    require(digest(checker)==head["checker"], "Unrecognized reviewer version")
+    samples, sample_hash = ledger(public,head["sampler"],"resources-supervisor","elapsed")
+    resource = sampling(samples,cfg["max_gap_seconds"])
+    supply = service(rows,cfg)
+    snap = live_cognitive_progress(public,verify_receipts=True,include_windows=True)
+    require(snap and end["manifest"]==snap["receipt_verification"]["manifest"] and
+            end["receipts"]==snap["receipt_verification"]["receipts"] and
+            end["ordinary"]==len(snap["confirmed_actions"]), "Invalid final public prefix")
+    actions,tasks,sources,revisions = obligations(public,snap)
+    ordered = [r["obligation"].split("/",1)[1] for r in rows if r["kind"]=="checked" and
+               not r["repeat"] and r["obligation"].startswith("settlement/")]
+    routes = route_checks(ordered,sources,{r["obligation"]:r["result"] for r in rows if r["kind"]=="checked"},tasks)
+    observed = [{k:v for k,v in r.items() if k not in ("kind","time_ns","elapsed_seconds")}
+                for r in rows if r["kind"]=="route"]
+    require(all(ref in actions for ref in ordered) and observed==routes,
+            "Checkpoint pressure investigation omitted or altered")
+    reader = b"from .projection_learning import current_reader" in checker
+    results,repeated,counts,backlog,reopened = reconcile(
+        rows,tasks,revisions,public,reader=reader,previous_checker=b"obligation_conflict" not in checker)
+    windows = check_windows(rows,actions,results,repeated,reader=reader)
+    version = None
+    if reader:
+        pressure = subprocess.check_output(
+            ["git","cat-file","blob",commit+":python/src/tddesc_tools/execution_pressure.py"],
+            cwd=Path(__file__).resolve().parents[1])
+        version = investigation_version(pressure,rows)
+    computational = computation_windows(public,rows,tasks,results,version) if reader else None
+    closed = {e for e in actions if "dispatch/"+e in results and "settlement/"+e in results}
+    progress = dict(delivered=len(actions),executed=continuous_prefix(actions,closed),
+                    independent_model=0,repair_confirmed=None)
+    require(end["continuous"]==progress, "The continuous prefix skipped a missing action")
+    owners = []
+    for r in routes:
+        if r["inspect_owners"]:
+            outcome = results.get("owners/"+r["event"],{})
+            owners.append(dict(step=r["step"],walk_seconds=r["walk_ns"]/1e9,decision_seconds=r["decision_seconds"],
+                              **{k:outcome.get(k) for k in ("reachable","repeated_snapshot_uses","next_review")}))
+    ok = (state["state"]=="FINISHED" and resource["reliable"] and supply["on_duty"]
+          and supply["reported"]=="observed" and
+          (backlog["longest_delivery_to_first_reply_seconds"] or 0) <= cfg["catchup_seconds"])
+    rechecked = coverage("violated" if k in reopened else results.get(k,{}).get("status","inconclusive")
+                         for k in tasks)
+    status = rechecked["status"] if ok or rechecked["violated"] else "inconclusive"
+    report = dict(version=1,scope="native_dispatch_settlement_window_and_owner_checks",status=status,
+                  implementation=commit,config=head["config"],checker=head["checker"],host=head["host"],
+                  ledger_sha256=identity,sampler_sha256=sample_hash,settings=cfg,
+                  through=snap["window_evidence"]["audit_head"],ordinary=len(actions),
+                  resets=len(snap["confirmed_resets"]),structural=counts,windows=windows,continuous=progress,
+                  sampling=resource, service=supply,backlog=backlog,checkpoint_routes=len(routes),
+                  recheck_version=digest(Path(deep_review.__file__).read_bytes()), reopened=reopened,
+                  rechecked=rechecked,
+                  investigation_version=version, computation_windows=computational,
+                  owner_checks=owners, detector_calibration="not_established")
+    if terminal:
+        raw = Path(terminal).read_bytes()
+        progress["independent_model"] = bind_terminal(json.loads(raw),report,windows)
+        report["terminal_sha256"] = digest(raw)
+        if progress["independent_model"] < len(actions) and status!="violated":
+            report["status"] = ("violated" if any(w["terminal_residuals"]["violated"] for w in windows)
+                                else "inconclusive")
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("public",type=Path)
+    parser.add_argument("output",type=Path)
+    parser.add_argument("--terminal",type=Path,help="Existing verified_bounded_launch report for the same run")
+    args = parser.parse_args()
+    report = reflection_report(args.public,args.terminal)
+    args.output.write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False)+"\n")
+    print(report["status"], report["rechecked"], report["continuous"])
+    return int(report["status"] not in ("verified","no_opportunity"))
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

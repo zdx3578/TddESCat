@@ -4,7 +4,8 @@ No grant, scope or causal confidence is inferred from distinct source sets.
 The projected column on an older capture is a read-only counterfactual.
 """
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
+from functools import lru_cache
 import json
 from pathlib import Path
 
@@ -89,6 +90,162 @@ def check_source_capability(version, groups, event, decision, check):
                 setup_ns=record["setup_ns"], service_ns=record["service_ns"], execution_ns=record["execution_ns"])
 
 
+def isolated_first_pair(rows, reset, first):
+    """Only a unique, ordinary first training row may explain the RESET as its input."""
+    affected = [row for row in rows if reset in row["reads"]]
+    return (len(affected) == 1 and affected[0]["event"] == first
+            and len(affected[0]["reads"]) == 2 and set(affected[0]["reads"]) == {reset, first})
+
+
+def reduced_training_proof(rows, expr, attached, generated):
+    """Counterfactual for one frozen scalar reader. Never changes its authorization."""
+    from scripts.v18_numeric_cover import term_proofs
+    from tests.bench.v14_numeric_process import digest, integer_program
+
+    if not rows:
+        return "no_remaining_row"
+    positive = False
+    for row in rows:
+        features = row["state"]["features"]
+        if any(name in features and features[name] != value for name, value in expr["guard"]):
+            continue
+        if any(name not in features for name, _ in expr["guard"]):
+            return "unreadable"
+        value = integer_program(int(expr["code"]), iter(expr["ports"]), row["before"], row["state"]["slots"])
+        if value is None or row["after"] is None:
+            return "unreadable"
+        if value != row["after"]:
+            return "counterexample"
+        positive = True
+    if not positive:
+        return "no_positive"
+    if not expr["guard"]:
+        return "same_unconditional_rule"
+    if attached is None:
+        return "fits_without_original_cover"
+    key = expr["code"], tuple(expr["ports"])
+    if key not in generated:
+        generated[key] = term_proofs(rows, expr["code"], expr["ports"])
+    rebuilt = generated[key].get(digest(expr))
+    if rebuilt is None:
+        return "cover_not_derived"
+    return "same_guard_proof" if digest(rebuilt) == digest(attached) else "same_guard_new_witness"
+
+
+def record_reset_reader(stats, verdict, q, label, origins, missing, first_after_reset, candidates, formulas):
+    """Distinguish an unknown group from an unreadable outcome and a missing authority."""
+    from tests.bench.v14_numeric_process import digest
+
+    status = verdict["status"]
+    observation = "observed" if verdict["observable"] else "unreadable"
+    stats["reset_verdict"][status] += 1
+    stats["observation"][observation] += 1
+    if status == "unknown":
+        stats["unknown_verdict_observation"][observation] += 1
+    stats["authorization_input"]["origin_present" if q.get("qualification_origin")
+                                 else "no_qualification_origin"] += 1
+    if not origins or len(missing) != 1 or not missing <= origins["training"]:
+        stats["pair_scope"]["other_readers"] += 1
+        return
+    reset, = missing
+    first = first_after_reset.get(reset)
+    dependencies = sorted(k for k, reads in origins.items() if k != "training" and first in reads)
+    references = "+".join(dependencies) if dependencies else "none_registered"
+    scope = q["numeric_scope"]
+    formula = digest(q["expression"])
+    formulas[scope, formula] = q["expression"]
+    candidates[scope][formula, reset, label, references, status, observation] += 1
+
+
+def first_pair_review(public, action, declared, candidates, formulas, first_after_reset, stats):
+    """Inspect only the direct count scopes citing an initial frame in training.
+
+    The status counters use original declaration multiplicities. Rebuilding
+    a scalar expression is charged just once within its exact dispatch scope.
+    """
+    if not candidates:
+        return
+    from scripts.check_v13_process import public_response
+    from scripts.v14_public_prefix import public_blob, read_public_check
+    from scripts.v18_numeric_cover import checked_rows, source_evidence_reader
+    from scripts.v18_numeric_dispatch import DispatchGraph, check_frontier
+    from scripts.v19_query_cost import verified_bytes
+    from tests.bench.v14_numeric_process import components, digest
+
+    @lru_cache(maxsize=None)
+    def receipt(ref):
+        packet = json.loads((public / "events" / (ref + ".json")).read_bytes())
+        if packet["event_id"] != ref or packet["completion"] != "confirmed":
+            raise ValueError("Unbound training receipt")
+        return packet, public_response(public, packet)
+
+    @lru_cache(maxsize=None)
+    def components_at(ref):
+        return components(receipt(ref)[1]["frame"][-1])
+
+    evidence_at = source_evidence_reader(lambda ref: read_public_check(public, receipt(ref)[0]["command_ref"] + ".json"))
+    evidence, event = action["evidence"], receipt(action["event"])[0]
+    file = action["command"] + ".json"
+    prediction = json.loads(verified_bytes(public, Path("predictions") / file, evidence["seal"]["prediction_sha256"]))
+    epoch = json.loads(public_blob(public, evidence["dispatch"]))
+    graph = DispatchGraph(epoch["graph"], lambda key: public_blob(public, key))
+    scopes, calibrated = defaultdict(list), {}
+    for q in declared:
+        if q.get("numeric_scope") in candidates:
+            scopes[q["numeric_scope"]].append(q)
+    for forecast in graph.forecasts(event, evidence["decision_sha256"]):
+        group = graph.named(forecast)
+        choice = graph.named(group["choice"])
+        if "count_bases" not in choice:
+            continue
+        first = next(graph.receipt_claims(group["claims"]), None)
+        if first is None:
+            continue
+        key = digest([first["definition_version"], first["port"], first["channel"]])
+        if key not in candidates:
+            continue
+        batch = candidates.pop(key)
+        scope = prediction["predicted_values"]["numeric-scope-" + key]
+        rule = graph.struct(choice["model"], "JointMechanism", 11)
+        model, = graph.vector(rule[2])
+        fragment, = graph.vector(choice["fragments"])
+        effect = graph.struct(model, "EffectModel", 11)
+        rows, reason = check_frontier(graph, effect, graph.named(fragment), scopes[key], scope)
+        if not rows:
+            stats["pair_scope"][reason or "unreadable_scope"] += sum(batch.values())
+            continue
+        checked_rows(rows, scope, event, receipt, evidence_at, components_at, calibrated)
+        proofs = {digest(p["expression"]): p for p in scope["guard_covers"]["proofs"]}
+        reduced, results, generated = {}, {}, defaultdict(dict)
+        for (formula, reset, label, references, verdict, observation), count in batch.items():
+            origin = first_after_reset.get(reset)
+            if not origin or not isolated_first_pair(rows, reset, origin):
+                stats["pair_scope"]["not_unique_pair"] += count
+                continue
+            if origin not in reduced:
+                if (receipt(reset)[0]["action"]["id"] != 0 or receipt(origin)[0]["before_ref"] != reset
+                        or receipt(origin)[0]["action"] != event["action"]):
+                    raise ValueError("A first training frame does not belong to its historical action")
+                reduced[origin] = [r for r in rows if r["event"] != origin]
+                stats["work"]["pair_scopes"] += 1
+            expr = formulas[key, formula]
+            if (origin, formula) not in results:
+                results[origin, formula] = reduced_training_proof(
+                    reduced[origin], expr, proofs.get(formula), generated[origin])
+                stats["work"]["formula_replays"] += 1
+                stats["formula_replay"][results[origin, formula]] += 1
+            outcome = results[origin, formula]
+            category = "pre_frame_only" if label == "training" else "also_other_inputs"
+            stats["pair_scope"][category] += count
+            stats[category + "_replay"][outcome] += count
+            stats[category + "_observation"][observation] += count
+            stats["pair_verdict"][verdict] += count
+            stats["pair_replay"][outcome] += count
+            stats["pair_remaining_dependencies"][references] += count
+    if candidates:
+        raise ValueError("A RESET training reader has no matching dispatch")
+
+
 def review_source_capability(public: Path, *, legacy=False):
     """Verify original per-formula inputs, including incidental calibration and all dual-role events."""
     from scripts.v14_public_prefix import effect_declaration_rows, expand_effect_verdicts, live_cognitive_progress
@@ -105,7 +262,9 @@ def review_source_capability(public: Path, *, legacy=False):
         raise ValueError("No ordinary source capability in this build")
     groups, events = ConfirmationGroups(), {}
     resets = {r["event"] for r in progress["confirmed_resets"]}
+    first_after_reset = {a["before"]: a["event"] for a in actions if a["before"] in resets}
     rows = []
+    frame_totals = defaultdict(Counter)
     for i, action in enumerate(actions, 1):
         event, evidence = action["event"], action["evidence"]
         name = action["command"] + ".json"
@@ -119,13 +278,14 @@ def review_source_capability(public: Path, *, legacy=False):
         events[event] = current
         record_confirmation_group(groups, current, decision, check, lambda ref: (events[ref], None))
         result = None
+        declared = list(effect_declaration_rows(public, decision))
+        check = expand_effect_verdicts(check, declared, evidence["decision_sha256"])
         if version:
-            declared = list(effect_declaration_rows(public, decision))
-            check = expand_effect_verdicts(check, declared, evidence["decision_sha256"])
             result = check_source_capability(version, groups, event, dict(decision, effect_declarations=declared), check)
         actual, broad, projected, unresolved, changes = (Counter() for _ in range(5))
         with_output = with_origin = 0
         projections, cache = {}, {}
+        frame_stats, candidates, formulas = defaultdict(Counter), defaultdict(Counter), {}
         unknown_sets, direct_sets = set(), set()
 
         def classify(refs):
@@ -134,7 +294,10 @@ def review_source_capability(public: Path, *, legacy=False):
                 cache[identity] = _assessment(groups, event, identity)
             return cache[identity]
 
-        for q, _, origins in readers(public, action, decision, projections=projections):
+        stream = readers(public, action, decision, projections=projections)
+        for (q, _, origins), verdict in zip(stream, check["effect_query_checks"], strict=True):
+            if q["query_ref"] != verdict["query_ref"]:
+                raise ValueError("A source reader has a different effect verdict")
             # A separated declaration alone does not trigger a control
             # reader. Count its frozen prerequisites independently of uses.
             with_output += bool(q.get("output_reads"))
@@ -149,7 +312,10 @@ def review_source_capability(public: Path, *, legacy=False):
                 if not absent <= resets:
                     unresolved["non_reset_missing"] += 1
                 else:
-                    unresolved[source_label(origins, absent, channel_family(q["channel"]))] += 1
+                    label = source_label(origins, absent, channel_family(q["channel"]))
+                    unresolved[label] += 1
+                    record_reset_reader(frame_stats, verdict, q, label, origins, absent,
+                                        first_after_reset, candidates, formulas)
             prior, candidate = projections.pop(q["query_ref"], (refs, refs))
             a, b = classify(prior)["status"], classify(candidate)["status"]
             broad[a] += 1
@@ -158,7 +324,13 @@ def review_source_capability(public: Path, *, legacy=False):
                 changes[f"{a}_to_{b}"] += 1
         if projections or (result and (result["direct"] != actual or result["read_sets"] != len(direct_sets))):
             raise ValueError("Reported source pressure differs from independent per-claim replay")
+        first_pair_review(public, action, declared, candidates, formulas, first_after_reset, frame_stats)
+        if sum(frame_stats["pair_scope"].values()) + unresolved["non_reset_missing"] != actual["unknown"]:
+            raise ValueError("Unaccounted unresolved source")
+        for field, counts in frame_stats.items():
+            frame_totals[field].update(counts)
         rows.append(dict(step=i, event=event, group=groups[event], ordinary=result, actual=dict(actual),
+                         reset_training=dict(frame_stats),
                          before_projection=dict(broad), projected=dict(projected), transitions=dict(changes),
                          declarations_with_output_reads=with_output, declarations_with_qualification_origin=with_origin,
                          unknown_origins=dict(unresolved), read_sets=len(direct_sets), unknown_sets=len(unknown_sets)))
@@ -170,6 +342,7 @@ def review_source_capability(public: Path, *, legacy=False):
         totals["ordinary"] = {k: sum(r["ordinary"][k] for r in rows) for k in
                               ("requests", "executions", "constructions", "eligibility", "shared_eligibility",
                                "service_ns", "setup_ns", "execution_ns")}
+    totals["reset_training"] = dict(frame_totals)
     return dict(version=version, actions=len(rows), totals=totals, steps=rows)
 
 

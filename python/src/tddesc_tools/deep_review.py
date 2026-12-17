@@ -107,11 +107,14 @@ def inspect_settlement(public, task):
     statuses = Counter(row["status"] for row in answers)
     if statuses.total() != metrics["action.queries"]:
         raise ValueError("Declaration and verdict counts differ")
+    from .obligation_learning import obligation_conflict
+    conflict = obligation_conflict(decision, check)
     return dict(check=proof["check"], verdict=proof["verdict"], proof=closed[0]["proof"],
                 reported_answers=dict(statuses), queries=metrics["action.queries"],
                 decision_seconds=decision.get("decision_seconds"),
                 aliases=metrics.get("ranking.projection.aliases.rows"),
-                bodies=metrics.get("ranking.projection.bodies.rows"))
+                bodies=metrics.get("ranking.projection.bodies.rows"),
+                **(dict(status="violated", obligation_conflict=conflict) if conflict else {}))
 
 
 def inspect_window(public, task):

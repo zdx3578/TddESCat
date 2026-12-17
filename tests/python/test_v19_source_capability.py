@@ -1,11 +1,14 @@
+from collections import Counter, defaultdict
 import copy
 from types import SimpleNamespace
 import unittest
 
 from scripts.v14_effect_alternatives import ConfirmationGroups
-from scripts.v18_numeric_cover import direct_singleton_source, singleton_guard_columns
+from scripts.v18_numeric_cover import direct_singleton_source, singleton_guard_columns, term_proofs
 from scripts.v18_numeric_dispatch import check_count_sources
-from scripts.v19_source_capability import check_source_capability, _STEPS
+from scripts.v19_source_capability import (
+    check_source_capability, isolated_first_pair, record_reset_reader, reduced_training_proof, _STEPS,
+)
 from tests.bench.v14_numeric_process import digest
 
 
@@ -70,6 +73,53 @@ class SourceCapability(unittest.TestCase):
                       dict(scope, source=dict(domain, exclusions=["x"]))):
             self.assertFalse(direct_singleton_source(dispatch, "one", other, proof))
         self.assertFalse(direct_singleton_source(dispatch, "one", scope, dict(proof, path="joint")))
+
+    def test_reset_input_requires_one_exact_historical_pair(self):
+        first = dict(event="start", reads=["start", "reset"])
+        other = dict(event="next", reads=["start", "next"])
+        valid = [first, other]
+        self.assertTrue(isolated_first_pair(valid, "reset", "start"))
+        self.assertFalse(isolated_first_pair(valid, "reset", "next"))
+        for extra in (["start"], ["reset", "start", "prior"], ["reset", "start", "start"]):
+            self.assertFalse(isolated_first_pair([dict(first, reads=extra)], "reset", "start"))
+        self.assertFalse(isolated_first_pair([*valid, dict(other, reads=["reset", "next"])], "reset", "start"))
+
+    def test_observation_and_authority_are_not_inferred_from_a_reset_or_replay(self):
+        stats, candidates, formulas = defaultdict(Counter), defaultdict(Counter), {}
+        q = dict(numeric_scope="count", expression=dict(code="0", ports=[], guard=[]))
+        origins = dict(training={"reset", "start"}, roles={"reset"}, outer={"start"})
+        frozen = copy.deepcopy(origins)
+        for observable in (True, True, False):
+            record_reset_reader(stats, dict(status="unknown", observable=observable),
+                                q, "roles+training", origins, {"reset"}, {"reset": "start"}, candidates, formulas)
+        record_reset_reader(stats, dict(status="supported", observable=True),
+                            dict(q, qualification_origin={"read_count": 2}), "measurement", None,
+                            {"reset"}, {"reset": "start"}, candidates, formulas)
+        self.assertEqual(stats["authorization_input"], {"origin_present": 1, "no_qualification_origin": 3})
+        self.assertEqual(stats["unknown_verdict_observation"], {"observed": 2, "unreadable": 1})
+        self.assertEqual(stats["pair_scope"], {"other_readers": 1})
+        self.assertEqual(len(formulas), 1)
+        self.assertEqual(sorted(candidates["count"].values()), [1, 2])
+        self.assertEqual(origins, frozen)
+
+    def test_omitting_a_pair_must_rederive_the_same_minimal_guard(self):
+        def row(ref, value, result, state):
+            return dict(event=ref, before=value, after=result, state=dict(features=state, slots={}))
+
+        rows = [row("first", 2, 2, {"value": 2}), row("later", 2, 2, {"value": 2}),
+                row("conflict", 1, 3, {"value": 1})]
+        proof, = term_proofs(rows, "0", []).values()
+        expr = proof["expression"]
+        self.assertEqual(reduced_training_proof(rows, expr, proof, {}), "same_guard_proof")
+        self.assertEqual(reduced_training_proof(rows[1:], expr, proof, {}), "same_guard_new_witness")
+        self.assertEqual(reduced_training_proof(rows[2:], expr, proof, {}), "no_positive")
+        self.assertEqual(reduced_training_proof(rows[1:2], expr, proof, {}), "cover_not_derived")
+        self.assertEqual(reduced_training_proof(rows[1:], expr, None, {}), "fits_without_original_cover")
+        self.assertEqual(reduced_training_proof([], expr, proof, {}), "no_remaining_row")
+        self.assertEqual(reduced_training_proof([row("late", 2, 2, {})], expr, proof, {}), "unreadable")
+        unconditional = dict(expr, guard=[])
+        self.assertEqual(reduced_training_proof(rows[1:], unconditional, None, {}), "counterexample")
+        self.assertEqual(reduced_training_proof(rows[1:2], unconditional, None, {}), "same_unconditional_rule")
 
     def test_only_independent_singletons_lose_incidental_calibration(self):
         guard = [["value", 1]]

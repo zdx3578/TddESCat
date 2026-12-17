@@ -4,6 +4,10 @@ import json
 import os
 import stat
 
+# Version 1 treated every counter as a construction. Retain it for replay of
+# the original unversioned investigation records only.
+INVESTIGATIONS_VERSION = 2
+
 
 class PhaseReader:
     def __init__(self, public):
@@ -69,8 +73,10 @@ class PhaseReader:
                     missing_commands=missing, generations=sorted(generations))
 
 
-def investigations(profile, settlements, review_cost_ns):
+def investigations(profile, settlements, review_cost_ns, *, version=INVESTIGATIONS_VERSION):
     """Pareto order actual work, preserving incomparable objectives and outstanding evidence."""
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError("Unsupported investigation version")
     candidates = []
     def add(kind, source, elapsed, repeated):
         candidates.append(dict(kind=kind, source=source, observed_ns=elapsed, repeated=repeated,
@@ -81,8 +87,17 @@ def investigations(profile, settlements, review_cost_ns):
         if elapsed:
             add("stage", stage, elapsed, 0)
     for field, count in profile["work"].items():
-        if count:
-            add("construction", field, None, count)
+        if not count:
+            continue
+        if version == 2:
+            # Counters stay in the immutable profile. Averted work is not an
+            # invocation and gives no measurement of time saved.
+            if field.endswith("_skipped") or field == "joint_domains_without_witnesses":
+                continue
+            if field in ("source_requests", "source_eligibility"):
+                add("request", field, None, count)
+                continue
+        add("construction", field, None, count)
     aliases = sum(row.get("aliases") or 0 for row in settlements)
     if aliases:
         add("representation", "declaration_aliases", None, aliases)
