@@ -109,6 +109,18 @@ function may_retry_visual_attempt!(control, spatial, level)
     return true
 end
 
+function visual_attempt_boundary(control,spatial,origin,before,after)
+    isempty(spatial.role) && return false
+    model=experimental_budget(control,before)
+    isnothing(model) && return false
+    binding=only(model.scopes).binding
+    read_meter(before,binding)==0 || return false
+    initial=read_meter(origin,binding)
+    !isnothing(initial) && initial>0 && initial==read_meter(after,binding) || return false
+    start=locate_role(origin,spatial)
+    return !isnothing(start) && start==locate_role(after,spatial)
+end
+
 function begin_visual_attempt!(control)
     empty!(control.matched)
     empty!(control.detached)
@@ -183,6 +195,17 @@ function bind_visual_fields!(control, spatial, frame, here, event)
     modified && push!(control.reads,event)
 end
 
+# At equal public position and signal an earlier prefix with more budget
+# and fewer spent refills can reproduce the same hypothetical suffix.
+# This comparison only applies to the tentative, single-counter model.
+function retain_budget_route!(labels,key,used,remaining)
+    frontier=get!(Vector{Tuple{Tuple,Int}},labels,key)
+    any(pair->last(pair)>=remaining && all(in(used),first(pair)),frontier) && return false
+    filter!(pair->last(pair)>remaining || !all(in(first(pair)),used),frontier)
+    push!(frontier,(used,remaining))
+    return true
+end
+
 function scene_survey(control, spatial, obs, decision)
     scene = control.scene
     isnothing(scene.occlusion_ref) && return nothing
@@ -198,7 +221,8 @@ function scene_survey(control, spatial, obs, decision)
         haskey(spatial.offsets,row.action["id"])])
     isempty(actions) && return nothing
     motions = Dict(id=>measured_offset(spatial,id) for id in actions)
-    meter_model = visual_meter_model(control)
+    budget=get(decision,:budget_experiment,false) ? experimental_budget(control,frame) : nothing
+    meter_model = isnothing(budget) ? visual_meter_model(control) : budget
     charge = resource_readings(meter_model,frame)
     isnothing(charge) && return nothing
     state = (here,charge,Tuple(sort!(collect(control.spent))))
@@ -210,6 +234,7 @@ function scene_survey(control, spatial, obs, decision)
     tiles = Dict{Pixel,NamedTuple}()
     novelties = Dict{Pixel,Int}()
     transfers = Dict{Tuple,Union{Nothing,NamedTuple}}()
+    preferred=Dict{Tuple,Vector{Tuple{Tuple,Int}}}()
     for (index,row) in enumerate(agenda)
         p,left,used = row.state
         if p ∉ scene.viewpoints && !isempty(scene.viewpoints)
@@ -245,9 +270,13 @@ function scene_survey(control, spatial, obs, decision)
             isnothing(transfer) && continue
             remaining = transfer.value
             next_used = resource_gained(left,remaining) ? extend_visual_set(used,q) : used
-            key = (q,next_used,remaining)
-            key in reached && continue
-            push!(reached,key)
+            if isnothing(budget)
+                key = (q,next_used,remaining)
+                key in reached && continue
+                push!(reached,key)
+            else
+                retain_budget_route!(preferred,q,next_used,resource_rank(remaining)) || continue
+            end
             reads = [first(sources);edge.reads;tile.reads;transfer.reads]
             push!(agenda,(state=(q,remaining,next_used),action=row.action == 0 ? id : row.action,
                 first_point=row.action == 0 ? q : row.first_point,parent=index,reads,depth=row.depth+1))
@@ -261,6 +290,7 @@ function scene_survey(control, spatial, obs, decision)
         index = agenda[index].parent
     end
     reads = [spatial.role_reads;control.reads;scene.occlusion_ref]
+    isnothing(budget) || append!(reads,only(budget.scopes).reads)
     for index in Iterators.reverse(path)
         append!(reads,agenda[index].reads)
     end
@@ -733,6 +763,7 @@ function revalidate_visual_step!(control, spatial, frame, here, signal, charge, 
             timed = timed_patch(clock,tile.patch,step.to,control.scene.tick+1,plain)
             patch = timed.patch
             reads = [control.reads;motion.reads;tile.reads;timed.reads]
+            get(meter_model,:experimental,false) && append!(reads,only(meter_model.scopes).reads)
             if step.to in targets && !isnothing(step.contact)
                 site = control.targets[step.to]
                 signature = contact_signature(signal,site.value)
@@ -843,11 +874,16 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
     action_ids = filter(id->haskey(spatial.offsets,id),candidates)
     isempty(action_ids) && return nothing
     motions = Dict(id=>measured_offset(spatial,id) for id in action_ids)
-    meter_model = visual_meter_model(control)
+    budget=get(decision,:budget_experiment,false) ? experimental_budget(control,frame) : nothing
+    meter_model = isnothing(budget) ? visual_meter_model(control) : budget
     charge = resource_readings(meter_model,frame)
     isnothing(charge) && return nothing
     facts = contact_facts(control,obs.action["id"])
     targets = first.(facts.remaining)
+    if !isnothing(budget) && isempty(targets) && !isnothing(control.scene.occlusion_ref)
+        control.continuation=nothing
+        return nothing
+    end
     fitted = fit_contact_guards(control.contact_samples)
     progress = isnothing(goal) ? fit_progress_relations(control.contact_samples) : goal.fit
     use_history = any(row->uses_progress_history(first(row)),progress.models) ||
@@ -870,11 +906,15 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
     contact_rank = nothing
     intermediate = nothing
     evidence = unique([event;spatial.role_reads;control.reads])
+    isnothing(budget) || append!(evidence,only(budget.scopes).reads)
     goals = [control.targets[p].value for p in targets]
     effect_scores = Dict{Tuple{Tuple,VisualValue},Int}()
     meter_predictions = Dict{Tuple,Any}()
+    best_charge=Dict{Tuple,Vector{Tuple{Tuple,Int}}}()
+    near=Dict{Pixel,Bool}()
     for (index,row) in enumerate(route)
         s = row.state
+        !isnothing(budget) && resource_rank(s.charge)==0 && continue
         for id in action_ids
             delta,sources = motions[id]
             current = row.parent == 0
@@ -976,9 +1016,25 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
             end
             new_charge = transfer.value
             spent = resource_gained(s.charge,new_charge) ? extend_visual_set(s.spent,destination) : s.spent
-            key = (destination,prediction.value,spent,phase,use_history ? id : 0,new_charge)
-            key in visited && continue
-            push!(visited,key)
+            if !isnothing(budget)
+                # Prior command is read at a contact only. After an intervening
+                # movement the prior command will be that new movement.
+                adjacent=get!(near,destination) do
+                    any(action_ids) do next
+                        result=get!(edges,(destination,next,false)) do
+                            projected_motion(control,spatial,frame,destination,next,first(motions[next]),
+                                here,floor,targets;current=false,previous_action=obs.action["id"])
+                        end
+                        !isnothing(result) && result.point in targets
+                    end
+                end
+                state=(destination,prediction.value,phase,use_history && adjacent ? id : 0)
+                retain_budget_route!(best_charge,state,spent,resource_rank(new_charge)) || continue
+            else
+                key = (destination,prediction.value,spent,phase,use_history ? id : 0,new_charge)
+                key in visited && continue
+                push!(visited,key)
+            end
             append!(reads,[prediction.reads;transfer.reads])
             push!(route,VisualRouteLink(VisualRouteState(destination,prediction.value,new_charge,spent,phase),
                 index,id,reads,predicted,row.depth+1))

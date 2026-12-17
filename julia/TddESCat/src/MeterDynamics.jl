@@ -146,7 +146,60 @@ function resource_blocks(scope,action,origin,patch,values,all_readings)
     end
 end
 
+# A tentative budget can guide an experiment well before an intervention
+# establishes a meter's causal effect on movement. Never grant control here.
+function experimental_budget(control,frame)
+    scopes=NamedTuple[]
+    gains=Set{Tuple}()
+    grouped=Dict{Tuple,Vector{MeterTransition}}()
+    uses=Dict{Tuple,String}()
+    for (id,use) in sort!(collect(control.meters);by=first)
+        b=use.binding
+        key=meter_pattern(b)
+        append!(get!(Vector{MeterTransition},grouped,key),use.dynamics.local_rows)
+        uses[key]=id
+    end
+    for (key,rows) in grouped
+        id=uses[key]
+        use=control.meters[id]
+        falls=filter(r->r.before>r.after && r.moved,rows)
+        length(falls)>=2 || continue
+        rates=unique(r.before-r.after for r in falls if r.after>0)
+        length(rates)==1 || continue
+        rate=only(rates)
+        any(r->r.after!=max(0,r.before-rate),falls) && continue
+        value=read_meter(frame,use.binding)
+        isnothing(value) && continue
+        acquired=Dict{Tuple,Int}()
+        ambiguous=Set{Tuple}()
+        for r in rows
+            r.moved && r.after>r.before || continue
+            r.before>0 && !r.used && !isempty(r.patch) && !allequal(r.patch) || continue
+            get(acquired,r.patch,r.after)==r.after || push!(ambiguous,r.patch)
+            acquired[r.patch]=r.after
+        end
+        # A spend-set comparison assumes a refill can never leave the
+        # route with less resource than a path where that site is spent.
+        for patch in ambiguous
+            delete!(acquired,patch)
+        end
+        filter!(p->last(p)==meter_length(use.binding.face.box),acquired)
+        union!(gains,keys(acquired))
+        push!(scopes,(;id,binding=use.binding,rate,acquired,reads=[r.event for r in rows]))
+    end
+    length(scopes)==1 || return nothing
+    return (;scopes,gains,experimental=true)
+end
+
 function visual_meter_prediction(control, model, action, patch, charge, used; moved=true,origin=nothing,frame=nothing,previous_action=nothing)
+    if get(model,:experimental,false)
+        s=only(model.scopes)
+        length(charge)==1 && first(only(charge))==s.id || return nothing
+        left=only(last(only(charge)))
+        0<left<=meter_length(s.binding.face.box) || return nothing
+        remaining=moved && !used && haskey(s.acquired,patch) ? s.acquired[patch] : max(0,left-s.rate)
+        return (value=((s.id,(remaining,)),),reads=String[],definitions=String[])
+    end
     output = Tuple{String,Tuple}[]
     refs = String[]
     definitions=String[]

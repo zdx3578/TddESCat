@@ -113,6 +113,7 @@ include("WindowDiagnosis.jl")
 include("JointRoleMethods.jl")
 include("CognitiveStore.jl")
 include("OnlineDriver.jl")
+include("SpatialSession.jl")
 using .OnlineDriver: run_online_recorded!
 
 const PRECOMPILE_ONLINE = Preferences.@load_preference("precompile_online",false)
