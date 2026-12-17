@@ -41,3 +41,12 @@ relation_goals = true
 factor_kernel = "../target/release/factor-kernel"
 solver_python = "@compute_python"
 circuit_python = "@compute_python"
+
+# Independent native reviewers per active case. The second worker is for
+# parallel backlog on multi-core hosts. These limits never govern the solver.
+[introspection]
+resident_workers = 1
+max_workers = 2
+review_seconds = 30
+max_gap_seconds = 8
+catchup_seconds = 60

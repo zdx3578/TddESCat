@@ -1,0 +1,408 @@
+"""Native snapshot reviewers. The supervisor enumerates work and checks worker liveness."""
+
+from collections import Counter, deque
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+from math import ceil
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+from threading import Event, Thread
+from time import monotonic, process_time, time_ns
+
+if __name__ == "__main__":
+    repository = Path(__file__).resolve().parents[3]
+    sys.path[:0] = [str(repository / "python/src"), str(repository)]
+
+from tddesc_tools.deep_review import coverage, inspect
+from tddesc_tools.resource_watch import checkpoint_reviews
+from tddesc_tools.window_observer import WINDOW_SIZE, receipt_paths
+
+FIELDS = {"resident_workers", "max_workers", "review_seconds", "max_gap_seconds", "catchup_seconds"}
+
+
+def settings(data):
+    cfg = data.get("introspection")
+    if cfg is None:
+        return None
+    if (not isinstance(cfg, dict) or cfg.keys() != FIELDS or
+            not all(type(v) is int and 0 < v <= sys.maxsize for v in cfg.values()) or
+            cfg["resident_workers"] > cfg["max_workers"]):
+        raise ValueError("Invalid introspection configuration")
+    return cfg
+
+
+def worker(public):
+    """One private pipe. No game or solver protocol, budgets or output access."""
+    print(json.dumps(dict(ready=os.getpid())))
+    for raw in sys.stdin:
+        ticket = json.loads(raw)
+        start, cpu = monotonic(), process_time()
+        try:
+            result = inspect(public, ticket["task"])
+        except Exception as error:
+            result = dict(status="inconclusive", checker_error=type(error).__name__, detail=str(error))
+        print(json.dumps(dict(attempt=ticket["attempt"], result=result,
+                              cpu=process_time()-cpu, elapsed=monotonic()-start)))
+
+
+def target_capacity(cfg, rates, pending, means, utilization=None):
+    """Separate occupied worker-seconds from CPU. Avoid an invented CPU utilization."""
+    def load(index):
+        arrival = sum(rate * means[k][index] for k, rate in rates.items() if k in means)
+        backlog = sum(n * means[k][index] for k, n in pending.items() if k in means) / cfg["catchup_seconds"]
+        rotation = max((row[index] for row in means.values()), default=0) / cfg["review_seconds"]
+        return dict(arrival=arrival, backlog=backlog, rotation=rotation)
+    cpu, occupied = load(0), load(1)
+    required = ceil(sum(cpu.values())/utilization) if utilization else None
+    workers = max(cfg["resident_workers"], required or 0, ceil(sum(occupied.values())))
+    return dict(cpu=cpu, worker_seconds=occupied, measured_utilization=utilization, demand_cores=required,
+                target=workers, unmeasured=sorted((pending.keys() | rates.keys()) - means.keys()))
+
+
+def continuous_prefix(ordered, complete):
+    for i, key in enumerate(ordered):
+        if key not in complete:
+            return i
+    return len(ordered)
+
+
+class ReviewService:
+    """Single writer. Reopen original refs on restart, with a new physical attempt id."""
+
+    def __init__(self, public, cfg, stream, sampler):
+        self.public, self.cfg, self.stream, self.sampler = public, cfg, stream, sampler
+        self.stop = Event()
+        self.workers = {}
+        self.tasks, self.results, self.arrival = {}, {}, {}
+        self.queue, self.rotation = deque(), deque()
+        self.events, self.actions = [], []
+        self.source = None
+        self.walk = {}
+        self.reviewed_owners = set()
+        self.attempts = self.worker_failures = 0
+        self.head = self.diagnosis = self.event_stamp = None
+        self.start = self.last_report = self.last_rotation = monotonic()
+        self.last_error = self.summary = None
+        self.service, self.arrivals = {}, Counter()
+        self.limit = min(cfg["max_workers"], len(os.sched_getaffinity(0)))
+        self.restarts = Counter()
+        self.failures = set()
+        self.high = 0
+
+    def log(self, kind, **details):
+        self.stream.write(json.dumps(dict(kind=kind, time_ns=time_ns(), elapsed_seconds=monotonic()-self.start,
+                                          **details), separators=(",", ":")) + "\n")
+
+    def launch(self):
+        child = subprocess.Popen([sys.executable, "-B", "-I", "-u", str(Path(__file__).resolve()), str(self.public)],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+        self.workers[child] = dict(active=None, since=monotonic(), ready=False)
+        self.high = max(self.high, len(self.workers))
+        self.log("worker_start", pid=child.pid)
+
+    def retire(self, child):
+        child.stdin.close()
+        try:
+            child.wait(timeout=self.cfg["max_gap_seconds"])
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+        child.stdout.close()
+        del self.workers[child]
+
+    def submit(self, key, task):
+        if key in self.tasks:
+            if self.tasks[key] == task:
+                return
+            if task["kind"] != "window":
+                self.failures.add(key)
+                self.log("conflict", obligation=key, previous=self.tasks[key], incoming=task)
+                return
+            self.log("revision", obligation=key, previous=self.tasks[key], incoming=task)
+            self.results.pop(key, None)
+        self.tasks[key] = task
+        self.queue.append((key, task, False))
+        self.arrivals[task["kind"]] += 1
+        self.arrival[key] = monotonic()
+        self.log("due", obligation=key, source=task)
+
+    def discover(self, *, final=False):
+        from scripts.v14_public_prefix import check_event_names, public_blob, read_public_file
+
+        directory = self.public / "events"
+        if directory.is_dir() and (final or directory.stat().st_mtime_ns != self.event_stamp):
+            stamp = directory.stat().st_mtime_ns
+            prior = self.events[-1] if self.events else None
+            for index, path in enumerate(receipt_paths(directory, None if final else prior)):
+                if final and index < len(self.events):
+                    if path.stem != self.events[index]:
+                        raise ValueError("Terminal receipt inventory differs from observed stream")
+                    continue
+                event = json.loads(read_public_file(self.public, path.relative_to(self.public))[0])
+                check_event_names(event)
+                if event["event_id"] != path.stem:
+                    raise ValueError("Wrong public receipt path")
+                self.submit("dispatch/"+path.stem, dict(kind="dispatch", event=path.stem, previous=prior))
+                self.events.append(path.stem)
+                prior = path.stem
+                if event["action"]["id"]:
+                    self.actions.append(path.stem)
+            if final:
+                inventory = {p.stem for p in directory.glob("*.json")}
+                if inventory != set(self.events):
+                    raise ValueError("Incomplete terminal receipt inventory")
+            self.event_stamp = stamp
+        pointer = "learning/cognitive-current.json"
+        if not (self.public / pointer).is_file():
+            return
+        cursor = json.loads(read_public_file(self.public, pointer)[0])["manifest"]
+        pending = {}
+        while cursor != self.head:
+            if not cursor or cursor in pending:
+                raise ValueError("Discontinuous committed history")
+            pending[cursor] = epoch = json.loads(public_blob(self.public, cursor))
+            cursor = epoch["parent"]
+        for ref, epoch in reversed(pending.items()):
+            timing = epoch.get("parent_timing") or {}
+            if self.source and timing.get("manifest") == self.head:
+                source_event, examined, step = self.source
+                self.walk[source_event] = dict(manifest=self.head, step=step, examined=examined,
+                    walk_ns=timing.get("stages_ns", {}).get("walk_and_evidence_refs_ns"),
+                    total_ns=timing["total_before_publication_ns"])
+            self.source = None
+            if epoch["changes"]["phase"] == "source_semantics":
+                self.source = (epoch["event"], epoch["changes"].get("examined"),
+                               epoch["cognitive_progress"]["counts"]["N"])
+            for row in epoch["cognitive_progress"].get("closed", ()):
+                event = row["event"]
+                self.submit("settlement/"+event, dict(kind="settlement", event=event, manifest=ref))
+            current = (epoch.get("self_diagnosis") or {}).get("record")
+            if current and current != self.diagnosis:
+                end = epoch["cognitive_progress"]["counts"]["N"]
+                if end > len(self.actions):
+                    self.event_stamp = None
+                    if not final:
+                        return
+                    raise ValueError("Missing actions before window")
+                start = ((end-1)//WINDOW_SIZE)*WINDOW_SIZE + 1
+                self.submit(f"window/{start}/{end}", dict(kind="window", manifest=ref, start=start,
+                            end=end, events=self.actions[start-1:end]))
+                self.diagnosis = current
+            self.head = ref
+
+    def route(self, task, result):
+        event = task["event"]
+        source = self.walk.get(event)
+        if not source or "queries" not in result:
+            return
+        targets = checkpoint_reviews(source["examined"], result["queries"], source["total_ns"],
+                                     source["walk_ns"], result["decision_seconds"])
+        if targets:
+            key = (source["step"]-1)//WINDOW_SIZE
+            investigate = "inspect_walk_exceeding_decision" in targets and key not in self.reviewed_owners
+            self.log("route", event=event, targets=targets, inspect_owners=investigate,
+                     decision_seconds=result["decision_seconds"], **source)
+            if investigate:
+                self.reviewed_owners.add(key)
+                self.submit("owners/"+event, dict(kind="owners", event=event, manifest=source["manifest"]))
+
+    def result(self, child, receipt):
+        state = self.workers[child]
+        if not state["ready"]:
+            if receipt != {"ready": child.pid}:
+                raise ValueError("Reviewer identity changed")
+            state["ready"] = True
+            self.log("ready", pid=child.pid)
+            return
+        key, task, repeat = state["active"]
+        if receipt["attempt"] != state["attempt"]:
+            raise ValueError("Reviewer returned the wrong attempt")
+        result = receipt["result"]
+        original = self.results.get(key)
+        stale = self.tasks[key] != task
+        self.log("checked", pid=child.pid, obligation=key, repeat=repeat, superseded=stale,
+                 latency_seconds=monotonic()-state["since"], **receipt)
+        count, cpu, elapsed = self.service.get(task["kind"], (0, 0., 0.))
+        self.service[task["kind"]] = (count+1, cpu+receipt["cpu"], elapsed+receipt["elapsed"])
+        if not stale:
+            if original is not None and original != result:
+                self.log("reopened", obligation=key, previous=original, current=result)
+                if {original["status"], result["status"]} == {"verified", "violated"}:
+                    self.failures.add(key)
+            self.results[key] = result
+            if not repeat and task["kind"] != "owners":
+                self.rotation.append(key)
+            if not repeat and task["kind"] == "settlement":
+                self.route(task, result)
+            if task["kind"] == "window":
+                self.log("window", **self.window(task["start"], task["end"]))
+        state["active"] = None
+
+    def window(self, start, end):
+        refs = self.actions[start-1:end]
+        outcomes = self.results
+        keys = [kind+"/"+e for e in refs for kind in ("dispatch", "settlement")] + [f"window/{start}/{end}"]
+        record = outcomes.get(keys[-1], {})
+        pending = [k for k in keys if k not in outcomes]
+        status = coverage("violated" if k in self.failures else outcomes.get(k, {}).get("status", "inconclusive")
+                          for k in keys)
+        settlements = [outcomes.get("settlement/"+e, {}) for e in refs]
+        answers = sum((Counter(row.get("reported_answers", {})) for row in settlements), Counter())
+        return dict(start=start, end=end, events=refs, pending=pending, structural_checks=status,
+                    reported_world_answers=dict(answers), residual_checks=record.get("residuals"),
+                    pending_requests=record.get("pending_requests"), record=record.get("record"),
+                    independent_model_review="awaiting_terminal_audit", control_success=None)
+
+    def poll(self, child):
+        state = self.workers[child]
+        try:
+            if select.select([child.stdout], [], [], 0)[0]:
+                raw = child.stdout.readline()
+                if not raw:
+                    raise EOFError("No heartbeat")
+                self.result(child, json.loads(raw))
+            if child.poll() is not None:
+                raise EOFError("Reviewer exited")
+            if state["ready"] and state["active"] is None:
+                while self.queue:
+                    key, task, repeat = self.queue.popleft()
+                    if self.tasks[key] != task:
+                        continue
+                    self.attempts += 1
+                    state.update(active=(key, task, repeat), since=monotonic(), attempt=self.attempts)
+                    child.stdin.write((json.dumps(dict(attempt=self.attempts, task=task))+"\n").encode())
+                    break
+            elif monotonic()-state["since"] > self.cfg["catchup_seconds"]:
+                raise TimeoutError("No reviewer output before catch-up deadline")
+        except (OSError, EOFError, ValueError, KeyError, TypeError) as error:
+            self.worker_failures += 1
+            self.log("worker_gap", pid=child.pid, detail=str(error), current=state["active"])
+            if state["active"] is not None:
+                key, task, repeat = state["active"]
+                self.restarts[key] += 1
+                if not self.stop.is_set() or self.restarts[key] == 1:
+                    self.queue.appendleft((key, task, repeat))
+            self.retire(child)
+
+    def capacity(self, now):
+        means = {k: (cpu/n, elapsed/n) for k, (n, cpu, elapsed) in self.service.items()}
+        cpu = sum(x[1] for x in self.service.values())
+        wall = sum(x[2] for x in self.service.values())
+        utilization = min(cpu / wall, 1) if wall and cpu else None
+        rates = {k: n / (now-self.start) for k, n in self.arrivals.items()}
+        pending = Counter(task["kind"] for _, task, _ in self.queue)
+        return target_capacity(self.cfg, rates, pending, means, utilization)
+
+    def summary_fields(self):
+        required = ["dispatch/"+ref for ref in self.events] + ["settlement/"+e for e in self.actions]
+        windows = [self.window(start, min(start+WINDOW_SIZE-1, len(self.actions)))
+                   for start in range(1, len(self.actions)+1, WINDOW_SIZE)]
+        required += [f"window/{w['start']}/{w['end']}" for w in windows]
+        pending = [k for k in required if k not in self.results]
+        missing = {key for key in required if key not in self.results}
+        checks = coverage("violated" if key in self.failures else self.results.get(key, {}).get("status", "inconclusive")
+                          for key in set(required) | self.tasks.keys())
+        sampler = self.sampler.health() if self.sampler else None
+        health = ("observed" if not self.last_error and sampler and sampler["status"] == "observed"
+                  and not self.worker_failures and self.high >= self.cfg["resident_workers"]
+                  and not missing and checks["due"] else "inconclusive")
+        done = {e for e in self.actions if "dispatch/"+e in self.results and "settlement/"+e in self.results}
+        return dict(checker=health, receipts=len(self.events), ordinary=len(self.actions), manifest=self.head,
+                    structural_checks=checks, physical_attempts=self.attempts, unique_outputs=len(self.results),
+                    pending=pending, conflicts=sorted(self.failures), windows=windows, sampler=sampler,
+                    worker_failures=self.worker_failures, peak_workers=self.high, last_error=self.last_error,
+                    continuous=dict(delivered=len(self.actions), executed=continuous_prefix(self.actions, done),
+                                    independent_model=0, repair_confirmed=None),
+                    service=self.service, detector_calibration="not_established")
+
+    def sweep(self, final):
+        now = monotonic()
+        try:
+            self.discover(final=final)
+            self.last_error = None
+        except (OSError, ValueError, KeyError, TypeError, ImportError) as exc:
+            detail = f"{type(exc).__name__}: {exc}"
+            if self.last_error != detail:
+                self.log("inventory_gap", detail=detail)
+                self.last_error = detail
+        for child in list(self.workers):
+            self.poll(child)
+        if not final and now-self.last_rotation >= self.cfg["review_seconds"] and self.rotation:
+            key = self.rotation.popleft()
+            self.rotation.append(key)
+            if key in self.results:
+                self.queue.append((key, self.tasks[key], True))
+            self.last_rotation = now
+        capacity = self.capacity(now)
+        target = min(self.limit, max(self.cfg["resident_workers"],
+                                     min(capacity["target"], len(self.workers)+len(self.queue))))
+        if self.queue and not self.queue[0][2] and now-self.arrival[self.queue[0][0]] > self.cfg["catchup_seconds"]:
+            target = min(self.limit, max(target, len(self.workers)+1))
+        if not final or self.queue:
+            while len(self.workers) < target:
+                self.launch()
+        if now-self.last_report >= self.cfg["max_gap_seconds"]/2:
+            ages = [now-self.arrival[k] for k, _, repeat in self.queue if not repeat]
+            self.log("heartbeat", workers=len(self.workers), active=sum(bool(s["active"]) for s in self.workers.values()),
+                     capacity=capacity, pending=len(self.queue), oldest_seconds=max(ages, default=None),
+                     outputs=len(self.results), last_manifest=self.head, receipts=len(self.events),
+                     sampler=self.sampler.health() if self.sampler else None, observer_gap_seconds=now-self.last_report)
+            self.last_report = now
+
+    def run(self):
+        try:
+            while True:
+                final = self.stop.is_set()
+                self.sweep(final)
+                if final and not self.queue and not any(s["active"] for s in self.workers.values()):
+                    break
+                if final and monotonic()-self.closing > self.cfg["catchup_seconds"]:
+                    self.last_error = "Review backlog at close"
+                    break
+                if final:
+                    select.select([c.stdout for c in self.workers], [], [], .05)
+                else:
+                    self.stop.wait(.2)
+        except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            print("INTROSPECTION_ERROR", self.last_error, file=sys.stderr, flush=True)
+        finally:
+            for child in list(self.workers):
+                self.retire(child)
+            self.summary = self.summary_fields()
+            self.log("end", close_wait_seconds=monotonic()-self.closing if self.stop.is_set() else None,
+                     **self.summary)
+
+
+@contextmanager
+def review_service(public, cfg, sampler, state):
+    if not cfg:
+        yield
+        return
+    path = public.parent / "grade" / state["introspection_log"]
+    path.parent.mkdir(exist_ok=True)
+    with path.open("x", encoding="utf-8", buffering=1) as stream:
+        review = ReviewService(public, cfg, stream, sampler)
+        review.log("start", version=1, settings=cfg, build=state["solver_source_sha256"],
+                   implementation=state["implementation_commit"], config=state["config_sha256"],
+                   checker=sha256(Path(sys.modules[inspect.__module__].__file__).read_bytes()).hexdigest(),
+                   host_limit=review.limit, host=os.uname().nodename, sampler=Path(sampler.stream.name).name if sampler else None)
+        observer = Thread(target=review.run, name="review-supervisor")
+        observer.start()
+        try:
+            yield review
+        finally:
+            review.closing = monotonic()
+            review.stop.set()
+            observer.join()
+            stream.flush()
+            os.fsync(stream.fileno())
+            print("INTROSPECTION", path, (review.summary or {}).get("checker", "inconclusive"), flush=True)
+
+
+if __name__ == "__main__":
+    worker(Path(sys.argv[1]))

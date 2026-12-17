@@ -9,6 +9,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from scripts.v19_execution import checkpoint_timings, read_execution
+from tddesc_tools.resource_watch import checkpoint_reviews
 from scripts.v14_public_prefix import coverage_triples, effect_declaration_rows, expand_effect_verdicts, live_cognitive_progress, read_public_file
 from scripts.v18_scalar_work import check_scalar_stream, check_scalar_summary
 from scripts.v19_meter_roles import meter_input_sources
@@ -479,8 +481,7 @@ def diagnose_expansion(rows):
         if source:
             duration = source.get("reported_before_publication_ns")
             walk = source.get("reported_stages_ns", {}).get("walk_and_evidence_refs_ns")
-            if duration and walk and walk * 2 > duration and source["examined"] > queries:
-                review.append("inspect_reachable_checkpoint_owners")
+            review.extend(checkpoint_reviews(source["examined"], queries, duration, walk, row.get("decision_seconds")))
         findings.append(dict(step=step, event=row["event"], queries=queries, change=queries-previous,
                              declaration_pressure=pressure,
                              families=row["families"], role_grid_queries=role_grid, display_input_queries=display,
@@ -553,7 +554,8 @@ def ranking_profile(public, progress, actions):
                          timing_seconds=decision["timing_seconds"], candidates=counts, physical=ranking["physical"],
                          supplement=supplement_pressure(decision), sealed=decision.get("query_composition", {}).get("queries"),
                          checkpoints=checkpoint_profile(public, row["event"])))
-    return dict(version=1, scope="committed_ranking_only", manifest=progress["receipt_verification"]["manifest"],
+    checkpoint_timings(public, rows, progress["receipt_verification"]["manifest"])
+    return dict(version=1, scope="committed_ranking_only", execution=read_execution(public, actions), manifest=progress["receipt_verification"]["manifest"],
                 profiled_actions=len(rows), candidate_rows=sum(x["candidates"]["total"] for x in rows),
                 peak_step=max(rows, key=lambda x: x["candidates"]["total"])["step"], actions=rows)
 
@@ -582,7 +584,8 @@ def profile(public, *, steps=None, ranking_only=False):
         rows.append(cost_row(public, row, groups=groups, predecessors=predecessors))
         predecessors[row["event"]] = row["before"]
     assigned = {v for v in groups.receipts.values() if v is not None}
-    return dict(version=4, manifest=progress["receipt_verification"]["manifest"], group_evidence=groups.report(),
+    checkpoint_timings(public, rows, progress["receipt_verification"]["manifest"])
+    return dict(version=4, execution=read_execution(public, actions[:steps]), manifest=progress["receipt_verification"]["manifest"], group_evidence=groups.report(),
                 confirmed_at_snapshot=len(actions), profiled_actions=steps,
                 distinct_confirmation_groups=len(assigned),
                 ungrouped_actions=sum(v is None for v in groups.receipts.values()),

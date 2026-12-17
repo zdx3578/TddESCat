@@ -1002,6 +1002,10 @@ def freeze_prefix(public, destination, selected):
         dst.write_bytes(data)
         os.utime(dst,ns=(info.st_atime_ns,info.st_mtime_ns))
         return dst
+    from scripts.v19_cognitive_pages import CODEC, decoded_page
+    page_keys = set()
+    page_blocks = {}
+
     def owner_bytes(owner):
         raw_indices=set(owner.get("raw_chunks", ()))
         raw=b"".join(b if i in raw_indices else zlib.decompress(b) for i,b in enumerate(
@@ -1063,7 +1067,17 @@ def freeze_prefix(public, destination, selected):
                         copy_library(kind, head[kind])
             for value in item.values():
                 walk(value)
-            if item.get("codec") in ("zlib-gear-v1","gear-v2") and "chunks" in item:
+            if item.get("codec") == CODEC and "chunks" in item:
+                identity = json.dumps(item, sort_keys=True)
+                if identity not in page_keys:
+                    page_keys.add(identity)
+                    # Keep at most one graph's current block and its base in flight.
+                    active = {item["chunks"][0], item.get("base",item)["chunks"][0]}
+                    for key in list(page_blocks):
+                        if key[0] not in active:
+                            del page_blocks[key]
+                    walk(decoded_page(item, lambda ref: public_blob(public,ref), page_blocks))
+            elif item.get("codec") in ("zlib-gear-v1","gear-v2") and "chunks" in item:
                 walk(json.loads(owner_bytes(item)))
         elif isinstance(item,list):
             for value in item:

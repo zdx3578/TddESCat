@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from scripts.v14_public_prefix import check_event_names, public_blob, read_public_file
+from scripts.v19_cognitive_pages import CODEC
 
 ROOT = Path("learning/cognitive-current.json")
 JOURNAL = Path("learning/cognitive-journal")
@@ -33,11 +34,34 @@ def checked_pages(graph, changes, previous):
     old = previous["pages"] if previous else []
     dirty = set(changed)
     different = 0
+    packed = False
     for i, page in enumerate(pages, 1):
         same = (i <= len(old) and previous["page_size"] == width and old[i-1] == page
                 and min(previous["nodes"], i * width) == min(nodes, i * width))
         require(same or i in dirty, "A supposedly reused cognitive page differs from its parent")
         different += not same
+        if isinstance(page, dict) and page.get("codec") == CODEC:
+            packed = True
+            require(natural(page["rows"]) and page["rows"] == min(width, nodes - (i-1)*width),
+                    "Wrong packed cognitive page width")
+            if "base" in page:
+                base = page["base"]
+                require(i <= len(old) and isinstance(old[i-1], dict) and isinstance(base, dict)
+                        and "base" not in base and base == old[i-1].get("base", old[i-1])
+                        and base["codec"] == CODEC and base["rows"] == page["rows"],
+                        "Sparse checkpoint page changed base")
+    if packed or "storage" in changes:
+        stats = changes.get("storage")
+        names = ("encoded_rows", "retained_rows", "delta_pages", "payload_bytes", "blocks")
+        entries = [pages[i-1] for i in changed]
+        rows = sum(min(width, nodes - (i-1)*width) for i in changed)
+        require(isinstance(stats, dict) and all(natural(stats.get(k)) for k in names)
+                and stats["encoded_rows"] + stats["retained_rows"] == rows
+                and stats["delta_pages"] == sum("base" in p for p in entries)
+                and stats["payload_bytes"] == sum(p["bytes"] for p in entries)
+                and len({k for p in entries for k in p["chunks"]}) <= stats["blocks"]
+                <= sum(len(p["chunks"]) for p in entries),
+                "Unreconciled cognitive page costs")
     return dict(changed_pages=len(dirty), reused_pages=reused, changed_descriptors=different)
 
 

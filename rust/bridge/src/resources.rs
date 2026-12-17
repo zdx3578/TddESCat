@@ -87,7 +87,15 @@ pub enum Phase {
     Commit,
 }
 
+// Wall time is inclusive. Charge a nested call only to its own thread.
+static EXCLUSIVE: [AtomicU64; NAMES.len()] = [const { AtomicU64::new(0) }; NAMES.len()];
+thread_local! {
+    static CHILD_NS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 pub struct Span {
+    outer_children: u64,
+    local: std::marker::PhantomData<std::rc::Rc<()>>,
     phase: usize,
     previous: usize,
     start: Instant,
@@ -99,6 +107,8 @@ pub fn phase(which: Phase) -> Span {
     let previous = CURRENT.swap(phase + 1, Relaxed);
     STAGE_PEAK[phase].fetch_max(live(), Relaxed);
     Span {
+        outer_children: CHILD_NS.replace(0),
+        local: std::marker::PhantomData,
         phase,
         previous,
         start: Instant::now(),
@@ -107,7 +117,10 @@ pub fn phase(which: Phase) -> Span {
 
 impl Drop for Span {
     fn drop(&mut self) {
-        STAGE_TIME[self.phase].fetch_add(self.start.elapsed().as_nanos() as u64, Relaxed);
+        let elapsed = self.start.elapsed().as_nanos() as u64;
+        let children = CHILD_NS.replace(self.outer_children + elapsed);
+        STAGE_TIME[self.phase].fetch_add(elapsed, Relaxed);
+        EXCLUSIVE[self.phase].fetch_add(elapsed.saturating_sub(children), Relaxed);
         CURRENT.store(self.previous, Relaxed);
     }
 }
@@ -152,6 +165,7 @@ pub fn report(exit_code: i32, stop_reason: Option<&str>, committed: usize) -> se
                 serde_json::json!({
                     "peak_live_bytes": STAGE_PEAK[i].load(Relaxed),
                     "wall_ns": STAGE_TIME[i].load(Relaxed),
+                    "exclusive_ns": EXCLUSIVE[i].load(Relaxed),
                 }),
             )
         })

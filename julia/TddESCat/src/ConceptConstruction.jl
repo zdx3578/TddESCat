@@ -698,6 +698,21 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
                 return [(;definition,binding,relation)]
             end
         end
+        # Necessary conditions of typed_joint_source, independent of the
+        # parent implementation. Do not compile a product with no witnesses.
+        observed=get(owner,:observations,Dict{String,NamedTuple}())
+        eligible=filter(events) do event
+            t=trials[event]
+            obs=get(observed,event,nothing)
+            ports=isnothing(obs) ? get(owner.sources,event,()) : obs.samples
+            length(ports)==length(model.effects) && t.action==owner.action &&
+                !isnothing(t.effects) && t.effects.action==owner.action &&
+                t.effects.event_id==t.sample.event_id && t.effects.before_id==t.sample.before_id
+        end
+        if length(eligible)<2 || (!isnothing(refinement) && length(eligible)<length(owner.order))
+            count_work!("joint_domains_without_witnesses")
+            continue
+        end
         for parents in Iterators.product(choices...)
             ids=Tuple(p.binding for p in parents)
             ids in owner.tried && continue
@@ -717,8 +732,7 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
             effects=[bind_open_output(e,merge(e.output_relation,(;joint_image=image))) for e in effects]
             draft=replace_open_outputs(model,effects)
             sources=NamedTuple[]
-            observed=get(owner,:observations,Dict{String,NamedTuple}())
-            for event in events
+            for event in eligible
                 observation=get(observed,event,nothing)
                 source=typed_joint_source(draft,trials[event],get(owner.sources,event,()),owner.action;observation)
                 isnothing(source) || push!(sources,source)

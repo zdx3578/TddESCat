@@ -34,7 +34,7 @@ def answer_pressure(manifest, blob):
                 visit(member)
 
     for page in view.directory:
-        rows = decoded_page(page, blob)
+        rows = decoded_page(page, blob, view.blocks)
         if not isinstance(rows, list) or len(rows) != min(size - len(tags) + 1, view.width):
             raise ValueError("Invalid page width")
         for row in rows:

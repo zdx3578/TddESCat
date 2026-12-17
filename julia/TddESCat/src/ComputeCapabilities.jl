@@ -1,0 +1,216 @@
+"""A build-local catalogue of executable, checked producers. No observations or grants live here."""
+struct ComputeCapability
+    name::Symbol
+    output::Symbol
+    inputs::Tuple{Vararg{Symbol}}
+    run::Function
+    verify::Function
+    version::Int
+    effect::Symbol
+    kind::Symbol
+end
+
+struct ComputeCapabilities
+    producers::Dict{Symbol,Vector{ComputeCapability}}
+    withdrawn::Set{Tuple{Symbol,Int}}
+end
+ComputeCapabilities()=ComputeCapabilities(Dict(),Set())
+
+function register_capability!(catalog,name,output,inputs,run,verify;
+                              version=1,effect=:pure,kind=:executable_algorithm)
+    version isa Int && version>0 && allunique(inputs) || throw(ArgumentError("Invalid capability contract"))
+    any(c->c.name==name && c.version==version,Iterators.flatten(values(catalog.producers))) &&
+        throw(ArgumentError("Capability version already registered"))
+    producer=ComputeCapability(name,output,inputs,run,verify,version,effect,kind)
+    push!(get!(Vector{ComputeCapability},catalog.producers,output),producer)
+    return producer
+end
+
+withdraw_capability!(catalog,name,version)=push!(catalog.withdrawn,(name,version))
+capability_available(catalog,c)=c.effect===:pure && (c.name,c.version) ∉ catalog.withdrawn
+
+"""Reverse reachability first. A cyclic dependency without a grounded input cannot produce a fact."""
+function resolve_capability(catalog,goal,inputs)
+    known=Set{Symbol}(inputs)
+    pending=Symbol[goal]
+    relevant=Set{Symbol}()
+    candidates=ComputeCapability[]
+    gaps=Symbol[]
+    while !isempty(pending)
+        key=pop!(pending)
+        (key in known || key in relevant) && continue
+        push!(relevant,key)
+        found=false
+        for c in get(catalog.producers,key,())
+            capability_available(catalog,c) || continue
+            found=true
+            push!(candidates,c)
+            append!(pending,c.inputs)
+        end
+        found || push!(gaps,key)
+    end
+    # Forward closure. Index only the backwards slice. A prerequisite may
+    # satisfy many producers, but only a full conjunction wakes a producer.
+    waiting=Dict{Symbol,Vector{Int}}()
+    remaining=zeros(Int,length(candidates))
+    ready=Int[]
+    for (i,c) in enumerate(candidates)
+        for name in c.inputs
+            name in known && continue
+            remaining[i]+=1
+            push!(get!(Vector{Int},waiting,name),i)
+        end
+        remaining[i]==0 && push!(ready,i)
+    end
+    owner=Dict{Symbol,ComputeCapability}()
+    for i in ready
+        goal in known && break
+        c=candidates[i]
+        c.output in known && continue
+        owner[c.output]=c
+        push!(known,c.output)
+        for j in get(waiting,c.output,())
+            remaining[j]-=1
+            remaining[j]==0 && push!(ready,j)
+        end
+    end
+    steps=ComputeCapability[]
+    if goal in known
+        needed=Set{Symbol}()
+        function emit(key)
+            (!haskey(owner,key) || key in needed) && return
+            push!(needed,key)
+            provider=owner[key]
+            foreach(emit,provider.inputs)
+            push!(steps,provider)
+        end
+        emit(goal)
+        empty!(gaps)
+    elseif isempty(gaps)
+        append!(gaps,setdiff(relevant,known))
+    end
+    return (;goal,catalog,inputs=Tuple(inputs),ready=goal in known,steps,missing=sort!(gaps))
+end
+
+function execute_capability(plan,inputs::NamedTuple)
+    plan.ready && issetequal(keys(inputs),plan.inputs) || throw(ArgumentError("Missing capability input"))
+    values=Dict{Symbol,Any}(pairs(inputs))
+    for c in plan.steps
+        capability_available(plan.catalog,c) || error("Withdrawn or effectful capability: $(c.name)")
+        args=map(k->values[k],c.inputs)
+        value=c.run(args...)
+        c.verify(value,args...)===true || error("Unverified capability output: $(c.name)")
+        values[c.output]=value
+    end
+    return values[plan.goal]
+end
+
+# Both inputs and results are private to the receipt transaction. Public
+# evidence retains the concrete event ids even for two missing mappings.
+function read_confirmation_origins(groups,event,sources)
+    origins=Dict{String,Union{Nothing,String}}(event=>confirmation_group(groups,event))
+    for ref in sources
+        ref==event || (origins[ref]=confirmation_group(groups,ref))
+    end
+    return origins
+end
+
+function check_confirmation_origins(origins,groups,event,sources)
+    return haskey(origins,event) && length(origins)==length(sources)+Int(event ∉ sources) &&
+        all(r->haskey(origins,r),sources)
+end
+
+function check_independence_witness(answer,origins,event,sources)
+    return answer.group==origins[event] &&
+        answer.status==(!isempty(answer.overlap) ? :overlap : !isempty(answer.missing) ? :unknown : :separate) &&
+        all(r->haskey(origins,r) && isnothing(origins[r]),answer.missing) &&
+        all(r->r in sources && (r==event || !isnothing(answer.group) && origins[r]==answer.group),answer.overlap)
+end
+
+function compute_capabilities()
+    catalog=ComputeCapabilities()
+    register_capability!(catalog,:read_confirmation_origins,:origins,(:groups,:event,:sources),
+        read_confirmation_origins,check_confirmation_origins)
+    register_capability!(catalog,:assess_source_independence,:source_independence,(:origins,:event,:sources),
+        assess_source_independence,check_independence_witness)
+    return catalog
+end
+
+"""One exact event-set index for one paid receipt. Never stores authorization or feedback.
+Only ordered, sealed receipt inputs may use the identity shortcut. Control readers
+can request a different subset or include ordering witnesses and must use their own key.
+"""
+mutable struct ReceiptSources
+    event::String
+    origins::Dict{String,Union{Nothing,String}}
+    plan::NamedTuple
+    ordered::IdDict{Any,Int}
+    positions::Dict{Vector{String},Int}
+    proofs::Vector{NamedTuple}
+    runs::Vector{Tuple{Int,Int}}
+    consumers::Dict{Symbol,Int}
+    eligibility::Vector{Int}
+    construction_count::Int
+    requests::Int
+    setup_ns::UInt64
+    service_ns::UInt64
+    execution_ns::UInt64
+end
+
+function receipt_sources(groups,event;catalog=compute_capabilities())
+    start=time_ns()
+    plan=resolve_capability(catalog,:source_independence,(:groups,:event,:sources))
+    plan.ready || error("Source assessment unavailable: $(plan.missing)")
+    return ReceiptSources(event,copy(groups),plan,IdDict(),Dict(),NamedTuple[],Tuple{Int,Int}[],
+        Dict(),Int[],0,0,time_ns()-start,0,0)
+end
+
+confirmation_group(service::ReceiptSources,ref)=confirmation_group(service.origins,ref)
+
+function source_position!(service,sources)
+    canonical=sort!(unique!(collect(String,sources)))
+    service.construction_count+=1
+    return get!(service.positions,canonical) do
+        t=time_ns()
+        result=execute_capability(service.plan,(;groups=service.origins,event=service.event,sources=canonical))
+        service.execution_ns+=time_ns()-t
+        push!(service.proofs,(;reads=canonical,result...))
+        push!(service.eligibility,0)
+        length(service.proofs)
+    end
+end
+
+# The declaration reader is part of the original settlement pass, not a second
+# expansion of projected claims. Query identity is its verified coverage ordinal.
+function consume_source_declaration!(service::ReceiptSources,reads)
+    start=time_ns()
+    slot=get!(() -> source_position!(service,reads),service.ordered,reads)
+    service.requests+=1
+    if isempty(service.runs) || last(service.runs)[1]!=slot
+        push!(service.runs,(slot,1))
+    else
+        service.runs[end]=(slot,last(service.runs)[2]+1)
+    end
+    service.service_ns+=time_ns()-start
+    return nothing
+end
+
+function outside_confirmation_sources(service::ReceiptSources,event,sources)
+    event==service.event || error("Source query crossed the frozen receipt")
+    start=time_ns()
+    slot=source_position!(service,sources)
+    service.eligibility[slot]+=1
+    service.consumers[:eligibility]=get(service.consumers,:eligibility,0)+1
+    service.service_ns+=time_ns()-start
+    return service.proofs[slot].status===:separate
+end
+
+function source_independence_record(service::ReceiptSources)
+    (;event,requests,proofs,runs,consumers,construction_count,setup_ns,service_ns,execution_ns)=service
+    steps=[(;c.name,c.version,c.inputs,c.output,c.kind,c.effect) for c in service.plan.steps]
+    count_work!("source_requests",requests)
+    count_work!("source_executions",length(proofs))
+    count_work!("source_eligibility",sum(service.eligibility))
+    return (;version=1,event,group=confirmation_group(service,event),steps,proofs,runs,service.eligibility,
+            requests,consumers,construction_count,executions=length(proofs),setup_ns,service_ns,execution_ns)
+end

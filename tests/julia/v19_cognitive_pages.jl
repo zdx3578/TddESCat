@@ -1,0 +1,72 @@
+using Test,TddESCat
+
+@testset "稀疏行封存、恢复与再次撤回" begin
+    T=TddESCat
+    mktempdir() do directory
+        store=T.RunStore(directory)
+        event=Dict("event_id"=>"original","sequence"=>1,"response_blob"=>"raw")
+        T.atomic_json(T.store_path(store,"events","original.json"),event)
+        build=(;kind="content-bound-cognitive-pages")
+        epoch=T.CognitiveEpoch()
+        save(rows,writer=epoch)=T.parse_json(String(T.read_blob(store,
+            T.checkpoint_cognition!(store,event,(;rows),build;epoch=writer))))
+        restore(m)=T.unpack_epoch_graph(store,m["graph"])["rows"]
+        width=epoch.page_nodes
+        rows=[[i,-i] for i in 1:3width]
+        initial=save(rows)
+        pages=initial["graph"]["pages"]
+        @test length(unique(only(p["chunks"]) for p in pages))<length(pages)
+        @test initial["changes"]["storage"]["encoded_rows"]==initial["graph"]["nodes"]
+        @test all(p->p["codec"]==T.COGNITIVE_PACK,pages)
+        reverse!(rows[20])
+        next=save(rows)
+        storage=next["changes"]["storage"]
+        @test storage["encoded_rows"]==1
+        @test storage["retained_rows"]==width-1
+        @test next["changes"]["unchanged_vectors"]==3width-1
+        @test restore(next)==rows
+        @test restore(initial)[20]==[20,-20]
+        loaded=T.recover_cognition(store,[(;event)];build,reuse_epoch=true)
+        restored=loaded.owners["rows"]
+        push!(restored[21],55)
+        revised=save(restored,loaded.epoch)
+        @test restore(revised)==restored
+        @test restore(next)[21]==[21,-21]
+        @test revised["changes"]["storage"]["encoded_rows"]==2
+        patch=first(revised["graph"]["pages"])
+        @test patch["base"]==first(pages)
+        @test !haskey(patch["base"],"base")
+        for invalid in (merge(patch,Dict("base"=>pages[2])),merge(patch,Dict("base"=>patch)),
+                merge(patch,Dict("offset"=>true)),merge(patch,Dict("offset"=>typemax(Int))),
+                merge(patch,Dict("bytes"=>patch["bytes"]-1)))
+            @test_throws ErrorException T.read_cognitive_page(store,invalid)
+        end
+        for row in restored
+            empty!(row)
+        end
+        dense=save(restored,loaded.epoch)
+        @test !haskey(first(dense["graph"]["pages"]),"base")
+        @test restore(dense)==restored
+        @test restore(revised)[21]==[21,-21,55]
+        @test restore(initial)[20]==[20,-20]
+    end
+end
+
+@testset "共享状态按首次遍历计时，各自保留可变读者" begin
+    T=TddESCat
+    reads=["event","source"]
+    state=(;a=reads,b=reads)
+    epoch=T.CognitiveEpoch()
+    owners=(;run=(;state,ticket=nothing))
+    first=T.pack_cognition(owners;epoch)
+    @test first.first_visits["a"].examined==1
+    @test first.first_visits["b"].examined==0
+    empty!(epoch.dirty)
+    reverse!(reads)
+    next=T.pack_cognition(owners;epoch)
+    @test !isempty(epoch.dirty)
+    wire=T.parse_json(T.JSON.json((;schema_version=1,epoch.types,epoch.nodes,next.root)))
+    restored=T.unpack_cognition(wire)
+    @test restored.run.state.a===restored.run.state.b
+    @test restored.run.state.a==["source","event"]
+end

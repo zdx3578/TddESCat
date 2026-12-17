@@ -2,11 +2,11 @@
 import hashlib
 import json
 import re
-import zlib
 from collections import defaultdict
 from functools import lru_cache
 
 from scripts.check_v13_process import public_response
+from scripts.v19_cognitive_pages import decoded_page
 from scripts.v14_public_prefix import public_blob, read_public_decision
 from scripts.v14_public_validation import semantic_digest
 from tests.bench.v14_program_process import public_context, verify
@@ -94,17 +94,9 @@ def cognitive_projection(public, digest):
         return None
     types=json.loads(public_blob(public,graph["types"]))
     nodes=[]
+    blocks={}
     for page in graph["pages"]:
-        if isinstance(page,str):
-            raw=public_blob(public,page)
-        else:
-            raw_chunks=set(page.get("raw_chunks", ()))
-            verify(page["codec"] in ("zlib-gear-v1","gear-v2") and
-                   all(1<=i<=len(page["chunks"]) for i in raw_chunks),"Invalid cognitive compression")
-            raw=b"".join(x if i in raw_chunks else zlib.decompress(x) for i,x in enumerate(
-                (public_blob(public,ref) for ref in page["chunks"]),1))
-            verify(len(raw)==page["bytes"] and hashlib.sha256(raw).hexdigest()==page["sha256"],"Changed cognitive page")
-        rows=json.loads(raw)
+        rows=decoded_page(page,lambda ref:public_blob(public,ref),blocks)
         verify(len(rows)==min(graph["page_size"],graph["nodes"]-len(nodes)),"Wrong cognitive page length")
         nodes.extend(rows)
     verify(types and len(nodes)==graph["nodes"],"Incomplete cognitive graph")

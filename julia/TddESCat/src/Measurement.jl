@@ -371,7 +371,7 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
         haskey(f.role_language,name) && push!(new_role_slots,name)
     end
     if NUMERIC_RELEVANCE[]
-        extend_contrasting_literals!(f,state.features)
+        extend_contrasting_literals!(f,state.features;corrected=!isnothing(old))
     else
         for (k,v) in sort!(collect(state.features);by=first)
             if color_count_feature(k) && !any(literal->first(literal)==k,f.literals)
@@ -463,11 +463,18 @@ function advance_numeric!(f,work;source=nothing)
         ports = numeric_ports(bindings,input_occurrences(syntax),f.slots)
         isnothing(ports) || remember_term!(f,ScalarProgram(syntax,ports))
         # A separate monotonically increasing lane reaches every unbound term.
-        remember_term!(f,ScalarProgram(f.grammar_cursor))
+        next_term=ScalarProgram(f.grammar_cursor)
+        remember_term!(f,next_term)
+        NUMERIC_RELEVANCE[] && seed_uniform_history!(f,next_term,source,batch,seeds)
         f.grammar_cursor += 1
         term_index,mask = scalar_children(unit)
         if term_index < length(f.terms) && ndigits(mask,base=2) <= length(f.literals)
-            guard = Tuple(f.literals[i] for i in 1:ndigits(mask,base=2) if isodd(mask>>(i-1)))
+            guard = NUMERIC_RELEVANCE[] ? positive_numeric_guard(f.literals,mask) :
+                Tuple(f.literals[i] for i in 1:ndigits(mask,base=2) if isodd(mask>>(i-1)))
+            if isnothing(guard)
+                count_work!("contradictory_guards_skipped")
+                continue # This diagonal position is consumed, never reassigned.
+            end
             term=f.terms[Int(term_index)+1]
             if NUMERIC_GUARD_COVER[] && length(guard)>1 && !issorted(guard)
                 canonical=Tuple(sort!(collect(guard)))
@@ -478,6 +485,10 @@ function advance_numeric!(f,work;source=nothing)
         isempty(f.work) && continue
         key = popfirst!(f.work)
         claim = f.claims[key]
+        if length(claim.answers)==length(f.order)
+            count_work!("settled_queue_scans_skipped")
+            continue
+        end
         position = findfirst(e->!haskey(claim.answers,e),f.order)
         isnothing(position) && continue
         event = f.order[position]

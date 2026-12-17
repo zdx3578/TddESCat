@@ -386,6 +386,7 @@ function effect_option!(p,pos,memo)
     end
     return p.materialized[pos]=(;expression=o.expression,value=o.value,applicability=option_applicability(o),
         encoding=effect_expression_encoding(o.expression,memo),reads=refs,
+        direct_reads=p.direct ? singleton_count_reads(p.singleton,o.expression,refs) : refs,
         definitions=union(p.references,get(o,:definitions,())))
 end
 
@@ -397,6 +398,57 @@ function direct_count_port(effect,part,images)
     # A fragment with an extra dependency stays indivisible.
     all(o->o.expression isa ScalarEffectExpression && !isempty(get(o,:reads,())),images) || return false
     return Set(part.reads)==Set(r for o in images for r in o.reads)
+end
+
+# A singleton count literal has a proof independent of the other columns
+# examined while finding it. Keep that search portfolio in the decision.
+# A joint cover, calibrated domain, shifted binding or relation reader must
+# retain its original evidence. Never subtract refs from a union: an origin
+# can be both a calibration and a necessary training or role event.
+const COUNT_SINGLETON_SOURCES=Base.ScopedValues.ScopedValue(false)
+function singleton_count_scope(effect,part)
+    f=effect.numeric
+    (isnothing(f) || isempty(f.order) || get(part,:visibility,nothing)!=effect.visibility) && return nothing
+    first_input=get(f.rows[first(f.order)],:guard_input,nothing)
+    (isnothing(first_input) || first_input.instance!=part.instance) && return nothing
+    training=String[]
+    calibration=String[]
+    for e in f.order
+        row=f.rows[e]
+        input=get(row,:guard_input,nothing)
+        (isnothing(input) || input.instance!=part.instance) && return nothing
+        union!(training,row.reads)
+        for meter in input.meters
+            union!(calibration,(meter.face.source,meter.calibrated_at))
+        end
+    end
+    all(in(training),calibration) && return nothing
+    return (;f,training,calibration)
+end
+
+function singleton_count_reads(scope,expr,reads)
+    isnothing(scope) && return reads
+    length(expr.guard)==1 || return reads
+    name,expected=only(expr.guard)
+    f=scope.f
+    raw(name)=name in COMPONENT_COUNT_FEATURES || haskey(f.role_language,name)
+    (raw(name) || name in ("value","command","previous-public-action","role-members","selected-member")) &&
+        all(port->isempty(port) || raw(port),expr.ports) || return reads
+    term=ScalarProgram(parse(BigInt,expr.code),expr.ports)
+    proof=get(get(f.claims,(term,expr.guard),(;)),:numeric_cover,nothing)
+    !isnothing(proof) && proof.path=="singleton" && proof.expression==expr &&
+        Tuple(proof.literals)==expr.guard || return reads
+    # An independent singleton must actually exclude every negative in the
+    # original scope, without consulting any other meter feature.
+    get(f.rows[proof.anchor].state.features,name,nothing)==expected &&
+        all(e->haskey(f.rows[e].state.features,name) && f.rows[e].state.features[name]!=expected,
+            proof.negatives) || error("Invalid count singleton witness")
+    refs=copy(scope.training)
+    for role in (expr.ports...,name)
+        haskey(f.role_language,role) && union!(refs,f.role_language[role].reads)
+    end
+    issetequal(reads,union(refs,scope.calibration)) || error("Unexplained count source")
+    return length(refs)<length(reads) ? refs : reads
 end
 
 function meter_value_classes(a,options,inactive,digest)
@@ -575,7 +627,8 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
         outcome=effect_option!(p,position,definition_memo)
         definitions=effect_definition_ids!(definition_memo,definition_groups,definition_prefix,outcome.encoding)
         all_reads = if !isnothing(combined_reads)
-            get!(() -> union(reads,outcome.reads),combined_reads,outcome.reads)
+            formula=isempty(relation_reads) ? outcome.direct_reads : outcome.reads
+            get!(() -> union(reads,formula),combined_reads,formula)
         else
             isnothing(outcome.reads) || all(ref->ref in reads,outcome.reads) ? reads : union(reads,outcome.reads)
         end
@@ -734,6 +787,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         dormant=isnothing(partitions) || !scoped || !isempty(output_reads) || !isnothing(rule.effects[slot].output_relation) ?
             nothing : dormant_meter_inputs(activation,part,channel,alternatives,digest)
         return (;slot,channel,slice,witness,scoped,operand,alternatives,partitions,dormant,output_reads,output_count_reads,output_origin,
+            singleton=direct && COUNT_SINGLETON_SOURCES[] ? singleton_count_scope(rule.effects[slot],part) : nothing,
             materialized,direct,portfolio=common_reads,references=rule.references,
             joint_prediction=isnothing(part) ? nothing : get(part,:joint_prediction,nothing),
             open_owner=isnothing(rule.effects[slot].output_relation) ? nothing : rule.id,

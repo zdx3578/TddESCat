@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 import json
 from pathlib import Path
+from queue import Empty, SimpleQueue
 import re
 import sys
 from threading import Event, Thread
@@ -52,6 +53,28 @@ def saved_notice_paths(public, pattern="*.json"):
 def notice_projection(public, notice):
     return dict(id=notice["id"], public=str(public), stage=notice["kind"], record=notice.get("record"),
                 end_step=notice["end_step"], status=notice["status"], recovered=notice["recovered"])
+
+
+def receipt_paths(directory, prior):
+    """Follow the ordinary contiguous suffix. On resets and gaps rescan once."""
+    if prior is None:
+        lower = 0
+    else:
+        stem, sequence = prior.rsplit("-c", 1)
+        lower = int(sequence)
+        path = directory / f"{stem}-c{lower + 1:09}.json"
+        if path.is_file():
+            while path.is_file():
+                yield path
+                lower += 1
+                path = directory / f"{stem}-c{lower + 1:09}.json"
+            # RESET may have changed the guid in the same publication burst.
+            # Ordinary missing successors do not warrant a whole-directory scan.
+            if not (directory.parent / "commands" / f"c{lower + 1:09}.json").is_file():
+                return
+    for path in sorted(directory.glob("*.json"), key=lambda p: int(p.stem.rsplit("-c", 1)[-1])):
+        if int(path.stem.rsplit("-c", 1)[-1]) > lower:
+            yield path
 
 
 class PublicWindowObserver:
@@ -113,7 +136,7 @@ class PublicWindowObserver:
         if not self.feedback_pending:
             self.last_feedback_error = None
 
-    def ingest_receipts(self):
+    def ingest_receipts(self, *, final=False):
         from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
         from scripts.v14_public_prefix import check_event_names, confirmed_public_response, read_public_file
 
@@ -121,9 +144,10 @@ class PublicWindowObserver:
         if not directory.is_dir():
             return
         stamp = directory.stat().st_mtime_ns
-        if stamp == self.event_watermark:
+        if not final and stamp == self.event_watermark:
             return
-        paths = sorted(directory.glob("*.json"),key=lambda p: p.stem.rsplit("-c",1)[-1])
+        previous = self.preceding[0]["event_id"] if self.preceding and not final else None
+        paths = receipt_paths(directory, previous)
         lower = self.preceding[0]["sequence"] if self.preceding else 0
         for path in paths:
             if int(path.stem.rsplit("-c",1)[-1]) <= lower:
@@ -250,7 +274,7 @@ class PublicWindowObserver:
                     self.game = config["environment"]["game_id"]
             if self.enabled:
                 self.publish_committed()
-                self.ingest_receipts()
+                self.ingest_receipts(final=final)
                 if self.replay_terminals:
                     # The receipt and manifest walks cover complete windows.
                     # An earlier terminal tail may now be inside a longer window.
@@ -277,8 +301,29 @@ class PublicWindowObserver:
 
 @contextmanager
 def watch_public_windows(public, write, *, recovered=False, feedback=None):
-    observer = PublicWindowObserver(public,write,recovered=recovered,feedback=feedback)
+    # A slow feedback consumer must never delay reading the next publication.
+    pending = SimpleQueue()
+    observer = PublicWindowObserver(public,write,recovered=recovered,feedback=pending.put if feedback else None)
     stop = Event()
+
+    def deliver():
+        import sqlite3
+        failed = {}
+        while True:
+            try:
+                notice = pending.get(timeout=1)
+            except Empty:
+                notice = {}
+            if notice:
+                failed[(notice["id"], notice["kind"], notice.get("record"), notice["status"])] = notice
+            for key, item in tuple(failed.items()):
+                try:
+                    feedback(item)
+                    del failed[key]
+                except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
+                    print(f"Codex 待办投影尚未写入 {public} {exc}", file=sys.stderr, flush=True)
+            if notice is None:
+                return
 
     def watch():
         while not stop.is_set():
@@ -286,10 +331,18 @@ def watch_public_windows(public, write, *, recovered=False, feedback=None):
             stop.wait(0.25)
 
     thread = Thread(target=watch,name="public-window-observer")
+    if feedback:
+        consumer = Thread(target=deliver,name="public-window-feedback")
+        consumer.start()
     thread.start()
     try:
         yield observer
     finally:
         stop.set()
         thread.join()
-        observer.observe(final=True)
+        try:
+            observer.observe(final=True)
+        finally:
+            if feedback:
+                pending.put(None)
+                consumer.join()

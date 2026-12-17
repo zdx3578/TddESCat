@@ -118,7 +118,14 @@ end
 function load_run_config(path::AbstractString)
     path = abspath(path)
     data = require_keys(TOML.parsefile(path), ("schema_version", "run_name", "run_root",
-        "environment", "execution"); optional=("learning", "search", "planning", "compute", "codex_feedback"))
+        "environment", "execution"); optional=("learning", "search", "planning", "compute", "codex_feedback", "introspection"))
+    if haskey(data,"introspection")
+        fields=("resident_workers","max_workers","review_seconds","max_gap_seconds","catchup_seconds")
+        review=require_keys(data["introspection"], fields; at="introspection")
+        check_values(review,fields,positive_integer,"introspection")
+        review["resident_workers"] <= review["max_workers"] ||
+            throw(ArgumentError("introspection.resident_workers exceeds max_workers"))
+    end
     if haskey(data,"codex_feedback")
         feedback=require_keys(data["codex_feedback"],("audit_dir","consumer");at="codex_feedback")
         check_values(feedback,("audit_dir","consumer"),nonempty_string,"codex_feedback")

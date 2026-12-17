@@ -106,6 +106,9 @@ mutable struct CognitiveEpoch
     types_ref::Union{Nothing,String}
     pages::Dict{Int,Any}
     dirty::BitSet
+    # Cumulative row replacements since the last complete page. Never
+    # follow an unbounded chain of deltas during recovery.
+    replacements::Dict{Int,BitSet}
     metrics::Dict{String,Int}
     lock::ReentrantLock
 end
@@ -113,7 +116,13 @@ end
 function CognitiveEpoch(;page_nodes=COGNITIVE_PAGE_NODES)
     valid_cognitive_page_width(page_nodes) || error("Unsupported cognitive page width")
     return CognitiveEpoch(nothing,page_nodes,IdDict(),Any[],Vector{Int}[],Int[],Any[],IdDict(),
-        -1,nothing,Dict(),BitSet(),Dict(),ReentrantLock())
+        -1,nothing,Dict(),BitSet(),Dict(),Dict(),ReentrantLock())
+end
+
+function mark_cognitive_slot!(epoch,slot)
+    page = cld(slot,epoch.page_nodes)
+    push!(epoch.dirty,page)
+    push!(get!(BitSet,epoch.replacements,page),mod1(slot,epoch.page_nodes))
 end
 
 # Preserve both digest columns in the same order as ordinary dictionary packing.
@@ -315,7 +324,7 @@ function finish_scalar_columns!(pending,epoch,pack,enclosing)
         pop!(enclosing)
         if !isequal(epoch.nodes[slot],kind)
             epoch.nodes[slot]=kind
-            push!(epoch.dirty,cld(slot,epoch.page_nodes))
+            mark_cognitive_slot!(epoch,slot)
         end
     end
     return private
@@ -357,6 +366,10 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     reused = BitSet()
     enclosing = Int[]
     sealed = Ref(0)
+    unchanged_vectors = Ref(0)
+    inspected_state = !isnothing(epoch) && value isa NamedTuple && haskey(value,:run) &&
+        value.run isa NamedTuple ? get(value.run,:state,nothing) : nothing
+    first_visits = Dict{String,NamedTuple}()
     pending=Tuple{Int,ScalarClaimTable,Vector{Any}}[]
     function typeid(t)
         return get!(type_ids,t) do
@@ -366,14 +379,14 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     end
     function pack(@nospecialize(x))
         (isnothing(x) || x isa Bool || x isa String || x isa Int) && return x
-        x isa Char && return ["char",Int(x)]
-        x isa Rational && return ["ratio",typeid(typeof(x)),string(numerator(x)),string(denominator(x))]
+        x isa Char && return Any["char",Int(x)]
+        x isa Rational && return Any["ratio",typeid(typeof(x)),string(numerator(x)),string(denominator(x))]
         x isa Symbol && return ["symbol",String(x)]
-        x isa Enum && return ["enum",typeid(typeof(x)),Int(x)]
-        x isa Number && return ["number",typeid(typeof(x)),string(x)]
+        x isa Enum && return Any["enum",typeid(typeof(x)),Int(x)]
+        x isa Number && return Any["number",typeid(typeof(x)),string(x)]
         slot = get(objects,x,0)
         if isnothing(epoch)
-            slot != 0 && return ["ref",slot]
+            slot != 0 && return Any["ref",slot]
             slot = length(nodes)+1
             push!(nodes,nothing)
             objects[x] = slot
@@ -389,22 +402,29 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 objects[x] = slot
             end
             isempty(enclosing) || push!(epoch.edges[last(enclosing)],slot)
-            slot in seen && return ["ref",slot]
+            slot in seen && return Any["ref",slot]
             # Observations, historical samples, and owned receipt claims are sealed.
             # Scalar records cannot reach mutable owners, even if they carry strings.
-            if !full_walk && (isbits(x) || x isa Union{PublicObservation,PublicEffects,RelationSample,FrozenReceiptClaims,SharedReceiptClaims,CognitiveScalarRecord} ||
-                    !isnothing(stable_owners) && x in stable_owners) &&
-                    !isnothing(nodes[slot])
+            if !full_walk && !isnothing(nodes[slot]) && (isbits(x) || x isa Union{PublicObservation,PublicEffects,RelationSample,FrozenReceiptClaims,SharedReceiptClaims,CognitiveScalarRecord} ||
+                    !isnothing(stable_owners) && x in stable_owners)
                 push!(reused,slot)
                 sealed[] += 1
-                return ["ref",slot]
+                return Any["ref",slot]
             end
             push!(seen,slot)
+            # These leaf vectors cannot have outgoing object references.
+            # Compare the current, ordered values to the independently packed
+            # copy. Identity alone would miss an in-place edit or a resize.
+            if !full_walk && x isa Union{Vector{Int},Vector{String}} && !isnothing(nodes[slot]) &&
+                    isempty(epoch.edges[slot]) && isequal(x,nodes[slot][4])
+                unchanged_vectors[]+=1
+                return Any["ref",slot]
+            end
             empty!(epoch.edges[slot])
             push!(enclosing,slot)
         end
         kind = if x isa AssociationOrders
-            ["knowledge_orders",order_checkpoint(x)]
+            Any["knowledge_orders",order_checkpoint(x)]
         elseif x isa AssociationIndex
             # Derive process-local hash buckets and synchronization state again.
             # The frozen ranges and independent evidence bindings survive.
@@ -415,7 +435,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             end
         elseif x isa DependencyIndex
             # Owner declarations define the watch index. Readers can include independent plan edges.
-            ["dependency_index",pack(x.readers),pack(x.invalid),pack(x.owners),x.generation]
+            Any["dependency_index",pack(x.readers),pack(x.invalid),pack(x.owners),x.generation]
         elseif x isa NamedTuple
             # Forecast ports repeat the same field order across many records.
             labels = if !isnothing(epoch) && length(x)>=4
@@ -425,13 +445,28 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                     String[String(key) for key in keys(x)]
                 end
             end
-            ["named",labels,[pack(v) for v in values(x)]]
+            if x===inspected_state
+                # Attribute shared nodes to the first state field traversed.
+                # Later readers still reference those nodes. This is only a
+                # breakdown of the walk, not an estimate of exclusive savings.
+                children=Any[]
+                for (name,owner) in pairs(x)
+                    prior=length(seen)
+                    started=time_ns()
+                    push!(children,pack(owner))
+                    elapsed_ns=Int(time_ns()-started)
+                    first_visits[String(name)]=(;examined=length(seen)-prior,elapsed_ns)
+                end
+                Any["named",labels,children]
+            else
+                Any["named",labels,[pack(v) for v in values(x)]]
+            end
         elseif x isa Tuple
-            ["tuple",[pack(v) for v in x]]
+            Any["tuple",[pack(v) for v in x]]
         elseif x isa FrozenReceiptClaims
-            ["struct",typeid(typeof(x)),[pack(x.rows)]]
+            Any["struct",typeid(typeof(x)),[pack(x.rows)]]
         elseif x isa SharedReceiptClaims
-            ["struct",typeid(typeof(x)),[pack(getfield(x,i)) for i in 1:fieldcount(typeof(x))]]
+            Any["struct",typeid(typeof(x)),[pack(getfield(x,i)) for i in 1:fieldcount(typeof(x))]]
         elseif x isa Vector{Tuple} && !isnothing(epoch) && length(x)>=32 && all(k->k isa ScalarClaimKey,x)
             # Work shares both axes with the claim table but has its own order
             # and may revisit the same pair. Never deduplicate the work list.
@@ -445,7 +480,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             else
                 [pack(v) for v in vec(x)]
             end
-            ["array",typeid(element),size(x),data,x isa BitArray]
+            Any["array",typeid(element),size(x),data,x isa BitArray]
         elseif x isa AbstractDict
             # Trial IdDicts are ephemeral memo tables. Their keys are native
             # object identities and are repopulated by the ordinary evaluator.
@@ -463,17 +498,17 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 # node numbers. Assign slots by logical key only for this index.
                 # Register the original objects, including shared answer maps.
                 ordered = sort!(collect(keys(x)); by=k->(k[1].code,k[1].ports,k[2]))
-                ["dict",typeid(typeof(x)),[[pack(k),pack(x[k])] for k in ordered]]
+                Any["dict",typeid(typeof(x)),[[pack(k),pack(x[k])] for k in ordered]]
             elseif isnothing(columns)
                 entries = x isa IdDict ? [] : [[pack(k),pack(v)] for (k,v) in x]
-                ["dict",typeid(typeof(x)),entries]
+                Any["dict",typeid(typeof(x)),entries]
             else
                 Any["digest_pairs",typeid(typeof(x)),columns.blob,columns.slots,[pack(v) for v in columns.palette]]
             end
         elseif x isa AbstractSet
-            ["set",typeid(typeof(x)),[pack(v) for v in x]]
+            Any["set",typeid(typeof(x)),[pack(v) for v in x]]
         else
-            ["struct",typeid(typeof(x)),[pack(getfield(x,k)) for k in fieldnames(typeof(x))]]
+            Any["struct",typeid(typeof(x)),[pack(getfield(x,k)) for k in fieldnames(typeof(x))]]
         end
         if isnothing(epoch)
             nodes[slot] = kind
@@ -481,10 +516,10 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             pop!(enclosing)
             if kind[1]!="scalar_claims" && !isequal(nodes[slot],kind)
                 nodes[slot] = kind
-                push!(epoch.dirty,cld(slot,epoch.page_nodes))
+                mark_cognitive_slot!(epoch,slot)
             end
         end
-        return ["ref",slot]
+        return Any["ref",slot]
     end
     root = pack(value)
     if !isnothing(epoch)
@@ -516,12 +551,20 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         for x in Any[x for (x,slot) in objects if slot ∉ reachable]
             slot = pop!(objects,x)
             nodes[slot] = nothing
+            # These leaf vectors cannot have outgoing object references.
+            # Compare the current, ordered values to the independently packed
+            # copy. Identity alone would miss an in-place edit or a resize.
+            if !full_walk && x isa Union{Vector{Int},Vector{String}} && !isnothing(nodes[slot]) &&
+                    isempty(epoch.edges[slot]) && isequal(x,nodes[slot][4])
+                unchanged_vectors[]+=1
+                return Any["ref",slot]
+            end
             empty!(epoch.edges[slot])
             push!(epoch.free,slot)
             # A slot outside the new root no longer affects the saved graph.
             # Reusing that slot marks its page dirty before the next publication.
         end
-        return (;root,examined,sealed=sealed[],reachable=length(reachable))
+        return (;root,examined,sealed=sealed[],reachable=length(reachable),unchanged_vectors=unchanged_vectors[],first_visits)
     end
     return (;schema_version=1,types,nodes,root)
 end
@@ -733,6 +776,10 @@ function cognitive_duration(f,metrics,label)
 end
 
 function write_cognitive_owner(store,bytes;metrics=nothing)
+    return write_cognitive_chunks(store,bytes,false;metrics)
+end
+
+function write_cognitive_chunks(store,bytes,single;metrics=nothing)
     first = 1
     rolling = zero(UInt64)
     chunks = String[]
@@ -741,9 +788,9 @@ function write_cognitive_owner(store,bytes;metrics=nothing)
     min_bytes,max_bytes,mask=large ? (131_072,1_048_576,0x3ffff) : (16_384,262_144,0xffff)
     for i in eachindex(bytes)
         byte = bytes[i]
-        rolling = (rolling << 1) + COGNITIVE_GEAR[Int(byte)+1]
+        single || (rolling = (rolling << 1) + COGNITIVE_GEAR[Int(byte)+1])
         count = i-first+1
-        if i==lastindex(bytes) || count>=max_bytes || (count>=min_bytes && iszero(rolling & mask))
+        if i==lastindex(bytes) || !single && (count>=max_bytes || (count>=min_bytes && iszero(rolling & mask)))
             source = Vector{UInt8}(@view bytes[first:i])
             # The raw receipt remains independently addressable. This choice
             # controls the physical representation read by cognitive recovery.
@@ -789,6 +836,9 @@ end
 
 function read_cognitive_owner(store,owner)
     owner isa String && return read_blob(store,owner)
+    if owner["codec"]==COGNITIVE_PACK
+        return JSON.json(Vector{UInt8},read_cognitive_page(store,owner))
+    end
     owner["codec"] in ("zlib-gear-v1","gear-v2") || error("Unsupported cognitive owner encoding")
     raw = owner["codec"]=="gear-v2" ? Set{Int}(owner["raw_chunks"]) : Set{Int}()
     all(i->1<=i<=length(owner["chunks"]),raw) || error("Invalid raw cognitive chunk position")
@@ -801,6 +851,8 @@ function read_cognitive_owner(store,owner)
         error("Cognitive owner identity mismatch")
     return bytes
 end
+
+include("CognitivePages.jl")
 
 """Bind the completed source prefix and any unfinished source work to the epoch."""
 function source_watermarks!(store,event,phase,previous,parent)
@@ -1068,12 +1120,7 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             packed = cognitive_duration(()->pack_cognition(owners;store,epoch,stable_owners=stable),metrics,"walk_and_evidence_refs_ns")
             changed = copy(epoch.dirty)
             pages = copy(epoch.pages)
-            for page in changed
-                start = 1+(page-1)*epoch.page_nodes
-                stop = min(page*epoch.page_nodes,length(epoch.nodes))
-                bytes = cognitive_duration(()->codeunits(JSON.json(@view epoch.nodes[start:stop])),metrics,"encode_nodes_ns")
-                pages[page] = write_cognitive_owner(store,bytes;metrics)
-            end
+            storage = publish_cognitive_pages!(pages,epoch,store,changed,metrics)
             count = cld(length(epoch.nodes),epoch.page_nodes)
             all(i->haskey(pages,i),1:count) || error("Missing cognitive node page")
             type_ref=length(epoch.types)==epoch.saved_types ? epoch.types_ref : write_blob(store,codeunits(JSON.json(epoch.types)))
@@ -1083,7 +1130,7 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
                 sequence=event["sequence"],response=event["response_blob"],build,graph,response_refs,
                 source_watermarks=sources,cognitive_progress=progress,
                 changes=(;phase,writers=isnothing(INTERVENTION_WRITES[]) ? nothing : sort!(string.(collect(INTERVENTION_WRITES[]))),examined=packed.examined,sealed=packed.sealed,reachable=packed.reachable,
-                    changed_pages=collect(changed),reused_pages=count-length(changed)))
+                    changed_pages=collect(changed),reused_pages=count-length(changed),storage,packed.unchanged_vectors,packed.first_visits))
             parent_timing=parent_checkpoint_timing(epoch,parent)
             isnothing(parent_timing) || (manifest=merge(manifest,(;parent_timing)))
             release=isnothing(tx) ? nothing : knowledge_release(owners,tx,previous)
@@ -1109,6 +1156,9 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             isnothing(tx) || (tx.base=copy(tx.head))
             epoch.parent=digest
             epoch.pages=pages
+            for page in changed
+                (pages[page] isa AbstractDict && haskey(pages[page],"base")) || delete!(epoch.replacements,page)
+            end
             epoch.types_ref,epoch.saved_types=type_ref,length(epoch.types)
             metrics["total_before_publication_ns"]=timing.total_before_publication_ns
             epoch.metrics=metrics
@@ -1122,8 +1172,9 @@ function unpack_epoch_graph(store,graph;epoch=nothing)
     n,width = graph["nodes"],graph["page_size"]
     valid_cognitive_page_width(width) && length(graph["pages"])==cld(n,width) || error("Invalid cognitive page directory")
     nodes = Any[]
-    for page in graph["pages"]
-        rows = parse_json(String(read_cognitive_owner(store,page)))
+    blocks=Dict{Tuple{String,Bool},Vector{UInt8}}()
+    for (i,page) in enumerate(graph["pages"])
+        rows = read_cognitive_page(store,page;blocks,epoch,page_number=i)
         length(rows)==min(width,n-length(nodes)) || error("Truncated cognitive object page")
         append!(nodes,rows)
     end
@@ -1198,6 +1249,10 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             count_version isa Int && count_version in (0,1) &&
                 get(ticket.decision_record,"count_expression_reads_version",0)===count_version ||
                 error("Recovered count source protocol differs from the public decision")
+            capability=get(record,"source_capability_version",0)
+            capability isa Int && capability in (0,1) &&
+                get(ticket.decision_record,"source_capability_version",0)===capability ||
+                error("Recovered source capability differs from the public decision")
             replication=get(record,"spatial_replication_version",0)
             replication isa Int && replication in (0,1) &&
                 get(ticket.decision_record,"spatial_replication_version",0)===replication ||

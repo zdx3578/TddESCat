@@ -23,7 +23,7 @@ def source_label(origins, problematic, fallback):
     return "+".join(sorted(labels))
 
 
-def readers(public, row, decision):
+def readers(public, row, decision, *, projections=None):
     evidence = row["evidence"]
     epoch = json.loads(public_blob(public, evidence["dispatch"]))
     if (epoch["event"] != row["before"] or epoch["changes"]["phase"] != "dispatch"
@@ -51,13 +51,22 @@ def readers(public, row, decision):
         part, = graph.vector(choice["fragments"])
         effect = graph.struct(model, "EffectModel", 11)
         lineage = {}
-        portfolio, images = count_image_reads(graph, effect, graph.named(part), lineage=lineage)
+        isolated = {} if decision.get("source_capability_version") == 1 or projections is not None else None
+        portfolio, images = count_image_reads(graph, effect, graph.named(part), lineage=lineage, singletons=isolated)
         bases = graph.value(choice["count_bases"])
-        check_count_sources(rule[4], bases, claims, portfolio, images)
+        check_count_sources(rule[4], bases, claims, portfolio, images,
+                            singletons=isolated if decision.get("source_capability_version") == 1 else None)
         outer = {r["predicate"]: set(r["reads"]) for r in bases}
         for q in claims:
             base = outer[q["predicate"]]
-            yield q, base | portfolio, dict(lineage[digest(q["expression"])], outer=base)
+            key = digest(q["expression"])
+            origin = dict(lineage[key], outer=base)
+            if isolated is not None and key in isolated and not q["relation_reads"]:
+                if projections is not None:
+                    projections[q["query_ref"]] = (base | images[key], base | isolated[key])
+                if decision.get("source_capability_version") == 1:
+                    origin.pop("calibration", None)
+            yield q, base | portfolio, origin
     if next(declarations, None) is not None:
         raise ValueError("Unaccounted declarations")
 
@@ -110,7 +119,8 @@ def explain(public, actions, boundaries):
         decision = json.loads(verified_bytes(public, name, evidence["decision_sha256"]))
         if decision.get("count_expression_reads_version") != 1:
             raise ValueError("Formula-level evidence not recorded")
-        group = (decision.get("repeat_confirmation") or {}).get("group", event)
+        check = json.loads(verified_bytes(public, Path("checks") / name.name, evidence["check_sha256"]))
+        group = check["coverage"]["confirmation_group"]
         direct, broad, changes, unknown, overlaps = (Counter() for _ in range(5))
         sources = ActionSources(groups, group)
         narrower = factored = 0

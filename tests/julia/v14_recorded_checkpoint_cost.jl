@@ -79,7 +79,7 @@ end
 function cloned_writer(ep)
     return T.CognitiveEpoch(ep.parent,ep.page_nodes,copy(ep.objects),copy(ep.nodes),copy.(ep.edges),copy(ep.free),
                             copy(ep.types),copy(ep.type_ids),ep.saved_types,ep.types_ref,copy(ep.pages),
-                            copy(ep.dirty),copy(ep.metrics),ReentrantLock())
+                            copy(ep.dirty),deepcopy(ep.replacements),copy(ep.metrics),ReentrantLock())
 end
 function clock_report(raw)
     return Dict(k=>(;calls=v[1],elapsed_ns=v[2],cpu_ns=v[3],input_bytes=v[4]) for (k,v) in raw)

@@ -503,7 +503,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut session = Session::new();
     let mut output = io::stdout().lock();
     for line in io::stdin().lock().lines() {
-        serde_json::to_writer(&mut output, &request(&mut session, &line?))?;
+        let line = line?;
+        let started = std::time::Instant::now();
+        let mut result = request(&mut session, &line);
+        // Transport metadata never enters the signed input or the returned value.
+        result["service_ns"] = Value::from(started.elapsed().as_nanos() as u64);
+        serde_json::to_writer(&mut output, &result)?;
         writeln!(output)?;
         output.flush()?;
     }

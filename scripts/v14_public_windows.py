@@ -143,6 +143,7 @@ def original_run_status(public):
     supervision = json.loads(raw)
     fields = ("state", "execution_mode", "reason", "launch_mode", "code",
               "solver_source_sha256", "learning_build", "implementation_commit", "codex_feedback",
+              "introspection", "introspection_log",
               "implementation_status", "config_sha256", "native_access_sha256", "arc_source_sha256")
     status = {key: supervision[key] for key in fields if key in supervision}
     status["launch_identity"] = original_launch_identity(public, supervision)
@@ -900,6 +901,10 @@ def public_action_window_report(public, audit_game):
         actions = report["windows"][-1]["actions"]
         window = window_identity(game or common["startup"]["game"], actions[0]["event"], actions[-1]["event"])
         report["ingestion_failure_audit"] = audit_recorded_ingestion_failure(root, window)
+    if complete and (root/"agent.toml").is_file():
+        from tddesc_tools.deep_review import terminal_review
+        if (review := terminal_review(root, report)) is not None:
+            report["introspection"] = review
     return report
 
 
@@ -1185,6 +1190,8 @@ def verify_capture_windows(capture, audit_game, *, compact=False, include_compac
     if version >= 5 and summary["unverified_questions"]:
         raise ValueError("Terminal diagnosis contains unverified question settlements")
     completeness = verify_terminal_diagnoses(report, version) if version else None
+    if completeness and "introspection" in report:
+        completeness["introspection"] = report["introspection"]
     actions = [r for group in groups for r in group["actions"]]
     ordered = sorted([*actions, *report["confirmed_resets"]], key=lambda r: r["sequence"])
     if len(ordered) != len(capture["receipts"]) or len({r["sequence"] for r in ordered}) != len(ordered):

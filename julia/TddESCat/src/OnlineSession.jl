@@ -616,9 +616,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     residual_omission_queries=Set(c.residual_omission_probe.query for c in arbitration.contracts if hasproperty(c,:residual_omission_probe))
     track_joint=get(ticket,:track_joint_validation,false)
+    execution_stage!("settle_queries")
+    capability=get(decision_record,"source_capability_version",0)
+    capability===0 || capability===1 || error("Unsupported source capability version")
+    source_groups=capability==1 ? receipt_sources(confirmations.seen,effects.event_id) : confirmations.seen
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;track_joint,
         learn=!frozen,boundary,before_frame=sample.before,original_program_outputs,sequence=event["sequence"],joint_output_gains,
-        dependency_updates=effect_updates,learning_changes,confirmation_groups=confirmations.seen,typed_control_gains,
+        dependency_updates=effect_updates,learning_changes,confirmation_groups=source_groups,typed_control_gains,
         residual_omission_queries,remember_residual_omissions=get(ticket,:residual_omission_experiments,false),
         joint_control_receipt=get(ticket,:joint_control_receipt,false),joint_goal_plans=get(ticket,:joint_goal_plans,false))
     typed_control_validations=settle_typed_control_validations(arbitration.contracts,item.forecasts,query_checks,
@@ -1332,6 +1336,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         status=receipt==request["receipt"] ? "same_public_response" : "different_public_response"
         check_record["window_history_feedback"]=(;id=request["id"],window=request["window"],context,receipt,status)
     end
+    execution_stage!("persist_check")
+    if source_groups isa ReceiptSources
+        source_groups.requests==length(query_checks) || error("Source coverage lost a claim")
+        check_record["source_independence"]=source_independence_record(source_groups)
+    end
     check_path = store_path(store,"checks",id * ".json")
     stored=pack_effect_verdicts(query_checks,check_record["coverage"]["queries"])
     wire=stored===query_checks ? check_record :
@@ -1483,7 +1492,9 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     current = merge(state,Base.structdiff(settled,(;entry=nothing)))
     work = (;stage=:source_semantics,event=event["event_id"],before=event["before_ref"],
         response=event["response_blob"],ticket,frozen,required_endpoints=fit.required_endpoints,fit,failure=nothing)
+    execution_stage!("source_checkpoint")
     save_intervention_work!(resulting,current,work,commit)
+    execution_stage!("fit_and_commit")
     resume_intervention_semantics!(store,before,resulting,current,work;commit,
         limit=get(config.execution,"required_cognition_seconds",nothing),defer=remaining>0)
     return settled
@@ -1747,7 +1758,9 @@ function dispatch_recorded_action!(rec,before_ref,action;prediction=nothing,deci
     end
     args=action["id"]==6 ? (x=action["x"],y=action["y"]) : (;)
     start=time_ns()
+    execution_stage!("public_roundtrip")
     command=submit_action!(rec,action["id"];args...,prediction,decision_sha256=recorded_digest)
+    execution_stage!("validate_receipt")
     elapsed=(time_ns()-start)/1e9
     resulting=if command["completion"]=="confirmed"
         event=read_json(store_path(rec.store,"events",rec.before_ref * ".json"))
@@ -1779,6 +1792,7 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
             error("An isolated action would interrupt a continuation")
     end
     check_served_contracts(ticket.arbitration.served,ticket.arbitration.contracts,action,entry.event["event_id"])
+    execution_stage!("verify_ticket")
     (;command,resulting,elapsed)=dispatch_recorded_action!(rec,entry.event["event_id"],action;
         prediction,decision_sha256=ticket.decision_sha256)
     if isnothing(resulting)
@@ -1788,6 +1802,7 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
     end
     # A receipt is required before ingestion. Avoid compiling its transitive
     # fitting and repair methods on the pre-dispatch path of every ticket type.
+    execution_stage!("ingest")
     return Base.invokelatest(settle_confirmed_intervention!,rec.store,entry,resulting,state,ticket,config,responses,backends;
         frozen,remaining=remaining_public_actions(rec),elapsed,commit)
 end
@@ -1801,6 +1816,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     revalidate_output_head=get(session_contract,"typed_output_revalidation_version",0)>=2
     relevance=get(session_contract,"numeric_relevance_version",0)
     relevance===0 || relevance===1 || error("Unsupported numeric relevance version")
+    source_version=get(session_contract,"source_capability_version",0)
+    source_version===0 || (source_version===1 && get(session_contract,"confirmation_source_version",0)===1) ||
+        error("Source capability requires a strict confirmation ledger")
     count_version=get(session_contract,"count_expression_reads_version",0)
     relevance==1 && count_version!=1 && error("Numeric relevance requires per-expression evidence")
     count_version===0 || count_version===1 || error("Unsupported count expression read version")
@@ -1818,6 +1836,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     return Base.ScopedValues.with(OPERATION_RECEIPTS=>capture,REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head,
                                   NUMERIC_GUARD_COVER=>(numeric_guard_version==1),
                                   COUNT_EXPRESSION_READS=>(count_version==1),
+                                  COUNT_SINGLETON_SOURCES=>(source_version==1),
                                   NUMERIC_RELEVANCE=>(relevance==1),
                                   GUARD_REPAIR_COVER=>(repair_cover_version==1),
                                   GUARD_ATTRIBUTION=>(guard_attribution_version==1),

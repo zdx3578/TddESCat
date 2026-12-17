@@ -129,7 +129,15 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
     stage=PHYSICAL_STAGE[]
     calls=FACTOR_COST_CALLS[]
     started=sampled || !isnothing(stage) || !isnothing(calls) ? time_ns() : UInt64(0)
-    response = lock(worker.lock) do
+    trace=ACTIVE_EXECUTION[]
+    marks=isnothing(trace) ? nothing : zeros(UInt64,7)
+    isnothing(trace) || (marks[1]=time_ns())
+    request_number=nothing
+    service_ns=nothing
+    terminal="failed"
+    response = try
+      answer=lock(worker.lock) do
+        isnothing(trace) || (marks[2]=time_ns())
         scope = compute_scope(snapshot,operation,nothing)
         worker.available || return unavailable_computation("invalidated",scope,"worker generation is closed")
         if !isnothing(worker.capabilities) && operation ∉ worker.capabilities["operations"]
@@ -137,6 +145,7 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
         end
         worker.request_id += 1
         id = worker.request_id
+        request_number=id
         scope["request_id"] = id
         input = isnothing(payload) ? Dict{String,Any}() : parse_json(JSON.json(payload))
         merge!(scope,Dict("backend_pin"=>worker.pin,"input_digest"=>compute_digest(input),
@@ -144,10 +153,17 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
         body = copy(scope)
         isnothing(payload) || (body["payload"] = input)
         try
-            write(worker.process,JSON.json(body),'\n')
+            encoded=JSON.json(body)
+            isnothing(trace) || (marks[3]=time_ns())
+            write(worker.process,encoded,'\n')
             flush(worker.process)
+            isnothing(trace) || (marks[4]=time_ns())
             eof(worker.process) && error("Compute worker exited")
-            result = parse_json(readline(worker.process))
+            line=readline(worker.process)
+            isnothing(trace) || (marks[5]=time_ns())
+            result = parse_json(line)
+            isnothing(trace) || (marks[6]=time_ns())
+            service_ns=get(result,"service_ns",nothing)
             result["protocol"] == COMPUTE_PROTOCOL && result["request_id"] == id &&
                 result["snapshot"] == snapshot || error("Compute response identity mismatch")
             (@atomic worker.available) || return unavailable_computation("invalidated",scope,"worker generation was closed")
@@ -156,6 +172,7 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
                 expected = [Dict("field"=>k,"sha256"=>compute_digest(input[k])) for k in sort!(collect(keys(input)))]
                 decoded.read_dependencies == expected || error("Worker read set differs from frozen inputs")
             end
+            isnothing(trace) || (marks[7]=time_ns())
             return decoded
         catch e
             e isa InterruptException && rethrow()
@@ -163,6 +180,14 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
             @atomic worker.available = false
             return unavailable_computation("failed",scope,sprint(showerror,e))
         end
+      end
+      terminal=answer.execution_status
+      answer
+    catch ex
+        ex isa InterruptException && (terminal="cancelled")
+        rethrow()
+    finally
+        isnothing(trace) || bridge_work!(trace,worker.generation,operation,terminal,request_number,marks,service_ns)
     end
     isnothing(stage) || (stage.bridge+=Int(time_ns()-started))
     if !isnothing(calls)
@@ -233,6 +258,8 @@ function with_compute(f,config)
             shutdown_grace = get(config.execution,"compute_shutdown_grace_seconds",2.0)
             commands = Dict{String,Cmd}()
             for (name,path) in config.compute
+                name in ("solver_python","circuit_python","factor_kernel") ||
+                    error("Undeclared compute backend: $name")
                 command = if endswith(name,"_python")
                     get!(commands,path) do
                         native_compute_worker_command(path)

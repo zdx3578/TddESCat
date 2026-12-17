@@ -5,37 +5,12 @@ frontier supplies the training domain, including its insertion order. This
 cannot show that every eligible public trial was offered to that frontier.
 """
 from collections import Counter, defaultdict
-from hashlib import sha256
 import json
-import zlib
 
 from scripts.v14_public_prefix import committed_action_verdicts, inspect_ledger_work, public_blob
-from scripts.v18_numeric_cover import require, term_proofs
+from scripts.v18_numeric_cover import require, singleton_guard_columns, term_proofs
+from scripts.v19_cognitive_pages import decoded_page
 from tests.bench.v14_numeric_process import digest
-
-
-def decoded_page(descriptor, blob):
-    """Read one content-addressed page of the original cognitive graph."""
-    if isinstance(descriptor, str):
-        return json.loads(blob(descriptor))
-    codec, parts = descriptor["codec"], descriptor["chunks"]
-    raw = descriptor.get("raw_chunks", [])
-    require(codec in ("gear-v2", "zlib-gear-v1") and (not raw or codec == "gear-v2") and
-            all(type(i) is int and 1 <= i <= len(parts) for i in raw) and len(set(raw)) == len(raw),
-            "Invalid cognitive chunk directory")
-    plain = set(raw)
-    data = bytearray()
-    for i, ref in enumerate(parts, 1):
-        piece = blob(ref)
-        if i not in plain:
-            decoder = zlib.decompressobj()
-            piece = decoder.decompress(piece, 1_048_577)
-            require(decoder.eof and not decoder.unused_data, "Incomplete or oversized cognitive chunk")
-        require(len(piece) <= 1_048_576, "Oversized cognitive chunk")
-        data.extend(piece)
-    require(len(data) == descriptor["bytes"] and sha256(data).hexdigest() == descriptor["sha256"],
-            "Cognitive dispatch page changed")
-    return json.loads(data)
 
 
 class DispatchGraph:
@@ -52,6 +27,7 @@ class DispatchGraph:
         # different orders. A graph belongs to exactly one sealed dispatch.
         # Decode each touched page once, then discard it with this graph.
         self.pages = {}
+        self.blocks = {}
         self.visited = set()
         self.decodes = 0
 
@@ -61,7 +37,7 @@ class DispatchGraph:
         number = ref[1]
         page, slot = divmod(number - 1, self.width)
         if page not in self.pages:
-            rows = decoded_page(self.directory[page], self.blob)
+            rows = decoded_page(self.directory[page], self.blob, self.blocks)
             require(isinstance(rows, list) and len(rows) == min(self.width, self.size - page * self.width),
                     "Wrong dispatch page length")
             self.pages[page] = rows
@@ -376,7 +352,7 @@ def relevance_counts(language, slots, literals, states):
                 historical_literals=len(recorded - contrasts))
 
 
-def count_image_reads(view, effect, fragment, *, lineage=None):
+def count_image_reads(view, effect, fragment, *, lineage=None, singletons=None):
     """Rebuild each formula's inputs from its assessed rows, guard and role definitions."""
     frontier = view.struct(effect[9], "ScalarFrontier", 15)
     language = view.value(frontier[14])
@@ -406,7 +382,16 @@ def count_image_reads(view, effect, fragment, *, lineage=None):
         roles = set(expr["ports"]) | {name for name, _ in expr["guard"]}
         proof = claim.get("numeric_cover")
         if proof is not None and next(iter(rows.values()))["guard_input"]["instance"] == current:
-            roles.update(name for name, _ in view.value(view.named(proof)["literals"]))
+            published = view.named(proof)
+            literals = view.value(published["literals"])
+            roles.update(name for name, _ in literals)
+            if singletons is not None and singleton_guard_columns(expr, literals, language):
+                # Direct replay needs all historical rows and the definitions
+                # of the columns used, regardless of calibration aliases.
+                direct = {r for row in rows.values() for r in row["reads"]}
+                for role in roles & language.keys():
+                    direct.update(language[role]["reads"])
+                singletons[key] = direct
             for row in rows.values():
                 reads.update(row["reads"])
                 if origins is not None:
@@ -431,7 +416,7 @@ def count_image_reads(view, effect, fragment, *, lineage=None):
     return portfolio, checked
 
 
-def check_count_sources(training, bases, claims, portfolio, images):
+def check_count_sources(training, bases, claims, portfolio, images, *, singletons=None):
     sources = {}
     for item in bases:
         refs = set(item["reads"])
@@ -440,7 +425,11 @@ def check_count_sources(training, bases, claims, portfolio, images):
     separated = 0
     for q in claims:
         base = sources.get(q["predicate"])
-        refs = images.get(digest(q["expression"]))
+        expression = digest(q["expression"])
+        refs = images.get(expression)
+        if singletons is not None and not q["relation_reads"] and expression in singletons:
+            require(singletons[expression] <= refs, "Count source projection introduced a foreign event")
+            refs = singletons[expression]
         require(base and refs and all(set(r.get("method_reads", ())) <= base for r in q["relation_reads"])
                 and len(set(q["reads"])) == len(q["reads"]) and set(q["reads"]) == base | refs,
                 "Count claim did not use its frozen predicate and expression sources")
@@ -552,9 +541,10 @@ class NumericDispatchAudit:
                                                                    "competing_joint_outputs"))
                     require(eligible == (bases is not None), "Count predicate source envelope missing or misapplied")
                     if eligible:
-                        portfolio, images = count_image_reads(view, effect, view.named(part))
+                        isolated = {} if decision.get("source_capability_version") == 1 else None
+                        portfolio, images = count_image_reads(view, effect, view.named(part), singletons=isolated)
                         self.counts["separated_count_reads"] += check_count_sources(
-                            rule[4], bases, claims, portfolio, images)
+                            rule[4], bases, claims, portfolio, images, singletons=isolated)
                         self.counts["audited_count_reads"] += len(claims)
                 if part is None or effect[9] is None or effect[10] is not None:
                     continue

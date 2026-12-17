@@ -43,6 +43,15 @@ root = normpath(joinpath(@__DIR__, "../.."))
         end
         write(path, base * "\nunknown_field = 1\n")
         @test_throws ArgumentError load_run_config(path)
+        settings = "\n[introspection]\nresident_workers=1\nmax_workers=2\nreview_seconds=30\nmax_gap_seconds=8\ncatchup_seconds=60\n"
+        write(path, base * settings)
+        @test load_run_config(path).run_name == load_run_config(joinpath(root, "config/bench_agent.toml")).run_name
+        for change in ("resident_workers=1"=>"resident_workers=3", "review_seconds=30"=>"review_seconds=true",
+                       "max_gap_seconds=8"=>"max_gap_seconds=0", "max_workers=2"=>"max_workers=1.0",
+                       "catchup_seconds=60"=>"extra=1", "catchup_seconds=60"=>"catchup_seconds=60\nextra=1")
+            write(path, base * replace(settings,change))
+            @test_throws ArgumentError load_run_config(path)
+        end
     end
     @test TddESCat.circuit_change_process(cfg)===nothing
     mktempdir() do folder

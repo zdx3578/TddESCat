@@ -207,7 +207,15 @@ def checked_role_reads(role, event, receipt, check_at, groups):
     return reads
 
 
-def checked_consumers(queries, proof, scope, operand, state, event, frozen, reads):
+def singleton_guard_columns(expr, literals, language):
+    if len(literals) != 1 or literals != expr["guard"]:
+        return False
+    raw = set(language) | {f"component-count/color/{i}" for i in range(16)}
+    features = {"value", "command", "previous-public-action", "role-members", "selected-member"}
+    return literals[0][0] in raw | features and set(expr["ports"]) <= raw | {""}
+
+
+def checked_consumers(queries, proof, scope, operand, state, event, frozen, reads, *, singleton=None):
     expression = proof["expression"]
     features = state["features"]
     atoms = [features[name] == value if name in features else None for name, value in expression["guard"]]
@@ -235,8 +243,9 @@ def checked_consumers(queries, proof, scope, operand, state, event, frozen, read
             "holds", "value", "channel", "guard", "semantics", "context", "definition_version",
             "semantic_digest", "qualification", "port", "before_ref", "window", "phase",
             "numeric_scope", "expression", "definition_reads")), "Scalar guard is absent from the frozen claim")
+        needed = singleton if singleton is not None and not q["relation_reads"] else reads
         require(digest(q["value"]) == digest(value) and parents <= set(q["definition_reads"]) and
-                reads <= set(q["reads"]), "Scalar guard changed its value or omitted a source")
+                needed <= set(q["reads"]), "Scalar guard changed its value or omitted a source")
         if None in atoms:
             require(q["guard"] != "proven" and q["holds"] is not True,
                     "Unknown scalar condition was treated as proven")
@@ -307,6 +316,13 @@ def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, ve
         for proof in proofs:
             expr = proof["expression"]
             reads = root.copy()
+            source = scope["source"]
+            singleton = None
+            if (decision.get("source_capability_version") == 1 and scope["family"] == "count"
+                    and source["include_displays"] and not source["exclusions"]
+                    and proof["path"] == "singleton"
+                    and singleton_guard_columns(expr, proof["literals"], scope["language"])):
+                singleton = {ref for row in rows for ref in row["reads"]}
             for name in [*expr["ports"], *(k for k, _ in proof["literals"])]:
                 role = scope["language"].get(name)
                 if role is not None:
@@ -314,8 +330,11 @@ def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, ve
                     if identity not in roles:
                         roles[identity] = checked_role_reads(role, event, receipt, check_at, groups)
                     reads.update(roles[identity])
+                    if singleton is not None:
+                        singleton.update(roles[identity])
             require(reads <= set(prediction["event_reads"]), "Frozen scalar prediction omitted a guard dependency")
-            uses = checked_consumers(consumers[digest(expr)], proof, scope, operand, state, event, frozen, reads)
+            uses = checked_consumers(consumers[digest(expr)], proof, scope, operand, state, event, frozen, reads,
+                                     singleton=singleton)
             results.append(dict(event=event["event_id"], scope=key, reads=sorted(reads),
                                 training=[r["event"] for r in rows], **proof, **uses))
     return results

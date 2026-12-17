@@ -12535,6 +12535,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     numeric_revisions = NumericRevisions() if closure_session.get("distinction_cover_version") else None
     from scripts.v18_scalar_work import checked_scalar_work
     from scripts.v18_numeric_cover import checked_numeric_covers
+    from scripts.v19_source_capability import check_source_capability
     from scripts.v18_numeric_consumers import declared_scalar_inputs, measured_consumers
     prefix_version = closure_session.get("projected_prefix_version", 0)
     repair_version = closure_session.get("guard_repair_cover_version", 0)
@@ -12946,6 +12947,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 if replay_groups is not None and check.get("repeat_confirmation") is not None:
                     # Only a checked receipt can supply evidence to a fresh read-only replay.
                     replay_groups[ref] = control_groups[ref]
+            check_source_capability(closure_session.get("source_capability_version", 0), control_groups,
+                                    ref, decision, check)
             query_obligations=decision.get("abstract_query_obligations")
             if query_obligations != check.get("abstract_query_obligations"):
                 raise ValueError("Receipt settlement changed the frozen abstraction queries")

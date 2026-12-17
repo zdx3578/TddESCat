@@ -779,6 +779,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
             ()
         end
         for (q,row) in zip(group.claims,group_checks)
+            confirmation_groups isa ReceiptSources && consume_source_declaration!(confirmation_groups,q.reads)
             status=row.status
             if learn && sequence>0 && !isnothing(confirmation_groups)
                 if isnothing(attribution)

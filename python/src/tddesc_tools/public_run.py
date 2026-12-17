@@ -24,6 +24,7 @@ from .run import julia_command, runtime_paths
 from .toolchain import REPOSITORY, configured_host_python, run_output_root
 from .storage import record_disk_usage
 from .resource_watch import watch_resources
+from .review_service import review_service, settings as review_settings
 from .stitch import build_identity, frozen_search_job, run_worker, verified_search_exit
 from .window_observer import notice_projection, watch_public_windows
 
@@ -512,6 +513,7 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
     runtime = runtime_paths(root)
     public = host_public(runtime, public)
     data = tomllib.loads(config.read_text(encoding="utf-8"))
+    review = review_settings(data)
     enforcement = data["execution"]["memory_enforcement"]
     if enforcement != "native_process":
         raise ValueError("Supervised runs require memory_enforcement=native_process")
@@ -597,6 +599,8 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
         "config_sha256": config_sha,
         "policy_sha256": policy_sha,
         "runtime_deadline": None,
+        "introspection": review,
+        "introspection_log": "introspection-" + uuid4().hex + ".jsonl" if review else None,
     }
     feedback = None
     if "codex_feedback" in data:
@@ -626,7 +630,9 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
         public_stream(public, public / ("recovery.log" if recovery else "solver.log"), "ab" if existing else "xb") as log,
         native_process(runtime, "solver", command, cwd=public, memory=solver_memory,
                        stdout=log, stderr=subprocess.STDOUT) as solver,
-        watch_resources(public.parent / "grade", os.getpid(), "supervisor", public=public),
+        watch_resources(public.parent / "grade", os.getpid(), "supervisor", public=public,
+                        max_gap=review["max_gap_seconds"] if review else None) as sampler,
+        review_service(public, review, sampler, state),
         watch_public_windows(public, atomic_json, recovered=existing, feedback=feedback) as windows,
     ):
         state["launcher_pid"] = solver.pid

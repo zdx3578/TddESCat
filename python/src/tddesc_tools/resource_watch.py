@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from statistics import median
 from threading import Event, Lock, Thread
-from time import monotonic, time_ns
+from time import monotonic, monotonic_ns, time_ns
 from uuid import uuid4
 
 MIB = 1024 * 1024
@@ -217,6 +217,38 @@ def query_metrics(decision):
     return metrics
 
 
+def checkpoint_reviews(examined, queries, total_ns, walk_ns, decision_seconds):
+    """Route measured pressure. A large interval isn't proof of waste."""
+    review = []
+    if walk_ns is not None:
+        if total_ns and walk_ns * 2 > total_ns and examined is not None and examined > queries:
+            review.append("inspect_reachable_checkpoint_owners")
+        if decision_seconds is not None and walk_ns > decision_seconds * 1e9:
+            review.append("inspect_walk_exceeding_decision")
+    return review
+
+
+def execution_tail(public):
+    """Read one complete observational line, even during a partial append."""
+    path = public / "learning/execution.jsonl"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as stream:
+        start = max(0, os.fstat(fd).st_size - 65536)
+        stream.seek(start)
+        lines = stream.read(65536).split(b"\n")[:-1]
+        if start:
+            lines = lines[1:]
+        if not lines:
+            if start:
+                raise ValueError("Missing complete execution line in tail")
+            return None
+        row = json.loads(lines[-1])
+    return {key: row[key] for key in ("generation", "command", "before", "stage", "monotonic_ns", "sequence")}
+
+
 class SolverPressure:
     """Visit every committed phase, including those between physical samples."""
     def __init__(self, public, write):
@@ -225,6 +257,7 @@ class SolverPressure:
         self.changes = Changes()
         self.timeouts = set()
         self.checked = set()
+        self.source = None
 
     def poll(self):
         from scripts.v14_public_prefix import public_blob, read_public_file
@@ -266,10 +299,21 @@ class SolverPressure:
             metrics[phase+".sealed.hits"] = changes["sealed"]
         timing = epoch.get("parent_timing")
         if timing and timing["manifest"] == self.head and self.phase:
+            if "publish_and_sync_ns" in timing:
+                metrics[self.phase+".publish_and_sync.checkpoint_seconds"] = timing["publish_and_sync_ns"] / 1e9
             metrics[self.phase+".checkpoint_seconds"] = timing["total_before_publication_ns"] / 1e9
             for stage, ns in timing.get("stages_ns", {}).items():
                 metrics[f"{self.phase}.{stage.removesuffix('_ns')}.checkpoint_seconds"] = ns / 1e9
             info["timed_parent"] = self.head
+            if self.phase == "source_semantics" and self.source:
+                previous, examined, queries, seconds = self.source
+                review = checkpoint_reviews(examined, queries, timing["total_before_publication_ns"],
+                                            timing.get("stages_ns", {}).get("walk_and_evidence_refs_ns"), seconds)
+                if review:
+                    self.write("alert", reason="checkpoint_pressure", timed_event=previous, review=review, **info)
+        elif self.head:
+            self.write("coverage_gap", unavailable=["parent_timing"], expected_parent=self.head, **info)
+        self.source = None
         for key, work in progress.get("open", {}).items():
             if (work.get("status") == "T" or work.get("first_timeout") or work.get("endpoint_timeout")):
                 if key not in self.timeouts:
@@ -284,6 +328,14 @@ class SolverPressure:
                     raise ValueError("Changed decision at resource observation")
                 decision = json.loads(raw)
                 metrics.update(query_metrics(decision))
+                info.update(command=cmd, before=receipt.get("before_ref"))
+                if "scalar_supplement" in decision:
+                    from scripts.v19_query_cost import supplement_pressure
+                    extra = supplement_pressure(decision)
+                    if extra:
+                        info["scalar_supplement"] = extra
+                        metrics["supplement.evaluation.operations"] = extra["physical"]["evaluations"]
+                        metrics["supplement.total.queries"] = extra["candidates"]["total"]
                 if "ranking.meter.reads" in metrics:
                     work = decision["scalar_work"]
                     info["ranking"] = dict(route=work["route"], physical=work["physical"],
@@ -294,6 +346,7 @@ class SolverPressure:
                 if "query_composition" in decision:
                     info["query_composition"] = decision["query_composition"]
                 metrics["action.decision_seconds"] = decision["decision_seconds"]
+                self.source = (event, changes.get("examined"), metrics["action.queries"], decision["decision_seconds"])
                 info["timing_seconds"] = decision.get("timing_seconds", {})
                 info["source"] = decision["task_arbitration"]["choice"]["source"]
         if phase == "settled" and event not in self.checked:
@@ -317,7 +370,7 @@ class SolverPressure:
 
 
 class ResourceWatch:
-    def __init__(self, pid, stream, *, interval, public):
+    def __init__(self, pid, stream, *, interval, public, max_gap=None):
         self.pid, self.stream, self.interval, self.public = pid, stream, interval, public
         self.start = self.last = self.progress = monotonic()
         self.previous, self.network = {}, None
@@ -328,6 +381,13 @@ class ResourceWatch:
         self.stop = Event()
         self.alerts = 0
         self.samples = 0
+        self.max_gap = max_gap if max_gap is not None else interval * 2
+        self.max_observed_gap = 0.
+        self.last_success = self.start
+        self.errors = self.gaps = 0
+        self.failure = None
+        self.activity = None
+        self.activity_at = self.start
         self.peaks = {}
         self.lock = Lock()
         self.pressure = SolverPressure(public, self.write) if public is not None else None
@@ -346,6 +406,7 @@ class ResourceWatch:
             try:
                 self.stream.write(json.dumps(row, separators=(",", ":")) + "\n")
             except OSError as exc:
+                self.failure = str(exc)
                 print("RESOURCE_MONITOR_ERROR", exc, file=sys.stderr, flush=True)
                 self.stop.set()
                 return
@@ -356,8 +417,6 @@ class ResourceWatch:
     def sample(self):
         now = monotonic()
         gap = now - self.last
-        if gap > 2 * self.interval:
-            self.write("alert", reason="sampling_gap", seconds=gap)
         self.last = now
         current, missing = process_tree(self.pid)
         io_detail = {}
@@ -392,6 +451,18 @@ class ResourceWatch:
             missing.add("host_gpu")
         if self.public is not None:
             self.checkpoints()
+            try:
+                stage = execution_tail(self.public)
+                if stage is not None:
+                    if self.activity != stage:
+                        self.activity, self.activity_at = stage, now
+                    age_ns = monotonic_ns() - stage["monotonic_ns"]
+                    if age_ns < 0:
+                        raise ValueError("Execution heartbeat clock differs from host monotonic clock")
+                    io_detail["execution"] = dict(stage, observed_unchanged_seconds=now-self.activity_at,
+                                                  activity_age_seconds=age_ns / 1e9)
+            except (OSError, KeyError, ValueError, TypeError):
+                missing.add("execution_heartbeat")
             # Observe only publication markers. No private game data or process arguments.
             stamp = []
             for file in ("events.jsonl", "learning/cognitive-current.json"):
@@ -402,13 +473,16 @@ class ResourceWatch:
             if self.stamp != stamp:
                 self.progress, self.next_stall, self.stamp = now, 60, stamp
             if now-self.progress >= self.next_stall:
-                self.write("alert", reason="no_new_receipt_or_checkpoint", seconds=now-self.progress)
+                self.write("alert", reason="no_new_receipt_or_checkpoint", seconds=now-self.progress,
+                           execution=io_detail.get("execution"), monitor_alive=True)
                 self.next_stall *= 2
-        self.samples += 1
         for key, value in values.items():
             self.peaks[key] = max(value, self.peaks.get(key, value))
         self.write("sample", interval_seconds=gap, processes=len(current), missing=sorted(missing),
                    io_accounting=io_detail, values=values)
+        if self.failure is None:
+            self.samples += 1
+            self.check_gap(monotonic())
         if missing - self.missing:
             self.write("coverage_gap", unavailable=sorted(missing-self.missing))
         self.missing = missing
@@ -417,6 +491,21 @@ class ResourceWatch:
             self.write("alert", reason="resource_change", changes=alerts, review=review_targets(alerts),
                        manifest=self.pressure.head if self.pressure else None)
 
+    def check_gap(self, now):
+        gap = now - self.last_success
+        self.max_observed_gap = max(gap, self.max_observed_gap)
+        if gap > self.max_gap:
+            self.gaps += 1
+            self.write("alert", reason="sampling_gap", seconds=gap)
+        self.last_success = now
+
+    def health(self):
+        age = monotonic() - self.last_success
+        return dict(samples=self.samples, errors=self.errors, gaps=self.gaps, age_seconds=age,
+                    max_observed_gap=max(self.max_observed_gap, age), output_failure=self.failure,
+                    status="inconclusive" if (self.failure or not self.samples or self.errors or self.gaps
+                                             or age > self.max_gap) else "observed")
+
     def run(self):
         while not self.stop.is_set():
             start = monotonic()
@@ -424,12 +513,13 @@ class ResourceWatch:
                 self.sample()
             except Exception as exc:
                 print("RESOURCE_MONITOR_ERROR", type(exc).__name__, str(exc), file=sys.stderr, flush=True)
-                return
+                self.errors += 1
+                self.write("coverage_gap", unavailable=["sampler"], error=type(exc).__name__, detail=str(exc))
             self.stop.wait(max(0, self.interval - (monotonic()-start)))
 
 
 @contextmanager
-def watch_resources(directory, pid, role, *, public=None, interval=2.0):
+def watch_resources(directory, pid, role, *, public=None, interval=2.0, max_gap=None):
     """Keep telemetry out of solver inputs. A missing sensor must not stop the child."""
     path = Path(directory) / f"resources-{role}-{uuid4().hex}.jsonl"
     try:
@@ -440,8 +530,9 @@ def watch_resources(directory, pid, role, *, public=None, interval=2.0):
         yield None
         return
     with stream:
-        watch = ResourceWatch(pid, stream, interval=interval, public=public)
-        watch.write("start", version=2, root=pid, role=role, interval=interval, platform=sys.platform,
+        watch = ResourceWatch(pid, stream, interval=interval, public=public, max_gap=max_gap)
+        watch.write("start", version=3, root=pid, role=role, interval=interval, platform=sys.platform,
+                    max_gap_seconds=watch.max_gap,
                     tree_io_scope="common task IDs and start ticks only, excluding inherited child I/O",
                     host_scope="all devices and interfaces including loopback", floors=FLOORS)
         thread = Thread(target=watch.run, name="resource-watch", daemon=True)
@@ -452,4 +543,5 @@ def watch_resources(directory, pid, role, *, public=None, interval=2.0):
             watch.stop.set()
             thread.join()
             watch.checkpoints()
-            watch.write("end", samples=watch.samples, alerts=watch.alerts, peaks=watch.peaks)
+            watch.write("end", samples=watch.samples, alerts=watch.alerts, peaks=watch.peaks,
+                        coverage=watch.health(), unsealed_timing=watch.pressure.head if watch.pressure else None)

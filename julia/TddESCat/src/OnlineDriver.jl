@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat:
+using ..TddESCat: ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,
     ProgramCursor, ProjectedState, PublicFrontier, PublicPreparation, RelationAgenda, RelationPredicate,
@@ -69,7 +69,23 @@ using ..TddESCat:
     typed_prediction_training_reader, unknown_truth, visual_exhaustion_proven, wait_worker,
     write_public_decision
 
-function run_online_recorded!(rec, entry, config, repo_root; session_contract,knowledge=OnlineKnowledge(), frozen=false,
+function run_online_recorded!(rec, entry, config, repo_root; session_contract, kwargs...)
+    get(session_contract,"execution_trace_version",0)==1 ||
+        return run_traced!(rec,entry,config,repo_root;session_contract,kwargs...)
+    Base.ScopedValues.with(ACTIVE_EXECUTION=>ExecutionTrace(rec.store)) do
+        execution_stage!("startup",rec)
+        try
+            result=run_traced!(rec,entry,config,repo_root;session_contract,kwargs...)
+            execution_stage!("closed")
+            result
+        catch err
+            execution_stage!(err isa InterruptException ? "cancelled" : "failed")
+            rethrow()
+        end
+    end
+end
+
+function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=OnlineKnowledge(), frozen=false,
                      visual_state=nothing, backends=Dict{String,ComputeWorker}(),restored=nothing)
     record_startup_point!()
     attempts = Dict{Tuple{Int,Int,Int},Int}()
@@ -287,6 +303,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
             else
+                execution_stage!("probe_checkpoint",rec)
                 checkpoint(entry,probe.ticket)
                 settled=dispatch_cognitive_action!(rec,entry,state,probe.ticket,probe.prediction,config,responses,backends;
                     frozen,commit=commit_intervention)
@@ -297,6 +314,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 limit=public_budget_available(rec) ? get(config.execution,"required_cognition_seconds",nothing) : nothing
                 resume_closed_source_fits!(rec.store,entry,current_state(),commit_intervention;
                     except=entry.event["event_id"],limit,interleave=public_budget_available(rec))
+                execution_stage!("ready")
                 ready_at=time_ns()
                 continue
             end
@@ -316,6 +334,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             end
             collect_history_model!(responses,rec.store,relations)
         end
+        execution_stage!("observation",rec)
         decision_started = time_ns()
         obs = rec.observation
         confirmation_origin = confirmations.pending
@@ -362,6 +381,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         object_probes = !isnothing(visual) && !composing && 6 in obs.available_actions
         knowledge.receipt.event != rec.before_ref &&
             error("Decision would consume a different grounded receipt")
+        execution_stage!("ranking")
         ranking_started = time_ns()
         next_effect_definition_prefix!()
         competition = (worker=get(backends,"factor_kernel",nothing),memo=factor_role_memo,
@@ -403,6 +423,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             click_binding_view(last(knowledge.receipt.frames),decision.enclosure) : nothing
         click_scene = object_probes ? intervention_scene(last(obs.frames),decision.groups) : NamedTuple[]
         isempty(decision.ranked) && break
+        execution_stage!("spatial")
         spatial_started = time_ns()
         item = first(decision.ranked)
         policy_note = nothing
@@ -514,6 +535,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 baseline_action=isnothing(spatial_choice) ? item.action : Dict("id"=>spatial_choice.id)
             end
         end
+        execution_stage!("programs")
         programs_started = time_ns()
         program_note = nothing
         program_forecast = nothing
@@ -659,6 +681,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 program_cursor = nothing
             end
         end
+        execution_stage!("arbitration")
         tasks_started = time_ns()
         interventions = if object_probes
             intervention_offers(intervention_memory,click_scene,obs,decision.ranked,attempts;
@@ -821,6 +844,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             coverage_service=coverage_service_version==1 && !frozen,experiment_deadline_version,spatial_start_version)
         arbitration = attach_phase_response(arbitration,phase_reader)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
+        execution_stage!("prediction")
         prediction_started = time_ns()
         selected = arbitration.choice
         if !isnothing(comparison) && selected.action != comparison.action
@@ -1157,6 +1181,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 "goal"=>"observed_condition_then_bound_effect","first"=>item.action,
                 "next"=>plan.target.action,"dependencies"=>plan.policy.dependencies)
         end
+        execution_stage!("seal")
         finished_decision = time_ns()
         timing_seconds = (observation=(ranking_started-decision_started)/1e9,
             action_ranking=(spatial_started-ranking_started)/1e9,
@@ -1563,6 +1588,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         action_object_stability_version==1 && (decision_record["action_object_stability_version"]=1)
         get(session_contract,"context_source_version",0)==1 && (decision_record["context_source_version"]=1)
         get(session_contract,"numeric_relevance_version",0)==1 && (decision_record["numeric_relevance_version"]=1)
+        get(session_contract,"source_capability_version",0)==1 && (decision_record["source_capability_version"]=1)
         get(session_contract,"count_expression_reads_version",0)==1 && (decision_record["count_expression_reads_version"]=1)
         replication_version==1 && (decision_record["spatial_replication_version"]=1)
         get(session_contract,"control_object_proof_version",0)==1 && (decision_record["control_object_proof_version"]=1)
@@ -1593,8 +1619,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         empty!(withdrawn_before_dispatch)
         scalar_work_version>0 && (decision_record["scalar_work"]=decision.scalar_work)
         meter_activation==3 && (decision_record["scalar_supplement"]=scalar_supplement)
+        execution_stage!("persist_decision")
         decision_digest = write_public_decision(rec.store,id * ".json",decision_record)
         stored_prediction=compact_effect_prediction(prediction,get(decision_record,"effect_declarations",()),decision_digest;claim_keys)
+        execution_stage!("ticket")
         receipt = receipt_dispatch_inputs(decision_record,decision_digest,rec.before_ref,prediction,arbitration.choice)
         cognitive_independence=nothing
         dispatch_scope=(;before=rec.before_ref,command=action_key(item.action),remaining,grants)
@@ -1622,6 +1650,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         if goal_selected && hasproperty(arbitration.goal_offer,:effect_cursor)
             ticket=merge(ticket,(;effect_cursor))
         end
+        execution_stage!("pre_dispatch_checkpoint")
         checkpoint(entry,ticket)
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,stored_prediction,config,responses,backends;
             frozen,commit=commit_intervention)
@@ -1630,6 +1659,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,
         spatial_origin,consumed_depth) = settled
         resume_closed_source_fits!(rec.store,entry,current_state(),commit_intervention;except=entry.event["event_id"])
+        execution_stage!("ready")
         ready_at = time_ns()
         if !frozen && isnothing(inflight)
             count_for_batch = config.learning["batch_confirmed_events"]
@@ -1770,6 +1800,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     end
     projection_scopes = frozen ? length(knowledge.projections.scopes) :
         persist_projection_scopes!(rec.store,knowledge.projections)
+    execution_stage!("final_checkpoint")
     checkpoint(entry;diagnosis_final=true)
     outcome = (; actions=count, publications, state=rec.observation.state, models=length(knowledge.active),
         levels_completed=rec.observation.levels_completed, win_levels=rec.observation.win_levels,
