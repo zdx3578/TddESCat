@@ -56,3 +56,20 @@ class TestGenerationDiagnosis(unittest.TestCase):
         self.check["source_independence"]["runs"].pop()
         with self.assertRaises(ValueError):
             self.read()
+
+    def test_frozen_forecast_must_precede_the_observed_balance(self):
+        self.decision["count_guard_plan_version"] = 1
+        with self.assertRaises(ValueError):
+            self.read()
+        forecast = dict(raw=12, attempted=6, probes=1, physical=1, preparation_ns=0)
+        self.demand.update(forecast=forecast, generation_ns=30)
+        self.assertEqual(self.read()["counts"]["absolute_error"],0)
+        for key, n in (("raw",10), ("attempted",10), ("physical",2), ("probes",0), ("preparation_ns",False)):
+            self.demand["forecast"] = dict(forecast,**{key:n})
+            with self.assertRaises(ValueError):
+                self.read()
+        self.demand.update(separated=None, deferred=[], representative=None,
+                           forecast=dict(forecast, raw=None, attempted=None, probes=0, physical=0))
+        observed = self.read()["counts"]
+        self.assertEqual(observed["unpredicted"],1)
+        self.assertNotIn("absolute_error",observed)

@@ -20,7 +20,7 @@ const COGNITIVE_TYPES = let
         RelationHistoryScope FrontierRoute FrontierBranchRoute InterventionMemory RelationSample RelationAgenda RelationProducer
         OutcomeRelationWitness RelationUseIndex TransitionMemory TransitionCandidate EndpointTransform
         EdgeTransform EdgeExpression SupportTransform JointSupportTransform SupportFrontier SupportRelationSearch EdgeDisplacement SlotTransfer TransitionCondition OutcomeIncidence
-        ScalarEffect ScalarProgram ScalarFrontier FrozenProofColumn ServiceRound InterventionClosure SpatialLearning ObservedMove MotionContext
+        ScalarEffect ScalarProgram ScalarFrontier FrozenProofColumn FrozenReadColumn ServiceRound InterventionClosure SpatialLearning ObservedMove MotionContext
         VisualControl VisualTransition VisualContact VisualStep VisualContinuation SceneMemory VisualField
         VisualValue VisualSite VisualMeterUse GoalSample ContactSample ContactGuard ContactFacts TileObservation
         LandmarkObservation BoundaryMotion MeterTransition MeterDynamics LearnedProgram ProgramCursor
@@ -412,6 +412,8 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     new_leaves,prior_matches=Ref(0),Ref(0)
     leaf_changes=Tuple{DataType,Any,Int}[]
     proof_references,proof_reuses,frozen_forecasts=Ref(0),Ref(0),Ref(0)
+    reader_actions=IdDict{Any,Nothing}()
+    retained_readers=Ref(0)
     inspected_state = !isnothing(epoch) && value isa NamedTuple && haskey(value,:run) &&
         value.run isa NamedTuple ? get(value.run,:state,nothing) : nothing
     first_visits = Dict{String,NamedTuple}()
@@ -460,11 +462,17 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             slot in seen && return Any["ref",slot]
             # Observations, historical samples, and owned receipt claims are sealed.
             # Scalar records cannot reach mutable owners, even if they carry strings.
-            if !full_walk && !isnothing(nodes[slot]) && (isbits(x) || frozen_suffix ||
-                    x isa Union{PublicObservation,PublicEffects,RelationSample,FrozenReceiptClaims,SharedReceiptClaims,CognitiveScalarRecord,FrozenProofColumn,FrozenNumericBody,FrozenNumericCover} ||
+            action=(!full_walk && !isnothing(nodes[slot]) && x isa NamedTuple{(:origin,:reads,:watches,:proofs)}) ?
+                frozen_reader_action(x) : nothing
+            if !full_walk && !isnothing(nodes[slot]) && (isbits(x) || frozen_suffix || !isnothing(action) ||
+                    x isa Union{PublicObservation,PublicEffects,RelationSample,FrozenReceiptClaims,SharedReceiptClaims,CognitiveScalarRecord,FrozenProofColumn,FrozenReadColumn,FrozenNumericBody,FrozenNumericCover} ||
                     x===dispatch_forecasts ||
                     !isnothing(stable_owners) && x in stable_owners)
                 x===dispatch_forecasts && slot ∉ reused && (frozen_forecasts[]+=length(x))
+                if !isnothing(action)
+                    reader_actions[action]=nothing
+                    slot ∉ reused && (retained_readers[]+=1)
+                end
                 push!(reused,slot)
                 sealed[] += 1
                 return Any["ref",slot]
@@ -531,6 +539,8 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             Any["scalar_work",[[pack(k[1]),pack(k[2])] for k in x]]
         elseif x isa FrozenProofColumn
             Any["proof_column",typeid(eltype(x)),[pack(v) for v in x]]
+        elseif x isa FrozenReadColumn
+            Any["read_column",typeid(eltype(x)),[pack(v) for v in x]]
         elseif x isa AbstractArray
             element = eltype(x)
             data = if element === UInt8 && !isnothing(store) && length(x) >= 256
@@ -594,6 +604,9 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     end
     root = pack(value)
     if !isnothing(epoch)
+        # The existing owner -> origin -> action edges survive. Visit each
+        # mutable action once, outside all owners, without adding a root edge.
+        foreach(pack,keys(reader_actions))
         private=finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots)
         # Packing already marked everything it visited. Only descendants of
         # the reused records can still be missing from the new root.
@@ -637,7 +650,8 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         incremental=(;new_slots=new_slots[],changed_slots=changed_slots[],
             new_leaf_slots=new_leaves[],new_leaf_prior_matches=prior_matches[],
             unchanged_slots=examined-new_slots[]-changed_slots[],full_walk,proof_references=proof_references[],
-            proof_reuses=proof_reuses[],dispatch_forecasts=frozen_forecasts[])
+            proof_reuses=proof_reuses[],dispatch_forecasts=frozen_forecasts[],
+            retained_readers=retained_readers[],reader_actions=length(reader_actions))
         return (;root,examined,sealed=sealed[],reachable=length(reachable),unchanged_vectors=unchanged_vectors[],first_visits,incremental)
     end
     return (;schema_version=1,types,nodes,root)
@@ -693,6 +707,10 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             length(entry)==3 && strict_integer(entry[2]) && entry[3] isa AbstractVector ||
                 error("Invalid immutable proof column")
             FrozenProofColumn{types[entry[2]]}(unpack(v) for v in entry[3])
+        elseif kind == "read_column"
+            length(entry)==3 && strict_integer(entry[2]) && entry[3] isa AbstractVector ||
+                error("Invalid receipt read column")
+            FrozenReadColumn{types[entry[2]]}(unpack(v) for v in entry[3])
         elseif kind == "array"
             element = types[entry[2]]
             dims = Tuple(Int.(entry[3]))
@@ -1399,7 +1417,7 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             relevance isa Int && relevance in (0,1) &&
                 get(ticket.decision_record,"numeric_relevance_version",0)===relevance ||
                 error("Recovered numerical grammar differs from the public decision")
-            for key in ("numeric_role_demand_version","count_branch_demand_version")
+            for key in ("numeric_role_demand_version","count_branch_demand_version","count_guard_plan_version")
                 flag=get(record,key,0)
                 (flag===0 || (flag===1 && relevance===1)) &&
                     get(ticket.decision_record,key,0)===flag || error("Recovered demand version mismatch for $key")

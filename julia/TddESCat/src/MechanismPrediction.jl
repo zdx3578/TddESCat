@@ -730,7 +730,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                                retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active),
                                output_domain=nothing,output_plans=Dict(),sequences=nothing,typed_control_sources=false,
                                prediction_training=nothing,project_declarations=false,activation=nothing,attempted=nothing,
-                               count_bases=nothing,demand=nothing)
+                               count_bases=nothing,demand=nothing,guard_work=nothing)
     parts, rule = selected.fragments, active.rule
     joint=selected.reason=="competing_joint_outputs"
     (active.condition.feasible || joint) && length(parts)==length(rule.effects) || return NamedTuple[]
@@ -827,8 +827,16 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
     end
     guards=guard_alternatives(active.condition.atoms)
     probe(g)=effect_guard_predictions(g,parts,frame,history;source,transients,parts=components,default)
-    evaluated=if !isnothing(demand) && length(ports)==1 && !partial && only(rule.effects).family==:count
-        count_branch_plan!(demand,only(ports),only(rule.effects),activation,digest,guards,active.condition,probe)
+    evaluated=forecast=nothing
+    started=zero(UInt64)
+    if !isnothing(demand) && length(ports)==1 && !partial && only(rule.effects).family==:count
+        if isnothing(guard_work)
+            evaluated=count_branch_plan!(demand,only(ports),only(rule.effects),activation,digest,guards,active.condition,probe)
+        else
+            evaluated,forecast=begin_count_plan!(guard_work,demand,only(ports),only(rule.effects),activation,
+                digest,guards,active.condition,probe,frame)
+            started=time_ns()
+        end
     end
     for (index,terms) in enumerate(guards)
         !isnothing(evaluated) && index>1 && !isempty(demand[].deferred) && continue
@@ -853,6 +861,12 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                     branch.truth,relation_reads,scope)
             end
         end
+    end
+    if !isnothing(forecast)
+        generation_ns=time_ns()-started
+        isnothing(forecast.attempted) || attempted[]==forecast.attempted ||
+            error("Count generation disagrees with its preflight")
+        demand[]=merge(demand[],(;forecast,generation_ns))
     end
     return queries isa ProjectedClaims && isempty(queries.programs) ? queries.bodies : queries
 end
@@ -1369,6 +1383,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         models = get(models_by_action,action["id"],no_models)
         activation=nothing
         ledger=meter_activation==3 && !isnothing(shared_work) ? NamedTuple[] : nothing
+        guard_work=COUNT_GUARD_PLAN[] && !isnothing(ledger) ? CountGuardWork() : nothing
         can_activate=meter_activation!=0 && !isnothing(shared_work) && isempty(pending_choices) && !isempty(meters)
         observed_click = action["id"] == 6 && any(model->!isnothing(model.rule.click),models) ?
             role_at_click(values.groups,(action["x"],action["y"]),frame_regions,click_bindings) : nothing
@@ -1411,7 +1426,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
                 version=version(model),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event,
                 typed_control_sources=!isnothing(confirmation_groups),prediction_training,
-                project_declarations=scalar_work_version==2,activation,attempted,demand)
+                project_declarations=scalar_work_version==2,activation,attempted,demand,guard_work)
             isnothing(ledger) || record_attempt!(ledger,version(model),claims,retired,activation,start,attempted[];demand)
             if !isnothing(qualified_state_history)
                 with_history(q) = merge(q,(;reads=union(q.reads,qualified_state_history.reads)))

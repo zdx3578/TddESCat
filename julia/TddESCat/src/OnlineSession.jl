@@ -1839,6 +1839,8 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     demand===0 || (demand===1 && relevance===1) || error("Unsupported role demand version")
     branch_demand===0 || (branch_demand===1 && relevance===1 && get(session_contract,"meter_activation_version",0)===3) ||
         error("Unsupported count branch demand version")
+    guard_plan=get(session_contract,"count_guard_plan_version",0)
+    guard_plan===0 || (guard_plan===1 && branch_demand===1) || error("Unsupported guard planning protocol")
     source_version=get(session_contract,"source_capability_version",0)
     source_version===0 || (source_version===1 && get(session_contract,"confirmation_source_version",0)===1) ||
         error("Source capability requires a strict confirmation ledger")
@@ -1864,6 +1866,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                                   NUMERIC_ROLE_DEMAND=>(demand==1),
                                   NUMERIC_TRIAL_PROJECTIONS=>(demand==1 ? IdDict{Any,Any}() : nothing),
                                   COUNT_BRANCH_DEMAND=>(branch_demand==1),
+                                  COUNT_GUARD_PLAN=>(guard_plan==1),
                                   GUARD_REPAIR_COVER=>(repair_cover_version==1),
                                   GUARD_ATTRIBUTION=>(guard_attribution_version==1),
                                   JOINT_COUNT_READS_VERSION=>joint_count_reads_version,

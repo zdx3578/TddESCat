@@ -2,7 +2,7 @@ import unittest
 
 from scripts.v19_count_demand_audit import (
     check_feedback, check_schedule, encoded, live_formulas, meter_extent,
-    proof_key, selected_attempts, verify_calibration, verify_guard_set, verify_predictions, verify_receipt,
+    proof_key, selected_attempts, verify_calibration, verify_guard_set, verify_predictions, verify_reads, verify_receipt,
 )
 from tests.bench.v14_numeric_process import binding_read, components, digest
 
@@ -53,6 +53,13 @@ class CountDemandAuditTests(unittest.TestCase):
         self.frame[2][5] = 3
         with self.assertRaisesRegex(ValueError, "Unproved"):
             run(self.demand, {}, components(self.frame))
+
+    def test_sources_belong_to_the_actual_dispatch_history(self):
+        prior = {"e1": {"sequence": 1}, "e2": {"sequence": 2}}
+        verify_reads(["e1", "e2"], {"e1"}, {"e1", "e2"}, prior)
+        for rows, history in ((["e1"], prior), (["e1", "e1", "e2"], prior), (["e1", "e2"], {"e1": {}})):
+            with self.assertRaisesRegex(ValueError, "evidence"):
+                verify_reads(rows, {"e1"}, {"e2"}, history)
 
     def test_display_projection_rejects_duplicates_missing_and_external_matches(self):
         bindings = [self.binding]

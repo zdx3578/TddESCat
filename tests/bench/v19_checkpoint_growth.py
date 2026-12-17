@@ -35,7 +35,7 @@ def children(row):
         if len(row[1]) == 2 and type(row[1][1]) is int:
             yield slot(row[1])
         columns = row[2],
-    elif kind in ("struct", "set", "proof_column"):
+    elif kind in ("struct", "set", "proof_column", "read_column"):
         columns = row[2],
     elif kind == "tuple":
         columns = row[1],
@@ -93,6 +93,7 @@ class Snapshot:
                     self.rows.append(row)
                     self.edges.append(None)
         self.live = set()
+        self.read_columns = set()
         pending = [self.root]
         while pending:
             j = pending.pop()
@@ -100,6 +101,8 @@ class Snapshot:
                 continue
             require(0 < j <= size and self.rows[j], "Reachable cognitive slot missing")
             self.live.add(j)
+            if self.rows[j][0] == "read_column":
+                self.read_columns.add(j)
             if self.edges[j] is None:
                 self.edges[j] = tuple(children(self.rows[j]))
             pending.extend(self.edges[j])
@@ -182,7 +185,8 @@ class Snapshot:
             authority = slot(ref)
             kind = self.value(self.field(authority, "origin"), "kind")
             kinds[kind[1] if isinstance(kind, list) else str(kind)] += 1
-            direct.update((src, name) for src in self.rows[self.field(authority, "reads")][3])
+            row = self.rows[self.field(authority, "reads")]
+            direct.update((src, name) for src in row[2 if row[0] == "read_column" else 3])
         # Plan edges can be independent of the published owner declarations.
         return dict(declarations=len(owners), by_origin=kinds, reader_keys=len(readers),
                     registered_reads=len(direct), reader_edges=len(backward),
@@ -195,7 +199,7 @@ class Snapshot:
             return "fields(" + ",".join(x[1] for x in r[1][:6]) + ")"
         if kind == "named":
             return "named(" + ",".join(self.names(j)[:6]) + ")"
-        if kind in ("array", "proof_column"):
+        if kind in ("array", "proof_column", "read_column"):
             t = self.types[r[1]]
             return kind + ":" + (t[1] if len(t) > 1 and isinstance(t[1], str) else t[0])
         return kind
@@ -293,6 +297,51 @@ def replay(old, new, full):
     if forecasts:
         stable.add(new.forecasts)
     rows = new.rows
+    closed, pending_close = set(), set()
+    actions, readers = set(), set()
+
+    def frozen(cell):
+        if cell is None or type(cell) in (int, bool, str):
+            return True
+        if not (k := slot(cell)):
+            return isinstance(cell, list) and len(cell) == 2 and cell[0] == "symbol"
+        if k in closed:
+            return True
+        require(k not in pending_close, "Cycle in a frozen read column")
+        row = rows[k]
+        if row[0] not in ("read_column", "named", "tuple"):
+            return False
+        pending_close.add(k)
+        valid = all(map(frozen, row[-1]))
+        pending_close.remove(k)
+        if valid:
+            closed.add(k)
+        return valid
+
+    def action_of_reader(j):
+        if new.names(j) != ("origin", "reads", "watches", "proofs"):
+            return 0
+        origin = new.field(j, "origin")
+        if new.value(origin, "kind") != ["symbol", "effect_adjudication"]:
+            return 0
+        for name, expected in (("reads", "String"), ("watches", "NamedTuple"), ("proofs", "String")):
+            col = rows[new.field(j, name)]
+            if col[0] != "read_column" or new.types[col[1]] != ["type", expected]:
+                return 0
+        action = new.field(origin, "action")
+        if not action or rows[action][0] != "dict" or any(type(v) is not int for _, v in rows[action][2]):
+            return 0
+        if new.types[rows[action][1]][2][0] != ["type", "String"]:
+            return 0
+        return action if all(frozen(new.value(origin, name)) for name in new.names(origin) if name != "action") else 0
+
+    for j in new.read_columns:
+        r = rows[j]
+        element = new.types[r[1]]
+        require((j not in prior or r is old.rows[j]) and element in (["type", "String"], ["type", "NamedTuple"])
+                and all(isinstance(v, str) if element[1] == "String"
+                        else slot(v) and rows[slot(v)][0] == "named" for v in r[2])
+                and frozen(["ref", j]), "Mutable or malformed receipt column")
 
     def atom(x):
         return (x is None or type(x) in (int, bool, str) or
@@ -327,7 +376,11 @@ def replay(old, new, full):
                 hits += 1
                 continue
             kind = new.kind(j)
-            immutable = kind in BITS or kind in SEALED or kind == "proof_column" or j in stable or j in suffixes
+            immutable = kind in BITS or kind in SEALED or kind in ("proof_column", "read_column") or j in stable or j in suffixes
+            if kind == "named" and (action := action_of_reader(j)):
+                readers.add(j)
+                actions.add(action)
+                immutable = True
             if kind == "named" and new.names(j) in (BODY, COVER):
                 key = "negatives" if new.names(j) == BODY else "selected"
                 immutable |= new.kind(new.field(j, key)) == "proof_column"
@@ -341,8 +394,16 @@ def replay(old, new, full):
                 vectors += 1
         seen.add(j)
         pending.extend(new.edges[j])
-    return seen, dict(sealed=hits, unchanged_vectors=vectors, proof_references=uses, proof_reuses=reused,
-                      dispatch_forecasts=forecasts if new.forecasts in skipped else 0)
+    # Mutable action maps have scalar values, hence no more references to traverse.
+    seen.update(actions)
+    counters = dict(sealed=hits, unchanged_vectors=vectors, proof_references=uses, proof_reuses=reused,
+                    dispatch_forecasts=forecasts if new.forecasts in skipped else 0)
+    inc = new.stats.get("incremental", {})
+    if readers or "retained_readers" in inc or "reader_actions" in inc:
+        require(natural(inc.get("retained_readers")) and natural(inc.get("reader_actions")),
+                "Missing receipt reader accounting")
+        counters.update(retained_readers=len(readers), reader_actions=len(actions))
+    return seen, counters
 
 
 def compare(old, new, *, require_incremental=False, profile=True):

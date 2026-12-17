@@ -32,6 +32,49 @@ def _assessment(groups, event, reads):
                 source_groups=answer["source_groups"])
 
 
+_SOURCE_STAGES = ("probe", "construction", "evaluation", "recovery")
+
+
+def _check_source_stages(record, direct, uses):
+    """Reconcile disjoint timers without expanding claims again.
+
+    Only a sealed declaration can hit the identity index. Eligibility readers
+    always pay for their own canonical keys, even on a shared proof.
+    """
+    stages = record["stages"]
+    requests = record["requests"]
+    total = requests + uses
+    built, solved = record["construction_count"], record["executions"]
+    counts = dict(probe=dict(requests=total, identity_hits=total-built, key_hits=built-solved),
+                  construction=dict(requests=built), evaluation=dict(requests=solved),
+                  recovery=dict(requests=total, declarations=requests, eligibility=uses))
+    if (not isinstance(stages, dict) or set(stages) != {"version", *_SOURCE_STAGES}
+            or type(stages["version"]) is not int or stages["version"] != 1 or built < direct + uses):
+        raise ValueError("Invalid source stage contract or identity reuse")
+    elapsed = 0
+    for phase, required in counts.items():
+        item = stages[phase]
+        if (not isinstance(item, dict) or set(item) != {"ns", *required}
+                or not all(map(_natural, item.values()))
+                or any(item[key] != n for key, n in required.items())
+                or not item["requests"] and item["ns"]):
+            raise ValueError("Inconsistent source stage count or timing")
+        elapsed += item["ns"]
+    if elapsed != record["service_ns"] or stages["evaluation"]["ns"] != record["execution_ns"]:
+        raise ValueError("Source stage timers do not reconcile")
+    return stages
+
+
+def _stage_totals(rows):
+    # Legacy receipts have no stage measurement, not four zero costs.
+    measured = [row["ordinary"]["stages"] for row in rows if "stages" in row["ordinary"]]
+    if not measured:
+        return {}
+    totals = {phase: {k: sum(record[phase][k] for record in measured) for k in measured[0][phase]}
+              for phase in _SOURCE_STAGES}
+    return dict(stages=dict(version=1, measured=len(measured), unmeasured=len(rows)-len(measured), **totals))
+
+
 def check_source_capability(version, groups, event, decision, check):
     """One occupied ordinal per declaration, with exact witness and missing-source identities."""
     if (type(version) is not int or version not in (0, 1)
@@ -84,10 +127,13 @@ def check_source_capability(version, groups, event, decision, check):
         position += count
     if position != requests or any(not n and i not in direct for i, n in enumerate(uses, 1)):
         raise ValueError("Missing or unclaimed source evidence")
-    return dict(requests=requests, executions=executions, read_sets=len(direct),
-                constructions=record["construction_count"], eligibility=sum(uses),
-                shared_eligibility=sum(uses[i - 1] for i in direct), direct=dict(answers),
-                setup_ns=record["setup_ns"], service_ns=record["service_ns"], execution_ns=record["execution_ns"])
+    result = dict(requests=requests, executions=executions, read_sets=len(direct),
+                  constructions=record["construction_count"], eligibility=sum(uses),
+                  shared_eligibility=sum(uses[i - 1] for i in direct), direct=dict(answers),
+                  setup_ns=record["setup_ns"], service_ns=record["service_ns"], execution_ns=record["execution_ns"])
+    if "stages" in record:
+        result["stages"] = _check_source_stages(record, len(direct), result["eligibility"])
+    return result
 
 
 def isolated_first_pair(rows, reset, first):
@@ -342,6 +388,7 @@ def review_source_capability(public: Path, *, legacy=False):
         totals["ordinary"] = {k: sum(r["ordinary"][k] for r in rows) for k in
                               ("requests", "executions", "constructions", "eligibility", "shared_eligibility",
                                "service_ns", "setup_ns", "execution_ns")}
+        totals["ordinary"].update(_stage_totals(rows))
     totals["reset_training"] = dict(frame_totals)
     return dict(version=version, actions=len(rows), totals=totals, steps=rows)
 

@@ -280,6 +280,13 @@ def verify_receipt(q, verdict, event, raw, continuous):
     return verdict["agreement"]
 
 
+def verify_reads(reads, base, formula, earlier):
+    """The history maps event references to receipts; membership is by key."""
+    actual = set(reads)
+    require(actual == base | formula and len(actual) == len(reads) and all(r in earlier for r in actual),
+            "Lost, duplicate or future evidence on a retained formula")
+
+
 def live_formulas(images, scope, state, frame, groups):
     """Only independently absent named inputs can sleep behind an ordinary zero."""
     dormant = []
@@ -349,6 +356,7 @@ def replay_group(view, plan, proof, environment, claims, verdicts):
         q = claims[len(seen)]
         key = proof_key(rule[0], row["channel"], [], expression, semantics, q, cell)
         refs = (singletons or {}).get(digest(expression), sources[digest(expression)]) if direct else portfolio
+        verify_reads(q["reads"], base, refs, environment["earlier"])
         saved = next(frozen, None)
         require(saved and key not in seen and key == (q["definition"], q["qualification"])
                 and q["semantics"] == semantics and q["expression"] == expression and q["holds"] is True
@@ -357,8 +365,7 @@ def replay_group(view, plan, proof, environment, claims, verdicts):
                 and q["numeric_scope"] == scope_key and q["channel"] == row["channel"]
                 and q["operand"] == dict(instance=scope["instance"], count=0, support=[])
                 and q["definition_version"] == ledger["version"] and q["before_ref"] == event["before_ref"]
-                and q["action"] == event["action"] and set(q["reads"]) == base | refs
-                and len(set(q["reads"])) == len(q["reads"]) and set(q["reads"]) <= environment["earlier"]
+                and q["action"] == event["action"]
                 and all(view.value(saved[k]) == q[k] for k in (
                     "query_ref", "definition", "qualification", "definition_version", "semantic_digest", "context",
                     "predicate", "semantics", "value", "holds", "guard", "reads", "definition_reads")),

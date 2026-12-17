@@ -16,7 +16,7 @@ def inspect_branch(group):
     row = group["demand"]
     if row is None:
         return
-    if (not isinstance(row, dict) or set(row) != {"channel", "scope", "forms", "guards", "representative",
+    if (not isinstance(row, dict) or set(row) - {"forecast","generation_ns"} != {"channel", "scope", "forms", "guards", "representative",
                                                  "deferred", "separated", "terms", "hypotheses"}
             or not isinstance(row["channel"], str) or not row["channel"].startswith("count-")
             or not fingerprint(row["channel"][6:])
@@ -42,6 +42,30 @@ def inspect_branch(group):
         raise ValueError("Unwitnessed or protected omission")
 
 
+    if "forecast" in row or "generation_ns" in row:
+        prediction = row.get("forecast")
+        if (not isinstance(prediction, dict) or not natural(row.get("generation_ns"))
+                or set(prediction) != {"raw","attempted","probes","physical","preparation_ns"}
+                or any(not natural(prediction[k]) for k in ("probes","physical","preparation_ns"))
+                or not prediction["physical"] <= prediction["probes"]
+                or prediction["probes"] != (row["guards"]-1 if diff is not None else 0)):
+            raise ValueError("Invalid guard probe costs or scope")
+        if prediction["raw"] is None:
+            if prediction["attempted"] is not None or omitted or diff is not None:
+                raise ValueError("Missing forecast used to avoid work")
+        elif (not natural(prediction["raw"]) or not natural(prediction["attempted"])
+              or prediction["raw"] != 2*row["forms"]*row["guards"]
+              or prediction["attempted"] != 2*row["forms"]*(row["guards"]-len(omitted))
+              or prediction["attempted"] != group["attempted"]):
+            raise ValueError("Changed preflight estimate or observed construction count")
+
+
+def verify_forecast_version(group, decision):
+    row = group.get("demand")
+    if row is not None and ("forecast" in row) != (decision.get("count_guard_plan_version") == 1):
+        raise ValueError("Missing or unversioned count forecast")
+
+
 def decision_demand(decision):
     """Return candidate work, not counts of distinct mechanisms across actions."""
     from scripts.v18_scalar_work import action_key, checked_attempts
@@ -58,6 +82,7 @@ def decision_demand(decision):
         picked = tuple(vote["action"]) == selected
         checked_attempts(vote)
         for g in vote["attempts"]:
+            verify_forecast_version(g, decision)
             totals["attempted"] += g["attempted"]
             totals["active"] += g["active"]
             totals["dormant"] += g["dormant"]
@@ -74,6 +99,19 @@ def decision_demand(decision):
             totals["hypotheses"] += r["hypotheses"]
             totals["forms"] += r["forms"]
             totals["outer_branches"] += r["guards"]
+            plan = r.get("forecast")
+            if plan:
+                totals["preparation_ns"] += plan["preparation_ns"]
+                totals["generation_ns"] += r["generation_ns"]
+                totals["probes"] += plan["probes"]
+                totals["physical_probes"] += plan["physical"]
+                if plan["raw"] is None:
+                    totals["unpredicted"] += 1
+                else:
+                    totals["predictions"] += 1
+                    totals["predicted_attempts"] += plan["attempted"]
+                    totals["observed_attempts"] += g["attempted"]
+                    totals["absolute_error"] += abs(g["attempted"]-plan["attempted"])
             if r["separated"] is not None:
                 totals["tested_conditions"] += r["guards"]-1
                 totals["different_conditions"] += r["separated"]

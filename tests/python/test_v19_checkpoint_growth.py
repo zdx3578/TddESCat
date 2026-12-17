@@ -145,3 +145,25 @@ class GrowthTest(unittest.TestCase):
                 compare(*self.store.snapshots(first, wrong))
         after.rows[5] = vector(ref(7))
         self.assertEqual(forecast_alias(before, after), 0)
+
+    def test_receipt_reader_revisits_mutable_action_and_rejects_mutable_columns(self):
+        self.store.types = self.store.blob([["type", "Any"], ["type", "NamedTuple"], ["type", "String"],
+                                           ["apply", "Dict", [["type", "String"], ["type", "Any"]]]])
+        rows = [vector(ref(2)), ["named", ["origin", "reads", "watches", "proofs"], list(map(ref, (3, 5, 6, 7)))],
+                ["named", ["kind", "action"], [["symbol", "effect_adjudication"], ref(4)]],
+                ["dict", 4, [["id", 1]]], ["read_column", 3, ["source"]],
+                ["read_column", 2, []], ["read_column", 3, []]]
+        first = self.store.record(rows, 7, 7, counters(7, 0, 0, retained_readers=0, reader_actions=0))
+        rows[3][2][0][1] = 4
+        second = self.store.record(rows, 2, 7, counters(0, 1, 1, retained_readers=1, reader_actions=1),
+                                   prior=first, hits=1)
+        a, b = self.store.snapshots(first, second)
+        self.assertEqual(compare(None, a)["retained_readers"], 0)
+        self.assertEqual(compare(a, b)["changed_slots"], 1)
+        b.stats["incremental"]["reader_actions"] = 0
+        with self.assertRaisesRegex(ValueError, "reader_actions"):
+            compare(a, b)
+        rows[5][2] = [ref(3)]  # the nested action map would make this column mutable
+        bad = self.store.record(rows, 2, 7, counters(0, 1, 1), prior=first, hits=1)
+        with self.assertRaisesRegex(ValueError, "receipt column"):
+            compare(*self.store.snapshots(first, bad))

@@ -180,6 +180,8 @@ mutable struct ReceiptSources
     setup_ns::UInt64
     service_ns::UInt64
     execution_ns::UInt64
+    construction_ns::UInt64
+    recovery_ns::UInt64
 end
 
 function receipt_sources(groups,event;catalog=compute_capabilities())
@@ -187,20 +189,24 @@ function receipt_sources(groups,event;catalog=compute_capabilities())
     plan=resolve_capability(catalog,:source_independence,(:groups,:event,:sources))
     plan.ready || error("Source assessment unavailable: $(plan.missing)")
     return ReceiptSources(event,copy(groups),plan,IdDict(),Dict(),NamedTuple[],Tuple{Int,Int}[],
-        Dict(),Int[],0,0,time_ns()-start,0,0)
+        Dict(),Int[],0,0,time_ns()-start,0,0,0,0)
 end
 
 confirmation_group(service::ReceiptSources,ref)=confirmation_group(service.origins,ref)
 
 function source_position!(service,sources)
+    start=time_ns()
     canonical=sort!(unique!(collect(String,sources)))
     service.construction_count+=1
+    service.construction_ns+=time_ns()-start
     return get!(service.positions,canonical) do
         t=time_ns()
         result=execute_capability(service.plan,(;groups=service.origins,event=service.event,sources=canonical))
-        service.execution_ns+=time_ns()-t
+        solved=time_ns()
+        service.execution_ns+=solved-t
         push!(service.proofs,(;reads=canonical,result...))
         push!(service.eligibility,0)
+        service.construction_ns+=time_ns()-solved
         length(service.proofs)
     end
 end
@@ -210,13 +216,16 @@ end
 function consume_source_declaration!(service::ReceiptSources,reads)
     start=time_ns()
     slot=get!(() -> source_position!(service,reads),service.ordered,reads)
+    restore=time_ns()
     service.requests+=1
     if isempty(service.runs) || last(service.runs)[1]!=slot
         push!(service.runs,(slot,1))
     else
         service.runs[end]=(slot,last(service.runs)[2]+1)
     end
-    service.service_ns+=time_ns()-start
+    stop=time_ns()
+    service.recovery_ns+=stop-restore
+    service.service_ns+=stop-start
     return nothing
 end
 
@@ -224,18 +233,33 @@ function outside_confirmation_sources(service::ReceiptSources,event,sources)
     event==service.event || error("Source query crossed the frozen receipt")
     start=time_ns()
     slot=source_position!(service,sources)
+    restore=time_ns()
     service.eligibility[slot]+=1
     service.consumers[:eligibility]=get(service.consumers,:eligibility,0)+1
-    service.service_ns+=time_ns()-start
-    return service.proofs[slot].status===:separate
+    answer=service.proofs[slot].status===:separate
+    stop=time_ns()
+    service.recovery_ns+=stop-restore
+    service.service_ns+=stop-start
+    return answer
 end
 
 function source_independence_record(service::ReceiptSources)
     (;event,requests,proofs,runs,consumers,construction_count,setup_ns,service_ns,execution_ns)=service
     steps=[(;c.name,c.version,c.inputs,c.output,c.kind,c.effect) for c in service.plan.steps]
+    eligibility=sum(service.eligibility)
+    calls=requests+eligibility
+    # The outer service timer covers lookups, hashing, memo insertion and
+    # dispatch. Subtract its disjoint inner slices once. Plan setup is separate.
+    probe_ns=service_ns-service.construction_ns-execution_ns-service.recovery_ns
+    stages=(;version=1,
+        probe=(;requests=calls,ns=probe_ns,identity_hits=requests-length(service.ordered),
+            key_hits=construction_count-length(proofs)),
+        construction=(;requests=construction_count,ns=service.construction_ns),
+        evaluation=(;requests=length(proofs),ns=execution_ns),
+        recovery=(;requests=calls,ns=service.recovery_ns,declarations=requests,eligibility))
     count_work!("source_requests",requests)
     count_work!("source_executions",length(proofs))
-    count_work!("source_eligibility",sum(service.eligibility))
+    count_work!("source_eligibility",eligibility)
     return (;version=1,event,group=confirmation_group(service,event),steps,proofs,runs,service.eligibility,
-            requests,consumers,construction_count,executions=length(proofs),setup_ns,service_ns,execution_ns)
+            requests,consumers,construction_count,executions=length(proofs),setup_ns,service_ns,execution_ns,stages)
 end

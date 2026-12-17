@@ -71,7 +71,7 @@ function forget_consumer!(index,id)
     index.generation+=1
 end
 
-function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=String[])
+function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=String[],receipt_columns=nothing)
     paths=get(origin,:proof_paths,())
     if !isempty(paths)
         any(isempty,paths) && throw(ArgumentError("Empty alternative proof"))
@@ -81,6 +81,7 @@ function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=Str
         proofs=sort!(unique(String[proofs...])))
     delete!(index.invalid,id)
     get(index.owners,id,nothing)==entry && return id
+    isnothing(receipt_columns) || (entry=freeze_effect_reader(entry,receipt_columns))
     forget_consumer!(index,id)
     track_reads!(index,id,entry.reads)
     for w in entry.watches

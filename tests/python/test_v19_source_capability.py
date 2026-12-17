@@ -7,7 +7,7 @@ from scripts.v14_effect_alternatives import ConfirmationGroups
 from scripts.v18_numeric_cover import direct_singleton_source, singleton_guard_columns, term_proofs
 from scripts.v18_numeric_dispatch import check_count_sources
 from scripts.v19_source_capability import (
-    check_source_capability, isolated_first_pair, record_reset_reader, reduced_training_proof, _STEPS,
+    check_source_capability, isolated_first_pair, record_reset_reader, reduced_training_proof, _STEPS, _stage_totals,
 )
 from tests.bench.v14_numeric_process import digest
 
@@ -57,6 +57,39 @@ class SourceCapability(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_source_capability(1, self.groups, "b", self.decision, {})
         self.groups["a"] = "other"
+        with self.assertRaises(ValueError):
+            check_source_capability(1, self.groups, "b", self.decision, self.check)
+
+    def test_receipt_service_meter_and_legacy_denominator(self):
+        legacy = check_source_capability(1, self.groups, "b", self.decision, self.check)
+        self.assertNotIn("stages", legacy)
+        self.assertEqual(_stage_totals([dict(ordinary=legacy)]), {})
+        stages = dict(version=1, probe=dict(requests=4, ns=3, identity_hits=0, key_hits=2),
+                      construction=dict(requests=4, ns=1), evaluation=dict(requests=2, ns=25),
+                      recovery=dict(requests=4, ns=1, declarations=3, eligibility=1))
+        evidence = self.check["source_independence"]
+        evidence.update(stages=stages, construction_count=4)
+        measured = check_source_capability(1, self.groups, "b", self.decision, self.check)
+        self.assertEqual(measured["stages"], stages)
+        totals = _stage_totals([dict(ordinary=r) for r in (legacy, measured, measured)])["stages"]
+        self.assertEqual((totals["measured"], totals["unmeasured"]), (2, 1))
+        self.assertEqual(totals["probe"], dict(requests=8, ns=6, identity_hits=0, key_hits=4))
+        for edit in (lambda s: s.pop("recovery"), lambda s: s.update(version=True),
+                     lambda s: s["probe"].update(identity_hits=1),
+                     lambda s: s["probe"].update(key_hits=1),
+                     lambda s: s["construction"].update(requests=3),
+                     lambda s: s["recovery"].update(declarations=4, eligibility=0),
+                     lambda s: s["recovery"].update(ns=True),
+                     lambda s: s["evaluation"].update(ns=26), lambda s: s["probe"].update(ns=2)):
+            bad = copy.deepcopy(self.check)
+            edit(bad["source_independence"]["stages"])
+            with self.assertRaises(ValueError):
+                check_source_capability(1, self.groups, "b", self.decision, bad)
+        # Two canonical declaration sets require at least two cold identities,
+        # even when the paid eligibility calls share an existing proof.
+        evidence.update(construction_count=2)
+        stages["construction"]["requests"] = 2
+        stages["probe"].update(identity_hits=2, key_hits=0)
         with self.assertRaises(ValueError):
             check_source_capability(1, self.groups, "b", self.decision, self.check)
 

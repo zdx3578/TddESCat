@@ -213,6 +213,9 @@ def checked_scalar_work(decision, prediction, event, version, *, prior=None, pre
     for stage in [ranking] + ([] if supplement is None else [supplement["work"]]):
         for vote in stage["competition"]:
             require("attempts" in vote, "Missing frozen group inventory")
+            from tddesc_tools.generation_diagnosis import verify_forecast_version
+            for group in vote["attempts"]:
+                verify_forecast_version(group, decision)
             require(all(("demand" in g) == (decision.get("count_branch_demand_version") == 1)
                         for g in vote["attempts"]), "Missing or unversioned generation inventory")
     result = check_stage(decision, prediction, event, version, prior=prior, previous_action=previous_action)

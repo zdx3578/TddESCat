@@ -44,6 +44,15 @@ end
     @test r.proofs[1].reads!=r.proofs[2].reads
     @test r.proofs[3].status==:overlap && r.proofs[3].missing==["reset"] && r.proofs[3].overlap==["again"]
     @test r.service_ns>=r.execution_ns
+    stages=r.stages
+    @test stages.version==1
+    @test stages.probe.requests==stages.recovery.requests==10
+    @test stages.probe.identity_hits==2 && stages.probe.key_hits==3
+    @test stages.construction.requests==r.construction_count==8
+    @test stages.evaluation.requests==r.executions==5
+    @test stages.evaluation.ns==r.execution_ns
+    @test stages.recovery.declarations==7 && stages.recovery.eligibility==3
+    @test stages.probe.ns+stages.construction.ns+stages.evaluation.ns+stages.recovery.ns==r.service_ns
     # A later correction, withdrawal or newly known group must never alter
     # an earlier committed read. New batches are rebuilt at a new cutoff.
     groups["first"]="b"
@@ -56,6 +65,21 @@ end
     @test !T.outside_confirmation_sources(T.receipt_sources(groups,"now"),"now",["absent"])
     @test all(p->T.assess_source_independence(batch.origins,"now",p.reads)==
         Base.structdiff(p,(;reads=nothing)),r.proofs)
+end
+
+@testset "零机会与仅资格读取保持独立请求分母" begin
+    T=TddESCat
+    service=T.receipt_sources(Dict("before"=>"a","after"=>"b"),"after")
+    empty_record=T.source_independence_record(service)
+    @test all(s->s.ns==0 && s.requests==0, (empty_record.stages.probe,empty_record.stages.construction,
+        empty_record.stages.evaluation,empty_record.stages.recovery))
+    refs=["before"]
+    @test T.outside_confirmation_sources(service,"after",refs)
+    @test T.outside_confirmation_sources(service,"after",refs)
+    record=T.source_independence_record(service)
+    @test record.requests==0 && record.stages.recovery.eligibility==2
+    @test record.stages.probe.identity_hits==0 && record.stages.probe.key_hits==1
+    @test record.stages.construction.requests==2 && record.stages.evaluation.requests==1
 end
 
 @testset "独立后置核验拒绝漏报、借组和虚假的分离" begin

@@ -313,11 +313,13 @@ function receipt_effect_reads(claims,checks,proofs,contracts,event;alternatives=
 end
 
 function register_receipt_effect_reads!(index,reads)
+    isempty(reads) && return nothing
     shared_watches=Dict{String,Set{NamedTuple}}()
+    receipt_columns=IdDict{Any,Any}()
     for r in reads
         support=get(r,:support,nothing)
         if isnothing(support)
-            register_consumer!(index,r.id,r.origin;reads=r.reads,watches=r.watches)
+            register_consumer!(index,r.id,r.origin;reads=r.reads,watches=r.watches,receipt_columns)
         else
             common=get!(shared_watches,support.id) do
                 haskey(index.owners,support.id) || register_consumer!(index,support.id,
@@ -325,7 +327,7 @@ function register_receipt_effect_reads!(index,reads)
                 Set(support.watches)
             end
             register_consumer!(index,r.id,r.origin;reads=[r.reads;support.id],
-                watches=filter(!in(common),r.watches))
+                watches=filter(!in(common),r.watches),receipt_columns)
         end
     end
 end

@@ -8,7 +8,7 @@ using TddESCat, Test
     rule=T.JointMechanism("test",1,[effect],["definition"],"training",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
     predicate=T.ComponentColor((15,16),[(0,0)],0x07)
     branch=T.MotionPredicate[predicate]
-    function run(;enabled=true,ink=0x07,level=7,conflict=false,other=false,unreadable=false,feedback=Dict(),extra=false,duplicate=false)
+    function run(;enabled=true,guard_work=nothing,ink=0x07,level=7,conflict=false,other=false,unreadable=false,feedback=Dict(),extra=false,duplicate=false)
         condition=T.GuardSearch(T.pack_guards([T.MotionPredicate[],branch]),["training"],String[],String[],true,true,1)
         extra && (condition.local_support[T.guard_identity(branch)]=["distinct"])
         model=T.ActiveMechanism(rule,condition,String[],String[])
@@ -28,10 +28,24 @@ using TddESCat, Test
         claims=Base.ScopedValues.with(T.COUNT_BRANCH_DEMAND=>enabled) do
             T.frozen_effect_queries(model,selected,frame,[2],"scene",feedback;source="old",action=Dict("id"=>1),
                 retired,attempted,components=T.color_components(frame),transients=nothing,version="v",digest="meaning",
-                project_declarations=true,activation=stats,demand)
+                project_declarations=true,activation=stats,demand,guard_work)
         end
         return (;claims,retired,attempted=attempted[],demand=enabled ? demand[] : nothing)
     end
+    cache=T.CountGuardWork()
+    first_seen=run(guard_work=cache)
+    two=run(guard_work=cache)
+    @test first_seen.demand.forecast.raw==32
+    @test first_seen.demand.forecast.attempted==two.attempted==16
+    @test first_seen.demand.forecast.probes==two.demand.forecast.probes==1
+    @test first_seen.demand.forecast.physical==1 && two.demand.forecast.physical==0
+    @test collect(first_seen.claims)==collect(two.claims)
+    @test two.demand.generation_ns>0 && two.demand.forecast.preparation_ns>0
+    changed=run(ink=0x06,guard_work=cache)
+    @test changed.demand.forecast.physical==1
+    @test changed.demand.forecast.attempted==changed.attempted==32
+    @test collect(changed.claims)==collect(run(ink=0x06,enabled=false).claims)
+    @test run(guard_work=cache).demand.forecast.physical==1
     raw=run(enabled=false)
     reduced=run()
     @test raw.attempted==32 && reduced.attempted==16

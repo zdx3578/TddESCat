@@ -12574,9 +12574,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             or relevance_version and count_sources != 1):
         raise ValueError("Unsupported numeric relevance protocol")
     demand_versions = {key: closure_session.get(key, 0) for key in (
-        "numeric_role_demand_version", "count_branch_demand_version")}
+        "numeric_role_demand_version", "count_branch_demand_version", "count_guard_plan_version")}
     if (any(type(flag) is not int or flag not in (0, 1) or (flag and not relevance_version)
             for flag in demand_versions.values())
+            or demand_versions["count_guard_plan_version"] and not demand_versions["count_branch_demand_version"]
             or demand_versions["count_branch_demand_version"] and closure_session.get("meter_activation_version") != 3):
         raise ValueError("Unsupported pre-generation demand protocol")
     if (type(count_sources) is not int or count_sources not in (0, 1)

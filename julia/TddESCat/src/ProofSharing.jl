@@ -9,6 +9,66 @@ struct FrozenProofColumn{T} <: AbstractVector{T}
     end
 end
 
+"""A question's read-only projection. The const tuple has no mutable descendants.
+The box preserves distinct vector identities without hashing whole witness lists."""
+mutable struct FrozenReadColumn{T} <: AbstractVector{T}
+    const cells::Tuple
+    function FrozenReadColumn{T}(rows) where {T}
+        T in (String,NamedTuple) || error("Invalid receipt column type")
+        cells=Tuple(rows)
+        all(v->v isa T && closed_read_value(v),cells) || error("Mutable receipt column value")
+        new{T}(cells)
+    end
+end
+Base.size(x::FrozenReadColumn)=(length(x.cells),)
+Base.getindex(x::FrozenReadColumn,i::Int)=x.cells[i]
+Base.IndexStyle(::Type{<:FrozenReadColumn})=IndexLinear()
+closed_read_value(x)=x isa Union{Nothing,Symbol,String,Bool,Int,FrozenReadColumn} ||
+    (x isa Union{Tuple,NamedTuple} && all(closed_read_value,x))
+
+function freeze_effect_reader(entry,columns)
+    o=entry.origin
+    get(o,:kind,nothing)===:effect_adjudication && !hasproperty(o,:control_bases) &&
+        hasproperty(o,:choice) && hasproperty(o,:equivalent) && hasproperty(o,:uses) &&
+        all(u->get(u,:kind,nothing)===:question,o.uses) || return entry
+    # Seal only the closed public vocabulary. An extended operand or a
+    # previously unknown watch with a mutable parameter takes the ordinary path.
+    function column(values)
+        return get!(columns,values) do
+            all(v->v isa NamedTuple && closed_read_value(v),values) ? FrozenReadColumn{NamedTuple}(values) : nothing
+        end
+    end
+    function proof(p)
+        p isa NamedTuple && hasproperty(p,:operands) || return nothing
+        operands=column(p.operands)
+        isnothing(operands) && return nothing
+        out=merge(p,(;operands))
+        return closed_read_value(out) ? out : nothing
+    end
+    choice=proof(o.choice)
+    uses=column(o.uses)
+    watches=column(entry.watches)
+    equivalent=get!(columns,o.equivalent) do
+        alternatives=map(proof,o.equivalent)
+        any(isnothing,alternatives) ? nothing : FrozenReadColumn{NamedTuple}(alternatives)
+    end
+    any(isnothing,(choice,uses,watches,equivalent)) && return entry
+    origin=merge(o,(;uses,choice,equivalent))
+    return (;origin,reads=FrozenReadColumn{String}(entry.reads),watches,proofs=FrozenReadColumn{String}(entry.proofs))
+end
+
+"""Return the only mutable child still requiring traversal, or defer to the ordinary walk."""
+function frozen_reader_action(x)
+    x isa NamedTuple && keys(x)==(:origin,:reads,:watches,:proofs) &&
+        x.reads isa FrozenReadColumn{String} && x.watches isa FrozenReadColumn{NamedTuple} &&
+        x.proofs isa FrozenReadColumn{String} || return nothing
+    o=x.origin
+    o isa NamedTuple && get(o,:kind,nothing)===:effect_adjudication &&
+        get(o,:action,nothing) isa Dict{String} && all(v->v isa Int,values(o.action)) &&
+        all(k->k===:action || closed_read_value(getproperty(o,k)),keys(o)) || return nothing
+    return o.action
+end
+
 proof_value(x)=x isa Union{String,Int,NumericAtom,
     NamedTuple{(:source,:columns),Tuple{String,FrozenProofColumn{Int}}},
     NamedTuple{(:column,:source),Tuple{Int,String}}}
