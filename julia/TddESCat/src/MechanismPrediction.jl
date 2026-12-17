@@ -587,11 +587,11 @@ function port_projection(queries,p,truth,memo)
     end
     memory=isnothing(memo) ? DeclarationProjectionMemory() : memo.projection
     plan=discover_projection!(memory,rows)
-    # For a readable positive or unknown pair one shared body now replaces
-    # both semantic bodies. A false pair must keep both. Compare actual
+    # For a proven, readable pair one shared body can represent both values.
+    # An unresolved total is a control dispute, even if both abstain. Compare actual
     # column counts, not just a fraction of the original expression count.
     if COUNT_BRANCH_DEMAND[]
-        bodies=sum(i->rows[i][2]===disproven ? 2 : 1,plan.leaders)
+        bodies=sum(i->rows[i][2]===proven && !isnothing(rows[i][1]) ? 1 : 2,plan.leaders)
         bodies<length(rows)*2 || return nothing
     else
         2length(plan.leaders)<=length(rows) || return nothing
@@ -674,7 +674,7 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
                 row,column=semantics==:total ? 2 : 1,plan.slots[position]
                 # Only the pure answer is common. Definition, qualification,
                 # evidence, withdrawal and receipt identities stay separate.
-                paired=COUNT_BRANCH_DEMAND[] && semantics===:total && combined!==disproven &&
+                paired=COUNT_BRANCH_DEMAND[] && semantics===:total && holds===true &&
                     plan.bindings[1,column]!=0
                 paired && (row=1)
                 local_slot=plan.bindings[row,column]

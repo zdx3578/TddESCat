@@ -8,7 +8,7 @@ using TddESCat, Test
     rule=T.JointMechanism("test",1,[effect],["definition"],"training",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
     predicate=T.ComponentColor((15,16),[(0,0)],0x07)
     branch=T.MotionPredicate[predicate]
-    function run(;enabled=true,ink=0x07,level=7,conflict=false,other=false,feedback=Dict(),extra=false,duplicate=false)
+    function run(;enabled=true,ink=0x07,level=7,conflict=false,other=false,unreadable=false,feedback=Dict(),extra=false,duplicate=false)
         condition=T.GuardSearch(T.pack_guards([T.MotionPredicate[],branch]),["training"],String[],String[],true,true,1)
         extra && (condition.local_support[T.guard_identity(branch)]=["distinct"])
         model=T.ActiveMechanism(rule,condition,String[],String[])
@@ -18,7 +18,7 @@ using TddESCat, Test
         frame[17,16]=ink
         other && (frame[15:16,3:5].=0x05)
         plan=T.meter_role_projection(frame,T.public_components(frame),duplicate ? [meter,meter] : [meter])
-        images=[(;expression=(code=string(i),ports=(),guard=()),value=Int(conflict && i==3)) for i in 1:8]
+        images=[(;expression=(code=string(i),ports=(),guard=()),value=unreadable ? nothing : Int(conflict && i==3)) for i in 1:8]
         part=(;family=:count,basis=0,instance="visible",token_support=template,expected=0,images)
         selected=(;fragments=[part],reason="published_joint_effects")
         stats=T.MeterActivation(plan,Dict(T.scope_key(part)=>1);version=3,digests=T.covered_feedback_digests(feedback,nothing))
@@ -53,6 +53,17 @@ using TddESCat, Test
     negative=run(ink=0x06)
     @test isnothing(negative.claims[17].holds) && negative.claims[18].holds===false
     @test length(negative.claims.bodies)==3
+    # A total rule with an unknown premise or a missing value must still
+    # prevent positive control. A sufficient rule may abstain on its own.
+    for option in ((ink=0x00,), (unreadable=true,))
+        old=run(;enabled=false,option...)
+        new=run(;option...)
+        channel=first(old.claims).channel
+        supports=[(;expected=Dict(channel=>0))]
+        @test collect(new.claims)==collect(old.claims)
+        @test T.disputed_control_channels(supports,[old])==T.disputed_control_channels(supports,[new])==Set([channel])
+        @test any(q->isnothing(q.holds) && q.semantics===:total,T.comparison_bodies(new.claims))
+    end
     operands=Dict()
     @test collect(T.projected_receipt_claims(reduced.claims,operands))==
         [T.receipt_claim(q,operands) for q in raw.claims[1:16]]
