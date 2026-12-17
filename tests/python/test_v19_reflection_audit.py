@@ -147,8 +147,9 @@ class ReflectionAuditTests(unittest.TestCase):
         windows = [dict(start=1,end=5,record="a"),dict(start=6,end=6,record="b")]
         report = dict(through="head",implementation="build",config="cfg",ordinary=6,ledger_sha256="log",
                       checker="v",sampler_sha256="samples",sampling=dict(samples=1),service=dict(physical_replies=12))
+        events = list("abcdef")
         residual = [dict(windows[0],due=15,verified=14,violated=0,inconclusive=1,status="inconclusive",
-                         unresolved=["e"],inconsistent=[]),
+                         unresolved=[dict(event="e",reason="model_check_unavailable")],inconsistent=[]),
                     dict(windows[1],due=3,verified=3,violated=0,inconclusive=0,status="verified",
                          unresolved=[],inconsistent=[])]
         audit = dict(status="verified",sha256="log",checker_version="v",sample_check=dict(sha256="samples",samples=1),
@@ -156,12 +157,18 @@ class ReflectionAuditTests(unittest.TestCase):
         terminal = dict(scope="verified_bounded_launch",through="head",provenance=dict(config_sha256="cfg"),
                         origin=dict(commit="build",status="verified_bounded_launch"),
                         terminal_diagnosis=dict(final_verdicts=6,introspection=audit))
-        self.assertEqual(bind_terminal(terminal,report,copy.deepcopy(windows)),0)
+        result = bind_terminal(terminal,report,copy.deepcopy(windows),events,{})
+        self.assertEqual(result,dict(independent_model=4,indexed_readable=6,independent_checks=4))
         with self.assertRaises(ValueError):
-            bind_terminal(terminal,dict(report,ledger_sha256="forged"),copy.deepcopy(windows))
+            bind_terminal(terminal,dict(report,ledger_sha256="forged"),copy.deepcopy(windows),events,{})
+        residual[0]["unresolved"][0]["reason"] = "level_boundary"
+        with self.assertRaises(ValueError):
+            bind_terminal(terminal,report,copy.deepcopy(windows),events,{})
+        result = bind_terminal(terminal,report,copy.deepcopy(windows),events,{"e":5})
+        self.assertEqual(result,dict(independent_model=6,indexed_readable=4,independent_checks=6))
         residual.pop()
         with self.assertRaises(ValueError):
-            bind_terminal(terminal,report,copy.deepcopy(windows))
+            bind_terminal(terminal,report,copy.deepcopy(windows),events,{"e":5})
 
 
 if __name__ == "__main__":

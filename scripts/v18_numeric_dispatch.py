@@ -5,12 +5,46 @@ frontier supplies the training domain, including its insertion order. This
 cannot show that every eligible public trial was offered to that frontier.
 """
 from collections import Counter, defaultdict
+from hashlib import sha256
 import json
+from struct import iter_unpack
 
 from scripts.v14_public_prefix import committed_action_verdicts, inspect_ledger_work, public_blob
 from scripts.v18_numeric_cover import require, singleton_guard_columns, term_proofs
 from scripts.v19_cognitive_pages import decoded_page
 from tests.bench.v14_numeric_process import digest
+
+
+def digest_column(owner, n, blob):
+    if isinstance(owner, str):
+        return blob(owner)
+    require(isinstance(owner, dict) and set(owner) == {"codec","blocks","sha256"}
+            and owner["codec"] == "ordered-digests/1", "Invalid key column contract")
+    blocks = owner["blocks"]
+    require(isinstance(blocks, list) and 2 <= len(blocks) <= n and all(isinstance(b, str) for b in blocks)
+            and len(set(blocks)) == len(blocks), "Repeated or missing key segments")
+    pool = bytearray()
+    for i, block in enumerate(blocks):
+        data = blob(block)
+        if not i:
+            require(data and len(data)%64 == 0, "Invalid key baseline")
+            size = len(data)
+        else:
+            extra = len(data) - 4*(len(pool)//64)
+            require(extra >= 0 and extra%68 == 0 and (extra or i == len(blocks)-1), "Invalid key segment")
+            size = 64*(extra//68)
+        require(len(pool)+size <= n*64, "Key column overflow")
+        pool.extend(data[:size])
+    order = data[size:]
+    require(len(pool) == 64*n and len(order) == 4*n, "Missing keys")
+    seen = bytearray(n)
+    keys = bytearray()
+    for (pos,) in iter_unpack("<I", order):
+        require(1 <= pos <= n and not seen[pos-1], "Repeated or missing key position")
+        seen[pos-1] = 1
+        keys.extend(pool[64*(pos-1):64*pos])
+    require(sha256(keys).hexdigest() == owner["sha256"], "Ordered key column changed")
+    return keys
 
 
 class DispatchGraph:
@@ -160,7 +194,9 @@ class DispatchGraph:
                 yield pair, v
             return
         require(row[0] == "digest_pairs" and len(row) == 5, "Invalid digest pair table")
-        keys, slots, refs = self.blob(row[2]), row[3], row[4]
+        slots, refs = row[3], row[4]
+        require(isinstance(slots, list), "Invalid digest pair slots")
+        keys = digest_column(row[2], len(slots), self.blob)
         require(isinstance(slots, list) and isinstance(refs, list) and len(slots) >= 64 and
                 1 <= len(refs) <= len(slots) // 2 and len(keys) == 64 * len(slots), "Invalid digest pair layout")
         used = 0

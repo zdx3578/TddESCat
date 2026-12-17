@@ -146,6 +146,24 @@ class DispatchPageMath(unittest.TestCase):
             with self.assertRaises(ValueError):
                 view(broken).value(ref(4))
 
+    def test_digest_column_permutation_and_authentication(self):
+        from hashlib import sha256
+        from struct import pack
+        from scripts.v18_numeric_dispatch import digest_column
+        block = {"a": b"a"*64, "b": b"b"*64 + pack("<II", 2,1)}
+        wanted = block["b"][:64] + block["a"]
+        owner = dict(codec="ordered-digests/1", blocks=["a","b"],
+                     sha256=sha256(wanted).hexdigest())
+        self.assertEqual(digest_column(owner,2,block.__getitem__),wanted)
+        for changes in [dict(blocks=["b","a"]), dict(blocks=["b"]), dict(blocks=["a","a"]),
+                        dict(codec="other"), dict(sha256="0"*64)]:
+            with self.assertRaises(ValueError):
+                digest_column(dict(owner,**changes),2,block.__getitem__)
+        for positions in [(0,1),(1,1),(1,3),(1,2)]:
+            block["b"] = b"b"*64 + pack("<II",*positions)
+            with self.assertRaises(ValueError):
+                digest_column(owner,2,block.__getitem__)
+
     def test_digest_pairs_keep_both_keys_and_reject_corruption(self):
         def decode(raw, slots):
             rows = [["digest_pairs", 1, "keys", slots, [["ref", 2], ["ref", 3]]], ["named"], ["named"]]

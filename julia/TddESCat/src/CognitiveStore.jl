@@ -92,6 +92,8 @@ valid_cognitive_page_width(width) = strict_integer(width) && width in (128,COGNI
 const CognitiveScalarFields = Tuple{Vararg{Union{Nothing,Bool,Int,UInt8,Float64,Symbol,String}}}
 const CognitiveScalarRecord = Union{CognitiveScalarFields,NamedTuple{Names,T} where {Names,T<:CognitiveScalarFields}}
 
+include("DigestColumns.jl")
+
 """Writer-local identities. A disk root never relies on these process addresses."""
 mutable struct CognitiveEpoch
     parent::Union{Nothing,String}
@@ -109,6 +111,7 @@ mutable struct CognitiveEpoch
     # Cumulative row replacements since the last complete page. Never
     # follow an unbounded chain of deltas during recovery.
     replacements::Dict{Int,BitSet}
+    digest_columns::Dict{Int,DigestColumnIndex}
     metrics::Dict{String,Int}
     lock::ReentrantLock
 end
@@ -116,7 +119,7 @@ end
 function CognitiveEpoch(;page_nodes=COGNITIVE_PAGE_NODES)
     valid_cognitive_page_width(page_nodes) || error("Unsupported cognitive page width")
     return CognitiveEpoch(nothing,page_nodes,IdDict(),Any[],Vector{Int}[],Int[],Any[],IdDict(),
-        -1,nothing,Dict(),BitSet(),Dict(),Dict(),ReentrantLock())
+        -1,nothing,Dict(),BitSet(),Dict(),Dict(),Dict(),ReentrantLock())
 end
 
 function mark_cognitive_slot!(epoch,slot)
@@ -128,15 +131,17 @@ end
 # Preserve both digest columns in the same order as ordinary dictionary packing.
 # Mutable descendants of the values must still be visited by the graph writer.
 const DigestPairTable = Dict{Tuple{String,String},NamedTuple}
-function digest_pair_columns(table::DigestPairTable,store)
+function digest_pair_columns(table::DigestPairTable,store,epoch,identity)
     n=length(table)
     n>=64 || return nothing
     palette=NamedTuple[]
     index=IdDict{Any,Int}()
     slots=Vector{Int}(undef,n)
-    keys=Vector{UInt8}(undef,64n)
+    saved=get(epoch.digest_columns,identity,nothing)
+    same=!isnothing(saved) && saved.root==store.public_dir && current_digest_order(saved,Base.keys(table))
+    keys=Vector{UInt8}(undef,same ? 0 : 64n)
     for (i,((a,b),v)) in enumerate(table)
-        effect_question_digest(a) && effect_question_digest(b) || return nothing
+        same || (effect_question_digest(a) && effect_question_digest(b)) || return nothing
         slot=get(index,v,0)
         if slot==0
             push!(palette,v)
@@ -145,11 +150,13 @@ function digest_pair_columns(table::DigestPairTable,store)
             index[v]=slot
         end
         slots[i]=slot
+        same && continue
         offset=64(i-1)
         hex2bytes!(view(keys,offset+1:offset+32),a)
         hex2bytes!(view(keys,offset+33:offset+64),b)
     end
-    return (;blob=write_blob(store,keys),slots,palette)
+    blob=same ? saved.owner : write_digest_columns!(epoch.digest_columns,identity,store,Base.keys(table),keys)
+    return (;blob,slots,palette)
 end
 
 function restore_digest_pairs(entry,types,store,unpack)
@@ -158,7 +165,7 @@ function restore_digest_pairs(entry,types,store,unpack)
     slots,refs=entry[4],entry[5]
     slots isa AbstractVector && refs isa AbstractVector && length(slots)>=64 &&
         1<=length(refs)<=length(slots)÷2 || error("Invalid digest pair layout")
-    keys=read_blob(store,entry[3])
+    keys=read_digest_column(store,entry[3],length(slots))
     length(keys)==64length(slots) || error("Invalid digest pair count")
     values=NamedTuple[unpack(ref) for ref in refs]
     table=DigestPairTable()
@@ -485,7 +492,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             # Trial IdDicts are ephemeral memo tables. Their keys are native
             # object identities and are repopulated by the ordinary evaluator.
             columns=x isa DigestPairTable && !isnothing(epoch) && !isnothing(store) ?
-                digest_pair_columns(x,store) : nothing
+                digest_pair_columns(x,store,epoch,slot) : nothing
             claims=x isa ScalarClaimTable && !isnothing(epoch) ? packed_scalar_claims(x,pack) : nothing
             if !isnothing(claims)
                 push!(pending,(slot,x,claims))
@@ -560,6 +567,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 return Any["ref",slot]
             end
             empty!(epoch.edges[slot])
+            delete!(epoch.digest_columns,slot)
             push!(epoch.free,slot)
             # A slot outside the new root no longer affects the saved graph.
             # Reusing that slot marks its page dirty before the next publication.

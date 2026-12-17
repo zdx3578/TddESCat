@@ -50,3 +50,48 @@ using Test,TddESCat
         @test row(save())[1]=="dict"
     end
 end
+
+@testset "增长的键列按原顺序恢复，撤回后不继承旧键" begin
+    T=TddESCat
+    mktempdir() do dir
+        store=T.RunStore(dir)
+        epoch=T.CognitiveEpoch()
+        key(i)=(string(i%3;base=16,pad=64),string(i;base=16,pad=64))
+        table=T.DigestPairTable(key(i)=>(;status=:refuted) for i in 1:120)
+        function save()
+            root=T.pack_cognition(table;epoch,store).root
+            T.parse_json(T.JSON.json((;schema_version=1,types=epoch.types,nodes=epoch.nodes,root)))
+        end
+        owner(w)=w["nodes"][epoch.objects[table]][3]
+        first=save()
+        table[key(130)]=(;status=:supported)
+        second=save()
+        @test owner(second)["blocks"][1]==owner(first)
+        @test T.unpack_cognition(second;store)==table
+        @test length(T.unpack_cognition(first;store))==120
+        third=save()
+        @test owner(third)==owner(second)
+        for mutation in (:order,:repeat,:drop,:sha)
+            w=deepcopy(second)
+            o=owner(w)
+            if mutation==:order
+                v=T.read_blob(store,last(o["blocks"]))
+                v[end-3:end]=v[end-7:end-4]
+                o["blocks"][end]=T.write_blob(store,v)
+            elseif mutation==:repeat
+                push!(o["blocks"],o["blocks"][1])
+            elseif mutation==:drop
+                pop!(o["blocks"])
+            else
+                o["sha256"]=owner(first)
+            end
+            @test_throws ErrorException T.unpack_cognition(w;store)
+        end
+        delete!(table,key(7))
+        table[key(150)]=(;status=:pending)
+        final=save()
+        @test owner(final) isa String
+        @test T.unpack_cognition(final;store)==table
+        @test T.unpack_cognition(second;store)[key(7)].status==:refuted
+    end
+end

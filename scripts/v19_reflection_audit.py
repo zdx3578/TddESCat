@@ -416,7 +416,25 @@ def computation_windows(public, rows, tasks, results, version):
     return summary
 
 
-def bind_terminal(terminal, report, windows):
+def indexed_boundaries(public, actions):
+    """Independently confirm when a pre-transition object cannot be read across a level change."""
+    from scripts.v19_action_coverage import checked_boundary_answers
+    boundaries = {}
+    for step, item in enumerate(actions,1):
+        evidence = item["evidence"]
+        raw = evidence["public"]
+        if raw["indexed_residuals"]["status"]!="level_boundary":
+            continue
+        before, after = raw["before"]["levels_completed"], raw["after"]["levels_completed"]
+        body = read_public_file(public,Path("checks")/(item["command"]+".json"))[0]
+        require(before!=after and not raw["indexed_residuals"]["ids"] and digest(body)==evidence["check_sha256"],
+                "Unverified cross-level observation")
+        unknown = checked_boundary_answers(json.loads(body),item["event"],"level_boundary")
+        boundaries[item["event"]] = dict(step=step,before=before,after=after,unknown_declarations=unknown)
+    return boundaries
+
+
+def bind_terminal(terminal, report, windows, events, boundaries):
     """Attach an existing independently audited residual ledger without rerunning the solver."""
     sealed = terminal["terminal_diagnosis"]
     audit = sealed["introspection"]
@@ -431,20 +449,43 @@ def bind_terminal(terminal, report, windows):
             audit["sample_check"]["samples"]==report["sampling"]["samples"] and
             audit["physical_replies"] == report["service"]["physical_replies"] and
             audit["summary_match"] and audit["ledger_closed"], "Terminal report belongs to another launch")
-    validated = []
+    model, indexed, reviewed, verified_boundaries = set(), set(), set(), set()
+    require(len(events)==report["ordinary"] and len(events)==len(set(events)), "Incorrect terminal receipts")
     for w, outcome in zip(windows, audit["independent_residuals"],strict=True):
         n = w["end"]-w["start"]+1
+        references = events[w["start"]-1:w["end"]]
+        pending = set()
+        for row in outcome["unresolved"]:
+            ref, reason = row["event"],row["reason"]
+            require(ref in references,"Unresolved evidence is outside its original window")
+            if reason=="level_boundary":
+                require(ref in boundaries,"Missing evidence for an unreadable boundary")
+                verified_boundaries.add(ref)
+            if reason in ("model_check_unavailable","awaiting_adjudication"):
+                pending.add((ref,"model"))
+            if reason!="model_check_unavailable":
+                pending.add((ref,"indexed"))
+        conflicts = set(outcome["inconsistent"])
         require(all(w[k]==outcome[k] for k in ("start","end","record")) and
-                outcome["due"] == 3*n and outcome["violated"] == len(outcome["inconsistent"]) and
+                outcome["due"] == 3*n and outcome["violated"] == len(conflicts) and conflicts <= set(references) and
+                len(pending)==outcome["inconclusive"] and
                 outcome["due"] == sum(outcome[k] for k in ("verified","violated","inconclusive")) and
                 all(type(outcome[k]) is int and outcome[k] >= 0 for k in ("verified","violated","inconclusive")),
                 "Wrong terminal residual denominator")
-        verified = outcome["verified"] == outcome["due"] and not outcome["unresolved"]
-        require((outcome["status"]=="verified")==verified, "Invalid terminal residual status")
+        expected = "violated" if conflicts else "inconclusive" if pending else "verified"
+        require(outcome["status"]==expected, "Invalid terminal residual status")
         w["terminal_residuals"] = {k:outcome[k] for k in ("due","verified","violated","inconclusive")}
-        if verified and audit["status"]=="verified":
-            validated.extend(range(w["start"],w["end"]+1))
-    return continuous_prefix(range(1, report["ordinary"]+1),set(validated))
+        if audit["status"]=="verified":
+            for ref in set(references)-conflicts:
+                if (ref,"model") not in pending:
+                    model.add(ref)
+                if (ref,"indexed") not in pending:
+                    indexed.add(ref)
+                if ref in model and (ref in indexed or ref in verified_boundaries):
+                    reviewed.add(ref)
+    require(verified_boundaries==boundaries.keys(), "Terminal report lost a cross-level obligation")
+    return dict(independent_model=continuous_prefix(events,model), indexed_readable=continuous_prefix(events,indexed),
+                independent_checks=continuous_prefix(events,reviewed))
 
 
 def reflection_report(public, terminal=None):
@@ -518,9 +559,10 @@ def reflection_report(public, terminal=None):
                   owner_checks=owners, detector_calibration="not_established")
     if terminal:
         raw = Path(terminal).read_bytes()
-        progress["independent_model"] = bind_terminal(json.loads(raw),report,windows)
+        report["verified_boundaries"] = indexed_boundaries(public,snap["confirmed_actions"])
+        progress.update(bind_terminal(json.loads(raw),report,windows,actions,report["verified_boundaries"]))
         report["terminal_sha256"] = digest(raw)
-        if progress["independent_model"] < len(actions) and status!="violated":
+        if progress["independent_checks"] < len(actions) and status!="violated":
             report["status"] = ("violated" if any(w["terminal_residuals"]["violated"] for w in windows)
                                 else "inconclusive")
     return report
@@ -532,6 +574,9 @@ def main():
     parser.add_argument("output",type=Path)
     parser.add_argument("--terminal",type=Path,help="Existing verified_bounded_launch report for the same run")
     args = parser.parse_args()
+    output = args.output.resolve()
+    if output.is_relative_to(args.public.resolve().parent) or (args.terminal and output==args.terminal.resolve()):
+        parser.error("Write the audit outside the original run and its terminal report")
     report = reflection_report(args.public,args.terminal)
     args.output.write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False)+"\n")
     print(report["status"], report["rechecked"], report["continuous"])

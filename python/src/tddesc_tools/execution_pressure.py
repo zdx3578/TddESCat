@@ -94,7 +94,7 @@ def investigations(profile, settlements, review_cost_ns, *, version=INVESTIGATIO
             # invocation and gives no measurement of time saved.
             if field.endswith("_skipped") or field == "joint_domains_without_witnesses":
                 continue
-            if field in ("source_requests", "source_eligibility"):
+            if field in ("source_requests", "source_eligibility", "numeric_read_requests"):
                 add("request", field, None, count)
                 continue
         add("construction", field, None, count)

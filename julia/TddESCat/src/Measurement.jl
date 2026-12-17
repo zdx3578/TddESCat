@@ -720,28 +720,97 @@ function numeric_successors(f,state,input;lower=0,upper=nothing,scalar_binding=n
         for (term,guard,claim,applicable) in bindings if applicable != disproven)
 end
 
+# One call fixes the frontier, insertion order, role language and calibration
+# instance. Only these immutable snapshots are shared. Assertions, answer
+# cells, and the vectors exposed to downstream readers stay private.
+mutable struct NumericReadBlocks
+    prefixes::Dict{Tuple,Tuple{Vararg{String}}}
+    calibration::Union{Nothing,Tuple{Vararg{String}}}
+    roles::Dict{String,Tuple{Vararg{String}}}
+end
+NumericReadBlocks()=NumericReadBlocks(Dict(),nothing,Dict())
+
+function numeric_read_omissions(order,answers)
+    omitted=nothing
+    for (i,event) in pairs(order)
+        answers[event] in (:positive,:outside) && continue
+        isnothing(omitted) && (omitted=Int[])
+        push!(omitted,i)
+    end
+    return isnothing(omitted) ? () : Tuple(omitted)
+end
+
+function training_block!(blocks,f,omitted)
+    return get!(blocks.prefixes,omitted) do
+        refs=String[]
+        skip=1
+        for (i,event) in pairs(f.order)
+            if skip<=length(omitted) && omitted[skip]==i
+                skip+=1
+            else
+                append!(refs,f.rows[event].reads)
+            end
+        end
+        Tuple(unique!(refs))
+    end
+end
+
+function numeric_read_prefix!(blocks,f,answers,covered)
+    omitted=numeric_read_omissions(f.order,answers)
+    prefix=training_block!(blocks,f,omitted)
+    covered || return prefix
+    # An unresolved row excluded by the initial mask can return as a
+    # guard witness. Append it after the mask prefix and before calibration.
+    key=(:covered,omitted)
+    cached=get(blocks.prefixes,key,nothing)
+    isnothing(cached) || return cached
+    refs=collect(String,prefix)
+    isempty(omitted) || union!(refs,training_block!(blocks,f,()))
+    if isnothing(blocks.calibration)
+        blocks.calibration=Tuple(unique!(String[r for e in f.order for m in f.rows[e].guard_input.meters
+            for r in (m.face.source,m.calibrated_at)]))
+    end
+    union!(refs,blocks.calibration)
+    return blocks.prefixes[key]=Tuple(refs)
+end
+
+function append_numeric_role!(refs,blocks,name,role)
+    reads=get!(blocks.roles,name) do
+        Tuple(role.reads)
+    end
+    for ref in reads
+        ref in refs || push!(refs,ref)
+    end
+end
+
 function numeric_images(f,state,input;lower=0,upper=nothing,scalar_binding=nothing,instance=nothing)
     images = NamedTuple[]
+    blocks=NumericReadBlocks()
     for (;term,guard,claim,applicable,value) in numeric_successors(f,state,input;lower,upper,scalar_binding,instance)
         syntax = (;code=string(term.code),ports=term.ports,guard)
-        refs = unique!(String[r for e in f.order if claim.answers[e] in (:positive,:outside) for r in f.rows[e].reads])
         proof=get(claim,:numeric_cover,nothing)
-        if !isnothing(proof) && f.rows[first(f.order)].guard_input.instance==instance
-            union!(refs,(r for e in f.order for r in f.rows[e].reads))
-            union!(refs,(r for e in f.order for m in f.rows[e].guard_input.meters
-                for r in (m.face.source,m.calibrated_at)))
+        covered=!isnothing(proof) && f.rows[first(f.order)].guard_input.instance==instance
+        refs=collect(String,numeric_read_prefix!(blocks,f,claim.answers,covered))
+        if covered
             for (name,_) in proof.literals
-                haskey(f.role_language,name) && union!(refs,f.role_language[name].reads)
+                role=get(f.role_language,name,nothing)
+                isnothing(role) || append_numeric_role!(refs,blocks,name,role)
             end
         end
         definitions=String[]
         for name in (term.ports...,first.(guard)...)
             role=get(f.role_language,name,nothing)
             isnothing(role) && continue
-            union!(refs,role.reads)
+            append_numeric_role!(refs,blocks,name,role)
             role.parent in definitions || push!(definitions,role.parent)
         end
         push!(images,(;expression=syntax,value,applicable,reads=refs,definitions))
+    end
+    if !isnothing(ACTIVE_EXECUTION[]) && !isempty(images)
+        count_work!("numeric_read_requests",length(images))
+        count_work!("numeric_read_prefixes",length(blocks.prefixes))
+        count_work!("numeric_read_calibrations",Int(!isnothing(blocks.calibration)))
+        count_work!("numeric_read_roles",length(blocks.roles))
     end
     return sort_numeric_images(images,isnothing(scalar_binding) ? nothing : scalar_binding.work)
 end
