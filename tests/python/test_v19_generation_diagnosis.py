@@ -73,3 +73,38 @@ class TestGenerationDiagnosis(unittest.TestCase):
         observed = self.read()["counts"]
         self.assertEqual(observed["unpredicted"],1)
         self.assertNotIn("absolute_error",observed)
+
+    def test_partition_respects_logical_counts_and_selected_identity_barrier(self):
+        self.decision.update(count_guard_plan_version=1, count_partition_version=1)
+        self.demand.update(partition=None, forecast=dict(raw=12, attempted=6, probes=1, physical=1,
+                                                       preparation_ns=0), generation_ns=1)
+        other = deepcopy(self.vote)
+        other.update(action=[2,-1,-1], total=18, projection=dict(aliases=15, programs=2))
+        candidate = other["attempts"][0]
+        candidate.update(active=18, attempted=18, aliases=15, programs=2)
+        work = dict(branches=1, postponed=6, restored=0, restore_ns=0)
+        row = candidate["demand"]
+        row.update(partition=work, separated=1, representative=None, deferred=[], guards=3,
+                   forecast=dict(raw=18, attempted=18, probes=2, physical=1, preparation_ns=2))
+        self.decision["scalar_work"]["competition"].append(other)
+        totals = self.read()["counts"]
+        self.assertEqual((totals["active"], totals["unbuilt_rows"]), (24, 6))
+        self.assertEqual((totals["materialized_active"], totals["materialized_absent"]), (18,18))
+        self.assertEqual(pressure([dict(generation=self.read())])["outside_selected_action"], 12)
+        from tddesc_tools.resource_watch import program_metrics
+        self.assertEqual(program_metrics(self.decision)["ranking.unbuilt.identities"], 6)
+        for k,v in (("postponed",8), ("restored",4), ("branches",2), ("restore_ns", 3)):
+            row["partition"] = dict(work, **{k:v})
+            with self.assertRaises(ValueError):
+                self.read()
+        row["partition"] = work
+        self.decision["action"]["id"] = 2
+        from tddesc_tools.generation_diagnosis import decision_demand
+        with self.assertRaisesRegex(ValueError, "before dispatch"):
+            decision_demand(self.decision)
+        work.update(restored=6, restore_ns=10)
+        full = decision_demand(self.decision)["counts"]
+        self.assertEqual((full["selected_restored_rows"], full["unbuilt_rows"]), (6, 0))
+        del row["partition"]
+        with self.assertRaises(ValueError):
+            decision_demand(self.decision)

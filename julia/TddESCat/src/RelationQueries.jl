@@ -497,6 +497,28 @@ function count_capture_key()
     return (content_hash(capture.recorder.store.public_dir),capture.recorder.before_ref)
 end
 
+# Only cross this boundary when a reader needs the operation on the wire.
+# A change in the length of a distinction or in the kind of a witness must
+# not compile another JSON writer for the entire operation. Keep field order
+# (the exact bytes are addressed), and leave the operands and row arrays
+# shared with the snapshot. Never feed this view back to the evaluator.
+Base.@nospecializeinfer function relation_receipt_fields(@nospecialize(x))
+    if x isa NamedTuple
+        fields=JSON.Object{String,Any}()
+        for i in 1:fieldcount(typeof(x))
+            fields[String(fieldname(typeof(x),i))]=relation_receipt_fields(getfield(x,i))
+        end
+        return fields
+    elseif x isa Tuple
+        items=Vector{Any}(undef,length(x))
+        for i in eachindex(items)
+            items[i]=relation_receipt_fields(getfield(x,i))
+        end
+        return items
+    end
+    return x
+end
+
 function record_relation_operation!(evaluation,operation,tables,layout,result,backend;
                                     join=nothing,join_ref=nothing,guard_join=false,fragment=nothing,fragment_ref=nothing,execution=nothing,
                                     count_update=nothing,count_receipt=nothing,
@@ -596,7 +618,7 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
             isnothing(result.completion_ref) || (proof[result.completion_ref]=evaluation.witnesses[result.completion_ref])
             info=merge(info,(;join,proof))
         end
-        info
+        relation_receipt_fields(info)
     end
     if requested && count_update.delivery.available && !isnothing(reference[])
         request=count_query.request

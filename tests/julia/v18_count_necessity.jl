@@ -1,6 +1,32 @@
 using Test
 using TddESCat
 
+@testset "关系操作的分支长度不改变回执编码和证据地址" begin
+    T=TddESCat
+    rows=[(;values=("a",1),sources=["e1","e2"],valid=true,witness="w")]
+    # The chosen method, deletion witness and nested counterexamples differ
+    # between the one-, two- and three-position proof domains.
+    for width in 1:3
+        certificate=T.count_support_certificate(width)
+        body=(;backend="finite",inputs=[(;rows)],output=(;rows),
+            count_update=(;omitted=Tuple(0:width-1),certificate,change=nothing),
+            roles=(:before,:after),proofs=(),scope=("e1","a\"b","\n","计数"))
+        wire=T.relation_receipt_fields(body)
+        @test wire isa T.JSON.Object{String,Any}
+        @test wire["inputs"]===body.inputs
+        @test wire["output"]["rows"]===rows
+        @test collect(keys(wire))==String.(collect(keys(body)))
+        @test wire["count_update"]["certificate"]["candidates"] isa Vector{Any}
+        for header in ((;family="relations",operation="CountDistinct"),
+                       (;family="relations",operation="CountDistinct",cutoff="e3"))
+            original=T.JSON.json(Vector{UInt8},(;header...,body))
+            emitted=T.JSON.json(Vector{UInt8},(;header...,body=wire))
+            @test original==emitted
+            @test T.content_hash(original)==T.content_hash(emitted)
+        end
+    end
+end
+
 @testset "计数摘要覆盖稳定划分中的全部区别" begin
     # Each digit is an absent row or a symbolic witness. Deletions and proof
     # replacements separate all different states in these finite domains.

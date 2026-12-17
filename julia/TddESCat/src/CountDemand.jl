@@ -115,3 +115,119 @@ function begin_count_plan!(work,demand,p,model,a,digest,guards,condition,probe,f
     forecast=(;raw,attempted,probes=actual,physical=actual-(work.hits-hits))
     return evaluated,merge(forecast,(preparation_ns=time_ns()-before,))
 end
+
+# Mixed, fresh ports still owe every identity. Rank only the distinct answers,
+# retaining the original guard order and both semantics for each unknown.
+const COUNT_PARTITION=Base.ScopedValues.ScopedValue(false)
+
+function count_partition(p,evaluated,guards,condition,row)
+    # evaluated is only supplied after count_branch_plan! verified the frame,
+    # unique channel, complete feedback index, fresh digest and readable zeros.
+    length(guards)>2 && length(p.alternatives)>1 && row.separated>0 &&
+        first(evaluated).truth===proven &&
+        all(b->b.truth in (proven,unknown_truth) && isempty(b.relations),evaluated) ||
+        return nothing
+    isnothing(p.dormant) || !isnothing(p.dormant.active) || return nothing
+    witnesses=guard_witnesses(condition,first(guards))
+    all(g->guard_witnesses(condition,g)==witnesses,guards) || return nothing
+    first_unknown=findfirst(b->b.truth===unknown_truth,evaluated)
+    isnothing(first_unknown) && return nothing
+    leaders=Int[b.truth===proven ? 1 : first_unknown for b in evaluated]
+    # There is no relationship between equality of truth and equality of
+    # authorization. Keep an explicit descriptor for each deferred predicate.
+    return (;leaders,branches=NamedTuple[])
+end
+
+function postpone_count_branch!(partition,index,bytes,predicate,truth,p,attempted)
+    push!(partition.branches,(;index,predicate,truth,bytes))
+    # Maintain the original logical denominator. No expression, qualification
+    # or withdrawal is looked up per cell here. Report actual work separately.
+    attempted[]+=2length(p.alternatives)
+    d=p.dormant
+    if !isnothing(d)
+        a=d.account
+        a.candidates+=2d.size
+        a.dormant+=2d.size
+        a.prefiltered+=2d.size
+        a.mixed+=2d.mixed_count
+    end
+end
+
+function attach_count_partition!(c::ProjectedClaims,plan,p,scope,demand)
+    positions=isnothing(p.dormant) ? eachindex(p.alternatives) : p.dormant.active
+    width=2length(positions)
+    width>0 && length(c.slots)==2width && length(c.programs)==2 ||
+        error("Mixed port lacks distinct proven and unresolved representatives")
+    # Only the two anchor columns are materialized. Store neither a closure
+    # over a frame nor a live reference to the feedback or definition cache.
+    encodings=Vector{UInt8}[]
+    for pos in positions
+        encoding=p.materialized[pos].encoding
+        push!(encodings,encoding isa EffectExpressionEncoding ? encoding.bytes : encoding)
+    end
+    for truth in (proven,unknown_truth)
+        # Each recipe reuses the anchor's verified expression partition.
+        i=p.partitions[truth].index
+        program=c.programs[i]
+        c.programs[i]=merge(program,(reuses=count(b->b.truth===truth,plan.branches),))
+    end
+    missing=length(plan.branches)*width
+    work=Dict("branches"=>length(plan.branches),"postponed"=>missing,
+              "restored"=>0,"restore_ns"=>0)
+    c.pending=(;missing,plan.branches,width,encodings,p.definition_head,p.qualification_tail,
+               p.frozen_scope,scope.qualification_prefix,work)
+    demand[]=merge(demand[],(partition=work,))
+    return c
+end
+
+# Publish all columns atomically to the first identity reader. An early reader
+# (including a contrast proposal on a losing candidate) pays for its own rows.
+# Preserve interleaved predicate order, witness lists and definition reads.
+function restore_count_identities!(c::ProjectedClaims)
+    data=c.pending
+    isnothing(data) && return c
+    started=time_ns()
+    slots=Vector{Int}(undef,length(c))
+    aliases=Vector{Union{Nothing,DeclarationAlias}}(undef,length(c))
+    width=data.width
+    pending=1
+    anchor=1
+    for block in 1:length(data.branches)+2
+        base=(block-1)*width
+        if pending>length(data.branches) || data.branches[pending].index!=block
+            copyto!(slots,base+1,c.slots,anchor,width)
+            copyto!(aliases,base+1,c.aliases,anchor,width)
+            anchor+=width
+            continue
+        end
+        b=data.branches[pending]
+        pending+=1
+        offset=b.truth===proven ? 0 : width
+        prefix=query_hash_prefix(data.definition_head,b.bytes,",")
+        for (j,bytes) in enumerate(data.encodings)
+            definitions=effect_definition_pair(prefix,bytes)
+            for k in 1:2
+                i=2(j-1)+k
+                source=offset+i
+                slot=c.slots[source]
+                a=c.aliases[source]
+                identity=isnothing(a) ? c.bodies[slot] : a
+                definition=definitions[k]
+                qualification=complete_query_hash(data.qualification_prefix,definition,data.qualification_tail)
+                ref=frozen_query_ref(data.frozen_scope,definition)
+                branch=(;b.predicate,relation_reads=c.bodies[slot].relation_reads,semantics=k==1 ? :sufficient : :total)
+                slots[base+i]=slot
+                aliases[base+i]=DeclarationAlias(definition,qualification,ref,identity.expression,
+                    identity.reads,identity.definition_reads,branch)
+            end
+        end
+    end
+    pending==length(data.branches)+1 && anchor==length(c.slots)+1 ||
+        error("Incomplete mixed guard restoration")
+    c.slots=slots
+    c.aliases=aliases
+    c.pending=nothing
+    data.work["restored"]=data.missing
+    data.work["restore_ns"]=Int(time_ns()-started)
+    return c
+end

@@ -1477,7 +1477,7 @@ function program_binding_offers(cursor,decision)
             relevant = Set(scope_key(p) for p in group.choice.fragments if !isnothing(p) && (
                 hasproperty(p,:instance) && p.instance in instances ||
                 p.basis isa MotionShape && shape_template(p.basis) in templates))
-            append!(claims,(q for q in group.claims if q.channel in relevant))
+            isempty(relevant) || append!(claims,(q for q in group.claims if q.channel in relevant))
         end
         point = row.action["id"] == 6 ? (row.action["x"],row.action["y"]) : nothing
         selection = point in observed

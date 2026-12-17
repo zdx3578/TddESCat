@@ -8,14 +8,21 @@ using TddESCat, Test
     rule=T.JointMechanism("test",1,[effect],["definition"],"training",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
     predicate=T.ComponentColor((15,16),[(0,0)],0x07)
     branch=T.MotionPredicate[predicate]
-    function run(;enabled=true,guard_work=nothing,ink=0x07,level=7,conflict=false,other=false,unreadable=false,feedback=Dict(),extra=false,duplicate=false)
-        condition=T.GuardSearch(T.pack_guards([T.MotionPredicate[],branch]),["training"],String[],String[],true,true,1)
+    function run(;enabled=true,guard_work=nothing,ink=0x07,level=7,conflict=false,other=false,unreadable=false,feedback=Dict(),extra=false,duplicate=false,mixed=false)
+        guards=[T.MotionPredicate[],branch]
+        if mixed
+            for x in (13,10,8,6)
+                push!(guards,T.MotionPredicate[T.ComponentColor((x,16),[(0,0)],0x07)])
+            end
+        end
+        condition=T.GuardSearch(T.pack_guards(guards),["training"],String[],String[],true,true,1)
         extra && (condition.local_support[T.guard_identity(branch)]=["distinct"])
         model=T.ActiveMechanism(rule,condition,String[],String[])
         frame=zeros(UInt8,20,20)
         frame[3:4,3:12].=0x05
         T.render_meter!(frame,meter,level)
         frame[17,16]=ink
+        mixed && (frame[17,[14,9]].=0x07)
         other && (frame[15:16,3:5].=0x05)
         plan=T.meter_role_projection(frame,T.public_components(frame),duplicate ? [meter,meter] : [meter])
         images=[(;expression=(code=string(i),ports=(),guard=()),value=unreadable ? nothing : Int(conflict && i==3)) for i in 1:8]
@@ -81,4 +88,42 @@ using TddESCat, Test
     operands=Dict()
     @test collect(T.projected_receipt_claims(reduced.claims,operands))==
         [T.receipt_claim(q,operands) for q in raw.claims[1:16]]
+    @testset "条件分歧只建立必要列，取回每个原身份" begin
+        mixed(;lazy=true,kwargs...)=Base.ScopedValues.with(T.COUNT_PARTITION=>lazy) do
+            run(;mixed=true,guard_work=T.CountGuardWork(),kwargs...)
+        end
+        full=mixed(lazy=false)
+        trial=mixed()
+        c=trial.claims
+        @test T.has_pending_count(c)
+        @test length(c)==length(full.claims)==96
+        @test length(c.slots)==32
+        @test length(T.pending_count_predicates(c))==4
+        @test trial.demand.partition["postponed"]==64
+        channel=first(c.bodies).channel
+        @test T.disputed_control_channels([(;expected=Dict(channel=>0))],[trial])==Set([channel])
+        @test T.ranking_disagreement([trial])==T.ranking_disagreement([full])
+        @test isempty(collect(T.contested_claims(c,Set(["other"]))))
+        @test T.has_pending_count(c) && trial.demand.partition["restored"]==0
+        for v in (c,full.claims)
+            T.add_history_reads!(v,["history"])
+        end
+        @test T.claim_identity(c,40).definition==full.claims[40].definition
+        @test !T.has_pending_count(c) && trial.demand.partition["restored"]==64
+        @test collect(c)==collect(full.claims)
+        @test T.JSON.json(c)==T.JSON.json(full.claims)
+        @test collect(T.projected_receipt_claims(mixed().claims,Dict()))==
+              collect(T.projected_receipt_claims(mixed(lazy=false).claims,Dict()))
+        @test collect(T.contested_claims(mixed().claims,Set([channel])))==
+              collect(T.contested_claims(mixed(lazy=false).claims,Set([channel])))
+        @test !T.has_pending_count(mixed(extra=true).claims)
+        @test !T.has_pending_count(mixed(ink=0x06).claims)
+        @test !T.has_pending_count(mixed(duplicate=true).claims)
+        @test !T.has_pending_count(mixed(conflict=true).claims)
+        victim=full.claims[40]
+        bans=Dict((victim.definition,victim.qualification)=>(;event="failure",status=:refuted))
+        excluded=mixed(feedback=bans)
+        @test !T.has_pending_count(excluded.claims) && length(excluded.retired)==1
+        @test collect(excluded.claims)==collect(mixed(lazy=false,feedback=bans).claims)
+    end
 end

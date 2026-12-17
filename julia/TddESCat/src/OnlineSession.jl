@@ -364,6 +364,7 @@ end
 # Preserve ordinal identities and independent withdrawals without allocating
 # (or deep-copying) one complete receipt record per Cartesian-product cell.
 function projected_receipt_claims(c::ProjectedClaims,operands)
+    restore_count_identities!(c)
     n=length(c)
     n>=8 && 2length(c.bodies)<=n || return nothing
     skeletons=NamedTuple[receipt_claim(q,operands) for q in c.bodies]
@@ -1844,6 +1845,8 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     branch_demand===0 || (branch_demand===1 && relevance===1 && get(session_contract,"meter_activation_version",0)===3) ||
         error("Unsupported count branch demand version")
     guard_plan=get(session_contract,"count_guard_plan_version",0)
+    partition_version=get(session_contract,"count_partition_version",0)
+    partition_version===0 || (partition_version===1 && guard_plan===1) || error("Unsupported count partition protocol")
     guard_plan===0 || (guard_plan===1 && branch_demand===1) || error("Unsupported guard planning protocol")
     source_version=get(session_contract,"source_capability_version",0)
     source_version===0 || (source_version===1 && get(session_contract,"confirmation_source_version",0)===1) ||
@@ -1871,6 +1874,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                                   NUMERIC_TRIAL_PROJECTIONS=>(demand==1 ? IdDict{Any,Any}() : nothing),
                                   COUNT_BRANCH_DEMAND=>(branch_demand==1),
                                   COUNT_GUARD_PLAN=>(guard_plan==1),
+                                  COUNT_PARTITION=>(partition_version==1),
                                   GUARD_REPAIR_COVER=>(repair_cover_version==1),
                                   GUARD_ATTRIBUTION=>(guard_attribution_version==1),
                                   JOINT_COUNT_READS_VERSION=>joint_count_reads_version,

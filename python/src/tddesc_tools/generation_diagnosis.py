@@ -16,7 +16,7 @@ def inspect_branch(group):
     row = group["demand"]
     if row is None:
         return
-    if (not isinstance(row, dict) or set(row) - {"forecast","generation_ns"} != {"channel", "scope", "forms", "guards", "representative",
+    if (not isinstance(row, dict) or set(row) - {"forecast","generation_ns","partition"} != {"channel", "scope", "forms", "guards", "representative",
                                                  "deferred", "separated", "terms", "hypotheses"}
             or not isinstance(row["channel"], str) or not row["channel"].startswith("count-")
             or not fingerprint(row["channel"][6:])
@@ -42,6 +42,18 @@ def inspect_branch(group):
         raise ValueError("Unwitnessed or protected omission")
 
 
+    partition = row.get("partition")
+    if partition is not None:
+        if (not isinstance(partition, dict) or set(partition) != {"branches", "postponed", "restored", "restore_ns"}
+                or any(not natural(v) for v in partition.values()) or not scope or not scope["absent"]
+                or not diff or omitted or row["forms"] < 2 or group["protected"] or group["withdrawn"]
+                or not group["active"] or group["programs"] != 2 or group["active"] % (2 * row["guards"])
+                or not partition["branches"] == row["guards"]-2 > 0
+                or partition["postponed"] * row["guards"] != partition["branches"] * group["active"]
+                or partition["restored"] not in (0, partition["postponed"])
+                or not partition["restored"] and partition["restore_ns"]):
+            raise ValueError("Invalid mixed guard partition or identity restoration")
+
     if "forecast" in row or "generation_ns" in row:
         prediction = row.get("forecast")
         if (not isinstance(prediction, dict) or not natural(row.get("generation_ns"))
@@ -62,6 +74,10 @@ def inspect_branch(group):
 
 def verify_forecast_version(group, decision):
     row = group.get("demand")
+    version = decision.get("count_partition_version", 0)
+    if (not natural(version) or version > 1 or version and decision.get("count_guard_plan_version") != 1
+            or row is not None and ("partition" in row) != bool(version)):
+        raise ValueError("Mixed guard inventory differs from the dispatch contract")
     if row is not None and ("forecast" in row) != (decision.get("count_guard_plan_version") == 1):
         raise ValueError("Missing or unversioned count forecast")
 
@@ -93,6 +109,18 @@ def decision_demand(decision):
             r = g["demand"]
             if r is None:
                 continue
+            part = r.get("partition")
+            if part is not None:
+                if picked and part["postponed"] != part["restored"]:
+                    raise ValueError("Selected count identities were not restored before dispatch")
+                totals["partition_groups"] += 1
+                totals["partition_branches"] += part["branches"]
+                totals["postponed_rows"] += part["postponed"]
+                totals["restored_rows"] += part["restored"]
+                totals["restore_ns"] += part["restore_ns"]
+                totals["unbuilt_rows"] += part["postponed"] - part["restored"]
+                if picked:
+                    totals["selected_restored_rows"] += part["restored"]
             totals["count_targets"] += 1
             totals["count_candidates"] += g["active"]
             totals["terms"] += r["terms"]
@@ -128,6 +156,9 @@ def decision_demand(decision):
                 if scope["absent"]:
                     totals["absent_targets"] += 1
                     totals["absent_active"] += g["active"]
+    if decision.get("count_partition_version") == 1:
+        totals["materialized_active"] = totals["active"] - totals["unbuilt_rows"]
+        totals["materialized_absent"] = totals["absent_active"] - totals["unbuilt_rows"]
     return dict(counts=dict(totals), targets_per_meter={k:len(v) for k,v in meters.items()})
 
 
@@ -171,8 +202,10 @@ def pressure(settlements):
             continue
         counts = Counter(growth["counts"])
         inc = growth["checkpoint"]
-        totals["absent_target_declarations"] += counts["absent_active"]
-        totals["outside_selected_action"] += counts["active"] - counts["selected"]
+        # A recipe whose identities were never requested is not a live cost.
+        totals["absent_target_declarations"] += counts.get("materialized_absent", counts["absent_active"])
+        totals["outside_selected_action"] += counts.get("materialized_active", counts["active"]) - counts["selected"]
+        totals["restored_outside_selected_action"] += counts["restored_rows"] - counts["selected_restored_rows"]
         totals["unchanged_checkpoint_slots"] += inc["unchanged_slots"]
         totals["new_leaves_matching_previous_root"] += inc["new_leaf_prior_matches"]
         totals["reused_proof_references"] += inc["proof_reuses"]

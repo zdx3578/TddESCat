@@ -773,8 +773,10 @@ function projected_preparation(goal::PublicPreparation,item,history;observation=
         end
         qualified=Set(c.rule for c in contracts)
         for f in get(item,:forecasts,())
-            remaining=f.choice.model.id in qualified ? filter(q->isnothing(q.holds),f.claims) : f.claims
-            any(q->q.guard!="disproven",remaining) && push!(open,f.choice.model.id)
+            # The open-model census depends on answer states, not proof identities.
+            covered=f.choice.model.id in qualified
+            any(q->q.guard!="disproven" && (!covered || isnothing(q.holds)),comparison_bodies(f.claims)) &&
+                push!(open,f.choice.model.id)
         end
         c.kind==:joint_effect_values ? fill(nothing,length(sources)) :
             [projected_contract(memory,s,last(observation.frames),history;action=item.action,public_input=observation) for s in sources]

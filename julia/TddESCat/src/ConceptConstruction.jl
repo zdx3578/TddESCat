@@ -3043,11 +3043,16 @@ function construction_observation_offers(knowledge,obs,before_ref,ranked_actions
             points=scope.points
             all(checkbounds(Bool,frame,y+1,x+1) && Int(frame[y+1,x+1])==color
                 for ((x,y),color) in zip(points,binding.colors)) || continue
-            expected=[(;q.definition,q.query_ref,q.value) for f in get(item,:forecasts,()) for q in f.claims
-                if q.before_ref==before_ref && q.action==item.action && q.guard=="proven" &&
-                    string(q.window)==scope.window && q.phase==scope.phase && q.holds===true && !isnothing(q.value) &&
-                    Set(points)==construction_operand_points(get(q,:operand,nothing))]
-            length(unique(q.value for q in expected))>=2 || continue
+            candidates=get(item,:forecasts,())
+            target=Set(points)
+            matches(q)=q.before_ref==before_ref && q.action==item.action && q.guard=="proven" &&
+                string(q.window)==scope.window && q.phase==scope.phase && q.holds===true && !isnothing(q.value) &&
+                target==construction_operand_points(get(q,:operand,nothing))
+            # All aliases share the operand and value of their body. Look up
+            # definitions only if two different outcomes really compete.
+            length(unique(q.value for f in candidates for q in comparison_bodies(f.claims) if matches(q)))>=2 || continue
+            expected=[(;q.definition,q.query_ref,q.value) for f in candidates
+                for q in (any(matches,comparison_bodies(f.claims)) ? f.claims : ()) if matches(q)]
             family=r.question_family
             id=response_digest([family,sort!(unique(response_digest([q.definition,q.value]) for q in expected))])
             candidate=(;id,version=1,question_family=family,before_ref,item.action,origin=hit.id,scope,binding,

@@ -15,7 +15,7 @@ using ..TddESCat: ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     atomic_json, attach_phase_response, available_window_requests, bind_observed_goal,
     bind_public_goal_commands!, bind_relation_reads, bind_transition_trials, binding_view,
     certified_condition_change, checkpoint_cognition!, choose_observed_goal_step, circuit_change_process,
-    claim_definitions, forecast_claims, route_role_readouts!, freeze_family_searches!,
+    has_pending_count, restore_count_identities!, claim_definitions, forecast_claims, route_role_readouts!, freeze_family_searches!,
     circuit_comparison_receipt, circuit_design_scores, circuit_information_proposals, click_binding_view,
     close_confirmation_boundary!, close_scorecard!, cognitive_build, collect_history_model!,
     collect_online_job!, command_id, compact_effect_prediction, comparable_circuit_design_scores,
@@ -1107,6 +1107,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             (hasproperty(projected,:receipt_successor) || hasproperty(projected,:successor_review)) &&
                 append!(plan_reads,projected.coverage.reads)
         end
+        # No lazy recipe may cross the selected action's evidence boundary.
+        for group in item.forecasts
+            has_pending_count(group.claims) && restore_count_identities!(group.claims)
+        end
         control_collection && (item=control_observation_forecasts(item,arbitration.control_offers))
         residual_omissions && (item=freeze_residual_omissions(item,knowledge,obs,decision.groups))
         compare_parent_predictions && (item=freeze_parent_predictions(item,prediction_training))
@@ -1588,7 +1592,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         action_object_stability_version==1 && (decision_record["action_object_stability_version"]=1)
         get(session_contract,"context_source_version",0)==1 && (decision_record["context_source_version"]=1)
         get(session_contract,"numeric_relevance_version",0)==1 && (decision_record["numeric_relevance_version"]=1)
-        for key in ("numeric_role_demand_version","count_branch_demand_version","count_guard_plan_version")
+        for key in ("numeric_role_demand_version","count_branch_demand_version","count_guard_plan_version","count_partition_version")
             get(session_contract,key,0)===1 && (decision_record[key]=1)
         end
         get(session_contract,"source_capability_version",0)==1 && (decision_record["source_capability_version"]=1)

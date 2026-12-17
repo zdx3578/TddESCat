@@ -31,7 +31,7 @@ def encoded(value):
 
 
 def selected_attempts(decision, *, session=None):
-    for name in ("count_branch_demand_version", "count_guard_plan_version"):
+    for name in ("count_branch_demand_version", "count_guard_plan_version", "count_partition_version"):
         flag = decision.get(name, 0)
         require(type(flag) is int and flag in (0, 1)
                 and (session is None or type(session.get(name, 0)) is int and session.get(name, 0) == flag),
@@ -49,6 +49,8 @@ def selected_attempts(decision, *, session=None):
         for a in vote["attempts"]:
             require("demand" in a, "Missing count inventory")
             row = a["demand"]
+            from tddesc_tools.generation_diagnosis import verify_forecast_version
+            verify_forecast_version(a, decision)
             if row is not None:
                 require(("forecast" in row) == ("generation_ns" in row)
                         == (decision.get("count_guard_plan_version") == 1), "Missing or unversioned forecast")
@@ -370,6 +372,21 @@ def inspect_candidates(view, knowledge, votes, decision, cells):
                 require(row["separated"] == separated, "Actual component disagreement was hidden")
                 probes, physical = probe_cost(branches, seen)
                 report["separated_conditions"] += separated
+                part = row.get("partition")
+                if part is not None:
+                    require(all(component_verdict(b[0], cells) in ("proven", "unknown_truth")
+                                for b in branches[1:]), "Mixed partition hid a negative guard")
+                    common, local = view.value(guard[1]), view.value(guard[8])
+                    def witnesses(branch):
+                        key = digest(sorted(encoded(atom).decode() for atom in branch))
+                        return list(dict.fromkeys([*common, *local.get(key, [])]))
+                    require(all(witnesses(b) == witnesses([]) for b in branches),
+                            "Mixed partition hid a different witness")
+                    require(not chosen or part["postponed"] == part["restored"],
+                            "Selected identity column was still deferred")
+                    report["partition_groups"] += 1
+                    report["postponed_rows"] += part["postponed"]
+                    report["restored_rows"] += part["restored"]
             if version:
                 relation = any(atom_kind(view, ref) == "RelationPredicate" for b in alternatives for ref in b)
                 verify_estimate(ledger, relation, probes, physical)

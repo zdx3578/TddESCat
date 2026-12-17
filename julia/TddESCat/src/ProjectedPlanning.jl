@@ -66,7 +66,7 @@ function compatible_frame_projection(supports,expected,frame;memory=ProjectionMe
     conflicts=NamedTuple[]
     for forecast in forecasts
         if any(q->q.guard!="disproven" && (isnothing(q.holds) || !haskey(expected,q.channel) ||
-                         q.holds===true && !isequal(q.value,expected[q.channel])),forecast.claims)
+                         q.holds===true && !isequal(q.value,expected[q.channel])),comparison_bodies(forecast.claims))
             push!(open,forecast.choice.model.id)
         end
     end
@@ -458,7 +458,7 @@ end
 function projected_claims_covered(choices,claims)
     # A disproven sufficient guard abstains. A total query with the same
     # guard instead predicts the absence of that particular value.
-    required=filter(q->q.guard!="disproven" || q.holds===false,claims)
+    required=filter(q->q.guard!="disproven" || q.holds===false,comparison_bodies(claims))
     isempty(required) && return true
     return any(choices) do c
         all(q->!isnothing(q.holds) && !isnothing(q.value) && haskey(c.expected,q.channel) &&

@@ -185,8 +185,16 @@ def program_metrics(decision):
     if decision.get("scalar_supplement"):
         stages.append(decision["scalar_supplement"]["work"])
     matches = live = chosen = transferred = chosen_transfers = 0
+    pending = restored = restore_ns = 0
     for stage in stages:
         for vote in stage["competition"]:
+            if decision.get("count_partition_version") == 1:
+                for group in vote["attempts"]:
+                    stats = (group.get("demand") or {}).get("partition")
+                    if stats is not None:
+                        pending += stats["postponed"]
+                        restored += stats["restored"]
+                        restore_ns += stats["restore_ns"]
             plan = vote.get("projection", {})
             count, reused = plan.get("programs", 0), plan.get("transferred", 0)
             if type(count) is not int or type(reused) is not int or not 0 <= reused <= count:
@@ -198,7 +206,11 @@ def program_metrics(decision):
                 chosen, chosen_transfers = count, reused
     if matches != 1:
         raise ValueError("Missing or ambiguous selected program owner")
-    return {"projection_programs.candidate.operations": live,
+    extra = {}
+    if decision.get("count_partition_version") == 1:
+        extra = {"ranking.postponed.identities": pending, "ranking.unbuilt.identities": pending - restored,
+                 "ranking.restored.identities": restored, "ranking.restore.seconds": restore_ns / 1e9}
+    return {**extra, "projection_programs.candidate.operations": live,
             "projection_programs.selected.operations": chosen,
             "projection_programs.outside_action.operations": live-chosen,
             "projection_programs.transferred.operations": transferred,

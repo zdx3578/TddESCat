@@ -71,16 +71,22 @@ struct DeclarationAlias
     branch::Union{Nothing,NamedTuple}
 end
 DeclarationAlias(d,q,r,e,reads,defs)=DeclarationAlias(d,q,r,e,reads,defs,nothing)
-struct ProjectedClaims <: AbstractVector{NamedTuple}
+mutable struct ProjectedClaims <: AbstractVector{NamedTuple}
     bodies::Vector{NamedTuple}
     slots::Vector{Int}
     aliases::Vector{Union{Nothing,DeclarationAlias}}
     programs::Vector{NamedTuple}
+    pending::Union{Nothing,NamedTuple}
 end
+ProjectedClaims(b,s,a,p)=ProjectedClaims(b,s,a,p,nothing)
 ProjectedClaims()=ProjectedClaims(NamedTuple[],Int[],Union{Nothing,DeclarationAlias}[],NamedTuple[])
-Base.size(c::ProjectedClaims)=size(c.slots)
+has_pending_count(c)=c isa ProjectedClaims && !isnothing(c.pending)
+pending_count_predicates(c)=has_pending_count(c) ? c.pending.branches : ()
+materialized_count_claims(c::ProjectedClaims)=ProjectedClaims(c.bodies,c.slots,c.aliases,c.programs)
+Base.size(c::ProjectedClaims)=(length(c.slots)+(isnothing(c.pending) ? 0 : c.pending.missing),)
 Base.IndexStyle(::Type{ProjectedClaims})=IndexLinear()
 function Base.getindex(c::ProjectedClaims,i::Int)
+    isnothing(c.pending) || restore_count_identities!(c)
     q=c.bodies[c.slots[i]]
     a=c.aliases[i]
     isnothing(a) && return q
@@ -139,11 +145,15 @@ end
 # Column readers must distinguish the common body from the per-expression
 # evidence and identity, even for two expressions giving the same answer.
 claim_body(c,i)=c[i]
-claim_body(c::ProjectedClaims,i)=c.bodies[c.slots[i]]
+function claim_body(c::ProjectedClaims,i)
+    isnothing(c.pending) || restore_count_identities!(c)
+    return c.bodies[c.slots[i]]
+end
 claim_body(c::ForecastClaims,i)=forecast_column(claim_body,c,i)
 claim_identity(c,i)=c[i]
 claim_identity(c::ForecastClaims,i)=forecast_column(claim_identity,c,i)
 function claim_identity(c::ProjectedClaims,i)
+    isnothing(c.pending) || restore_count_identities!(c)
     a=c.aliases[i]
     return isnothing(a) ? claim_body(c,i) : a
 end
@@ -164,6 +174,7 @@ function contested_claims(c,channels)
     return (q for q in c if q.channel in channels)
 end
 function contested_claims(c::ProjectedClaims,channels)
+    any(q->q.channel in channels,c.bodies) || return ()
     return ((;q.channel,q.holds,q.value,id.definition) for (q,id) in claim_parts(c) if q.channel in channels)
 end
 function declaration_summary(forecasts)

@@ -838,6 +838,9 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
             started=time_ns()
         end
     end
+    partition=isnothing(evaluated) || !COUNT_PARTITION[] || isnothing(forecast) ||
+        !(queries isa ProjectedClaims) ? nothing :
+        count_partition(only(ports),evaluated,guards,active.condition,demand[])
     for (index,terms) in enumerate(guards)
         !isnothing(evaluated) && index>1 && !isempty(demand[].deferred) && continue
         witnesses_for_guard=guard_witnesses(active.condition,terms)
@@ -857,15 +860,25 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                     base=isnothing(state_history) ? reads : union(reads,state_history.reads)
                     push!(count_bases,(;predicate,reads=base))
                 end
+                if !isnothing(partition) && partition.leaders[index]!=index
+                    postpone_count_branch!(partition,index,guard_bytes,predicate,branch.truth,p,attempted)
+                    continue
+                end
                 append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,
                     branch.truth,relation_reads,scope)
             end
         end
     end
+    if !isnothing(partition)
+        attach_count_partition!(queries,partition,only(ports),scope,demand)
+    end
     if !isnothing(forecast)
         generation_ns=time_ns()-started
         isnothing(forecast.attempted) || attempted[]==forecast.attempted ||
             error("Count generation disagrees with its preflight")
+        if COUNT_PARTITION[] && isnothing(partition)
+            demand[]=merge(demand[],(partition=nothing,))
+        end
         demand[]=merge(demand[],(;forecast,generation_ns))
     end
     return queries isa ProjectedClaims && isempty(queries.programs) ? queries.bodies : queries

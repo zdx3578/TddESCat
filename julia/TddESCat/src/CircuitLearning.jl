@@ -149,14 +149,28 @@ function frozen_response_features(event,declarations,checks)
     post = Dict{String,Union{Nothing,String}}()
     reads = Set{String}()
     channels = Set{Tuple{String,String}}()
-    for group in declarations, claim in response_field(group,:claims,())
-        def = string(response_field(claim,:definition))
-        guard = string(response_field(claim,:guard))
-        value = guard == "proven" ? 1 : guard == "disproven" ? 0 : nothing
-        predicate = string(response_field(claim,:predicate,def))
+    function record(predicate,value)
         pre[predicate] = get(pre,predicate,value) == value ? value : nothing
-        union!(reads,response_field(claim,:reads,String[]))
-        push!(channels,(def,string(response_field(claim,:channel))))
+    end
+    for group in declarations
+        claims=response_field(group,:claims,())
+        # A candidate design needs every predicate but only the union of its
+        # inputs. Identical witnesses allow reading each expression once per
+        # retained branch. Aliases can carry distinct reads, so keep them.
+        if checks===() && claims isa ProjectedClaims && has_pending_count(claims)
+            for (;predicate,truth) in pending_count_predicates(claims)
+                record(predicate,truth===proven ? 1 : truth===disproven ? 0 : nothing)
+            end
+            claims=materialized_count_claims(claims)
+        end
+        for claim in claims
+            def = string(response_field(claim,:definition))
+            guard = string(response_field(claim,:guard))
+            value = guard == "proven" ? 1 : guard == "disproven" ? 0 : nothing
+            record(string(response_field(claim,:predicate,def)),value)
+            union!(reads,response_field(claim,:reads,String[]))
+            checks===() || push!(channels,(def,string(response_field(claim,:channel))))
+        end
     end
     for row in checks
         response_field(row,:event) == event || throw(ArgumentError("Response check belongs to another intervention"))
@@ -3712,6 +3726,20 @@ function output_distinction_condition(design)
         design.question_scope,design.covered_members)
 end
 
+# Only the pre-dispatch experiment consumes this view. A candidate on an
+# unrelated channel cannot supply a query for a target. A control can still
+# require a singleton target as part of a joint output, so retain it then.
+function distinction_declarations(declarations,targets,with_controls)
+    function relevant(group)
+        claims=response_field(group,:claims,())
+        claims isa ProjectedClaims && has_pending_count(claims) || return true
+        return any(t->t["kind"]=="effect" && (with_controls || length(t["domain"])>1) &&
+            any(q->q.channel==t["id"],comparison_bodies(claims)),targets)
+    end
+    all(relevant,declarations) && return declarations
+    return [g for g in declarations if relevant(g)]
+end
+
 function output_distinction_proposals(memory,decision,designs,worker;controls=())
     compared=Dict{PublicActionKey,NamedTuple}()
     prepared=Dict{PublicActionKey,Any}()
@@ -3726,7 +3754,7 @@ function output_distinction_proposals(memory,decision,designs,worker;controls=()
         key=action_key(item.action)
         design=get(designs,key,nothing)
         isnothing(design) && continue
-        declarations=get(item,:forecasts,())
+        declarations=distinction_declarations(get(item,:forecasts,()),design.targets,haskey(proposals,key))
         views=effect_query_output_views(design.targets,declarations,design.before_ref,item.action)
         sources_at_action=NamedTuple[]
         for (;proposal,ticket) in get(proposals,key,())
