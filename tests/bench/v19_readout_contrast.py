@@ -19,11 +19,30 @@ from tests.bench.v14_numeric_process import digest
 from tests.bench.v19_window_evidence import compare, prefix
 
 FIELDS = ("channel", "operand", "binding", "phase", "window", "semantics", "guard", "holds", "value")
+# Count each published row even if the observable projection already exists.
+# These fields are copied literally. In particular never unify two historical
+# role owners or drop a relation read on the basis of a matching pixel value.
+BRANCH_FIELDS = ("port", "predicate", "expression", "definition_reads", "relation_reads")
 
 
 def difference(left, right):
     def summarize(keys):
         return Counter(status for _, status in keys)
+
+    return dict(shared=summarize(left & right), lost=summarize(left - right), added=summarize(right - left))
+
+
+def branch_key(q, indices):
+    # Only the current before-frame and earlier events have aligned ordinals.
+    return wire([*(q[k] for k in BRANCH_FIELDS), sorted(indices[event] for event in q["reads"])])
+
+
+def branch_difference(left, right):
+    def summarize(counts):
+        result = Counter()
+        for ((_, status), _), multiplicity in counts.items():
+            result[status] += multiplicity
+        return result
 
     return dict(shared=summarize(left & right), lost=summarize(left - right), added=summarize(right - left))
 
@@ -73,7 +92,7 @@ def projections(public, row, indices):
     prediction = json.loads(verified_bytes(public, Path("predictions") / name, ev["seal"]["prediction_sha256"]))
     scopes = prediction["predicted_values"]
     domains = {}
-    projected, queries = set(), Counter()
+    projected, branches, queries = {}, Counter(), Counter()
     for q, verdict, unit in coverage_triples(effect_declaration_rows(public, decision), check, ev["decision_sha256"]):
         status = verdict["status"]
         if (status != unit["verdict"] or verdict["event"] != row["event"]
@@ -91,13 +110,19 @@ def projections(public, row, indices):
                         or q["operand"]["instance"] != scope["instance"]):
                     raise ValueError("Count is not bound to its stated operand")
                 view.update(channel="count-" + domains[key], operand=dict(q["operand"], instance=domains[key]))
-            projected.add((wire(view), status))
+            # Reuse long operand encodings within this action. Do not retain
+            # a separate copy of the same component support for every guard.
+            key = (wire(view), status)
+            reading = projected.setdefault(key, key)
+            branches[reading, branch_key(q, indices)] += 1
         queries[status] += 1
     if sum(queries.values()) != decision["query_composition"]["queries"]:
         raise ValueError("Projection missed a declaration")
     pressure = candidate_pressure(decision["scalar_work"], decision["action"])
-    return projected, dict(event=row["event"], decision=ev["decision_sha256"], all_statuses=queries,
-                           ranked={k: pressure[k] for k in ("before_filter", "total", "dormant", "bodies", "withdrawn")})
+    return set(projected), branches, dict(
+        event=row["event"], decision=ev["decision_sha256"], all_statuses=queries,
+        count_rows=branches.total(), distinct_branches=len(branches), distinct_readings=len(projected),
+        ranked={k: pressure[k] for k in ("before_filter", "total", "dormant", "bodies", "withdrawn")})
 
 
 def contrast(left, right, n):
@@ -106,16 +131,20 @@ def contrast(left, right, n):
         raise ValueError("Comparison requires the same commands and public frames")
     results = []
     totals = {key: Counter() for key in ("shared", "lost", "added")}
+    branch_totals = {key: Counter() for key in totals}
     li, ri = {}, {}
     for i, (a, b) in enumerate(zip(rows(left, n), rows(right, n), strict=True), 1):
         li[a["before"]] = ri[b["before"]] = i - 1
-        before, ar = projections(left, a, li)
-        after, br = projections(right, b, ri)
+        before, left_rows, ar = projections(left, a, li)
+        after, right_rows, br = projections(right, b, ri)
         diff = difference(before, after)
+        branches = branch_difference(left_rows, right_rows)
         for k in totals:
             totals[k].update(diff[k])
-        results.append(dict(step=i, before=ar, after=br, **diff))
-    return dict(prefix=shared, channel_family="count", fields=FIELDS, totals=totals, steps=results)
+            branch_totals[k].update(branches[k])
+        results.append(dict(step=i, before=ar, after=br, branches=branches, **diff))
+    return dict(prefix=shared, channel_family="count", fields=FIELDS, totals=totals,
+                extra_branch_fields=(*BRANCH_FIELDS, "read_ordinals"), branch_totals=branch_totals, steps=results)
 
 
 if __name__ == "__main__":

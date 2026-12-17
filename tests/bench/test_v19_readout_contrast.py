@@ -1,8 +1,9 @@
+from collections import Counter
 import unittest
 
 from tests.bench import measurement_audit as meter
 from tests.bench.v14_numeric_process import digest
-from tests.bench.v19_readout_contrast import count_domain, difference
+from tests.bench.v19_readout_contrast import branch_difference, branch_key, count_domain, difference
 
 
 class PaidReadoutComparison(unittest.TestCase):
@@ -34,3 +35,18 @@ class PaidReadoutComparison(unittest.TestCase):
         shared = ("same", "unknown")
         d = difference({shared, ("a", "supported")}, {shared, ("a", "refuted")})
         self.assertEqual(d, dict(shared={"unknown": 1}, lost={"supported": 1}, added={"refuted": 1}))
+
+    def test_equal_values_preserve_branch_identity_multiplicity_and_event_reads(self):
+        claim = dict(port=1, predicate="p", expression={"code": "0"}, definition_reads=["A"],
+                     relation_reads=[], reads=["reset", "before"])
+        indices = {"reset": 0, "before": 1}
+        key = branch_key(claim, indices)
+        self.assertEqual(key, branch_key(dict(claim, reads=["b", "a"]), {"a": 0, "b": 1}))
+        for override in (dict(predicate="other"), dict(expression={"code": "4"}), dict(port=2),
+                         dict(definition_reads=["B"]), dict(relation_reads=["r"]), dict(reads=["before"])):
+            self.assertNotEqual(key, branch_key(dict(claim, **override), indices))
+        with self.assertRaises(KeyError):
+            branch_key(dict(claim, reads=["next"]), indices)
+        view = ("same", "supported")
+        delta = branch_difference(Counter({(view, key): 3}), Counter({(view, key): 1, (view, "other"): 1}))
+        self.assertEqual(delta, dict(shared={"supported": 1}, lost={"supported": 2}, added={"supported": 1}))
