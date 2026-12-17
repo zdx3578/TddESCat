@@ -9,8 +9,8 @@ from tddesc_env.bench import reference
 from tddesc_env.bench.build import materialize, read_plan, scenes
 from tddesc_env.bench.grade import finite_engine_check
 from tddesc_tools.contracts import Contracts, schema_id
-from tddesc_tools.isolation import environment_server, isolation_probe
-from tddesc_tools.public_run import public_settings, solver_command, supervise
+from tddesc_tools.isolation import environment_server
+from tddesc_tools.public_run import public_settings, supervise
 from tddesc_tools.run import append_assertion, read_task, runtime_paths, write_json
 
 
@@ -144,6 +144,9 @@ def verify_episode(root, episode, scene, channels):
 
 
 def main(task_path, run):
+    from tddesc_tools.isolation import isolation_probe
+    from tddesc_tools.public_run import solver_command
+
     root = Path.cwd()
     runtime = runtime_paths(root)
     task = read_task(task_path)

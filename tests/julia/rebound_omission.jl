@@ -4,7 +4,8 @@ const TC=TddESCat
 @testset "A rebound omission reads its local scope and keeps the response confounded" begin
     function scene(ref,prior,frame,action;available=[1,2,3,4,5,6],state="NOT_FINISHED",level=0)
         observation=TC.PublicObservation("rebind","session",[frame],state,level,1,action,available,false)
-        return (;event=Dict("event_id"=>ref,"before_ref"=>prior),observation)
+        return (;event=Dict("event_id"=>ref,"before_ref"=>prior,"completion"=>"confirmed",
+            "response_blob"=>TC.content_hash(TC.JSON.json(observation)),"frame_count"=>1,"action"=>action),observation)
     end
     function seed(id; paired=false)
         agenda=TC.RelationAgenda()
@@ -50,18 +51,40 @@ const TC=TddESCat
         view=(;ranked,groups=TC.public_components(last(live.observation.frames)))
         exhausted=(;scope="model",state=1,edges=Dict(TC.history_action(c.action)=>1 for c in ranked))
         @test TC.relation_experiment(agenda,live.observation,view,nothing,context;history_model=exhausted).intent==:test_rebound_omission
-        # Only witnessed spatial uses or genuinely discriminating proposals can
-        # outrank the comparison. A location-free or unbound probe cannot.
+        # Different units now compete by finite service round. Test the live
+        # omission when it is due, and preserve the other eligible questions.
         base=(;action=ranked[1].action,rank=ranked[1].rank,reason="coverage")
-        arbitrate(spatial,experiment) = TC.task_arbitration(base,spatial,nothing,trial,experiment;
-            program=false,continuing_contact=false,conditional=false,object_probes=false).choice
+        function arbitrate(spatial,experiment)
+            service=TC.ServiceRound()
+            run()=TC.task_arbitration(base,spatial,nothing,trial,experiment;
+                program=false,continuing_contact=false,conditional=false,object_probes=false,service)
+            ticket=run()
+            offers=ticket.candidates
+            relation=only(p for p in offers if p.source==:relation)
+            @test relation.action==trial.action && relation.ready && !relation.control
+            selected=Symbol[]
+            for step in eachindex(offers)
+                chosen=ticket.choice
+                @test chosen.question in ticket.ready
+                push!(selected,chosen.source)
+                receipt=scene("round-$step",step==1 ? "history" : "round-$(step-1)",
+                    last(live.observation.frames),chosen.action)
+                TC.settle_service!(service,ticket,receipt.event)
+                @test chosen.question ∉ service.remaining
+                isempty(service.remaining) && break
+                ticket=run()
+            end
+            @test isempty(service.remaining) && allunique(selected)
+            return selected
+        end
         ordinary_probe=(;id=4,reason="unbound",reads=["some-role"])
-        @test arbitrate(ordinary_probe,nothing).source==:relation
+        @test Set(arbitrate(ordinary_probe,nothing))==Set((:base,:relation,:spatial))
         possible=[(;same=[:extent],different=Symbol[]),(;same=Symbol[],different=[:extent])]
         genuine=(;judgment=:unknown,rules=possible,sample_events=["other"],reads=["other"])
         targeted=merge(ordinary_probe,(;contact=(;site="bound-object",conditions=genuine)))
-        @test arbitrate(targeted,nothing).source==:spatial
-        @test arbitrate(nothing,(;action=Dict("id"=>4),independent=true)).source==:experiment
+        @test Set(arbitrate(targeted,nothing))==Set((:base,:relation,:spatial))
+        experiment=(;action=Dict("id"=>4),round=1)
+        @test Set(arbitrate(nothing,experiment))==Set((:base,:relation,:experiment))
         blocked(p)=isnothing(p) || p.action!=trial.action
         @test trial.obligation.paired_scope==:confounded_rebinding && !trial.obligation.isolated
         @test trial.obligation.uncontrolled.pixel_spans==[(16,15,16,0,11)]
@@ -120,9 +143,11 @@ const TC=TddESCat
         bound=TC.bind_relation_reads(agenda,trial,live.observation,trial.action)
         @test only(filter(x->x.usage==:rebound_omission_test,bound.fact_reads)).scope==:confounded_rebinding
         task=TC.relation_task_record(bound)
-        simulated=(;before_ref="history",payload=Dict("guard_truth"=>true,"predicted_values"=>Dict("unrelated"=>1)))
+        simulated=(;before_ref="history",payload=Dict("guard_truth"=>true,"predicted_values"=>Dict("unrelated"=>1),
+            "event_reads"=>["independent-spatial-read"]))
         prediction=TC.relation_prediction((;before_ref="history"),bound,simulated,task)
         @test prediction.payload["guard_truth"]=="unknown" && isempty(prediction.payload["predicted_values"])
+        @test "independent-spatial-read" in prediction.payload["event_reads"]
         counter=scene("actual","history",copy(m),trial.action)
         result=TC.observe_relations!(agenda,live,counter,TC.observed_effects(live,counter),nothing,NamedTuple[],bound)
         @test result.feedback.omission.scope==:confounded_rebinding && result.feedback.result==:observed

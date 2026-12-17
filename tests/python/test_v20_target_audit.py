@@ -1,7 +1,11 @@
 import copy
+import hashlib
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
-from scripts.v20_target_audit import context, verify_step
+from scripts.v20_target_audit import context, source_policies, verify_step
 
 
 class TargetAudit(unittest.TestCase):
@@ -26,9 +30,58 @@ class TargetAudit(unittest.TestCase):
         self.check = dict(action=action, relation_policy_feedback=feedback, relation_policy_invalidations=[],
                           target_revalidation=dict(event="now", feedback=feedback, withdrawn=["scope"]))
 
-    def verify(self, decision=None):
+    def verify(self, decision=None, **kwargs):
         return verify_step(self.prior, self.event, decision or self.decision, self.check, "sha",
-                           {"old"}, {"last"}, set())
+                           {"old"}, {"last"}, set(), **kwargs)
+
+    def test_source_chain_and_rebinding(self):
+        with tempfile.TemporaryDirectory() as folder:
+            learning = Path(folder)
+            job = learning / "job-000001"
+            (job / "input").mkdir(parents=True)
+
+            def write(path, data):
+                path.write_text(json.dumps(data))
+                return hashlib.sha256(path.read_bytes()).hexdigest()
+
+            row = dict(origin="reset", available_after="old", actions=2, result="published",
+                       job=job.name, episodes=2, publication="p")
+            write(learning / "source-policies.json", [row])
+            manifest = job / "input/manifest.json"
+            digest = write(manifest, dict(job_id=job.name, evidence_snapshot_id="policy-key"))
+            write(job / "assessment.json", dict(result="published", kind="policy", key="key", publication="p",
+                                                status=dict(code=0, frozen_search=dict(manifest=digest))))
+            policy = dict(publication="p", definition="d", model="m", training=["old"], available_after="old",
+                          body=dict(definitions=["d"], scope="scope"))
+            write(job / "policy-publication.json", dict(available_after="old", input_sha256=digest,
+                                                       publication="p", snapshot="policy-key", policies=[policy]))
+            write(job / "policy-corpus.json", dict(model="m", episodes=[{}, {}], events=["old"]))
+
+            def check():
+                return source_policies(learning, {"reset", "old"}, dict(publication="p"),
+                                       only_policies=True, initial="p")
+
+            published = check()
+            self.assertEqual(self.verify(published=published)[0], {"scope"})
+            invalidation = dict(scope="scope", expected_from="old", event="now", publication="p", definition="d")
+            self.check["relation_policy_invalidations"] = [invalidation]
+            self.assertEqual(self.verify(published=published)[0], {"scope"})
+            invalidation["publication"] = "unrelated"
+            with self.assertRaises(ValueError):
+                self.verify(published=published)
+            self.check["relation_policy_invalidations"] = []
+            for bad in ({}, {"scope": dict(policy, publication="other")},
+                        {"scope": dict(policy, training=["unrelated"])}, {"scope": dict(policy, definition="other")}):
+                with self.assertRaises(ValueError):
+                    self.verify(published=bad)
+            unrelated = learning / "job-000002"
+            unrelated.mkdir()
+            with self.assertRaises(ValueError):
+                check()
+            unrelated.rmdir()
+            manifest.write_text("{}")
+            with self.assertRaises(ValueError):
+                check()
 
     def test_withdrawn(self):
         revoked, totals = self.verify()

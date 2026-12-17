@@ -87,7 +87,7 @@ const MODE = ARGS[2]
             omitted = dispatch(target)
             @test omitted.after.observation.levels_completed == level-1
             if MODE == "outcome-distractor-policy"
-                dispatch(Dict("id"=>7))
+                dispatch(Dict("id"=>4))
             end
             applied = dispatch(preparation)
             @test !applied.observed.reached.advanced
@@ -104,7 +104,7 @@ const MODE = ARGS[2]
         end
         training_outcomes = [row.event for row in agenda.outcomes if row.result == :advancement]
         @test length(training_outcomes) == 2
-        idle,restore,clear = Dict("id"=>1),Dict("id"=>7),Dict("id"=>2)
+        idle,restore,clear = Dict("id"=>1),Dict("id"=>4),Dict("id"=>2)
         for _ in 1:2
             dispatch(idle)
             dispatch(restore)
@@ -161,10 +161,38 @@ const MODE = ARGS[2]
         purpose = selected.proposal.obligation.purpose
         @test purpose.kind == :establish_public_outcome && purpose.target == target
         @test purpose.outcome in training_outcomes && purpose.comparison in selected.proposal.reads
-        arbitration = TC.task_arbitration(first(scene().ranked),nothing,nothing,nothing,nothing;
-            program=false,continuing_contact=false,conditional=false,object_probes=true,policy=selected.proposal)
+        service = TC.ServiceRound()
+        arbitrate(selection) = TC.task_arbitration(first(scene().ranked),nothing,nothing,nothing,nothing;
+            program=false,continuing_contact=false,conditional=false,object_probes=true,
+            policy=selection.proposal,service)
+        function serve(ticket, selection=nothing)
+            task = isnothing(selection) ? nothing : TC.relation_task_record(selection.proposal)
+            contracts = TC.freeze_question_contracts(ticket,ticket.choice,rec.before_ref,(),task)
+            result = dispatch(ticket.choice.action,selection)
+            settled = TC.settle_service!(service,merge(ticket,(;contracts)),result.after.event)
+            @test settled.event == result.observed.event && settled.event in service.receipts
+            @test only(settled.questions).question == ticket.choice.question
+            return result
+        end
+        arbitration = arbitrate(selected)
+        question = only(p.question for p in arbitration.candidates if p.source==:relation_policy)
+        if arbitration.choice.action==idle
+            # An ordinary question may be served first. Its confirmed receipt
+            # leaves the policy pending. Restore the original visible scene
+            # and rebind that same policy before competing again.
+            context = TC.relation_context(rec.observation)
+            serve(arbitration)
+            @test question in service.remaining
+            dispatch(restore)
+            @test TC.relation_context(rec.observation) == context
+            selected = choose(policies)
+            @test selected.proposal.obligation.purpose == purpose
+            arbitration = arbitrate(selected)
+        end
         @test arbitration.baseline.action == idle && arbitration.choice.action == preparation
-        prepared_dispatch = dispatch(arbitration.choice.action,selected)
+        @test arbitration.choice.source == :relation_policy && arbitration.choice.question == question
+        prepared_dispatch = serve(arbitration,selected)
+        @test question ∉ service.remaining
         @test prepared_dispatch.observed.feedback.result == :established && prepared_dispatch.policy.result == :continue
         next = choose(policies,prepared_dispatch.policy.cursor)
         @test !isnothing(next) && next.proposal.action == target
@@ -183,7 +211,7 @@ const MODE = ARGS[2]
         @test close_scorecard!(rec)["completion"] == "confirmed"
         @test last(recover_run(store)).event["event_id"] == result.observed.event
         replayed = [relation for relation in unused.policy.training if any(row->
-            TC.relation_ref(row) == relation && row.effects.action["id"] in (1,7) && !row.unchanged,agenda.samples)]
+            TC.relation_ref(row) == relation && row.effects.action["id"] in (1,4) && !row.unchanged,agenda.samples)]
         @test length(replayed) >= 2
         TC.atomic_json(TC.store_path(store,"outcome-policy.json"),(;
             event=result.observed.event,training_outcomes,obligation,publication=learned["publication"],

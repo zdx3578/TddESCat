@@ -33,11 +33,11 @@ const CONFIG = load_run_config(ARGS[1])
             apply(act(5))
             without_second = apply(target).receipt
             apply(act(2))
-            apply(act(7))
+            apply(act(4))
             without_first = apply(target).receipt
             apply(act(1))
             a = apply(act(5)).receipt
-            b = apply(act(7)).receipt
+            b = apply(act(4)).receipt
             outcome = apply(target).receipt
             inputs = sort(filter(f->f.usage==:omission_contrast,TC.relation_inputs(agenda,length(agenda.samples)));by=f->f.writer)
             comparisons = TC.relation_ref.(agenda.samples[[f.comparison for f in inputs]])
@@ -49,7 +49,7 @@ const CONFIG = load_run_config(ARGS[1])
         @test !isnothing(job)
         joint = filter(e->hasproperty(e,:preparations),job.corpus.episodes)
         @test length(joint)==2
-        @test all(e->[agenda.samples[i].effects.action["id"] for i in e.members]==[5,7,6],joint)
+        @test all(e->[agenda.samples[i].effects.action["id"] for i in e.members]==[5,4,6],joint)
         removed = deepcopy(agenda)
         empty!(removed.outcome_relations)
         @test all(e->!TC.verify_relation_episode(e.body,e,removed,entries),joint)
@@ -58,7 +58,7 @@ const CONFIG = load_run_config(ARGS[1])
         @test learned["result"] == "published"
         target = TC.click_action((24,11))
         function choose(cursor=nothing)
-            scene = (;ranked=[(action=cmd,) for cmd in (target,act(5),act(7),act(2),act(1))],
+            scene = (;ranked=[(action=cmd,) for cmd in (target,act(5),act(4),act(2),act(1))],
                 groups=TC.public_components(last(rec.observation.frames)))
             return TC.relation_policy_choice(knowledge.policies,cursor,Set(),agenda,rec.observation,scene)
         end
@@ -68,7 +68,7 @@ const CONFIG = load_run_config(ARGS[1])
         first_result = apply(first_step.proposal.action,first_step)
         @test first_result.result.result == :continue
         second_step = choose(first_result.result.cursor)
-        @test second_step.proposal.action == act(7)
+        @test second_step.proposal.action == act(4)
         @test only(second_step.proposal.tests).scope==:unverified
         second_result = apply(second_step.proposal.action,second_step)
         @test second_result.result.result == :continue

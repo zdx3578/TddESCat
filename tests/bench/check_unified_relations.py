@@ -14,7 +14,6 @@ from unittest.mock import patch
 from tddesc_tools import public_run
 from tddesc_tools.isolation import environment_server
 from tddesc_tools.public_run import public_settings, supervise
-from tests.bench.check_evidence import solver_process
 from tddesc_tools.run import (
     append_assertion,
     julia_command,
@@ -72,9 +71,9 @@ class Fixture(ARCBaseGame):
             "outcome-preparation": [5, 7], "outcome-chain": [5, 7], "role-outcome": [5, 6],
             "outcome-role-equivalence": [5, 6],
             "outcome-failure-contrast": [5, 6],
-            "outcome-policy": [1, 2, 5, 6, 7], "outcome-policy-failure": [1, 2, 5, 6, 7],
+            "outcome-policy": [1, 2, 5, 6, 4], "outcome-policy-failure": [1, 2, 5, 6, 4],
             "outcome-availability-policy": [5],
-            "multi-preparation-policy": [1, 2, 5, 6, 7],
+            "multi-preparation-policy": [1, 2, 5, 6, 4],
             "primitive-outcome": [2, 5], "outcome-relation-chain": [2, 5, 7],
             "bridge-partition": [5], "concrete-object-followup": [5, 6],
             "frontier-dispatch": [1, 2], "policy-yield": [1, 2],
@@ -276,8 +275,8 @@ class Fixture(ARCBaseGame):
         elif MODE == "multi-preparation-policy":
             if action in (2, 5):
                 pixels[40:42, 44:46] = 7 if action == 5 else 2
-            elif action in (1, 7):
-                pixels[50:52, 48:50] = 8 if action == 7 else 3
+            elif action in (1, 4):
+                pixels[50:52, 48:50] = 8 if action == 4 else 3
             elif (pixels[40, 44], pixels[50, 48]) == (7, 8) and pixels[self.action.data["y"], self.action.data["x"]] == 4:
                 self.next_level()
         elif MODE in ("outcome-policy", "outcome-policy-failure"):
@@ -287,7 +286,7 @@ class Fixture(ARCBaseGame):
                 pixels[40:42, 44:46] = 2
             elif action == 5:
                 pixels[40:42, 44:46] = 7
-            elif action == 7:
+            elif action == 4:
                 pixels[50:52, 48:50] = 3
             elif action == 6 and pixels[40, 44] == 7 and pixels[self.action.data["y"], self.action.data["x"]] == 4:
                 if MODE == "outcome-policy-failure" and self.level_index == 2:
@@ -567,6 +566,8 @@ def capture(
                     public / "solver.log"
                 ).read_text()
         elif mode in direct_tests:
+            from tests.bench.check_evidence import solver_process
+
             name = direct_tests[mode]
             script = root / "tests/julia" / name
             paths = public_settings(root, agent, tomllib.loads(agent.read_text()))
@@ -881,7 +882,7 @@ def verify(mode, public):
                                if v != before["frame"][-1][y][x]}
                 assert differences == {(left + dx, top + dy) for dx in (0, 1) for dy in (0, 1)}
                 assert held["levels_completed"] + 1 == reply["levels_completed"]
-        assert [trace[r["writer"]][0]["action"]["id"] for r in report["role_reads"]] == [5, 7]
+        assert [trace[r["writer"]][0]["action"]["id"] for r in report["role_reads"]] == [5, 4]
         for role in report["role_reads"]:
             writer, written = trace[role["writer"]]
             _, before = trace[writer["before_ref"]]
@@ -949,7 +950,7 @@ def verify(mode, public):
                 assert distractor["action"] == {"id": 1}
                 training_prep, after_prep = trace[distractor["before_ref"]]
                 restored, after_restore = trace[training_prep["before_ref"]]
-                assert training_prep["action"] == {"id": 5} and restored["action"] == {"id": 7}
+                assert training_prep["action"] == {"id": 5} and restored["action"] == {"id": 4}
                 assert after_restore["frame"][-1][50][48] == after_prep["frame"][-1][50][48] == 3
                 assert training_before["frame"][-1][50][48] == 8
                 assert after_prep["frame"][-1][40][44] == training_before["frame"][-1][40][44] == 7
