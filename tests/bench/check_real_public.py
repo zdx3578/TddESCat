@@ -1009,6 +1009,18 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
     schedule = checked_experiment_deadlines(offers, ready, selection, index, arbitration,
                                            protected=bool(constraints), cover=bool(coverage)) if version else None
     start = schedule and schedule["selected"]
+    routing = (arbitration or {}).get("control_routing")
+    mode = None
+    if routing is not None and not constraints and not coverage and not (schedule and schedule["due"]):
+        active = [p for p in admissible if p["question"] in selection]
+        if not any(p["source"] == "repeat_confirmation" or p["control"] and "control_use" not in p for p in active):
+            for purpose, test in (("qualified", lambda p: p["control"] and p["control_use"]["mode"] == "adopt"),
+                                  ("control_conflict", lambda p: "policy_conflict_probe" in p),
+                                  ("local_recheck", lambda p: "control_recheck" in p)):
+                front = [p for p in active if test(p)]
+                if front:
+                    admissible, mode = front, purpose
+                    break
     if start:
         admissible = [p for p in admissible if (public_action_key(p["action"]), p["question"]) == start]
         coverage = set()
@@ -1061,6 +1073,18 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
             expected.update(preservation=review)
         if arbitration.get("comparison") != expected:
             raise ValueError("Joint action report differs from the original offers")
+    if routing is not None and check_report:
+        selected = leaders[winner]
+        alternative = selected
+        if mode is not None:
+            alternative, _, _ = frozen_offer_ranking(
+                offers, ready, index, priority=priority, compatible=compatible,
+                arbitration=dict(arbitration, control_routing=None))
+        expected = dict(version=1, mode=mode, without={k: alternative[k] for k in ("question", "action", "control")},
+                        changed_command=selected["action"] != alternative["action"],
+                        changed_question=selected["question"] != alternative["question"])
+        if json.dumps(routing, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise ValueError("Control priority changed its frozen alternative or selected command")
     return leaders[winner], scope, counts
 
 

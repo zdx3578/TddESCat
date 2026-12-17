@@ -148,7 +148,7 @@ def mixed_proof(ledger, branches, claims, rule, cell, cells):
     stats = demand.get("partition")
     if stats is None:
         return 0
-    delayed = size * (len(branches) - 2)
+    delayed = len(claims) - 4 if demand.get("physical") else size * (len(branches) - 2)
     require(delayed > 0 and stats["branches"] == len(branches) - 2
             and stats["restored"] == stats["postponed"] == delayed,
             "Lost or invented deferred identities on chosen action")

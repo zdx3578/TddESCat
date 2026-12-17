@@ -136,7 +136,7 @@ function count_partition(p,evaluated,guards,condition,row)
     # There is no relationship between equality of truth and equality of
     # authorization. Keep an explicit descriptor for each deferred predicate.
     branches=NamedTuple{(:index,:predicate,:truth,:bytes),Tuple{Int,String,Truth,Vector{UInt8}}}[]
-    return (;leaders,branches)
+    return (;leaders,branches,anchors=similar(branches,0))
 end
 
 function postpone_count_branch!(partition,index,bytes,predicate,truth,p,attempted)
@@ -154,10 +154,18 @@ function postpone_count_branch!(partition,index,bytes,predicate,truth,p,attempte
     end
 end
 
-function attach_count_partition!(c::ProjectedClaims,plan,p,scope,demand)
+struct CountFormula
+    expression::ScalarEffectExpression
+    reads::Vector{String}
+    definition_reads::Vector{String}
+end
+
+function attach_count_partition!(c::ProjectedClaims,plan,p,scope,demand,recipes=nothing)
     positions=isnothing(p.dormant) ? eachindex(p.alternatives) : p.dormant.active
     width=2length(positions)
-    width>0 && length(c.slots)==2width && length(c.programs)==2 ||
+    compact=!isnothing(recipes)
+    anchors=compact ? 4 : 2width
+    width>0 && length(c.slots)==anchors && length(c.programs)==2 ||
         error("Mixed port lacks distinct proven and unresolved representatives")
     # Only the two anchor columns are materialized. Store neither a closure
     # over a frame nor a live reference to the feedback or definition cache.
@@ -172,12 +180,14 @@ function attach_count_partition!(c::ProjectedClaims,plan,p,scope,demand)
         program=c.programs[i]
         c.programs[i]=merge(program,(reuses=count(b->b.truth===truth,plan.branches),))
     end
-    missing=length(plan.branches)*width
+    compact && !(length(plan.anchors)==2 && 2length(recipes)+2==width) &&
+        error("Incomplete mixed count formulas")
+    missing=length(plan.leaders)*width-anchors
     work=Dict("branches"=>length(plan.branches),"postponed"=>missing,
               "restored"=>0,"restore_ns"=>0,"definition_reads"=>0,"definition_ns"=>0)
     definitions=Dict{Int,Vector{NTuple{2,String}}}()
     c.pending=(;missing,plan.branches,width,encodings,definitions,p.definition_head,p.qualification_tail,
-               p.frozen_scope,scope.qualification_prefix,work)
+               p.frozen_scope,scope.qualification_prefix,work,recipes,plan.anchors)
     demand[]=merge(demand[],(partition=work,))
     return c
 end
@@ -207,12 +217,15 @@ end
 # The optional recipe field is abstract. Dispatch on its concrete wire types
 # once per port, outside both loops. Charge first specialization to the reader.
 function append_count_pairs!(ids,data,start)
-    for b in data.branches
+    for b in Iterators.flatten((data.anchors,data.branches))
         b.truth===proven || continue
         pairs=get(data.definitions,b.index,nothing)
         if isnothing(pairs)
             prefix=query_hash_prefix(data.definition_head,b.bytes,",")
-            pairs=NTuple{2,String}[effect_definition_pair(prefix,x) for x in data.encodings]
+            # The first expression of a sparse anchor already has two ids.
+            first_index=b.index==1 ? 2 : 1
+            pairs=NTuple{2,String}[effect_definition_pair(prefix,data.encodings[i])
+                                   for i in first_index:length(data.encodings)]
             data.definitions[b.index]=pairs
             data.work["definition_reads"]+=2length(pairs)
         end
@@ -239,27 +252,34 @@ function restore_count_columns!(c,data,started)
     width=data.width
     pending=1
     anchor=1
+    compact=!isnothing(data.recipes)
+    stride=compact ? 2 : width
     for block in 1:length(data.branches)+2
         base=(block-1)*width
+        first_index=1
         if pending>length(data.branches) || data.branches[pending].index!=block
-            copyto!(slots,base+1,c.slots,anchor,width)
-            copyto!(aliases,base+1,c.aliases,anchor,width)
-            anchor+=width
-            continue
+            copyto!(slots,base+1,c.slots,anchor,stride)
+            copyto!(aliases,base+1,c.aliases,anchor,stride)
+            anchor+=stride
+            compact || continue
+            b=data.anchors[block==1 ? 1 : 2]
+            b.index==block || error("Wrong count anchor")
+            first_index=2
+        else
+            b=data.branches[pending]
+            pending+=1
         end
-        b=data.branches[pending]
-        pending+=1
-        offset=b.truth===proven ? 0 : width
+        offset=b.truth===proven ? 0 : stride
         saved=get(data.definitions,b.index,nothing)
         prefix=isnothing(saved) ? query_hash_prefix(data.definition_head,b.bytes,",") : nothing
-        for (j,bytes) in enumerate(data.encodings)
-            definitions=isnothing(saved) ? effect_definition_pair(prefix,bytes) : saved[j]
+        for j in first_index:length(data.encodings)
+            definitions=isnothing(saved) ? effect_definition_pair(prefix,data.encodings[j]) : saved[j-first_index+1]
             for k in 1:2
                 i=2(j-1)+k
-                source=offset+i
+                source=offset+(compact ? k : i)
                 slot=c.slots[source]
                 a=c.aliases[source]
-                identity=isnothing(a) ? c.bodies[slot] : a
+                identity=compact && j>1 ? data.recipes[j-1] : isnothing(a) ? c.bodies[slot] : a
                 definition=definitions[k]
                 qualification=complete_query_hash(data.qualification_prefix,definition,data.qualification_tail)
                 ref=frozen_query_ref(data.frozen_scope,definition)

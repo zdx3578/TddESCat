@@ -16,7 +16,7 @@ from scripts.v19_execution import read_execution
 from tddesc_tools import deep_review
 from tddesc_tools.deep_review import coverage, inspect
 from tddesc_tools.execution_pressure import PhaseReader, investigations, settlement_profile
-from tddesc_tools.resource_watch import checkpoint_reviews
+from tddesc_tools.resource_watch import checkpoint_reviews, terminal_timing
 from tddesc_tools.review_service import continuous_prefix, settings
 from tddesc_tools.window_observer import WINDOW_SIZE
 
@@ -50,8 +50,12 @@ def checkpoint_coverage(rows, manifest_order):
     observed = [r.get("manifest") for r in rows if r["kind"] == "checkpoint"]
     counts = Counter(observed)
     gaps = Counter(k for r in rows if r["kind"] == "coverage_gap"
-                   for k in r["unavailable"] if k in ("checkpoint", "parent_timing"))
+                   for k in r["unavailable"] if k in ("checkpoint", "parent_timing", "terminal_timing"))
     head = rows[-1].get("unsealed_timing")
+    timing = rows[-1].get("terminal_timing")
+    if timing is not None:
+        require(head is None and isinstance(timing, dict), "Conflicting terminal timing")
+        head = timing["manifest"]
     return dict(expected=len(expected), recorded=len(observed), distinct=len(counts),
                 missing=len(set(expected) - counts.keys()), repeated=len(observed)-len(counts),
                 unexpected=len(counts.keys() - set(expected)), gaps=dict(gaps), head=head,
@@ -604,6 +608,19 @@ def reflection_report(public, terminal=None):
             end["receipts"]==snap["receipt_verification"]["receipts"] and
             end["ordinary"]==len(snap["confirmed_actions"]), "Invalid final public prefix")
     resource = sampling(samples, cfg["max_gap_seconds"], manifest_order=snap["window_evidence"]["manifest_order"])
+    if json.loads(read_public_file(public, "learning/session.json")[0]).get("terminal_timing_version"):
+        tail = samples[-1]
+        try:
+            timing = terminal_timing(public, snap["receipt_verification"]["manifest"])
+            names = ("sampling_cpu_ns", "sampling_wall_ns", "closing_cpu_ns", "closing_wall_ns")
+            accounting = {key: tail[key] for key in names}
+            accounting["observer_cpu_ns"] = end["observer_cpu_ns"]
+            if (not timing or timing != tail.get("terminal_timing")
+                    or any(type(n) is not int or n < 0 for n in accounting.values())):
+                raise ValueError("Inconsistent final timing or monitor accounting")
+            resource.update(terminal_timing=timing, monitor=accounting)
+        except (OSError, TypeError, ValueError, KeyError) as exc:
+            resource.update(reliable=False, terminal_gap=str(exc))
     actions,tasks,sources,revisions = obligations(public,snap)
     ordered = [r["obligation"].split("/",1)[1] for r in rows if r["kind"]=="checked" and
                not r["repeat"] and r["obligation"].startswith("settlement/")]

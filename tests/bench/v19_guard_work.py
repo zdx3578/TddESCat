@@ -64,6 +64,8 @@ def inventory(decision):
             postponed, restored = part["postponed"], part["restored"]
             require(not selected or restored == postponed, "Selected identities missing from dispatch")
             costs["skipped_grid_positions"] += 2 * part["branches"] * d["forms"]
+            if d.get("physical"):
+                costs["skipped_grid_positions"] += 2 * (live // d["guards"] - 2)
             costs["delayed_live"] += postponed
             costs["restored"] += restored
             costs["restore_ns"] += part["restore_ns"]

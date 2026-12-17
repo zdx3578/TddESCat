@@ -304,3 +304,59 @@ function bound_literal_comparison(record,worker)
     end
     return result
 end
+
+"""Classify the original conflict cores under a jointly visible successor.
+
+A missing or out-of-model answer cannot pay off a distinction. The
+all-missing branch dominates any partial read for *old-core survival*.
+A new successor still needs its own joint policy, independent of that count.
+"""
+function control_distinction_front(model,refinement,goal,probes,graph)
+    (isempty(probes) || graph.interrupted || graph.missing || haskey(graph.nodes,1)) && return NamedTuple[]
+    roots=refinement.roots
+    cores=[g.result.core for g in refinement.groups if g.result.status==:conflict]
+    isempty(cores) && return NamedTuple[]
+    # A state is certainly lost only if there is no path even with perfect
+    # information. Open transitions seed the possible set, never a loss.
+    possible=Set(goal)
+    reverse_edges=Dict{eltype(roots),Set{eltype(roots)}}()
+    for state in model.states, action in get(model.enabled,state,())
+        step=transition_view(model,state,action)
+        (!step.complete || step.domain!=proven || step.failed) && push!(possible,state)
+        for target in step.states
+            push!(get!(Set{eltype(roots)},reverse_edges,target),state)
+        end
+    end
+    pending=collect(possible)
+    for target in pending, state in get(reverse_edges,target,())
+        state in possible && continue
+        push!(possible,state)
+        push!(pending,state)
+    end
+    actions=Set(p.action for p in probes)
+    front=NamedTuple[]
+    for edge in graph.edges[1]
+        action=edge.action
+        action in actions || continue
+        visible=Dict(label=>Set{eltype(roots)}() for label in keys(edge.children))
+        for state in roots, next in transition_view(model,state,action).states, label in model.observations[next]
+            push!(visible[label],state)
+        end
+        branches=NamedTuple[]
+        for label in sort!(collect(keys(visible));by=repr)
+            live=visible[label]
+            child=edge.children[label]
+            next=graph.beliefs[child]
+            retained=findall(core->issubset(core,live),cores)
+            rank=get(graph.ranks,child,nothing)
+            lost=sort!(collect(setdiff(next,possible)))
+            push!(branches,(;label,survivors=sort!(collect(live)),successors=sort!(collect(next)),rank,retained,lost))
+        end
+        conditional=length(cores)-maximum(b->length(b.retained),branches)
+        ordinary=all(b->isempty(b.lost),branches)
+        worst=maximum(b->(Int(isnothing(b.rank)),length(b.retained),length(b.survivors)),branches)
+        push!(front,(;action,branches,ordinary,worst,conditional,guaranteed=0,
+            unread=(;survivors=sort(roots),retained=collect(eachindex(cores)),rank=nothing)))
+    end
+    return sort!(front;by=row->(!row.ordinary,row.worst,repr(row.action)))
+end

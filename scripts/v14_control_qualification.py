@@ -922,6 +922,10 @@ def checked_control_ranking(decision, check, prediction, event, prior, *, receip
         return qualified
 
     for p in arb["candidates"]:
+        if "control_recheck" in p:
+            from scripts.v20_control import checked_recheck
+            context = control_context(p["control_recheck"]["definition"], decision, event, previous, prior, receipt)
+            checked_recheck(p, registry, reads, prior, context)
         retired_use = p.get("control_refutation")
         offer = p.get("control_use")
         if retired_use is not None:

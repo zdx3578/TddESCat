@@ -328,6 +328,22 @@ function experiment_deadline_report(d,group,choice,ready)
     return (;d.remaining,d.coverage,d.due,d.turn,d.rotation,rows)
 end
 
+# Inspect a paid, serviceable front only. No experiment acquires control
+# by matching a relative role, or priority over a committed continuation.
+function recheck_front(offers,priority)
+    eligible=filter(p->p.question in priority,offers)
+    any(p->p.source==:repeat_confirmation || p.control && !hasproperty(p,:control_use),eligible) &&
+        return nothing
+    for (purpose,accept) in (
+            (:qualified,p->p.control && get(get(p,:control_use,(;)),:mode,nothing)==:adopt),
+            (:control_conflict,p->hasproperty(p,:policy_conflict_probe)),
+            (:local_recheck,p->hasproperty(p,:control_recheck)))
+        front=filter(accept,eligible)
+        isempty(front) || return (;purpose,front)
+    end
+    return nothing
+end
+
 function select_action_group(offers,ready_questions,service_ready,service_index,comparison_inputs)
     grouped=Dict{PublicActionKey,Vector{NamedTuple}}()
     for p in offers
@@ -346,7 +362,14 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             protected=!isnothing(opportunities),cover) : nothing
     start=isnothing(deadline) ? nothing : deadline.selected
     selected_start(p)=p.question==start.question && action_key(p.action)==start.action
-    if !isnothing(start)
+    recheck=if get(comparison_inputs,:control_routing,false) && isnothing(opportunities) &&
+            !cover && isnothing(start) && (isnothing(deadline) || isempty(deadline.due))
+        recheck_front(admissible,priority)
+    end
+    if !isnothing(recheck)
+        admissible=recheck.front
+        scopes=sort!(unique(p.comparison_scope for p in admissible))
+    elseif !isnothing(start)
         scopes=sort!(unique(p.comparison_scope for p in admissible if selected_start(p)))
     elseif cover
         scopes=coverage_scopes
@@ -420,7 +443,8 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             comparison=merge(comparison,(deadline=record,))
         end
     end
-    return (;group=grouped[winner],choice=leaders[winner],counts,comparison)
+    return (;group=grouped[winner],choice=leaders[winner],counts,comparison,
+        recheck=isnothing(recheck) ? nothing : recheck.purpose)
 end
 
 unexplored_command_offer(p) = p.unvisited && p.unit==:public_coverage
@@ -530,6 +554,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,finite_route=false,
                           protect_opportunities=false,joint_service=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
+                          control_routing=false,endpoint_preview=_->nothing,
                           construction_offers=(),window_history=nothing,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
     experiment_deadline_version===0 || (experiment_deadline_version===1 && protect_opportunities &&
         action_comparison && compatible_service_votes && coverage_service) ||
@@ -664,6 +689,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     ticket_key(p) = (p.question,action_key(p.action))
     control_tickets=Dict{Tuple{String,PublicActionKey},NamedTuple}()
     control_rank_reads=Set{String}()
+    previews=Dict{PublicActionKey,Any}()
+    preview(action)=get!(() -> endpoint_preview(action),previews,action_key(action))
     function bind_control_use(use,refutation=control_refutation(control_index,use);item=nothing,origin=nothing)
         isnothing(use) && return
         p=last(proposals)
@@ -675,6 +702,21 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
         if !isnothing(control_index) && !isnothing(use.grant)
             push!(control_rank_reads,use.grant.event)
+        end
+        if control_routing
+            gap=control_preflight(use,p,item,origin,science_scope,preview)
+            if !isnothing(gap)
+                # Block this use only. Other experiments for this same full
+                # command retain their tickets and enter ordinary arbitration.
+                preflight_gap=(;use.scope,reason=gap,wake=:rebind_required_queries)
+                proposals[end]=merge(p,(;ready=false,control=false,preflight_gap))
+                return
+            end
+            source=spatial_recheck_source(control_index,use)
+            if !isnothing(source)
+                push!(control_rank_reads,source.event)
+                p=merge(p,(control_recheck=source,))
+            end
         end
         control_tickets[ticket_key(p)]=(;use,item,origin)
         proposals[end]=merge(p,(control_use=control_use_summary(use),))
@@ -1137,7 +1179,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     comparison_inputs=(;preservation,preservation_feedback_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
         coverage_start,compact=compact_distinction,finite_route,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
-        remaining=remaining_actions,experiment_deadline_version,joint_service)
+        remaining=remaining_actions,experiment_deadline_version,joint_service,control_routing)
     ranked_group=select_action_group(available,selection,round_ready,service_index,comparison_inputs)
     history_review=nothing
     history_wait=nothing
@@ -1195,6 +1237,20 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     (;group,choice,counts)=ranked_group
     action_comparison_report=ranked_group.comparison
+    routing=if control_routing
+        mode=ranked_group.recheck
+        # Freeze the no-priority alternative before the public receipt. A
+        # different question on one command is not an action change.
+        unassisted=if isnothing(mode)
+            choice
+        else
+            inputs=merge(comparison_inputs,(control_routing=false,))
+            select_action_group(available,isempty(priority) ? round_ready : priority,
+                round_ready,service_index,inputs).choice
+        end
+        (;version=1,mode,without=(;unassisted.question,unassisted.action,unassisted.control),
+            changed_command=choice.action!=unassisted.action,changed_question=choice.question!=unassisted.question)
+    end
     # The selected binding will cease to be unmeasured after this receipt.
     # A matching comparison can read it without competing for a command.
     shared_context_questions = sort!([p.question for p in group if p.source==:relation &&
@@ -1289,7 +1345,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             literal_count=get(literal_markers,p.scientific_question,nothing))
         for p in group
         if p.question in served && hasproperty(p,:scientific_question) && haskey(scientific_tests,p.scientific_question))
-    return (;choice,baseline,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,frontier_routes,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
+    return (;choice,baseline,control_routing=routing,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,frontier_routes,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),goal_rejections,output_distinctions,round=service.number+fresh,
         ready=sort!(collect(ready)),ranking_ready=compatible_service_votes || !isempty(retired_controls) ?
             sort!(collect(round_ready)) : String[],compatible_service_votes,service_vote_counts=counts,

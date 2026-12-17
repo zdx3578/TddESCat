@@ -94,6 +94,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "frozen"=>frozen,"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,"online_startup_version"=>1,
                 "julia_opt_level"=>Int(Base.JLOptions().opt_level),
                 "julia_trace_compile"=>(Base.JLOptions().trace_compile != C_NULL && Base.JLOptions().trace_compile_timing==1),
+                "terminal_timing_version"=>1,"control_routing_version"=>1,"count_plan_version"=>1,
                 "source_semantics_version"=>1,"indexed_residual_version"=>1,"history_input_carrier_version"=>2,"history_projection_version"=>2,
                 "ordered_control_version"=>1,"preservation_feedback_version"=>1,
                 "knowledge_release_version"=>1,"relation_image_version"=>1,"base_model_service_version"=>1,

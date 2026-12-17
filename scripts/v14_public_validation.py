@@ -1075,6 +1075,9 @@ def checked_policy_refinement(query):
                           if len(labels[a]) == 1 and labels[b] - labels[a])
         probes.sort(key=lambda p: (-p["guaranteed"], not p["disjoint"], repr(tuple(p["action"])),
                                    str(p["state"]), str(p["other"])))
+    if "control_front" in query:
+        from scripts.v20_control import checked_control_front
+        checked_control_front(query, successor, ranks)
     if query["probes"] != probes:
         raise ValueError("Distinction experiment lacks complete public alternatives")
     if "prepared" in query:
@@ -1266,6 +1269,9 @@ def checked_conflict_experiments(decision, obligations, required, *, future_vers
                 or p["question"] != semantic_digest(["public_goal",
                     [p["subject"],mark["question"],mark["phase"],mark["digest"],mark["node"]]])):
             raise ValueError("Policy experiment escaped its original conflict or claimed control")
+        if not prepared and not continuation and "control_front" in q and not any(
+                r["action"] == marker["action"] and r["ordinary"] for r in q["control_front"]):
+            raise ValueError("Direct conflict probe has a successor with no remaining path")
         # Continuations are checked against their own earlier confirmed
         # origin by checked_projected_continuations, never a new conflict.
         offered[p["question"]] = p, None if continuation else q
@@ -12574,9 +12580,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             or relevance_version and count_sources != 1):
         raise ValueError("Unsupported numeric relevance protocol")
     demand_versions = {key: closure_session.get(key, 0) for key in (
-        "numeric_role_demand_version", "count_branch_demand_version", "count_guard_plan_version", "count_partition_version")}
+        "numeric_role_demand_version", "count_branch_demand_version", "count_guard_plan_version", "count_partition_version", "count_plan_version")}
     if (any(type(flag) is not int or flag not in (0, 1) or (flag and not relevance_version)
             for flag in demand_versions.values())
+            or demand_versions["count_plan_version"] and not demand_versions["count_partition_version"]
             or demand_versions["count_partition_version"] and not demand_versions["count_guard_plan_version"]
             or demand_versions["count_guard_plan_version"] and not demand_versions["count_branch_demand_version"]
             or demand_versions["count_branch_demand_version"] and closure_session.get("meter_activation_version") != 3):
@@ -13148,6 +13155,15 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             check_rebound_contract(decision, check, enabled=bool(
                 effect_preparations and effect_preparations.enabled and preparation_version >= 4 and not raw_dispatch),
                 preparation_version=preparation_version)
+            routing = closure_session.get("control_routing_version", 0)
+            if type(routing) is not int or routing not in (0, 1):
+                raise ValueError("Unsupported control routing contract")
+            active_routing = bool(routing and not closure_session.get("frozen", False))
+            if ("control_routing" in arbitration) != (active_routing and not raw_dispatch):
+                raise ValueError("Control routing changed during the session")
+            if active_routing:
+                from scripts.v20_control import checked_action_opportunities
+                checked_action_opportunities(decision, event, prior)
             joint_contract = arbitration.get("joint_distinction_version", 0)
             if (type(joint_contract) is not int
                     or joint_contract != (joint_version if arbitration.get("action_comparison_version") else 0)):

@@ -237,7 +237,8 @@ function freeze_control_uses(offers,item,before_ref,cutoff,relation_task)
         use=freeze_control_use(offer.use,p,item,before_ref,cutoff,relation_task;strict=primary)
         if isnothing(use) || any(port->isnothing(port.query),use.ports)
             push!(gaps,(;p.question,offer.use.scope,reason=isnothing(use) ? :successor_unbound : :missing_required_port))
-            primary && !isnothing(use) || continue
+            primary && error("Dispatch lost a required control binding after arbitration")
+            continue
         end
         uses[p.question]=merge(use,(;offer.participation,origin=deepcopy(offer.origin)))
     end
@@ -415,7 +416,7 @@ function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=
             paths=unique([sort!(unique([required;source])) for source in alternatives])
             owner=merge(owner,(proof_paths=paths,))
         end
-        register_consumer!(index,use.scope,owner;reads=[required;training])
+        register_consumer!(index,use.scope,owner;reads=[required;training],watches=recheck_watches(d))
         record_learning_change!(changes,ref,"control_qualification",use.question,use.scope,
             :unqualified,:qualified,admitted)
     elseif learn && !haskey(index.owners,use.scope) && evidence.status==:refuted
@@ -570,4 +571,57 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
         end
     end
     return results
+end
+
+# A lookup key can only propose a new validation. Scope equality and the
+# original proof remain mandatory for adoption, including on exact revisits.
+const SPATIAL_RECHECK_SPACE="spatial-control-recheck-v1"
+
+function spatial_recheck_key(d)
+    get(d,:owner,nothing)==:spatial && d.action["id"] in 1:5 || return nothing
+    t=d.target
+    # The output signal, if present, is itself an obligation. Do not treat
+    # two different fields as translations of one another.
+    return response_digest((;d.action,t.role,t.orientations,before=t.binding.orientation,
+        after=t.orientation,delta=t.destination .- t.binding.point,t.signal))
+end
+
+function recheck_watches(d)
+    key=spatial_recheck_key(d)
+    return isnothing(key) ? () : ((kind=:interest,space=SPATIAL_RECHECK_SPACE,pattern=(key,)),)
+end
+
+function spatial_recheck_source(index,use)
+    (isnothing(index) || !isnothing(use.grant) || use.scope in index.invalid) && return nothing
+    key=spatial_recheck_key(use.definition)
+    isnothing(key) && return nothing
+    postings=get(index.watches,(:interest,SPATIAL_RECHECK_SPACE,1,key),())
+    # A single live witness suffices for scheduling. Every target must
+    # acquire its own independent public evidence under its full definition.
+    for scope in sort!(collect(String,postings))
+        scope==use.scope && continue
+        grant=active_control_grant(index,scope)
+        isnothing(grant) && continue
+        return (;key,scope,grant=grant.id,event=grant.event,use.definition)
+    end
+    return nothing
+end
+
+function control_preflight(use,p,item,origin,prefix,preview)
+    d=use.definition
+    if d.owner==:relation
+        isnothing(origin) && return :role_unbound
+        if hasproperty(origin.premise,:joint)
+            read=get(get(origin,:action_object,(;)),:read,nothing)
+            (isnothing(read) || read.before_ref!=prefix.before_ref || read.action!=p.action ||
+                read.scope!=d.target.binding || get(d.target,:interpretation,nothing)!=(;read.unit,read.version)) &&
+                return :interpretation_unbound
+        end
+    end
+    isempty(d.ports) && !hasproperty(d.target,:successor) && return nothing
+    isnothing(item) && return :missing_required_port
+    endpoint=any(port->port.kind==:endpoint,d.ports) ? preview(p.action) : nothing
+    bound=freeze_control_use(use,p,item,prefix.before_ref,prefix.cutoff,endpoint;strict=false)
+    isnothing(bound) && return :successor_unbound
+    return any(port->isnothing(port.query),bound.ports) ? :missing_required_port : nothing
 end

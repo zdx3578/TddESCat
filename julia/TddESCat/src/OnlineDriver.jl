@@ -14,7 +14,7 @@ using ..TddESCat: ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     adopted_control_proofs, advancement_task, append_forecast_reads!, append_live_projection_reads!,
     atomic_json, attach_phase_response, available_window_requests, bind_observed_goal,
     bind_public_goal_commands!, bind_relation_reads, bind_transition_trials, binding_view,
-    certified_condition_change, checkpoint_cognition!, choose_observed_goal_step, circuit_change_process,
+    parent_checkpoint_timing, certified_condition_change, checkpoint_cognition!, choose_observed_goal_step, circuit_change_process,
     has_pending_count, restore_count_identities!, claim_definitions, forecast_claims, route_role_readouts!, freeze_family_searches!,
     circuit_comparison_receipt, circuit_design_scores, circuit_information_proposals, click_binding_view,
     close_confirmation_boundary!, close_scorecard!, cognitive_build, collect_history_model!,
@@ -29,7 +29,7 @@ using ..TddESCat: ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     frame_key, freeze_circuit_prediction, freeze_construction_use_lineage, freeze_control_use,
     freeze_control_uses, freeze_spatial_replications!, freeze_effect_choice_adoptions, freeze_effect_values!, freeze_history_prediction,
     freeze_parent_predictions, freeze_policy_inputs, freeze_prefix_responses, freeze_program_probe,
-    freeze_question_contracts, freeze_residual_omissions, frontier_preparation, frontier_preparation_reads,
+    freeze_action_opportunities, freeze_question_contracts, freeze_residual_omissions, frontier_preparation, frontier_preparation_reads,
     frozen_click_domain, frozen_context_coverage, frozen_effect_alternatives, frozen_effect_primary,
     frozen_knowledge_digest, goal_control_use, goal_history_width, goal_producer_needs, goal_program,
     goal_program_record, goal_query_record, goal_truth, guard_leaves, has_pending_effect_choices,
@@ -37,7 +37,7 @@ using ..TddESCat: ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     inner_predicate, interrupt_effect_confirmation!, intervention_offers, intervention_record,
     intervention_scene, learned_advancement, load_learning_input, may_retry_visual_attempt!,
     mechanism_limits, meter_context!, mixed_prefix_experiments, next_effect_comparison,
-    next_effect_definition_prefix!, next_program_corpus, open_effect_questions, open_repair_offers,
+    next_effect_definition_prefix!, record_count_plan!, next_program_corpus, open_effect_questions, open_repair_offers,
     output_distinction_comparison, output_distinction_proposals, output_observation, partition_experiments,
     peek_visual_plan, pending_learning_work, pending_program_jobs, persist_effect_confirmation!,
     persist_pending_confirmation!, persist_projection_scopes!, persist_sequence_corpus,
@@ -218,6 +218,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         action_comparison && action_comparison_version==3 ? deadline_protocol : 0
     control_collection_version=relation_tasks ? get(session_contract,"control_use_collection_version",0) : 0
     control_collection=control_collection_version>=1
+    routing_version=get(session_contract,"control_routing_version",0)
+    routing_version===0 || (routing_version===1 && (frozen || control_collection)) ||
+        error("Control routing requires a complete control collection")
+    control_routing=routing_version===1 && control_collection && !frozen
     receipt_frontier_routes=get(session_contract,"frontier_preparation_version",0)==2
     projected_distinction_version=get(session_contract,"projected_distinction_version",0)
     observable_successors=projected_distinction_version>=2
@@ -296,7 +300,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             may_interleave=frozen || all(timed_dispatch_exception,values(intervention_closure.unfinished))
             probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;
                 click_evidence,compatible_service_votes,action_domain_version,action_object_contract_version,
-                action_object_stability_version,rebound_preparation,rebound_refinement_version,
+                action_object_stability_version,control_routing,rebound_preparation,rebound_refinement_version,
                 visual_preparation_version,receipt_endpoint_reuse_version,history_input_carrier_version,history_projection_version,
                 recursive_discovery_version=frozen ? 0 : recursive_discovery_version,
                 all_levels=effect_preparation_version>=5) : nothing
@@ -410,7 +414,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         isnothing(condition_view) || (condition_view = merge(condition_view,(;competition,source=guard_source)))
         program_binding_history=(store=rec.store,cutoff=rec.next_sequence,memo=Dict{String,Any}(),
             role_index=Ref{Union{Nothing,Dict{String,Vector{String}}}}(nothing))
-        decision = merge(decision,(;condition_view,program_binding_history,projected_effect_evidence,projected_prefix_version,
+        decision = merge(decision,(;condition_view,control_routing,program_binding_history,projected_effect_evidence,projected_prefix_version,
                                     future_distinction_version,recursive_discovery_version=frozen ? 0 : recursive_discovery_version))
         if recursive_discovery_version>=1 && !frozen
             decision=merge(decision,(discovery_obligations=NamedTuple[],role_binding_version=role_version))
@@ -841,6 +845,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             protect_opportunities=action_comparison && action_comparison_version==3,remaining_actions=remaining,
             joint_service=!frozen && revision_service_version>=3,
             control_collection,construction_offers,window_history,preservation,preservation_feedback_version,
+            control_routing,endpoint_preview=action->bind_transition_trials(relations,nothing,obs,action,
+                decision.groups;context,before_ref=rec.before_ref,required_endpoint=true),
             coverage_service=coverage_service_version==1 && !frozen,experiment_deadline_version,spatial_start_version)
         arbitration = attach_phase_response(arbitration,phase_reader)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
@@ -1317,6 +1323,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             circuit=get(decision_record,"circuit_prediction",nothing),history=get(decision_record,"history_prediction",nothing),
             program_numeric=isnothing(program_note) ? nothing : get(program_note,"numeric_step",nothing),spatial_probe,prefix_queries,control_use,
             control_uses_by_question=control_collection ? frozen_controls.uses : nothing,history_projection_version)
+        if control_routing
+            decision_record["action_opportunities"]=freeze_action_opportunities(obs,rec.before_ref,item.action,
+                arbitration,contracts,get(decision_record,"click_binding_domain",nothing);groups=decision.groups)
+        end
         if !isempty(contracts)
             if isnothing(prediction)
                 prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}("model_version"=>"public-question",
@@ -1511,6 +1521,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;control_use_collection_version=control_collection_version,control_gaps=frozen_controls.gaps,
                         arbitration.goal_ticket_question))
+                isnothing(arbitration.control_routing) || (decision_record["task_arbitration"]=merge(
+                    decision_record["task_arbitration"],(;arbitration.control_routing)))
             end
             if !isnothing(arbitration.history_review)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
@@ -1592,7 +1604,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         action_object_stability_version==1 && (decision_record["action_object_stability_version"]=1)
         get(session_contract,"context_source_version",0)==1 && (decision_record["context_source_version"]=1)
         get(session_contract,"numeric_relevance_version",0)==1 && (decision_record["numeric_relevance_version"]=1)
-        for key in ("numeric_role_demand_version","count_branch_demand_version","count_guard_plan_version","count_partition_version")
+        for key in ("numeric_role_demand_version","count_branch_demand_version","count_guard_plan_version","count_partition_version","count_plan_version")
             get(session_contract,key,0)===1 && (decision_record[key]=1)
         end
         get(session_contract,"source_capability_version",0)==1 && (decision_record["source_capability_version"]=1)
@@ -1612,6 +1624,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         concerns=union(Set(arbitration.ranking_ready),arbitration.served)
         grants=sort!(unique([(p.control_use.scope,p.control_use.grant) for p in arbitration.candidates
             if p.ready && p.question in concerns && hasproperty(p,:control_use) && p.control_use.mode==:adopt]))
+        if control_routing
+            append!(grants,((p.control_recheck.scope,p.control_recheck.grant) for p in arbitration.candidates
+                if p.ready && p.question in concerns && hasproperty(p,:control_recheck)))
+            sort!(unique!(grants))
+        end
         changed=false
         for (scope,grant) in grants
             live=active_control_grant(knowledge.dependencies,scope)
@@ -1628,6 +1645,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         meter_activation==3 && (decision_record["scalar_supplement"]=scalar_supplement)
         execution_stage!("persist_decision")
         decision_digest = write_public_decision(rec.store,id * ".json",decision_record)
+        meter_activation==3 && record_count_plan!(decision_record)
         stored_prediction=compact_effect_prediction(prediction,get(decision_record,"effect_declarations",()),decision_digest;claim_keys)
         execution_stage!("ticket")
         receipt = receipt_dispatch_inputs(decision_record,decision_digest,rec.before_ref,prediction,arbitration.choice)
@@ -1811,7 +1829,13 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     projection_scopes = frozen ? length(knowledge.projections.scopes) :
         persist_projection_scopes!(rec.store,knowledge.projections)
     execution_stage!("final_checkpoint")
-    checkpoint(entry;diagnosis_final=true)
+    head=checkpoint(entry;diagnosis_final=true)
+    if get(session_contract,"terminal_timing_version",0)==1
+        # There is no descendant to carry this publication's sync interval.
+        timing=parent_checkpoint_timing(epoch,head)
+        isnothing(timing) && error("Final checkpoint timing is incomplete")
+        atomic_json(store_path(rec.store,"learning","terminal-timing.json"),timing)
+    end
     outcome = (; actions=count, publications, state=rec.observation.state, models=length(knowledge.active),
         levels_completed=rec.observation.levels_completed, win_levels=rec.observation.win_levels,
         frozen_before=frozen_version, frozen_after=after_version, consumed_definition_depth=consumed_depth,

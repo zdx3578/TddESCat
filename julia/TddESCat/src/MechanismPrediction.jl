@@ -233,6 +233,8 @@ end
 EffectDefinitionPass() = EffectDefinitionPass(Dict{ScalarEffectExpression,EffectExpressionEncoding}(),
     Dict{Tuple{String,String},EffectDefinitionBucket}())
 
+include("CountPlan.jl")
+
 mutable struct EffectDefinitionMemo
     owner::Task
     previous::EffectDefinitionPass
@@ -242,10 +244,11 @@ mutable struct EffectDefinitionMemo
     feedback_digests::Set{String}
     budget::Int
     remaining::Int
+    planner::Union{Nothing,CountPlanMemory}
 end
-EffectDefinitionMemo(;budget=16*1024^2) =
+EffectDefinitionMemo(;budget=16*1024^2,plan_version=0) =
     EffectDefinitionMemo(current_task(),EffectDefinitionPass(),EffectDefinitionPass(),DeclarationProjectionMemory(),
-        Set{Tuple{String,String}}(),Set{String}(),budget,budget)
+        Set{Tuple{String,String}}(),Set{String}(),budget,budget,plan_version==1 ? CountPlanMemory() : nothing)
 
 const EFFECT_DEFINITION_MEMO = Base.ScopedValues.ScopedValue{Union{Nothing,EffectDefinitionMemo}}(nothing)
 
@@ -603,7 +606,7 @@ function port_projection(queries,p,truth,memo)
 end
 
 function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,truth,
-                                    relation_reads,scope)
+                                    relation_reads,scope,recipes=nothing)
     (;version,digest,context,before_ref,action,qualification_prefix,definition_memo) = scope
     definition_prefix = query_hash_prefix(p.definition_head,guard_bytes,",")
     definition_groups=effect_definition_groups(definition_memo,p.definition_head,guard_bytes)
@@ -633,14 +636,21 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
     end
     combined_reads=p.direct ? Dict{Vector{String},Vector{String}}() : nothing
     for position in positions
+        # A second mixed anchor has the same verified witnesses and ordered
+        # alternatives. It only needs the leading pair to expose its truth.
+        !isnothing(recipes) && truth===unknown_truth && position!=first(positions) && break
         outcome=effect_option!(p,position,definition_memo)
-        definitions=effect_definition_ids!(definition_memo,definition_groups,definition_prefix,outcome.encoding)
         all_reads = if !isnothing(combined_reads)
             formula=isempty(relation_reads) ? outcome.direct_reads : outcome.reads
             get!(() -> union(reads,formula),combined_reads,formula)
         else
             isnothing(outcome.reads) || all(ref->ref in reads,outcome.reads) ? reads : union(reads,outcome.reads)
         end
+        if !isnothing(recipes) && position!=first(positions)
+            push!(recipes,CountFormula(outcome.expression,all_reads,outcome.definitions))
+            continue
+        end
+        definitions=effect_definition_ids!(definition_memo,definition_groups,definition_prefix,outcome.encoding)
         combined=port_applicability(p.scoped,truth,outcome.applicability)
         guard = string(combined)
         qualification_origin=isnothing(p.output_origin) ? nothing :
@@ -730,7 +740,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                                retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active),
                                output_domain=nothing,output_plans=Dict(),sequences=nothing,typed_control_sources=false,
                                prediction_training=nothing,project_declarations=false,activation=nothing,attempted=nothing,
-                               count_bases=nothing,demand=nothing,guard_work=nothing)
+                               count_bases=nothing,demand=nothing,guard_work=nothing,required=false)
     parts, rule = selected.fragments, active.rule
     joint=selected.reason=="competing_joint_outputs"
     (active.condition.feasible || joint) && length(parts)==length(rule.effects) || return NamedTuple[]
@@ -841,6 +851,19 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
     partition=isnothing(evaluated) || !COUNT_PARTITION[] || isnothing(forecast) ||
         !(queries isa ProjectedClaims) ? nothing :
         count_partition(only(ports),evaluated,guards,active.condition,demand[])
+    recipes=nothing
+    if !isnothing(forecast) && !isnothing(scope.definition_memo) && !isnothing(scope.definition_memo.planner)
+        physical=isnothing(partition) ? nothing :
+            count_physical_plan(scope.definition_memo.planner,only(ports),demand[],action,required)
+        demand[]=merge(demand[],(;physical))
+        if !isnothing(physical)
+            if physical.reason=="on_demand"
+                recipes=CountFormula[]
+            else
+                partition=nothing
+            end
+        end
+    end
     for (index,terms) in enumerate(guards)
         !isnothing(evaluated) && index>1 && !isempty(demand[].deferred) && continue
         witnesses_for_guard=guard_witnesses(active.condition,terms)
@@ -864,13 +887,14 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                     postpone_count_branch!(partition,index,guard_bytes,predicate,branch.truth,p,attempted)
                     continue
                 end
+                isnothing(recipes) || push!(partition.anchors,(;index,predicate,truth=branch.truth,bytes=guard_bytes))
                 append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,
-                    branch.truth,relation_reads,scope)
+                    branch.truth,relation_reads,scope,recipes)
             end
         end
     end
     if !isnothing(partition)
-        attach_count_partition!(queries,partition,only(ports),scope,demand)
+        attach_count_partition!(queries,partition,only(ports),scope,demand,recipes)
     end
     if !isnothing(forecast)
         generation_ns=time_ns()-started
@@ -1370,7 +1394,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         return get(source_frames[],rule.training_event,nothing)
     end
     feedback_digests=meter_activation>=2 ? covered_feedback_digests(knowledge.query_feedback,effect_definition_memo()) : nothing
-    function evaluate_action(action,numeric_cache=nothing,shared_work=nothing)
+    function evaluate_action(action,numeric_cache=nothing,shared_work=nothing,required=false)
         action["id"] in observation.available_actions || error("Unavailable public action")
         supports = []
         forecasts = NamedTuple[]
@@ -1439,7 +1463,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
                 version=version(model),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event,
                 typed_control_sources=!isnothing(confirmation_groups),prediction_training,
-                project_declarations=scalar_work_version==2,activation,attempted,demand,guard_work)
+                project_declarations=scalar_work_version==2,activation,attempted,demand,guard_work,required)
             isnothing(ledger) || record_attempt!(ledger,version(model),claims,retired,activation,start,attempted[];demand)
             if !isnothing(qualified_state_history)
                 with_history(q) = merge(q,(;reads=union(q.reads,qualified_state_history.reads)))
@@ -1610,7 +1634,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     function supplement(action)
         started=time_ns()
         additional=proposal_work()
-        item=evaluate_action(action,IdDict{ScalarFrontier,Dict{Any,NamedTuple}}(),additional)
+        item=evaluate_action(action,IdDict{ScalarFrontier,Dict{Any,NamedTuple}}(),additional,true)
         snapshot=scalar_work_snapshot(additional)
         return (;item,record=(;elapsed_ns=Int(time_ns()-started),work=snapshot))
     end

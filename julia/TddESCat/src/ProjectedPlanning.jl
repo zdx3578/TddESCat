@@ -868,9 +868,14 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
                 (;projected_inputs=projection_inputs(projection;prefix_depth)))
             refinement=policy_read_refinement(projection.model,roots,projection.goals,learned.queries;initial=conflict)
             probes=policy_conflict_probes(projection.model,refinement)
-            prepared=prepared_policy_probes(projection.model,roots,projection.goals)
+            graph=solve_policy(projection.model,roots,projection.goals;abstract=false,root_frontier=true)
+            prepared=prepared_policy_probes(projection.model,roots,projection.goals;graph)
             if length(roots)>1 || !isempty(prepared)
                 query=(;conflict,proof,columns=[[q[id] for id in conflict.core] for q in learned.queries],refinement,probes,prepared)
+                if get(something(root_decision,(;)),:control_routing,false) && !isempty(probes)
+                    front=control_distinction_front(projection.model,refinement,projection.goals,probes,graph)
+                    query=merge(query,(control_front=front,))
+                end
                 if !isnothing(future)
                     # Break equal-rank ties only. The test must retain the
                     # entire indistinguishable posterior on arrival.
@@ -1636,14 +1641,21 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
                 end
                 continue
             end
-            for probe in gap.query.probes
+            direct=gap.query.probes
+            if hasproperty(gap.query,:control_front)
+                # A witnessed loss in any successor disqualifies that direct
+                # experiment. Sort only within this problem's frozen census.
+                order=Dict(r.action=>i for (i,r) in pairs(gap.query.control_front) if r.ordinary)
+                direct=sort!(filter(p->haskey(order,p.action),direct);by=p->order[p.action])
+            end
+            for probe in direct
                 probe.guaranteed==0 && continue
                 push!(witnesses,(;probe...,problem))
             end
             for probe in get(gap.query,:prepared,())
                 push!(witnesses,(;probe...,problem))
             end
-            for probe in gap.query.probes
+            for probe in direct
                 probe.guaranteed==0 && push!(witnesses,(;probe...,problem))
             end
         end

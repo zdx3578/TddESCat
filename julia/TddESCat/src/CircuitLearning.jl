@@ -161,6 +161,11 @@ function frozen_response_features(event,declarations,checks)
             for (;predicate,truth) in pending_count_predicates(claims)
                 record(predicate,truth===proven ? 1 : truth===disproven ? 0 : nothing)
             end
+            if !isnothing(claims.pending.recipes)
+                for recipe in claims.pending.recipes
+                    union!(reads,recipe.reads)
+                end
+            end
             claims=materialized_count_claims(claims)
         end
         for claim in claims

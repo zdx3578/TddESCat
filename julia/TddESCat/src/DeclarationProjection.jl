@@ -109,6 +109,11 @@ end
 function add_history_reads!(c::ProjectedClaims,reads)
     combined=IdDict{Any,Any}()
     augment(v)=get!(() -> union(v,reads),combined,v)
+    if has_pending_count(c) && !isnothing(c.pending.recipes)
+        for (i,r) in enumerate(c.pending.recipes)
+            c.pending.recipes[i]=CountFormula(r.expression,augment(r.reads),r.definition_reads)
+        end
+    end
     for (i,q) in enumerate(c.bodies)
         c.bodies[i]=merge(q,(reads=augment(q.reads),))
     end

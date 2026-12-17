@@ -31,7 +31,7 @@ def encoded(value):
 
 
 def selected_attempts(decision, *, session=None):
-    for name in ("count_branch_demand_version", "count_guard_plan_version", "count_partition_version"):
+    for name in ("count_branch_demand_version", "count_guard_plan_version", "count_partition_version", "count_plan_version"):
         flag = decision.get(name, 0)
         require(type(flag) is int and flag in (0, 1)
                 and (session is None or type(session.get(name, 0)) is int and session.get(name, 0) == flag),
@@ -373,7 +373,7 @@ def inspect_candidates(view, knowledge, votes, decision, cells):
                 probes, physical = probe_cost(branches, seen)
                 report["separated_conditions"] += separated
                 part = row.get("partition")
-                if part is not None:
+                if part is not None or row.get("physical") is not None:
                     require(all(component_verdict(b[0], cells) in ("proven", "unknown_truth")
                                 for b in branches[1:]), "Mixed partition hid a negative guard")
                     common, local = view.value(guard[1]), view.value(guard[8])
@@ -382,6 +382,7 @@ def inspect_candidates(view, knowledge, votes, decision, cells):
                         return list(dict.fromkeys([*common, *local.get(key, [])]))
                     require(all(witnesses(b) == witnesses([]) for b in branches),
                             "Mixed partition hid a different witness")
+                if part is not None:
                     require(not chosen or part["postponed"] == part["restored"],
                             "Selected identity column was still deferred")
                     report["partition_groups"] += 1
@@ -688,6 +689,54 @@ def audit_dispatch(view, event, decision, forecasts, frame, *, public, earlier, 
     return summary
 
 
+def audit_count_history(history, decision):
+    """Independently reconstruct the bounded model from earlier sealed decisions."""
+    from tddesc_tools.generation_diagnosis import decision_demand
+
+    totals = decision_demand(decision)["counts"]
+    additions = defaultdict(list)
+    expired = set()
+    stages = [decision["scalar_work"]]
+    if decision.get("scalar_supplement"):
+        stages.append(decision["scalar_supplement"]["work"])
+    for stage_index, stage in enumerate(stages):
+        for vote in stage["competition"]:
+            for group in vote["attempts"]:
+                row = group["demand"]
+                if row is None or row["physical"] is None:
+                    continue
+                plan = row["physical"]
+                shape = (vote["action"][0], row["forms"], row["guards"], row["separated"],
+                         group["active"] // row["guards"], plan["direct_reads"])
+                prior = history.get(shape, [])
+                require((plan["samples"], plan["complete"]) == (len(prior), sum(v[0] for v in prior)),
+                        "Recovery model used the wrong prefix or counted duplicate same-step candidates")
+                require((plan["reason"] == "selected") == bool(stage_index),
+                        "Unproved mandatory supplement")
+                if stage_index:
+                    continue
+                if plan["reason"] == "prior_full":
+                    expired.add(shape)
+                    continue
+                if len(prior) >= 2:
+                    warm = sorted(t for _, t in prior[1:])
+                    require(plan["expected_ns"] == warm[(len(warm)-1)//2],
+                            "Elapsed-time estimate used unobserved or mismatched costs")
+                work = row["partition"]
+                elapsed = row["generation_ns"] + work["restore_ns"] + work["definition_ns"]
+                additions[shape].append((work["restored"] == work["postponed"], elapsed))
+    for shape in expired:
+        history.pop(shape)
+    for shape, observed in sorted(additions.items()):
+        if shape not in history and len(history) >= 256:
+            del history[next(iter(history))]
+        window = history.setdefault(shape, [])
+        window.append((all(v[0] for v in observed), sum(v[1] for v in observed) // len(observed)))
+        del window[:-8]
+    return {k:v for k,v in totals.items() if k.startswith(("physical_", "estimated_", "observed_identities",
+                                                          "observed_ns", "planning_", "identity_", "time_absolute_"))}
+
+
 def audit(public, *, after=0, through=None):
     """Ranges use ordinary action numbers. Unsettled receipts never count as success."""
     public = Path(public)
@@ -697,6 +746,8 @@ def audit(public, *, after=0, through=None):
     head = json.loads(read_public_file(public, "learning/cognitive-current.json")[0])["manifest"]
     closed = committed_action_verdicts(public, head)
     earlier = {}
+    history = {}
+    resumes = {p.stem for p in (public / "learning/online-resumes").glob("*.json")}
     steps = []
     ordinal = 0
     for path in sorted((public / "events").glob("*.json")):
@@ -704,6 +755,13 @@ def audit(public, *, after=0, through=None):
         require(path.stem == event["event_id"] and path.stem not in earlier, "Wrong event identity")
         if event["action"]["id"]:
             ordinal += 1
+            if event["command_ref"] in resumes:
+                history.clear()
+            if ordinal <= after and session.get("count_plan_version"):
+                raw = read_public_file(public, Path("decisions") / (event["command_ref"] + ".json"))[0]
+                require(path.stem in closed and sha256(raw).hexdigest() == event["dispatch"]["decision_sha256"],
+                        "Missing prefix for physical forecast")
+                audit_count_history(history, json.loads(raw))
             if ordinal > after:
                 if ordinal > (through or ordinal) or path.stem not in closed:
                     break
@@ -718,8 +776,11 @@ def audit(public, *, after=0, through=None):
                 view = DispatchGraph(epoch["graph"], blob)
                 forecasts = view.forecasts(event, seal["decision_sha256"])
                 prior = json.loads(blob(previous["response_blob"]))
-                row = audit_dispatch(view, event, json.loads(raw), forecasts, prior["frame"][-1], public=public,
+                decision = json.loads(raw)
+                row = audit_dispatch(view, event, decision, forecasts, prior["frame"][-1], public=public,
                                      earlier=earlier, previous=previous["action"]["id"], prior=prior, session=session)
+                if session.get("count_plan_version"):
+                    row["physical"] = audit_count_history(history, decision)
                 steps.append(dict(step=ordinal, dispatch=seal["dispatch"], **row))
         earlier[path.stem] = event
     require(after >= 0 and (through is None or through > after and len(steps) == through - after),

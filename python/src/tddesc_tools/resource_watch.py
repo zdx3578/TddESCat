@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from statistics import median
 from threading import Event, Lock, Thread
-from time import monotonic, monotonic_ns, time_ns
+from time import monotonic, monotonic_ns, thread_time_ns, time_ns
 from uuid import uuid4
 
 MIB = 1024 * 1024
@@ -190,12 +190,15 @@ def program_metrics(decision):
     if decision.get("scalar_supplement"):
         stages.append(decision["scalar_supplement"]["work"])
     matches = live = chosen = transferred = chosen_transfers = 0
-    pending = restored = restore_ns = 0
+    pending = restored = restore_ns = planning_ns = 0
     for stage in stages:
         for vote in stage["competition"]:
             if decision.get("count_partition_version") == 1:
                 for group in vote["attempts"]:
-                    stats = (group.get("demand") or {}).get("partition")
+                    row = group.get("demand") or {}
+                    stats = row.get("partition")
+                    if row.get("physical"):
+                        planning_ns += row["physical"]["planning_ns"]
                     if stats is not None:
                         pending += stats["postponed"]
                         restored += stats["restored"]
@@ -215,6 +218,8 @@ def program_metrics(decision):
     if decision.get("count_partition_version") == 1:
         extra = {"ranking.postponed.identities": pending, "ranking.unbuilt.identities": pending - restored,
                  "ranking.restored.identities": restored, "ranking.restore.ns": restore_ns}
+    if decision.get("count_plan_version") == 1:
+        extra["ranking.planning.ns"] = planning_ns
     return {**extra, "projection_programs.candidate.operations": live,
             "projection_programs.selected.operations": chosen,
             "projection_programs.outside_action.operations": live-chosen,
@@ -418,6 +423,35 @@ class SolverPressure:
             self.write("alert", reason="solver_work_change", changes=changes, review=review, **info)
 
 
+def terminal_timing(public, head):
+    """The last committed graph has no descendant to report its publication cost."""
+    from scripts.v14_public_prefix import public_blob, read_public_file
+    session = Path("learning/session.json")
+    if not (public/session).is_file():
+        return None
+    version = json.loads(read_public_file(public, session)[0]).get("terminal_timing_version", 0)
+    if type(version) is not int or version not in (0, 1):
+        raise ValueError("Unknown terminal timing protocol")
+    if not version:
+        return None
+    raw = read_public_file(public, "learning/terminal-timing.json")[0]
+    cost = json.loads(raw)
+    if not head or not isinstance(cost, dict) or cost.get("manifest") != head:
+        raise ValueError("Terminal timing is not bound to the final graph")
+    epoch = json.loads(public_blob(public, head))
+    event, phase = epoch["event"], epoch["changes"]["phase"]
+    journal = json.loads(read_public_file(public, f"learning/cognitive-journal/{event}-{phase}.json")[0])
+    stages = cost.get("stages_ns")
+    if not isinstance(stages, dict) or "walk_and_evidence_refs_ns" not in stages:
+        raise ValueError("Missing traversal timing")
+    total = cost.get("total_before_publication_ns")
+    if (any(type(n) is not int or n < 0 for n in [total, cost.get("publish_and_sync_ns"), *stages.values()])
+            or any(n > total for n in stages.values()) or journal["manifest"] != head
+            or journal["timing"] != dict(total_before_publication_ns=total, stages_ns=stages)):
+        raise ValueError("Final timing differs from the committed journal")
+    return dict(sha256=hashlib.sha256(raw).hexdigest(), **cost)
+
+
 class ResourceWatch:
     def __init__(self, pid, stream, *, interval, public, max_gap=None):
         self.pid, self.stream, self.interval, self.public = pid, stream, interval, public
@@ -435,6 +469,8 @@ class ResourceWatch:
         self.last_success = self.start
         self.errors = self.gaps = 0
         self.checkpoint_errors = 0
+        self.sampling_cpu_ns = 0
+        self.sampling_wall_ns = 0
         self.failure = None
         self.activity = None
         self.activity_at = self.start
@@ -561,12 +597,15 @@ class ResourceWatch:
     def run(self):
         while not self.stop.is_set():
             start = monotonic()
+            cpu, wall = thread_time_ns(), monotonic_ns()
             try:
                 self.sample()
             except Exception as exc:
                 print("RESOURCE_MONITOR_ERROR", type(exc).__name__, str(exc), file=sys.stderr, flush=True)
                 self.errors += 1
                 self.write("coverage_gap", unavailable=["sampler"], error=type(exc).__name__, detail=str(exc))
+            self.sampling_cpu_ns += thread_time_ns() - cpu
+            self.sampling_wall_ns += monotonic_ns() - wall
             self.stop.wait(max(0, self.interval - (monotonic()-start)))
 
 
@@ -594,6 +633,17 @@ def watch_resources(directory, pid, role, *, public=None, interval=2.0, max_gap=
         finally:
             watch.stop.set()
             thread.join()
+            cpu, wall = thread_time_ns(), monotonic_ns()
             watch.checkpoints()
-            watch.write("end", samples=watch.samples, alerts=watch.alerts, peaks=watch.peaks,
-                        coverage=watch.health(), unsealed_timing=watch.pressure.head if watch.pressure else None)
+            head = watch.pressure.head if watch.pressure else None
+            timing = None
+            if public is not None and head:
+                try:
+                    timing = terminal_timing(public, head)
+                except (OSError, KeyError, TypeError, ValueError, ImportError) as exc:
+                    watch.checkpoint_errors += 1
+                    watch.write("coverage_gap", unavailable=["terminal_timing"], error=str(exc))
+            watch.write("end", terminal_timing=timing, sampling_cpu_ns=watch.sampling_cpu_ns,
+                        sampling_wall_ns=watch.sampling_wall_ns, closing_cpu_ns=thread_time_ns()-cpu,
+                        closing_wall_ns=monotonic_ns()-wall, samples=watch.samples, alerts=watch.alerts, peaks=watch.peaks,
+                        coverage=watch.health(), unsealed_timing=head if timing is None else None)

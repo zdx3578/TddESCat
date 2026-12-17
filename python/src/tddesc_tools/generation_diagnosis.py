@@ -16,7 +16,7 @@ def inspect_branch(group):
     row = group["demand"]
     if row is None:
         return
-    if (not isinstance(row, dict) or set(row) - {"forecast","generation_ns","partition"} != {"channel", "scope", "forms", "guards", "representative",
+    if (not isinstance(row, dict) or set(row) - {"forecast","generation_ns","partition","physical"} != {"channel", "scope", "forms", "guards", "representative",
                                                  "deferred", "separated", "terms", "hypotheses"}
             or not isinstance(row["channel"], str) or not row["channel"].startswith("count-")
             or not fingerprint(row["channel"][6:])
@@ -43,6 +43,11 @@ def inspect_branch(group):
 
 
     partition = row.get("partition")
+    physical = row.get("physical")
+    if physical is not None:
+        verify_physical_plan(group)
+    elif "physical" in row and partition is not None:
+        raise ValueError("Lazy count identities lack a physical plan")
     if partition is not None:
         fields = {"branches", "postponed", "restored", "restore_ns"}
         if (not isinstance(partition, dict) or set(partition) not in (
@@ -51,13 +56,18 @@ def inspect_branch(group):
                 or not diff or omitted or row["forms"] < 2 or group["protected"] or group["withdrawn"]
                 or not group["active"] or group["programs"] != 2 or group["active"] % (2 * row["guards"])
                 or not partition["branches"] == row["guards"]-2 > 0
-                or partition["postponed"] * row["guards"] != partition["branches"] * group["active"]
+                or (physical is None and partition["postponed"] * row["guards"] != partition["branches"] * group["active"])
+                or (physical is not None and partition["postponed"] != group["active"] - 4)
                 or partition["restored"] not in (0, partition["postponed"])
                 or not partition["restored"] and partition["restore_ns"]):
             raise ValueError("Invalid mixed guard partition or identity restoration")
         # Only the proven siblings can contribute to a discrimination offer.
         # A repeat offer reuses its ordered pairs. Never bill it a second time.
         eligible = (row["guards"] - diff - 1) * (group["active"] // row["guards"])
+        if physical is not None:
+            eligible += group["active"] // row["guards"] - 2
+            if "definition_reads" not in partition:
+                raise ValueError("Missing sparse anchor definition work")
         if partition.get("definition_reads", 0) not in (0, eligible):
             raise ValueError("Unresolved or partial definitions in a discrimination offer")
 
@@ -79,12 +89,41 @@ def inspect_branch(group):
             raise ValueError("Changed preflight estimate or observed construction count")
 
 
+def verify_physical_plan(group):
+    """Derive both identity bounds before comparing the observed recovery."""
+    row = group["demand"]
+    plan = row["physical"]
+    fields = {"lower", "upper", "samples", "complete", "planning_ns"}
+    if (not isinstance(plan, dict) or set(plan) != fields | {"reason", "expected", "expected_ns", "direct_reads"}
+            or not all(natural(plan[k]) for k in fields) or type(plan["direct_reads"]) is not bool
+            or not 0 <= plan["complete"] <= plan["samples"] <= 8 or row["guards"] < 3
+            or row["forms"] < 2 or not row["separated"] or not row["scope"] or not row["scope"]["absent"]
+            or group["withdrawn"] or group["protected"] or group["programs"] != 2
+            or group["active"] % (2 * row["guards"]) or not group["active"]):
+        raise ValueError("Invalid count plan scope")
+    n = plan["samples"]
+    direct = plan["reason"] == "selected" or n >= 2 and plan["complete"] == n
+    lower = group["active"] if direct else 4
+    expected = lower if direct else None if not n else lower + (group["active"] - lower) * plan["complete"] // n
+    if (plan["reason"] not in ("selected", "prior_full", "on_demand")
+            or (plan["reason"] == "on_demand") == direct
+            or (row.get("partition") is None) != direct
+            or (plan["lower"], plan["upper"], plan["expected"]) != (lower, group["active"], expected)
+            or (plan["expected"] is not None and not natural(plan["expected"]))
+            or (not natural(plan["expected_ns"]) if n >= 2 and not direct else plan["expected_ns"] is not None)):
+        raise ValueError("Physical count forecast contradicts its preflight")
+
+
 def verify_forecast_version(group, decision):
     row = group.get("demand")
     version = decision.get("count_partition_version", 0)
     if (not natural(version) or version > 1 or version and decision.get("count_guard_plan_version") != 1
             or row is not None and ("partition" in row) != bool(version)):
         raise ValueError("Mixed guard inventory differs from the dispatch contract")
+    planner = decision.get("count_plan_version", 0)
+    if (not natural(planner) or planner > 1 or planner and not version
+            or row is not None and ("physical" in row) != bool(planner)):
+        raise ValueError("Missing or unversioned count physical plan")
     if row is not None and ("forecast" in row) != (decision.get("count_guard_plan_version") == 1):
         raise ValueError("Missing or unversioned count forecast")
 
@@ -117,6 +156,26 @@ def decision_demand(decision):
             if r is None:
                 continue
             part = r.get("partition")
+            physical = r.get("physical")
+            if physical is not None:
+                reason = physical["reason"]
+                if reason == "selected" and (not picked or vote not in (decision.get("scalar_supplement") or {}).get(
+                        "work", {}).get("competition", ())):
+                    raise ValueError("Unproved mandatory supplement")
+                totals["physical_" + reason] += 1
+                totals["planning_ns"] += physical["planning_ns"]  # nested in generation_ns
+                observed = g["active"] if part is None else 4 + part["restored"]
+                if physical["expected"] is not None:
+                    totals["estimated_identity_groups"] += 1
+                    totals["estimated_identities"] += physical["expected"]
+                    totals["observed_identities"] += observed
+                    totals["identity_absolute_error"] += abs(physical["expected"] - observed)
+                if physical["expected_ns"] is not None:
+                    ns = r["generation_ns"] + part["restore_ns"] + part["definition_ns"]
+                    totals["estimated_time_groups"] += 1
+                    totals["estimated_ns"] += physical["expected_ns"]
+                    totals["observed_ns"] += ns
+                    totals["time_absolute_error_ns"] += abs(physical["expected_ns"] - ns)
             if part is not None:
                 if picked and part["postponed"] != part["restored"]:
                     raise ValueError("Selected count identities were not restored before dispatch")

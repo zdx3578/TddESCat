@@ -8,7 +8,7 @@ using TddESCat, Test
     rule=T.JointMechanism("test",1,[effect],["definition"],"training",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
     predicate=T.ComponentColor((15,16),[(0,0)],0x07)
     branch=T.MotionPredicate[predicate]
-    function run(;enabled=true,guard_work=nothing,ink=0x07,level=7,conflict=false,other=false,unreadable=false,feedback=Dict(),extra=false,duplicate=false,mixed=false)
+    function run(;enabled=true,guard_work=nothing,ink=0x07,level=7,conflict=false,other=false,unreadable=false,feedback=Dict(),extra=false,duplicate=false,mixed=false,required=false,extra_reads=false)
         guards=[T.MotionPredicate[],branch]
         if mixed
             for x in (13,10,8,6)
@@ -26,6 +26,9 @@ using TddESCat, Test
         other && (frame[15:16,3:5].=0x05)
         plan=T.meter_role_projection(frame,T.public_components(frame),duplicate ? [meter,meter] : [meter])
         images=[(;expression=(code=string(i),ports=(),guard=()),value=unreadable ? nothing : Int(conflict && i==3)) for i in 1:8]
+        if extra_reads
+            images=[merge(o,(;reads=["e-$i"],definitions=["p-$i"])) for (i,o) in enumerate(images)]
+        end
         part=(;family=:count,basis=0,instance="visible",token_support=template,expected=0,images)
         selected=(;fragments=[part],reason="published_joint_effects")
         stats=T.MeterActivation(plan,Dict(T.scope_key(part)=>1);version=3,digests=T.covered_feedback_digests(feedback,nothing))
@@ -35,7 +38,7 @@ using TddESCat, Test
         claims=Base.ScopedValues.with(T.COUNT_BRANCH_DEMAND=>enabled) do
             T.frozen_effect_queries(model,selected,frame,[2],"scene",feedback;source="old",action=Dict("id"=>1),
                 retired,attempted,components=T.color_components(frame),transients=nothing,version="v",digest="meaning",
-                project_declarations=true,activation=stats,demand,guard_work)
+                project_declarations=true,activation=stats,demand,guard_work,required)
         end
         return (;claims,retired,attempted=attempted[],demand=enabled ? demand[] : nothing)
     end
@@ -130,5 +133,65 @@ using TddESCat, Test
         excluded=mixed(feedback=bans)
         @test !T.has_pending_count(excluded.claims) && length(excluded.retired)==1
         @test collect(excluded.claims)==collect(mixed(lazy=false,feedback=bans).claims)
+    end
+
+    @testset "V20 两类首对、按读者恢复、时间向前的物理计划" begin
+        function session(r)
+            d=r.demand
+            g=(;demand=d,active=length(r.claims))
+            vote=(;action=(1,-1,-1),attempts=[g])
+            Dict("scalar_work"=>(;competition=[vote]))
+        end
+        memo=T.EffectDefinitionMemo(plan_version=1)
+        Base.ScopedValues.with(T.COUNT_PARTITION=>true,T.EFFECT_DEFINITION_MEMO=>memo) do
+            staged(;kwargs...)=run(;mixed=true,guard_work=T.CountGuardWork(),kwargs...)
+            @test isnothing(T.record_count_plan!(Dict()))
+            @test isnothing(staged(conflict=true).demand.physical)
+            @test isnothing(staged(extra=true).demand.physical)
+            @test isnothing(staged(ink=0x06).demand.physical)
+            a=staged(extra_reads=true)
+            d=a.demand
+            @test d.physical.samples==0 && isnothing(d.physical.expected)
+            @test (d.physical.lower,d.physical.upper)==(4,96)
+            @test d.partition["postponed"]==92
+            @test length(a.claims.slots)==4 && length(a.claims)==96
+            full=staged(required=true,extra_reads=true)
+            @test full.demand.physical.reason=="selected" && isnothing(full.demand.partition)
+            for r in (a,full)
+                T.add_history_reads!(r.claims,["fresh"])
+            end
+            @test T.frozen_response_features("e",[a],())==T.frozen_response_features("e",[full],())
+            @test T.discrimination_definitions([a,a])==T.discrimination_definitions([full])
+            @test d.partition["definition_reads"]==62 && d.partition["restored"]==0
+            @test T.ranking_disagreement([a])==T.ranking_disagreement([full])
+            @test T.has_pending_count(a.claims)
+            @test collect(a.claims)==collect(full.claims)
+            @test d.partition["restored"]==92
+            @test T.JSON.json(a.claims)==T.JSON.json(full.claims)
+            @test staged().demand.physical.samples==0
+            T.record_count_plan!(session(a))
+            b=staged()
+            @test b.demand.physical.samples==1 && b.demand.physical.expected==96
+            @test isnothing(b.demand.physical.expected_ns)
+            expected=staged(required=true)
+            @test collect(T.projected_receipt_claims(b.claims,Dict()))==
+                collect(T.projected_receipt_claims(expected.claims,Dict()))
+            T.record_count_plan!(session(b))
+            c=staged()
+            @test c.demand.physical.reason=="prior_full" && isnothing(c.demand.partition)
+            @test collect(c.claims)==collect(expected.claims)
+            T.record_count_plan!(session(c))
+            d=staged()
+            @test d.demand.physical.samples==0 && T.has_pending_count(d.claims)
+            T.record_count_plan!(session(d))
+            e=staged()
+            @test e.demand.physical.expected==4
+            T.record_count_plan!(session(e))
+            @test staged().demand.physical.expected_ns==e.demand.generation_ns
+            victim=expected.claims[53]
+            bans=Dict((victim.definition,victim.qualification)=>(;event="fail",status=:refuted))
+            check=staged(feedback=bans)
+            @test isnothing(check.demand.physical) && length(check.retired)==1
+        end
     end
 end

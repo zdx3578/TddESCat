@@ -11,7 +11,7 @@ import select
 import subprocess
 import sys
 from threading import Event, Thread
-from time import monotonic, process_time, time_ns
+from time import monotonic, process_time, thread_time_ns, time_ns
 
 if __name__ == "__main__":
     repository = Path(__file__).resolve().parents[3]
@@ -399,6 +399,7 @@ class ReviewService:
             self.last_report = now
 
     def run(self):
+        started_cpu = thread_time_ns()
         try:
             while True:
                 final = self.stop.is_set()
@@ -419,7 +420,8 @@ class ReviewService:
             for child in list(self.workers):
                 self.retire(child)
             self.summary = self.summary_fields()
-            self.log("end", close_wait_seconds=monotonic()-self.closing if self.stop.is_set() else None,
+            self.log("end", observer_cpu_ns=thread_time_ns()-started_cpu,
+                     close_wait_seconds=monotonic()-self.closing if self.stop.is_set() else None,
                      **self.summary)
 
 

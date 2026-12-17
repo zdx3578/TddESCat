@@ -510,3 +510,116 @@ function verify_action_object_source!(index,before,after,ticket)
         error("Recovered action–object observation differs from the confirmed action")
     return
 end
+
+"""Freeze command and component opportunities without building their product.
+
+The component census deliberately includes background. An object reader
+covers an input component when it explicitly addresses part of that support.
+The click input and the predicted bearer of an effect are separate roles.
+This inventory makes no causal or independence claim.
+"""
+function freeze_action_opportunities(obs,before_ref,action,arbitration,contracts,click;
+                                     groups=public_components(last(obs.frames)))
+    menu=sort(obs.available_actions)
+    allunique(menu) && all(in(1:7),menu) || error("Invalid action opportunity menu")
+    id=action["id"]
+    id in menu && arbitration.choice.action==action || error("Opportunity changed the selected command")
+    id==6 && !all(coord,(action["x"],action["y"])) && error("Unbound public coordinate")
+    check_served_contracts(arbitration.served,contracts,action,before_ref)
+    frame=last(obs.frames)
+    width=size(frame,2)
+    if !isnothing(click)
+        6 in menu && click.before==before_ref && click.extent==size(frame) &&
+            sum(click.counts)==4096 || error("Click partition has a different public prefix")
+        id==6 && (isnothing(click.selected) || click.selected.point!=(action["x"],action["y"])) &&
+            error("Click target changed before dispatch")
+    end
+    offered=Set{PublicActionKey}()
+    ready=Set{PublicActionKey}()
+    for p in arbitration.candidates
+        key=action_key(p.action)
+        key[1] in menu || continue
+        push!(offered,key)
+        p.ready && push!(ready,key)
+    end
+    actions=map(menu) do k
+        legal=k==6 ? 4096 : 1
+        proposals=count(a->a[1]==k,offered)
+        available=count(a->a[1]==k,ready)
+        0<=available<=proposals<=legal || error("Offer outside the legal command census")
+        (;id=k,legal,offered=proposals,ready=available,selected=Int(k==id))
+    end
+
+    # Collect only offsets requested by an actual frozen motion reader.
+    # A joined reader retains its scope and each complete alternative.
+    requested=Set{Pixel}()
+    pending=NamedTuple[]
+    function register(question,kind,scope,origin,positions)
+        for point in positions
+            checkbounds(Bool,frame,point[2]+1,point[1]+1) || error("Object reader outside visible frame")
+            push!(requested,point)
+        end
+        push!(pending,(;question,kind,scope,origin,positions))
+    end
+    for c in contracts
+        role=get(c,:role_binding_probe,nothing)
+        if !isnothing(role)
+            m=role.premise
+            for trial in m.cases
+                trial.forecast=="outside_entry_scope" && continue
+                o=trial.origin
+                positions=Pixel[]
+                if hasproperty(m,:joint)
+                    for port in m.joint.ports
+                        dx,dy,_=first(m.joint.cohorts[port.cohort].template)
+                        push!(positions,o .+ port.offset .+ (dx,dy))
+                    end
+                else
+                    dx,dy,_=first(m.template)
+                    push!(positions,o .+ (dx,dy))
+                end
+                kind=trial.forecast=="unread" ? :unread :
+                    !isnothing(role.validation) && role.validation.origin==o ? :bound : :competing
+                register(c.question,kind,role.scope,o,positions)
+            end
+        end
+        spatial=get(c,:spatial_probe,nothing)
+        use=get(c,:control_use,nothing)
+        if !isnothing(use) && use.definition.owner==:spatial
+            t=use.definition.target
+            scope=use.scope
+        elseif !isnothing(spatial)
+            t=spatial
+            scope=spatial.scope
+        else
+            continue
+        end
+        orientation=t.binding.orientation
+        template=orientation==1 ? t.role : t.orientations[orientation-1]
+        register(c.question,:bound,scope,t.binding.point,
+            Pixel[t.binding.point .+ (x,y) for (x,y,_) in template])
+    end
+    roots=Dict{Pixel,Int}()
+    if !isempty(requested)
+        for group in groups
+            any(cell->cell[1:2] in requested,group) || continue
+            root=minimum(y*width+x for (x,y,_) in group)
+            for (x,y,_) in group
+                (x,y) in requested && (roots[(x,y)]=root)
+            end
+        end
+    end
+    addressed=Set{Int}()
+    readers=map(pending) do r
+        supports=sort!(unique(roots[p] for p in r.positions))
+        union!(addressed,supports)
+        (;r.question,r.kind,r.scope,r.origin,supports)
+    end
+    commands=sum(r->r.legal,actions)
+    components=length(groups)
+    return (;version=1,before_ref,command=action_key(action),actions,commands,components,
+        command_component_pairs=commands*components,other_commands=(commands-1)*components,
+        selected_without_motion_reader=components-length(addressed),motion_readers=readers,
+        phase_readers=[c.question for c in contracts if hasproperty(c,:action_object_read)],
+        click_partition=isnothing(click) ? nothing : click.partition,isolated=id==7)
+end
