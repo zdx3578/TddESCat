@@ -1,0 +1,92 @@
+{
+  "verification": {
+    "stages": {
+      "original": {
+        "key": [
+          0,
+          1
+        ],
+        "evaluations": 27,
+        "search_work": 28,
+        "rejected": [
+          {
+            "columns": [
+              0
+            ],
+            "witness": [
+              0,
+              1,
+              1
+            ]
+          }
+        ],
+        "reduced": false,
+        "elapsed_ns": 60275
+      },
+      "order_only": {
+        "key": [
+          0,
+          2
+        ],
+        "evaluations": 27,
+        "search_work": 28,
+        "rejected": [
+          {
+            "columns": [
+              0
+            ],
+            "witness": [
+              0,
+              1,
+              1
+            ]
+          }
+        ],
+        "reduced": false,
+        "elapsed_ns": 42191
+      },
+      "revised_generator": {
+        "key": [
+          0
+        ],
+        "evaluations": 9,
+        "search_work": 9,
+        "rejected": [],
+        "reduced": true,
+        "elapsed_ns": 37341
+      },
+      "pure_key_only": {
+        "conflict": [
+          0,
+          1,
+          1
+        ],
+        "evaluations": 1
+      }
+    },
+    "family": "type_count",
+    "count": 27,
+    "ancestors": [
+      "e-8289e4f145b64069-c000000002",
+      "e-8289e4f145b64069-c000000003",
+      "e-8289e4f145b64069-c000000004",
+      "e-8289e4f145b64069-c000000005",
+      "e-8289e4f145b64069-c000000006",
+      "e-8289e4f145b64069-c000000007",
+      "e-8289e4f145b64069-c000000008"
+    ],
+    "evidence": "d89162d571246eef6f750008619f4b2b3065a6b478be2b44619dde61298ee935",
+    "passed": true
+  },
+  "measurements": {
+    "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579",
+    "original_ns": 10323245,
+    "transformed_ns": 3038334,
+    "statistics": {
+      "requests": 27,
+      "executions": 9
+    },
+    "output": "4deb804d3084cfeeff3c54f1ad0d039dea6de0f62906144619357eb11ffa72bd",
+    "original_calls": 27
+  }
+}

@@ -1,0 +1,116 @@
+{
+  "step": 9,
+  "decisions": [
+    "66173ebab2dcf8f5eff800c494664c86e471a53627056fe44471503085400435",
+    "51a9a8a6cce95fac7ddb41defe790e8fa2d7a45c2ef75017276c8105271f5575",
+    "34a82028ffc9b2d6d88afb289a65d9825710e260974959f58982f1ad87533e1c"
+  ],
+  "missing": [
+    {
+      "identity": "b1f77afc624e14037cbeb96b4f3f485dca06cf9af6dc40441ef3a1f83fb6ba67",
+      "channel": "count-94154c9a7b9ad3a7d9f0fcba3e889228e746d32b39f4b8fcbe0fa7d4b5137ae2",
+      "semantics": "sufficient",
+      "predicted": 2,
+      "input": 1,
+      "status": "refuted",
+      "original": {
+        "codes": {
+          "4": 90
+        },
+        "rows": 90,
+        "roles": 6,
+        "predicates": 15
+      },
+      "recovered": {
+        "codes": {
+          "4": 30
+        },
+        "rows": 30,
+        "roles": 2,
+        "predicates": 15
+      },
+      "present": true
+    },
+    {
+      "identity": "e1099974a26ce3acd52e906c8f916fbfb16affa4491c11a7757616ef681bd417",
+      "channel": "count-94154c9a7b9ad3a7d9f0fcba3e889228e746d32b39f4b8fcbe0fa7d4b5137ae2",
+      "semantics": "total",
+      "predicted": 2,
+      "input": 1,
+      "status": "refuted",
+      "original": {
+        "codes": {
+          "4": 90
+        },
+        "rows": 90,
+        "roles": 6,
+        "predicates": 15
+      },
+      "recovered": {
+        "codes": {
+          "4": 30
+        },
+        "rows": 30,
+        "roles": 2,
+        "predicates": 15
+      },
+      "present": true
+    },
+    {
+      "identity": "0f86923ba3f4aaa2228335737cf8757e9d3d5821208f9d88c820182dc9b54276",
+      "channel": "count-a09381aa0696547b1a2eaf6f1ee8034c8d34be0e7d22a8da1596bdef8d182c10",
+      "semantics": "sufficient",
+      "predicted": 2,
+      "input": 1,
+      "status": "refuted",
+      "original": {
+        "codes": {
+          "4": 90
+        },
+        "rows": 90,
+        "roles": 6,
+        "predicates": 15
+      },
+      "recovered": {
+        "codes": {
+          "4": 30
+        },
+        "rows": 30,
+        "roles": 2,
+        "predicates": 15
+      },
+      "present": true
+    },
+    {
+      "identity": "a12502a0aa95044ed1f79b57ccab6d7eb1c8b996f38a11a1466a24882c405040",
+      "channel": "count-a09381aa0696547b1a2eaf6f1ee8034c8d34be0e7d22a8da1596bdef8d182c10",
+      "semantics": "total",
+      "predicted": 2,
+      "input": 1,
+      "status": "refuted",
+      "original": {
+        "codes": {
+          "4": 90
+        },
+        "rows": 90,
+        "roles": 6,
+        "predicates": 15
+      },
+      "recovered": {
+        "codes": {
+          "4": 30
+        },
+        "rows": 30,
+        "roles": 2,
+        "predicates": 15
+      },
+      "present": true
+    }
+  ],
+  "still_missing": 0,
+  "added": 0,
+  "formerly_present_now_missing": 0,
+  "original": 38,
+  "filtered": 34,
+  "revised": 38
+}

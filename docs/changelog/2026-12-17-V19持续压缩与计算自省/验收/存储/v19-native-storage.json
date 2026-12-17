@@ -1,0 +1,617 @@
+{
+ "machine": "zdx-2070",
+ "date": "2026-12-17",
+ "same_actions": true,
+ "same_observations_excluding_guid": true,
+ "runs": [
+  {
+   "run": "shared-0802",
+   "commit": "8053d651557cb7fefd630a57e3d44ca55872b408",
+   "head": "5f4e6d82c2125d2acc7d6c650c845c375c5538915d1e90580398d2e326bab034",
+   "inventory_sha256": "b77cea9d3c7da5662eb9a998067a4afe2bb1cb182e4883902a96988cd665e4ae",
+   "index_verified": 11422,
+   "additional": [
+    ".writer.lock",
+    "artifact-index.json",
+    "learning/cognitive-writer.lock",
+    "publication/.writer.lock",
+    "supervisor.lock"
+   ],
+   "files": 11427,
+   "bytes": 456320857,
+   "allocated": 483119104,
+   "distinct": 11404,
+   "checkpoints": {
+    "checkpoints": 99,
+    "timed": 99,
+    "missing_timing": {},
+    "sealed_timings": 98,
+    "missing_sync": 1,
+    "observed_publish_and_sync_ns": 421206769,
+    "publish_and_sync_ns": null,
+    "total_before_publication_ns": 402985678223,
+    "observed_before_publication_ns": 402985678223,
+    "observed_stages_ns": {
+     "codec_ns": 8398120656,
+     "compression_verification_and_receipts_ns": 21472201038,
+     "encode_nodes_ns": 17946280562,
+     "raw_hash_ns": 444774200,
+     "walk_and_evidence_refs_ns": 261615602085,
+     "content_write_and_verify_ns": 10680183
+    },
+    "changed_pages": 5610,
+    "reused_pages": 13266,
+    "changed_descriptors": 5610
+   },
+   "history_read": {
+    "examined": 7385194,
+    "reachable": 15143107,
+    "unchanged_vectors": 0,
+    "decode_ns": 22910231010,
+    "page_visits": 5610,
+    "row_visits": 5724932,
+    "delta_page_visits": 0,
+    "wall_s": 24.072,
+    "head_slots": 501733,
+    "head_reachable": 260602
+   },
+   "live_storage": {},
+   "read_head": {
+    "first": 35.346152022,
+    "hot_seconds": [
+     5.654600375,
+     6.117331545,
+     5.428045089
+    ],
+    "median": 5.654600375,
+    "allocations": [
+     1699275448,
+     1699273656,
+     1699275416
+    ]
+   },
+   "key_pairs": {
+    "rows": 589257,
+    "unique_pairs": 75798,
+    "unique_left": 41861,
+    "unique_right": 75798,
+    "unique_64k_segments": 583,
+    "segment_bytes": 37712448
+   },
+   "joins": {
+    "requests": 449,
+    "identities": 102,
+    "paired_trials": 449
+   },
+   "groups": {
+    "blobs": [
+     7182,
+     283154538
+    ],
+    "predictions": [
+     25,
+     39286487
+    ],
+    "checks": [
+     24,
+     32904528
+    ],
+    "decisions": [
+     24,
+     25953329
+    ],
+    "publication": [
+     31,
+     21825701
+    ],
+    "learning/compression": [
+     1,
+     19044277
+    ],
+    "learning/operations": [
+     757,
+     15595373
+    ],
+    "learning/guard-proofs": [
+     1130,
+     6144753
+    ],
+    "learning/jobs": [
+     162,
+     4461613
+    ],
+    "root": [
+     13,
+     2688954
+    ],
+    "learning/stitch-counterexamples": [
+     12,
+     2352484
+    ],
+    "learning/compression-operands": [
+     1743,
+     2172513
+    ],
+    "learning": [
+     10,
+     443863
+    ],
+    "grounding": [
+     25,
+     75731
+    ],
+    "learning/synthesis": [
+     24,
+     68933
+    ],
+    "effect-confirmations": [
+     13,
+     33876
+    ],
+    "learning/cognitive-journal": [
+     121,
+     33638
+    ],
+    "commands": [
+     27,
+     25873
+    ],
+    "events": [
+     25,
+     25832
+    ],
+    "learning/obligations": [
+     25,
+     8395
+    ],
+    "learning/self-diagnosis": [
+     10,
+     6396
+    ],
+    "learning/public-frames": [
+     27,
+     6021
+    ],
+    "learning/policy-inputs": [
+     3,
+     4070
+    ],
+    "experiments": [
+     9,
+     2497
+    ],
+    "learning/circuit-obligations": [
+     1,
+     552
+    ],
+    "learning/circuit-jobs": [
+     2,
+     486
+    ],
+    "learning/compression-publication": [
+     1,
+     144
+    ]
+   },
+   "blobs": {
+    "compression+pages": [
+     6708,
+     198227383
+    ],
+    "digest_pairs": [
+     19,
+     37712448
+    ],
+    "decisions": [
+     84,
+     15880614
+    ],
+    "manifest": [
+     99,
+     13663480
+    ],
+    "compression": [
+     98,
+     8427284
+    ],
+    "adjudication": [
+     2,
+     5415509
+    ],
+    "other_json": [
+     83,
+     2239946
+    ],
+    "types": [
+     26,
+     748787
+    ],
+    "diagnosis": [
+     5,
+     411893
+    ],
+    "response": [
+     25,
+     308861
+    ],
+    "array": [
+     31,
+     117516
+    ],
+    "commands": [
+     2,
+     817
+    ]
+   },
+   "repetition": {
+    "numeric_scope": [
+     274,
+     22221678,
+     267,
+     21913450
+    ],
+    "cover_row": [
+     1454,
+     13076375,
+     201,
+     1647755
+    ],
+    "cover_state": [
+     1454,
+     12568709,
+     187,
+     1478125
+    ],
+    "scope_language": [
+     274,
+     5135942,
+     16,
+     320499
+    ],
+    "guard_atom": [
+     9730,
+     2397865,
+     327,
+     48653
+    ],
+    "join_pure_body": [
+     449,
+     436719,
+     102,
+     99214
+    ]
+   },
+   "missing_windows": 0,
+   "walking_ns_per_window": [
+    36597325200,
+    33012465980,
+    37512072045,
+    62691846183,
+    69183907898
+   ]
+  },
+  {
+   "run": "reflect-1417",
+   "commit": "4bd2a51c14477b41cd8562bd4a82bcbe7fcd98e3",
+   "head": "c7e299a6f61a130b2b4aff969f2c8b40d4c855926ca325f75291fd4e823021e2",
+   "inventory_sha256": "ccab7794a77a6f3071c3e46cf82cbf2ee0487ef8793a460f2a4edcadd707a1e1",
+   "index_verified": 5157,
+   "additional": [
+    ".writer.lock",
+    "artifact-index.json",
+    "learning/cognitive-writer.lock",
+    "publication/.writer.lock",
+    "supervisor.lock"
+   ],
+   "files": 5162,
+   "bytes": 368909992,
+   "allocated": 382763008,
+   "distinct": 5137,
+   "checkpoints": {
+    "checkpoints": 99,
+    "timed": 99,
+    "missing_timing": {},
+    "sealed_timings": 98,
+    "missing_sync": 1,
+    "observed_publish_and_sync_ns": 350760400,
+    "publish_and_sync_ns": null,
+    "total_before_publication_ns": 353626963664,
+    "observed_before_publication_ns": 353626963664,
+    "observed_stages_ns": {
+     "codec_ns": 3819055239,
+     "compression_verification_and_receipts_ns": 4696745697,
+     "encode_nodes_ns": 8597612915,
+     "raw_hash_ns": 453057375,
+     "walk_and_evidence_refs_ns": 251572906390,
+     "content_write_and_verify_ns": 1642202
+    },
+    "changed_pages": 5626,
+    "reused_pages": 13466,
+    "changed_descriptors": 5626
+   },
+   "history_read": {
+    "examined": 7495506,
+    "reachable": 15367139,
+    "unchanged_vectors": 1828172,
+    "decode_ns": 40668405405,
+    "page_visits": 5626,
+    "row_visits": 5742368,
+    "delta_page_visits": 4616,
+    "wall_s": 42.307,
+    "head_slots": 507637,
+    "head_reachable": 264812
+   },
+   "live_storage": {
+    "encoded_rows": 1814934,
+    "retained_rows": 3927434,
+    "payload_bytes": 388969212,
+    "delta_pages": 4616,
+    "blocks": 492
+   },
+   "read_head": {
+    "first": 9.895917913,
+    "hot_seconds": [
+     8.961931371,
+     9.424314993,
+     9.733218384
+    ],
+    "median": 9.424314993,
+    "allocations": [
+     2847373272,
+     2847368104,
+     2847374248
+    ]
+   },
+   "key_pairs": {
+    "rows": 659871,
+    "unique_pairs": 83844,
+    "unique_left": 46275,
+    "unique_right": 83844,
+    "unique_64k_segments": 653,
+    "segment_bytes": 42231744
+   },
+   "joins": {
+    "requests": 449,
+    "identities": 102,
+    "paired_trials": 449
+   },
+   "groups": {
+    "blobs": [
+     949,
+     217050312
+    ],
+    "predictions": [
+     25,
+     38857790
+    ],
+    "checks": [
+     24,
+     30872488
+    ],
+    "decisions": [
+     24,
+     23605479
+    ],
+    "publication": [
+     31,
+     21361609
+    ],
+    "learning/operations": [
+     755,
+     15633789
+    ],
+    "learning/guard-proofs": [
+     1130,
+     6144753
+    ],
+    "learning/compression": [
+     1,
+     4785934
+    ],
+    "learning/jobs": [
+     154,
+     3830173
+    ],
+    "learning/stitch-counterexamples": [
+     12,
+     2435044
+    ],
+    "learning/compression-operands": [
+     1720,
+     2138275
+    ],
+    "root": [
+     13,
+     1349923
+    ],
+    "learning": [
+     11,
+     554280
+    ],
+    "grounding": [
+     25,
+     75731
+    ],
+    "learning/synthesis": [
+     24,
+     68933
+    ],
+    "effect-confirmations": [
+     13,
+     33876
+    ],
+    "learning/cognitive-journal": [
+     121,
+     31671
+    ],
+    "commands": [
+     27,
+     25873
+    ],
+    "events": [
+     25,
+     25832
+    ],
+    "learning/obligations": [
+     25,
+     8395
+    ],
+    "learning/self-diagnosis": [
+     10,
+     6396
+    ],
+    "learning/public-frames": [
+     27,
+     6021
+    ],
+    "learning/policy-inputs": [
+     3,
+     3735
+    ],
+    "experiments": [
+     9,
+     2497
+    ],
+    "learning/circuit-obligations": [
+     1,
+     552
+    ],
+    "learning/circuit-jobs": [
+     2,
+     488
+    ],
+    "learning/compression-publication": [
+     1,
+     143
+    ]
+   },
+   "blobs": {
+    "compression+pages": [
+     466,
+     120414589
+    ],
+    "digest_pairs": [
+     19,
+     42231744
+    ],
+    "decisions": [
+     89,
+     17927823
+    ],
+    "manifest": [
+     99,
+     16523391
+    ],
+    "compression": [
+     103,
+     10323053
+    ],
+    "adjudication": [
+     2,
+     5715143
+    ],
+    "other_json": [
+     80,
+     2241950
+    ],
+    "types": [
+     28,
+     833525
+    ],
+    "diagnosis": [
+     5,
+     411900
+    ],
+    "response": [
+     25,
+     308861
+    ],
+    "array": [
+     31,
+     117516
+    ],
+    "commands": [
+     2,
+     817
+    ]
+   },
+   "repetition": {
+    "numeric_scope": [
+     274,
+     22509990,
+     267,
+     22201762
+    ],
+    "cover_row": [
+     1454,
+     13076375,
+     201,
+     1647755
+    ],
+    "cover_state": [
+     1454,
+     12568709,
+     187,
+     1478125
+    ],
+    "scope_language": [
+     274,
+     5135942,
+     16,
+     320499
+    ],
+    "guard_atom": [
+     9730,
+     2397865,
+     327,
+     48653
+    ],
+    "join_pure_body": [
+     449,
+     436509,
+     102,
+     99214
+    ]
+   },
+   "missing_windows": 0,
+   "walking_ns_per_window": [
+    30906649941,
+    27807323883,
+    36950434902,
+    64844247453,
+    72773187486
+   ]
+  }
+ ],
+ "columns": {
+  "groups_and_blobs": [
+   "files",
+   "bytes"
+  ],
+  "repetition": [
+   "occurrences",
+   "bytes",
+   "unique",
+   "unique_bytes"
+  ]
+ },
+ "sha256": {
+  "storage-actual.json": "1d3a0eca91c769e3908bcac16aec30bd8b71366ae1483344601ff10233ddc248",
+  "read-actual.sh": "d0fcbff6b5e2e5b05c4a07b58440caebbdce57ba87c387c1f2090c202ab9a2d8",
+  "storage-actual.py": "2b80328e4b80c0c01364d2da61833aa2fc369dcc1b058eecdb58adf789baad06",
+  "storage-runtime.jl": "42bc48a2deaeb5366a2c11d90190f8a06bc10828eebba7c43d4ef897d6b15600",
+  "storage-native-runtime.log": "0246c4c99724907adf7bf3b5c6a56e8041e34c350c20d7cc8ddc600499af0981"
+ },
+ "logs": {
+  "storage-native-runtime": {
+   "elapsed": "2:19.71",
+   "max_rss_kib": 2763688,
+   "exit": 0
+  },
+  "storage-actual": {
+   "elapsed": "1:31.48",
+   "max_rss_kib": 202492,
+   "exit": 0
+  }
+ }
+}

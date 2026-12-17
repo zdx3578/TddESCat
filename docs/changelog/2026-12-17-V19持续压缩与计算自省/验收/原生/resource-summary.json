@@ -1,0 +1,126 @@
+{
+  "host": "zdx-2070",
+  "runs": 154,
+  "open": [],
+  "samples": 11114,
+  "missing": {
+    "process_tree_partial": 32,
+    "task_io_partial": 29
+  },
+  "alerts": {
+    "resource_change": 1093,
+    "io_accounting_scope": 110,
+    "child_failed": 13,
+    "checkpoint_pressure": 23,
+    "solver_work_change": 74
+  },
+  "changes": {
+    "tree.rss_bytes": 277,
+    "tree.threads": 108,
+    "host.rx_bps": 215,
+    "host.tx_bps": 188,
+    "tree.cpu_percent": 234,
+    "tree.write_bps": 408,
+    "settled.examined.nodes": 2,
+    "dispatch.examined.nodes": 5,
+    "dispatch.sealed.hits": 8,
+    "settled.checkpoint_seconds": 8,
+    "settled.encode_nodes.checkpoint_seconds": 1,
+    "settled.walk_and_evidence_refs.checkpoint_seconds": 2,
+    "source_semantics.sealed.hits": 5,
+    "dispatch.walk_and_evidence_refs.checkpoint_seconds": 6,
+    "ranking.total.queries": 10,
+    "ranking.expanded.queries": 14,
+    "ranking.projection.bodies.rows": 9,
+    "action.decision_seconds": 10,
+    "source_semantics.checkpoint_seconds": 5,
+    "source_semantics.walk_and_evidence_refs.checkpoint_seconds": 6,
+    "ranking.projection.aliases.rows": 8,
+    "dispatch.checkpoint_seconds": 6,
+    "event_fit.checkpoint_seconds": 5,
+    "source_semantics.nodes": 6,
+    "action.queries": 15,
+    "action.count.queries": 15,
+    "event_fit.nodes": 6,
+    "event_fit.examined.nodes": 12,
+    "settled.nodes": 6,
+    "action.check_bytes": 12,
+    "source_semantics.examined.nodes": 6,
+    "source_semantics.reachable.nodes": 6,
+    "ranking.deferred.queries": 10,
+    "ranking.projection.reused.rows": 7,
+    "event_fit.reachable.nodes": 6,
+    "settled.reachable.nodes": 6,
+    "dispatch.nodes": 6,
+    "dispatch.reachable.nodes": 4,
+    "action.translation.queries": 6,
+    "ranking.saved.operations": 6,
+    "ranking.meter.reads": 2,
+    "ranking.reused.reads": 2,
+    "ranking.projection.verified.rows": 7,
+    "event_fit.sealed.hits": 6,
+    "event_fit.walk_and_evidence_refs.checkpoint_seconds": 1,
+    "action.role_count.queries": 8,
+    "dispatch.compression_verification_and_receipts.checkpoint_seconds": 2,
+    "source_semantics.compression_verification_and_receipts.checkpoint_seconds": 2,
+    "source_semantics.encode_nodes.checkpoint_seconds": 2,
+    "settled.sealed.hits": 1,
+    "tree.read_bps": 2
+  },
+  "peaks": {
+    "host.available_bytes": [
+      60419010560,
+      "storage-profile"
+    ],
+    "host.free_bytes": [
+      117637001216,
+      "storage-profile"
+    ],
+    "host.gpu0.gpu_mib": [
+      379,
+      "worker-check"
+    ],
+    "host.gpu0.gpu_percent": [
+      1,
+      "window-1553"
+    ],
+    "host.rx_bps": [
+      5398979.01,
+      "salsa-compat"
+    ],
+    "host.tx_bps": [
+      3142381.42,
+      "storage-walk"
+    ],
+    "tree.cpu_percent": [
+      1352.92,
+      "rust2"
+    ],
+    "tree.read_bps": [
+      2985831.34,
+      "rust2"
+    ],
+    "tree.rss_bytes": [
+      5946134528,
+      "revised-1444"
+    ],
+    "tree.threads": [
+      53,
+      "click-1420"
+    ],
+    "tree.write_bps": [
+      22315637.86,
+      "pairs-measure"
+    ]
+  },
+  "minima": {
+    "host.available_bytes": [
+      46331498496,
+      "library-restored"
+    ],
+    "host.free_bytes": [
+      112992358400,
+      "window-recheck"
+    ]
+  }
+}

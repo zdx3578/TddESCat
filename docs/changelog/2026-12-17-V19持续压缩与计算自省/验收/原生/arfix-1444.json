@@ -1,0 +1,139 @@
+{
+  "tag": "arfix-1444",
+  "game": "ar25-e3c63847",
+  "build": "3c8d4b24758abae80398d8852cb757db76032ae2",
+  "launch": "verified_bounded_launch",
+  "strategy": "564e1acf8fa2dee25a6b9418b3268b7667f81c14c937cc1f1c3db1a98b1a705b",
+  "report_sha256": "e498d26a8f4847bc0a9f515e8628990b938cf73ff1dc766ecd7250dc53dbb9cc",
+  "manifest": "8a57e570d4ae187b3d2ea5528fff1699ed64e4bf0672c364f04c9bfd1958da55",
+  "window_steps": [
+    [
+      1,
+      5
+    ],
+    [
+      6,
+      7
+    ]
+  ],
+  "ordinary": 7,
+  "progress": [],
+  "state": "NOT_FINISHED",
+  "win": false,
+  "action_coverage": {
+    "ACTION1": 1,
+    "ACTION2": 1,
+    "ACTION3": 1,
+    "ACTION4": 1,
+    "ACTION5": 2,
+    "ACTION6": 0,
+    "ACTION7": 1
+  },
+  "controls": {
+    "grants": 0,
+    "selected_adoptions": 0,
+    "independently_supported": 0,
+    "scope_receipts": 0
+  },
+  "feedback": {
+    "unique_promoted": 0,
+    "reported_back": 0,
+    "selected_slices": 0,
+    "changed_slices": 0,
+    "promotion_completion": null,
+    "due_with_opportunity": 0,
+    "awaiting_feedback": 0,
+    "no_verified_opportunity": 0,
+    "adopted": 0,
+    "awaiting_matched_comparison": 0,
+    "improvement_rate": null
+  },
+  "capture_seconds": 565.792,
+  "command_including_audit": "10:49.75",
+  "reset_to_first_ns": 187782110055,
+  "solver": {
+    "cpu_user_seconds": 535.67,
+    "cpu_system_seconds": 6.97,
+    "peak_rss_kib": 2617576.0
+  },
+  "files": 268,
+  "bytes": 4318926,
+  "allocated": 5033984,
+  "monitor": {
+    "due": 17,
+    "verified": 17,
+    "violated": 0,
+    "inconclusive": 0,
+    "decidable": 1.0,
+    "status": "verified"
+  },
+  "monitor_workers": 1,
+  "monitor_sha256": "2aa38d91a2447729c439766d0e8388e90df15601c2964a202ebcea26dc36a454",
+  "monitor_process_cpu_s": 0.64899,
+  "repeat_reports": 15,
+  "priority_changes": [
+    "settlement/e-e9f9dadddb5135d6-c000000003",
+    "settlement/e-e9f9dadddb5135d6-c000000009"
+  ],
+  "confirmed_later_checks": [
+    "settlement/e-e9f9dadddb5135d6-c000000003"
+  ],
+  "first_window_reader": [
+    {
+      "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579",
+      "requests": 10,
+      "executions": 6
+    },
+    {
+      "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579",
+      "requests": 4,
+      "executions": 3
+    }
+  ],
+  "stages": {
+    "exclusive_ns": {
+      "startup": 59735222873,
+      "observation": 930267836,
+      "ranking": 24056184762,
+      "spatial": 21830233547,
+      "programs": 653951,
+      "arbitration": 83757293840,
+      "prediction": 2203758911,
+      "seal": 11061653458,
+      "persist_decision": 10643868357,
+      "ticket": 1607881524,
+      "pre_dispatch_checkpoint": 10669665841,
+      "verify_ticket": 354833554,
+      "public_roundtrip": 1099125021,
+      "validate_receipt": 1066652,
+      "ingest": 81455207276,
+      "settle_queries": 62628108264,
+      "persist_check": 9927824552,
+      "source_checkpoint": 15918513171,
+      "fit_and_commit": 23312253373,
+      "ready": 537314,
+      "learning": 9767740752,
+      "final_checkpoint": 2696696047
+    },
+    "work": {
+      "contrast_rows_indexed": 11,
+      "settled_queue_scans_skipped": 20,
+      "source_eligibility": 0,
+      "source_executions": 1,
+      "source_requests": 36
+    },
+    "bridge_inclusive_ns": {},
+    "bridge_timing": {
+      "version": 2,
+      "calls": 0,
+      "service_reports": 0,
+      "missing_service_reports": 0,
+      "coverage": "no_opportunity",
+      "groups": []
+    },
+    "missing_commands": [],
+    "generations": [
+      "697086-143494424573618"
+    ]
+  }
+}

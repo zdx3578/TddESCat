@@ -1,0 +1,30 @@
+{
+  "prefix": {
+    "ordinary": 24,
+    "reset": 1,
+    "sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995",
+    "baseline_sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995",
+    "changed_commands": [],
+    "changed_observations": []
+  },
+  "totals": {
+    "shared": {
+      "refuted": 199,
+      "unknown": 315,
+      "inapplicable": 75,
+      "supported": 435
+    },
+    "lost": {},
+    "added": {}
+  },
+  "branch_totals": {
+    "shared": {
+      "refuted": 7875,
+      "unknown": 21457,
+      "inapplicable": 401,
+      "supported": 66501
+    },
+    "lost": {},
+    "added": {}
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "old": [
+    {
+      "manifest": "2dbfc0c8b797bf080544eff60c40d6b4294963e93c5ce40806f07a7db274f83f",
+      "tables": 8,
+      "marked": 12,
+      "rows": 4706,
+      "factored": 0,
+      "examined": 118741,
+      "reachable": 118741,
+      "sliced_nodes": 22555,
+      "bytes": 1469494,
+      "answer_owners": 4706
+    },
+    {
+      "manifest": "acc2bda5690396b374bdb2e5c4e452a7aa30b56a263fc34e90e3558e5ff810d5",
+      "tables": 36,
+      "marked": 74,
+      "rows": 28996,
+      "factored": 0,
+      "examined": 523354,
+      "reachable": 523354,
+      "sliced_nodes": 126745,
+      "bytes": 8754573,
+      "answer_owners": 28996
+    }
+  ],
+  "new": [
+    {
+      "manifest": "2dbfc0c8b797bf080544eff60c40d6b4294963e93c5ce40806f07a7db274f83f",
+      "tables": 8,
+      "marked": 12,
+      "rows": 4706,
+      "factored": 8,
+      "examined": 101032,
+      "reachable": 101032,
+      "sliced_nodes": 4780,
+      "bytes": 361178,
+      "answer_owners": 4706
+    },
+    {
+      "manifest": "acc2bda5690396b374bdb2e5c4e452a7aa30b56a263fc34e90e3558e5ff810d5",
+      "tables": 36,
+      "marked": 74,
+      "rows": 28996,
+      "factored": 36,
+      "examined": 422233,
+      "reachable": 422233,
+      "sliced_nodes": 25419,
+      "bytes": 1985881,
+      "answer_owners": 28996
+    }
+  ]
+}

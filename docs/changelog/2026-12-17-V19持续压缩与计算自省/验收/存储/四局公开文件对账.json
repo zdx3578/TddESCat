@@ -1,0 +1,1006 @@
+{
+  "shared-0802": {
+    "index": "42d2c9211ba5b9ae984a0ffdeca6b97b186eb002eb761fc703fdd5108490599f",
+    "public_verified": 11422,
+    "grade_entries_outside_scope": 4,
+    "excluded": [
+      "public/.writer.lock",
+      "public/artifact-index.json",
+      "public/learning/cognitive-writer.lock",
+      "public/publication/.writer.lock",
+      "public/supervisor.lock"
+    ],
+    "total": {
+      "files": 11427,
+      "logical": 456320857,
+      "allocated": 483119104,
+      "under_4k": 3311
+    },
+    "groups": {
+      "top": {
+        "files": 13,
+        "logical": 2688954,
+        "allocated": 2711552,
+        "under_4k": 8,
+        "unique_content": 12
+      },
+      "blobs": {
+        "files": 7182,
+        "logical": 283154538,
+        "allocated": 297975808,
+        "under_4k": 517,
+        "unique_content": 7182
+      },
+      "checks": {
+        "files": 24,
+        "logical": 32904528,
+        "allocated": 32956416,
+        "under_4k": 0,
+        "unique_content": 24
+      },
+      "commands": {
+        "files": 27,
+        "logical": 25873,
+        "allocated": 110592,
+        "under_4k": 27,
+        "unique_content": 27
+      },
+      "decisions": {
+        "files": 24,
+        "logical": 25953329,
+        "allocated": 25997312,
+        "under_4k": 0,
+        "unique_content": 24
+      },
+      "effect-confirmations": {
+        "files": 13,
+        "logical": 33876,
+        "allocated": 61440,
+        "under_4k": 12,
+        "unique_content": 13
+      },
+      "events": {
+        "files": 25,
+        "logical": 25832,
+        "allocated": 102400,
+        "under_4k": 25,
+        "unique_content": 25
+      },
+      "experiments": {
+        "files": 9,
+        "logical": 2497,
+        "allocated": 36864,
+        "under_4k": 9,
+        "unique_content": 9
+      },
+      "grounding": {
+        "files": 25,
+        "logical": 75731,
+        "allocated": 122880,
+        "under_4k": 22,
+        "unique_content": 25
+      },
+      "learning": {
+        "files": 10,
+        "logical": 443863,
+        "allocated": 466944,
+        "under_4k": 8,
+        "unique_content": 10
+      },
+      "learning/circuit-jobs": {
+        "files": 2,
+        "logical": 486,
+        "allocated": 8192,
+        "under_4k": 2,
+        "unique_content": 2
+      },
+      "learning/circuit-obligations": {
+        "files": 1,
+        "logical": 552,
+        "allocated": 4096,
+        "under_4k": 1,
+        "unique_content": 1
+      },
+      "learning/cognitive-journal": {
+        "files": 121,
+        "logical": 33638,
+        "allocated": 495616,
+        "under_4k": 121,
+        "unique_content": 121
+      },
+      "learning/compression": {
+        "files": 1,
+        "logical": 19044277,
+        "allocated": 19046400,
+        "under_4k": 0,
+        "unique_content": 1
+      },
+      "learning/compression-operands": {
+        "files": 1743,
+        "logical": 2172513,
+        "allocated": 7311360,
+        "under_4k": 1701,
+        "unique_content": 1743
+      },
+      "learning/compression-publication": {
+        "files": 1,
+        "logical": 144,
+        "allocated": 4096,
+        "under_4k": 1,
+        "unique_content": 1
+      },
+      "learning/guard-proofs": {
+        "files": 1130,
+        "logical": 6144753,
+        "allocated": 9510912,
+        "under_4k": 565,
+        "unique_content": 1130
+      },
+      "learning/job-000001": {
+        "files": 21,
+        "logical": 257836,
+        "allocated": 323584,
+        "under_4k": 14,
+        "unique_content": 21
+      },
+      "learning/job-000002": {
+        "files": 28,
+        "logical": 147089,
+        "allocated": 229376,
+        "under_4k": 21,
+        "unique_content": 27
+      },
+      "learning/job-000003": {
+        "files": 25,
+        "logical": 879293,
+        "allocated": 946176,
+        "under_4k": 15,
+        "unique_content": 25
+      },
+      "learning/job-000004": {
+        "files": 22,
+        "logical": 2003890,
+        "allocated": 2064384,
+        "under_4k": 14,
+        "unique_content": 22
+      },
+      "learning/job-000005": {
+        "files": 25,
+        "logical": 158538,
+        "allocated": 229376,
+        "under_4k": 19,
+        "unique_content": 25
+      },
+      "learning/job-000006": {
+        "files": 19,
+        "logical": 174847,
+        "allocated": 229376,
+        "under_4k": 12,
+        "unique_content": 19
+      },
+      "learning/job-000007": {
+        "files": 22,
+        "logical": 840120,
+        "allocated": 901120,
+        "under_4k": 14,
+        "unique_content": 22
+      },
+      "learning/obligations": {
+        "files": 25,
+        "logical": 8395,
+        "allocated": 102400,
+        "under_4k": 25,
+        "unique_content": 25
+      },
+      "learning/operations": {
+        "files": 757,
+        "logical": 15595373,
+        "allocated": 17260544,
+        "under_4k": 96,
+        "unique_content": 757
+      },
+      "learning/policy-inputs": {
+        "files": 3,
+        "logical": 4070,
+        "allocated": 12288,
+        "under_4k": 3,
+        "unique_content": 3
+      },
+      "learning/public-frames": {
+        "files": 27,
+        "logical": 6021,
+        "allocated": 110592,
+        "under_4k": 27,
+        "unique_content": 27
+      },
+      "learning/self-diagnosis": {
+        "files": 10,
+        "logical": 6396,
+        "allocated": 40960,
+        "under_4k": 10,
+        "unique_content": 10
+      },
+      "learning/stitch-counterexamples": {
+        "files": 12,
+        "logical": 2352484,
+        "allocated": 2383872,
+        "under_4k": 0,
+        "unique_content": 12
+      },
+      "learning/synthesis": {
+        "files": 24,
+        "logical": 68933,
+        "allocated": 131072,
+        "under_4k": 16,
+        "unique_content": 24
+      },
+      "predictions": {
+        "files": 25,
+        "logical": 39286487,
+        "allocated": 39337984,
+        "under_4k": 5,
+        "unique_content": 25
+      },
+      "publication": {
+        "files": 31,
+        "logical": 21825701,
+        "allocated": 21893120,
+        "under_4k": 1,
+        "unique_content": 31
+      }
+    }
+  },
+  "reflect-1417": {
+    "index": "0593a3500b7cb6e6362fc80f12b00e3b17fcae798099f75c1f409f0faa5bcf8b",
+    "public_verified": 5157,
+    "grade_entries_outside_scope": 5,
+    "excluded": [
+      "public/.writer.lock",
+      "public/artifact-index.json",
+      "public/learning/cognitive-writer.lock",
+      "public/publication/.writer.lock",
+      "public/supervisor.lock"
+    ],
+    "total": {
+      "files": 5162,
+      "logical": 368909992,
+      "allocated": 382763008,
+      "under_4k": 2839
+    },
+    "groups": {
+      "top": {
+        "files": 13,
+        "logical": 1349923,
+        "allocated": 1376256,
+        "under_4k": 8,
+        "unique_content": 12
+      },
+      "blobs": {
+        "files": 949,
+        "logical": 217050312,
+        "allocated": 219037696,
+        "under_4k": 71,
+        "unique_content": 949
+      },
+      "checks": {
+        "files": 24,
+        "logical": 30872488,
+        "allocated": 30924800,
+        "under_4k": 0,
+        "unique_content": 24
+      },
+      "commands": {
+        "files": 27,
+        "logical": 25873,
+        "allocated": 110592,
+        "under_4k": 27,
+        "unique_content": 27
+      },
+      "decisions": {
+        "files": 24,
+        "logical": 23605479,
+        "allocated": 23642112,
+        "under_4k": 0,
+        "unique_content": 24
+      },
+      "effect-confirmations": {
+        "files": 13,
+        "logical": 33876,
+        "allocated": 61440,
+        "under_4k": 12,
+        "unique_content": 13
+      },
+      "events": {
+        "files": 25,
+        "logical": 25832,
+        "allocated": 102400,
+        "under_4k": 25,
+        "unique_content": 25
+      },
+      "experiments": {
+        "files": 9,
+        "logical": 2497,
+        "allocated": 36864,
+        "under_4k": 9,
+        "unique_content": 9
+      },
+      "grounding": {
+        "files": 25,
+        "logical": 75731,
+        "allocated": 122880,
+        "under_4k": 22,
+        "unique_content": 25
+      },
+      "learning": {
+        "files": 11,
+        "logical": 554280,
+        "allocated": 585728,
+        "under_4k": 8,
+        "unique_content": 11
+      },
+      "learning/circuit-jobs": {
+        "files": 2,
+        "logical": 488,
+        "allocated": 8192,
+        "under_4k": 2,
+        "unique_content": 2
+      },
+      "learning/circuit-obligations": {
+        "files": 1,
+        "logical": 552,
+        "allocated": 4096,
+        "under_4k": 1,
+        "unique_content": 1
+      },
+      "learning/cognitive-journal": {
+        "files": 121,
+        "logical": 31671,
+        "allocated": 495616,
+        "under_4k": 121,
+        "unique_content": 121
+      },
+      "learning/compression": {
+        "files": 1,
+        "logical": 4785934,
+        "allocated": 4788224,
+        "under_4k": 0,
+        "unique_content": 1
+      },
+      "learning/compression-operands": {
+        "files": 1720,
+        "logical": 2138275,
+        "allocated": 7217152,
+        "under_4k": 1678,
+        "unique_content": 1720
+      },
+      "learning/compression-publication": {
+        "files": 1,
+        "logical": 143,
+        "allocated": 4096,
+        "under_4k": 1,
+        "unique_content": 1
+      },
+      "learning/guard-proofs": {
+        "files": 1130,
+        "logical": 6144753,
+        "allocated": 9510912,
+        "under_4k": 565,
+        "unique_content": 1130
+      },
+      "learning/job-000001": {
+        "files": 21,
+        "logical": 258037,
+        "allocated": 323584,
+        "under_4k": 14,
+        "unique_content": 21
+      },
+      "learning/job-000002": {
+        "files": 23,
+        "logical": 80807,
+        "allocated": 151552,
+        "under_4k": 19,
+        "unique_content": 22
+      },
+      "learning/job-000003": {
+        "files": 19,
+        "logical": 174683,
+        "allocated": 229376,
+        "under_4k": 12,
+        "unique_content": 19
+      },
+      "learning/job-000004": {
+        "files": 22,
+        "logical": 2081402,
+        "allocated": 2142208,
+        "under_4k": 14,
+        "unique_content": 22
+      },
+      "learning/job-000005": {
+        "files": 28,
+        "logical": 205633,
+        "allocated": 278528,
+        "under_4k": 21,
+        "unique_content": 27
+      },
+      "learning/job-000006": {
+        "files": 19,
+        "logical": 192406,
+        "allocated": 241664,
+        "under_4k": 12,
+        "unique_content": 19
+      },
+      "learning/job-000007": {
+        "files": 22,
+        "logical": 837205,
+        "allocated": 897024,
+        "under_4k": 14,
+        "unique_content": 22
+      },
+      "learning/obligations": {
+        "files": 25,
+        "logical": 8395,
+        "allocated": 102400,
+        "under_4k": 25,
+        "unique_content": 25
+      },
+      "learning/operations": {
+        "files": 755,
+        "logical": 15633789,
+        "allocated": 17256448,
+        "under_4k": 96,
+        "unique_content": 755
+      },
+      "learning/policy-inputs": {
+        "files": 3,
+        "logical": 3735,
+        "allocated": 12288,
+        "under_4k": 3,
+        "unique_content": 3
+      },
+      "learning/public-frames": {
+        "files": 27,
+        "logical": 6021,
+        "allocated": 110592,
+        "under_4k": 27,
+        "unique_content": 27
+      },
+      "learning/self-diagnosis": {
+        "files": 10,
+        "logical": 6396,
+        "allocated": 40960,
+        "under_4k": 10,
+        "unique_content": 10
+      },
+      "learning/stitch-counterexamples": {
+        "files": 12,
+        "logical": 2435044,
+        "allocated": 2465792,
+        "under_4k": 0,
+        "unique_content": 12
+      },
+      "learning/synthesis": {
+        "files": 24,
+        "logical": 68933,
+        "allocated": 131072,
+        "under_4k": 16,
+        "unique_content": 24
+      },
+      "predictions": {
+        "files": 25,
+        "logical": 38857790,
+        "allocated": 38912000,
+        "under_4k": 5,
+        "unique_content": 25
+      },
+      "publication": {
+        "files": 31,
+        "logical": 21361609,
+        "allocated": 21438464,
+        "under_4k": 1,
+        "unique_content": 31
+      }
+    }
+  },
+  "revised-1444": {
+    "index": "658c33aa82faf2719de925a313035c3d32d9a4c3e4e44b55377b7291c58031dc",
+    "public_verified": 5226,
+    "grade_entries_outside_scope": 5,
+    "excluded": [
+      "public/.writer.lock",
+      "public/artifact-index.json",
+      "public/learning/cognitive-writer.lock",
+      "public/publication/.writer.lock",
+      "public/supervisor.lock"
+    ],
+    "total": {
+      "files": 5231,
+      "logical": 375528305,
+      "allocated": 389492736,
+      "under_4k": 2865
+    },
+    "groups": {
+      "top": {
+        "files": 13,
+        "logical": 1371657,
+        "allocated": 1392640,
+        "under_4k": 8,
+        "unique_content": 12
+      },
+      "blobs": {
+        "files": 985,
+        "logical": 215538043,
+        "allocated": 217554944,
+        "under_4k": 71,
+        "unique_content": 985
+      },
+      "checks": {
+        "files": 24,
+        "logical": 33927831,
+        "allocated": 33972224,
+        "under_4k": 0,
+        "unique_content": 24
+      },
+      "commands": {
+        "files": 27,
+        "logical": 25873,
+        "allocated": 110592,
+        "under_4k": 27,
+        "unique_content": 27
+      },
+      "decisions": {
+        "files": 24,
+        "logical": 25975581,
+        "allocated": 26021888,
+        "under_4k": 0,
+        "unique_content": 24
+      },
+      "effect-confirmations": {
+        "files": 13,
+        "logical": 33876,
+        "allocated": 61440,
+        "under_4k": 12,
+        "unique_content": 13
+      },
+      "events": {
+        "files": 25,
+        "logical": 25832,
+        "allocated": 102400,
+        "under_4k": 25,
+        "unique_content": 25
+      },
+      "experiments": {
+        "files": 9,
+        "logical": 2497,
+        "allocated": 36864,
+        "under_4k": 9,
+        "unique_content": 9
+      },
+      "grounding": {
+        "files": 25,
+        "logical": 75731,
+        "allocated": 122880,
+        "under_4k": 22,
+        "unique_content": 25
+      },
+      "learning": {
+        "files": 11,
+        "logical": 558749,
+        "allocated": 589824,
+        "under_4k": 8,
+        "unique_content": 11
+      },
+      "learning/circuit-jobs": {
+        "files": 2,
+        "logical": 486,
+        "allocated": 8192,
+        "under_4k": 2,
+        "unique_content": 2
+      },
+      "learning/circuit-obligations": {
+        "files": 1,
+        "logical": 552,
+        "allocated": 4096,
+        "under_4k": 1,
+        "unique_content": 1
+      },
+      "learning/cognitive-journal": {
+        "files": 121,
+        "logical": 31691,
+        "allocated": 495616,
+        "under_4k": 121,
+        "unique_content": 121
+      },
+      "learning/compression": {
+        "files": 1,
+        "logical": 4966631,
+        "allocated": 4968448,
+        "under_4k": 0,
+        "unique_content": 1
+      },
+      "learning/compression-operands": {
+        "files": 1743,
+        "logical": 2169186,
+        "allocated": 7311360,
+        "under_4k": 1701,
+        "unique_content": 1743
+      },
+      "learning/compression-publication": {
+        "files": 1,
+        "logical": 143,
+        "allocated": 4096,
+        "under_4k": 1,
+        "unique_content": 1
+      },
+      "learning/guard-proofs": {
+        "files": 1130,
+        "logical": 6144753,
+        "allocated": 9510912,
+        "under_4k": 565,
+        "unique_content": 1130
+      },
+      "learning/job-000001": {
+        "files": 21,
+        "logical": 258037,
+        "allocated": 323584,
+        "under_4k": 14,
+        "unique_content": 21
+      },
+      "learning/job-000002": {
+        "files": 28,
+        "logical": 147293,
+        "allocated": 229376,
+        "under_4k": 21,
+        "unique_content": 27
+      },
+      "learning/job-000003": {
+        "files": 19,
+        "logical": 175114,
+        "allocated": 229376,
+        "under_4k": 12,
+        "unique_content": 19
+      },
+      "learning/job-000004": {
+        "files": 22,
+        "logical": 2083160,
+        "allocated": 2142208,
+        "under_4k": 14,
+        "unique_content": 22
+      },
+      "learning/job-000005": {
+        "files": 25,
+        "logical": 158744,
+        "allocated": 229376,
+        "under_4k": 19,
+        "unique_content": 25
+      },
+      "learning/job-000006": {
+        "files": 25,
+        "logical": 979597,
+        "allocated": 1052672,
+        "under_4k": 15,
+        "unique_content": 25
+      },
+      "learning/job-000007": {
+        "files": 22,
+        "logical": 840256,
+        "allocated": 901120,
+        "under_4k": 14,
+        "unique_content": 22
+      },
+      "learning/obligations": {
+        "files": 25,
+        "logical": 8395,
+        "allocated": 102400,
+        "under_4k": 25,
+        "unique_content": 25
+      },
+      "learning/operations": {
+        "files": 757,
+        "logical": 15774647,
+        "allocated": 17416192,
+        "under_4k": 96,
+        "unique_content": 757
+      },
+      "learning/policy-inputs": {
+        "files": 3,
+        "logical": 4137,
+        "allocated": 12288,
+        "under_4k": 3,
+        "unique_content": 3
+      },
+      "learning/public-frames": {
+        "files": 27,
+        "logical": 6021,
+        "allocated": 110592,
+        "under_4k": 27,
+        "unique_content": 27
+      },
+      "learning/self-diagnosis": {
+        "files": 10,
+        "logical": 6396,
+        "allocated": 40960,
+        "under_4k": 10,
+        "unique_content": 10
+      },
+      "learning/stitch-counterexamples": {
+        "files": 12,
+        "logical": 2435044,
+        "allocated": 2465792,
+        "under_4k": 0,
+        "unique_content": 12
+      },
+      "learning/synthesis": {
+        "files": 24,
+        "logical": 68933,
+        "allocated": 131072,
+        "under_4k": 16,
+        "unique_content": 24
+      },
+      "predictions": {
+        "files": 25,
+        "logical": 39872347,
+        "allocated": 39915520,
+        "under_4k": 5,
+        "unique_content": 25
+      },
+      "publication": {
+        "files": 31,
+        "logical": 21861072,
+        "allocated": 21921792,
+        "under_4k": 1,
+        "unique_content": 31
+      }
+    }
+  },
+  "full-1535": {
+    "index": "ef1d49b1dbbda848fa21322e8916d2311211365f2c90dd1dc4bad357c36ed308",
+    "public_verified": 5137,
+    "grade_entries_outside_scope": 5,
+    "excluded": [
+      "public/.writer.lock",
+      "public/artifact-index.json",
+      "public/learning/cognitive-writer.lock",
+      "public/publication/.writer.lock",
+      "public/supervisor.lock"
+    ],
+    "total": {
+      "files": 5142,
+      "logical": 333939787,
+      "allocated": 347705344,
+      "under_4k": 2839
+    },
+    "groups": {
+      "top": {
+        "files": 13,
+        "logical": 1352260,
+        "allocated": 1372160,
+        "under_4k": 8,
+        "unique_content": 12
+      },
+      "blobs": {
+        "files": 925,
+        "logical": 175639698,
+        "allocated": 177561600,
+        "under_4k": 69,
+        "unique_content": 925
+      },
+      "checks": {
+        "files": 24,
+        "logical": 33928011,
+        "allocated": 33968128,
+        "under_4k": 0,
+        "unique_content": 24
+      },
+      "commands": {
+        "files": 27,
+        "logical": 25873,
+        "allocated": 110592,
+        "under_4k": 27,
+        "unique_content": 27
+      },
+      "decisions": {
+        "files": 24,
+        "logical": 25974733,
+        "allocated": 26021888,
+        "under_4k": 0,
+        "unique_content": 24
+      },
+      "effect-confirmations": {
+        "files": 13,
+        "logical": 33876,
+        "allocated": 61440,
+        "under_4k": 12,
+        "unique_content": 13
+      },
+      "events": {
+        "files": 25,
+        "logical": 25832,
+        "allocated": 102400,
+        "under_4k": 25,
+        "unique_content": 25
+      },
+      "experiments": {
+        "files": 9,
+        "logical": 2497,
+        "allocated": 36864,
+        "under_4k": 9,
+        "unique_content": 9
+      },
+      "grounding": {
+        "files": 25,
+        "logical": 75731,
+        "allocated": 122880,
+        "under_4k": 22,
+        "unique_content": 25
+      },
+      "learning": {
+        "files": 11,
+        "logical": 562870,
+        "allocated": 593920,
+        "under_4k": 8,
+        "unique_content": 11
+      },
+      "learning/circuit-jobs": {
+        "files": 2,
+        "logical": 488,
+        "allocated": 8192,
+        "under_4k": 2,
+        "unique_content": 2
+      },
+      "learning/circuit-obligations": {
+        "files": 1,
+        "logical": 552,
+        "allocated": 4096,
+        "under_4k": 1,
+        "unique_content": 1
+      },
+      "learning/cognitive-journal": {
+        "files": 121,
+        "logical": 31642,
+        "allocated": 495616,
+        "under_4k": 121,
+        "unique_content": 121
+      },
+      "learning/compression": {
+        "files": 1,
+        "logical": 4735091,
+        "allocated": 4739072,
+        "under_4k": 0,
+        "unique_content": 1
+      },
+      "learning/compression-operands": {
+        "files": 1722,
+        "logical": 2141502,
+        "allocated": 7225344,
+        "under_4k": 1680,
+        "unique_content": 1722
+      },
+      "learning/compression-publication": {
+        "files": 1,
+        "logical": 143,
+        "allocated": 4096,
+        "under_4k": 1,
+        "unique_content": 1
+      },
+      "learning/guard-proofs": {
+        "files": 1130,
+        "logical": 6144753,
+        "allocated": 9510912,
+        "under_4k": 565,
+        "unique_content": 1130
+      },
+      "learning/job-000001": {
+        "files": 21,
+        "logical": 258028,
+        "allocated": 323584,
+        "under_4k": 14,
+        "unique_content": 21
+      },
+      "learning/job-000002": {
+        "files": 28,
+        "logical": 147284,
+        "allocated": 229376,
+        "under_4k": 21,
+        "unique_content": 27
+      },
+      "learning/job-000003": {
+        "files": 19,
+        "logical": 175040,
+        "allocated": 229376,
+        "under_4k": 12,
+        "unique_content": 19
+      },
+      "learning/job-000004": {
+        "files": 22,
+        "logical": 2083152,
+        "allocated": 2142208,
+        "under_4k": 14,
+        "unique_content": 22
+      },
+      "learning/job-000005": {
+        "files": 25,
+        "logical": 158735,
+        "allocated": 229376,
+        "under_4k": 19,
+        "unique_content": 25
+      },
+      "learning/job-000006": {
+        "files": 19,
+        "logical": 191061,
+        "allocated": 241664,
+        "under_4k": 12,
+        "unique_content": 19
+      },
+      "learning/job-000007": {
+        "files": 22,
+        "logical": 836805,
+        "allocated": 897024,
+        "under_4k": 14,
+        "unique_content": 22
+      },
+      "learning/obligations": {
+        "files": 25,
+        "logical": 8395,
+        "allocated": 102400,
+        "under_4k": 25,
+        "unique_content": 25
+      },
+      "learning/operations": {
+        "files": 755,
+        "logical": 15634998,
+        "allocated": 17260544,
+        "under_4k": 96,
+        "unique_content": 755
+      },
+      "learning/policy-inputs": {
+        "files": 3,
+        "logical": 3400,
+        "allocated": 12288,
+        "under_4k": 3,
+        "unique_content": 3
+      },
+      "learning/public-frames": {
+        "files": 27,
+        "logical": 6021,
+        "allocated": 110592,
+        "under_4k": 27,
+        "unique_content": 27
+      },
+      "learning/self-diagnosis": {
+        "files": 10,
+        "logical": 6396,
+        "allocated": 40960,
+        "under_4k": 10,
+        "unique_content": 10
+      },
+      "learning/stitch-counterexamples": {
+        "files": 12,
+        "logical": 2435044,
+        "allocated": 2465792,
+        "under_4k": 0,
+        "unique_content": 12
+      },
+      "learning/synthesis": {
+        "files": 24,
+        "logical": 68933,
+        "allocated": 131072,
+        "under_4k": 16,
+        "unique_content": 24
+      },
+      "predictions": {
+        "files": 25,
+        "logical": 39872366,
+        "allocated": 39915520,
+        "under_4k": 5,
+        "unique_content": 25
+      },
+      "publication": {
+        "files": 31,
+        "logical": 21378577,
+        "allocated": 21434368,
+        "under_4k": 1,
+        "unique_content": 31
+      }
+    }
+  }
+}

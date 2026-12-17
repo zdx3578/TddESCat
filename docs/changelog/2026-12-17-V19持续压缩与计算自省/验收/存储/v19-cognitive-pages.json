@@ -1,0 +1,337 @@
+{
+  "original": {
+    "run": "shared-0802",
+    "game": "ls20-9607627b",
+    "commit": "8053d651557cb7fefd630a57e3d44ca55872b408",
+    "root": "5f4e6d82c2125d2acc7d6c650c845c375c5538915d1e90580398d2e326bab034",
+    "index": "35e66b1089b81bc4c66d1ab07efdef7e037885b7ed7e4e0651df41c26c9cc7fe",
+    "files": 11427,
+    "bytes": 456320857,
+    "blobs": {
+      "compression+page": {
+        "count": 6708,
+        "bytes": 198227383,
+        "under_4k": 449,
+        "digests": 6708
+      },
+      "other": {
+        "count": 226,
+        "bytes": 61778743,
+        "under_4k": 41,
+        "digests": 226
+      },
+      "manifest": {
+        "count": 99,
+        "bytes": 13663480,
+        "under_4k": 0,
+        "digests": 99
+      },
+      "compression": {
+        "count": 98,
+        "bytes": 8427284,
+        "under_4k": 27,
+        "digests": 98
+      },
+      "types": {
+        "count": 26,
+        "bytes": 748787,
+        "under_4k": 0,
+        "digests": 26
+      },
+      "receipt": {
+        "count": 25,
+        "bytes": 308861,
+        "under_4k": 0,
+        "digests": 25
+      }
+    },
+    "learning": {
+      "count": 4029,
+      "bytes": 50343511
+    },
+    "largest_learning": {
+      "learning/compression-operands": {
+        "count": 1743,
+        "bytes": 2172513,
+        "under_4k": 1701,
+        "digests": 1743
+      },
+      "learning/guard-proofs": {
+        "count": 1130,
+        "bytes": 6144753,
+        "under_4k": 565,
+        "digests": 1130
+      },
+      "learning/operations": {
+        "count": 757,
+        "bytes": 15595373,
+        "under_4k": 96,
+        "digests": 757
+      },
+      "learning/compression": {
+        "count": 1,
+        "bytes": 19044277,
+        "under_4k": 0,
+        "digests": 1
+      }
+    },
+    "exact_join": {
+      "requests": 449,
+      "identities": 102,
+      "distinct_without_request_context_time": 102,
+      "paired_trials": 449,
+      "no_explicit_digest_in_final_compression_report": 346,
+      "no_explicit_digest_bytes": 602914
+    },
+    "guard": {
+      "groups": {
+        "proof": {
+          "count": 565,
+          "bytes": 108951,
+          "under_4k": 565,
+          "digests": 565
+        },
+        "input_without_negatives": {
+          "count": 540,
+          "bytes": 5282462,
+          "under_4k": 0,
+          "digests": 540
+        },
+        "input_with_negatives": {
+          "count": 25,
+          "bytes": 753340,
+          "under_4k": 0,
+          "digests": 25
+        }
+      },
+      "fields": {
+        "events": {
+          "count": 565,
+          "bytes": 99317,
+          "under_4k": 565,
+          "digests": 40
+        },
+        "positive": {
+          "count": 565,
+          "bytes": 6695,
+          "under_4k": 565,
+          "digests": 15
+        },
+        "negative": {
+          "count": 565,
+          "bytes": 1266,
+          "under_4k": 565,
+          "digests": 9
+        },
+        "literals": {
+          "count": 565,
+          "bytes": 2518032,
+          "under_4k": 283,
+          "digests": 51
+        },
+        "atoms": {
+          "count": 565,
+          "bytes": 2408160,
+          "under_4k": 284,
+          "digests": 51
+        },
+        "false_literals": {
+          "count": 565,
+          "bytes": 5236,
+          "under_4k": 565,
+          "digests": 15
+        },
+        "query_scope": {
+          "count": 565,
+          "bytes": 55757,
+          "under_4k": 565,
+          "digests": 162
+        },
+        "operands": {
+          "count": 565,
+          "bytes": 861510,
+          "under_4k": 526,
+          "digests": 292
+        },
+        "input_information": {
+          "count": 5,
+          "bytes": 22094,
+          "under_4k": 2,
+          "digests": 4
+        }
+      },
+      "positive_only": {
+        "no_negatives": 540,
+        "with_negatives": 25
+      },
+      "matched_atoms_and_literals": 565,
+      "matched_literals_bytes": 2518032,
+      "proofs": 565,
+      "complete": 545,
+      "empty_solution": 540,
+      "distinct_without_scope": 11
+    }
+  },
+  "page_comparison": {
+    "root": "5f4e6d82c2125d2acc7d6c650c845c375c5538915d1e90580398d2e326bab034",
+    "counts": {
+      "roots": 99,
+      "compared_pages": 5610,
+      "compared_rows": 5724932,
+      "encoded_rows": 2408199,
+      "retained_rows": 3316733,
+      "payload_bytes": 399186586,
+      "delta_pages": 4064,
+      "blocks": 540
+    },
+    "costs": {
+      "legacy": {
+        "reread_ns": 19449823460,
+        "time": 54.49467451300001,
+        "bytes": 6831754288,
+        "compile_time": 0.107661789,
+        "page_directory_bytes": 3938142
+      },
+      "packed": {
+        "reread_ns": 29822931146,
+        "time": 18.920247486000008,
+        "bytes": 2689803480,
+        "compile_time": 0.07943653199999999,
+        "page_directory_bytes": 6357222
+      }
+    },
+    "blobs": {
+      "legacy": {
+        "count": 6708,
+        "bytes": 198227383
+      },
+      "packed": {
+        "count": 487,
+        "bytes": 117885503
+      }
+    }
+  },
+  "source_walk": {
+    "legacy": {
+      "time_s": [
+        7.101953453,
+        6.92336861,
+        7.437724869
+      ],
+      "median_s": 7.101953453,
+      "allocations": [
+        644963056,
+        644963056,
+        644963056
+      ],
+      "median_allocated_bytes": 644963056
+    },
+    "packed": {
+      "time_s": [
+        5.668506957,
+        5.477182461,
+        5.606723916
+      ],
+      "median_s": 5.606723916,
+      "allocations": [
+        571057400,
+        570991824,
+        570991824
+      ],
+      "median_allocated_bytes": 570991824
+    },
+    "confirmed": {
+      "source_manifest": "e4ecc4dbe7997117cf8d37991fec35da48c78f99a6d009ca75f5cb481175510c",
+      "examined": 391043,
+      "reachable": 419435,
+      "unchanged_vectors": 113076,
+      "last_run_top_first_visits": {
+        "knowledge": {
+          "examined": 310289,
+          "elapsed_ns": 3565663139
+        },
+        "intervention_closure": {
+          "examined": 65129,
+          "elapsed_ns": 844469481
+        },
+        "relations": {
+          "examined": 14210,
+          "elapsed_ns": 425951115
+        }
+      }
+    }
+  },
+  "machine": "zdx-2070",
+  "resources": {
+    "storage-oracle": {
+      "wall_clock": "2:06.89",
+      "max_rss_kib": 2366200,
+      "samples": 64,
+      "alerts": {
+        "resource_change": 18
+      },
+      "start": "2026-12-17T14:10:37+08:00"
+    },
+    "storage-recheck": {
+      "wall_clock": "1:19.34",
+      "max_rss_kib": 134204,
+      "samples": 40,
+      "alerts": {},
+      "start": "2026-12-17T14:13:30+08:00"
+    },
+    "storage-targeted": {
+      "wall_clock": "1:21.13",
+      "max_rss_kib": 2049768,
+      "samples": 41,
+      "alerts": {
+        "resource_change": 1
+      },
+      "start": "2026-12-17T14:14:44+08:00"
+    },
+    "storage-python": {
+      "wall_clock": "0:01.02",
+      "max_rss_kib": 118304,
+      "samples": 1,
+      "alerts": {},
+      "start": "2026-12-17T14:16:09+08:00"
+    },
+    "storage-walk": {
+      "wall_clock": "3:39.49",
+      "max_rss_kib": 3423852,
+      "samples": 110,
+      "alerts": {
+        "resource_change": 15
+      },
+      "start": "2026-12-17T14:13:49+08:00"
+    },
+    "storage-census": {
+      "wall_clock": "0:02.65",
+      "max_rss_kib": 108852,
+      "samples": 2,
+      "alerts": {
+        "resource_change": 1
+      },
+      "start": "2026-12-17T14:17:57+08:00"
+    }
+  },
+  "logs": {
+    "files": 29,
+    "bytes": 363183,
+    "allocated_bytes": 454656
+  },
+  "artifacts": {
+    "files": 7255,
+    "bytes": 328336411,
+    "allocated_bytes": 343191552
+  },
+  "free_bytes": 116105322496,
+  "files_sha256": {
+    "storage-census.log": "3d732c5f82b86d586d2f191bf71bc0f4b5b52c9591a58e7f8a7774221be79ffe",
+    "storage-recheck.log": "63549dcf44b08738a40f272abafd41a5b63bcefb216bfd3afa210b7661ff4f59",
+    "repack/repack.json": "e85387320ebbabda5fae1644ae3e0b88132f82746bc77bf928d874b6fc13b053",
+    "hot-comparison/comparison.json": "10e2757d4ffded36680a87c986ea9ff409537e160e563a58dcb80bccbaf537a9",
+    "compare.jl": "c36f69afeec94799b105ac142a22489110b3fad94c87994a0fc1b37d0362b28a",
+    "storage-census.py": "0f10094ed44c43d0c4279fd29abfeb8ab36c97f1511062e764f6180cebd95650",
+    "legacy-store.jl": "1338b5e5b969f59da1c655353ce6fe8e328aac34c65d4c5074d07feeb4e9aded"
+  }
+}

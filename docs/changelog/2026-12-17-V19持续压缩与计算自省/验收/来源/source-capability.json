@@ -1,0 +1,313 @@
+{
+  "schema_version": 1,
+  "mode": "read_only",
+  "deployment": "native",
+  "machine": "zdx-2070",
+  "julia": "1.12.6",
+  "solver": "4bd2a51c14477b41cd8562bd4a82bcbe7fcd98e3",
+  "capture": "a7c013bdf9ab12a375b2db0613b513398de8b15a",
+  "formula_origin_capture": "8053d651557cb7fefd630a57e3d44ca55872b408",
+  "actions": 24,
+  "script_sha256": "f9c048056e26b81390945cb71cf65554b4ab5955b4e59d524decb94eafa3ea68",
+  "original": {
+    "unknown": 31342,
+    "overlap": 61622,
+    "separate": 5352
+  },
+  "projected": {
+    "unknown": 25486,
+    "overlap": 61622,
+    "separate": 11208
+  },
+  "reset_sources": {
+    "training": 4590,
+    "measurement": 2064,
+    "translation": 340,
+    "roles": 768,
+    "calibration+roles": 168,
+    "calibration": 5856,
+    "count": 996,
+    "calibration+training": 14924,
+    "calibration+roles+training": 1636
+  },
+  "changes": [
+    {
+      "step": 13,
+      "narrowed": 2820,
+      "actual": {
+        "overlap": 4450
+      },
+      "projected": {
+        "overlap": 4450
+      }
+    },
+    {
+      "step": 15,
+      "narrowed": 3008,
+      "actual": {
+        "overlap": 4376
+      },
+      "projected": {
+        "overlap": 4376
+      }
+    },
+    {
+      "step": 16,
+      "narrowed": 2016,
+      "actual": {
+        "separate": 328,
+        "unknown": 2484
+      },
+      "projected": {
+        "separate": 2344,
+        "unknown": 468
+      }
+    },
+    {
+      "step": 17,
+      "narrowed": 3840,
+      "actual": {
+        "separate": 600,
+        "unknown": 3870
+      },
+      "projected": {
+        "separate": 4440,
+        "unknown": 30
+      }
+    },
+    {
+      "step": 20,
+      "narrowed": 1920,
+      "actual": {
+        "overlap": 2712
+      },
+      "projected": {
+        "overlap": 2712
+      }
+    },
+    {
+      "step": 21,
+      "narrowed": 2112,
+      "actual": {
+        "overlap": 2648
+      },
+      "projected": {
+        "overlap": 2648
+      }
+    }
+  ],
+  "logical": 98316,
+  "constructed": 3830,
+  "classified": 91,
+  "projected_sets": 94,
+  "narrowed": 15716,
+  "first": {
+    "baseline": {
+      "wall_ms": 252.931,
+      "allocated_bytes": 79035032,
+      "jit_ms": 66.8044,
+      "gc_ms": 0.0
+    },
+    "shared": {
+      "wall_ms": 757.869,
+      "allocated_bytes": 59556352,
+      "jit_ms": 738.3318,
+      "gc_ms": 0.0
+    },
+    "verify": {
+      "wall_ms": 364.1812,
+      "allocated_bytes": 93287480,
+      "jit_ms": 90.3716,
+      "gc_ms": 0.0
+    },
+    "restored": {
+      "wall_ms": 145879.1683,
+      "allocated_bytes": 29101103376,
+      "jit_ms": 42235.5466,
+      "gc_ms": 31833.8334
+    }
+  },
+  "warm": {
+    "baseline": {
+      "wall_ms": 181.5464,
+      "allocated_bytes": 72393536,
+      "jit_ms": 0.0,
+      "gc_ms": 0.0
+    },
+    "shared": {
+      "wall_ms": 17.9019,
+      "allocated_bytes": 3149264,
+      "jit_ms": 0.0,
+      "gc_ms": 0.0
+    }
+  },
+  "salsa": {
+    "version": 1,
+    "capture": "a7c013bdf9ab12a375b2db0613b513398de8b15a",
+    "analyst": "75f363396f5c9db9ea525baad6e1cdf18a329f9afd5bed55f9d25c67337eaffb",
+    "salsa": "2.5.3",
+    "julia": "1.12.6",
+    "receipts": 24,
+    "requests": 98316,
+    "unique_per_step": 91,
+    "repeats": 3,
+    "dynamic_opportunity": true,
+    "executions": {
+      "current_context": 20,
+      "source_map": 88,
+      "source_status": 90
+    },
+    "diagnostic": {
+      "corrected": 21,
+      "withdrawn": 6,
+      "restored": 6,
+      "withdraw_cost": {
+        "time": 0.249268649,
+        "bytes": 38137736,
+        "compile_time": 0.24749633,
+        "gctime": 0.0
+      },
+      "restore_cost": {
+        "time": 0.004831033,
+        "bytes": 1488512,
+        "compile_time": 0.00419581,
+        "gctime": 0.0
+      }
+    },
+    "fingerprint": "0d32c271b1857674b934d8a7a9aa0cfc50f9230309d561413191963f9c2ea60c",
+    "rebuild": {
+      "time": 0.002910031,
+      "bytes": 594592,
+      "compile_time": 0.0,
+      "gctime": 0.0
+    },
+    "input": {
+      "time": 19.216830983,
+      "bytes": 5591921032,
+      "compile_time": 2.812797944,
+      "gctime": 5.390273762
+    },
+    "initial": {
+      "time": 2.018569434,
+      "bytes": 173721880,
+      "compile_time": 2.008324294,
+      "gctime": 0.0
+    },
+    "reference": {
+      "time": 0.948199733,
+      "bytes": 72302592,
+      "compile_time": 0.944010524,
+      "gctime": 0.0
+    },
+    "verification": {
+      "time": 0.725915838,
+      "bytes": 70695288,
+      "compile_time": 0.716912769,
+      "gctime": 0.0
+    },
+    "instrumented": {
+      "time": 0.00302062,
+      "bytes": 783136,
+      "compile_time": 0.0,
+      "gctime": 0.0
+    },
+    "timings": [
+      {
+        "incremental": false,
+        "cost": {
+          "time": 0.000942542,
+          "bytes": 420960,
+          "compile_time": 0.0,
+          "gctime": 0.0
+        }
+      },
+      {
+        "incremental": true,
+        "cost": {
+          "time": 0.001790214,
+          "bytes": 594592,
+          "compile_time": 0.0,
+          "gctime": 0.0
+        }
+      },
+      {
+        "incremental": true,
+        "cost": {
+          "time": 0.001735661,
+          "bytes": 594592,
+          "compile_time": 0.0,
+          "gctime": 0.0
+        }
+      },
+      {
+        "incremental": false,
+        "cost": {
+          "time": 0.00084644,
+          "bytes": 420960,
+          "compile_time": 0.0,
+          "gctime": 0.0
+        }
+      }
+    ],
+    "fresh_process": {
+      "input": {
+        "time": 19.407768745,
+        "bytes": 5590232248,
+        "compile_time": 2.674899658,
+        "gctime": 5.51762392
+      },
+      "initial": {
+        "time": 2.024669937,
+        "bytes": 173721080,
+        "compile_time": 2.013814933,
+        "gctime": 0.0
+      },
+      "fingerprint": "0d32c271b1857674b934d8a7a9aa0cfc50f9230309d561413191963f9c2ea60c",
+      "verification": {
+        "time": 0.790671388,
+        "bytes": 70694232,
+        "compile_time": 0.781227299,
+        "gctime": 0.0
+      },
+      "diagnostic": {
+        "corrected": 21,
+        "withdrawn": 6,
+        "restored": 6,
+        "withdraw_cost": {
+          "time": 0.263524305,
+          "bytes": 38137736,
+          "compile_time": 0.261776205,
+          "gctime": 0.0
+        },
+        "restore_cost": {
+          "time": 0.00500774,
+          "bytes": 1488512,
+          "compile_time": 0.004327304,
+          "gctime": 0.0
+        }
+      }
+    }
+  },
+  "resources": {
+    "source-analysis": {
+      "elapsed": "0:26.90",
+      "peak_kib": 390160,
+      "report_sha256": "0f28c74a61b3dfbb42a5774cd6515c8453a3428cca3364eeeb187a657862a958"
+    },
+    "sources-sealed": {
+      "elapsed": "2:40.93",
+      "peak_kib": 2691048,
+      "report_sha256": "3d84be3c2f987e0e207c67d9e805fb36bd96230bd1fe2428ef54c480f2301d0f"
+    },
+    "salsa-restart-a": {
+      "elapsed": "1:14.38",
+      "peak_kib": 1654848,
+      "report_sha256": "109dfb52c96fc32aa8fe857e83aa5a0d519db787dae79d652737540e1ecfc012"
+    },
+    "salsa-restart-b": {
+      "elapsed": "1:11.30",
+      "peak_kib": 1623636,
+      "report_sha256": "733e15927fea1ec807ad1afc736c07527e3eb1b0aff4f537d93363f36f3ff7c5"
+    }
+  }
+}

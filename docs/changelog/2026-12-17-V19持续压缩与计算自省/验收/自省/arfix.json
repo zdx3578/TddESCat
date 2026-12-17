@@ -1,0 +1,287 @@
+{
+  "version": 1,
+  "scope": "native_dispatch_settlement_window_and_owner_checks",
+  "status": "verified",
+  "implementation": "3c8d4b24758abae80398d8852cb757db76032ae2",
+  "config": "08e3f4c1b17c6856154281d232e8be6ed74f56221e598bd2f7ef0679a46379a8",
+  "checker": "5d728118f6db822833439975b606cfa092b5db80453c11424829bdfefbbc8c03",
+  "host": "zdx-2070",
+  "ledger_sha256": "2aa38d91a2447729c439766d0e8388e90df15601c2964a202ebcea26dc36a454",
+  "sampler_sha256": "88b745b54efd55782297c651568a2764b9524484b3bea6162324ab84c759c125",
+  "settings": {
+    "resident_workers": 1,
+    "max_workers": 2,
+    "review_seconds": 30,
+    "max_gap_seconds": 8,
+    "catchup_seconds": 60
+  },
+  "through": {
+    "event": "e-e9f9dadddb5135d6-c000000009",
+    "manifest": "8a57e570d4ae187b3d2ea5528fff1699ed64e4bf0672c364f04c9bfd1958da55",
+    "sequence": 9
+  },
+  "ordinary": 7,
+  "resets": 1,
+  "structural": {
+    "due": 17,
+    "verified": 17,
+    "violated": 0,
+    "inconclusive": 0,
+    "decidable": 1.0,
+    "status": "verified"
+  },
+  "windows": [
+    {
+      "start": 1,
+      "end": 5,
+      "tail": false,
+      "record": "0680d3b4a5a00293f4ab317769ecf14d9e9bfef7447c66c5cad9132d5b1ab10d",
+      "structural": {
+        "due": 11,
+        "verified": 11,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1.0,
+        "status": "verified"
+      },
+      "rechecks": 0,
+      "world_answers": {},
+      "pending_requests": 0,
+      "live_residuals": {
+        "due": 15,
+        "verified": 10,
+        "violated": 0,
+        "inconclusive": 5
+      },
+      "reader": {
+        "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579",
+        "requests": 10,
+        "executions": 6
+      },
+      "bridge_at_close": {
+        "version": 2,
+        "calls": 0,
+        "service_reports": 0,
+        "missing_service_reports": 0,
+        "coverage": "no_opportunity",
+        "groups": []
+      },
+      "terminal_residuals": {
+        "due": 15,
+        "verified": 15,
+        "violated": 0,
+        "inconclusive": 0
+      }
+    },
+    {
+      "start": 6,
+      "end": 7,
+      "tail": true,
+      "record": "aa5fb5606d02903be24c86ded6fd148c6fd4d1dbe7e12d3aa9a115bea5f88f0e",
+      "structural": {
+        "due": 5,
+        "verified": 5,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1.0,
+        "status": "verified"
+      },
+      "rechecks": 0,
+      "world_answers": {
+        "supported": 12,
+        "inapplicable": 3,
+        "refuted": 3,
+        "unknown": 18
+      },
+      "pending_requests": 0,
+      "live_residuals": {
+        "due": 6,
+        "verified": 4,
+        "violated": 0,
+        "inconclusive": 2
+      },
+      "reader": {
+        "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579",
+        "requests": 4,
+        "executions": 3
+      },
+      "bridge_at_close": {
+        "version": 2,
+        "calls": 0,
+        "service_reports": 0,
+        "missing_service_reports": 0,
+        "coverage": "no_opportunity",
+        "groups": []
+      },
+      "terminal_residuals": {
+        "due": 6,
+        "verified": 6,
+        "violated": 0,
+        "inconclusive": 0
+      }
+    }
+  ],
+  "continuous": {
+    "delivered": 7,
+    "executed": 7,
+    "independent_model": 7,
+    "repair_confirmed": null,
+    "indexed_readable": 7,
+    "independent_checks": 7
+  },
+  "sampling": {
+    "samples": 280,
+    "max_gap_seconds": 2.222000000000037,
+    "reliable": true,
+    "partial_samples": {},
+    "alarms": {
+      "resource_change": 14,
+      "io_accounting_scope": 2,
+      "no_new_receipt_or_checkpoint": 5,
+      "checkpoint_pressure": 7,
+      "solver_work_change": 17
+    },
+    "peaks": {
+      "tree.rss_bytes": 3065475072,
+      "tree.threads": 41,
+      "host.free_bytes": 115416440832,
+      "host.available_bytes": 56529965056,
+      "host.gpu0.gpu_percent": 1,
+      "host.gpu0.gpu_mib": 379,
+      "tree.cpu_percent": 147.99,
+      "tree.read_bps": 0.0,
+      "tree.write_bps": 241649.08,
+      "host.rx_bps": 198530.45,
+      "host.tx_bps": 109060.43
+    },
+    "longest_silence_seconds": 120.00700800298364
+  },
+  "service": {
+    "on_duty": true,
+    "reported": "observed",
+    "workers": 1,
+    "failures": 0,
+    "heartbeat_count": 139,
+    "elapsed_seconds": 560.0207467970031,
+    "rotation_checks": {
+      "due": 15,
+      "verified": 15,
+      "violated": 0,
+      "inconclusive": 0,
+      "decidable": 1.0,
+      "status": "verified"
+    },
+    "max_heartbeat_gap_seconds": 4.02373892700416,
+    "physical_replies": 32,
+    "service": {
+      "dispatch": [
+        21,
+        0.37670051599999976,
+        0.376855080074165
+      ],
+      "settlement": [
+        9,
+        0.05761385600000013,
+        0.057680304045788944
+      ],
+      "window": [
+        2,
+        0.21467959400000003,
+        0.2147119660221506
+      ]
+    },
+    "cpu_seconds": 0.6489939659999999,
+    "occupied_seconds": 0.6492473501421046,
+    "rotations": 15,
+    "rotation_targets": 3,
+    "repeat_classes": {
+      "dispatch": 13,
+      "settlement": 2
+    },
+    "max_rotation_gap_seconds": 30.11815653598751,
+    "close_wait_seconds": 0.06469582300633192,
+    "max_sampled_queue": 1,
+    "max_target": 1,
+    "latest_demand": {
+      "cpu": {
+        "arrival": 0.0007226787631602775,
+        "backlog": 0.0,
+        "rotation": 0.003577993233333334
+      },
+      "worker_seconds": {
+        "arrival": 0.0007229350846647695,
+        "backlog": 0.0,
+        "rotation": 0.003578532767035843
+      },
+      "measured_utilization": 0.9996097263361196,
+      "demand_cores": 1,
+      "target": 1,
+      "unmeasured": []
+    }
+  },
+  "backlog": {
+    "peak_outstanding": 2,
+    "longest_delivery_to_first_reply_seconds": 0.6101633690122981,
+    "oldest_queued_seconds": null,
+    "pending": []
+  },
+  "checkpoint_routes": 7,
+  "recheck_version": "add358bbc7e97c005dcbc614d74e389cfff7ba870e920df7d798790baabe0a1c",
+  "reopened": {},
+  "rechecked": {
+    "due": 17,
+    "verified": 17,
+    "violated": 0,
+    "inconclusive": 0,
+    "decidable": 1.0,
+    "status": "verified"
+  },
+  "live_bridge_version": 1,
+  "worker_timing": {
+    "coverage": "no_opportunity",
+    "calls": 0,
+    "service_reports": 0,
+    "missing_service_reports": 0,
+    "missing_commands": [],
+    "incomplete_generations": [],
+    "partial_tail": false
+  },
+  "investigation_version": 1,
+  "computation_windows": [
+    {
+      "window": "window/1/5",
+      "focus": {
+        "stage": "ingest",
+        "construction": "settled_queue_scans_skipped",
+        "review": "independent_worker"
+      },
+      "selected": "settlement/e-e9f9dadddb5135d6-c000000003",
+      "subsequent_recheck": true,
+      "recomputed_focus_v2": {
+        "stage": "ingest",
+        "construction": "contrast_rows_indexed",
+        "review": "independent_worker"
+      }
+    },
+    {
+      "window": "window/6/7",
+      "focus": {
+        "stage": "settle_queries",
+        "construction": "source_requests",
+        "review": "independent_worker"
+      },
+      "selected": "settlement/e-e9f9dadddb5135d6-c000000009",
+      "subsequent_recheck": false,
+      "recomputed_focus_v2": {
+        "stage": "settle_queries",
+        "request": "source_requests",
+        "construction": "contrast_rows_indexed",
+        "review": "independent_worker"
+      }
+    }
+  ],
+  "owner_checks": [],
+  "detector_calibration": "not_established",
+  "verified_boundaries": {},
+  "terminal_sha256": "e498d26a8f4847bc0a9f515e8628990b938cf73ff1dc766ecd7250dc53dbb9cc"
+}

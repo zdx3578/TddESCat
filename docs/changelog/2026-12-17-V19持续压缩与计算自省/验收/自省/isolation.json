@@ -1,0 +1,279 @@
+{
+  "version": 1,
+  "scope": "native_dispatch_settlement_window_and_owner_checks",
+  "status": "verified",
+  "implementation": "b5cc2f78c89d5688263d060296f859a04a925480",
+  "config": "5eb81051f8a3e3bed10966768bac2eefeb01827667d4a565f9e79b20bb5a37de",
+  "checker": "add358bbc7e97c005dcbc614d74e389cfff7ba870e920df7d798790baabe0a1c",
+  "host": "zdx-2070",
+  "ledger_sha256": "1a21cd77d020370192aac1c3804b891c508d9923d513bf9f9088c99886bbd165",
+  "sampler_sha256": "b228538473c11d0cf39ef2e62d122cb4a82f7ffd0113ab2ad573d0dd266851b2",
+  "settings": {
+    "resident_workers": 1,
+    "max_workers": 2,
+    "review_seconds": 30,
+    "max_gap_seconds": 8,
+    "catchup_seconds": 60
+  },
+  "through": {
+    "event": "e-2406b513b2da44da-c000000009",
+    "manifest": "ef18867aed36edce554f2f375e7fb292285978841b6c39180e92227319475218",
+    "sequence": 9
+  },
+  "ordinary": 7,
+  "resets": 1,
+  "structural": {
+    "due": 17,
+    "verified": 17,
+    "violated": 0,
+    "inconclusive": 0,
+    "decidable": 1.0,
+    "status": "verified"
+  },
+  "windows": [
+    {
+      "start": 1,
+      "end": 5,
+      "tail": false,
+      "record": "2ec3f8b90aa2e9297d807687c7de22253b72fab19e91246afceeca036300624f",
+      "structural": {
+        "due": 11,
+        "verified": 11,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1.0,
+        "status": "verified"
+      },
+      "rechecks": 0,
+      "world_answers": {},
+      "pending_requests": 0,
+      "live_residuals": {
+        "due": 15,
+        "verified": 10,
+        "violated": 0,
+        "inconclusive": 5
+      },
+      "reader": {
+        "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579",
+        "requests": 10,
+        "executions": 6
+      },
+      "bridge_at_close": {
+        "version": 2,
+        "calls": 0,
+        "service_reports": 0,
+        "missing_service_reports": 0,
+        "coverage": "no_opportunity",
+        "groups": []
+      },
+      "terminal_residuals": {
+        "due": 15,
+        "verified": 15,
+        "violated": 0,
+        "inconclusive": 0
+      }
+    },
+    {
+      "start": 6,
+      "end": 7,
+      "tail": true,
+      "record": "4d6a4cdaa37413642926f57d8fac82a185162e5269028377a8b322450578747c",
+      "structural": {
+        "due": 5,
+        "verified": 5,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1.0,
+        "status": "verified"
+      },
+      "rechecks": 0,
+      "world_answers": {
+        "supported": 12,
+        "inapplicable": 3,
+        "refuted": 3,
+        "unknown": 18
+      },
+      "pending_requests": 0,
+      "live_residuals": {
+        "due": 6,
+        "verified": 4,
+        "violated": 0,
+        "inconclusive": 2
+      },
+      "reader": {
+        "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579",
+        "requests": 4,
+        "executions": 3
+      },
+      "bridge_at_close": {
+        "version": 2,
+        "calls": 0,
+        "service_reports": 0,
+        "missing_service_reports": 0,
+        "coverage": "no_opportunity",
+        "groups": []
+      },
+      "terminal_residuals": {
+        "due": 6,
+        "verified": 6,
+        "violated": 0,
+        "inconclusive": 0
+      }
+    }
+  ],
+  "continuous": {
+    "delivered": 7,
+    "executed": 7,
+    "independent_model": 7,
+    "repair_confirmed": null,
+    "indexed_readable": 7,
+    "independent_checks": 7
+  },
+  "sampling": {
+    "samples": 280,
+    "max_gap_seconds": 2.2830000000000155,
+    "reliable": true,
+    "partial_samples": {
+      "task_io_partial": 1
+    },
+    "alarms": {
+      "resource_change": 14,
+      "io_accounting_scope": 2,
+      "no_new_receipt_or_checkpoint": 5,
+      "checkpoint_pressure": 7,
+      "solver_work_change": 17
+    },
+    "peaks": {
+      "tree.rss_bytes": 3041918976,
+      "tree.threads": 41,
+      "host.free_bytes": 114132738048,
+      "host.available_bytes": 54264152064,
+      "host.gpu0.gpu_percent": 1,
+      "host.gpu0.gpu_mib": 379,
+      "tree.cpu_percent": 146.49,
+      "tree.read_bps": 0.0,
+      "tree.write_bps": 323567.6,
+      "host.rx_bps": 173824.22,
+      "host.tx_bps": 139249.56
+    },
+    "longest_silence_seconds": 120.00733104499523
+  },
+  "service": {
+    "on_duty": true,
+    "reported": "observed",
+    "workers": 1,
+    "failures": 0,
+    "heartbeat_count": 139,
+    "elapsed_seconds": 559.4542451460147,
+    "rotation_checks": {
+      "due": 16,
+      "verified": 16,
+      "violated": 0,
+      "inconclusive": 0,
+      "decidable": 1.0,
+      "status": "verified"
+    },
+    "max_heartbeat_gap_seconds": 4.04290598697844,
+    "physical_replies": 33,
+    "service": {
+      "dispatch": [
+        21,
+        0.3577970380000001,
+        0.357964675873518
+      ],
+      "settlement": [
+        10,
+        0.08377659300000012,
+        0.08384522600681521
+      ],
+      "window": [
+        2,
+        0.18987224099999994,
+        0.18989979397156276
+      ]
+    },
+    "cpu_seconds": 0.6314458720000002,
+    "occupied_seconds": 0.631709695851896,
+    "rotations": 16,
+    "rotation_targets": 4,
+    "repeat_classes": {
+      "dispatch": 13,
+      "settlement": 3
+    },
+    "max_rotation_gap_seconds": 30.137645476992475,
+    "close_wait_seconds": 0.11522109201177955,
+    "max_sampled_queue": 1,
+    "max_target": 1,
+    "latest_demand": {
+      "cpu": {
+        "arrival": 0.0006872721568213656,
+        "backlog": 0.000135905677777778,
+        "rotation": 0.003164537349999999
+      },
+      "worker_seconds": {
+        "arrival": 0.0006875209942433038,
+        "backlog": 0.0001360184129832002,
+        "rotation": 0.0031649965661927127
+      },
+      "measured_utilization": 0.9995878610720914,
+      "demand_cores": 1,
+      "target": 1,
+      "unmeasured": []
+    }
+  },
+  "backlog": {
+    "peak_outstanding": 2,
+    "longest_delivery_to_first_reply_seconds": 0.403249410999706,
+    "oldest_queued_seconds": null,
+    "pending": []
+  },
+  "checkpoint_routes": 7,
+  "recheck_version": "add358bbc7e97c005dcbc614d74e389cfff7ba870e920df7d798790baabe0a1c",
+  "reopened": {},
+  "rechecked": {
+    "due": 17,
+    "verified": 17,
+    "violated": 0,
+    "inconclusive": 0,
+    "decidable": 1.0,
+    "status": "verified"
+  },
+  "live_bridge_version": 1,
+  "worker_timing": {
+    "coverage": "no_opportunity",
+    "calls": 0,
+    "service_reports": 0,
+    "missing_service_reports": 0,
+    "missing_commands": [],
+    "incomplete_generations": [],
+    "partial_tail": false
+  },
+  "investigation_version": 2,
+  "computation_windows": [
+    {
+      "window": "window/1/5",
+      "focus": {
+        "stage": "arbitration",
+        "construction": "contrast_rows_indexed",
+        "review": "independent_worker"
+      },
+      "selected": "settlement/e-2406b513b2da44da-c000000003",
+      "subsequent_recheck": true
+    },
+    {
+      "window": "window/6/7",
+      "focus": {
+        "stage": "settle_queries",
+        "request": "source_requests",
+        "construction": "contrast_rows_indexed",
+        "review": "independent_worker"
+      },
+      "selected": "settlement/e-2406b513b2da44da-c000000009",
+      "subsequent_recheck": true
+    }
+  ],
+  "owner_checks": [],
+  "detector_calibration": "not_established",
+  "verified_boundaries": {},
+  "terminal_sha256": "4413833976f41dd7826a9a45809923af11f02251086e70500a1dbc41340ea5b7"
+}

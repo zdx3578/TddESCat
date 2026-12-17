@@ -1,0 +1,203 @@
+{
+  "script_sha256": "fb5f681417c93894849c899cf7e97331e976e741065180b29eb10c0886c8a5fb",
+  "python": "3.12.9",
+  "mode": "independent_read_only",
+  "reports": [
+    {
+      "capture": "8053d651557cb7fefd630a57e3d44ca55872b408",
+      "steps": {
+        "5": {
+          "other_readers": 210,
+          "pre_frame_only": 342
+        },
+        "18": {
+          "other_readers": 956,
+          "also_other_inputs": 7728,
+          "pre_frame_only": 1848
+        },
+        "22": {
+          "other_readers": 1100,
+          "also_other_inputs": 8832,
+          "pre_frame_only": 2400
+        }
+      },
+      "actions": 24,
+      "direct": {
+        "unknown": 31342,
+        "overlap": 61622,
+        "separate": 5352
+      },
+      "report_sha256": "3e5d57048c91cb8694b20c5dec9f4e1c800d19b147bc0b08d8ddd9e7cf2d2118",
+      "elapsed": "0:54.55",
+      "peak_kib": 472660,
+      "pair_scope": {
+        "other_readers": 10192,
+        "pre_frame_only": 4590,
+        "also_other_inputs": 16560
+      },
+      "reset_verdict": {
+        "refuted": 1959,
+        "unknown": 5909,
+        "inapplicable": 89,
+        "supported": 23385
+      },
+      "observation": {
+        "observed": 31312,
+        "unreadable": 30
+      },
+      "authorization_input": {
+        "no_qualification_origin": 31342
+      },
+      "unknown_verdict_observation": {
+        "observed": 5879,
+        "unreadable": 30
+      },
+      "work": {
+        "pair_scopes": 41,
+        "formula_replays": 1053
+      },
+      "formula_replay": {
+        "no_remaining_row": 9,
+        "same_guard_proof": 263,
+        "same_guard_new_witness": 354,
+        "fits_without_original_cover": 190,
+        "same_unconditional_rule": 26,
+        "cover_not_derived": 211
+      },
+      "pre_frame_only_replay": {
+        "no_remaining_row": 342,
+        "fits_without_original_cover": 3688,
+        "same_unconditional_rule": 560
+      },
+      "pre_frame_only_observation": {
+        "observed": 4590
+      },
+      "pair_verdict": {
+        "refuted": 495,
+        "unknown": 4253,
+        "inapplicable": 9,
+        "supported": 16393
+      },
+      "pair_replay": {
+        "no_remaining_row": 342,
+        "same_guard_proof": 4640,
+        "same_guard_new_witness": 7488,
+        "fits_without_original_cover": 3688,
+        "same_unconditional_rule": 560,
+        "cover_not_derived": 4432
+      },
+      "pair_remaining_dependencies": {
+        "outer": 3446,
+        "calibration+outer": 10780,
+        "calibration+outer+roles": 5780,
+        "outer+roles": 1144
+      },
+      "also_other_inputs_replay": {
+        "same_guard_proof": 4640,
+        "same_guard_new_witness": 7488,
+        "cover_not_derived": 4432
+      },
+      "also_other_inputs_observation": {
+        "observed": 16560
+      }
+    },
+    {
+      "capture": "4bd2a51c14477b41cd8562bd4a82bcbe7fcd98e3",
+      "steps": {
+        "5": {
+          "other_readers": 210,
+          "pre_frame_only": 342
+        },
+        "18": {
+          "other_readers": 956,
+          "pre_frame_only": 8988,
+          "also_other_inputs": 1372
+        },
+        "22": {
+          "other_readers": 1100,
+          "pre_frame_only": 11504,
+          "also_other_inputs": 912
+        }
+      },
+      "actions": 24,
+      "direct": {
+        "unknown": 27454,
+        "overlap": 68294,
+        "separate": 12264
+      },
+      "report_sha256": "c2641ba13554950742e1829efd6f4a9235d774e842397f83a4b64d8c94fdba6c",
+      "elapsed": "1:08.89",
+      "peak_kib": 644596,
+      "pair_scope": {
+        "other_readers": 4336,
+        "pre_frame_only": 20834,
+        "also_other_inputs": 2284
+      },
+      "reset_verdict": {
+        "refuted": 1391,
+        "unknown": 6133,
+        "inapplicable": 89,
+        "supported": 19841
+      },
+      "observation": {
+        "observed": 27424,
+        "unreadable": 30
+      },
+      "authorization_input": {
+        "no_qualification_origin": 27454
+      },
+      "unknown_verdict_observation": {
+        "observed": 6103,
+        "unreadable": 30
+      },
+      "work": {
+        "pair_scopes": 41,
+        "formula_replays": 1155
+      },
+      "formula_replay": {
+        "no_remaining_row": 9,
+        "same_guard_proof": 291,
+        "same_guard_new_witness": 382,
+        "fits_without_original_cover": 160,
+        "same_unconditional_rule": 26,
+        "cover_not_derived": 287
+      },
+      "pre_frame_only_replay": {
+        "no_remaining_row": 342,
+        "same_guard_proof": 5088,
+        "same_guard_new_witness": 7840,
+        "fits_without_original_cover": 3208,
+        "same_unconditional_rule": 560,
+        "cover_not_derived": 3796
+      },
+      "pre_frame_only_observation": {
+        "observed": 20834
+      },
+      "pair_verdict": {
+        "refuted": 495,
+        "unknown": 4589,
+        "inapplicable": 9,
+        "supported": 18025
+      },
+      "pair_replay": {
+        "no_remaining_row": 342,
+        "same_guard_proof": 5088,
+        "same_guard_new_witness": 7936,
+        "fits_without_original_cover": 3208,
+        "same_unconditional_rule": 560,
+        "cover_not_derived": 5984
+      },
+      "pair_remaining_dependencies": {
+        "outer": 15546,
+        "outer+roles": 7572
+      },
+      "also_other_inputs_replay": {
+        "cover_not_derived": 2188,
+        "same_guard_new_witness": 96
+      },
+      "also_other_inputs_observation": {
+        "observed": 2284
+      }
+    }
+  ]
+}

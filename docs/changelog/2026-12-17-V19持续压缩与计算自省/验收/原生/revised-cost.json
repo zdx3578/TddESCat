@@ -1,0 +1,1358 @@
+{
+  "statements": 103680,
+  "verdicts": {
+    "inapplicable": 593,
+    "refuted": 9919,
+    "supported": 70331,
+    "unknown": 22837
+  },
+  "source": {
+    "disjoint_recorded_reads": 11628,
+    "overlap": 65030,
+    "unresolved": 27022
+  },
+  "pure_reader": {
+    "executions": 94,
+    "requests": 103680,
+    "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579"
+  },
+  "scalar": {
+    "calls": 16180,
+    "evaluations": 676,
+    "reused": 15552,
+    "saved": 15504,
+    "aliases": 11326,
+    "checks": 48
+  },
+  "seconds": 326.729652713,
+  "steps": [
+    {
+      "step": 1,
+      "queries": 0,
+      "decision_s": 91.311542198,
+      "examined": 4129,
+      "reachable": 8279,
+      "walk_ns": 8946696284,
+      "stages_ns": {
+        "arbitration": 52364622094,
+        "fit_and_commit": 8963130399,
+        "ingest": 83279902580,
+        "learning": 758268107,
+        "observation": 959483652,
+        "persist_check": 5315763561,
+        "persist_decision": 3675239530,
+        "pre_dispatch_checkpoint": 3940422439,
+        "prediction": 496890175,
+        "programs": 126298,
+        "public_roundtrip": 408199547,
+        "ranking": 17371393555,
+        "ready": 106060,
+        "seal": 7138419126,
+        "settle_queries": 42836953224,
+        "source_checkpoint": 10107541044,
+        "spatial": 20182147719,
+        "startup": 62891017064,
+        "ticket": 558213669,
+        "validate_receipt": 177635,
+        "verify_ticket": 324922087
+      }
+    },
+    {
+      "step": 2,
+      "queries": 0,
+      "decision_s": 23.475453435,
+      "examined": 3246,
+      "reachable": 10066,
+      "walk_ns": 1813107616,
+      "stages_ns": {
+        "arbitration": 13392353126,
+        "fit_and_commit": 2648243362,
+        "ingest": 901951754,
+        "learning": 9100754,
+        "observation": 5093972,
+        "persist_check": 1063357800,
+        "persist_decision": 3974624680,
+        "pre_dispatch_checkpoint": 2226243156,
+        "prediction": 163679051,
+        "programs": 88687,
+        "public_roundtrip": 55764109,
+        "ranking": 9881891185,
+        "ready": 74340,
+        "seal": 860475855,
+        "settle_queries": 4664022022,
+        "source_checkpoint": 2717270119,
+        "spatial": 32307839,
+        "ticket": 51022101,
+        "validate_receipt": 109767,
+        "verify_ticket": 3533200
+      }
+    },
+    {
+      "step": 3,
+      "queries": 0,
+      "decision_s": 5.831766433,
+      "examined": 4411,
+      "reachable": 11717,
+      "walk_ns": 1419961414,
+      "stages_ns": {
+        "arbitration": 4368341376,
+        "fit_and_commit": 2358438396,
+        "ingest": 647890469,
+        "learning": 667558,
+        "observation": 1888820,
+        "persist_check": 653649881,
+        "persist_decision": 888831612,
+        "pre_dispatch_checkpoint": 1352504276,
+        "prediction": 37045303,
+        "programs": 30918,
+        "public_roundtrip": 29805988,
+        "ranking": 1423762831,
+        "ready": 56136,
+        "seal": 880190649,
+        "settle_queries": 816764359,
+        "source_checkpoint": 2229580600,
+        "spatial": 649184,
+        "ticket": 81467851,
+        "validate_receipt": 128923,
+        "verify_ticket": 1699303
+      }
+    },
+    {
+      "step": 4,
+      "queries": 0,
+      "decision_s": 4.791288729,
+      "examined": 5651,
+      "reachable": 13317,
+      "walk_ns": 265685598,
+      "stages_ns": {
+        "arbitration": 4652810541,
+        "fit_and_commit": 50687233,
+        "ingest": 218434903,
+        "learning": 778507,
+        "observation": 1643668,
+        "persist_check": 3317402,
+        "persist_decision": 885888432,
+        "pre_dispatch_checkpoint": 134282367,
+        "prediction": 729795,
+        "programs": 36108,
+        "public_roundtrip": 26988186,
+        "ranking": 134989172,
+        "ready": 66355,
+        "seal": 248964424,
+        "settle_queries": 423397795,
+        "source_checkpoint": 297918938,
+        "spatial": 1072622,
+        "ticket": 471489,
+        "validate_receipt": 118163,
+        "verify_ticket": 1952760
+      }
+    },
+    {
+      "step": 5,
+      "queries": 552,
+      "decision_s": 9.621976516,
+      "examined": 8925,
+      "reachable": 17603,
+      "walk_ns": 3373826224,
+      "stages_ns": {
+        "arbitration": 4085797387,
+        "fit_and_commit": 10643596980,
+        "ingest": 1107837410,
+        "learning": 1047584,
+        "observation": 1819219,
+        "persist_check": 5484247329,
+        "persist_decision": 6080243794,
+        "pre_dispatch_checkpoint": 7999838645,
+        "prediction": 2749910113,
+        "programs": 112883,
+        "public_roundtrip": 1087548988,
+        "ranking": 161006264,
+        "ready": 96612,
+        "seal": 2660095759,
+        "settle_queries": 25927356804,
+        "source_checkpoint": 4163272350,
+        "spatial": 2623263323,
+        "ticket": 1368606697,
+        "validate_receipt": 123643,
+        "verify_ticket": 14828547
+      }
+    },
+    {
+      "step": 6,
+      "queries": 1652,
+      "decision_s": 14.432884774,
+      "examined": 28945,
+      "reachable": 38548,
+      "walk_ns": 2837880632,
+      "stages_ns": {
+        "arbitration": 11728277812,
+        "fit_and_commit": 3833239027,
+        "ingest": 721612327,
+        "learning": 21750314,
+        "observation": 1887607,
+        "persist_check": 2231490057,
+        "persist_decision": 4460040049,
+        "pre_dispatch_checkpoint": 4356650599,
+        "prediction": 1544543279,
+        "programs": 97053,
+        "public_roundtrip": 947687023,
+        "ranking": 995621951,
+        "ready": 80341,
+        "seal": 2553301759,
+        "settle_queries": 9548416484,
+        "source_checkpoint": 4110161060,
+        "spatial": 162385446,
+        "ticket": 596783218,
+        "validate_receipt": 124625,
+        "verify_ticket": 41443594
+      }
+    },
+    {
+      "step": 7,
+      "queries": 2260,
+      "decision_s": 6.591118628,
+      "examined": 28377,
+      "reachable": 40854,
+      "walk_ns": 1462977979,
+      "stages_ns": {
+        "arbitration": 4343532270,
+        "fit_and_commit": 3372835311,
+        "ingest": 559087060,
+        "learning": 1540492,
+        "observation": 2796339,
+        "persist_check": 1803312103,
+        "persist_decision": 4028595884,
+        "pre_dispatch_checkpoint": 2378543630,
+        "prediction": 1757178873,
+        "programs": 42049,
+        "public_roundtrip": 29976984,
+        "ranking": 486535869,
+        "ready": 102103,
+        "seal": 1034037191,
+        "settle_queries": 4991140820,
+        "source_checkpoint": 2631066780,
+        "spatial": 1035401,
+        "ticket": 273777974,
+        "validate_receipt": 197952,
+        "verify_ticket": 249510175
+      }
+    },
+    {
+      "step": 8,
+      "queries": 1884,
+      "decision_s": 7.845620219,
+      "examined": 29349,
+      "reachable": 41936,
+      "walk_ns": 638833543,
+      "stages_ns": {
+        "arbitration": 5567810847,
+        "fit_and_commit": 1140504582,
+        "ingest": 315580724,
+        "learning": 86329914010,
+        "observation": 2096561,
+        "persist_check": 679766339,
+        "persist_decision": 634679791,
+        "pre_dispatch_checkpoint": 1440457394,
+        "prediction": 931404151,
+        "programs": 41167,
+        "public_roundtrip": 55306456,
+        "ranking": 1343037276,
+        "ready": 81443,
+        "seal": 466364197,
+        "settle_queries": 8675232060,
+        "source_checkpoint": 1507643872,
+        "spatial": 1175645,
+        "ticket": 44956606,
+        "validate_receipt": 136377,
+        "verify_ticket": 38718772
+      }
+    },
+    {
+      "step": 9,
+      "queries": 5238,
+      "decision_s": 23.82942048,
+      "examined": 103429,
+      "reachable": 118825,
+      "walk_ns": 4234730525,
+      "stages_ns": {
+        "arbitration": 10321978236,
+        "fit_and_commit": 5394845872,
+        "ingest": 1052473976,
+        "learning": 8940743391,
+        "observation": 2229430,
+        "persist_check": 1342704131,
+        "persist_decision": 2404105916,
+        "pre_dispatch_checkpoint": 10125508056,
+        "prediction": 2893036988,
+        "programs": 94949,
+        "public_roundtrip": 2215839245,
+        "ranking": 8743228234,
+        "ready": 93636,
+        "seal": 2361469459,
+        "settle_queries": 20606250015,
+        "source_checkpoint": 6097579458,
+        "spatial": 1868869455,
+        "ticket": 880801098,
+        "validate_receipt": 144753,
+        "verify_ticket": 8839021
+      }
+    },
+    {
+      "step": 10,
+      "queries": 8234,
+      "decision_s": 8.373138169,
+      "examined": 123070,
+      "reachable": 139583,
+      "walk_ns": 2564129289,
+      "stages_ns": {
+        "arbitration": 5694590501,
+        "fit_and_commit": 8685468237,
+        "ingest": 579751532,
+        "observation": 2483127,
+        "persist_check": 739240087,
+        "persist_decision": 2346655985,
+        "pre_dispatch_checkpoint": 3854515556,
+        "prediction": 1132865581,
+        "programs": 107583,
+        "public_roundtrip": 1514818748,
+        "ranking": 1487967690,
+        "ready": 6100990886,
+        "seal": 1252548852,
+        "settle_queries": 17320171950,
+        "source_checkpoint": 4343931669,
+        "spatial": 55145487,
+        "ticket": 309350723,
+        "validate_receipt": 153900,
+        "verify_ticket": 11385056
+      }
+    },
+    {
+      "step": 11,
+      "queries": 7350,
+      "decision_s": 5.318524105,
+      "examined": 150768,
+      "reachable": 167310,
+      "walk_ns": 4136456816,
+      "stages_ns": {
+        "arbitration": 1414128676,
+        "fit_and_commit": 3804268476,
+        "ingest": 962943267,
+        "learning": 3100785061,
+        "observation": 1946767,
+        "persist_check": 1803390863,
+        "persist_decision": 1511521525,
+        "pre_dispatch_checkpoint": 4441966510,
+        "prediction": 1071054790,
+        "programs": 1723108597,
+        "public_roundtrip": 807438336,
+        "ranking": 778763124,
+        "ready": 65424,
+        "seal": 788540641,
+        "settle_queries": 110900074302,
+        "source_checkpoint": 5876378082,
+        "spatial": 329469101,
+        "ticket": 153133457,
+        "validate_receipt": 247206,
+        "verify_ticket": 9325155
+      }
+    },
+    {
+      "step": 12,
+      "queries": 1792,
+      "decision_s": 29.961215415,
+      "examined": 130824,
+      "reachable": 148321,
+      "walk_ns": 2606173647,
+      "stages_ns": {
+        "arbitration": 7061680694,
+        "fit_and_commit": 3231674920,
+        "ingest": 465048744,
+        "observation": 2205213,
+        "persist_check": 619995580,
+        "persist_decision": 2879382716,
+        "pre_dispatch_checkpoint": 4331919222,
+        "prediction": 911065528,
+        "programs": 1047108681,
+        "public_roundtrip": 567060523,
+        "ranking": 20757253540,
+        "ready": 1512942711,
+        "seal": 1102043616,
+        "settle_queries": 5333420046,
+        "source_checkpoint": 3802683256,
+        "spatial": 181854761,
+        "ticket": 198724258,
+        "validate_receipt": 154922,
+        "verify_ticket": 33920913
+      }
+    },
+    {
+      "step": 13,
+      "queries": 4450,
+      "decision_s": 20.48234107,
+      "examined": 135247,
+      "reachable": 155770,
+      "walk_ns": 2659158022,
+      "stages_ns": {
+        "arbitration": 1140467778,
+        "fit_and_commit": 3556122207,
+        "ingest": 587495446,
+        "learning": 206810,
+        "observation": 2311343,
+        "persist_check": 264184642,
+        "persist_decision": 1014806012,
+        "pre_dispatch_checkpoint": 4109740438,
+        "prediction": 821133701,
+        "programs": 346423,
+        "public_roundtrip": 78956023,
+        "ranking": 18516712005,
+        "ready": 85401,
+        "seal": 850987281,
+        "settle_queries": 5724029922,
+        "source_checkpoint": 3867921663,
+        "spatial": 1382002,
+        "ticket": 296029106,
+        "validate_receipt": 131518,
+        "verify_ticket": 7881303
+      }
+    },
+    {
+      "step": 14,
+      "queries": 1792,
+      "decision_s": 8.446396457,
+      "examined": 136561,
+      "reachable": 154931,
+      "walk_ns": 3116896993,
+      "stages_ns": {
+        "arbitration": 6604038916,
+        "fit_and_commit": 3561991588,
+        "ingest": 572361565,
+        "learning": 184408,
+        "observation": 2102078,
+        "persist_check": 655173501,
+        "persist_decision": 1927254701,
+        "pre_dispatch_checkpoint": 4200394182,
+        "prediction": 365879811,
+        "programs": 469304,
+        "public_roundtrip": 122757839,
+        "ranking": 1472354945,
+        "ready": 82064,
+        "seal": 1049089962,
+        "settle_queries": 6892862063,
+        "source_checkpoint": 4580177565,
+        "spatial": 1498913,
+        "ticket": 91882574,
+        "validate_receipt": 253858,
+        "verify_ticket": 36356997
+      }
+    },
+    {
+      "step": 15,
+      "queries": 4376,
+      "decision_s": 4.773563756,
+      "examined": 140269,
+      "reachable": 161903,
+      "walk_ns": 2109454740,
+      "stages_ns": {
+        "arbitration": 2905096453,
+        "fit_and_commit": 3689263181,
+        "ingest": 318266132,
+        "learning": 188064,
+        "observation": 1835456,
+        "persist_check": 59036246,
+        "persist_decision": 416402692,
+        "pre_dispatch_checkpoint": 2532501067,
+        "prediction": 172278072,
+        "programs": 360739,
+        "public_roundtrip": 56468841,
+        "ranking": 1692534920,
+        "ready": 94879,
+        "seal": 253527388,
+        "settle_queries": 3074782359,
+        "source_checkpoint": 2681966940,
+        "spatial": 1393825,
+        "ticket": 66219874,
+        "validate_receipt": 145945,
+        "verify_ticket": 8552737
+      }
+    },
+    {
+      "step": 16,
+      "queries": 2812,
+      "decision_s": 4.450455085,
+      "examined": 144973,
+      "reachable": 164582,
+      "walk_ns": 3808888668,
+      "stages_ns": {
+        "arbitration": 2829667391,
+        "fit_and_commit": 5167917939,
+        "ingest": 548955590,
+        "learning": 34667651100,
+        "observation": 2099233,
+        "persist_check": 113815276,
+        "persist_decision": 301476610,
+        "pre_dispatch_checkpoint": 3995793327,
+        "prediction": 101439487,
+        "programs": 422415,
+        "public_roundtrip": 49848843,
+        "ranking": 1515301677,
+        "ready": 107943,
+        "seal": 994525914,
+        "settle_queries": 7231832344,
+        "source_checkpoint": 5560115790,
+        "spatial": 1489906,
+        "ticket": 134982324,
+        "validate_receipt": 148770,
+        "verify_ticket": 8066030
+      }
+    },
+    {
+      "step": 17,
+      "queries": 4890,
+      "decision_s": 7.611895433,
+      "examined": 248132,
+      "reachable": 267853,
+      "walk_ns": 4648298665,
+      "stages_ns": {
+        "arbitration": 4095111601,
+        "fit_and_commit": 4427184859,
+        "ingest": 596775336,
+        "observation": 1984235,
+        "persist_check": 550477648,
+        "persist_decision": 179636802,
+        "pre_dispatch_checkpoint": 9210655044,
+        "prediction": 331763511,
+        "programs": 97082464,
+        "public_roundtrip": 214092439,
+        "ranking": 3084601653,
+        "ready": 16251697721,
+        "seal": 949503944,
+        "settle_queries": 15831971878,
+        "source_checkpoint": 7555229337,
+        "spatial": 1361637,
+        "ticket": 267269039,
+        "validate_receipt": 144221,
+        "verify_ticket": 9181289
+      }
+    },
+    {
+      "step": 18,
+      "queries": 11308,
+      "decision_s": 8.074912101,
+      "examined": 364097,
+      "reachable": 385318,
+      "walk_ns": 7211965452,
+      "stages_ns": {
+        "arbitration": 3249676606,
+        "fit_and_commit": 4368561648,
+        "ingest": 988059057,
+        "learning": 784775786,
+        "observation": 2025374,
+        "persist_check": 922634248,
+        "persist_decision": 4473869853,
+        "pre_dispatch_checkpoint": 9924349613,
+        "prediction": 999641240,
+        "programs": 449695,
+        "public_roundtrip": 200012036,
+        "ranking": 3386498683,
+        "ready": 54533,
+        "seal": 2081957237,
+        "settle_queries": 28200346505,
+        "source_checkpoint": 9571591356,
+        "spatial": 436623669,
+        "ticket": 580298946,
+        "validate_receipt": 106190,
+        "verify_ticket": 11373791
+      }
+    },
+    {
+      "step": 19,
+      "queries": 1876,
+      "decision_s": 5.423933959,
+      "examined": 321494,
+      "reachable": 343113,
+      "walk_ns": 6575573242,
+      "stages_ns": {
+        "arbitration": 932497193,
+        "fit_and_commit": 3624368897,
+        "ingest": 608370183,
+        "observation": 1708018,
+        "persist_check": 117478694,
+        "persist_decision": 397383841,
+        "pre_dispatch_checkpoint": 8004172929,
+        "prediction": 392846434,
+        "programs": 558980,
+        "public_roundtrip": 126145731,
+        "ranking": 3898136906,
+        "ready": 402002116,
+        "seal": 1012392785,
+        "settle_queries": 5390188240,
+        "source_checkpoint": 7918679912,
+        "spatial": 198152113,
+        "ticket": 85540327,
+        "validate_receipt": 115637,
+        "verify_ticket": 35300644
+      }
+    },
+    {
+      "step": 20,
+      "queries": 2712,
+      "decision_s": 7.514265988,
+      "examined": 355778,
+      "reachable": 377910,
+      "walk_ns": 9128416706,
+      "stages_ns": {
+        "arbitration": 3314845321,
+        "fit_and_commit": 6041973084,
+        "ingest": 627203883,
+        "learning": 839510291,
+        "observation": 1656843,
+        "persist_check": 402334313,
+        "persist_decision": 1752217639,
+        "pre_dispatch_checkpoint": 9486046360,
+        "prediction": 95552756,
+        "programs": 358153,
+        "public_roundtrip": 129587358,
+        "ranking": 4099506808,
+        "ready": 61105,
+        "seal": 2020546883,
+        "settle_queries": 6190501345,
+        "source_checkpoint": 11745171136,
+        "spatial": 2320990,
+        "ticket": 158115087,
+        "validate_receipt": 231555,
+        "verify_ticket": 9681329
+      }
+    },
+    {
+      "step": 21,
+      "queries": 2648,
+      "decision_s": 4.713698138,
+      "examined": 354971,
+      "reachable": 381770,
+      "walk_ns": 7519382880,
+      "stages_ns": {
+        "arbitration": 1751138181,
+        "fit_and_commit": 5009335994,
+        "ingest": 543797163,
+        "observation": 3199722,
+        "persist_check": 92061561,
+        "persist_decision": 125666757,
+        "pre_dispatch_checkpoint": 7333327341,
+        "prediction": 50552528,
+        "programs": 470865,
+        "public_roundtrip": 42286769,
+        "ranking": 2905678568,
+        "ready": 620571626,
+        "seal": 676747538,
+        "settle_queries": 8099137103,
+        "source_checkpoint": 9284000020,
+        "spatial": 2633288,
+        "ticket": 107782883,
+        "validate_receipt": 111529,
+        "verify_ticket": 7904332
+      }
+    },
+    {
+      "step": 22,
+      "queries": 13428,
+      "decision_s": 13.454975537,
+      "examined": 450122,
+      "reachable": 479896,
+      "walk_ns": 8607849860,
+      "stages_ns": {
+        "arbitration": 1245480573,
+        "fit_and_commit": 6063186175,
+        "ingest": 548647970,
+        "learning": 185799,
+        "observation": 1942300,
+        "persist_check": 675218279,
+        "persist_decision": 1983636230,
+        "pre_dispatch_checkpoint": 9874965201,
+        "prediction": 1163990782,
+        "programs": 331242,
+        "public_roundtrip": 101437802,
+        "ranking": 11041460584,
+        "ready": 60695,
+        "seal": 377732781,
+        "settle_queries": 27103238029,
+        "source_checkpoint": 12343414887,
+        "spatial": 1747564,
+        "ticket": 649514260,
+        "validate_receipt": 109676,
+        "verify_ticket": 11032644
+      }
+    },
+    {
+      "step": 23,
+      "queries": 12422,
+      "decision_s": 4.688717436,
+      "examined": 496035,
+      "reachable": 523675,
+      "walk_ns": 9111905753,
+      "stages_ns": {
+        "arbitration": 686998952,
+        "fit_and_commit": 6654072992,
+        "ingest": 745677524,
+        "learning": 181501,
+        "observation": 1775086,
+        "persist_check": 497768681,
+        "persist_decision": 608871806,
+        "pre_dispatch_checkpoint": 8492330023,
+        "prediction": 1205862010,
+        "programs": 500441,
+        "public_roundtrip": 177055905,
+        "ranking": 2758996664,
+        "ready": 50966,
+        "seal": 627622165,
+        "settle_queries": 30561257396,
+        "source_checkpoint": 12836869678,
+        "spatial": 34520834,
+        "ticket": 186253707,
+        "validate_receipt": 131447,
+        "verify_ticket": 11559608
+      }
+    },
+    {
+      "step": 24,
+      "queries": 12004,
+      "decision_s": 5.710548652,
+      "examined": 395776,
+      "reachable": 422409,
+      "walk_ns": 7533904073,
+      "stages_ns": {
+        "arbitration": 1300244900,
+        "final_checkpoint": 6422332502,
+        "fit_and_commit": 7457819043,
+        "ingest": 1725982120,
+        "learning": 23125594452,
+        "observation": 1677774,
+        "persist_check": 3044911092,
+        "persist_decision": 1826360375,
+        "pre_dispatch_checkpoint": 9452130785,
+        "prediction": 754022726,
+        "programs": 628421,
+        "public_roundtrip": 185102578,
+        "ranking": 3484523228,
+        "ready": 76513,
+        "seal": 2270197414,
+        "settle_queries": 8359385860,
+        "source_checkpoint": 9790396092,
+        "spatial": 169366614,
+        "ticket": 302742578,
+        "validate_receipt": 198082,
+        "verify_ticket": 8685217
+      }
+    }
+  ],
+  "contrast": {
+    "prefix": {
+      "ordinary": 24,
+      "reset": 1,
+      "sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995",
+      "baseline_sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995",
+      "changed_commands": [],
+      "changed_observations": []
+    },
+    "totals": {
+      "shared": {
+        "supported": 435,
+        "refuted": 195,
+        "unknown": 315,
+        "inapplicable": 75
+      },
+      "lost": {},
+      "added": {
+        "refuted": 4
+      }
+    },
+    "branch_totals": {
+      "shared": {
+        "refuted": 4229,
+        "unknown": 19363,
+        "inapplicable": 213,
+        "supported": 51349
+      },
+      "lost": {
+        "supported": 11004,
+        "inapplicable": 188,
+        "refuted": 3342,
+        "unknown": 1182
+      },
+      "added": {
+        "refuted": 3646,
+        "supported": 15152,
+        "unknown": 2094,
+        "inapplicable": 188
+      }
+    }
+  },
+  "step9": {
+    "step": 9,
+    "decisions": [
+      "66173ebab2dcf8f5eff800c494664c86e471a53627056fe44471503085400435",
+      "51a9a8a6cce95fac7ddb41defe790e8fa2d7a45c2ef75017276c8105271f5575",
+      "ae49868089d4d6395923824da4664c73626e3fe457aed5291254ece3c7c58248"
+    ],
+    "missing": [
+      {
+        "identity": "b1f77afc624e14037cbeb96b4f3f485dca06cf9af6dc40441ef3a1f83fb6ba67",
+        "channel": "count-94154c9a7b9ad3a7d9f0fcba3e889228e746d32b39f4b8fcbe0fa7d4b5137ae2",
+        "semantics": "sufficient",
+        "predicted": 2,
+        "input": 1,
+        "status": "refuted",
+        "original": {
+          "codes": {
+            "4": 90
+          },
+          "rows": 90,
+          "roles": 6,
+          "predicates": 15
+        },
+        "recovered": {
+          "codes": {
+            "4": 30
+          },
+          "rows": 30,
+          "roles": 2,
+          "predicates": 15
+        },
+        "present": true
+      },
+      {
+        "identity": "e1099974a26ce3acd52e906c8f916fbfb16affa4491c11a7757616ef681bd417",
+        "channel": "count-94154c9a7b9ad3a7d9f0fcba3e889228e746d32b39f4b8fcbe0fa7d4b5137ae2",
+        "semantics": "total",
+        "predicted": 2,
+        "input": 1,
+        "status": "refuted",
+        "original": {
+          "codes": {
+            "4": 90
+          },
+          "rows": 90,
+          "roles": 6,
+          "predicates": 15
+        },
+        "recovered": {
+          "codes": {
+            "4": 30
+          },
+          "rows": 30,
+          "roles": 2,
+          "predicates": 15
+        },
+        "present": true
+      },
+      {
+        "identity": "0f86923ba3f4aaa2228335737cf8757e9d3d5821208f9d88c820182dc9b54276",
+        "channel": "count-a09381aa0696547b1a2eaf6f1ee8034c8d34be0e7d22a8da1596bdef8d182c10",
+        "semantics": "sufficient",
+        "predicted": 2,
+        "input": 1,
+        "status": "refuted",
+        "original": {
+          "codes": {
+            "4": 90
+          },
+          "rows": 90,
+          "roles": 6,
+          "predicates": 15
+        },
+        "recovered": {
+          "codes": {
+            "4": 30
+          },
+          "rows": 30,
+          "roles": 2,
+          "predicates": 15
+        },
+        "present": true
+      },
+      {
+        "identity": "a12502a0aa95044ed1f79b57ccab6d7eb1c8b996f38a11a1466a24882c405040",
+        "channel": "count-a09381aa0696547b1a2eaf6f1ee8034c8d34be0e7d22a8da1596bdef8d182c10",
+        "semantics": "total",
+        "predicted": 2,
+        "input": 1,
+        "status": "refuted",
+        "original": {
+          "codes": {
+            "4": 90
+          },
+          "rows": 90,
+          "roles": 6,
+          "predicates": 15
+        },
+        "recovered": {
+          "codes": {
+            "4": 30
+          },
+          "rows": 30,
+          "roles": 2,
+          "predicates": 15
+        },
+        "present": true
+      }
+    ],
+    "still_missing": 0,
+    "added": 0,
+    "formerly_present_now_missing": 0,
+    "original": 38,
+    "filtered": 34,
+    "revised": 38
+  },
+  "control_opportunities": {
+    "offers": 16,
+    "scopes": 16,
+    "revisits": 0,
+    "ready_grants": 0,
+    "selections": 0,
+    "paid": 0,
+    "verified_adoptions": 0,
+    "outside_adoptions": 0,
+    "independent_support": 0,
+    "refuted": 0,
+    "withdrawals": 0
+  },
+  "control_origin": {
+    "manifest": "35769ac7af2f53e234faf52e55236a762278c85e4f7668aa6f4a1b21a93560a0",
+    "receipts": 25,
+    "sealed_dispatches": 24,
+    "final_verdicts": 24
+  },
+  "assessments": {
+    "actual": {
+      "unknown": 27022,
+      "overlap": 65030,
+      "separate": 11628
+    },
+    "before_projection": {
+      "unknown": 33478,
+      "overlap": 65030,
+      "separate": 5172
+    },
+    "projected": {
+      "unknown": 27022,
+      "overlap": 65030,
+      "separate": 11628
+    },
+    "transitions": {
+      "unknown_to_separate": 6456
+    },
+    "unknown_origins": {
+      "training": 20522,
+      "measurement": 2064,
+      "translation": 340,
+      "roles": 936,
+      "count": 996,
+      "roles+training": 2164
+    },
+    "read_sets": 94,
+    "unknown_sets": 19,
+    "declarations_with_output_reads": 0,
+    "declarations_with_qualification_origin": 0,
+    "ordinary": {
+      "requests": 103680,
+      "executions": 94,
+      "constructions": 4052,
+      "eligibility": 0,
+      "shared_eligibility": 0,
+      "service_ns": 157504875,
+      "setup_ns": 94906952,
+      "execution_ns": 134693341
+    },
+    "reset_training": {
+      "pair_scope": {
+        "other_readers": 4336,
+        "pre_frame_only": 20522,
+        "also_other_inputs": 2164
+      },
+      "reset_verdict": {
+        "refuted": 1391,
+        "unknown": 6085,
+        "inapplicable": 89,
+        "supported": 19457
+      },
+      "observation": {
+        "observed": 26992,
+        "unreadable": 30
+      },
+      "authorization_input": {
+        "no_qualification_origin": 27022
+      },
+      "unknown_verdict_observation": {
+        "observed": 6055,
+        "unreadable": 30
+      },
+      "work": {
+        "pair_scopes": 41,
+        "formula_replays": 1131
+      },
+      "formula_replay": {
+        "no_remaining_row": 9,
+        "same_guard_proof": 287,
+        "same_guard_new_witness": 378,
+        "fits_without_original_cover": 160,
+        "same_unconditional_rule": 26,
+        "cover_not_derived": 271
+      },
+      "pre_frame_only_replay": {
+        "no_remaining_row": 342,
+        "same_guard_proof": 5024,
+        "same_guard_new_witness": 7776,
+        "fits_without_original_cover": 3208,
+        "same_unconditional_rule": 560,
+        "cover_not_derived": 3612
+      },
+      "pre_frame_only_observation": {
+        "observed": 20522
+      },
+      "pair_verdict": {
+        "refuted": 495,
+        "unknown": 4541,
+        "inapplicable": 9,
+        "supported": 17641
+      },
+      "pair_replay": {
+        "no_remaining_row": 342,
+        "same_guard_proof": 5024,
+        "same_guard_new_witness": 7872,
+        "fits_without_original_cover": 3208,
+        "same_unconditional_rule": 560,
+        "cover_not_derived": 5680
+      },
+      "pair_remaining_dependencies": {
+        "outer": 15234,
+        "outer+roles": 7452
+      },
+      "also_other_inputs_replay": {
+        "cover_not_derived": 2068,
+        "same_guard_new_witness": 96
+      },
+      "also_other_inputs_observation": {
+        "observed": 2164
+      }
+    }
+  },
+  "steps_by_source": [
+    {
+      "step": 1,
+      "unknown_origins": {},
+      "read_sets": 0,
+      "unknown_sets": 0,
+      "actual": {},
+      "before_projection": {}
+    },
+    {
+      "step": 2,
+      "unknown_origins": {},
+      "read_sets": 0,
+      "unknown_sets": 0,
+      "actual": {},
+      "before_projection": {}
+    },
+    {
+      "step": 3,
+      "unknown_origins": {},
+      "read_sets": 0,
+      "unknown_sets": 0,
+      "actual": {},
+      "before_projection": {}
+    },
+    {
+      "step": 4,
+      "unknown_origins": {},
+      "read_sets": 0,
+      "unknown_sets": 0,
+      "actual": {},
+      "before_projection": {}
+    },
+    {
+      "step": 5,
+      "unknown_origins": {
+        "training": 342,
+        "measurement": 126,
+        "translation": 84
+      },
+      "read_sets": 1,
+      "unknown_sets": 1,
+      "actual": {
+        "unknown": 552
+      },
+      "before_projection": {
+        "unknown": 552
+      }
+    },
+    {
+      "step": 6,
+      "unknown_origins": {},
+      "read_sets": 2,
+      "unknown_sets": 0,
+      "actual": {
+        "overlap": 1652
+      },
+      "before_projection": {
+        "overlap": 1652
+      }
+    },
+    {
+      "step": 7,
+      "unknown_origins": {},
+      "read_sets": 2,
+      "unknown_sets": 0,
+      "actual": {
+        "overlap": 2260
+      },
+      "before_projection": {
+        "overlap": 2260
+      }
+    },
+    {
+      "step": 8,
+      "unknown_origins": {},
+      "read_sets": 2,
+      "unknown_sets": 0,
+      "actual": {
+        "overlap": 1884
+      },
+      "before_projection": {
+        "overlap": 1884
+      }
+    },
+    {
+      "step": 9,
+      "unknown_origins": {},
+      "read_sets": 5,
+      "unknown_sets": 0,
+      "actual": {
+        "overlap": 5238
+      },
+      "before_projection": {
+        "overlap": 5238
+      }
+    },
+    {
+      "step": 10,
+      "unknown_origins": {},
+      "read_sets": 5,
+      "unknown_sets": 0,
+      "actual": {
+        "overlap": 8234
+      },
+      "before_projection": {
+        "overlap": 8234
+      }
+    },
+    {
+      "step": 11,
+      "unknown_origins": {},
+      "read_sets": 3,
+      "unknown_sets": 0,
+      "actual": {
+        "overlap": 7350
+      },
+      "before_projection": {
+        "overlap": 7350
+      }
+    },
+    {
+      "step": 12,
+      "unknown_origins": {
+        "measurement": 264,
+        "roles": 252
+      },
+      "read_sets": 2,
+      "unknown_sets": 1,
+      "actual": {
+        "unknown": 516,
+        "separate": 1276
+      },
+      "before_projection": {
+        "unknown": 516,
+        "separate": 1276
+      }
+    },
+    {
+      "step": 13,
+      "unknown_origins": {},
+      "read_sets": 4,
+      "unknown_sets": 0,
+      "actual": {
+        "overlap": 4450
+      },
+      "before_projection": {
+        "overlap": 4450
+      }
+    },
+    {
+      "step": 14,
+      "unknown_origins": {
+        "measurement": 264,
+        "roles": 252
+      },
+      "read_sets": 4,
+      "unknown_sets": 1,
+      "actual": {
+        "unknown": 516,
+        "separate": 1276
+      },
+      "before_projection": {
+        "unknown": 516,
+        "separate": 1276
+      }
+    },
+    {
+      "step": 15,
+      "unknown_origins": {},
+      "read_sets": 7,
+      "unknown_sets": 0,
+      "actual": {
+        "overlap": 4376
+      },
+      "before_projection": {
+        "overlap": 4376
+      }
+    },
+    {
+      "step": 16,
+      "unknown_origins": {
+        "measurement": 300,
+        "roles": 168
+      },
+      "read_sets": 4,
+      "unknown_sets": 1,
+      "actual": {
+        "unknown": 468,
+        "separate": 2344
+      },
+      "before_projection": {
+        "unknown": 2484,
+        "separate": 328
+      }
+    },
+    {
+      "step": 17,
+      "unknown_origins": {
+        "measurement": 30
+      },
+      "read_sets": 5,
+      "unknown_sets": 1,
+      "actual": {
+        "unknown": 30,
+        "separate": 4860
+      },
+      "before_projection": {
+        "unknown": 4470,
+        "separate": 420
+      }
+    },
+    {
+      "step": 18,
+      "unknown_origins": {
+        "measurement": 204,
+        "count": 600,
+        "translation": 152,
+        "training": 8932,
+        "roles+training": 1316
+      },
+      "read_sets": 9,
+      "unknown_sets": 6,
+      "actual": {
+        "separate": 104,
+        "unknown": 11204
+      },
+      "before_projection": {
+        "separate": 104,
+        "unknown": 11204
+      }
+    },
+    {
+      "step": 19,
+      "unknown_origins": {
+        "measurement": 276,
+        "roles": 264
+      },
+      "read_sets": 4,
+      "unknown_sets": 2,
+      "actual": {
+        "unknown": 540,
+        "separate": 1336
+      },
+      "before_projection": {
+        "unknown": 540,
+        "separate": 1336
+      }
+    },
+    {
+      "step": 20,
+      "unknown_origins": {},
+      "read_sets": 5,
+      "unknown_sets": 0,
+      "actual": {
+        "overlap": 2712
+      },
+      "before_projection": {
+        "overlap": 2712
+      }
+    },
+    {
+      "step": 21,
+      "unknown_origins": {},
+      "read_sets": 5,
+      "unknown_sets": 0,
+      "actual": {
+        "overlap": 2648
+      },
+      "before_projection": {
+        "overlap": 2648
+      }
+    },
+    {
+      "step": 22,
+      "unknown_origins": {
+        "measurement": 600,
+        "count": 396,
+        "translation": 104,
+        "training": 11248,
+        "roles+training": 848
+      },
+      "read_sets": 11,
+      "unknown_sets": 6,
+      "actual": {
+        "separate": 232,
+        "unknown": 13196
+      },
+      "before_projection": {
+        "separate": 232,
+        "unknown": 13196
+      }
+    },
+    {
+      "step": 23,
+      "unknown_origins": {},
+      "read_sets": 8,
+      "unknown_sets": 0,
+      "actual": {
+        "overlap": 12222,
+        "separate": 200
+      },
+      "before_projection": {
+        "overlap": 12222,
+        "separate": 200
+      }
+    },
+    {
+      "step": 24,
+      "unknown_origins": {},
+      "read_sets": 6,
+      "unknown_sets": 0,
+      "actual": {
+        "overlap": 12004
+      },
+      "before_projection": {
+        "overlap": 12004
+      }
+    }
+  ]
+}

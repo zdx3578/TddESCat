@@ -1,0 +1,247 @@
+{
+  "native_compute_contract": [
+    {
+      "operation": "train_circuit",
+      "result": "fitted",
+      "service_ns": 3206051419
+    },
+    {
+      "operation": "sample_circuit",
+      "result": "continuation_required",
+      "service_ns": 198885458
+    }
+  ],
+  "originals": {
+    "reflect-1417": [
+      {
+        "worker": "672556-673516-141829944436861",
+        "operation": "train_circuit",
+        "status": "completed",
+        "measurements": {
+          "caller_ns": 284385489286,
+          "calls": 9,
+          "decode": 8317349,
+          "encode": 21005569,
+          "lock": 40968,
+          "validate": 33563440,
+          "wait_read": 272268489833,
+          "write": 12004242661
+        },
+        "missing_service_reports": 9
+      },
+      {
+        "worker": "672556-673466-141826212140277",
+        "operation": "release",
+        "status": "completed",
+        "measurements": {
+          "caller_ns": 18484946,
+          "calls": 2,
+          "decode": 60004,
+          "encode": 163420,
+          "lock": 8016,
+          "service_ns": 162750,
+          "service_reports": 2,
+          "validate": 167598,
+          "wait_read": 177869,
+          "write": 17891127
+        },
+        "missing_service_reports": 0
+      },
+      {
+        "worker": "672556-673516-141829944436861",
+        "operation": "sample_circuit",
+        "status": "completed",
+        "measurements": {
+          "caller_ns": 548039260090,
+          "calls": 4,
+          "decode": 23362436,
+          "encode": 4901469,
+          "lock": 22081,
+          "validate": 2658777,
+          "wait_read": 548007317813,
+          "write": 943942
+        },
+        "missing_service_reports": 4
+      },
+      {
+        "worker": "672556-673466-141826212140277",
+        "operation": "compile_bool",
+        "status": "completed",
+        "measurements": {
+          "caller_ns": 788352501,
+          "calls": 2,
+          "decode": 63400,
+          "encode": 322704442,
+          "lock": 10841,
+          "service_ns": 195429819,
+          "service_reports": 2,
+          "validate": 561789,
+          "wait_read": 437286762,
+          "write": 3567693
+        },
+        "missing_service_reports": 0
+      },
+      {
+        "worker": "672556-673466-141826212140277",
+        "operation": "entails_bool",
+        "status": "completed",
+        "measurements": {
+          "caller_ns": 4650041,
+          "calls": 1,
+          "decode": 38443,
+          "encode": 95402,
+          "lock": 6141,
+          "service_ns": 4163937,
+          "service_reports": 1,
+          "validate": 97265,
+          "wait_read": 4331436,
+          "write": 71476
+        },
+        "missing_service_reports": 0
+      },
+      {
+        "worker": "672556-673466-141826212140277",
+        "operation": "count_models",
+        "status": "completed",
+        "measurements": {
+          "caller_ns": 567539,
+          "calls": 1,
+          "decode": 22203,
+          "encode": 115490,
+          "lock": 5701,
+          "service_ns": 183840,
+          "service_reports": 1,
+          "validate": 91724,
+          "wait_read": 249644,
+          "write": 73049
+        },
+        "missing_service_reports": 0
+      }
+    ],
+    "revised-1444": [
+      {
+        "worker": "697059-698344-143447167961752",
+        "operation": "train_circuit",
+        "status": "completed",
+        "measurements": {
+          "caller_ns": 385651777417,
+          "calls": 10,
+          "decode": 8658622,
+          "encode": 24431655,
+          "lock": 39602,
+          "validate": 41415672,
+          "wait_read": 373694309899,
+          "write": 11813817045
+        },
+        "missing_service_reports": 10
+      },
+      {
+        "worker": "697059-698232-143442696842269",
+        "operation": "compile_bool",
+        "status": "completed",
+        "measurements": {
+          "caller_ns": 840018158,
+          "calls": 2,
+          "decode": 72146,
+          "encode": 285803868,
+          "lock": 11221,
+          "service_ns": 207813057,
+          "service_reports": 2,
+          "validate": 738662,
+          "wait_read": 513654363,
+          "write": 3625688
+        },
+        "missing_service_reports": 0
+      },
+      {
+        "worker": "697059-698232-143442696842269",
+        "operation": "release",
+        "status": "completed",
+        "measurements": {
+          "caller_ns": 15821797,
+          "calls": 2,
+          "decode": 42150,
+          "encode": 163068,
+          "lock": 7173,
+          "service_ns": 207170,
+          "service_reports": 2,
+          "validate": 151305,
+          "wait_read": 218662,
+          "write": 15213450
+        },
+        "missing_service_reports": 0
+      },
+      {
+        "worker": "697059-698232-143442696842269",
+        "operation": "entails_bool",
+        "status": "completed",
+        "measurements": {
+          "caller_ns": 10698790,
+          "calls": 1,
+          "decode": 38893,
+          "encode": 94959,
+          "lock": 7835,
+          "service_ns": 10189049,
+          "service_reports": 1,
+          "validate": 98005,
+          "wait_read": 10371503,
+          "write": 69050
+        },
+        "missing_service_reports": 0
+      },
+      {
+        "worker": "697059-698344-143447167961752",
+        "operation": "sample_circuit",
+        "status": "completed",
+        "measurements": {
+          "caller_ns": 445263812807,
+          "calls": 4,
+          "decode": 19745007,
+          "encode": 5159329,
+          "lock": 20739,
+          "validate": 2277181,
+          "wait_read": 445235430128,
+          "write": 1132563
+        },
+        "missing_service_reports": 4
+      },
+      {
+        "worker": "697059-698232-143442696842269",
+        "operation": "count_models",
+        "status": "completed",
+        "measurements": {
+          "caller_ns": 486155,
+          "calls": 1,
+          "decode": 20899,
+          "encode": 82064,
+          "lock": 5340,
+          "service_ns": 136908,
+          "service_reports": 1,
+          "validate": 81764,
+          "wait_read": 198304,
+          "write": 83808
+        },
+        "missing_service_reports": 0
+      }
+    ],
+    "sealed-1507": [
+      {
+        "worker": "716526-717564-144856714934256",
+        "operation": "train_circuit",
+        "status": "completed",
+        "measurements": {
+          "caller_ns": 34774225041,
+          "calls": 1,
+          "decode": 418026,
+          "encode": 4098431,
+          "lock": 7023,
+          "validate": 24030969,
+          "wait_read": 34701840835,
+          "write": 193864
+        },
+        "missing_service_reports": 1
+      }
+    ],
+    "isolation-1507": []
+  }
+}

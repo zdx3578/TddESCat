@@ -1,0 +1,911 @@
+{
+  "version": 1,
+  "scope": "native_dispatch_settlement_window_and_owner_checks",
+  "status": "verified",
+  "implementation": "3c8d4b24758abae80398d8852cb757db76032ae2",
+  "config": "0b5d7c262dc1f2ba03ebc62693ea573a8315557590f82ac06ce7f2a332fcce75",
+  "checker": "5d728118f6db822833439975b606cfa092b5db80453c11424829bdfefbbc8c03",
+  "host": "zdx-2070",
+  "ledger_sha256": "9f6c767b3ec96536510f39b39e0a024bf286d88eb0effc16be8494038e9a6196",
+  "sampler_sha256": "36b96abbcf6e3661c1fa2380791305eb7b0a27498e9abc214eb170c86e0ccf0c",
+  "settings": {
+    "resident_workers": 1,
+    "max_workers": 2,
+    "review_seconds": 30,
+    "max_gap_seconds": 8,
+    "catchup_seconds": 60
+  },
+  "through": {
+    "event": "e-f8e255455ed9ed31-c000000026",
+    "manifest": "35769ac7af2f53e234faf52e55236a762278c85e4f7668aa6f4a1b21a93560a0",
+    "sequence": 26
+  },
+  "ordinary": 24,
+  "resets": 1,
+  "structural": {
+    "due": 56,
+    "verified": 56,
+    "violated": 0,
+    "inconclusive": 0,
+    "decidable": 1.0,
+    "status": "verified"
+  },
+  "windows": [
+    {
+      "start": 1,
+      "end": 5,
+      "tail": false,
+      "record": "e3dec59494cc6bae0574a206ed722f68ded795fcd3a17f1bbaa8112ca2b078e8",
+      "structural": {
+        "due": 11,
+        "verified": 11,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1.0,
+        "status": "verified"
+      },
+      "rechecks": 2,
+      "world_answers": {
+        "refuted": 280,
+        "unknown": 102,
+        "inapplicable": 14,
+        "supported": 156
+      },
+      "pending_requests": 0,
+      "live_residuals": {
+        "due": 15,
+        "verified": 10,
+        "violated": 0,
+        "inconclusive": 5
+      },
+      "reader": {
+        "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579",
+        "requests": 10,
+        "executions": 6
+      },
+      "bridge_at_close": {
+        "version": 2,
+        "calls": 0,
+        "service_reports": 0,
+        "missing_service_reports": 0,
+        "coverage": "no_opportunity",
+        "groups": []
+      },
+      "terminal_residuals": {
+        "due": 15,
+        "verified": 15,
+        "violated": 0,
+        "inconclusive": 0
+      }
+    },
+    {
+      "start": 6,
+      "end": 10,
+      "tail": false,
+      "record": "6b1f5170c2d326437127077233d046ce9bdb773834593da1c29555db05f0f11e",
+      "structural": {
+        "due": 11,
+        "verified": 11,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1.0,
+        "status": "verified"
+      },
+      "rechecks": 1,
+      "world_answers": {
+        "supported": 16956,
+        "unknown": 769,
+        "refuted": 1538,
+        "inapplicable": 5
+      },
+      "pending_requests": 0,
+      "live_residuals": {
+        "due": 15,
+        "verified": 10,
+        "violated": 0,
+        "inconclusive": 5
+      },
+      "reader": {
+        "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579",
+        "requests": 10,
+        "executions": 6
+      },
+      "bridge_at_close": {
+        "version": 2,
+        "calls": 1,
+        "service_reports": 0,
+        "missing_service_reports": 1,
+        "coverage": "unmeasured",
+        "groups": [
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000012",
+            "sequence": 193,
+            "completion_stage": "public_roundtrip",
+            "worker": "697059-698344-143447167961752",
+            "operation": "train_circuit",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 0,
+            "missing_service_reports": 1,
+            "measurements": {
+              "lock": 7584,
+              "encode": 4913647,
+              "write": 234161,
+              "wait_read": 59917216247,
+              "decode": 535950,
+              "validate": 33118724,
+              "caller_ns": 60025029151
+            }
+          }
+        ]
+      },
+      "terminal_residuals": {
+        "due": 15,
+        "verified": 15,
+        "violated": 0,
+        "inconclusive": 0
+      }
+    },
+    {
+      "start": 11,
+      "end": 15,
+      "tail": false,
+      "record": "752a1c08d657cd7dbe8de035289612e4d3914c43744618b2d365d244712d454f",
+      "structural": {
+        "due": 11,
+        "verified": 11,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1.0,
+        "status": "verified"
+      },
+      "rechecks": 0,
+      "world_answers": {
+        "unknown": 3174,
+        "supported": 11396,
+        "refuted": 4829,
+        "inapplicable": 361
+      },
+      "pending_requests": 1,
+      "live_residuals": {
+        "due": 15,
+        "verified": 10,
+        "violated": 0,
+        "inconclusive": 5
+      },
+      "reader": {
+        "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579",
+        "requests": 10,
+        "executions": 6
+      },
+      "bridge_at_close": {
+        "version": 2,
+        "calls": 12,
+        "service_reports": 6,
+        "missing_service_reports": 6,
+        "coverage": "partial",
+        "groups": [
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000013",
+            "sequence": 212,
+            "completion_stage": "public_roundtrip",
+            "worker": "697059-698344-143447167961752",
+            "operation": "train_circuit",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 0,
+            "missing_service_reports": 1,
+            "measurements": {
+              "lock": 7244,
+              "encode": 1861937,
+              "write": 279747,
+              "wait_read": 50074415885,
+              "decode": 460397,
+              "validate": 726899,
+              "caller_ns": 50077763090
+            }
+          },
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000014",
+            "sequence": 225,
+            "completion_stage": "arbitration",
+            "worker": "697059-698344-143447167961752",
+            "operation": "train_circuit",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 0,
+            "missing_service_reports": 1,
+            "measurements": {
+              "lock": 2534,
+              "encode": 473202,
+              "write": 806249039,
+              "wait_read": 1751419260,
+              "decode": 817459,
+              "validate": 264408,
+              "caller_ns": 2559235210
+            }
+          },
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000014",
+            "sequence": 225,
+            "completion_stage": "arbitration",
+            "worker": "697059-698232-143442696842269",
+            "operation": "compile_bool",
+            "status": "completed",
+            "calls": 2,
+            "service_reports": 2,
+            "missing_service_reports": 0,
+            "measurements": {
+              "lock": 11221,
+              "encode": 285803868,
+              "write": 3625688,
+              "wait_read": 513654363,
+              "decode": 72146,
+              "validate": 738662,
+              "caller_ns": 840018158,
+              "service_ns": 207813057
+            }
+          },
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000014",
+            "sequence": 225,
+            "completion_stage": "arbitration",
+            "worker": "697059-698232-143442696842269",
+            "operation": "release",
+            "status": "completed",
+            "calls": 2,
+            "service_reports": 2,
+            "missing_service_reports": 0,
+            "measurements": {
+              "lock": 7173,
+              "encode": 163068,
+              "write": 15213450,
+              "wait_read": 218662,
+              "decode": 42150,
+              "validate": 151305,
+              "caller_ns": 15821797,
+              "service_ns": 207170
+            }
+          },
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000014",
+            "sequence": 225,
+            "completion_stage": "arbitration",
+            "worker": "697059-698232-143442696842269",
+            "operation": "entails_bool",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 1,
+            "missing_service_reports": 0,
+            "measurements": {
+              "lock": 7835,
+              "encode": 94959,
+              "write": 69050,
+              "wait_read": 10371503,
+              "decode": 38893,
+              "validate": 98005,
+              "caller_ns": 10698790,
+              "service_ns": 10189049
+            }
+          },
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000014",
+            "sequence": 225,
+            "completion_stage": "arbitration",
+            "worker": "697059-698344-143447167961752",
+            "operation": "sample_circuit",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 0,
+            "missing_service_reports": 1,
+            "measurements": {
+              "lock": 9238,
+              "encode": 886209,
+              "write": 288584,
+              "wait_read": 151546626655,
+              "decode": 4195181,
+              "validate": 378473,
+              "caller_ns": 151552397084
+            }
+          },
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000014",
+            "sequence": 225,
+            "completion_stage": "arbitration",
+            "worker": "697059-698232-143442696842269",
+            "operation": "count_models",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 1,
+            "missing_service_reports": 0,
+            "measurements": {
+              "lock": 5340,
+              "encode": 82064,
+              "write": 83808,
+              "wait_read": 198304,
+              "decode": 20899,
+              "validate": 81764,
+              "caller_ns": 486155,
+              "service_ns": 136908
+            }
+          },
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000014",
+            "sequence": 232,
+            "completion_stage": "public_roundtrip",
+            "worker": "697059-698344-143447167961752",
+            "operation": "train_circuit",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 0,
+            "missing_service_reports": 1,
+            "measurements": {
+              "lock": 2835,
+              "encode": 2714743,
+              "write": 11005744125,
+              "wait_read": 506083,
+              "decode": 845973,
+              "validate": 1260835,
+              "caller_ns": 11011086657
+            }
+          },
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000016",
+            "sequence": 271,
+            "completion_stage": "public_roundtrip",
+            "worker": "697059-698344-143447167961752",
+            "operation": "sample_circuit",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 0,
+            "missing_service_reports": 1,
+            "measurements": {
+              "lock": 3487,
+              "encode": 1275642,
+              "write": 296779,
+              "wait_read": 71658423439,
+              "decode": 5077743,
+              "validate": 565424,
+              "caller_ns": 71665653074
+            }
+          },
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000017",
+            "sequence": 291,
+            "completion_stage": "public_roundtrip",
+            "worker": "697059-698344-143447167961752",
+            "operation": "train_circuit",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 0,
+            "missing_service_reports": 1,
+            "measurements": {
+              "lock": 3206,
+              "encode": 615499,
+              "write": 126398,
+              "wait_read": 24359113549,
+              "decode": 837918,
+              "validate": 327636,
+              "caller_ns": 24361033785
+            }
+          }
+        ]
+      },
+      "terminal_residuals": {
+        "due": 15,
+        "verified": 15,
+        "violated": 0,
+        "inconclusive": 0
+      }
+    },
+    {
+      "start": 16,
+      "end": 20,
+      "tail": false,
+      "record": "cc65f4a530c9690562b5b593d3f05522861559d38d4d0b749f221cbb1f47d5d0",
+      "structural": {
+        "due": 11,
+        "verified": 11,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1.0,
+        "status": "verified"
+      },
+      "rechecks": 0,
+      "world_answers": {
+        "supported": 15124,
+        "refuted": 2160,
+        "unknown": 6170,
+        "inapplicable": 144
+      },
+      "pending_requests": 1,
+      "live_residuals": {
+        "due": 15,
+        "verified": 10,
+        "violated": 0,
+        "inconclusive": 5
+      },
+      "reader": {
+        "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579",
+        "requests": 10,
+        "executions": 6
+      },
+      "bridge_at_close": {
+        "version": 2,
+        "calls": 4,
+        "service_reports": 0,
+        "missing_service_reports": 4,
+        "coverage": "unmeasured",
+        "groups": [
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000018",
+            "sequence": 311,
+            "completion_stage": "public_roundtrip",
+            "worker": "697059-698344-143447167961752",
+            "operation": "train_circuit",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 0,
+            "missing_service_reports": 1,
+            "measurements": {
+              "lock": 3486,
+              "encode": 3329050,
+              "write": 260931,
+              "wait_read": 19750902104,
+              "decode": 939199,
+              "validate": 1457945,
+              "caller_ns": 19756907703
+            }
+          },
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000019",
+            "sequence": 331,
+            "completion_stage": "public_roundtrip",
+            "worker": "697059-698344-143447167961752",
+            "operation": "sample_circuit",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 0,
+            "missing_service_reports": 1,
+            "measurements": {
+              "lock": 4638,
+              "encode": 1310448,
+              "write": 339199,
+              "wait_read": 71567968190,
+              "decode": 5535654,
+              "validate": 701787,
+              "caller_ns": 71575874303
+            }
+          },
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000021",
+            "sequence": 370,
+            "completion_stage": "public_roundtrip",
+            "worker": "697059-698344-143447167961752",
+            "operation": "train_circuit",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 0,
+            "missing_service_reports": 1,
+            "measurements": {
+              "lock": 2986,
+              "encode": 992434,
+              "write": 156885,
+              "wait_read": 59901144840,
+              "decode": 671642,
+              "validate": 420339,
+              "caller_ns": 59903397772
+            }
+          },
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000022",
+            "sequence": 389,
+            "completion_stage": "public_roundtrip",
+            "worker": "697059-698344-143447167961752",
+            "operation": "train_circuit",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 0,
+            "missing_service_reports": 1,
+            "measurements": {
+              "lock": 2785,
+              "encode": 2872957,
+              "write": 216366,
+              "wait_read": 39108457508,
+              "decode": 695397,
+              "validate": 1191889,
+              "caller_ns": 39113446160
+            }
+          }
+        ]
+      },
+      "terminal_residuals": {
+        "due": 15,
+        "verified": 15,
+        "violated": 0,
+        "inconclusive": 0
+      }
+    },
+    {
+      "start": 21,
+      "end": 24,
+      "tail": true,
+      "record": "9ccac52d5661da7bb9dfc7e7631d467e78974754297081f1bd779fe627bed63d",
+      "structural": {
+        "due": 9,
+        "verified": 9,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1.0,
+        "status": "verified"
+      },
+      "rechecks": 0,
+      "world_answers": {
+        "supported": 26699,
+        "refuted": 1112,
+        "unknown": 12622,
+        "inapplicable": 69
+      },
+      "pending_requests": 1,
+      "live_residuals": {
+        "due": 12,
+        "verified": 7,
+        "violated": 0,
+        "inconclusive": 5
+      },
+      "reader": {
+        "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579",
+        "requests": 8,
+        "executions": 5
+      },
+      "bridge_at_close": {
+        "version": 2,
+        "calls": 3,
+        "service_reports": 0,
+        "missing_service_reports": 3,
+        "coverage": "unmeasured",
+        "groups": [
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000025",
+            "sequence": 448,
+            "completion_stage": "public_roundtrip",
+            "worker": "697059-698344-143447167961752",
+            "operation": "sample_circuit",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 0,
+            "missing_service_reports": 1,
+            "measurements": {
+              "lock": 3376,
+              "encode": 1687030,
+              "write": 208001,
+              "wait_read": 150462411844,
+              "decode": 4936429,
+              "validate": 631497,
+              "caller_ns": 150469888346
+            }
+          },
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000026",
+            "sequence": 468,
+            "completion_stage": "public_roundtrip",
+            "worker": "697059-698344-143447167961752",
+            "operation": "train_circuit",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 0,
+            "missing_service_reports": 1,
+            "measurements": {
+              "lock": 3386,
+              "encode": 1172614,
+              "write": 142468,
+              "wait_read": 71016217879,
+              "decode": 1499469,
+              "validate": 667264,
+              "caller_ns": 71019717828
+            }
+          },
+          {
+            "generation": "697059-143454985142564",
+            "command": "c000000026",
+            "sequence": 476,
+            "completion_stage": "learning",
+            "worker": "697059-698344-143447167961752",
+            "operation": "train_circuit",
+            "status": "completed",
+            "calls": 1,
+            "service_reports": 0,
+            "missing_service_reports": 1,
+            "measurements": {
+              "lock": 3556,
+              "encode": 5485572,
+              "write": 406925,
+              "wait_read": 47814916544,
+              "decode": 1355218,
+              "validate": 1979733,
+              "caller_ns": 47824160061
+            }
+          }
+        ]
+      },
+      "terminal_residuals": {
+        "due": 12,
+        "verified": 11,
+        "violated": 0,
+        "inconclusive": 1
+      }
+    }
+  ],
+  "continuous": {
+    "delivered": 24,
+    "executed": 24,
+    "independent_model": 24,
+    "repair_confirmed": null,
+    "indexed_readable": 23,
+    "independent_checks": 24
+  },
+  "sampling": {
+    "samples": 853,
+    "max_gap_seconds": 2.9349999999999454,
+    "reliable": true,
+    "partial_samples": {
+      "process_tree_partial": 1,
+      "task_io_partial": 1
+    },
+    "alarms": {
+      "resource_change": 112,
+      "io_accounting_scope": 2,
+      "no_new_receipt_or_checkpoint": 8,
+      "checkpoint_pressure": 23,
+      "solver_work_change": 72
+    },
+    "peaks": {
+      "tree.rss_bytes": 5755334656,
+      "tree.threads": 41,
+      "host.free_bytes": 115416440832,
+      "host.available_bytes": 56573833216,
+      "host.gpu0.gpu_percent": 1,
+      "host.gpu0.gpu_mib": 379,
+      "tree.cpu_percent": 303.48,
+      "tree.read_bps": 2047.87,
+      "tree.write_bps": 5103315.59,
+      "host.rx_bps": 544853.94,
+      "host.tx_bps": 558772.11
+    },
+    "longest_silence_seconds": 120.00778221001383
+  },
+  "service": {
+    "on_duty": true,
+    "reported": "observed",
+    "workers": 1,
+    "failures": 0,
+    "heartbeat_count": 424,
+    "elapsed_seconds": 1705.0896820680064,
+    "rotation_checks": {
+      "due": 55,
+      "verified": 55,
+      "violated": 0,
+      "inconclusive": 0,
+      "decidable": 1.0,
+      "status": "verified"
+    },
+    "max_heartbeat_gap_seconds": 4.275626807997469,
+    "physical_replies": 111,
+    "service": {
+      "dispatch": [
+        58,
+        1.926617741,
+        1.9271985628583934
+      ],
+      "settlement": [
+        43,
+        2.005081079000002,
+        2.0054717809543945
+      ],
+      "window": [
+        8,
+        0.32837381300000223,
+        0.3284588179376442
+      ],
+      "owners": [
+        2,
+        7.766791495,
+        7.767010946001392
+      ]
+    },
+    "cpu_seconds": 12.026864128000003,
+    "occupied_seconds": 12.028140107751824,
+    "rotations": 55,
+    "rotation_targets": 25,
+    "repeat_classes": {
+      "dispatch": 33,
+      "settlement": 19,
+      "window": 3
+    },
+    "max_rotation_gap_seconds": 30.19950505599263,
+    "close_wait_seconds": 0.11600941000506282,
+    "max_sampled_queue": 1,
+    "max_target": 1,
+    "latest_demand": {
+      "cpu": {
+        "arrival": 0.005826138287945705,
+        "backlog": 0.0,
+        "rotation": 0.12944652491666667
+      },
+      "worker_seconds": {
+        "arrival": 0.0058265734168589,
+        "backlog": 0.0,
+        "rotation": 0.12945018243335654
+      },
+      "measured_utilization": 0.9998939171193226,
+      "demand_cores": 1,
+      "target": 1,
+      "unmeasured": []
+    }
+  },
+  "backlog": {
+    "peak_outstanding": 2,
+    "longest_delivery_to_first_reply_seconds": 4.215683428017655,
+    "oldest_queued_seconds": null,
+    "pending": []
+  },
+  "checkpoint_routes": 23,
+  "recheck_version": "add358bbc7e97c005dcbc614d74e389cfff7ba870e920df7d798790baabe0a1c",
+  "reopened": {},
+  "rechecked": {
+    "due": 56,
+    "verified": 56,
+    "violated": 0,
+    "inconclusive": 0,
+    "decidable": 1.0,
+    "status": "verified"
+  },
+  "live_bridge_version": 1,
+  "worker_timing": {
+    "coverage": "partial",
+    "calls": 20,
+    "service_reports": 6,
+    "missing_service_reports": 14,
+    "missing_commands": [],
+    "incomplete_generations": [],
+    "partial_tail": false
+  },
+  "investigation_version": 1,
+  "computation_windows": [
+    {
+      "window": "window/1/5",
+      "focus": {
+        "stage": "ingest",
+        "construction": "source_requests",
+        "representation": "declaration_aliases",
+        "review": "independent_worker"
+      },
+      "selected": "settlement/e-f8e255455ed9ed31-c000000003",
+      "subsequent_recheck": true,
+      "recomputed_focus_v2": {
+        "stage": "ingest",
+        "construction": "contrast_rows_indexed",
+        "request": "source_requests",
+        "representation": "declaration_aliases",
+        "review": "independent_worker"
+      }
+    },
+    {
+      "window": "window/6/10",
+      "focus": {
+        "stage": "learning",
+        "construction": "source_requests",
+        "representation": "declaration_aliases",
+        "review": "independent_worker"
+      },
+      "selected": "settlement/e-f8e255455ed9ed31-c000000010",
+      "subsequent_recheck": true,
+      "recomputed_focus_v2": {
+        "stage": "learning",
+        "construction": "contrast_rows_indexed",
+        "request": "source_requests",
+        "representation": "declaration_aliases",
+        "review": "independent_worker"
+      }
+    },
+    {
+      "window": "window/11/15",
+      "focus": {
+        "stage": "settle_queries",
+        "construction": "source_requests",
+        "representation": "declaration_aliases",
+        "review": "independent_worker"
+      },
+      "selected": "settlement/e-f8e255455ed9ed31-c000000013",
+      "subsequent_recheck": true,
+      "recomputed_focus_v2": {
+        "stage": "settle_queries",
+        "construction": "contrast_rows_indexed",
+        "request": "source_requests",
+        "representation": "declaration_aliases",
+        "review": "independent_worker"
+      }
+    },
+    {
+      "window": "window/16/20",
+      "focus": {
+        "stage": "settle_queries",
+        "construction": "source_requests",
+        "representation": "declaration_aliases",
+        "review": "independent_worker"
+      },
+      "selected": null,
+      "subsequent_recheck": null,
+      "recomputed_focus_v2": {
+        "stage": "settle_queries",
+        "construction": "contrast_rows_indexed",
+        "request": "source_requests",
+        "representation": "declaration_aliases",
+        "review": "independent_worker"
+      }
+    },
+    {
+      "window": "window/21/24",
+      "focus": {
+        "stage": "settle_queries",
+        "construction": "source_requests",
+        "representation": "declaration_aliases",
+        "review": "independent_worker"
+      },
+      "selected": null,
+      "subsequent_recheck": null,
+      "recomputed_focus_v2": {
+        "stage": "settle_queries",
+        "construction": "contrast_rows_indexed",
+        "request": "source_requests",
+        "representation": "declaration_aliases",
+        "review": "independent_worker"
+      }
+    }
+  ],
+  "owner_checks": [
+    {
+      "step": 19,
+      "walk_seconds": 6.575573242,
+      "decision_seconds": 5.423933959,
+      "reachable": 343113,
+      "repeated_snapshot_uses": 17065,
+      "next_review": "trace_owners_of_dominant_node_type"
+    },
+    {
+      "step": 21,
+      "walk_seconds": 7.51938288,
+      "decision_seconds": 4.713698138,
+      "reachable": 381770,
+      "repeated_snapshot_uses": 17748,
+      "next_review": "trace_owners_of_dominant_node_type"
+    }
+  ],
+  "detector_calibration": "not_established",
+  "verified_boundaries": {
+    "e-f8e255455ed9ed31-c000000026": {
+      "step": 24,
+      "before": 0,
+      "after": 1,
+      "unknown_declarations": 12004
+    }
+  },
+  "terminal_sha256": "cf5e31fbc451fae5513265b5a38649861937e1af4fcac15846413117b38a8f7c"
+}

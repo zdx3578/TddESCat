@@ -1,0 +1,116 @@
+{
+  "tag": "click-1420",
+  "game": "su15-4c352900",
+  "build": "4bd2a51c14477b41cd8562bd4a82bcbe7fcd98e3",
+  "launch": "verified_bounded_launch",
+  "strategy": "4d48a8e4ac6bfc4bc1543dcab616744ff72365915bf7ff2c042d89ca9e84d3d3",
+  "report_sha256": "a31c744946bca21dcedda730e6966f107e7def27309b04ff43a608a98a8fd05b",
+  "manifest": "fd332ccdc96c1db55e9b6653683a6ab32eca19666ac5d8763155df267457e8b5",
+  "window_steps": [
+    [
+      1,
+      5
+    ],
+    [
+      6,
+      6
+    ]
+  ],
+  "ordinary": 6,
+  "progress": [],
+  "state": "NOT_FINISHED",
+  "win": false,
+  "action_coverage": {
+    "ACTION1": 0,
+    "ACTION2": 0,
+    "ACTION3": 0,
+    "ACTION4": 0,
+    "ACTION5": 0,
+    "ACTION6": 6,
+    "ACTION7": 0
+  },
+  "controls": {
+    "grants": 0,
+    "selected_adoptions": 0,
+    "independently_supported": 0,
+    "scope_receipts": 0
+  },
+  "feedback": {
+    "unique_promoted": 0,
+    "reported_back": 0,
+    "selected_slices": 0,
+    "changed_slices": 0,
+    "promotion_completion": null
+  },
+  "capture_seconds": 589.74,
+  "command_including_audit": "11:05.29",
+  "reset_to_first_ns": 188332242444,
+  "solver": {
+    "cpu_user_seconds": 566.39,
+    "cpu_system_seconds": 6.32,
+    "peak_rss_kib": 2738284.0
+  },
+  "files": 300,
+  "bytes": 4412177,
+  "allocated": 5185536,
+  "monitor": {
+    "due": 15,
+    "verified": 15,
+    "violated": 0,
+    "inconclusive": 0,
+    "decidable": 1.0,
+    "status": "verified"
+  },
+  "monitor_workers": 1,
+  "monitor_sha256": "79cf396a40bc2e3bb8f7b8a475d7105e20dcb83225b3bc09760be4fc21e62790",
+  "monitor_process_cpu_s": 0.68248,
+  "repeat_reports": 17,
+  "priority_changes": [],
+  "confirmed_later_checks": [],
+  "first_window_reader": [],
+  "stages": {
+    "exclusive_ns": {
+      "startup": 58060556748,
+      "observation": 894893993,
+      "ranking": 22405735404,
+      "spatial": 21556365830,
+      "programs": 266131,
+      "arbitration": 91603561778,
+      "prediction": 2027431696,
+      "seal": 10004769638,
+      "persist_decision": 11433852819,
+      "ticket": 875073431,
+      "pre_dispatch_checkpoint": 13835443598,
+      "verify_ticket": 321904521,
+      "public_roundtrip": 878979925,
+      "validate_receipt": 817126,
+      "ingest": 72363829784,
+      "settle_queries": 95534544080,
+      "persist_check": 9465535716,
+      "source_checkpoint": 21277046351,
+      "fit_and_commit": 27590496306,
+      "ready": 9990837739,
+      "final_checkpoint": 2386484530
+    },
+    "work": {
+      "contrast_rows_indexed": 12,
+      "settled_queue_scans_skipped": 9,
+      "source_eligibility": 0,
+      "source_executions": 0,
+      "source_requests": 0
+    },
+    "bridge_inclusive_ns": {},
+    "bridge_timing": {
+      "version": 2,
+      "calls": 0,
+      "service_reports": 0,
+      "missing_service_reports": 0,
+      "coverage": "no_opportunity",
+      "groups": []
+    },
+    "missing_commands": [],
+    "generations": [
+      "674959-142027278176410"
+    ]
+  }
+}

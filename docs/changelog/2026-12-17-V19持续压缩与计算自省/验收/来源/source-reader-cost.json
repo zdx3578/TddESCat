@@ -1,0 +1,45 @@
+{
+  "capture": "8053d651557cb7fefd630a57e3d44ca55872b408",
+  "python": "3.12.9",
+  "script_sha256": "ed59378468021beef6e5b070a7d2b5fc40446282a6991e6944c46b9938669594",
+  "before": {
+    "proofs": 3122,
+    "check_decodes": 1233,
+    "wall_s": 461.40855,
+    "process_elapsed": "7:49.14",
+    "peak_kib": 580964,
+    "source_sha256": "846fcf676a98a073b8face7c2e31e511aa6c400b17a62d58fefba60f4c9832e5",
+    "record_sha256": "6d4548b508130c8206b32d476504f10730b72a4c626c894a2718538d25b25240"
+  },
+  "after": {
+    "proofs": 3122,
+    "check_decodes": 77,
+    "wall_s": 74.98346,
+    "process_elapsed": "1:23.54",
+    "peak_kib": 605276,
+    "source_sha256": "d43be37fec6b99f486ddd2d4f3f0f462ee150be096ccfa8dee489b2f8d3b05e9",
+    "record_sha256": "fdb31b63a5a79c134d037462044dd897b8b744342210a740fbaee1e176bf6967"
+  },
+  "matched_steps": 24,
+  "matched_counts": {
+    "scalar_declarations": 95368,
+    "audited_count_reads": 88722,
+    "separated_count_reads": 60590,
+    "invariant_features_held": 8452,
+    "contrasting_literals": 8448,
+    "role_columns": 6130,
+    "pages_available": 4208,
+    "voted_proofs": 3122,
+    "zero_operands_held": 2892,
+    "observed_operands": 2453,
+    "pages_read": 2346,
+    "page_decodes": 2346,
+    "bound_training_rows": 1526,
+    "catalog_roles_by_dispatch": 1336,
+    "scopes": 274,
+    "relevance_scopes": 274,
+    "dispatches": 24,
+    "historical_literals": 0
+  },
+  "proof_series_sha256": "63fc77f239ba39a7196c60949f5ece0238fe9b8dcb80a7f5a89b14666d67b754"
+}

@@ -1,0 +1,38 @@
+{
+  "sealed-1507": {
+    "head": "0695f53c7bbd423bb5ddf9937f8e9ea75df559722bc2d35db3f08d6a946cd764",
+    "roots": 39,
+    "appearances": 21,
+    "segmented": 17,
+    "entries": 103502,
+    "encodings": 5,
+    "unique_columns": 5,
+    "flat_bytes": 1481344,
+    "unique_files": 5,
+    "new_bytes": 789592
+  },
+  "isolation-1507": {
+    "head": "ef18867aed36edce554f2f375e7fb292285978841b6c39180e92227319475218",
+    "roots": 31,
+    "appearances": 0,
+    "segmented": 0,
+    "entries": 0,
+    "encodings": 0,
+    "unique_columns": 0,
+    "flat_bytes": 0,
+    "unique_files": 0,
+    "new_bytes": 0
+  },
+  "full-1535": {
+    "head": "5437d07a8d35dabb0231e057130ae1befd65be87844bec553be3ff4561d1cb7c",
+    "roots": 99,
+    "appearances": 81,
+    "segmented": 77,
+    "entries": 2907318,
+    "encodings": 19,
+    "unique_columns": 19,
+    "flat_bytes": 40097088,
+    "unique_files": 19,
+    "new_bytes": 7640324
+  }
+}

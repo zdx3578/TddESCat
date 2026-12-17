@@ -1,0 +1,3650 @@
+{
+ "held-sources": {
+  "manifest": "5f4e6d82c2125d2acc7d6c650c845c375c5538915d1e90580398d2e326bab034",
+  "counts": {
+   "candidates": 96,
+   "total": 328494,
+   "bodies": 38170,
+   "aliases": 290324,
+   "dormant": 471978,
+   "before_filter": 800472,
+   "withdrawn": 0,
+   "selected_dormant": 149594,
+   "expanded": 106616,
+   "deferred": 221878,
+   "selected": 98316,
+   "other_candidates": 230178,
+   "projection_rows_verified": 43310,
+   "projection_rows_reused": 339780,
+   "product_rows": 90870
+  },
+  "selected_families": {
+   "count": 90870,
+   "measurement": 4498,
+   "translation": 2948
+  },
+  "steps": [
+   {
+    "step": 1,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 0,
+     "bodies": 0,
+     "aliases": 0,
+     "dormant": 0,
+     "before_filter": 0,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 0,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 0,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 0
+     },
+     "projection_rows_verified": 0,
+     "projection_rows_reused": 0
+    }
+   },
+   {
+    "step": 2,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 552,
+     "bodies": 552,
+     "aliases": 0,
+     "dormant": 0,
+     "before_filter": 552,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 552,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 552,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 552
+     },
+     "projection_rows_verified": 0,
+     "projection_rows_reused": 0
+    }
+   },
+   {
+    "step": 3,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 1286,
+     "bodies": 1070,
+     "aliases": 216,
+     "dormant": 0,
+     "before_filter": 1286,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 1286,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 1286,
+     "largest": {
+      "action": [
+       2,
+       -1,
+       -1
+      ],
+      "total": 734
+     },
+     "projection_rows_verified": 18,
+     "projection_rows_reused": 96
+    }
+   },
+   {
+    "step": 4,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 2020,
+     "bodies": 1564,
+     "aliases": 456,
+     "dormant": 0,
+     "before_filter": 2020,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2020,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 2020,
+     "largest": {
+      "action": [
+       2,
+       -1,
+       -1
+      ],
+      "total": 734
+     },
+     "projection_rows_verified": 36,
+     "projection_rows_reused": 204
+    }
+   },
+   {
+    "step": 5,
+    "requests": 552,
+    "products": [
+     {
+      "guards": 19,
+      "semantics": 2,
+      "scoped_expressions": 9,
+      "queries": 342
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 2788,
+     "bodies": 2092,
+     "aliases": 696,
+     "dormant": 0,
+     "before_filter": 2788,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2788,
+     "deferred": 0,
+     "selected": 552,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       4,
+       -1,
+       -1
+      ],
+      "total": 768
+     },
+     "projection_rows_verified": 54,
+     "projection_rows_reused": 312
+    }
+   },
+   {
+    "step": 6,
+    "requests": 1652,
+    "products": [
+     {
+      "guards": 17,
+      "semantics": 2,
+      "scoped_expressions": 43,
+      "queries": 1462
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 3888,
+     "bodies": 1934,
+     "aliases": 1954,
+     "dormant": 0,
+     "before_filter": 3888,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 3106,
+     "deferred": 782,
+     "selected": 1652,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 1652
+     },
+     "projection_rows_verified": 128,
+     "projection_rows_reused": 885
+    }
+   },
+   {
+    "step": 7,
+    "requests": 2260,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 69,
+      "queries": 2070
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 4496,
+     "bodies": 2124,
+     "aliases": 2372,
+     "dormant": 0,
+     "before_filter": 4496,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2846,
+     "deferred": 1650,
+     "selected": 2260,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 2260
+     },
+     "projection_rows_verified": 109,
+     "projection_rows_reused": 1100
+    }
+   },
+   {
+    "step": 8,
+    "requests": 1884,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 59,
+      "queries": 1770
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 4120,
+     "bodies": 1748,
+     "aliases": 2372,
+     "dormant": 0,
+     "before_filter": 4120,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2312,
+     "deferred": 1808,
+     "selected": 1884,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 1884
+     },
+     "projection_rows_verified": 109,
+     "projection_rows_reused": 1100
+    }
+   },
+   {
+    "step": 9,
+    "requests": 4518,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 141,
+      "queries": 4230
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 9978,
+     "bodies": 1866,
+     "aliases": 8112,
+     "dormant": 7502,
+     "before_filter": 17480,
+     "withdrawn": 0,
+     "selected_dormant": 6990,
+     "expanded": 6160,
+     "deferred": 3818,
+     "selected": 4518,
+     "other_candidates": 5460,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 4518
+     },
+     "projection_rows_verified": 698,
+     "projection_rows_reused": 7216
+    }
+   },
+   {
+    "step": 10,
+    "requests": 7514,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 240,
+      "queries": 7200
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 12786,
+     "bodies": 1720,
+     "aliases": 11066,
+     "dormant": 21302,
+     "before_filter": 34088,
+     "withdrawn": 0,
+     "selected_dormant": 20790,
+     "expanded": 6426,
+     "deferred": 6360,
+     "selected": 7514,
+     "other_candidates": 5272,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 7514
+     },
+     "projection_rows_verified": 1257,
+     "projection_rows_reused": 15042
+    }
+   },
+   {
+    "step": 11,
+    "requests": 6630,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 220,
+      "queries": 6600
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 11902,
+     "bodies": 1506,
+     "aliases": 10396,
+     "dormant": 21302,
+     "before_filter": 33204,
+     "withdrawn": 0,
+     "selected_dormant": 20790,
+     "expanded": 5272,
+     "deferred": 6630,
+     "selected": 6630,
+     "other_candidates": 5272,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 6630
+     },
+     "projection_rows_verified": 2146,
+     "projection_rows_reused": 13823
+    }
+   },
+   {
+    "step": 12,
+    "requests": 1792,
+    "products": [
+     {
+      "guards": 21,
+      "semantics": 2,
+      "scoped_expressions": 32,
+      "queries": 1344
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 15732,
+     "bodies": 1438,
+     "aliases": 14294,
+     "dormant": 33928,
+     "before_filter": 49660,
+     "withdrawn": 0,
+     "selected_dormant": 168,
+     "expanded": 5308,
+     "deferred": 10424,
+     "selected": 1792,
+     "other_candidates": 13940,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 10460
+     },
+     "projection_rows_verified": 2068,
+     "projection_rows_reused": 22156
+    }
+   },
+   {
+    "step": 13,
+    "requests": 4450,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 116,
+      "queries": 3480
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 13424,
+     "bodies": 1432,
+     "aliases": 11992,
+     "dormant": 20660,
+     "before_filter": 34084,
+     "withdrawn": 0,
+     "selected_dormant": 2280,
+     "expanded": 8176,
+     "deferred": 5248,
+     "selected": 4450,
+     "other_candidates": 8974,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 5494
+     },
+     "projection_rows_verified": 1426,
+     "projection_rows_reused": 15015
+    }
+   },
+   {
+    "step": 14,
+    "requests": 1792,
+    "products": [
+     {
+      "guards": 21,
+      "semantics": 2,
+      "scoped_expressions": 32,
+      "queries": 1344
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 12420,
+     "bodies": 1974,
+     "aliases": 10446,
+     "dormant": 21292,
+     "before_filter": 33712,
+     "withdrawn": 0,
+     "selected_dormant": 168,
+     "expanded": 5380,
+     "deferred": 7040,
+     "selected": 1792,
+     "other_candidates": 10628,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 5604
+     },
+     "projection_rows_verified": 1234,
+     "projection_rows_reused": 14728
+    }
+   },
+   {
+    "step": 15,
+    "requests": 4376,
+    "products": [
+     {
+      "guards": 16,
+      "semantics": 2,
+      "scoped_expressions": 116,
+      "queries": 3712
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 13018,
+     "bodies": 1872,
+     "aliases": 11146,
+     "dormant": 12868,
+     "before_filter": 25886,
+     "withdrawn": 0,
+     "selected_dormant": 1920,
+     "expanded": 8468,
+     "deferred": 4550,
+     "selected": 4376,
+     "other_candidates": 8642,
+     "largest": {
+      "action": [
+       3,
+       -1,
+       -1
+      ],
+      "total": 4376
+     },
+     "projection_rows_verified": 1060,
+     "projection_rows_reused": 11062
+    }
+   },
+   {
+    "step": 16,
+    "requests": 2812,
+    "products": [
+     {
+      "guards": 14,
+      "semantics": 2,
+      "scoped_expressions": 82,
+      "queries": 2296
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 11710,
+     "bodies": 1576,
+     "aliases": 10134,
+     "dormant": 13588,
+     "before_filter": 25298,
+     "withdrawn": 0,
+     "selected_dormant": 1680,
+     "expanded": 5420,
+     "deferred": 6290,
+     "selected": 2812,
+     "other_candidates": 8898,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 4026
+     },
+     "projection_rows_verified": 884,
+     "projection_rows_reused": 11062
+    }
+   },
+   {
+    "step": 17,
+    "requests": 4470,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 148,
+      "queries": 4440
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 25302,
+     "bodies": 1408,
+     "aliases": 23894,
+     "dormant": 38332,
+     "before_filter": 63634,
+     "withdrawn": 0,
+     "selected_dormant": 5880,
+     "expanded": 5712,
+     "deferred": 19590,
+     "selected": 4470,
+     "other_candidates": 20832,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 10636
+     },
+     "projection_rows_verified": 2239,
+     "projection_rows_reused": 28961
+    }
+   },
+   {
+    "step": 18,
+    "requests": 10636,
+    "products": [
+     {
+      "guards": 14,
+      "semantics": 2,
+      "scoped_expressions": 342,
+      "queries": 9576
+     },
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 20,
+      "queries": 600
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 30338,
+     "bodies": 2200,
+     "aliases": 28138,
+     "dormant": 44332,
+     "before_filter": 74670,
+     "withdrawn": 0,
+     "selected_dormant": 18500,
+     "expanded": 8096,
+     "deferred": 22242,
+     "selected": 10636,
+     "other_candidates": 19702,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 10636
+     },
+     "projection_rows_verified": 5056,
+     "projection_rows_reused": 31355
+    }
+   },
+   {
+    "step": 19,
+    "requests": 1876,
+    "products": [
+     {
+      "guards": 22,
+      "semantics": 2,
+      "scoped_expressions": 32,
+      "queries": 1408
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 21886,
+     "bodies": 1200,
+     "aliases": 20686,
+     "dormant": 30236,
+     "before_filter": 52122,
+     "withdrawn": 0,
+     "selected_dormant": 176,
+     "expanded": 3110,
+     "deferred": 18776,
+     "selected": 1876,
+     "other_candidates": 20010,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 8786
+     },
+     "projection_rows_verified": 3375,
+     "projection_rows_reused": 22196
+    }
+   },
+   {
+    "step": 20,
+    "requests": 2712,
+    "products": [
+     {
+      "guards": 12,
+      "semantics": 2,
+      "scoped_expressions": 96,
+      "queries": 2304
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 24824,
+     "bodies": 1754,
+     "aliases": 23070,
+     "dormant": 39788,
+     "before_filter": 64612,
+     "withdrawn": 0,
+     "selected_dormant": 1440,
+     "expanded": 5366,
+     "deferred": 19458,
+     "selected": 2712,
+     "other_candidates": 22112,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11112
+     },
+     "projection_rows_verified": 4009,
+     "projection_rows_reused": 27539
+    }
+   },
+   {
+    "step": 21,
+    "requests": 2648,
+    "products": [
+     {
+      "guards": 12,
+      "semantics": 2,
+      "scoped_expressions": 98,
+      "queries": 2352
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 24368,
+     "bodies": 1254,
+     "aliases": 23114,
+     "dormant": 40460,
+     "before_filter": 64828,
+     "withdrawn": 0,
+     "selected_dormant": 2112,
+     "expanded": 4310,
+     "deferred": 20058,
+     "selected": 2648,
+     "other_candidates": 21720,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11112
+     },
+     "projection_rows_verified": 4039,
+     "projection_rows_reused": 27869
+    }
+   },
+   {
+    "step": 22,
+    "requests": 12564,
+    "products": [
+     {
+      "guards": 8,
+      "semantics": 2,
+      "scoped_expressions": 702,
+      "queries": 11232
+     },
+     {
+      "guards": 9,
+      "semantics": 2,
+      "scoped_expressions": 22,
+      "queries": 396
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 27134,
+     "bodies": 2584,
+     "aliases": 24550,
+     "dormant": 46332,
+     "before_filter": 73466,
+     "withdrawn": 0,
+     "selected_dormant": 27972,
+     "expanded": 6788,
+     "deferred": 20346,
+     "selected": 12564,
+     "other_candidates": 14570,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 12564
+     },
+     "projection_rows_verified": 4513,
+     "projection_rows_reused": 31029
+    }
+   },
+   {
+    "step": 23,
+    "requests": 11750,
+    "products": [
+     {
+      "guards": 8,
+      "semantics": 2,
+      "scoped_expressions": 685,
+      "queries": 10960
+     },
+     {
+      "guards": 9,
+      "semantics": 2,
+      "scoped_expressions": 22,
+      "queries": 396
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 27422,
+     "bodies": 1752,
+     "aliases": 25670,
+     "dormant": 40124,
+     "before_filter": 67546,
+     "withdrawn": 0,
+     "selected_dormant": 19460,
+     "expanded": 4164,
+     "deferred": 23258,
+     "selected": 11750,
+     "other_candidates": 15672,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11750
+     },
+     "projection_rows_verified": 4206,
+     "projection_rows_reused": 28808
+    }
+   },
+   {
+    "step": 24,
+    "requests": 11428,
+    "products": [
+     {
+      "guards": 8,
+      "semantics": 2,
+      "scoped_expressions": 685,
+      "queries": 10960
+     },
+     {
+      "guards": 9,
+      "semantics": 2,
+      "scoped_expressions": 22,
+      "queries": 396
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 27100,
+     "bodies": 1550,
+     "aliases": 25550,
+     "dormant": 39932,
+     "before_filter": 67032,
+     "withdrawn": 0,
+     "selected_dormant": 19268,
+     "expanded": 3550,
+     "deferred": 23550,
+     "selected": 11428,
+     "other_candidates": 15672,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11428
+     },
+     "projection_rows_verified": 4646,
+     "projection_rows_reused": 28222
+    }
+   }
+  ],
+  "unknown_withdrawals": []
+ },
+ "first-cost": {
+  "manifest": "c7e299a6f61a130b2b4aff969f2c8b40d4c855926ca325f75291fd4e823021e2",
+  "counts": {
+   "candidates": 96,
+   "total": 366542,
+   "bodies": 38174,
+   "aliases": 328368,
+   "dormant": 471978,
+   "before_filter": 838520,
+   "withdrawn": 0,
+   "selected_dormant": 149594,
+   "expanded": 109236,
+   "deferred": 257306,
+   "selected": 108012,
+   "other_candidates": 258530,
+   "projection_rows_verified": 45444,
+   "projection_rows_reused": 356670,
+   "product_rows": 100566
+  },
+  "selected_families": {
+   "count": 100566,
+   "measurement": 4498,
+   "translation": 2948
+  },
+  "steps": [
+   {
+    "step": 1,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 0,
+     "bodies": 0,
+     "aliases": 0,
+     "dormant": 0,
+     "before_filter": 0,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 0,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 0,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 0
+     },
+     "projection_rows_verified": 0,
+     "projection_rows_reused": 0
+    }
+   },
+   {
+    "step": 2,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 552,
+     "bodies": 552,
+     "aliases": 0,
+     "dormant": 0,
+     "before_filter": 552,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 552,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 552,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 552
+     },
+     "projection_rows_verified": 0,
+     "projection_rows_reused": 0
+    }
+   },
+   {
+    "step": 3,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 1286,
+     "bodies": 1070,
+     "aliases": 216,
+     "dormant": 0,
+     "before_filter": 1286,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 1286,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 1286,
+     "largest": {
+      "action": [
+       2,
+       -1,
+       -1
+      ],
+      "total": 734
+     },
+     "projection_rows_verified": 18,
+     "projection_rows_reused": 96
+    }
+   },
+   {
+    "step": 4,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 2020,
+     "bodies": 1564,
+     "aliases": 456,
+     "dormant": 0,
+     "before_filter": 2020,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2020,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 2020,
+     "largest": {
+      "action": [
+       2,
+       -1,
+       -1
+      ],
+      "total": 734
+     },
+     "projection_rows_verified": 36,
+     "projection_rows_reused": 204
+    }
+   },
+   {
+    "step": 5,
+    "requests": 552,
+    "products": [
+     {
+      "guards": 19,
+      "semantics": 2,
+      "scoped_expressions": 9,
+      "queries": 342
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 2788,
+     "bodies": 2092,
+     "aliases": 696,
+     "dormant": 0,
+     "before_filter": 2788,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2788,
+     "deferred": 0,
+     "selected": 552,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       4,
+       -1,
+       -1
+      ],
+      "total": 768
+     },
+     "projection_rows_verified": 54,
+     "projection_rows_reused": 312
+    }
+   },
+   {
+    "step": 6,
+    "requests": 1788,
+    "products": [
+     {
+      "guards": 17,
+      "semantics": 2,
+      "scoped_expressions": 47,
+      "queries": 1598
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 4024,
+     "bodies": 1934,
+     "aliases": 2090,
+     "dormant": 0,
+     "before_filter": 4024,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 3106,
+     "deferred": 918,
+     "selected": 1788,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 1788
+     },
+     "projection_rows_verified": 136,
+     "projection_rows_reused": 945
+    }
+   },
+   {
+    "step": 7,
+    "requests": 2620,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 81,
+      "queries": 2430
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 4856,
+     "bodies": 2124,
+     "aliases": 2732,
+     "dormant": 0,
+     "before_filter": 4856,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2846,
+     "deferred": 2010,
+     "selected": 2620,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 2620
+     },
+     "projection_rows_verified": 121,
+     "projection_rows_reused": 1268
+    }
+   },
+   {
+    "step": 8,
+    "requests": 2364,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 75,
+      "queries": 2250
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 4600,
+     "bodies": 1748,
+     "aliases": 2852,
+     "dormant": 0,
+     "before_filter": 4600,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2312,
+     "deferred": 2288,
+     "selected": 2364,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 2364
+     },
+     "projection_rows_verified": 125,
+     "projection_rows_reused": 1324
+    }
+   },
+   {
+    "step": 9,
+    "requests": 5238,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 165,
+      "queries": 4950
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 10698,
+     "bodies": 1870,
+     "aliases": 8828,
+     "dormant": 7502,
+     "before_filter": 18200,
+     "withdrawn": 0,
+     "selected_dormant": 6990,
+     "expanded": 6400,
+     "deferred": 4298,
+     "selected": 5238,
+     "other_candidates": 5460,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 5238
+     },
+     "projection_rows_verified": 722,
+     "projection_rows_reused": 7552
+    }
+   },
+   {
+    "step": 10,
+    "requests": 8414,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 270,
+      "queries": 8100
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 13686,
+     "bodies": 1720,
+     "aliases": 11966,
+     "dormant": 21302,
+     "before_filter": 34988,
+     "withdrawn": 0,
+     "selected_dormant": 20790,
+     "expanded": 6426,
+     "deferred": 7260,
+     "selected": 8414,
+     "other_candidates": 5272,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 8414
+     },
+     "projection_rows_verified": 1287,
+     "projection_rows_reused": 15462
+    }
+   },
+   {
+    "step": 11,
+    "requests": 7710,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 256,
+      "queries": 7680
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 12982,
+     "bodies": 1506,
+     "aliases": 11476,
+     "dormant": 21302,
+     "before_filter": 34284,
+     "withdrawn": 0,
+     "selected_dormant": 20790,
+     "expanded": 5272,
+     "deferred": 7710,
+     "selected": 7710,
+     "other_candidates": 5272,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 7710
+     },
+     "projection_rows_verified": 2218,
+     "projection_rows_reused": 14291
+    }
+   },
+   {
+    "step": 12,
+    "requests": 1792,
+    "products": [
+     {
+      "guards": 21,
+      "semantics": 2,
+      "scoped_expressions": 32,
+      "queries": 1344
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 17524,
+     "bodies": 1438,
+     "aliases": 16086,
+     "dormant": 33928,
+     "before_filter": 51452,
+     "withdrawn": 0,
+     "selected_dormant": 168,
+     "expanded": 5308,
+     "deferred": 12216,
+     "selected": 1792,
+     "other_candidates": 15732,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 12252
+     },
+     "projection_rows_verified": 2132,
+     "projection_rows_reused": 22988
+    }
+   },
+   {
+    "step": 13,
+    "requests": 4630,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 122,
+      "queries": 3660
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 14388,
+     "bodies": 1432,
+     "aliases": 12956,
+     "dormant": 20660,
+     "before_filter": 35048,
+     "withdrawn": 0,
+     "selected_dormant": 2280,
+     "expanded": 8356,
+     "deferred": 6032,
+     "selected": 4630,
+     "other_candidates": 9758,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 6278
+     },
+     "projection_rows_verified": 1466,
+     "projection_rows_reused": 15457
+    }
+   },
+   {
+    "step": 14,
+    "requests": 1792,
+    "products": [
+     {
+      "guards": 21,
+      "semantics": 2,
+      "scoped_expressions": 32,
+      "queries": 1344
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 13652,
+     "bodies": 1974,
+     "aliases": 11678,
+     "dormant": 21292,
+     "before_filter": 34944,
+     "withdrawn": 0,
+     "selected_dormant": 168,
+     "expanded": 5380,
+     "deferred": 8272,
+     "selected": 1792,
+     "other_candidates": 11860,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 6388
+     },
+     "projection_rows_verified": 1278,
+     "projection_rows_reused": 15300
+    }
+   },
+   {
+    "step": 15,
+    "requests": 4504,
+    "products": [
+     {
+      "guards": 16,
+      "semantics": 2,
+      "scoped_expressions": 120,
+      "queries": 3840
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 14546,
+     "bodies": 1872,
+     "aliases": 12674,
+     "dormant": 12868,
+     "before_filter": 27414,
+     "withdrawn": 0,
+     "selected_dormant": 1920,
+     "expanded": 8876,
+     "deferred": 5670,
+     "selected": 4504,
+     "other_candidates": 10042,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 5090
+     },
+     "projection_rows_verified": 1118,
+     "projection_rows_reused": 11768
+    }
+   },
+   {
+    "step": 16,
+    "requests": 3148,
+    "products": [
+     {
+      "guards": 14,
+      "semantics": 2,
+      "scoped_expressions": 94,
+      "queries": 2632
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 13650,
+     "bodies": 1576,
+     "aliases": 12074,
+     "dormant": 13588,
+     "before_filter": 27238,
+     "withdrawn": 0,
+     "selected_dormant": 1680,
+     "expanded": 5700,
+     "deferred": 7950,
+     "selected": 3148,
+     "other_candidates": 10502,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 5090
+     },
+     "projection_rows_verified": 952,
+     "projection_rows_reused": 11964
+    }
+   },
+   {
+    "step": 17,
+    "requests": 5190,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 172,
+      "queries": 5160
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 27982,
+     "bodies": 1408,
+     "aliases": 26574,
+     "dormant": 38332,
+     "before_filter": 66314,
+     "withdrawn": 0,
+     "selected_dormant": 5880,
+     "expanded": 6384,
+     "deferred": 21598,
+     "selected": 5190,
+     "other_candidates": 22792,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11420
+     },
+     "projection_rows_verified": 2333,
+     "projection_rows_reused": 30207
+    }
+   },
+   {
+    "step": 18,
+    "requests": 11420,
+    "products": [
+     {
+      "guards": 14,
+      "semantics": 2,
+      "scoped_expressions": 370,
+      "queries": 10360
+     },
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 20,
+      "queries": 600
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 33618,
+     "bodies": 2200,
+     "aliases": 31418,
+     "dormant": 44332,
+     "before_filter": 77950,
+     "withdrawn": 0,
+     "selected_dormant": 18500,
+     "expanded": 8680,
+     "deferred": 24938,
+     "selected": 11420,
+     "other_candidates": 22198,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11420
+     },
+     "projection_rows_verified": 5284,
+     "projection_rows_reused": 32767
+    }
+   },
+   {
+    "step": 19,
+    "requests": 1876,
+    "products": [
+     {
+      "guards": 22,
+      "semantics": 2,
+      "scoped_expressions": 32,
+      "queries": 1408
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 24742,
+     "bodies": 1200,
+     "aliases": 23542,
+     "dormant": 30236,
+     "before_filter": 54978,
+     "withdrawn": 0,
+     "selected_dormant": 176,
+     "expanded": 3302,
+     "deferred": 21440,
+     "selected": 1876,
+     "other_candidates": 22866,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 9746
+     },
+     "projection_rows_verified": 3567,
+     "projection_rows_reused": 23432
+    }
+   },
+   {
+    "step": 20,
+    "requests": 2808,
+    "products": [
+     {
+      "guards": 12,
+      "semantics": 2,
+      "scoped_expressions": 100,
+      "queries": 2400
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 27656,
+     "bodies": 1754,
+     "aliases": 25902,
+     "dormant": 39788,
+     "before_filter": 67444,
+     "withdrawn": 0,
+     "selected_dormant": 1440,
+     "expanded": 5366,
+     "deferred": 22290,
+     "selected": 2808,
+     "other_candidates": 24848,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 12232
+     },
+     "projection_rows_verified": 4195,
+     "projection_rows_reused": 28769
+    }
+   },
+   {
+    "step": 21,
+    "requests": 2936,
+    "products": [
+     {
+      "guards": 12,
+      "semantics": 2,
+      "scoped_expressions": 110,
+      "queries": 2640
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 27392,
+     "bodies": 1254,
+     "aliases": 26138,
+     "dormant": 40460,
+     "before_filter": 67852,
+     "withdrawn": 0,
+     "selected_dormant": 2112,
+     "expanded": 4310,
+     "deferred": 23082,
+     "selected": 2936,
+     "other_candidates": 24456,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 12232
+     },
+     "projection_rows_verified": 4233,
+     "projection_rows_reused": 29187
+    }
+   },
+   {
+    "step": 22,
+    "requests": 13748,
+    "products": [
+     {
+      "guards": 8,
+      "semantics": 2,
+      "scoped_expressions": 776,
+      "queries": 12416
+     },
+     {
+      "guards": 9,
+      "semantics": 2,
+      "scoped_expressions": 22,
+      "queries": 396
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 30954,
+     "bodies": 2584,
+     "aliases": 28370,
+     "dormant": 46332,
+     "before_filter": 77286,
+     "withdrawn": 0,
+     "selected_dormant": 27972,
+     "expanded": 6788,
+     "deferred": 24166,
+     "selected": 13748,
+     "other_candidates": 17206,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 13748
+     },
+     "projection_rows_verified": 4757,
+     "projection_rows_reused": 32695
+    }
+   },
+   {
+    "step": 23,
+    "requests": 12838,
+    "products": [
+     {
+      "guards": 8,
+      "semantics": 2,
+      "scoped_expressions": 753,
+      "queries": 12048
+     },
+     {
+      "guards": 9,
+      "semantics": 2,
+      "scoped_expressions": 22,
+      "queries": 396
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 31570,
+     "bodies": 1752,
+     "aliases": 29818,
+     "dormant": 40124,
+     "before_filter": 71694,
+     "withdrawn": 0,
+     "selected_dormant": 19460,
+     "expanded": 4228,
+     "deferred": 27342,
+     "selected": 12838,
+     "other_candidates": 18732,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 12838
+     },
+     "projection_rows_verified": 4470,
+     "projection_rows_reused": 30618
+    }
+   },
+   {
+    "step": 24,
+    "requests": 12644,
+    "products": [
+     {
+      "guards": 8,
+      "semantics": 2,
+      "scoped_expressions": 761,
+      "queries": 12176
+     },
+     {
+      "guards": 9,
+      "semantics": 2,
+      "scoped_expressions": 22,
+      "queries": 396
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 31376,
+     "bodies": 1550,
+     "aliases": 29826,
+     "dormant": 39932,
+     "before_filter": 71308,
+     "withdrawn": 0,
+     "selected_dormant": 19268,
+     "expanded": 3550,
+     "deferred": 27826,
+     "selected": 12644,
+     "other_candidates": 18732,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 12644
+     },
+     "projection_rows_verified": 4942,
+     "projection_rows_reused": 30064
+    }
+   }
+  ],
+  "unknown_withdrawals": []
+ },
+ "revised-cost": {
+  "manifest": "35769ac7af2f53e234faf52e55236a762278c85e4f7668aa6f4a1b21a93560a0",
+  "counts": {
+   "candidates": 96,
+   "total": 349750,
+   "bodies": 38174,
+   "aliases": 311576,
+   "dormant": 471978,
+   "before_filter": 821728,
+   "withdrawn": 0,
+   "selected_dormant": 149594,
+   "expanded": 107840,
+   "deferred": 241910,
+   "selected": 103680,
+   "other_candidates": 246070,
+   "projection_rows_verified": 44516,
+   "projection_rows_reused": 349202,
+   "product_rows": 96234
+  },
+  "selected_families": {
+   "count": 96234,
+   "measurement": 4498,
+   "translation": 2948
+  },
+  "steps": [
+   {
+    "step": 1,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 0,
+     "bodies": 0,
+     "aliases": 0,
+     "dormant": 0,
+     "before_filter": 0,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 0,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 0,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 0
+     },
+     "projection_rows_verified": 0,
+     "projection_rows_reused": 0
+    }
+   },
+   {
+    "step": 2,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 552,
+     "bodies": 552,
+     "aliases": 0,
+     "dormant": 0,
+     "before_filter": 552,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 552,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 552,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 552
+     },
+     "projection_rows_verified": 0,
+     "projection_rows_reused": 0
+    }
+   },
+   {
+    "step": 3,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 1286,
+     "bodies": 1070,
+     "aliases": 216,
+     "dormant": 0,
+     "before_filter": 1286,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 1286,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 1286,
+     "largest": {
+      "action": [
+       2,
+       -1,
+       -1
+      ],
+      "total": 734
+     },
+     "projection_rows_verified": 18,
+     "projection_rows_reused": 96
+    }
+   },
+   {
+    "step": 4,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 2020,
+     "bodies": 1564,
+     "aliases": 456,
+     "dormant": 0,
+     "before_filter": 2020,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2020,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 2020,
+     "largest": {
+      "action": [
+       2,
+       -1,
+       -1
+      ],
+      "total": 734
+     },
+     "projection_rows_verified": 36,
+     "projection_rows_reused": 204
+    }
+   },
+   {
+    "step": 5,
+    "requests": 552,
+    "products": [
+     {
+      "guards": 19,
+      "semantics": 2,
+      "scoped_expressions": 9,
+      "queries": 342
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 2788,
+     "bodies": 2092,
+     "aliases": 696,
+     "dormant": 0,
+     "before_filter": 2788,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2788,
+     "deferred": 0,
+     "selected": 552,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       4,
+       -1,
+       -1
+      ],
+      "total": 768
+     },
+     "projection_rows_verified": 54,
+     "projection_rows_reused": 312
+    }
+   },
+   {
+    "step": 6,
+    "requests": 1652,
+    "products": [
+     {
+      "guards": 17,
+      "semantics": 2,
+      "scoped_expressions": 43,
+      "queries": 1462
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 3888,
+     "bodies": 1934,
+     "aliases": 1954,
+     "dormant": 0,
+     "before_filter": 3888,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 3106,
+     "deferred": 782,
+     "selected": 1652,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 1652
+     },
+     "projection_rows_verified": 128,
+     "projection_rows_reused": 885
+    }
+   },
+   {
+    "step": 7,
+    "requests": 2260,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 69,
+      "queries": 2070
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 4496,
+     "bodies": 2124,
+     "aliases": 2372,
+     "dormant": 0,
+     "before_filter": 4496,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2846,
+     "deferred": 1650,
+     "selected": 2260,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 2260
+     },
+     "projection_rows_verified": 109,
+     "projection_rows_reused": 1100
+    }
+   },
+   {
+    "step": 8,
+    "requests": 1884,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 59,
+      "queries": 1770
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 4120,
+     "bodies": 1748,
+     "aliases": 2372,
+     "dormant": 0,
+     "before_filter": 4120,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2312,
+     "deferred": 1808,
+     "selected": 1884,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 1884
+     },
+     "projection_rows_verified": 109,
+     "projection_rows_reused": 1100
+    }
+   },
+   {
+    "step": 9,
+    "requests": 5238,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 165,
+      "queries": 4950
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 10698,
+     "bodies": 1870,
+     "aliases": 8828,
+     "dormant": 7502,
+     "before_filter": 18200,
+     "withdrawn": 0,
+     "selected_dormant": 6990,
+     "expanded": 6400,
+     "deferred": 4298,
+     "selected": 5238,
+     "other_candidates": 5460,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 5238
+     },
+     "projection_rows_verified": 722,
+     "projection_rows_reused": 7552
+    }
+   },
+   {
+    "step": 10,
+    "requests": 8234,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 264,
+      "queries": 7920
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 13506,
+     "bodies": 1720,
+     "aliases": 11786,
+     "dormant": 21302,
+     "before_filter": 34808,
+     "withdrawn": 0,
+     "selected_dormant": 20790,
+     "expanded": 6426,
+     "deferred": 7080,
+     "selected": 8234,
+     "other_candidates": 5272,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 8234
+     },
+     "projection_rows_verified": 1281,
+     "projection_rows_reused": 15378
+    }
+   },
+   {
+    "step": 11,
+    "requests": 7350,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 244,
+      "queries": 7320
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 12622,
+     "bodies": 1506,
+     "aliases": 11116,
+     "dormant": 21302,
+     "before_filter": 33924,
+     "withdrawn": 0,
+     "selected_dormant": 20790,
+     "expanded": 5272,
+     "deferred": 7350,
+     "selected": 7350,
+     "other_candidates": 5272,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 7350
+     },
+     "projection_rows_verified": 2194,
+     "projection_rows_reused": 14135
+    }
+   },
+   {
+    "step": 12,
+    "requests": 1792,
+    "products": [
+     {
+      "guards": 21,
+      "semantics": 2,
+      "scoped_expressions": 32,
+      "queries": 1344
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 16852,
+     "bodies": 1438,
+     "aliases": 15414,
+     "dormant": 33928,
+     "before_filter": 50780,
+     "withdrawn": 0,
+     "selected_dormant": 168,
+     "expanded": 5308,
+     "deferred": 11544,
+     "selected": 1792,
+     "other_candidates": 15060,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11580
+     },
+     "projection_rows_verified": 2108,
+     "projection_rows_reused": 22676
+    }
+   },
+   {
+    "step": 13,
+    "requests": 4450,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 116,
+      "queries": 3480
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 13872,
+     "bodies": 1432,
+     "aliases": 12440,
+     "dormant": 20660,
+     "before_filter": 34532,
+     "withdrawn": 0,
+     "selected_dormant": 2280,
+     "expanded": 8176,
+     "deferred": 5696,
+     "selected": 4450,
+     "other_candidates": 9422,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 5942
+     },
+     "projection_rows_verified": 1442,
+     "projection_rows_reused": 15223
+    }
+   },
+   {
+    "step": 14,
+    "requests": 1792,
+    "products": [
+     {
+      "guards": 21,
+      "semantics": 2,
+      "scoped_expressions": 32,
+      "queries": 1344
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 12868,
+     "bodies": 1974,
+     "aliases": 10894,
+     "dormant": 21292,
+     "before_filter": 34160,
+     "withdrawn": 0,
+     "selected_dormant": 168,
+     "expanded": 5380,
+     "deferred": 7488,
+     "selected": 1792,
+     "other_candidates": 11076,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 6052
+     },
+     "projection_rows_verified": 1250,
+     "projection_rows_reused": 14936
+    }
+   },
+   {
+    "step": 15,
+    "requests": 4376,
+    "products": [
+     {
+      "guards": 16,
+      "semantics": 2,
+      "scoped_expressions": 116,
+      "queries": 3712
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 13746,
+     "bodies": 1872,
+     "aliases": 11874,
+     "dormant": 12868,
+     "before_filter": 26614,
+     "withdrawn": 0,
+     "selected_dormant": 1920,
+     "expanded": 8468,
+     "deferred": 5278,
+     "selected": 4376,
+     "other_candidates": 9370,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 4754
+     },
+     "projection_rows_verified": 1086,
+     "projection_rows_reused": 11400
+    }
+   },
+   {
+    "step": 16,
+    "requests": 2812,
+    "products": [
+     {
+      "guards": 14,
+      "semantics": 2,
+      "scoped_expressions": 82,
+      "queries": 2296
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 12438,
+     "bodies": 1576,
+     "aliases": 10862,
+     "dormant": 13588,
+     "before_filter": 26026,
+     "withdrawn": 0,
+     "selected_dormant": 1680,
+     "expanded": 5420,
+     "deferred": 7018,
+     "selected": 2812,
+     "other_candidates": 9626,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 4754
+     },
+     "projection_rows_verified": 910,
+     "projection_rows_reused": 11400
+    }
+   },
+   {
+    "step": 17,
+    "requests": 4890,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 162,
+      "queries": 4860
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 27402,
+     "bodies": 1408,
+     "aliases": 25994,
+     "dormant": 38332,
+     "before_filter": 65734,
+     "withdrawn": 0,
+     "selected_dormant": 5880,
+     "expanded": 6216,
+     "deferred": 21186,
+     "selected": 4890,
+     "other_candidates": 22512,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11308
+     },
+     "projection_rows_verified": 2313,
+     "projection_rows_reused": 29937
+    }
+   },
+   {
+    "step": 18,
+    "requests": 11308,
+    "products": [
+     {
+      "guards": 14,
+      "semantics": 2,
+      "scoped_expressions": 366,
+      "queries": 10248
+     },
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 20,
+      "queries": 600
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 32442,
+     "bodies": 2200,
+     "aliases": 30242,
+     "dormant": 44332,
+     "before_filter": 76774,
+     "withdrawn": 0,
+     "selected_dormant": 18500,
+     "expanded": 8320,
+     "deferred": 24122,
+     "selected": 11308,
+     "other_candidates": 21134,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11308
+     },
+     "projection_rows_verified": 5204,
+     "projection_rows_reused": 32259
+    }
+   },
+   {
+    "step": 19,
+    "requests": 1876,
+    "products": [
+     {
+      "guards": 22,
+      "semantics": 2,
+      "scoped_expressions": 32,
+      "queries": 1408
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 23678,
+     "bodies": 1200,
+     "aliases": 22478,
+     "dormant": 30236,
+     "before_filter": 53914,
+     "withdrawn": 0,
+     "selected_dormant": 176,
+     "expanded": 3302,
+     "deferred": 20376,
+     "selected": 1876,
+     "other_candidates": 21802,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 9554
+     },
+     "projection_rows_verified": 3495,
+     "projection_rows_reused": 22972
+    }
+   },
+   {
+    "step": 20,
+    "requests": 2712,
+    "products": [
+     {
+      "guards": 12,
+      "semantics": 2,
+      "scoped_expressions": 96,
+      "queries": 2304
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 26512,
+     "bodies": 1754,
+     "aliases": 24758,
+     "dormant": 39788,
+     "before_filter": 66300,
+     "withdrawn": 0,
+     "selected_dormant": 1440,
+     "expanded": 5366,
+     "deferred": 21146,
+     "selected": 2712,
+     "other_candidates": 23800,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11944
+     },
+     "projection_rows_verified": 4121,
+     "projection_rows_reused": 28271
+    }
+   },
+   {
+    "step": 21,
+    "requests": 2648,
+    "products": [
+     {
+      "guards": 12,
+      "semantics": 2,
+      "scoped_expressions": 98,
+      "queries": 2352
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 26056,
+     "bodies": 1254,
+     "aliases": 24802,
+     "dormant": 40460,
+     "before_filter": 66516,
+     "withdrawn": 0,
+     "selected_dormant": 2112,
+     "expanded": 4310,
+     "deferred": 21746,
+     "selected": 2648,
+     "other_candidates": 23408,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11944
+     },
+     "projection_rows_verified": 4151,
+     "projection_rows_reused": 28601
+    }
+   },
+   {
+    "step": 22,
+    "requests": 13428,
+    "products": [
+     {
+      "guards": 8,
+      "semantics": 2,
+      "scoped_expressions": 756,
+      "queries": 12096
+     },
+     {
+      "guards": 9,
+      "semantics": 2,
+      "scoped_expressions": 22,
+      "queries": 396
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 29202,
+     "bodies": 2584,
+     "aliases": 26618,
+     "dormant": 46332,
+     "before_filter": 75534,
+     "withdrawn": 0,
+     "selected_dormant": 27972,
+     "expanded": 6788,
+     "deferred": 22414,
+     "selected": 13428,
+     "other_candidates": 15774,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 13428
+     },
+     "projection_rows_verified": 4651,
+     "projection_rows_reused": 31925
+    }
+   },
+   {
+    "step": 23,
+    "requests": 12422,
+    "products": [
+     {
+      "guards": 8,
+      "semantics": 2,
+      "scoped_expressions": 727,
+      "queries": 11632
+     },
+     {
+      "guards": 9,
+      "semantics": 2,
+      "scoped_expressions": 22,
+      "queries": 396
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 29562,
+     "bodies": 1752,
+     "aliases": 27810,
+     "dormant": 40124,
+     "before_filter": 69686,
+     "withdrawn": 0,
+     "selected_dormant": 19460,
+     "expanded": 4228,
+     "deferred": 25334,
+     "selected": 12422,
+     "other_candidates": 17140,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 12422
+     },
+     "projection_rows_verified": 4348,
+     "projection_rows_reused": 29736
+    }
+   },
+   {
+    "step": 24,
+    "requests": 12004,
+    "products": [
+     {
+      "guards": 8,
+      "semantics": 2,
+      "scoped_expressions": 721,
+      "queries": 11536
+     },
+     {
+      "guards": 9,
+      "semantics": 2,
+      "scoped_expressions": 22,
+      "queries": 396
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 29144,
+     "bodies": 1550,
+     "aliases": 27594,
+     "dormant": 39932,
+     "before_filter": 69076,
+     "withdrawn": 0,
+     "selected_dormant": 19268,
+     "expanded": 3550,
+     "deferred": 25594,
+     "selected": 12004,
+     "other_candidates": 17140,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 12004
+     },
+     "projection_rows_verified": 4786,
+     "projection_rows_reused": 29104
+    }
+   }
+  ],
+  "unknown_withdrawals": []
+ },
+ "full-cost": {
+  "manifest": "5437d07a8d35dabb0231e057130ae1befd65be87844bec553be3ff4561d1cb7c",
+  "counts": {
+   "candidates": 96,
+   "total": 349750,
+   "bodies": 38174,
+   "aliases": 311576,
+   "dormant": 471978,
+   "before_filter": 821728,
+   "withdrawn": 0,
+   "selected_dormant": 149594,
+   "expanded": 107840,
+   "deferred": 241910,
+   "selected": 103680,
+   "other_candidates": 246070,
+   "projection_rows_verified": 44516,
+   "projection_rows_reused": 349202,
+   "product_rows": 96234
+  },
+  "selected_families": {
+   "count": 96234,
+   "measurement": 4498,
+   "translation": 2948
+  },
+  "steps": [
+   {
+    "step": 1,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 0,
+     "bodies": 0,
+     "aliases": 0,
+     "dormant": 0,
+     "before_filter": 0,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 0,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 0,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 0
+     },
+     "projection_rows_verified": 0,
+     "projection_rows_reused": 0
+    }
+   },
+   {
+    "step": 2,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 552,
+     "bodies": 552,
+     "aliases": 0,
+     "dormant": 0,
+     "before_filter": 552,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 552,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 552,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 552
+     },
+     "projection_rows_verified": 0,
+     "projection_rows_reused": 0
+    }
+   },
+   {
+    "step": 3,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 1286,
+     "bodies": 1070,
+     "aliases": 216,
+     "dormant": 0,
+     "before_filter": 1286,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 1286,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 1286,
+     "largest": {
+      "action": [
+       2,
+       -1,
+       -1
+      ],
+      "total": 734
+     },
+     "projection_rows_verified": 18,
+     "projection_rows_reused": 96
+    }
+   },
+   {
+    "step": 4,
+    "requests": 0,
+    "products": [],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 2020,
+     "bodies": 1564,
+     "aliases": 456,
+     "dormant": 0,
+     "before_filter": 2020,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2020,
+     "deferred": 0,
+     "selected": 0,
+     "other_candidates": 2020,
+     "largest": {
+      "action": [
+       2,
+       -1,
+       -1
+      ],
+      "total": 734
+     },
+     "projection_rows_verified": 36,
+     "projection_rows_reused": 204
+    }
+   },
+   {
+    "step": 5,
+    "requests": 552,
+    "products": [
+     {
+      "guards": 19,
+      "semantics": 2,
+      "scoped_expressions": 9,
+      "queries": 342
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 2788,
+     "bodies": 2092,
+     "aliases": 696,
+     "dormant": 0,
+     "before_filter": 2788,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2788,
+     "deferred": 0,
+     "selected": 552,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       4,
+       -1,
+       -1
+      ],
+      "total": 768
+     },
+     "projection_rows_verified": 54,
+     "projection_rows_reused": 312
+    }
+   },
+   {
+    "step": 6,
+    "requests": 1652,
+    "products": [
+     {
+      "guards": 17,
+      "semantics": 2,
+      "scoped_expressions": 43,
+      "queries": 1462
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 3888,
+     "bodies": 1934,
+     "aliases": 1954,
+     "dormant": 0,
+     "before_filter": 3888,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 3106,
+     "deferred": 782,
+     "selected": 1652,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 1652
+     },
+     "projection_rows_verified": 128,
+     "projection_rows_reused": 885
+    }
+   },
+   {
+    "step": 7,
+    "requests": 2260,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 69,
+      "queries": 2070
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 4496,
+     "bodies": 2124,
+     "aliases": 2372,
+     "dormant": 0,
+     "before_filter": 4496,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2846,
+     "deferred": 1650,
+     "selected": 2260,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 2260
+     },
+     "projection_rows_verified": 109,
+     "projection_rows_reused": 1100
+    }
+   },
+   {
+    "step": 8,
+    "requests": 1884,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 59,
+      "queries": 1770
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 4120,
+     "bodies": 1748,
+     "aliases": 2372,
+     "dormant": 0,
+     "before_filter": 4120,
+     "withdrawn": 0,
+     "selected_dormant": 0,
+     "expanded": 2312,
+     "deferred": 1808,
+     "selected": 1884,
+     "other_candidates": 2236,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 1884
+     },
+     "projection_rows_verified": 109,
+     "projection_rows_reused": 1100
+    }
+   },
+   {
+    "step": 9,
+    "requests": 5238,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 165,
+      "queries": 4950
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 10698,
+     "bodies": 1870,
+     "aliases": 8828,
+     "dormant": 7502,
+     "before_filter": 18200,
+     "withdrawn": 0,
+     "selected_dormant": 6990,
+     "expanded": 6400,
+     "deferred": 4298,
+     "selected": 5238,
+     "other_candidates": 5460,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 5238
+     },
+     "projection_rows_verified": 722,
+     "projection_rows_reused": 7552
+    }
+   },
+   {
+    "step": 10,
+    "requests": 8234,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 264,
+      "queries": 7920
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 13506,
+     "bodies": 1720,
+     "aliases": 11786,
+     "dormant": 21302,
+     "before_filter": 34808,
+     "withdrawn": 0,
+     "selected_dormant": 20790,
+     "expanded": 6426,
+     "deferred": 7080,
+     "selected": 8234,
+     "other_candidates": 5272,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 8234
+     },
+     "projection_rows_verified": 1281,
+     "projection_rows_reused": 15378
+    }
+   },
+   {
+    "step": 11,
+    "requests": 7350,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 244,
+      "queries": 7320
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 12622,
+     "bodies": 1506,
+     "aliases": 11116,
+     "dormant": 21302,
+     "before_filter": 33924,
+     "withdrawn": 0,
+     "selected_dormant": 20790,
+     "expanded": 5272,
+     "deferred": 7350,
+     "selected": 7350,
+     "other_candidates": 5272,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 7350
+     },
+     "projection_rows_verified": 2194,
+     "projection_rows_reused": 14135
+    }
+   },
+   {
+    "step": 12,
+    "requests": 1792,
+    "products": [
+     {
+      "guards": 21,
+      "semantics": 2,
+      "scoped_expressions": 32,
+      "queries": 1344
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 16852,
+     "bodies": 1438,
+     "aliases": 15414,
+     "dormant": 33928,
+     "before_filter": 50780,
+     "withdrawn": 0,
+     "selected_dormant": 168,
+     "expanded": 5308,
+     "deferred": 11544,
+     "selected": 1792,
+     "other_candidates": 15060,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11580
+     },
+     "projection_rows_verified": 2108,
+     "projection_rows_reused": 22676
+    }
+   },
+   {
+    "step": 13,
+    "requests": 4450,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 116,
+      "queries": 3480
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 13872,
+     "bodies": 1432,
+     "aliases": 12440,
+     "dormant": 20660,
+     "before_filter": 34532,
+     "withdrawn": 0,
+     "selected_dormant": 2280,
+     "expanded": 8176,
+     "deferred": 5696,
+     "selected": 4450,
+     "other_candidates": 9422,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 5942
+     },
+     "projection_rows_verified": 1442,
+     "projection_rows_reused": 15223
+    }
+   },
+   {
+    "step": 14,
+    "requests": 1792,
+    "products": [
+     {
+      "guards": 21,
+      "semantics": 2,
+      "scoped_expressions": 32,
+      "queries": 1344
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 12868,
+     "bodies": 1974,
+     "aliases": 10894,
+     "dormant": 21292,
+     "before_filter": 34160,
+     "withdrawn": 0,
+     "selected_dormant": 168,
+     "expanded": 5380,
+     "deferred": 7488,
+     "selected": 1792,
+     "other_candidates": 11076,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 6052
+     },
+     "projection_rows_verified": 1250,
+     "projection_rows_reused": 14936
+    }
+   },
+   {
+    "step": 15,
+    "requests": 4376,
+    "products": [
+     {
+      "guards": 16,
+      "semantics": 2,
+      "scoped_expressions": 116,
+      "queries": 3712
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 13746,
+     "bodies": 1872,
+     "aliases": 11874,
+     "dormant": 12868,
+     "before_filter": 26614,
+     "withdrawn": 0,
+     "selected_dormant": 1920,
+     "expanded": 8468,
+     "deferred": 5278,
+     "selected": 4376,
+     "other_candidates": 9370,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 4754
+     },
+     "projection_rows_verified": 1086,
+     "projection_rows_reused": 11400
+    }
+   },
+   {
+    "step": 16,
+    "requests": 2812,
+    "products": [
+     {
+      "guards": 14,
+      "semantics": 2,
+      "scoped_expressions": 82,
+      "queries": 2296
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 12438,
+     "bodies": 1576,
+     "aliases": 10862,
+     "dormant": 13588,
+     "before_filter": 26026,
+     "withdrawn": 0,
+     "selected_dormant": 1680,
+     "expanded": 5420,
+     "deferred": 7018,
+     "selected": 2812,
+     "other_candidates": 9626,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 4754
+     },
+     "projection_rows_verified": 910,
+     "projection_rows_reused": 11400
+    }
+   },
+   {
+    "step": 17,
+    "requests": 4890,
+    "products": [
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 162,
+      "queries": 4860
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 27402,
+     "bodies": 1408,
+     "aliases": 25994,
+     "dormant": 38332,
+     "before_filter": 65734,
+     "withdrawn": 0,
+     "selected_dormant": 5880,
+     "expanded": 6216,
+     "deferred": 21186,
+     "selected": 4890,
+     "other_candidates": 22512,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11308
+     },
+     "projection_rows_verified": 2313,
+     "projection_rows_reused": 29937
+    }
+   },
+   {
+    "step": 18,
+    "requests": 11308,
+    "products": [
+     {
+      "guards": 14,
+      "semantics": 2,
+      "scoped_expressions": 366,
+      "queries": 10248
+     },
+     {
+      "guards": 15,
+      "semantics": 2,
+      "scoped_expressions": 20,
+      "queries": 600
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 32442,
+     "bodies": 2200,
+     "aliases": 30242,
+     "dormant": 44332,
+     "before_filter": 76774,
+     "withdrawn": 0,
+     "selected_dormant": 18500,
+     "expanded": 8320,
+     "deferred": 24122,
+     "selected": 11308,
+     "other_candidates": 21134,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11308
+     },
+     "projection_rows_verified": 5204,
+     "projection_rows_reused": 32259
+    }
+   },
+   {
+    "step": 19,
+    "requests": 1876,
+    "products": [
+     {
+      "guards": 22,
+      "semantics": 2,
+      "scoped_expressions": 32,
+      "queries": 1408
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 23678,
+     "bodies": 1200,
+     "aliases": 22478,
+     "dormant": 30236,
+     "before_filter": 53914,
+     "withdrawn": 0,
+     "selected_dormant": 176,
+     "expanded": 3302,
+     "deferred": 20376,
+     "selected": 1876,
+     "other_candidates": 21802,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 9554
+     },
+     "projection_rows_verified": 3495,
+     "projection_rows_reused": 22972
+    }
+   },
+   {
+    "step": 20,
+    "requests": 2712,
+    "products": [
+     {
+      "guards": 12,
+      "semantics": 2,
+      "scoped_expressions": 96,
+      "queries": 2304
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 26512,
+     "bodies": 1754,
+     "aliases": 24758,
+     "dormant": 39788,
+     "before_filter": 66300,
+     "withdrawn": 0,
+     "selected_dormant": 1440,
+     "expanded": 5366,
+     "deferred": 21146,
+     "selected": 2712,
+     "other_candidates": 23800,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11944
+     },
+     "projection_rows_verified": 4121,
+     "projection_rows_reused": 28271
+    }
+   },
+   {
+    "step": 21,
+    "requests": 2648,
+    "products": [
+     {
+      "guards": 12,
+      "semantics": 2,
+      "scoped_expressions": 98,
+      "queries": 2352
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 26056,
+     "bodies": 1254,
+     "aliases": 24802,
+     "dormant": 40460,
+     "before_filter": 66516,
+     "withdrawn": 0,
+     "selected_dormant": 2112,
+     "expanded": 4310,
+     "deferred": 21746,
+     "selected": 2648,
+     "other_candidates": 23408,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 11944
+     },
+     "projection_rows_verified": 4151,
+     "projection_rows_reused": 28601
+    }
+   },
+   {
+    "step": 22,
+    "requests": 13428,
+    "products": [
+     {
+      "guards": 8,
+      "semantics": 2,
+      "scoped_expressions": 756,
+      "queries": 12096
+     },
+     {
+      "guards": 9,
+      "semantics": 2,
+      "scoped_expressions": 22,
+      "queries": 396
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 29202,
+     "bodies": 2584,
+     "aliases": 26618,
+     "dormant": 46332,
+     "before_filter": 75534,
+     "withdrawn": 0,
+     "selected_dormant": 27972,
+     "expanded": 6788,
+     "deferred": 22414,
+     "selected": 13428,
+     "other_candidates": 15774,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 13428
+     },
+     "projection_rows_verified": 4651,
+     "projection_rows_reused": 31925
+    }
+   },
+   {
+    "step": 23,
+    "requests": 12422,
+    "products": [
+     {
+      "guards": 8,
+      "semantics": 2,
+      "scoped_expressions": 727,
+      "queries": 11632
+     },
+     {
+      "guards": 9,
+      "semantics": 2,
+      "scoped_expressions": 22,
+      "queries": 396
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 29562,
+     "bodies": 1752,
+     "aliases": 27810,
+     "dormant": 40124,
+     "before_filter": 69686,
+     "withdrawn": 0,
+     "selected_dormant": 19460,
+     "expanded": 4228,
+     "deferred": 25334,
+     "selected": 12422,
+     "other_candidates": 17140,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 12422
+     },
+     "projection_rows_verified": 4348,
+     "projection_rows_reused": 29736
+    }
+   },
+   {
+    "step": 24,
+    "requests": 12004,
+    "products": [
+     {
+      "guards": 8,
+      "semantics": 2,
+      "scoped_expressions": 721,
+      "queries": 11536
+     },
+     {
+      "guards": 9,
+      "semantics": 2,
+      "scoped_expressions": 22,
+      "queries": 396
+     }
+    ],
+    "other_count": 0,
+    "all_choices": {
+     "candidates": 4,
+     "total": 29144,
+     "bodies": 1550,
+     "aliases": 27594,
+     "dormant": 39932,
+     "before_filter": 69076,
+     "withdrawn": 0,
+     "selected_dormant": 19268,
+     "expanded": 3550,
+     "deferred": 25594,
+     "selected": 12004,
+     "other_candidates": 17140,
+     "largest": {
+      "action": [
+       1,
+       -1,
+       -1
+      ],
+      "total": 12004
+     },
+     "projection_rows_verified": 4786,
+     "projection_rows_reused": 29104
+    }
+   }
+  ],
+  "unknown_withdrawals": []
+ }
+}

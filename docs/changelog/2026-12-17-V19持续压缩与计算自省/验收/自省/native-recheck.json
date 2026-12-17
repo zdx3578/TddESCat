@@ -1,0 +1,136 @@
+{
+  "scope": "read_only_native_archive_review",
+  "dispatches": 0,
+  "reviews": {
+    "ar-old": {
+      "ledger_sha256": "18ae4bc0ba4352b3b0a4a4058fde5d9fa21479a18cff198dd58774e5df6b2d2c",
+      "workers": 2,
+      "manifest": "dbe9906e7154a074f4c8daf040a58cd6ed060dbb007dcfd7c7c5f93243abdd2f",
+      "windows": [
+        {
+          "start": 1,
+          "end": 5,
+          "interim_pending": [],
+          "version": 2,
+          "focus": {
+            "stage": "ingest",
+            "construction": "contrast_rows_indexed",
+            "review": "independent_worker"
+          }
+        }
+      ],
+      "closed": {
+        "due": 17,
+        "verified": 14,
+        "violated": 1,
+        "inconclusive": 2,
+        "decidable": 0.8823529411764706,
+        "status": "violated"
+      },
+      "pending": [
+        "settlement/e-a35d20c3be157d5c-c000000009",
+        "window/6/7"
+      ]
+    },
+    "ar-fixed": {
+      "ledger_sha256": "cc03731ae3e3081103689249449f67d65ad9348610d408b7729306cf71bc7344",
+      "workers": 2,
+      "manifest": "8a57e570d4ae187b3d2ea5528fff1699ed64e4bf0672c364f04c9bfd1958da55",
+      "windows": [
+        {
+          "start": 1,
+          "end": 5,
+          "interim_pending": [],
+          "version": 2,
+          "focus": {
+            "stage": "ingest",
+            "construction": "contrast_rows_indexed",
+            "review": "independent_worker"
+          }
+        },
+        {
+          "start": 6,
+          "end": 7,
+          "interim_pending": [
+            "settlement/e-e9f9dadddb5135d6-c000000008"
+          ],
+          "version": 2,
+          "focus": {
+            "stage": "settle_queries",
+            "request": "source_requests",
+            "construction": "contrast_rows_indexed",
+            "review": "independent_worker"
+          }
+        }
+      ],
+      "closed": {
+        "due": 17,
+        "verified": 17,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1.0,
+        "status": "verified"
+      },
+      "pending": []
+    },
+    "su": {
+      "ledger_sha256": "64dd8b5097e189b20142266ae28a5daa9f0b8984f0f36cc2ab3c36bdcebc0ce6",
+      "workers": 2,
+      "manifest": "fd332ccdc96c1db55e9b6653683a6ab32eca19666ac5d8763155df267457e8b5",
+      "windows": [
+        {
+          "start": 1,
+          "end": 5,
+          "interim_pending": [],
+          "version": 2,
+          "focus": {
+            "stage": "settle_queries",
+            "construction": "contrast_rows_indexed",
+            "review": "independent_worker"
+          }
+        },
+        {
+          "start": 6,
+          "end": 6,
+          "interim_pending": [
+            "settlement/e-8289e4f145b64069-c000000008"
+          ],
+          "version": 2,
+          "focus": {
+            "stage": "ready",
+            "construction": "contrast_rows_indexed",
+            "review": "independent_worker"
+          }
+        }
+      ],
+      "closed": {
+        "due": 15,
+        "verified": 15,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1.0,
+        "status": "verified"
+      },
+      "pending": []
+    }
+  },
+  "arfix": {
+    "actions": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      7,
+      5
+    ],
+    "isolated": {
+      "status": "verified",
+      "comparison": "isolated_observation",
+      "seed": null
+    },
+    "checked_event": "e-e9f9dadddb5135d6-c000000008",
+    "next_event": "e-e9f9dadddb5135d6-c000000009",
+    "next_check_sha256": "47c3b2e56fb94ec1d84e62525c74edc99d08c9ad88fac24ec6d82fb7a5be0e56"
+  }
+}

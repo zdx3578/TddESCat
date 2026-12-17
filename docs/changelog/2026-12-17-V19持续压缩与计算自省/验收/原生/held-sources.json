@@ -1,0 +1,222 @@
+{
+  "statements": 98316,
+  "verdicts": {
+    "inapplicable": 593,
+    "refuted": 9615,
+    "supported": 66183,
+    "unknown": 21925
+  },
+  "source": {
+    "disjoint_recorded_reads": 5352,
+    "overlap": 61622,
+    "unresolved": 31342
+  },
+  "pure_reader": {
+    "executions": 91,
+    "requests": 98316,
+    "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579"
+  },
+  "scalar": {
+    "calls": 15852,
+    "evaluations": 627,
+    "reused": 15273,
+    "saved": 15225,
+    "aliases": 11271,
+    "checks": 48
+  },
+  "seconds": 364.52585524,
+  "steps": [
+    {
+      "step": 1,
+      "queries": 0,
+      "decision_s": 109.417529015,
+      "examined": 4129,
+      "reachable": 8279,
+      "walk_ns": 12578454053
+    },
+    {
+      "step": 2,
+      "queries": 0,
+      "decision_s": 33.698658921,
+      "examined": 3246,
+      "reachable": 10066,
+      "walk_ns": 2038956679
+    },
+    {
+      "step": 3,
+      "queries": 0,
+      "decision_s": 6.636001482,
+      "examined": 4411,
+      "reachable": 11717,
+      "walk_ns": 1604647718
+    },
+    {
+      "step": 4,
+      "queries": 0,
+      "decision_s": 5.10793655,
+      "examined": 5651,
+      "reachable": 13317,
+      "walk_ns": 361510024
+    },
+    {
+      "step": 5,
+      "queries": 552,
+      "decision_s": 11.697745534,
+      "examined": 8663,
+      "reachable": 17341,
+      "walk_ns": 3570197809
+    },
+    {
+      "step": 6,
+      "queries": 1652,
+      "decision_s": 16.37285509,
+      "examined": 28174,
+      "reachable": 37771,
+      "walk_ns": 3119936528
+    },
+    {
+      "step": 7,
+      "queries": 2260,
+      "decision_s": 7.340250357,
+      "examined": 26943,
+      "reachable": 39409,
+      "walk_ns": 1539986779
+    },
+    {
+      "step": 8,
+      "queries": 1884,
+      "decision_s": 7.501020363,
+      "examined": 27649,
+      "reachable": 40223,
+      "walk_ns": 744851585
+    },
+    {
+      "step": 9,
+      "queries": 4518,
+      "decision_s": 25.728468093,
+      "examined": 84780,
+      "reachable": 99918,
+      "walk_ns": 4410546937
+    },
+    {
+      "step": 10,
+      "queries": 7514,
+      "decision_s": 8.707515671,
+      "examined": 99330,
+      "reachable": 115836,
+      "walk_ns": 2542913127
+    },
+    {
+      "step": 11,
+      "queries": 6630,
+      "decision_s": 5.186717806,
+      "examined": 135195,
+      "reachable": 151734,
+      "walk_ns": 5311823368
+    },
+    {
+      "step": 12,
+      "queries": 1792,
+      "decision_s": 33.926107698,
+      "examined": 117796,
+      "reachable": 135313,
+      "walk_ns": 3175893940
+    },
+    {
+      "step": 13,
+      "queries": 4450,
+      "decision_s": 28.969149945,
+      "examined": 120696,
+      "reachable": 140558,
+      "walk_ns": 2892546145
+    },
+    {
+      "step": 14,
+      "queries": 1792,
+      "decision_s": 7.928013382,
+      "examined": 121229,
+      "reachable": 139619,
+      "walk_ns": 3270911475
+    },
+    {
+      "step": 15,
+      "queries": 4376,
+      "decision_s": 4.430401681,
+      "examined": 123486,
+      "reachable": 144939,
+      "walk_ns": 2416193608
+    },
+    {
+      "step": 16,
+      "queries": 2812,
+      "decision_s": 7.136625883,
+      "examined": 126081,
+      "reachable": 145698,
+      "walk_ns": 3127657220
+    },
+    {
+      "step": 17,
+      "queries": 4470,
+      "decision_s": 5.603244115,
+      "examined": 197390,
+      "reachable": 217452,
+      "walk_ns": 4440024691
+    },
+    {
+      "step": 18,
+      "queries": 10636,
+      "decision_s": 9.335933181,
+      "examined": 291085,
+      "reachable": 312328,
+      "walk_ns": 6487762472
+    },
+    {
+      "step": 19,
+      "queries": 1876,
+      "decision_s": 4.779074912,
+      "examined": 255536,
+      "reachable": 277183,
+      "walk_ns": 7939458133
+    },
+    {
+      "step": 20,
+      "queries": 2712,
+      "decision_s": 7.982624503,
+      "examined": 288309,
+      "reachable": 310416,
+      "walk_ns": 5831389467
+    },
+    {
+      "step": 21,
+      "queries": 2648,
+      "decision_s": 4.367511997,
+      "examined": 286406,
+      "reachable": 313284,
+      "walk_ns": 7163268086
+    },
+    {
+      "step": 22,
+      "queries": 12564,
+      "decision_s": 4.293578776,
+      "examined": 362453,
+      "reachable": 392031,
+      "walk_ns": 7452310141
+    },
+    {
+      "step": 23,
+      "queries": 11750,
+      "decision_s": 3.860598593,
+      "examined": 391860,
+      "reachable": 419435,
+      "walk_ns": 9292306188
+    },
+    {
+      "step": 24,
+      "queries": 11428,
+      "decision_s": 4.518291692,
+      "examined": 320525,
+      "reachable": 347280,
+      "walk_ns": 7576586398
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "guard_ns": 32422,
+  "learned_hits": 0,
+  "missed": 0,
+  "verified_normal": 6,
+  "isolated": 0,
+  "shared_training_events": 0,
+  "ledger": "79cf396a40bc2e3bb8f7b8a475d7105e20dcb83225b3bc09760be4fc21e62790",
+  "events": [
+    "e-8289e4f145b64069-c000000003",
+    "e-8289e4f145b64069-c000000004",
+    "e-8289e4f145b64069-c000000005",
+    "e-8289e4f145b64069-c000000006",
+    "e-8289e4f145b64069-c000000007",
+    "e-8289e4f145b64069-c000000008"
+  ]
+}

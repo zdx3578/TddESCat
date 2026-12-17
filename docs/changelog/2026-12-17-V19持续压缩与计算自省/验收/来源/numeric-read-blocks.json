@@ -1,0 +1,390 @@
+{
+  "capture": "8053d651557cb7fefd630a57e3d44ca55872b408",
+  "julia": "1.12.6",
+  "script": "f66195c4a152b4e34482d912056042c9e236218cc0fe7051bb99059ee01586eb",
+  "measurement": "883cc0e70ce2eb46c7b06b5ade91049499304b756f1c19a9aee5a8011d6a9178",
+  "raw_sha256": "c26a143718e8fa46e495b55e41595ea4a6597bf138edf305e359049190ea7716",
+  "elapsed": "3:08.66",
+  "peak_kib": 2514920,
+  "restore": {
+    "ms": 124937.7368,
+    "bytes": 23024469192,
+    "gc_ms": 27252.8419,
+    "jit_ms": 36836.3156
+  },
+  "steps": 24,
+  "ports": 274,
+  "images": 11056,
+  "work": {
+    "numeric_read_prefixes": 517,
+    "numeric_read_requests": 11056,
+    "numeric_read_calibrations": 239,
+    "numeric_read_roles": 1613
+  },
+  "reference": {
+    "trials": [
+      {
+        "ms": 1436.9409,
+        "bytes": 321219992,
+        "gc_ms": 0.0,
+        "jit_ms": 0.0
+      },
+      {
+        "ms": 1458.592,
+        "bytes": 321200056,
+        "gc_ms": 0.0,
+        "jit_ms": 0.0
+      },
+      {
+        "ms": 1627.53,
+        "bytes": 321194760,
+        "gc_ms": 0.0,
+        "jit_ms": 0.0
+      },
+      {
+        "ms": 1676.2931,
+        "bytes": 321191576,
+        "gc_ms": 155.1195,
+        "jit_ms": 0.0
+      }
+    ],
+    "median": {
+      "ms": 1543.061,
+      "bytes": 321197408.0
+    }
+  },
+  "optimized": {
+    "trials": [
+      {
+        "ms": 992.185,
+        "bytes": 190440712,
+        "gc_ms": 0.0,
+        "jit_ms": 0.0
+      },
+      {
+        "ms": 1603.3964,
+        "bytes": 190430808,
+        "gc_ms": 611.9824,
+        "jit_ms": 0.0
+      },
+      {
+        "ms": 1010.2249,
+        "bytes": 190438168,
+        "gc_ms": 0.0,
+        "jit_ms": 0.0
+      },
+      {
+        "ms": 1429.9423,
+        "bytes": 190430472,
+        "gc_ms": 370.5268,
+        "jit_ms": 0.0
+      }
+    ],
+    "median": {
+      "ms": 1220.0836,
+      "bytes": 190434488.0
+    }
+  },
+  "step_medians": [
+    {
+      "step": 5,
+      "manifest": "6e12f35a4278073bbc3b6812cc162a3edf44679b699bcea7f321596b6c41911d",
+      "ports": 4,
+      "images": 12,
+      "prefixes": 4,
+      "shared": {
+        "ms": 0.4026,
+        "bytes": 72176
+      },
+      "old": {
+        "ms": 0.4356,
+        "bytes": 72848
+      }
+    },
+    {
+      "step": 6,
+      "manifest": "aca35e753438b301e3c529e3f44df1303adff2fc389cd1d09d707a4728512ae8",
+      "ports": 8,
+      "images": 46,
+      "prefixes": 16,
+      "shared": {
+        "ms": 1.7655,
+        "bytes": 412488
+      },
+      "old": {
+        "ms": 2.1432,
+        "bytes": 562696
+      }
+    },
+    {
+      "step": 7,
+      "manifest": "0e105d401c0a95986e7345540ae49f543a0179e1acaccbf07df8afa283d54ae4",
+      "ports": 10,
+      "images": 72,
+      "prefixes": 20,
+      "shared": {
+        "ms": 2.5224,
+        "bytes": 603664
+      },
+      "old": {
+        "ms": 3.6222,
+        "bytes": 948920
+      }
+    },
+    {
+      "step": 8,
+      "manifest": "52f01f3bd201824d6bbcbf4a97309c1d967f5e311141d398e24095aca69f3cdf",
+      "ports": 10,
+      "images": 60,
+      "prefixes": 19,
+      "shared": {
+        "ms": 3.4197,
+        "bytes": 565456
+      },
+      "old": {
+        "ms": 4.8336,
+        "bytes": 914568
+      }
+    },
+    {
+      "step": 9,
+      "manifest": "edfb92d135c0524c07b141feb21aa30491d7ce76a1d775e1ca432f600e7d7b70",
+      "ports": 15,
+      "images": 376,
+      "prefixes": 28,
+      "shared": {
+        "ms": 26.0151,
+        "bytes": 6511712
+      },
+      "old": {
+        "ms": 35.1237,
+        "bytes": 9575984
+      }
+    },
+    {
+      "step": 10,
+      "manifest": "97cc833f28a6fedb4f76f6e841f4041c9ca987b81a5ccde869c646c5dcc46d9d",
+      "ports": 19,
+      "images": 939,
+      "prefixes": 38,
+      "shared": {
+        "ms": 55.714,
+        "bytes": 11819560
+      },
+      "old": {
+        "ms": 81.3346,
+        "bytes": 21724432
+      }
+    },
+    {
+      "step": 11,
+      "manifest": "ecb27500f72be4027829ee0d122ba41d41d97e8ba69ea6f7372ea0274a083c3b",
+      "ports": 18,
+      "images": 914,
+      "prefixes": 35,
+      "shared": {
+        "ms": 56.0645,
+        "bytes": 12104208
+      },
+      "old": {
+        "ms": 86.1095,
+        "bytes": 23293784
+      }
+    },
+    {
+      "step": 12,
+      "manifest": "da09fa0f26ea81d805b0d9b4f4d8aeb547e11c4122a60cff95d85ebc0f34fc65",
+      "ports": 6,
+      "images": 42,
+      "prefixes": 6,
+      "shared": {
+        "ms": 1.295,
+        "bytes": 235872
+      },
+      "old": {
+        "ms": 1.445,
+        "bytes": 255264
+      }
+    },
+    {
+      "step": 13,
+      "manifest": "9c5208ee120668c88c8274dcfd3750d100d3c94a003dd46693307126adcc7215",
+      "ports": 11,
+      "images": 213,
+      "prefixes": 22,
+      "shared": {
+        "ms": 6.2026,
+        "bytes": 1293936
+      },
+      "old": {
+        "ms": 9.3601,
+        "bytes": 2219104
+      }
+    },
+    {
+      "step": 14,
+      "manifest": "823bcd863e69745adb4067d457403a0ca3b919edc165c6b739996e2d2235b2e3",
+      "ports": 6,
+      "images": 42,
+      "prefixes": 6,
+      "shared": {
+        "ms": 1.4616,
+        "bytes": 237568
+      },
+      "old": {
+        "ms": 1.6759,
+        "bytes": 257200
+      }
+    },
+    {
+      "step": 15,
+      "manifest": "da0a4199bab5fc12e3163ea4facb6c6f2d926653674cce8ecc39abcc48bffa2e",
+      "ports": 10,
+      "images": 190,
+      "prefixes": 20,
+      "shared": {
+        "ms": 5.7947,
+        "bytes": 1311464
+      },
+      "old": {
+        "ms": 8.18,
+        "bytes": 2105560
+      }
+    },
+    {
+      "step": 16,
+      "manifest": "35f4f9679f6b6cd836c7f825af5f1a2eda5af3ca1a386c110d33ef9df67c7afc",
+      "ports": 13,
+      "images": 151,
+      "prefixes": 26,
+      "shared": {
+        "ms": 5.8435,
+        "bytes": 1303984
+      },
+      "old": {
+        "ms": 8.1589,
+        "bytes": 2079536
+      }
+    },
+    {
+      "step": 17,
+      "manifest": "e8ebb40ca7b13a7b8d9fd2054b0d5a0310d963b97a2567fc60987d739c48dd84",
+      "ports": 11,
+      "images": 345,
+      "prefixes": 21,
+      "shared": {
+        "ms": 18.3053,
+        "bytes": 2995504
+      },
+      "old": {
+        "ms": 30.0182,
+        "bytes": 4863208
+      }
+    },
+    {
+      "step": 18,
+      "manifest": "7c0991615460f50e90af8ad0479fcba766f7dcf326c6af09d6d682a6c2cd07c2",
+      "ports": 21,
+      "images": 1015,
+      "prefixes": 42,
+      "shared": {
+        "ms": 148.6393,
+        "bytes": 24452632
+      },
+      "old": {
+        "ms": 168.3207,
+        "bytes": 35504440
+      }
+    },
+    {
+      "step": 19,
+      "manifest": "77d54dea7896881fd1b20675492e2e712b50f0eeb2617b13972b0eb028288e19",
+      "ports": 6,
+      "images": 42,
+      "prefixes": 6,
+      "shared": {
+        "ms": 1.8768,
+        "bytes": 236872
+      },
+      "old": {
+        "ms": 1.9986,
+        "bytes": 257832
+      }
+    },
+    {
+      "step": 20,
+      "manifest": "18cfc5c2fac5c9b635405c976b12d91fc9718e1e921016f71467d82b53f4e234",
+      "ports": 10,
+      "images": 166,
+      "prefixes": 20,
+      "shared": {
+        "ms": 8.4118,
+        "bytes": 1159824
+      },
+      "old": {
+        "ms": 11.1444,
+        "bytes": 1867056
+      }
+    },
+    {
+      "step": 21,
+      "manifest": "ad12e62c460ea889f778ea9c269d31b9a5e700ae92bad447cb447afea7572722",
+      "ports": 12,
+      "images": 192,
+      "prefixes": 24,
+      "shared": {
+        "ms": 9.9148,
+        "bytes": 1460344
+      },
+      "old": {
+        "ms": 14.7716,
+        "bytes": 2488232
+      }
+    },
+    {
+      "step": 22,
+      "manifest": "32dd0586fb441512192e8c451a9093bd7bfde7299356e0adea4b5ca645f155d8",
+      "ports": 27,
+      "images": 2457,
+      "prefixes": 54,
+      "shared": {
+        "ms": 200.9605,
+        "bytes": 38296368
+      },
+      "old": {
+        "ms": 342.0571,
+        "bytes": 71771088
+      }
+    },
+    {
+      "step": 23,
+      "manifest": "a9d8cf0af36d81c6dae60062757f5607d87ef254e7f93e1e9c75119ecb4aee45",
+      "ports": 29,
+      "images": 1898,
+      "prefixes": 56,
+      "shared": {
+        "ms": 217.006,
+        "bytes": 42108024
+      },
+      "old": {
+        "ms": 330.4333,
+        "bytes": 68582200
+      }
+    },
+    {
+      "step": 24,
+      "manifest": "5e859ad241c6dd035c4002e151581793491ab1e75b842a230b8513cde3cb95b0",
+      "ports": 28,
+      "images": 1884,
+      "prefixes": 54,
+      "shared": {
+        "ms": 234.9278,
+        "bytes": 43246304
+      },
+      "old": {
+        "ms": 366.1703,
+        "bytes": 71850272
+      }
+    }
+  ]
+}

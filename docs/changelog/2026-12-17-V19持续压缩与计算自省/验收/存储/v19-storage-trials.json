@@ -1,0 +1,168 @@
+{
+ "run": "reflect-1417",
+ "head": "c7e299a6f61a130b2b4aff969f2c8b40d4c855926ca325f75291fd4e823021e2",
+ "key_pair_dictionary": {
+  "head": "c7e299a6f61a130b2b4aff969f2c8b40d4c855926ca325f75291fd4e823021e2",
+  "tables": 19,
+  "original": 42231744,
+  "distinct_pairs": 83844,
+  "blocks": 38,
+  "image_bytes": 8005500,
+  "extra_descriptors": 16070,
+  "encode_s": 0.6156240270065609,
+  "recovery_s": 0.3809813740081154,
+  "bad_rejected": 3
+ },
+ "read_only_lru": {
+  "normal": 76.03458049008623,
+  "misses": 4167,
+  "encoded_bytes": 16595330,
+  "max_encoded_bytes": 16777172,
+  "cache": 59.155372334847925,
+  "rows": 5742368,
+  "pages": 5626,
+  "hits": 1438
+ },
+ "passes": {
+  "normal": {
+   "hot_s": [
+    10.205091021,
+    9.530886187,
+    9.268021198
+   ],
+   "hot_median": 9.530886187,
+   "alloc_median": 2847373016,
+   "history_s": 80.456806468,
+   "gc_s": 32.757848254,
+   "history_alloc": 31088085960
+  },
+  "skip": {
+   "hot_s": [
+    12.48778196,
+    8.375713014,
+    9.049425102
+   ],
+   "hot_median": 9.049425102,
+   "alloc_median": 2604052720,
+   "history_s": 70.526018159,
+   "gc_s": 24.535567932,
+   "history_alloc": 27331259144
+  }
+ },
+ "trial": {
+  "0": {
+   "decode_s": 61.80388229622622,
+   "changed": 5626,
+   "rows": 5742368,
+   "tail_wire_bytes": 83694210,
+   "tail_base_pages": 363,
+   "tail_chunks": 129,
+   "tail_bytes": 30772006
+  },
+  "1": {
+   "write_s": 21.704593850000002,
+   "write_allocated": 2612298504,
+   "compile_s": 0.075156795,
+   "encoded_rows": 1815535,
+   "retained_rows": 3924785,
+   "payload_bytes": 388988054,
+   "delta_pages": 4615,
+   "blocks": 492,
+   "decode_s": 70.8614769342239,
+   "changed": 5626,
+   "rows": 5742368,
+   "files": 466,
+   "bytes": 120439083,
+   "tail_wire_bytes": 83691630,
+   "tail_base_pages": 363,
+   "tail_chunks": 128,
+   "tail_bytes": 30737968,
+   "hot_tail_median": 4.694878926,
+   "hot_tail_alloc": 2247944312,
+   "tail_decoded": 115421040,
+   "comparison_sum_seconds": 97.26094971022391
+  },
+  "2": {
+   "write_s": 20.046080447999998,
+   "write_allocated": 2667928120,
+   "compile_s": 0.0,
+   "encoded_rows": 1815535,
+   "retained_rows": 3924785,
+   "payload_bytes": 388988054,
+   "delta_pages": 4615,
+   "blocks": 516,
+   "decode_s": 68.23434263997478,
+   "changed": 5626,
+   "rows": 5742368,
+   "files": 490,
+   "bytes": 120431139,
+   "tail_wire_bytes": 83691630,
+   "tail_base_pages": 363,
+   "tail_chunks": 122,
+   "tail_bytes": 28137643,
+   "hot_tail_median": 4.639828343,
+   "hot_tail_alloc": 2207638560,
+   "tail_decoded": 107622331,
+   "comparison_sum_seconds": 92.92025143097479
+  },
+  "3": {
+   "write_s": 23.187916097999995,
+   "write_allocated": 2701385216,
+   "compile_s": 0.035925053,
+   "encoded_rows": 1835524,
+   "retained_rows": 3904796,
+   "payload_bytes": 372564313,
+   "delta_pages": 4486,
+   "blocks": 1008,
+   "decode_s": 68.04365749485441,
+   "changed": 5626,
+   "rows": 5742368,
+   "files": 982,
+   "bytes": 112396582,
+   "tail_wire_bytes": 84664716,
+   "tail_base_pages": 363,
+   "tail_chunks": 148,
+   "tail_bytes": 26376215,
+   "hot_tail_median": 4.83792164,
+   "hot_tail_alloc": 2196667768,
+   "tail_decoded": 104187267,
+   "comparison_sum_seconds": 96.06949523285441
+  }
+ },
+ "usage": {
+  "storage-skip": {
+   "elapsed": "5:19.95",
+   "peak_kib": 3449412,
+   "exit": 0
+  },
+  "storage-reader": {
+   "elapsed": "2:24.06",
+   "peak_kib": 947304,
+   "exit": 0
+  },
+  "storage-key-pairs": {
+   "elapsed": "0:05.66",
+   "peak_kib": 118820,
+   "exit": 0
+  },
+  "storage-adapt": {
+   "elapsed": "4:32.15",
+   "peak_kib": 2971144,
+   "exit": 0
+  },
+  "storage-adapt-py": {
+   "elapsed": "4:44.16",
+   "peak_kib": 1331824,
+   "exit": 0
+  }
+ },
+ "scripts": {
+  "storage-adapt.jl": "29b9263cf56d9efa69dddb01b06ccdbc325000040654bec1b66c138958938ede",
+  "storage-adapt.py": "0cad67d1881dc25ce2525da9d02c39bfe7e9026bf7610468f4af848ee548e1fa",
+  "storage-skip.jl": "7a08ba1a333ad015f7e37272df0f5ef1fe9452547fdbfc3fed6112128ab12b68",
+  "storage-reader.py": "02c963cdcbbadef9febe1b73158b7dff5e20eb4dc9e9ddd25f3fdab52f4845bb",
+  "storage-key-pairs.py": "850dac06769542e2fa744b8674cb70e97535d78c7ce6b332a9f7e96ba5921080"
+ },
+ "trial_files_bytes": 360450960,
+ "disk_free": 114793828352
+}

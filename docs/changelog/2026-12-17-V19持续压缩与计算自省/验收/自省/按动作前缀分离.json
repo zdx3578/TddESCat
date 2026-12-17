@@ -1,0 +1,176 @@
+{
+  "reflect-1417": [
+    {
+      "steps": 1,
+      "commands": 1,
+      "source_requests": 0,
+      "worker_calls": 0,
+      "missing_service_reports": 0
+    },
+    {
+      "steps": 10,
+      "commands": 10,
+      "source_requests": 20976,
+      "worker_calls": 1,
+      "missing_service_reports": 1
+    },
+    {
+      "steps": 11,
+      "commands": 11,
+      "source_requests": 28686,
+      "worker_calls": 2,
+      "missing_service_reports": 2
+    },
+    {
+      "steps": 13,
+      "commands": 13,
+      "source_requests": 35108,
+      "worker_calls": 11,
+      "missing_service_reports": 5
+    },
+    {
+      "steps": 18,
+      "commands": 18,
+      "source_requests": 61162,
+      "worker_calls": 15,
+      "missing_service_reports": 9
+    },
+    {
+      "steps": 22,
+      "commands": 22,
+      "source_requests": 82530,
+      "worker_calls": 17,
+      "missing_service_reports": 11
+    },
+    {
+      "steps": 23,
+      "commands": 23,
+      "source_requests": 95368,
+      "worker_calls": 17,
+      "missing_service_reports": 11
+    },
+    {
+      "steps": 24,
+      "commands": 24,
+      "source_requests": 108012,
+      "worker_calls": 19,
+      "missing_service_reports": 13
+    }
+  ],
+  "revised-1444": [
+    {
+      "steps": 1,
+      "commands": 1,
+      "source_requests": 0,
+      "worker_calls": 0,
+      "missing_service_reports": 0
+    },
+    {
+      "steps": 10,
+      "commands": 10,
+      "source_requests": 19820,
+      "worker_calls": 1,
+      "missing_service_reports": 1
+    },
+    {
+      "steps": 11,
+      "commands": 11,
+      "source_requests": 27170,
+      "worker_calls": 2,
+      "missing_service_reports": 2
+    },
+    {
+      "steps": 13,
+      "commands": 13,
+      "source_requests": 33412,
+      "worker_calls": 11,
+      "missing_service_reports": 5
+    },
+    {
+      "steps": 18,
+      "commands": 18,
+      "source_requests": 58590,
+      "worker_calls": 15,
+      "missing_service_reports": 9
+    },
+    {
+      "steps": 22,
+      "commands": 22,
+      "source_requests": 79254,
+      "worker_calls": 17,
+      "missing_service_reports": 11
+    },
+    {
+      "steps": 23,
+      "commands": 23,
+      "source_requests": 91676,
+      "worker_calls": 18,
+      "missing_service_reports": 12
+    },
+    {
+      "steps": 24,
+      "commands": 24,
+      "source_requests": 103680,
+      "worker_calls": 20,
+      "missing_service_reports": 14
+    }
+  ],
+  "full-1535": [
+    {
+      "steps": 1,
+      "commands": 1,
+      "source_requests": 0,
+      "worker_calls": 0,
+      "missing_service_reports": 0
+    },
+    {
+      "steps": 10,
+      "commands": 10,
+      "source_requests": 19820,
+      "worker_calls": 1,
+      "missing_service_reports": 0
+    },
+    {
+      "steps": 11,
+      "commands": 11,
+      "source_requests": 27170,
+      "worker_calls": 2,
+      "missing_service_reports": 0
+    },
+    {
+      "steps": 13,
+      "commands": 13,
+      "source_requests": 33412,
+      "worker_calls": 11,
+      "missing_service_reports": 0
+    },
+    {
+      "steps": 18,
+      "commands": 18,
+      "source_requests": 58590,
+      "worker_calls": 15,
+      "missing_service_reports": 0
+    },
+    {
+      "steps": 22,
+      "commands": 22,
+      "source_requests": 79254,
+      "worker_calls": 17,
+      "missing_service_reports": 0
+    },
+    {
+      "steps": 23,
+      "commands": 23,
+      "source_requests": 91676,
+      "worker_calls": 17,
+      "missing_service_reports": 0
+    },
+    {
+      "steps": 24,
+      "commands": 24,
+      "source_requests": 103680,
+      "worker_calls": 19,
+      "missing_service_reports": 0
+    }
+  ]
+}
