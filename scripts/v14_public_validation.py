@@ -7429,6 +7429,46 @@ def checked_history_transfer_answer(contract, row, event, prior, response, predi
                          else "history_projection_refuted")
 
 
+def checked_boundary_base_outputs(contract, decision, declarations, check, prediction, event, prior, response, missing):
+    """Prove why a frozen final-frame port could not be read after advancement.
+
+    These answers can keep the original base question pending. They must
+    never enter effect facts, the training stream or a control certificate.
+    """
+    if (not missing or not prediction or contract.get("reason") != "published_joint_effects"
+            or not prior or prior.get("state") != "NOT_FINISHED"
+            or receipt_boundary(event, prior, response) != "level_boundary"
+            or response["levels_completed"] <= prior["levels_completed"]):
+        return {}
+    check_base_model_service(decision["task_arbitration"], contract, declarations, event, required=True)
+    frozen = prediction["predicted_values"]
+    if frozen.get("question-" + contract["question"]) != contract:
+        raise ValueError("Boundary question differs from its frozen contract")
+    scope, reads = set(prediction["query_scope"]), set(prediction["event_reads"])
+    result = {}
+    for row in check["effect_query_checks"]:
+        ref = row["query_ref"]
+        if ref not in missing:
+            continue
+        q = declarations[ref]
+        key = "claim-" + ref
+        fields = ("definition_version", "semantic_digest", "context", "qualification", "channel", "phase", "window")
+        if (ref in result or key not in scope or q["window"] != "final" or q["phase"] != -1
+                or not q["reads"] or not set(q["reads"]) <= reads
+                or any(frozen[key][k] != q[k] for k in (*fields, "before_ref", "port", "guard", "holds", "semantics", "value"))
+                or any(row[k] != q[k] for k in (*fields, "definition"))
+                or row["event"] != event["event_id"] or row["observation_reason"] != "level_boundary"
+                or row["observable"] is not False or row["independent"] is not False
+                or any(row[k] is not None for k in ("raw_value", "raw_effect", "actual"))
+                or row["applicability"] != "applicable" or row["joint_status"] != "unresolved"
+                or row["status"] != "unknown" or row["agreement"] != "unknown"):
+            raise ValueError("Invalid unobservable base output at a level boundary")
+        result[ref] = "unknown"
+    if result.keys() != missing:
+        raise ValueError("Missing base output at a level boundary")
+    return result
+
+
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
@@ -7832,6 +7872,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
         elif source == "base" and c["queries"]:
             votes={ref:facts[ref]["status"] for ref in c["queries"] if ref in facts}
             votes.update({ref:question_effects[ref] for ref in c["queries"] if ref in (question_effects or {})})
+            votes.update(checked_boundary_base_outputs(c, decision, declarations, check, prediction, event, prior,
+                                                       response, set(c["queries"]) - votes.keys()))
             if len(votes)==len(c["queries"]):
                 expected=(("resolved","declared_action_outputs_checked") if all(
                     value in ("supported","refuted") for value in votes.values()) else ("pending","requires_further_evidence"))

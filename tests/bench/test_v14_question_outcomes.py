@@ -1239,6 +1239,55 @@ class QuestionEvidenceTest(unittest.TestCase):
         self.response = dict(self.prior, full_reset=False, frame=[[[0, 0, 2, 0]]])
         self.earlier = {"previous", "witness"}
 
+    def test_level_progress_only_proves_pending_joint_base_outputs(self):
+        subject = ["published_joint_effects", [5, -1, -1]]
+        outputs = [dict(port=i, channel=f"object-{i}", definition=f"d{i}", definition_version="v",
+                        semantic_digest="joint", query_ref=f"ref-{i}") for i in (1, 2)]
+        identity = [[r[k] for k in ("port", "channel", "definition", "definition_version", "semantic_digest")]
+                    for r in outputs]
+        question = semantic_digest(["base", [subject, identity]])
+        model = dict(source="base", reason=subject[0], subject=subject, question=question, action=self.action)
+        base = dict(model, control=True, model_outputs=outputs)
+        contract = dict(model, queries=["ref-1", "ref-2"], before_ref="previous")
+        declarations = [dict(r, before_ref="previous", action=self.action, guard="proven", holds=True,
+                             phase=-1, window="final", semantics="sufficient", reads=["witness"],
+                             value=[0, 0], qualification="here", context="scene") for r in outputs]
+        frozen = {"claim-" + q["query_ref"]: deepcopy(q) for q in declarations}
+        frozen["question-" + question] = deepcopy(contract)
+        prediction = dict(predicted_values=frozen, event_reads=["witness"], query_scope=list(frozen))
+        decision = dict(question_contracts=[contract], effect_declarations=declarations,
+                        task_arbitration=dict(baseline=base, candidates=[base]))
+        results = [dict(q, event="observed", observation_reason="level_boundary", observable=False,
+                        independent=False, applicability="applicable", actual=None, raw_value=None, raw_effect=None,
+                        status="unknown", agreement="unknown", joint_status="unresolved") for q in declarations]
+        answer = dict(contract, event="observed", attempted=True, status="pending", reason="requires_further_evidence")
+        check = dict(question_settlement=dict(questions=[answer]), effect_query_checks=results)
+        after = dict(self.response, levels_completed=1)
+        effects = {}
+
+        def verify(response=after, rows=results):
+            return checked_question_outcomes(decision, dict(check, effect_query_checks=rows), self.event, self.prior,
+                                             response, (), (), prediction=prediction, question_effects=effects)
+
+        self.assertEqual(verify(), {question: ("pending", "requires_further_evidence")})
+        self.assertEqual(effects, {})
+        for other in (self.response, dict(after, guid="other"), dict(after, full_reset=True), dict(after, game_id="other")):
+            self.assertEqual(verify(other), {})
+        for changed in (dict(status="supported"), dict(raw_effect=False), dict(independent=True),
+                        dict(event="other"), dict(phase=0), dict(actual=[0, 0]), dict(observation_reason="missing")):
+            with self.assertRaises(ValueError):
+                verify(rows=[results[0], dict(results[1], **changed)])
+        for rows in (results[:1], results + results[:1]):
+            with self.assertRaises(ValueError):
+                verify(rows=rows)
+        frozen["claim-ref-2"]["value"] = [1, 0]
+        with self.assertRaises(ValueError):
+            verify()
+        frozen["claim-ref-2"]["value"] = [0, 0]
+        answer.update(status="resolved", reason="declared_action_outputs_checked")
+        with self.assertRaises(ValueError):
+            verify()
+
     def test_shared_base_model_contract_retains_its_original_joint_ports(self):
         from scripts.v14_public_validation import check_base_model_service
         subject=["published_joint_effects",[5,-1,-1]]
