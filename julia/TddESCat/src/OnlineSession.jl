@@ -359,8 +359,8 @@ function receipt_claim(q,operands)
     return hasproperty(q,:output_reads) ? merge(open,(;q.output_reads)) : open
 end
 
-# Project directly into the settlement view. Scope, semantics, predicate and
-# operand belong to the body. The per-expression evidence columns may vary.
+# Project directly into the settlement view. Scope, semantics and operand
+# belong to the body. The predicate and its evidence stay branch-local.
 # Preserve ordinal identities and independent withdrawals without allocating
 # (or deep-copying) one complete receipt record per Cartesian-product cell.
 function projected_receipt_claims(c::ProjectedClaims,operands)
@@ -388,10 +388,12 @@ function projected_receipt_claims(c::ProjectedClaims,operands)
         end
         r=intern(identity.reads)
         d=intern(identity.definition_reads)
-        key=(body,r,d)
+        branch=isnothing(alias) ? nothing : alias.branch
+        key=(body,branch,r,d)
         index=get(positions,key,0)
         if iszero(index)
             2(length(templates)+1)<=n || return nothing
+            isnothing(branch) || (template=merge(template,branch))
             push!(templates,merge(template,(definition="",qualification="",query_ref="",reads=r,definition_reads=d)))
             index=length(templates)
             positions[key]=index

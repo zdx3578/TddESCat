@@ -24,13 +24,13 @@ end
     rule=T.JointMechanism("count-rule",1,[effect],["definition"],"training",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
     condition=T.GuardSearch(T.MotionPredicate[T.RecentAction(2)],["training"],String[],String[],true,true,1)
     active=T.ActiveMechanism(rule,condition,String[],String[])
-    function generate(project,values;feedback=Dict(),history=[2],eligible=i->T.proven,shared=false)
+    function generate(project,values;feedback=Dict(),history=[2],eligible=i->T.proven,shared=false,model=active)
         images=[(;expression=(;code=string(i),ports=("source",),guard=(("visible",i),)),
             value=v,applicable=eligible(i),reads=["signal-$(shared ? i%3 : i)"],definitions=["source-$(shared ? i%3 : i)"]) for (i,v) in enumerate(values)]
         part=(;family=:count,basis=1,instance="visible",token_support=support,expected=2,images)
         selected=(;fragments=[part],reason="published_joint_effects")
         retired=NamedTuple[]
-        claims=T.frozen_effect_queries(active,selected,frame,history,"scene",feedback;
+        claims=T.frozen_effect_queries(model,selected,frame,history,"scene",feedback;
             source="old",action,retired,transients=nothing,version="v",digest="meaning",project_declarations=project)
         return claims,retired
     end
@@ -74,6 +74,36 @@ end
     @test isnothing(T.projected_receipt_claims(independent,IdDict()))
     @test collect(only(T.receipt_action_item(make_item(independent)).forecasts).claims)==
           collect(only(T.receipt_action_item(make_item(collect(independent))).forecasts).claims)
+    @testset "同一端口只建立一次等值主体，条件身份逐项恢复" begin
+        terms=[T.MotionPredicate[T.RecentAction(i)] for i in (1,3,4)]
+        guards=T.GuardSearch(T.pack_guards(terms),["support"],String[],String[],true,true,3)
+        for (i,atoms) in enumerate(terms)
+            guards.local_support[T.guard_identity(atoms)]=["prior-$i"]
+        end
+        competing=T.ActiveMechanism(rule,guards,String[],String[])
+        material=repeat([2,3],12)
+        baseline=first(generate(false,material;shared=true,model=competing))
+        @test length(unique(getproperty.(baseline,:predicate)))==3
+        bans=Dict((q.definition,q.qualification)=>(;status=:refuted,event="failed")
+            for q in baseline if q.predicate==first(baseline).predicate && q.value==2)
+        for history in ([2],[1]), feedback in (Dict(),bans)
+            raw,rejections=generate(false,material;history,feedback,shared=true,model=competing)
+            result,rejected=generate(true,material;history,feedback,shared=true,model=competing)
+            @test result isa T.ProjectedClaims
+            @test any(a->!isnothing(a) && !isnothing(a.branch),result.aliases)
+            @test length(result.bodies)==length(unique((r.guard,r.value,r.semantics) for r in raw))
+            @test isequal(raw,collect(result)) && isequal(rejections,rejected)
+            @test T.JSON.json(result)==T.JSON.json(raw)
+            @test T.ranking_disagreement([(;claims=result)])==T.ranking_disagreement([(;claims=raw)])
+            T.add_history_reads!(result,["late-event"])
+            augmented=[merge(q,(reads=union(q.reads,["late-event"]),)) for q in raw]
+            @test isequal(augmented,collect(result))
+            restored=T.projected_receipt_claims(result,IdDict())
+            @test !isnothing(restored)
+            @test collect(restored)==[T.receipt_claim(q,IdDict()) for q in augmented]
+            @test length(unique(q.predicate for q in restored))==3
+        end
+    end
     values=repeat([2,2,3,nothing],8)
     baseline=generate(false,values)[1]
     refused=first(baseline)

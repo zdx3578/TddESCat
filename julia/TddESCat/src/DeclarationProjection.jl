@@ -59,8 +59,8 @@ function discover_projection!(memory::DeclarationProjectionMemory,rows::Vector{T
     return (;trial.slots,trial.leaders,prior,columns,refinements,transferred)
 end
 
-# Each port/guard branch owns its own immutable body set. Ordinal, evidence
-# and qualification stay local to an individual syntactic alternative.
+# Equal predictions within one port may share a body across guard branches.
+# Restore the branch and individual evidence before any proof is read.
 struct DeclarationAlias
     definition::String
     qualification::String
@@ -68,7 +68,9 @@ struct DeclarationAlias
     expression::Any
     reads::Any
     definition_reads::Any
+    branch::Union{Nothing,NamedTuple}
 end
+DeclarationAlias(d,q,r,e,reads,defs)=DeclarationAlias(d,q,r,e,reads,defs,nothing)
 struct ProjectedClaims <: AbstractVector{NamedTuple}
     bodies::Vector{NamedTuple}
     slots::Vector{Int}
@@ -82,7 +84,8 @@ function Base.getindex(c::ProjectedClaims,i::Int)
     q=c.bodies[c.slots[i]]
     a=c.aliases[i]
     isnothing(a) && return q
-    return merge(q,(;a.definition,a.qualification,a.query_ref,a.expression,a.reads,a.definition_reads))
+    template=isnothing(a.branch) ? q : merge(q,a.branch)
+    return merge(template,(;a.definition,a.qualification,a.query_ref,a.expression,a.reads,a.definition_reads))
 end
 
 function Base.push!(c::ProjectedClaims,q::NamedTuple)
@@ -105,7 +108,7 @@ function add_history_reads!(c::ProjectedClaims,reads)
     end
     for (i,a) in enumerate(c.aliases)
         isnothing(a) && continue
-        c.aliases[i]=DeclarationAlias(a.definition,a.qualification,a.query_ref,a.expression,augment(a.reads),a.definition_reads)
+        c.aliases[i]=DeclarationAlias(a.definition,a.qualification,a.query_ref,a.expression,augment(a.reads),a.definition_reads,a.branch)
     end
     return c
 end

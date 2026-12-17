@@ -514,15 +514,16 @@ function port_projection(queries,p,truth,memo)
     queries isa ProjectedClaims && length(p.alternatives)>1 && isnothing(p.open_owner) &&
         isnothing(p.joint_prediction) && isempty(p.output_reads) || return nothing
     # The ordered alternatives and scope belong to this single frozen port.
-    # Two predicates of equal truth induce the same applicability partition.
-    # Each still needs separate definitions, withdrawal checks and bindings.
+    # Equal truth gives equal applicability for this single port. Share only
+    # the immutable prediction cells. Keep a fresh matrix of local admissions
+    # so a withdrawal or a dormant row never inherits a sibling's authority.
     partitions=p.partitions
     if haskey(partitions,truth)
         saved=partitions[truth]
         isnothing(saved) && return nothing
         prior=queries.programs[saved.index]
         queries.programs[saved.index]=merge(prior,(reuses=prior.reuses+1,))
-        return (slots=saved.slots,bindings=zeros(Int,2,saved.width))
+        return (slots=saved.slots,bindings=zeros(Int,size(saved.bodies)),bodies=saved.bodies)
     end
     partitions[truth]=nothing
     rows=Tuple{Union{Int,Nothing},Truth}[]
@@ -535,8 +536,9 @@ function port_projection(queries,p,truth,memo)
     # A full body plus per-alias columns must cost less than the unshared layout.
     2length(plan.leaders)<=length(rows) || return nothing
     push!(queries.programs,(;plan.columns,plan.transferred,plan.refinements,verified=length(rows),reuses=0))
-    partitions[truth]=(;plan.slots,index=length(queries.programs),width=length(plan.leaders))
-    return (;plan.slots,bindings=zeros(Int,2,length(plan.leaders)))
+    bodies=zeros(Int,2,length(plan.leaders))
+    partitions[truth]=(;plan.slots,index=length(queries.programs),bodies)
+    return (;plan.slots,bindings=zeros(Int,size(bodies)),bodies)
 end
 
 function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,truth,
@@ -546,6 +548,7 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
     definition_groups=effect_definition_groups(definition_memo,p.definition_head,guard_bytes)
     isnothing(scope.attempted) || (scope.attempted[]+=2length(p.alternatives))
     plan=port_projection(queries,p,truth,definition_memo)
+    branch=isnothing(plan) ? nothing : (;predicate,relation_reads)
     dormant=isnothing(plan) || !p.scoped ? nothing : get(p,:dormant,nothing)
     represented=0
     available=nothing
@@ -606,9 +609,12 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
             end
             query_ref = frozen_query_ref(p.frozen_scope,definition)
             if !revoked && !isnothing(plan)
-                slot=plan.bindings[semantics==:total ? 2 : 1,plan.slots[position]]
+                row,column=semantics==:total ? 2 : 1,plan.slots[position]
+                local_slot=plan.bindings[row,column]
+                slot=iszero(local_slot) ? plan.bodies[row,column] : local_slot
                 if slot!=0
-                    alias=DeclarationAlias(definition,qualification,query_ref,outcome.expression,all_reads,outcome.definitions)
+                    alias=DeclarationAlias(definition,qualification,query_ref,outcome.expression,
+                        all_reads,outcome.definitions,iszero(local_slot) ? branch : nothing)
                     append_alias!(queries,slot,alias)
                     continue
                 end
@@ -642,7 +648,7 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
             else
                 push!(queries,query)
                 if !isnothing(plan)
-                    plan.bindings[semantics==:total ? 2 : 1,plan.slots[position]]=length(queries.bodies)
+                    plan.bindings[row,column]=plan.bodies[row,column]=length(queries.bodies)
                 end
             end
         end
