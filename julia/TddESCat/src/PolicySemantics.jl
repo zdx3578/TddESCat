@@ -308,7 +308,7 @@ function validate_policy_bodies!(selected,released,prepared,available_after)
     registry,definitions = registry_from(published_signature(released),released.snapshot.entries)
     validation = if !isnothing(prepared.agenda)
         (;by_ref=Dict(entry.event["event_id"]=>entry.observation for entry in prepared.entries),
-            source_producer=Dict(i=>p for p in values(prepared.agenda.producers) for i in p.support),
+            source_producer=observed_policy_sources(prepared.agenda),
             active_outcomes=active_policy_outcomes(prepared.agenda),continuity=Dict{Tuple{Int,Int},Bool}())
     end
     for (i,text) in enumerate(released.bundle["rewritten_programs"])

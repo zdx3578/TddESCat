@@ -91,10 +91,12 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         frozen = collect_only || get(config.execution,"frozen_evaluation",false)
         fitted_counts=frozen ? 0 : 1
         transfer=frozen && !collect_only && !isempty(prior.trials) && get(config.learning,"association",false)
+        only_policies=!isnothing(config.learning) && get(config.learning,"prior_relation_policies_only",false)
+        only_policies && !transfer && error("Policy-only transfer needs confirmed source actions and target evaluation")
         if !isnothing(config.learning)
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
                 "frozen"=>frozen,"frozen_relation_version"=>Int(transfer),"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,"online_startup_version"=>1,
-                "julia_opt_level"=>Int(Base.JLOptions().opt_level),
+                "prior_relation_policies_only"=>only_policies,"julia_opt_level"=>Int(Base.JLOptions().opt_level),
                 "julia_trace_compile"=>(Base.JLOptions().trace_compile != C_NULL && Base.JLOptions().trace_compile_timing==1),
                 "terminal_timing_version"=>1,"control_routing_version"=>1,"count_plan_version"=>fitted_counts,
                 "source_semantics_version"=>1,"indexed_residual_version"=>1,"history_input_carrier_version"=>2,"history_projection_version"=>2,
@@ -128,7 +130,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "policy_conflict_refinement_version"=>3,"effect_preparation_version"=>5,
                 "literal_distinction_version"=>1,"joint_distinction_version"=>2,"service_vote_version"=>1,"role_binding_version"=>4,"click_binding_version"=>1))
         end
-        if !isempty(prior.trials)
+        if !isempty(prior.trials) && !only_policies
             prepared = Base.invokelatest(TddESCat.online_learn!,knowledge,config,store,prior.pairs,ROOT)
             frozen && isnothing(prepared) && error("Frozen evaluation has no proved publication")
             get(config.learning,"association",false) &&
@@ -139,6 +141,12 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         if transfer
             sources=Base.invokelatest(TddESCat.train_prior_relation_policies!,knowledge,config,store,ROOT,prior)
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","source-policies.json"),sources)
+            if only_policies
+                index=findlast(s->s.result=="published",sources)
+                isnothing(index) && error("No verified source relation policy for the requested evaluation")
+                prepared=sources[index].publication
+                any(p->p.publication==prepared,knowledge.policies) || error("Source policy publication was lost")
+            end
         end
         games = list_games(rec.client)
         requested = get(config.environment, "game_id", nothing)

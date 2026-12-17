@@ -179,7 +179,7 @@ function load_run_config(path::AbstractString)
     learning = get(data, "learning", nothing)
     if !isnothing(learning)
         require_keys(learning, ("engine", "policy_file", "batch_confirmed_events");
-            optional=("prior_evidence","association","relation_guards","sequences","background_search",
+            optional=("prior_evidence","association","relation_guards","sequences","background_search","prior_relation_policies_only",
                 "competing_role_backend","circuit_policy"), at="learning")
         if haskey(learning,"circuit_policy")
             policy = require_keys(learning["circuit_policy"],();
@@ -196,6 +196,13 @@ function load_run_config(path::AbstractString)
         end
         all(get(learning,key,false) isa Bool for key in ("association","relation_guards","sequences","background_search")) ||
             throw(ArgumentError("Invalid association, relation guard, sequence, or background learning option"))
+        only_policies=get(learning,"prior_relation_policies_only",false)
+        only_policies isa Bool || throw(ArgumentError("Invalid learning.prior_relation_policies_only"))
+        if only_policies
+            get(exec,"frozen_evaluation",false) && get(learning,"association",false) &&
+                !get(learning,"sequences",false) && !get(learning,"background_search",false) ||
+                throw(ArgumentError("Policy-only transfer requires frozen association without sequence or background learning"))
+        end
         check_values(learning, ("batch_confirmed_events",), positive_integer, "learning")
         learning["engine"] = config_path(dir, learning["engine"])
         learning["policy_file"] = config_path(dir, learning["policy_file"])

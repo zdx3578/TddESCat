@@ -1,5 +1,37 @@
 using Test, TddESCat
 
+@testset "仅验证源策略的实验必须独立声明范围" begin
+    T=TddESCat
+    base=normpath(joinpath(@__DIR__,"../../config/v14_public25.toml"))
+    data=T.TOML.parsefile(base)
+    delete!(data,"planning") # A frozen prior cannot use the autonomous cold-start planner.
+    options=data["learning"]
+    options["policy_file"]=joinpath(dirname(base),options["policy_file"])
+    options["association"]=true
+    options["background_search"]=options["sequences"]=false
+    options["prior_relation_policies_only"]=true
+    options["prior_evidence"]="source"
+    data["execution"]["frozen_evaluation"]=true
+    mktempdir() do dir
+        function parse_config()
+            file=joinpath(dir,"agent.toml")
+            open(io->T.TOML.print(io,data),file,"w")
+            T.load_run_config(file)
+        end
+        @test parse_config().learning["prior_relation_policies_only"]
+        for (table,key,bad) in ((data["execution"],"frozen_evaluation",false),
+                (options,"association",false),(options,"sequences",true),
+                (options,"background_search",true),(options,"prior_relation_policies_only",1))
+            previous=table[key]
+            table[key]=bad
+            @test_throws ArgumentError parse_config()
+            table[key]=previous
+        end
+        delete!(options,"prior_evidence")
+        @test_throws ArgumentError parse_config()
+    end
+end
+
 @testset "源关系策略按公开会话独立重建，目标反例只撤销本地资格" begin
     T=TddESCat
     function step(guid,ref,previous,id,color;menu=[1,2],x=4)
@@ -44,6 +76,23 @@ using Test, TddESCat
     (;agenda,entries)=T.prior_relation_inputs(pairs,prior.observations)
     @test [s.preceding for s in agenda.samples]==[0,1,0,3,0,5,0,7]
     @test all(isnothing,values(agenda.confirmation_groups))
+    original=T.observed_policy_sources(agenda)
+    @test length(original)==8
+    primary=original[1]
+    r=primary.rule
+    alternative=T.JointMechanism("derived",r.action_id,r.effects,r.references,r.training_event,
+        r.anchors,r.spacing,r.entry_colors,r.id,nothing)
+    competing=T.RelationProducer(alternative,["other-domain"],copy(primary.support),Int[])
+    agenda.producers["competing"]=competing
+    trace=T.witnessed_relation_steps(agenda,entries)
+    @test trace.source_producer==original
+    @test T.observed_policy_sources(agenda)==original
+    @test agenda.producers["competing"].support==primary.support
+    @test all(e->T.verify_relation_episode(e.body,e,agenda,entries),T.policy_corpus(agenda,entries).episodes)
+    agenda.producers["ambiguous"]=T.RelationProducer(r,["conflict"],[1],Int[])
+    @test !haskey(T.observed_policy_sources(agenda),1)
+    @test T.observed_policy_sources(agenda)[3]===primary
+    delete!(agenda.producers,"ambiguous")
     knowledge=T.OnlineKnowledge()
     root=normpath(joinpath(@__DIR__,"..",".."))
     worker=joinpath(root,"target","release","tddesc-stitch")

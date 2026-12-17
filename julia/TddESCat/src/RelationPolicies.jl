@@ -43,11 +43,33 @@ function policy_preparation_inputs(agenda,index,active)
     return sort!(facts;by=f->f.writer)
 end
 
+"""Only the original joint observation can witness a policy step.
+Keep competing count domains in the agenda for numerical reasoning. Conflicting
+primary assignments must abstain independently of dictionary iteration order.
+"""
+function observed_policy_sources(agenda)
+    sources = Dict{Int,RelationProducer}()
+    ambiguous = BitSet()
+    for producer in values(agenda.producers)
+        isnothing(producer.rule.parent) || continue
+        for index in producer.support
+            index in ambiguous && continue
+            scene_translation_unresolved(agenda.samples[index].effects) && continue
+            if haskey(sources,index) && sources[index] !== producer
+                delete!(sources,index)
+                push!(ambiguous,index)
+            else
+                sources[index] = producer
+            end
+        end
+    end
+    return sources
+end
+
 """Build policy edges from confirmed transfers and still-readable preparation facts."""
 function witnessed_relation_steps(agenda,entries)
     by_ref = Dict(entry.event["event_id"]=>entry.observation for entry in entries)
-    by_sample = Dict(index=>key for (key,producer) in agenda.producers for index in producer.support
-        if !scene_translation_unresolved(agenda.samples[index].effects))
+    source_producer = observed_policy_sources(agenda)
     descriptors = Dict{Int,Any}()
     links = Dict{Tuple{Int,Int},NamedTuple}()
     active_outcomes = active_policy_outcomes(agenda)
@@ -65,7 +87,7 @@ function witnessed_relation_steps(agenda,entries)
         left = agenda.samples[i]
         enabled = row.effects.action["id"] in observed_action_gain(left)
         isempty(left.effects.residual) || enabled || continue
-        earlier = get(by_sample,i,nothing)
+        earlier = get(source_producer,i,nothing)
         same_stage = !left.advanced && left.attempt == row.attempt && left.level == row.level
         same_stage || continue
         if row.advanced
@@ -77,14 +99,14 @@ function witnessed_relation_steps(agenda,entries)
             row.effects.action["id"] == 6 && isnothing(row.binding) && continue
             haskey(by_ref,relation_ref(row)) || continue
             descriptors[index] = policy_step(row,String[])
-            descriptors[i] = policy_step(left,isnothing(earlier) ? String[] : agenda.producers[earlier].relations)
+            descriptors[i] = policy_step(left,isnothing(earlier) ? String[] : earlier.relations)
             links[(i,index)] = (;layout=Dict("shared"=>Tuple{Int,Int}[]),reads=String[])
             continue
         end
         gained = observed_action_gain(row)
-        key = get(by_sample,index,nothing)
-        isnothing(key) && isempty(gained) && continue
-        sharing = isnothing(earlier) || isnothing(key) ? Tuple{Int,Int}[] :
+        current = get(source_producer,index,nothing)
+        isnothing(current) && isempty(gained) && continue
+        sharing = isnothing(earlier) || isnothing(current) ? Tuple{Int,Int}[] :
             public_role_links(left.effects,row.effects)
         comparison = any(pair->first(pair) == index,get(agenda.delayed,left.context,())) ?
             delayed_control(agenda,index) : nothing
@@ -96,8 +118,8 @@ function witnessed_relation_steps(agenda,entries)
         only_meter = all(effect->effect.family == :measurement,row.effects.effects) &&
             all(effect->effect.family == :measurement,left.effects.effects)
         only_meter && !enabled && isempty(gained) && continue
-        descriptors[index] = policy_step(row,isnothing(key) ? String[] : agenda.producers[key].relations)
-        descriptors[i] = policy_step(left,isnothing(earlier) ? [] : agenda.producers[earlier].relations)
+        descriptors[index] = policy_step(row,isnothing(current) ? String[] : current.relations)
+        descriptors[i] = policy_step(left,isnothing(earlier) ? [] : earlier.relations)
         links[(i,index)] = (;layout=Dict("shared"=>sharing),reads=inferred_history ? comparison.reads : String[],
             delayed_control=inferred_history ? comparison.control : nothing)
     end
@@ -114,12 +136,12 @@ function witnessed_relation_steps(agenda,entries)
                 (index,fact.writer,fact.comparison) ∉ active_outcomes && continue
             push!(get!(Vector{NamedTuple},groups,fact.writer),fact)
         end
-        consumer = get(by_sample,index,nothing)
+        consumer = get(source_producer,index,nothing)
         public_result = row.advanced || !isempty(observed_action_gain(row))
         isnothing(consumer) && !public_result && continue
         for (writer,facts) in groups
             left = agenda.samples[writer]
-            producer = get(by_sample,writer,nothing)
+            producer = get(source_producer,writer,nothing)
             gained = row.effects.action["id"] in observed_action_gain(left)
             isnothing(producer) && !gained && continue
             left.attempt == row.attempt && left.level == row.level && !left.advanced || continue
@@ -127,9 +149,7 @@ function witnessed_relation_steps(agenda,entries)
             prepared = get(by_ref,relation_ref(left),nothing)
             isnothing(prepared) && continue
             row.effects.action["id"] in prepared.available_actions || continue
-            writer_model = get(agenda.producers,producer,nothing)
-            consumer_model = get(agenda.producers,consumer,nothing)
-            valid = filter(f->policy_edge_input(f,agenda,writer_model,consumer_model,row.effects.action["id"],gained),facts)
+            valid = filter(f->policy_edge_input(f,agenda,producer,consumer,row.effects.action["id"],gained),facts)
             isempty(valid) && continue
             previous = get(links,(writer,index),nothing)
             sharing = [(f.output_port,f.input_port) for f in valid if f.input_port > 0]
@@ -143,8 +163,8 @@ function witnessed_relation_steps(agenda,entries)
             isnothing(previous) || union!(reads,previous.reads)
             control_index=isnothing(previous) ? nothing : get(previous,:delayed_control,nothing)
             links[(writer,index)] = (;layout,reads,delayed_control=control_index)
-            descriptors[index] = policy_step(row,isnothing(consumer) ? String[] : agenda.producers[consumer].relations)
-            descriptors[writer] = policy_step(left,isnothing(producer) ? String[] : agenda.producers[producer].relations)
+            descriptors[index] = policy_step(row,isnothing(consumer) ? String[] : consumer.relations)
+            descriptors[writer] = policy_step(left,isnothing(producer) ? String[] : producer.relations)
         end
     end
     joint = Dict{Int,Vector{NamedTuple}}()
@@ -157,7 +177,6 @@ function witnessed_relation_steps(agenda,entries)
     for (source,target) in sort!(collect(keys(links)))
         haskey(joint,target) || push!(get!(Vector{Int},followers,source),target)
     end
-    source_producer = Dict(i=>agenda.producers[key] for (i,key) in by_sample)
     return (;descriptors,links,joint,followers,by_ref,outcomes_after,source_producer,active_outcomes)
 end
 
@@ -691,7 +710,7 @@ end
 
 function verify_relation_episode(tree,episode,agenda,entries;
         by_ref=Dict(entry.event["event_id"]=>entry.observation for entry in entries),
-        source_producer=Dict(i=>p for p in values(agenda.producers) for i in p.support),
+        source_producer=observed_policy_sources(agenda),
         continuity=Dict{Tuple{Int,Int},Bool}(),active_outcomes=active_policy_outcomes(agenda))
     cursor = RelationPolicyCursor(LearnedPolicy("","",0,"",Dict("tree"=>tree),String[],""))
     for outcome in get(episode,:public_outcomes,NamedTuple[])
