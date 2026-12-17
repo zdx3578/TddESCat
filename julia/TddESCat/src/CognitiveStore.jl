@@ -10,7 +10,7 @@ const COGNITIVE_TYPES = let
         table[string(nameof(type))] = type
     end
     for name in split("""
-        KnowledgeAccess RelationProductFrontier RelationExecution RelationConstructionFrontier RelationConstructionBank PublicObservation Window PixelSource FrameRegions ReceiptRegions ReceiptPattern ReceiptWindow MotionExample MotionBinding
+        KnowledgeAccess RelationProductFrontier RelationExecution RelationConstructionFrontier RelationConstructionBank PendingBaseImage PublicObservation Window PixelSource FrameRegions ReceiptRegions ReceiptPattern ReceiptWindow MotionExample MotionBinding
         MotionParameter MotionPredicate ComponentColor RelativeComponentColor DestinationColor TransientColor
         RecentAction HistorySuffix GuardSearch GuardFrontier CompetingGuards RoleBoundary EffectPortPredicate
         RelationPredicate PublicEffects LocalEffect CountDomain MeterContext MeterBinding MeterFace

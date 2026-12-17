@@ -3367,7 +3367,7 @@ function register_output_task!(knowledge,source_schema,model,family,root,selecto
     haskey(bank.tasks,question) && return
     front=typed_relation_catalog(question,language.sig,language.entries,output_atoms(family),language.output,sources;
         methods=get(language,:methods,()),share_catalog=true)
-    seeds=output_construction_seeds(front,family)
+    seeds=initial_output_seeds(front,family)
     bank.tasks[question]=(;front,selector,role_layout=layout,root,family,model,parent=source_schema,accepted=Set{String}(),
         accepted_proofs=Set{String}(),seeds,
         inherited=Set{String}(),base_question=question,domain=knowledge.trial_scope,
@@ -3474,6 +3474,54 @@ function judge_constructed_output(image,sources)
         push!(verdict==:supported ? supported : verdict==:refuted ? refuted : unknown,source.event)
     end
     return (;supported,refuted,unknown,errors)
+end
+
+"""Only the built-in image generated from a family may be deferred. A
+program name alone cannot distinguish a learned image from its base."""
+struct PendingBaseImage
+    family::Symbol
+    version::Int
+    digest::String
+end
+
+const BASE_OUTPUT_IMAGES=(lock=ReentrantLock(), by_family=Dict{Symbol,NamedTuple}())
+base_image_digest(image)=semantic_hash((image.program,image.signature))
+
+function initial_output_seeds(front,family)
+    # Learned definitions can introduce additional candidates, probes and
+    # ordered generation paths. Their original producer owns the complete list.
+    isempty(front.library) || return output_construction_seeds(front,family)
+    template=lock(BASE_OUTPUT_IMAGES.lock) do
+        get!(BASE_OUTPUT_IMAGES.by_family,family) do
+            base=compile_relation_effect(family)
+            pending_base=PendingBaseImage(family,1,base_image_digest(base))
+            (;base.signature,recipe=(;base.program,pending_base))
+        end
+    end
+    # Keep the original collision check. The merge appends to the two
+    # directories only. No dictionary reachable from a template escapes.
+    sig=copy(front.signature)
+    for field in ("sorts","operators")
+        sig[field]=copy(sig[field])
+    end
+    merge_semantic_signature!(sig,template.signature)
+    return NamedTuple[template.recipe]
+end
+
+function take_output_seed!(task)
+    seed=first(task.seeds)
+    token=get(seed,:pending_base,nothing)
+    token isa PendingBaseImage || return popfirst!(task.seeds)
+    token.family===task.family && token.version==1 &&
+        keys(seed) in ((:program,:pending_base),(:program,:pending_base,:generation_paths)) ||
+        error("Incompatible deferred base image")
+    base=compile_relation_effect(token.family)
+    seed.program==base.program && token.digest==base_image_digest(base) ||
+        error("Deferred base image changed")
+    image=(;base...,library=Dict{String,Any}[])
+    hasproperty(seed,:generation_paths) && (image=merge(image,(;seed.generation_paths)))
+    popfirst!(task.seeds)
+    return image
 end
 
 function output_construction_seeds(front,family)

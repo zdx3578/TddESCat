@@ -1872,8 +1872,10 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         else
             f=task.front
             seed=f.seed_next
+            queued=!isempty(task.seeds) && seed
+            candidate=queued ? take_output_seed!(task) : nothing
             f.seed_next=!seed
-            !isempty(task.seeds) && seed ? popfirst!(task.seeds) : next_construction_image!(f)
+            queued ? candidate : next_construction_image!(f)
         end
         if slice==1 && !isnothing(feedback) && !isnothing(feedback[])
             feedback[]=merge(feedback[],(;program=isnothing(image) ? nothing : image.program))

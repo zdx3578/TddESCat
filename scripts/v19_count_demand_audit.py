@@ -6,7 +6,9 @@ lookup and receipt comparison. No event, grant or verdict is produced for
 an unasked question.
 """
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
+from itertools import chain
+from math import gcd
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -28,16 +30,29 @@ def encoded(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
 
 
-def selected_attempts(decision):
+def selected_attempts(decision, *, session=None):
+    for name in ("count_branch_demand_version", "count_guard_plan_version"):
+        flag = decision.get(name, 0)
+        require(type(flag) is int and flag in (0, 1)
+                and (session is None or type(session.get(name, 0)) is int and session.get(name, 0) == flag),
+                "Session and dispatch count protocols differ")
+    if session is not None:
+        require(decision["count_branch_demand_version"] == 1 and session.get("meter_activation_version") == 3,
+                "Unsupported count-demand scope")
     votes = list(decision["scalar_work"]["competition"])
     if decision.get("scalar_supplement"):
         votes.extend(decision["scalar_supplement"]["work"]["competition"])
     chosen = [v for v in votes if tuple(v["action"]) == action_key(decision["action"])]
     require(len(chosen) == 1, "Missing or duplicated selected action")
-    checked_attempts(chosen[0])
-    items = chosen[0]["attempts"]
-    require(all("demand" in a for a in items), "Missing count inventory")
-    return {a["version"]: a for a in items if a["active"]}
+    for vote in votes:
+        checked_attempts(vote)
+        for a in vote["attempts"]:
+            require("demand" in a, "Missing count inventory")
+            row = a["demand"]
+            if row is not None:
+                require(("forecast" in row) == ("generation_ns" in row)
+                        == (decision.get("count_guard_plan_version") == 1), "Missing or unversioned forecast")
+    return {a["version"]: a for a in chosen[0]["attempts"] if a["active"]}, votes
 
 
 def guard_sets(view, guard):
@@ -54,7 +69,6 @@ def component_atom(view, ref):
     kind = view.type_name(tag)
     if kind == "EffectPortPredicate":
         port, inner = fields
-        require(port == 1, "Deferred guard reads a different port")
         return dict(kind="effect_port", port=port, predicate=component_atom(view, inner))
     require(kind == "ComponentColor", "Deferred guard has an additional reader")
     at, offsets, ink = map(view.value, fields)
@@ -72,6 +86,7 @@ def verify_guard_set(row, branches, groups, support, local):
     seen = {(c, pts) for c, pts in groups}
     witnesses = None
     for branch in branches:
+        require(not branch or branch[0].get("port", 1) == 1, "Deferred guard reads a different port")
         # guard_identity hashes sorted predicate *strings*, whereas the
         # question predicate hashes the array of predicate *objects*.
         identity = digest(sorted(encoded(atom).decode() for atom in branch))
@@ -159,23 +174,251 @@ def check_schedule(ledger, branches, forms, present):
         require({digest(b) for b in scheduled} == present, "A live guard was erased from the ticket")
 
 
-def dispatch_plan(view, forecasts, decision):
+def count_channel(template, exclusions, visible):
+    if visible:
+        return "count-" + digest(["all-visible-component-count", template])
+    relevant = []
+    if template:
+        ink = template[0][2]
+        w = max(x for x, _, _ in template) + 1
+        h = max(y for _, y, _ in template) + 1
+        if w*h == len(template) and all(c == ink for _, _, c in template):
+            for binding in exclusions:
+                face = binding["face"]
+                box = tuple(face["box"][k] for k in ("x", "y", "width", "height"))
+                axis, thick = (w, h) if box[2] > box[3] else (h, w)
+                if (ink in (face["fill"], binding["blank"]) and thick == min(box[2:])
+                        and axis <= max(box[2:])):
+                    relevant.append(meter.identity(box, face["fill"], face["rim"], face["source"],
+                                                   binding["blank"], binding["from_end"]))
+    return "count-" + digest(["discrete-component-count", template, sorted(relevant)])
+
+
+def click_role(shape, point, local):
+    cells = {(x, y): c for x, y, c in shape}
+    unit = 0
+    for (x, y), ink in cells.items():
+        for dx, dy in ((1, 0), (0, 1)):
+            if cells.get((x-dx, y-dy)) == ink:
+                continue
+            width = 1
+            while cells.get((x+dx*width, y+dy*width)) == ink:
+                width += 1
+            unit = gcd(unit, width)
+    left = min(x for x, _ in cells)
+    top = min(y for _, y in cells)
+    normalized = {((x-left)//unit, (y-top)//unit, c) for x, y, c in shape}
+    if len(normalized) * unit**2 != len(shape):
+        unit = 1
+        normalized = {(x-left, y-top, c) for x, y, c in shape}
+    delta = point[0]-left, point[1]-top
+    divisor = gcd(unit, *delta)
+    click = dict(offset=[v//divisor for v in delta], denominator=unit//divisor)
+    return [[(x, y) for x, y, _ in sorted(normalized)], click, None if local else [left, top]]
+
+
+def mechanism_ports(view, ref):
+    """Recompute the published relation key and every port before binding or filtering."""
+    model = view.struct(ref, "ActiveMechanism", 5)
+    rule = view.struct(model[0], "JointMechanism", 11)
+    click = None if rule[10] is None else view.struct(rule[10], "ClickBinding", 4)
+    local = click is not None and click[2]
+    effects = [view.struct(e, "EffectModel", 11) for e in view.vector(rule[2])]
+    structures, ports, terms = [], [], []
+    for e in effects:
+        family = view.value(e[0])
+        template = view.value(e[1])
+        channel = None
+        if family == "count":
+            excluded, visible = view.struct(e[7], "CountDomain", 2)
+            channel = count_channel(template, view.value(excluded), visible)
+        ports.append(channel)
+        layout = None
+        if e[6] is not None:
+            face = view.value(e[6])["face"]
+            box = [face["box"][k] for k in ("x", "y", "width", "height")]
+            w, h = box[2:]
+            layout = [[1 if w > h else 2, min(w, h), max(w, h), view.value(e[6])["from_end"]], box, face["fill"]]
+        if e[10] is not None:
+            values = view.value(e[3])[:1] if family == "pigment" else []
+            structures.append(view.value(view.named(e[10])["structure"]))
+        else:
+            values = [] if family in ("selection", "measurement", "count") else view.value(e[3])
+            structures.append(None)
+        terms.append([family, template, None if local else view.value(e[2]), values, view.value(e[4]),
+                      None if channel is None else channel[6:], e[5], layout])
+    meaning = [rule[1], terms, view.value(rule[5]) if any(ports) else [],
+               view.value(rule[6]), entry_colors(view, rule[7]), rule[8] is None]
+    if click is not None:
+        meaning.append(click_role(view.value(click[0]), view.value(click[1]), local))
+    if any(x is not None for x in structures):
+        meaning.append(structures)
+    patch = None
+    if rule[9] is not None and any(e[9] is None for e in effects):
+        patch = list(map(view.value, view.struct(rule[9], "FramePatch", 3)))
+    key = digest([sha256(encoded([*meaning, patch])).hexdigest(), None if click is None else view.value(click[3])])
+    return key, rule[1], ports, model
+
+
+def inventory(active, observed):
+    """Keep all active ports. An observed rule participates unless its relation is published."""
+    published = {key for key, _, _, _ in active}
+    ordered, channels = defaultdict(list), Counter()
+    for key, action, ports, model in chain(active, (item for item in observed if item[0] not in published)):
+        ordered[action].append((ports, model))
+        channels.update((action, c) for c in ports if c is not None)
+    return ordered, channels
+
+
+def entry_colors(view, ref):
+    _, tag, dims, data, _ = view.node(ref, "array")
+    colors = bytes.fromhex(data) if isinstance(data, str) else view.blob(data["blob"])
+    require(view.type_name(tag) == "UInt8" and dims == [len(colors)], "Invalid entry palette")
+    return list(colors)
+
+
+def component_verdict(tree, cells):
+    """An unreadable position or changed footprint is unknown, not a negative pixel."""
+    if tree.get("port", 1) != 1:
+        return "unknown_truth"
+    atom = tree.get("predicate", tree)
+    before = cells.get(tuple(atom["position"]))
+    if before is None or before[1] != tuple(map(tuple, atom["offsets"])):
+        return "unknown_truth"
+    return "proven" if before[0] == atom["color"] else "disproven"
+
+
+def component_index(groups):
+    seen = {}
+    for color, points in groups:
+        x, y = min(a for a, _ in points), min(b for _, b in points)
+        if (x, y) in points:
+            seen[x, y] = color, tuple(sorted((u-x, v-y) for u, v in points))
+    return seen
+
+
+def probe_cost(branches, seen):
+    hits = 0
+    for branch in branches[1:]:
+        tree, = branch
+        atom = tree.get("predicate", tree)
+        wrapped = "port" in tree
+        if wrapped and tree["port"] != 1:
+            continue
+        key = wrapped, tuple(atom["position"]), tuple(map(tuple, atom["offsets"])), atom["color"]
+        hits += key in seen
+        seen.add(key)
+    return len(branches)-1, len(branches)-1-hits
+
+
+def verify_estimate(ledger, relation, probes, physical):
+    row = ledger["demand"]
+    plan = row.get("forecast")
+    require(type(plan) is dict and "generation_ns" in row, "Missing forecast or generation costs")
+    raw = None if relation else 2*row["guards"]*row["forms"]
+    expected = None if relation else raw - 2*row["forms"]*len(row["deferred"])
+    require((plan["raw"], plan["attempted"]) == (raw, expected)
+            and (relation or ledger["attempted"] == expected),
+            "Preflight estimate is missing or contradicts the typed guard")
+    require((plan["probes"], plan["physical"]) == (probes, physical),
+            "Guard work crossed a candidate or used an unvisited key")
+
+
+def atom_kind(view, ref):
+    _, tag, fields = view.node(ref, "struct")
+    if view.type_name(tag) == "EffectPortPredicate":
+        return view.type_name(view.node(fields[1], "struct")[1])
+    return view.type_name(tag)
+
+
+def inspect_candidates(view, knowledge, votes, decision, cells):
+    """Replay the candidate-local cache in original model order, before declaration admission."""
+    active = [mechanism_ports(view, ref) for ref in view.vector(knowledge[1])]
+    observed = []
+    for key, ref in view.mapping(knowledge[2]).items():
+        actual, action, ports, model = mechanism_ports(view, ref)
+        require(key == actual, "Observed rule lost its publication identity")
+        observed.append((key, action, ports, model))
+    ordered, counts = inventory(active, observed)
+    report = Counter(candidates=len(votes))
+    selected = {}
+    version = decision.get("count_guard_plan_version", 0)
+    for vote in votes:
+        action = vote["action"][0]
+        attempts = vote["attempts"]
+        seen = set()
+        require(len(ordered[action]) == len(attempts), "Action lost a model before the demand pass")
+        for ledger, (ports, model) in zip(attempts, ordered[action], strict=True):
+            row = ledger["demand"]
+            chosen = tuple(vote["action"]) == action_key(decision["action"])
+            if chosen and ledger["active"]:
+                selected[ledger["version"]] = model
+            if row is None:
+                continue
+            require(ports == [row["channel"]], "Preflight used a different model or count channel")
+            guard = view.struct(model[1], "GuardSearch", 9)
+            alternatives = guard_sets(view, guard)
+            require(len(alternatives) == row["guards"], "Changed guard inventory")
+            probes = physical = 0
+            if row["separated"] is not None:
+                require(counts[action, row["channel"]] == 1 and len(alternatives) > 1 and not alternatives[0]
+                        and all(len(b) == 1 for b in alternatives[1:]) and ledger["active"]
+                        and row["scope"] and row["scope"]["absent"],
+                        "Probe used a competing, incomplete or present target")
+                branches = [[]] + [[component_atom(view, b[0])] for b in alternatives[1:]]
+                separated = sum(component_verdict(b[0], cells) != "proven" for b in branches[1:])
+                require(row["separated"] == separated, "Actual component disagreement was hidden")
+                probes, physical = probe_cost(branches, seen)
+                report["separated_conditions"] += separated
+            if version:
+                relation = any(atom_kind(view, ref) == "RelationPredicate" for b in alternatives for ref in b)
+                verify_estimate(ledger, relation, probes, physical)
+                report["unestimated" if relation else "estimated"] += 1
+                report["probes"] += probes
+                report["physical"] += physical
+                if chosen:
+                    report["selected_probes"] += probes
+                    report["selected_physical"] += physical
+    return selected, dict(report)
+
+
+def verify_wake(ledger, branches, cells, frozen, present):
+    """Every re-opened branch must retain both semantics, especially an unresolved total."""
+    verdicts = {digest(b): component_verdict(b[0], cells) if b else "proven" for b in branches}
+    require(len(verdicts) == len(branches) and set(verdicts) == present,
+            "A separated condition lost its forecast")
+    n, remainder = divmod(ledger["active"], 2*len(branches))
+    require(n > 0 and not remainder and not ledger["withdrawn"], "Incomplete re-opened port")
+    counts = Counter()
+    for q in frozen:
+        key, semantic = q["predicate"], q["semantics"][1]
+        truth = verdicts[key]
+        holds = True if truth == "proven" else False if truth == "disproven" and semantic == "total" else None
+        require(q["guard"] == truth and q["holds"] is holds and type(q["value"]) is int and q["value"] == 0,
+                "Re-opened condition changed guard applicability or universal semantics")
+        counts[key, semantic] += 1
+    require(counts == {(k, s): n for k in verdicts for s in ("sufficient", "total")},
+            "Re-opened condition lost a semantic or borrowed another branch")
+    return Counter({truth: 2*n*sum(v == truth for v in verdicts.values()) for truth in set(verdicts.values())})
+
+
+def dispatch_plan(view, forecasts, decision, groups, session):
     """Compare the selected inventory to live mechanisms, even if demand was erased."""
-    attempts = selected_attempts(decision)
+    attempts, votes = selected_attempts(decision, session=session)
     run = view.named(view.named(view.root)["run"])
     item = view.named(view.named(run["ticket"])["item"])
     state = view.named(run["state"])
     knowledge = view.struct(state["knowledge"], "OnlineKnowledge", 25)
-    models = {}
-    for ref in view.vector(knowledge[1]) + list(view.mapping(knowledge[2]).values()):
-        model = view.struct(ref, "ActiveMechanism", 5)
-        models.setdefault(model[0][1], model)
+    cells = component_index(groups)
+    models, costs = inspect_candidates(view, knowledge, votes, decision, cells)
     planned = []
-    channels = Counter()
+    wakes = Counter()
+    active_order = iter(attempts.copy())
     n = 0
     for forecast in forecasts:
         group = view.named(forecast)
         first = next(view.receipt_claims(group["claims"]))
+        require(next(active_order, None) == first["definition_version"], "Changed selected forecast order")
         ledger = attempts.pop(first["definition_version"], None)
         require(ledger is not None, "Unexpected or repeated forecast")
         row = ledger["demand"]
@@ -190,11 +433,10 @@ def dispatch_plan(view, forecasts, decision):
         effect = view.struct(effects[0], "EffectModel", 11)
         part = view.named(view.vector(choice["fragments"])[0])
         channel = "count-" + part["instance"]
-        channels[channel] += 1
         require(row and row["channel"] == first["channel"] == channel,
                 "Missing or reassigned count demand")
-        model = models.get(choice["model"][1])
-        require(model, "No active mechanism for dispatched count")
+        model = models.get(first["definition_version"])
+        require(model and model[0] == choice["model"], "Reassigned active mechanism for dispatched count")
         guard = view.struct(model[1], "GuardSearch", 9)
         alternatives = guard_sets(view, guard)
         forms = len(view.vector(part["images"])) if part.get("images") is not None else 1
@@ -203,7 +445,7 @@ def dispatch_plan(view, forecasts, decision):
         # A relation can split into several rows. An absolute component
         # colour guard always has exactly one answer.
         if len(alternatives) > 1 and not alternatives[0] and all(
-                len(b) == 1 and view.type_name(view.node(b[0], "struct")[1]) == "ComponentColor"
+                len(b) == 1 and atom_kind(view, b[0]) == "ComponentColor"
                 for b in alternatives[1:]):
             branches = [[]] + [[component_atom(view, b[0])] for b in alternatives[1:]]
             _, tag, fields = view.node(group["claims"], "struct")
@@ -212,6 +454,8 @@ def dispatch_plan(view, forecasts, decision):
             length = len(templates) if view.type_name(tag) == "FrozenReceiptClaims" else len(view.vector(fields[1]))
             require(length == ledger["active"], "Count inventory lost a retained claim")
             check_schedule(ledger, branches, forms, present)
+            if row["separated"]:
+                wakes.update(verify_wake(ledger, branches, cells, view.receipt_claims(group["claims"]), present))
         n += 1
         if row["deferred"]:
             require(rule[1] == decision["action"]["id"] and guard[5] is True and effect[10] is None
@@ -219,8 +463,7 @@ def dispatch_plan(view, forecasts, decision):
                     "Ineligible model for outer guard deferral")
             planned.append((ledger, group, choice, rule, effect, part, guard, alternatives))
     require(not attempts, "Missing live forecast")
-    require(all(channels[p[0]["demand"]["channel"]] == 1 for p in planned), "Competing target lost a prediction")
-    return dict(ports=n, planned=planned, item=item, state=state, knowledge=knowledge)
+    return dict(ports=n, planned=planned, item=item, state=state, knowledge=knowledge, costs=costs, wakes=dict(wakes))
 
 
 def proof_key(rule, channel, branch, expression, semantics, ticket, cell):
@@ -275,7 +518,9 @@ def verify_receipt(q, verdict, event, raw, continuous):
                 and verdict["agreement"] == ("supported" if raw == 0 else "refuted"),
                 "A retained count prediction lost a possible counterexample")
     else:
-        require(not verdict["observable"] and verdict["agreement"] not in ("supported", "refuted"),
+        require(verdict["observable"] is False and verdict["agreement"] == "unknown"
+                and verdict["raw_value"] is None and verdict["raw_effect"] is None
+                and verdict.get("actual") is None and verdict.get("status", "unknown") == "unknown",
                 "A cross-boundary or unreadable count acquired evidence")
     return verdict["agreement"]
 
@@ -383,12 +628,14 @@ def replay_group(view, plan, proof, environment, claims, verdicts):
                 avoided=(len(branches)-1)*len(images)*2, live=len(claims), receipts=dict(results))
 
 
-def audit_dispatch(view, event, decision, forecasts, frame, *, public, earlier, previous, prior):
+def audit_dispatch(view, event, decision, forecasts, frame, *, public, earlier, previous, prior, session):
     """Audit one selected action, loading claim storage only for actual omissions."""
     require(type(decision.get("count_branch_demand_version")) is int and decision["count_branch_demand_version"] == 1
             and event["action"] == decision["action"], "Missing or incompatible count-demand version")
-    plan = dispatch_plan(view, forecasts, decision)
-    summary = dict(event=event["event_id"], ports=plan["ports"], groups=[])
+    groups = components(frame)
+    plan = dispatch_plan(view, forecasts, decision, groups, session)
+    summary = dict(event=event["event_id"], ports=plan["ports"], groups=[],
+                   candidates=plan["costs"], woken_claims=plan["wakes"])
     if not plan["planned"]:
         return summary
     filename = event["command_ref"] + ".json"
@@ -414,7 +661,7 @@ def audit_dispatch(view, event, decision, forecasts, frame, *, public, earlier, 
     feedback = {}
     for (definition, qualification), _ in view.digest_pairs(plan["knowledge"][16]):
         feedback.setdefault(definition, []).append(qualification)
-    env = dict(event=event, frame=frame, groups=components(frame), earlier=earlier, previous=previous,
+    env = dict(event=event, frame=frame, groups=groups, earlier=earlier, previous=previous,
                after=after, post_groups=components(after), continuous=receipt_boundary(event, prior, response) == "continuous",
                meters=sorted(map(digest, bindings)),
                prediction=json.loads(prediction)["predicted_values"], singleton=decision.get("source_capability_version") == 1,
@@ -455,7 +702,7 @@ def audit(public, *, after=0, through=None):
                 forecasts = view.forecasts(event, seal["decision_sha256"])
                 prior = json.loads(blob(previous["response_blob"]))
                 row = audit_dispatch(view, event, json.loads(raw), forecasts, prior["frame"][-1], public=public,
-                                     earlier=earlier, previous=previous["action"]["id"], prior=prior)
+                                     earlier=earlier, previous=previous["action"]["id"], prior=prior, session=session)
                 steps.append(dict(step=ordinal, dispatch=seal["dispatch"], **row))
         earlier[path.stem] = event
     require(after >= 0 and (through is None or through > after and len(steps) == through - after),

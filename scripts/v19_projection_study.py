@@ -5,7 +5,8 @@ from pathlib import Path
 from time import perf_counter_ns
 
 from scripts.v14_public_prefix import public_blob, read_public_file
-from tddesc_tools.projection_learning import Problem, ReaderProgram, digest, publish, refine_generator, validate
+from tddesc_tools.projection_learning import Problem, ReaderProgram, digest, publish, validate
+from tddesc_tools.review_catalog import ReviewCatalog
 
 
 def roots(public, through=None):
@@ -68,7 +69,7 @@ def main():
     a = parser.parse_args()
     if a.train and a.selection and not a.holdout:
         samples = [read_problem(p, f)[0] for p, f in zip(a.train, ("response_size", "type_count"), strict=True)]
-        candidate = refine_generator(samples)
+        candidate = ReviewCatalog().request("partition_refinement", problems=samples)
         independent = read_problem(a.selection, "response_fields", a.head)
         check = validate(candidate, independent[0])
         program = publish(candidate, check)

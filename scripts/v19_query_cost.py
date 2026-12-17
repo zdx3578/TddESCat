@@ -11,7 +11,7 @@ from pathlib import Path
 
 from scripts.v19_execution import checkpoint_timings, read_execution
 from tddesc_tools.resource_watch import checkpoint_reviews
-from tddesc_tools.projection_learning import current_reader
+from tddesc_tools.review_catalog import ReviewCatalog
 from scripts.v14_public_prefix import coverage_triples, effect_declaration_rows, expand_effect_verdicts, live_cognitive_progress, read_public_file
 from scripts.v18_scalar_work import check_scalar_stream, check_scalar_summary
 from scripts.v19_meter_roles import meter_input_sources
@@ -94,7 +94,9 @@ class GroupEvidence:
         self.by_event = defaultdict(Counter)
         self.by_reset = Counter()
         self.by_missing = Counter()
-        self.reader = current_reader()
+        self.catalog = ReviewCatalog()
+        self.pairs = self.catalog.request("paired_source", assessment=self._assessment)
+        self.reader = self.pairs.reader
         self.generation = 0
 
     def register_reset(self, event, kind):
@@ -105,10 +107,7 @@ class GroupEvidence:
         self.generation += 1
 
     def classify(self, group, refs):
-        collection = frozenset(refs)
-        key = (group, collection)
-        (status, reason, resets, unknown), _, _ = self.reader.resolve(
-            (key, group, collection), self._assessment, generation=self.generation)
+        status, reason, resets, unknown = self.pairs.classify(group, refs, self.generation)
         self.by_reset.update(resets)
         self.by_missing.update(unknown)
         return status, reason
@@ -533,10 +532,10 @@ def cost_row(public, row, *, groups=None, predecessors=None):
     if (decision["command_id"] != row["command"] or decision["action"] != evidence["action"]
             or decision["before_ref"] != row["before"]):
         raise ValueError("Cost row changed its sealed command")
-    from tddesc_tools.semantic_demand import current_comparison
     from tddesc_tools.generation_diagnosis import decision_demand
     demand = decision.get("count_branch_demand_version") == 1
-    comparison = current_comparison() if demand else None
+    comparison = ((groups.catalog if groups is not None else ReviewCatalog()).request("comparison")
+                  if demand else None)
     role_sets = Counter()
     counts = query_counts(effect_declaration_rows(public, decision), check,
                           row["before"], evidence["action"], row["event"], evidence=groups, role_sets=role_sets,
@@ -621,6 +620,7 @@ def profile(public, *, steps=None, ranking_only=False):
     assigned = {v for v in groups.receipts.values() if v is not None}
     checkpoint_timings(public, rows, progress["receipt_verification"]["manifest"])
     return dict(version=4, execution=read_execution(public, actions[:steps]), manifest=progress["receipt_verification"]["manifest"], group_evidence=groups.report(),
+                review_methods=groups.catalog.report(),
                 confirmed_at_snapshot=len(actions), profiled_actions=steps,
                 distinct_confirmation_groups=len(assigned),
                 ungrouped_actions=sum(v is None for v in groups.receipts.values()),

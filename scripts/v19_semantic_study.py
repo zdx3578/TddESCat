@@ -6,7 +6,8 @@ from pathlib import Path
 
 from scripts.v14_public_prefix import effect_declaration_rows, live_cognitive_progress
 from scripts.v19_query_cost import verified_bytes
-from tddesc_tools.semantic_demand import ComparisonReader, load_rules, refine, verify
+from tddesc_tools.semantic_demand import ComparisonReader, load_rules, verify
+from tddesc_tools.review_catalog import ReviewCatalog
 
 
 def study(public, program=None):
@@ -52,7 +53,7 @@ def main():
                       status="observed" if result["work"].get("pairs") else "no_opportunity")
     else:
         result, sample = study(args.public)
-        program = refine(sample.items())
+        program = ReviewCatalog().request("comparison_refinement", samples=sample.items())
         checked = verify(program["conditions"])
         result.update(candidate=program, checked=checked)
     with args.out.open("x") as stream:

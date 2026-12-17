@@ -18,7 +18,8 @@ if __name__ == "__main__":
     sys.path[:0] = [str(repository / "python/src"), str(repository)]
 
 from tddesc_tools.deep_review import coverage, inspect
-from tddesc_tools.execution_pressure import INVESTIGATIONS_VERSION, PhaseReader, investigations
+from tddesc_tools.execution_pressure import INVESTIGATIONS_VERSION, PhaseReader
+from tddesc_tools.review_catalog import ReviewCatalog
 from tddesc_tools.resource_watch import checkpoint_reviews
 from tddesc_tools.window_observer import WINDOW_SIZE, receipt_paths
 
@@ -94,6 +95,7 @@ class ReviewService:
         self.failures = set()
         self.high = 0
         self.phases = PhaseReader(public)
+        self.catalog = ReviewCatalog()
         self.review_ns = {}
         self.previous_focus = {}
 
@@ -262,7 +264,7 @@ class ReviewService:
         wall = sum(self.review_ns.get(k+"/"+e, 0) for e in events for k in ("settlement", "dispatch"))
         wall += self.review_ns.get(f"window/{task['start']}/{task['end']}", 0)
         observations = [self.results.get("settlement/"+e, {}) for e in events]
-        targets = investigations(profile, observations, wall)
+        targets = self.catalog.request("inspection_order", profile=profile, observations=observations, cost=wall)
         focus = {r["kind"]:r["source"] for r in targets}
         # Change the next periodic verification only. Never displace a
         # first check, resequence gameplay, or rotate an unresolved item.

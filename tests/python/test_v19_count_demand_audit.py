@@ -1,6 +1,7 @@
 import unittest
 
 from scripts.v19_count_demand_audit import (
+    component_index, component_verdict, count_channel, inventory, probe_cost, verify_estimate, verify_wake,
     check_feedback, check_schedule, encoded, live_formulas, meter_extent,
     proof_key, selected_attempts, verify_calibration, verify_guard_set, verify_predictions, verify_reads, verify_receipt,
 )
@@ -29,7 +30,7 @@ class CountDemandAuditTests(unittest.TestCase):
     def test_selected_attempt_and_lost_inventory(self):
         vote = dict(action=[1, -1, -1], attempts=[self.ledger], total=4, projection=dict(programs=1, aliases=3))
         decision = dict(action=dict(id=1), scalar_work=dict(competition=[vote]))
-        self.assertEqual(list(selected_attempts(decision).values()), [self.ledger])
+        self.assertEqual(list(selected_attempts(decision)[0].values()), [self.ledger])
         check_schedule(self.ledger, self.branches, 2, {digest([])})
         self.ledger["demand"] = dict(self.demand, representative=None, deferred=[])
         with self.assertRaisesRegex(ValueError, "undeclared"):
@@ -137,3 +138,75 @@ class CountDemandAuditTests(unittest.TestCase):
             verify_receipt(q, receipt, event, 1, False)
         unknown = dict(receipt, observable=False, raw_value=None, raw_effect=None, agreement="unknown")
         self.assertEqual(verify_receipt(q, unknown, event, 1, False), "unknown")
+
+    def test_unreadable_receipt_rejects_false_like_and_inapplicable_fields(self):
+        q = dict(query_ref="q", definition="d", definition_version="v", qualification="a",
+                 semantic_digest="digest", context="c", channel="count")
+        receipt = dict(q, event="action", observable=False, raw_value=None, raw_effect=None,
+                       actual=None, agreement="unknown", status="unknown")
+        for field, fake in (("observable", 0), ("agreement", "not_applicable"), ("raw_value", 0),
+                            ("raw_effect", False), ("actual", 1), ("status", "supported")):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "unreadable"):
+                verify_receipt(q, dict(receipt, **{field: fake}), dict(event_id="action"), None, False)
+
+    def test_preflight_cannot_vanish_in_whole_or_part(self):
+        session = dict(count_branch_demand_version=1, count_guard_plan_version=1, meter_activation_version=3)
+        vote = dict(action=[1, -1, -1], attempts=[self.ledger], total=4, projection=dict(programs=1, aliases=3))
+        decision = dict(action=dict(id=1), scalar_work=dict(competition=[vote]), **session)
+        with self.assertRaisesRegex(ValueError, "forecast"):
+            selected_attempts(decision, session=session)
+        with self.assertRaisesRegex(ValueError, "protocol"):
+            selected_attempts(dict(decision, count_guard_plan_version=0), session=session)
+        self.demand.update(generation_ns=8, forecast=dict(raw=8, attempted=4, probes=1, physical=1, preparation_ns=1))
+        selected_attempts(decision, session=session)
+        del self.demand["generation_ns"]
+        with self.assertRaises(ValueError):
+            selected_attempts(decision, session=session)
+
+    def test_relation_forecast_and_first_visit_cost_are_distinct(self):
+        self.demand.update(deferred=[], representative=None, separated=None, generation_ns=5,
+                           forecast=dict(raw=None, attempted=None, probes=0, physical=0, preparation_ns=2))
+        verify_estimate(self.ledger, True, 0, 0)
+        with self.assertRaisesRegex(ValueError, "missing"):
+            verify_estimate(self.ledger, False, 0, 0)
+        self.demand["forecast"].update(raw=8, attempted=8, probes=1, physical=0)
+        with self.assertRaisesRegex(ValueError, "unvisited"):
+            verify_estimate(dict(self.ledger, attempted=8), False, 1, 1)
+
+    def test_wrapped_component_cannot_borrow_a_plain_or_other_candidate_probe(self):
+        one = dict(kind="effect_port", port=1, predicate=self.atom)
+        other = dict(one, port=2)
+        seen = set()
+        self.assertEqual(probe_cost(self.branches, seen), (1, 1))
+        self.assertEqual(probe_cost([[], [self.atom], [one]], seen), (2, 1))
+        self.assertEqual(probe_cost([[], [one], [other], [other]], seen), (3, 2))
+        self.assertEqual(probe_cost(self.branches, set()), (1, 1))
+        cells = component_index(self.groups)
+        self.assertEqual(component_verdict(one, cells), "proven")
+        self.assertEqual(component_verdict(other, cells), "unknown_truth")
+        self.assertEqual(component_verdict(dict(self.atom, color=7), cells), "disproven")
+        self.assertEqual(component_verdict(dict(self.atom, offsets=[[0, 0]]), cells), "unknown_truth")
+
+    def test_channel_multiplicity_counts_every_model_before_filtering(self):
+        channel = count_channel(self.template, [], True)
+        other = count_channel(self.template, [self.binding], False)
+        self.assertNotEqual(channel, other)
+        active = [("live", 1, [channel], "bound"), ("multi", 1, [channel, None], "partial")]
+        observed = [("live", 1, [channel], "shadow"), ("retired", 1, [channel], "no active claims"),
+                    ("other", 3, [channel], "other action")]
+        models, counts = inventory(active, observed)
+        self.assertEqual(counts[1, channel], 3)
+        self.assertEqual(counts[3, channel], 1)
+        self.assertEqual([v for _, v in models[1]], ["bound", "partial", "no active claims"])
+
+    def test_reopened_unknown_total_must_be_present_and_unresolved(self):
+        cells = component_index(self.groups)
+        branches = [[], [dict(self.atom, offsets=[[0, 0]])]]
+        present = {digest(b) for b in branches}
+        rows = [dict(predicate=digest(b), semantics=["symbol", semantic], guard=truth, holds=value, value=0)
+                for b, truth, value in zip(branches, ("proven", "unknown_truth"), (True, None))
+                for semantic in ("sufficient", "total")]
+        self.assertEqual(verify_wake(self.ledger, branches, cells, rows, present)["unknown_truth"], 2)
+        for fake in (rows[:-1], rows[:-1] + [rows[-2]], rows[:-1] + [dict(rows[-1], holds=True)]):
+            with self.assertRaises(ValueError):
+                verify_wake(self.ledger, branches, cells, fake, present)
