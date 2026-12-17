@@ -7,6 +7,20 @@ from tests.bench.check_real_public import frozen_offer_ranking, projection_guara
 
 
 class ControlTest(unittest.TestCase):
+    def test_null_routing_cannot_disable_the_frozen_comparison(self):
+        from scripts.v14_public_validation import check_control_routing
+
+        session = dict(control_routing_version=1)
+        self.assertTrue(check_control_routing(session, dict(control_routing={"version": 1}), False))
+        self.assertTrue(check_control_routing(session, {}, True))
+        self.assertFalse(check_control_routing({}, {}, False))
+        for record in (None, False, [], 0, "v1"):
+            with self.assertRaises(ValueError):
+                check_control_routing(session, dict(control_routing=record), False)
+        for state, raw in (({}, False), (dict(session, frozen=True), False), (session, True)):
+            with self.assertRaises(ValueError):
+                check_control_routing(state, dict(control_routing=None), raw)
+
     def test_click_parameters_and_components_stay_counted_without_readers(self):
         prior = dict(frame=[[[0, 0], [0, 1]]], available_actions=[1, 6])
         event = dict(before_ref="f", action=dict(id=6, x=1, y=1))

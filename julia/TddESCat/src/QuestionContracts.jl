@@ -535,6 +535,8 @@ function question_result(contract,checks,observations;event=nothing)
         return complete ? (:resolved,:required_public_outputs_observed) : (:pending,:awaiting_required_public_outputs)
     elseif source == :frontier && contract.reason == "distinguish_public_frontier"
         return (:resolved,:visited_public_action)
+    elseif source==:relation && contract.reason=="test_joint_role_method"
+        return joint_method_service(contract,observations.click_trace)
     elseif source==:experiment && first(first(contract.subject))==:public_parameters
         return (:resolved,:visited_scheduled_public_binding)
     elseif source==:intervention && contract.reason in ("sample_action_alternative","probe_visible_object","distinguish_uncovered_coordinate")

@@ -77,14 +77,21 @@ function resolve_capability(catalog,goal,inputs)
     steps=ComputeCapability[]
     if goal in known
         needed=Set{Symbol}()
-        function emit(key)
-            (!haskey(owner,key) || key in needed) && return
-            push!(needed,key)
-            provider=owner[key]
-            foreach(emit,provider.inputs)
-            push!(steps,provider)
+        # Emit a dependency before its consumer exactly once, even when a
+        # generated chain is much deeper than the process call stack.
+        stack=Tuple{Symbol,Bool}[(goal,false)]
+        while !isempty(stack)
+            key,done=pop!(stack)
+            if done
+                push!(steps,owner[key])
+            elseif haskey(owner,key) && key ∉ needed
+                push!(needed,key)
+                push!(stack,(key,true))
+                for input in Iterators.reverse(owner[key].inputs)
+                    push!(stack,(input,false))
+                end
+            end
         end
-        emit(goal)
         empty!(gaps)
     elseif isempty(gaps)
         append!(gaps,setdiff(relevant,known))

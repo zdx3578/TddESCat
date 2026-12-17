@@ -5,6 +5,7 @@ module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
 using ..TddESCat: ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
+    joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,
     ProgramCursor, ProjectedState, PublicFrontier, PublicPreparation, RelationAgenda, RelationPredicate,
@@ -97,8 +98,21 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     intervention_memory = InterventionMemory()
     binding_methods=get(session_contract,"binding_method_version",0)==2 && !frozen ?
         (isnothing(restored) ? BindingMethodState() : restored.state.binding_methods) : nothing
+    joint_version=get(session_contract,"joint_role_method_version",0)
+    joint_version===0 || (joint_version===1 && get(session_contract,"click_binding_version",0)===1 &&
+        get(session_contract,"confirmation_source_version",0)===1) || error("Unknown joint role method protocol")
+    joint_methods=joint_version==1 && !frozen ?
+        (isnothing(restored) ? joint_method_state() : restored.state.joint_methods) : nothing
     relations = RelationAgenda()
-    relations.transitions.dependencies=knowledge.dependencies
+    transfer_version=get(session_contract,"frozen_relation_version",0)
+    transfer_version===0 || (transfer_version===1 && frozen) || error("Invalid frozen relation protocol")
+    transfer=transfer_version==1
+    if !isnothing(restored)
+        get(restored.state,:transfer_version,0)===transfer_version || error("Target protocol changed on resume")
+    end
+    target_withdrawals=isnothing(restored) ? Set{String}() : get(restored.state,:target_withdrawals,Set{String}())
+    # The target has its own empty transition index. No source grant may be consumed.
+    transfer || (relations.transitions.dependencies=knowledge.dependencies)
     confirmations = isnothing(restored) ? start_effect_confirmations!(rec.store) : restored.state.confirmations
     effect_comparisons = frozen ? nothing : EffectComparisons()
     history_widths = get(something(config.search,Dict()),"history_lengths",[1,2,4])
@@ -268,7 +282,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     frozen_version = frozen ? frozen_knowledge_digest(knowledge) : nothing
     frozen_publication = frozen ? read_published_stitch(store_path(rec.store,"publication")) : nothing
     build = cognitive_build(rec.store,config)
-    current_state() = (;knowledge,relations,binding_methods,attempts,history,pairs,experiments,service,intervention_memory,
+    current_state() = (;knowledge,relations,transfer_version,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
         confirmations,effect_comparisons,exploration_frontier,intervention_closure,count,continuation,goal_pending,
         contact_pending,program_cursor,program_attempts,program_frontier,program_refutations,sequence_events,
         measurement,policy_needs_review,policy_refutations,pending_policy,policy_counterexample,
@@ -700,7 +714,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             append!(offered,scheduled_experiments(experiments,decision.ranked,obs.available_actions,rec.before_ref;
                 level=obs.levels_completed,history,cell=live_history))
         end
-        context = relation_tasks ? relation_context(obs) : nothing
+        context = relation_tasks || transfer ? current_scene : nothing
         phase_version = relation_tasks ? get(session_contract,"phase_response_contract_version",0) : 0
         interpretation_index=action_object_contract_version>=3 ? knowledge.dependencies : nothing
         phase_reader = phase_version>=2 ? phase_response_reader(relations,obs,context;
@@ -748,9 +762,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     [candidate],nothing,decision,obs,rec.before_ref,remaining))
             end
         end
-        relation_policy = if relation_tasks && isnothing(relations.restart)
+        relation_policy = if (relation_tasks || transfer) && isnothing(relations.restart)
             relation_policy_choice(knowledge.policies,relation_policy_cursor,attempted_relation_policies,
-                relations,obs,decision;meters,relation=relation_offers)
+                relations,obs,decision;meters,relation=relation_offers,
+                revalidate=transfer,withdrawn=target_withdrawals)
         end
         policy_gap = if !isnothing(relation_policy_cursor) && isnothing(relation_policy)
             prior = relation_policy_cursor
@@ -759,7 +774,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if !isnothing(policy_gap) && isnothing(relations.restart)
             alternatives = filter(p->p !== relation_policy_cursor.policy,knowledge.policies)
             relation_policy = relation_policy_choice(alternatives,nothing,attempted_relation_policies,
-                relations,obs,decision;meters,relation=relation_offers)
+                relations,obs,decision;meters,relation=relation_offers,
+                revalidate=transfer,withdrawn=target_withdrawals)
         end
         policy_yield = !isnothing(policy_experiment_after) && !isnothing(relation_policy) &&
             isnothing(relation_policy_cursor)
@@ -828,6 +844,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         history_routing_version=get(session_contract,"window_history_routing_version",1)
         window_history=relation_tasks ? active_window_history_request(window_requests,relations,obs,context;
             routing_version=history_routing_version) : nothing
+        joint_trial=isnothing(joint_methods) ? nothing : joint_method_offer!(joint_methods,relations,
+            confirmations.seen,knowledge.dependencies,obs,click_sites,rec.before_ref,decision.ranked)
+        if !isnothing(joint_trial) && !isnothing(joint_trial.offer)
+            push!(relation_offers,joint_trial.offer)
+        end
         arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;
             contrast=contrast_rows,circuit=circuit_offers,distinguish_outputs,
             qualify=p->declared_proofs(p).admitted,assess_use=declared_proofs,evidence_frame=last(obs.frames),
@@ -835,7 +856,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             conditional=!isnothing(goal_cursor) || !isnothing(item.follow) ||
                 get(something(policy_note,Dict()),"status",nothing) == "ready",
             object_probes,policy=isnothing(relation_policy) ? nothing : relation_policy.proposal,
-            continuing_policy=!isnothing(relation_policy_cursor) && isnothing(policy_gap),policy_yield,frontier,confirmation,
+            continuing_policy=!transfer && !isnothing(relation_policy_cursor) && isnothing(policy_gap),
+            policy_yield=transfer || policy_yield,frontier,confirmation,
             comparison,endpoint,service,science_scope,qualify_control_uses=relation_tasks,spatial_use,
             control_index=scoped_control_ranking ? knowledge.dependencies : nothing,
             literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing,
@@ -935,12 +957,15 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         intervention = arbitration.intervention_offer
         object_probes && (intervention = executed_intervention(intervention,click_scene,item.action))
         intervention_goal = isnothing(intervention) ? nothing : intervention.goal
+        target_offer=transfer ? relation_policy : nothing
         (:relation_policy in arbitration.sources) || (relation_policy = nothing)
         circuit_index = findfirst(c->c.action==selected.action,circuit_offers)
         circuit_offer = isnothing(circuit_index) ? nothing : circuit_offers[circuit_index]
         served_circuit = !isnothing(circuit_offer) && any(p->p.source==:circuit && p.action==selected.action &&
             p.question in arbitration.served && !hasproperty(p,:output_distinction),arbitration.candidates)
-        relation_proposal = if relation_tasks
+        relation_proposal = if transfer
+            isnothing(relation_policy) ? nothing : relation_policy.proposal
+        elseif relation_tasks
             if !isnothing(relation_policy)
                 relation_policy.proposal
             elseif served_circuit && arbitration.choice.source==:circuit && !hasproperty(selected,:output_distinction)
@@ -1029,6 +1054,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             end
         end
         isnothing(task) || append!(plan_reads,task.reads)
+        if !isnothing(joint_trial) && !isnothing(joint_trial.e.program) &&
+                (item.action["id"]==6 || !isnothing(joint_trial.offer))
+            union!(plan_reads,joint_method_reads(joint_trial.e.cases))
+        end
         isnothing(policy_task) || append!(plan_reads,policy_task.reads)
         isnothing(intervention_goal) || append!(plan_reads,intervention_goal.reads)
         if !isnothing(experiment)
@@ -1237,6 +1266,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             get(session_contract,"coverage_predecessor_version",0)==1 && (decision_record["coverage_predecessor_version"]=1)
             lookup=get(decision,:binding_lookup,nothing)
             isnothing(lookup) || (decision_record["binding_method"]=lookup.audit)
+            isnothing(joint_trial) || (decision_record["joint_role_method"]=freeze_joint_method(joint_trial,arbitration,item.action))
             decision_record["context_coverage"] = frozen_context_coverage(exploration_frontier,relations,obs;lookup)
             action_domain_version==1 && (decision_record["action_domain_coverage_version"]=1)
             history_prediction = freeze_history_prediction(responses,relations,context,item.action,rec.before_ref,id;
@@ -1541,6 +1571,21 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             isnothing(policy_gap) || (decision_record["relation_policy_gap"] = policy_gap)
             policy_yield && (decision_record["exploration_after_policy"] = policy_experiment_after)
         end
+        if transfer
+            candidate=isnothing(target_offer) ? nothing : target_offer.cursor.purpose
+            activated=!isnothing(relation_policy)
+            activated && (isnothing(candidate) || candidate.kind!=:target_revalidation ||
+                item.action!=target_offer.proposal.action) && error("Unbound target experiment")
+            any(p->p.source==:relation_policy && p.control,arbitration.candidates) &&
+                error("A source hypothesis cannot grant control")
+            decision_record["frozen_relation_version"]=transfer_version
+            offers=[(;p.question,p.action,p.control) for p in arbitration.candidates if p.source==:relation_policy]
+            decision_record["target_revalidation"]=(;source=frozen_version,context,candidate,activated,offers,
+                choice=(;selected.source,selected.action,selected.question,selected.control),
+                baseline=arbitration.baseline.action,action=item.action,withdrawn=sort!(collect(target_withdrawals)))
+            isnothing(relation_task) || (decision_record["public_relation_task"]=relation_task)
+            isnothing(policy_gap) || (decision_record["relation_policy_gap"]=policy_gap)
+        end
         if !isnothing(relation_policy)
             policy = relation_policy.cursor.policy
             decision_record["relation_policy"] = (;definition=policy.definition,
@@ -1645,7 +1690,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         meter_activation==3 && (decision_record["scalar_supplement"]=scalar_supplement)
         execution_stage!("persist_decision")
         decision_digest = write_public_decision(rec.store,id * ".json",decision_record)
-        meter_activation==3 && record_count_plan!(decision_record)
+        if meter_activation==3 && get(session_contract,"count_plan_version",0)==1
+            execution_stage!("count_plan_feedback")
+            record_count_plan!(decision_record)
+            execution_stage!("persist_prediction")
+        end
         stored_prediction=compact_effect_prediction(prediction,get(decision_record,"effect_declarations",()),decision_digest;claim_keys)
         execution_stage!("ticket")
         receipt = receipt_dispatch_inputs(decision_record,decision_digest,rec.before_ref,prediction,arbitration.choice)

@@ -220,7 +220,7 @@ end
 
 """Retain the decision fields consumed by settlement and bind them to the full public record."""
 function receipt_dispatch_inputs(record, content, before, prediction, choice)
-    keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction",
+    keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage",
@@ -484,6 +484,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         available_actions=resulting.observation.available_actions,object_continuity=boundary.reason)
     limits = mechanism_limits(config)
     relation_tasks = !frozen
+    transfer = frozen && get(decision_record,"frozen_relation_version",0)==1
     sequence_enabled = !frozen && get(config.learning,"sequences",false)
     history_widths = get(something(config.search,Dict()),"history_lengths",[1,2,4])
     synthesis_work = get(something(config.search,Dict()),"synthesis_work_per_receipt",8)
@@ -657,7 +658,15 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     action_object_history=NamedTuple[]
     action_object_history_distinction=nothing
     settlement_phase!("relation_observation")
-    relation_feedback = if relation_tasks
+    relation_feedback = if transfer
+        relations.transitions.dependencies === knowledge.dependencies &&
+            error("Target shares source qualification state")
+        observation=observe_relations!(relations,entry,resulting,effects,contact_feedback,site_transitions,
+            relation_proposal;groups=decision.groups,after_groups,after_regions,scientific,endpoint_view,
+            confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin)
+        finish_relation_dispatch!(relations,relation_proposal;feedback=observation.feedback)
+        observation
+    elseif relation_tasks
         context_contract = findfirst(c->hasproperty(c,:public_query) && c.public_query.kind==:changed_context_response,
             arbitration.contracts)
         context_obligation = isnothing(context_contract) ? nothing : last(arbitration.contracts[context_contract].subject)
@@ -736,7 +745,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         observation
     end
     settlement_phase!("response_learning")
-    policy_conflicts = relation_tasks && !frozen ? invalidate_policy_reads!(knowledge,relations) : NamedTuple[]
+    policy_conflicts = if transfer
+        filter(c->c.scope ∉ state.target_withdrawals,policy_read_conflicts(knowledge,relations))
+    elseif relation_tasks
+        invalidate_policy_reads!(knowledge,relations)
+    else
+        NamedTuple[]
+    end
     if !isnothing(policy_gap) && policy_gap.truth == :disproven
         relation_policy_cursor = nothing
     end
@@ -788,6 +803,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         policy_experiment_after = feedback.experiment_after
         (;event=sample.event_id,feedback.result,feedback.branches,feedback.experiment_after,
             feedback.claim_scope,feedback.preparation,definition=relation_policy.cursor.policy.definition)
+    end
+    if transfer
+        union!(state.target_withdrawals,(c.scope for c in policy_conflicts))
+        if !isnothing(relation_policy_feedback) && relation_policy_feedback.result==:withdrawn
+            push!(state.target_withdrawals,relation_policy.cursor.policy.body["scope"])
+        end
     end
     if !isnothing(relation_policy_cursor) && any(c->c.scope == relation_policy_cursor.policy.body["scope"],policy_conflicts)
         relation_policy_cursor = nothing
@@ -1248,7 +1269,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
         observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
             history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
-            role_bindings,typed_control_validations,construction_answers,visual_continuations=visual_continuation_answers,
+            role_bindings,typed_control_validations,construction_answers,click_trace,visual_continuations=visual_continuation_answers,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
@@ -1288,6 +1309,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_transitions"=>site_transitions,
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
+    if transfer
+        check_record["target_revalidation"]=(;event=event["event_id"],feedback=relation_policy_feedback,
+            withdrawn=sort!(collect(state.target_withdrawals)))
+    end
     if !isnothing(path_changes) && !isempty(path_changes)
         check_record["generation_withdrawals"]=path_changes
     end
@@ -1334,6 +1359,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         check_record["control_qualification"]=only(values(control_answers_by_question))
     end
     isnothing(click_trace) || (check_record["click_binding"]=click_trace)
+    if haskey(decision_record,"joint_role_method")
+        check_record["joint_role_method"]=settle_joint_method!(state.joint_methods,
+            decision_record["joint_role_method"],event,click_trace,confirmations.seen,knowledge.dependencies)
+    end
     isempty(role_control_withdrawals) || (check_record["role_control_withdrawals"]=role_control_withdrawals)
     isnothing(circuit_gain) || (check_record["circuit_weight_gain"]=circuit_gain)
     isnothing(program_interface_gain) || (check_record["program_interface_gain"]=program_interface_gain)

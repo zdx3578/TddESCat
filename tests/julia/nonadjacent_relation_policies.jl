@@ -4,7 +4,8 @@ const TC = TddESCat
 
 function policy_frame(ref,previous,frames,action)
     obs = TC.PublicObservation("dependency","session",frames,"NOT_FINISHED",0,1,action,[1,2,3,4],false)
-    return (;event=Dict("event_id"=>ref,"before_ref"=>previous),observation=obs)
+    return (;event=Dict("event_id"=>ref,"before_ref"=>previous,"response_blob"=>TC.content_hash(TC.JSON.json(frames))),
+        observation=obs)
 end
 
 @testset "A policy consumes a role across an independent public action" begin
@@ -177,19 +178,19 @@ end
         for (i,x) in enumerate(xs)
             prep = copy(last(last(entries).observation.frames))
             prep[9:11,x:x+2] .= 9
-            record(6,prep,[5,7];click=(x,9))
+            record(6,prep,[5,2];click=(x,9))
             noise = copy(prep)
             noise[25:26,26:27] .= i == 1 ? 8 : 2
-            record(5,noise,[5,7])
+            record(5,noise,[5,2])
             done = copy(noise)
             done[9:11,x:x+2] .= 10
-            record(7,done,i==1 ? [5,6] : [5])
+            record(2,done,i==1 ? [5,6] : [5])
         end
     end
     corpus = TC.policy_corpus(agenda,entries)
     @test !isnothing(corpus)
     loops = filter(corpus.episodes) do e
-        e.structure=="repeat" && [agenda.samples[i].effects.action["id"] for i in e.members]==[6,7,6,7]
+        e.structure=="repeat" && [agenda.samples[i].effects.action["id"] for i in e.members]==[6,2,6,2]
     end
     @test length(loops) >= 2
     @test all(e->TC.verify_relation_episode(e.body,e,agenda,entries),loops)

@@ -137,3 +137,37 @@ end
     @test isnothing(T.singleton_count_scope(model,(;visibility=model.visibility,instance="changed")))
     @test_throws ErrorException T.singleton_count_reads(scope,image.expression,[before;"unaccounted"])
 end
+
+
+@testset "递归生成的长依赖链只执行一次共同前驱" begin
+    T=TddESCat
+    cat=T.ComputeCapabilities()
+    prior=:input
+    for i in 1:12000
+        name=Symbol("step_",i)
+        cat.producers[name]=[T.ComputeCapability(name,name,(prior,),identity,isequal,1,:pure,:executable_algorithm)]
+        prior=name
+    end
+    T.register_capability!(cat,:join,:answer,(prior,:step_9000),+,(v,a,b)->v==a+b)
+    program=T.resolve_capability(cat,:answer,(:input,))
+    @test length(program.steps)==12001
+    @test T.execute_capability(program,(;input=10))==20
+end
+
+@testset "计算目录以独立秩检验拒绝伪造的恢复量与耗时" begin
+    T=TddESCat
+    shape=(2,3,4,1,6,true)
+    prior=[(true,8000),(false,40),(false,20),(false,80),(true,30)]
+    request=(;shape,prior,required=false)
+    plan=T.CountPlanMemory().schedule
+    answer=T.execute_capability(plan,request)
+    @test answer.expected==12 && answer.expected_ns==30
+    for edit in ((;expected=13),(;expected_ns=31),(;lower=2),(;upper=25),(;samples=4),
+                 (;reason="prior_full"),(;complete=5))
+        @test !T.verify_identity_schedule(merge(answer,edit),shape,prior,false)
+    end
+    @test !T.verify_identity_schedule(answer,shape,prior,true)
+    @test_throws ErrorException T.execute_capability(plan,merge(request,(;shape=(2,3,4,1,7,true))))
+    T.withdraw_capability!(plan.catalog,:mixed_identity_schedule,1)
+    @test_throws ErrorException T.execute_capability(plan,request)
+end

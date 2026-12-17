@@ -41,4 +41,12 @@ using Test, TddESCat
         keep && @test view[1]===group
     end
     @test T.has_pending_count(claims)
+    @test isempty(T.pending_count_recipes(claims))
+    T.add_history_reads!(claims,["history"])
+    @test T.frozen_response_features("",[group],()).reads==["common","extra","history"]
+    claims.pending=merge(claims.pending,(;recipes=nothing))
+    @test isempty(T.pending_count_recipes(claims))
+    T.add_history_reads!(claims,["late"])
+    @test T.frozen_response_features("",[group],()).reads==["common","extra","history","late"]
+    @test T.has_pending_count(claims)
 end

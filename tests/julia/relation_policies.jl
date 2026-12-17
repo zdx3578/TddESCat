@@ -173,6 +173,25 @@ end
     end
 end
 
+@testset "ACTION7 保留菜单覆盖证据且中断关系策略因果链" begin
+    agenda=TC.RelationAgenda()
+    frame=zeros(UInt8,8,8)
+    frame[2:3,2:3].=4
+    root=recorded_frame("isolated-reset",nothing,frame,Dict("id"=>0),[1])
+    before=copy(frame)
+    before[2:3,2:3].=9
+    first=recorded_frame("isolated-enable","isolated-reset",before,Dict("id"=>1),[7])
+    after=copy(before)
+    after[2:3,2:3].=8
+    isolated=recorded_frame("isolated-action","isolated-enable",after,Dict("id"=>7),[1])
+    for (left,right) in ((root,first),(first,isolated))
+        TC.observe_relations!(agenda,left,right,TC.observed_effects(left,right),nothing,NamedTuple[],nothing)
+    end
+    @test TC.observed_action_gain(agenda.samples[1])==[7]
+    @test agenda.samples[2].coverage_previous==1 && agenda.samples[2].preceding==0 && agenda.previous==0
+    @test isempty(TC.witnessed_relation_steps(agenda,[root,first,isolated]).links)
+end
+
 @testset "A policy prerequisite checks actual availability beyond its local effect" begin
     agenda = TC.RelationAgenda()
     frame = fill(0x00,64,64)
@@ -180,10 +199,10 @@ end
     initial = recorded_frame("permission-initial",nothing,frame,Dict("id"=>0),[1])
     prepared_frame = copy(frame)
     prepared_frame[12:14,10:12] .= 0x09
-    prepared = recorded_frame("permission-granted",initial.event["event_id"],prepared_frame,Dict("id"=>1),[7])
+    prepared = recorded_frame("permission-granted",initial.event["event_id"],prepared_frame,Dict("id"=>1),[2])
     completed_frame = copy(prepared_frame)
     completed_frame[12:14,10:12] .= 0x08
-    completed = recorded_frame("permission-consumed",prepared.event["event_id"],completed_frame,Dict("id"=>7),[1])
+    completed = recorded_frame("permission-consumed",prepared.event["event_id"],completed_frame,Dict("id"=>2),[1])
     first_effect = TC.observe_relations!(agenda,initial,prepared,TC.observed_effects(initial,prepared),
         nothing,NamedTuple[],nothing)
     second_effect = TC.observe_relations!(agenda,prepared,completed,TC.observed_effects(prepared,completed),
@@ -200,7 +219,7 @@ end
     choose() = TC.relation_policy_choice([policy],nothing,Set(),agenda,restarted.observation,decision)
     picked = choose()
     purpose = picked.proposal.obligation.purpose
-    @test purpose.kind == :enable_policy_action && purpose.action == 7
+    @test purpose.kind == :enable_policy_action && purpose.action == 2
     @test purpose.source == first_effect.event && purpose.consumer == second_effect.event
     @test all(in(picked.proposal.reads),(purpose.source,purpose.consumer))
     absent = recorded_frame("permission-missing",restarted.event["event_id"],prepared_frame,Dict("id"=>1),[1])
@@ -209,11 +228,11 @@ end
     @test feedback.feedback.result == :established
     checked = TC.confirm_relation_policy!(picked,agenda,feedback,absent)
     @test checked.result == :waiting_for_preparation && checked.cursor.observed == [feedback.event]
-    @test checked.preparation.reason == :next_action_unavailable && checked.preparation.action == 7
+    @test checked.preparation.reason == :next_action_unavailable && checked.preparation.action == 2
     @test haskey(agenda.policy_obligations,(policy.definition,feedback.event))
     @test TC.peek_relation_instruction(checked.cursor,absent.observation).status == :next_action_unavailable
     resumed = TC.peek_relation_instruction(checked.cursor,prepared.observation)
-    @test resumed.status == :task && resumed.instruction.node["layout"]["id"] == 7
+    @test resumed.status == :task && resumed.instruction.node["layout"]["id"] == 2
     TC.begin_relation_attempt!(agenda,nothing)
     @test isnothing(choose())
 end
@@ -232,14 +251,14 @@ end
             painted = copy(last(previous.observation.frames))
             painted[13:15,x+1:x+3] .= 0x09
             applied = recorded_frame("click-$attempt-$index",previous.event["event_id"],painted,
-                TC.click_action((x+1,13)),[7])
+                TC.click_action((x+1,13)),[2])
             TC.observe_relations!(agenda,previous,applied,TC.observed_effects(previous,applied),
                 nothing,NamedTuple[],nothing)
             push!(entries,applied)
             resolved = copy(painted)
             resolved[13:15,x+1:x+3] .= 0x0a
             previous = recorded_frame("resolve-$attempt-$index",applied.event["event_id"],resolved,
-                Dict("id"=>7),index == 1 ? [6] : [5])
+                Dict("id"=>2),index == 1 ? [6] : [5])
             TC.observe_relations!(agenda,applied,previous,TC.observed_effects(applied,previous),
                 nothing,NamedTuple[],nothing)
             push!(entries,previous)

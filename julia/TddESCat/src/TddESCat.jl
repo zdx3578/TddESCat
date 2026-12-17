@@ -110,6 +110,7 @@ include("ActionCategory.jl")
 include("ConditionalHistory.jl")
 include("GoalRegression.jl")
 include("WindowDiagnosis.jl")
+include("JointRoleMethods.jl")
 include("CognitiveStore.jl")
 include("OnlineDriver.jl")
 using .OnlineDriver: run_online_recorded!

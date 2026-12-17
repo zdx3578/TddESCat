@@ -89,12 +89,14 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         TddESCat.initialize_trial_evidence!(knowledge,prior)
         prepared = nothing
         frozen = collect_only || get(config.execution,"frozen_evaluation",false)
+        fitted_counts=frozen ? 0 : 1
+        transfer=frozen && !collect_only && !isempty(prior.trials) && get(config.learning,"association",false)
         if !isnothing(config.learning)
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
-                "frozen"=>frozen,"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,"online_startup_version"=>1,
+                "frozen"=>frozen,"frozen_relation_version"=>Int(transfer),"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,"online_startup_version"=>1,
                 "julia_opt_level"=>Int(Base.JLOptions().opt_level),
                 "julia_trace_compile"=>(Base.JLOptions().trace_compile != C_NULL && Base.JLOptions().trace_compile_timing==1),
-                "terminal_timing_version"=>1,"control_routing_version"=>1,"count_plan_version"=>1,
+                "terminal_timing_version"=>1,"control_routing_version"=>1,"count_plan_version"=>fitted_counts,
                 "source_semantics_version"=>1,"indexed_residual_version"=>1,"history_input_carrier_version"=>2,"history_projection_version"=>2,
                 "ordered_control_version"=>1,"preservation_feedback_version"=>1,
                 "knowledge_release_version"=>1,"relation_image_version"=>1,"base_model_service_version"=>1,
@@ -106,12 +108,12 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "raw_action_dispatch_version"=>1,"effect_read_dependencies_version"=>8,"effect_choice_rechecks_version"=>4,
                 "effect_read_grouping_version"=>1,"source_capability_version"=>1,"execution_trace_version"=>1,
                 "phase_response_contract_version"=>2,"action_object_contract_version"=>6,"control_object_proof_version"=>1,"spatial_replication_version"=>1,"family_audit_version"=>1,"binding_method_version"=>2,
-                "action_object_stability_version"=>1,"confirmation_source_version"=>1,
+                "action_object_stability_version"=>1,"confirmation_source_version"=>1,"joint_role_method_version"=>1,
                 "receipt_endpoint_reuse_version"=>1,
                 "count_dependency_version"=>2,"join_dependency_version"=>2,"query_cost_version"=>1,
                 "distinction_cover_version"=>TddESCat.DISTINCTION_COVER_VERSION,
                 "numeric_guard_cover_version"=>1,"count_expression_reads_version"=>1,"numeric_relevance_version"=>1,
-                "numeric_role_demand_version"=>1,"count_branch_demand_version"=>1,"count_guard_plan_version"=>1,"count_partition_version"=>1,"scalar_work_version"=>2,"meter_activation_version"=>3,
+                "numeric_role_demand_version"=>1,"count_branch_demand_version"=>fitted_counts,"count_guard_plan_version"=>fitted_counts,"count_partition_version"=>fitted_counts,"scalar_work_version"=>2,"meter_activation_version"=>3,
                 "sequence_phase_dependency_version"=>1,"visual_preparation_version"=>2,"spatial_start_version"=>4,
                 "open_query_rechecks_version"=>2,"frontier_preparation_version"=>2,"projected_distinction_version"=>7,
                 "action_comparison_version"=>3,"control_use_collection_version"=>2,"history_protocol_learning_version"=>2,
@@ -133,6 +135,10 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 Base.invokelatest(TddESCat.train_prior_relations!,knowledge,config,store,ROOT)
             get(config.learning,"sequences",false) &&
                 Base.invokelatest(TddESCat.train_prior_programs!,knowledge,config,store,ROOT)
+        end
+        if transfer
+            sources=Base.invokelatest(TddESCat.train_prior_relation_policies!,knowledge,config,store,ROOT,prior)
+            TddESCat.atomic_json(TddESCat.store_path(store,"learning","source-policies.json"),sources)
         end
         games = list_games(rec.client)
         requested = get(config.environment, "game_id", nothing)

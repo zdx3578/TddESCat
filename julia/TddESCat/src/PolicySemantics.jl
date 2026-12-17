@@ -117,6 +117,87 @@ end
 # Copy as one graph so shared observations stay shared inside the private snapshot.
 freeze_policy_inputs(agenda,entries) = deepcopy((;agenda,entries))
 
+# A prior directory can contain unrelated runs with identical scene hashes.
+# A reset may start a new attempt in the SAME run. Never join across a
+# broken receipt chain, a new session, or a different game.
+function prior_relation_sources(prior)
+    sources=Vector{Tuple}[]
+    seen=Set{String}()
+    previous=nothing
+    for pair in prior.pairs
+        before,after=pair
+        left,right=before.observation,after.observation
+        origin=before.event["event_id"]
+        ref=after.event["event_id"]
+        reset=left.action["id"]==0
+        left.game_id==right.game_id && left.guid==right.guid &&
+            after.event["before_ref"]==origin && right.action["id"] in left.available_actions &&
+            get(before.event,"completion",nothing)=="confirmed" && get(after.event,"completion",nothing)=="confirmed" &&
+            after.event["action"]==right.action && before.event["action"]==left.action ||
+            error("Prior policy input changed its public receipt or session")
+        effect=prior.observations[ref]
+        effect.before_id==origin && effect.event_id==ref && effect.action==right.action ||
+            error("Prior policy observation changed its command or predecessor")
+        if reset
+            origin in seen && error("Repeated prior policy reset")
+            push!(seen,origin)
+            if isnothing(previous) || before.event["before_ref"]!=previous.event["event_id"] ||
+                    left.game_id!=previous.observation.game_id || left.guid!=previous.observation.guid
+                push!(sources,Tuple[])
+            end
+        else
+            !isnothing(previous) && previous.event==before.event &&
+                previous.observation.guid==left.guid && previous.observation.game_id==left.game_id &&
+                previous.observation.frames==left.frames && previous.observation.available_actions==left.available_actions ||
+                error("Prior policy trajectory lacks its confirmed predecessor")
+        end
+        ref in seen && error("Repeated prior policy observation")
+        push!(seen,ref)
+        push!(last(sources),pair)
+        previous=after
+    end
+    return sources
+end
+
+function prior_relation_inputs(pairs,observations)
+    agenda=RelationAgenda()
+    entries=Any[]
+    for (before,after) in pairs
+        if before.observation.action["id"]==0
+            isempty(entries) || begin_relation_attempt!(agenda,nothing;observation=before.observation)
+            push!(entries,before)
+        end
+        # Reconstruct only what the public command and response establish.
+        # No source task, control grant, or confirmation group is imported.
+        effect=observations[after.event["event_id"]]
+        observe_relations!(agenda,before,after,effect,nothing,NamedTuple[],nothing)
+        push!(entries,after)
+    end
+    return (;agenda,entries)
+end
+
+function train_prior_relation_policies!(knowledge,config,store,repo_root,prior)
+    results=NamedTuple[]
+    for pairs in prior_relation_sources(prior)
+        (;agenda,entries)=prior_relation_inputs(pairs,prior.observations)
+        available_after=last(entries).event["event_id"]
+        origin=first(entries).event["event_id"]
+        source=(;origin,available_after,attempts=agenda.attempt,actions=length(agenda.samples))
+        jobs=knowledge.learning_jobs
+        prepared=prepare_policy_learning!(knowledge,config,store,repo_root,agenda;entries)
+        if isnothing(prepared)
+            result=jobs==knowledge.learning_jobs ? "no_replicated_policy" : "trajectory_dependencies_changed"
+            push!(results,(;source...,result))
+            continue
+        end
+        status=wait_worker(prepared.job,store_path(store))
+        assessed=collect_policy_learning!(knowledge,store,prepared,status;available_after,live_agenda=agenda)
+        push!(results,(;source...,result=assessed["result"],job=assessed["job"],
+            publication=get(assessed,"publication",nothing),episodes=length(prepared.corpus.episodes)))
+    end
+    return results
+end
+
 function prepare_policy_learning!(knowledge,config,store,root,control;
         completed=Set{String}(),entries=nothing,solver=nothing,snapshot="trajectory",proposal=nothing,
         live_agenda=control)

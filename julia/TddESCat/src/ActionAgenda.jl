@@ -1270,9 +1270,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     ready = union(round_ready,shared_context_questions,keys(program_bindings),repair_questions)
     # These references describe every proposal served by the one public command.
     served = sort!(collect(union(intersect(ready,Set(p.question for p in group)),shared_role_controls)))
-    function without_source(source)
-        any(p->p.source==source,available) || return choice
-        remaining = filter(p->p.source!=source,available)
+    function without_source(source;matches=p->p.source==source)
+        any(matches,available) || return choice
+        remaining = filter(!matches,available)
         questions = Set(p.question for p in remaining)
         eligible = intersect(round_ready,questions)
         preferred = intersect(priority,questions)
@@ -1360,6 +1360,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         control_use=get(get(control_tickets,ticket_key(choice),(;)),:use,nothing),control_offers,
         goal_ticket_question=isnothing(goal_ticket) ? nothing : goal_ticket.question,
         coverage_start,without_comparison=without_source(:effect_comparison),
+        without_joint_method=without_source(:relation;matches=p->p.source==:relation && p.reason=="test_joint_role_method"),
         without_circuit=without_source(:circuit))
 end
 

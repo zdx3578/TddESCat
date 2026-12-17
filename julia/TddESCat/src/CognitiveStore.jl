@@ -1190,12 +1190,22 @@ end
 function release_descriptor(state,head;construction=true)
     knowledge=state.knowledge
     memory=state.relations.transitions
-    memory.dependencies===knowledge.dependencies || error("Scientific owners do not share their dependency index")
+    target=get(state,:transfer_version,0)
+    if target===1
+        memory.dependencies!==knowledge.dependencies || error("Frozen source shares a target dependency index")
+        state.target_withdrawals isa Set{String} || error("Missing target withdrawal ledger")
+    else
+        target===0 || error("Invalid target relation protocol")
+        memory.dependencies===knowledge.dependencies || error("Scientific owners do not share their dependency index")
+    end
     relation_work=sort!([key for key in keys(knowledge.relation_publications) if !isempty(get(relation_learning_state(knowledge,key),:pending_definitions,()))])
     queued=[interpretation_work_id(r.source,"support_role_interpretation",r.scope,r.reads) for r in memory.role_reopen]
     pending=(;relation_work,open_revisions=sort!(collect(keys(knowledge.open_repairs))),role_interpretations=queued)
     construction && (pending=merge(pending,(open_construction=construction_release(knowledge.constructions),)))
-    return (;library=copy(head),generation=knowledge.dependencies.generation,pending)
+    release=(;library=copy(head),generation=knowledge.dependencies.generation,pending)
+    target===0 && return release
+    return merge(release,(;target_generation=memory.dependencies.generation,
+        target_withdrawals=sort!(collect(state.target_withdrawals))))
 end
 
 Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize(owners),build;

@@ -7741,6 +7741,10 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                                              *ordered_controls,decision_at,check_at)
         elif (c.get("public_query") or {}).get("kind") == "ordered_control":
             raise ValueError("Unexpected ordered preparation in a different service or session")
+        elif source == "relation" and c["reason"] == "test_joint_role_method":
+            from scripts.v20_joint_role_methods import method_service
+
+            expected = method_service(subject, check["click_binding"], event)
         elif source == "relation" and c["reason"] == "test_conditional_history":
             from scripts.v19_conditional_history import checked_history_answer
 
@@ -12436,6 +12440,19 @@ class EffectPreparationAudit:
         return result if expected or result.get("route_rejections") else None
 
 
+def check_control_routing(session, arbitration, raw_dispatch):
+    version = session.get("control_routing_version", 0)
+    if type(version) is not int or version not in (0, 1):
+        raise ValueError("Unsupported control routing contract")
+    active = bool(version and not session.get("frozen", False))
+    if active and not raw_dispatch:
+        if not isinstance(arbitration.get("control_routing"), dict):
+            raise ValueError("Missing or invalid control routing record")
+    elif "control_routing" in arbitration:
+        raise ValueError("Control routing changed during the session")
+    return active
+
+
 def audit_game(public, game, *, window_snapshot=None, measure_costs=False, replay_groups=None):
     from tests.bench.v14_computation_process import (
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
@@ -12473,7 +12490,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     history_bases, history_projection_reads = {}, []
     discovery_steps = []
     from scripts.v19_binding_methods import BindingReplay
+    from scripts.v20_joint_role_methods import JointMethodAudit
     binding_methods = None
+    joint_methods = JointMethodAudit()
     context_registry = {}
     frontier_visits = defaultdict(list)
     frontier_scopes = {}
@@ -13155,13 +13174,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             check_rebound_contract(decision, check, enabled=bool(
                 effect_preparations and effect_preparations.enabled and preparation_version >= 4 and not raw_dispatch),
                 preparation_version=preparation_version)
-            routing = closure_session.get("control_routing_version", 0)
-            if type(routing) is not int or routing not in (0, 1):
-                raise ValueError("Unsupported control routing contract")
-            active_routing = bool(routing and not closure_session.get("frozen", False))
-            if ("control_routing" in arbitration) != (active_routing and not raw_dispatch):
-                raise ValueError("Control routing changed during the session")
-            if active_routing:
+            joint_methods.verify(closure_session, decision, check, event, prior, previous[0]["action"],
+                                 control_groups, raw_dispatch=raw_dispatch)
+            if check_control_routing(closure_session, arbitration, raw_dispatch):
                 from scripts.v20_control import checked_action_opportunities
                 checked_action_opportunities(decision, event, prior)
             joint_contract = arbitration.get("joint_distinction_version", 0)
@@ -13823,6 +13838,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "history_input_recomputations":history_partitions,
         "history_projection_reads":history_projection_reads,
         **({"recursive_discovery": discovery_steps} if discovery_version else {}),
+        **({"joint_role_methods": dict(joint_methods.counts)}
+           if closure_session.get("joint_role_method_version") else {}),
         **({"learning_discovery_version": discovery_version} if discovery_version and not closure_session["frozen"] else {}),
         "cognitive_closure":dict(counts=dict(closure_counts),fixed_cut=action_closure_totals(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),

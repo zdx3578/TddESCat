@@ -48,8 +48,21 @@ class PhysicalCountPlans(unittest.TestCase):
         audit_count_history(history, self.decision)
         self.plan.update(samples=2, complete=2, reason="prior_full", lower=24)
         self.demand["partition"] = None
-        self.assertEqual(audit_count_history(history, self.decision)["physical_prior_full"], 1)
+        counts = audit_count_history(history, self.decision)
+        self.assertEqual(counts["physical_prior_full"], 1)
+        self.assertNotIn("estimated_identity_groups", counts)
         self.assertEqual(history, {})
+
+    def test_withdrawn_method_keeps_every_identity_and_does_not_train(self):
+        history = {}
+        self.plan.update(reason="withdrawn", lower=24, expected=24)
+        self.demand["partition"] = None
+        costs = audit_count_history(history, self.decision)
+        self.assertEqual(costs["physical_withdrawn"], 1)
+        self.assertEqual(history, {})
+        self.demand["partition"] = self.work
+        with self.assertRaises(ValueError):
+            decision_demand(self.decision)
 
     def test_reject_missing_or_unsafe_physical_plans(self):
         for key, value in (("upper", 25), ("lower", 6), ("samples", 10), ("complete", True),

@@ -133,7 +133,9 @@ end
     training=click_transition(before,after)
     effects=T.observed_effects(before,after;training.before_regions,training.after_regions)
     @test effects.complete && only(effects.effects).family==:translation
-    learned=T.observe_relations!(agenda,before,after,effects,nothing,NamedTuple[],nothing;click_trace=training.trace)
+    training_group=T.observe_effect_confirmation!(T.EffectConfirmationState(),before,after,source_action).group
+    learned=T.observe_relations!(agenda,before,after,effects,nothing,NamedTuple[],nothing;
+        click_trace=training.trace,confirmation_group=training_group)
     @test learned.binding.click_target.kind==:object
     @test T.rebound_click_matches(only(agenda.samples),before.observation)
     @test !T.rebound_click_matches(only(agenda.samples),entry(role_rows,"moved",[initial]).observation)
@@ -141,7 +143,7 @@ end
     push!(knowledge.rules,agenda.producers[learned.producer.key].rule)
     save!(role_rows,after;decision=(action=source_action,click_binding_domain=training.domain),
         check=(public_relation_feedback=learned,click_binding=training.trace))
-    groups["train"]="train"
+    groups["train"]=training_group
 
     function dispatch(ref,reason,frame)
         before=entry(role_rows,ref*"-before",[initial])
@@ -174,11 +176,15 @@ end
         observed=click_transition(before,after)
         effects=T.observed_effects(before,after;observed.before_regions,observed.after_regions)
         changes=NamedTuple[]
+        # Each trial starts at its own reset. Use the same paid-response
+        # grouping as the production reader before settling the role proof.
+        confirmation=T.observe_effect_confirmation!(T.EffectConfirmationState(),before,after,chosen.action)
         relation=T.observe_relations!(agenda,before,after,effects,nothing,NamedTuple[],nothing;
-            click_trace=observed.trace,role_binding_contracts=contracts,learning_changes=changes)
+            click_trace=observed.trace,role_binding_contracts=contracts,learning_changes=changes,
+            confirmation_group=confirmation.group)
         @test relation.binding.stationary_pointer
         @test relation.role_bindings[role.question].anchors!=[left,right]
-        groups[ref]=ref
+        groups[ref]=confirmation.group
         control=T.settle_control_use!(dependencies,use,obs,after.observation,after.event,before.event["sequence"],groups;
             role_bindings=relation.role_bindings,learning_changes=changes)
         public_result=(;event=ref,window=:final,after.observation.available_actions,state=after.observation.state,advanced=false)
@@ -191,7 +197,7 @@ end
             task_arbitration=(;arb.choice,arb.candidates,arb.ready,arb.served,arb.service_index,arb.shared_role_controls),
             question_contracts=contracts)
         check=Dict("public_relation_feedback"=>relation,"click_binding"=>observed.trace,
-            "coverage"=>(confirmation_group=nothing,),"question_settlement"=>settlement,
+            "coverage"=>(confirmation_group=confirmation.group,),"question_settlement"=>settlement,
             "effect_query_checks"=>[],"role_changes"=>changes)
         isnothing(control) || (check["control_qualification"]=control)
         output=T.confirmed_control_outputs(check,(),arb.choice,())

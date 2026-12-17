@@ -706,6 +706,8 @@ def audit_count_history(history, decision):
                 if row is None or row["physical"] is None:
                     continue
                 plan = row["physical"]
+                if plan["reason"] == "withdrawn":
+                    continue
                 shape = (vote["action"][0], row["forms"], row["guards"], row["separated"],
                          group["active"] // row["guards"], plan["direct_reads"])
                 prior = history.get(shape, [])
@@ -734,7 +736,7 @@ def audit_count_history(history, decision):
         window.append((all(v[0] for v in observed), sum(v[1] for v in observed) // len(observed)))
         del window[:-8]
     return {k:v for k,v in totals.items() if k.startswith(("physical_", "estimated_", "observed_identities",
-                                                          "observed_ns", "planning_", "identity_", "time_absolute_"))}
+                                                          "observed_ns", "planning_", "identity_", "fixed_identity_", "time_absolute_"))}
 
 
 def audit(public, *, after=0, through=None):

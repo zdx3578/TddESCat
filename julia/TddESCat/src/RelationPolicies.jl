@@ -832,7 +832,8 @@ function index_policy_qualifications!(knowledge)
     end
 end
 
-function invalidate_policy_reads!(knowledge,agenda)
+function policy_read_conflicts(knowledge,agenda)
+    isempty(agenda.samples) && return NamedTuple[]
     row = last(agenda.samples)
     subscriptions = get(knowledge.policy_reads,(row.context,action_key(row.effects.action)),())
     conflicts = NamedTuple[]
@@ -841,15 +842,20 @@ function invalidate_policy_reads!(knowledge,agenda)
         push!(conflicts,(;definition=sub.policy.definition,publication=sub.policy.publication,
             scope=sub.policy.body["scope"],expected_from=sub.read.event,event=relation_ref(row)))
     end
+    return unique!(conflicts)
+end
+
+function invalidate_policy_reads!(knowledge,agenda)
+    conflicts=policy_read_conflicts(knowledge,agenda)
     if !isempty(conflicts)
         invalid = Set(c.scope for c in conflicts)
         filter!(p->get(p.body,"scope",nothing) ∉ invalid,knowledge.policies)
         index_policy_qualifications!(knowledge)
     end
-    return unique!(conflicts)
+    return conflicts
 end
 
-function policy_task_options(agenda,instruction,obs,decision;meters=(),test_precondition=false,preparers=())
+function policy_task_options(agenda,instruction,obs,decision;meters=(),test_precondition=false,preparers=(),revalidate=false)
     op = instruction.node["layout"]
     id = op["id"]
     id in obs.available_actions || return NamedTuple[]
@@ -869,10 +875,12 @@ function policy_task_options(agenda,instruction,obs,decision;meters=(),test_prec
             NamedTuple[]
         else
             sought = op["relations"]
+            isempty(sought) && continue
             allowed = reduce(intersect,(Set(get(agenda.by_relation,relation,String[])) for relation in sought))
+            isempty(allowed) && continue
             observed = prepare_relation_tests(agenda,context,obs,decision.groups,action;meters,condition_view)
             [test for test in observed if test.key in allowed && test.relations == sought &&
-                (test.scope in (:bound,:replicated) || (test_precondition || test.key in preparers) && test.scope==:unverified &&
+                (test.scope in (:bound,:replicated) || (revalidate || test_precondition || test.key in preparers) && test.scope==:unverified &&
                     !unverified_competing_role(test)) &&
                 all(other->other.expected == test.expected,observed)]
         end
@@ -1069,12 +1077,12 @@ function policy_interface_gap(cursor,obs,decision,agenda)
     return merge((;definition=cursor.policy.definition,last_observed=last(cursor.observed)),gap)
 end
 
-function bind_relation_instruction(cursor,instruction,obs,decision,agenda;meters=())
+function bind_relation_instruction(cursor,instruction,obs,decision,agenda;meters=(),revalidate=false)
     isnothing(policy_port_conflict(cursor,instruction,agenda,get(decision,:groups,nothing))) || return nothing
-    isempty(get(instruction,:preparations,())) && return bind_policy_task(cursor,instruction,obs,decision,agenda;meters)
+    isempty(get(instruction,:preparations,())) && return bind_policy_task(cursor,instruction,obs,decision,agenda;meters,revalidate)
     roles = bound_policy_preparations(instruction,cursor,agenda,decision.groups)
     isnothing(roles) && return nothing
-    proposal = bind_policy_task(cursor,instruction,obs,decision,agenda;meters)
+    proposal = bind_policy_task(cursor,instruction,obs,decision,agenda;meters,revalidate)
     isnothing(proposal) && return nothing
     return merge(proposal,(obligation=merge(proposal.obligation,(role_reads=roles,)),))
 end
@@ -1111,7 +1119,51 @@ function policy_preparer_trials(cursor,agenda)
     return [model for (model,readers) in support if length(unique(readers)) >= 2]
 end
 
-function bind_policy_task(cursor,instruction,obs,decision,agenda;meters=())
+# An availability or advancement hypothesis has a public reader, even
+# without a local producer. Do not look up a source sample number in the
+# target agenda. Rebind the role and require the actual target prefix.
+function target_policy_endpoint(cursor,op,obs,decision,agenda)
+    id=op["id"]
+    id in obs.available_actions || return nothing
+    context=relation_context(obs)
+    previous=agenda.previous
+    goal=haskey(op,"public_outcome")
+    obligation=(;definition=cursor.policy.definition,wait=false,sought=String[],shared=[],scope=:hypothesis)
+    if goal
+        op["public_outcome"]=="advancement" && previous>0 && !isempty(cursor.observed) || return nothing
+        row=agenda.samples[previous]
+        row.next_context==context && relation_ref(row)==last(cursor.observed) || return nothing
+        obligation=merge(obligation,(;public_outcome="advancement",preparation=last(cursor.observed)))
+    else
+        required=op["public_available"]
+        !isempty(required) && isdisjoint(required,obs.available_actions) || return nothing
+        obligation=merge(obligation,(public_available=required,))
+    end
+    history=relation_history_key(agenda,context,previous)
+    bound=nothing
+    for item in decision.ranked
+        action=item.action
+        action["id"]==id || continue
+        key=action_key(action)
+        if id==6
+            support=point_component(decision.groups,key[2:3])
+            !isnothing(support) && click_profile(support,key[2:3])==op["role"] || continue
+        end
+        observed_failure(agenda,context,key,previous) && continue
+        any(get(agenda.visits,(context,key),Int[])) do index
+            row=agenda.samples[index]
+            relation_history_key(agenda,context,row.preceding)==history &&
+                !(goal ? row.advanced : all(in(observed_action_gain(row)),op["public_available"]))
+        end && continue
+        !isnothing(bound) && bound!=action && return nothing
+        bound=action
+    end
+    isnothing(bound) && return nothing
+    reads=unique([cursor.policy.training;cursor.policy.available_after;cursor.observed])
+    return (;action=bound,intent=:execute_relation_policy,tests=NamedTuple[],reads,obligation)
+end
+
+function bind_policy_task(cursor,instruction,obs,decision,agenda;meters=(),revalidate=false)
     op = instruction.node["layout"]
     slots = get(instruction,:preparations,[])
     function required(action)
@@ -1126,6 +1178,7 @@ function bind_policy_task(cursor,instruction,obs,decision,agenda;meters=())
         options = filter(row->required(row.action),decision.ranked)
         isempty(options) && return nothing
         current = merge(decision,(ranked=options,))
+        revalidate && return target_policy_endpoint(cursor,op,obs,current,agenda)
         return haskey(op,"public_outcome") ? bind_policy_outcome(cursor,op,obs,current,agenda) :
             bind_policy_availability(cursor,op,obs,current,agenda)
     end
@@ -1135,8 +1188,8 @@ function bind_policy_task(cursor,instruction,obs,decision,agenda;meters=())
     test_precondition = !isnothing(purpose) && purpose.kind==:test_policy_precondition &&
         purpose.action==op["id"] && (!isempty(get(instruction,:preparations,[])) ||
             any(p->first(p)==purpose.output_port && last(p)=="omission_contrast",get(instruction,:required_outputs,[])))
-    preparers = policy_preparer_trials(cursor,agenda)
-    options = policy_task_options(agenda,instruction,obs,decision;meters,test_precondition,preparers)
+    preparers = revalidate ? () : policy_preparer_trials(cursor,agenda)
+    options = policy_task_options(agenda,instruction,obs,decision;meters,test_precondition,preparers,revalidate)
     filter!(options) do option
         required(option.action) && all(slots) do (back,port,_,shared)
             all(option.tests) do test
@@ -1381,12 +1434,40 @@ function assign_policy_purpose(candidate,purpose,reads=get(purpose,:reads,String
     return merge(candidate,(;proposal))
 end
 
-function relation_policy_choice(policies,cursor,attempted,agenda,obs,decision;meters=(),relation=nothing)
+function relation_policy_choice(policies,cursor,attempted,agenda,obs,decision;meters=(),relation=nothing,
+                                revalidate=false,withdrawn=Set{String}())
+    isnothing(cursor) && isempty(policies) && return nothing
     context = relation_context(obs)
+    local_refs=if revalidate
+        Set(ref for row in agenda.samples for ref in (row.effects.before_id,relation_ref(row)))
+    end
+    eligible(policy)=haskey(policy.body,"tree") && policy.body["scope"] ∉ withdrawn
+    published(policy)=any(p->eligible(p) && p.publication==policy.publication &&
+        p.definition==policy.definition && p.body["scope"]==policy.body["scope"],policies)
     function ready(candidate)
+        policy=candidate.policy
+        eligible(policy) || return nothing
+        if revalidate
+            # A copied source cursor cannot bring its historical bindings,
+            # local permissions, or evidence groups into another session.
+            !isempty(policy.training) && isdisjoint(local_refs,policy.training) &&
+                policy.available_after ∉ local_refs || return nothing
+            isnothing(candidate.purpose) || candidate.purpose.kind==:target_revalidation || return nothing
+            # A reset or an isolated command ends the preparation chain even
+            # when an earlier attempt has produced an identical target scene.
+            index=agenda.previous
+            for ref in Iterators.reverse(candidate.observed)
+                while index!=0 && relation_ref(agenda.samples[index])!=ref
+                    index=agenda.samples[index].preceding
+                end
+                index!=0 || return nothing
+                index=agenda.samples[index].preceding
+            end
+        end
         next = peek_relation_instruction(candidate,obs)
         next.status == :task || return nothing
-        proposal = bind_relation_instruction(next.cursor,next.instruction,obs,decision,agenda;meters)
+        revalidate && next.instruction.node["layout"]["id"]==7 && return nothing
+        proposal = bind_relation_instruction(next.cursor,next.instruction,obs,decision,agenda;meters,revalidate)
         isnothing(proposal) && return nothing
         required = get(next.instruction,:required_outputs,[])
         if !isempty(required)
@@ -1397,10 +1478,25 @@ function relation_policy_choice(policies,cursor,attempted,agenda,obs,decision;me
             proposal = merge(proposal,(;obligation=merge(proposal.obligation,(;role_reads))))
         end
         candidate = (;cursor=next.cursor,proposal,next.branches,context)
+        if revalidate
+            cell=public_history_cell(agenda,context,agenda.previous)
+            reads=union(cell.reads,next.cursor.observed)
+            for test in proposal.tests
+                producer=get(agenda.producers,test.key,nothing)
+                (isnothing(producer) || isempty(producer.support)) && return nothing
+                for index in producer.support
+                    union!(reads,relation_refs(agenda.samples[index]))
+                end
+            end
+            purpose=(;kind=:target_revalidation,scope=:hypothesis,policy_scope=policy.body["scope"],
+                policy.definition,policy.publication,context,history=cell.value,action=proposal.action,
+                producers=sort!(unique(t.key for t in proposal.tests)))
+            return assign_policy_purpose(candidate,purpose,sort!(unique!(reads)))
+        end
         return isnothing(next.cursor.purpose) ? candidate : assign_policy_purpose(candidate,next.cursor.purpose)
     end
 
-    choices = [policy for policy in Iterators.reverse(policies) if haskey(policy.body,"tree") &&
+    choices = [policy for policy in Iterators.reverse(policies) if eligible(policy) &&
         (policy.body["scope"],context) ∉ attempted]
     # Other exploration can make a previously unavailable continuation legal.
     # Resume only a still-published policy with the source instance's own ports.
@@ -1408,15 +1504,16 @@ function relation_policy_choice(policies,cursor,attempted,agenda,obs,decision;me
         for (_,obligation) in sort!(collect(agenda.policy_obligations);by=first)
             obligation.reason in (:next_action_unavailable,:recovered_original_query) || continue
             pending=obligation.cursor
-            any(p->p.publication==pending.policy.publication && p.definition==pending.policy.definition &&
-                p.body["scope"]==pending.policy.body["scope"],policies) || continue
+            published(pending.policy) || continue
             resumed=ready(pending)
             isnothing(resumed) || return resumed
         end
     end
     if !isnothing(cursor)
+        revalidate && !published(cursor.policy) && return nothing
         current = ready(cursor)
         isnothing(current) && return nothing
+        revalidate && return current
         cursor.policy.body["structure"] == "sequence" || return current
         # A guarded branch can reuse the current dispatch when it preserves
         # the remaining sequence or extends it after its last task.
@@ -1446,6 +1543,11 @@ function relation_policy_choice(policies,cursor,attempted,agenda,obs,decision;me
     preparation = nothing
     comparison = nothing
     for policy in choices
+        if revalidate
+            trial=ready(RelationPolicyCursor(policy))
+            isnothing(trial) || return trial
+            continue
+        end
         ends = get(() -> policy_outcome_steps(policy.body["tree"]),policy.body,"public_outcomes")
         isempty(ends) && !isnothing(preparation) && continue
         next = ready(RelationPolicyCursor(policy))

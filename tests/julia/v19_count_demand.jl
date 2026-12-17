@@ -192,6 +192,15 @@ using TddESCat, Test
             bans=Dict((victim.definition,victim.qualification)=>(;event="fail",status=:refuted))
             check=staged(feedback=bans)
             @test isnothing(check.demand.physical) && length(check.retired)==1
+            T.withdraw_capability!(memo.planner.schedule.catalog,:mixed_identity_schedule,1)
+            retired=staged()
+            @test retired.demand.physical.reason=="withdrawn"
+            @test isnothing(retired.demand.partition) && collect(retired.claims)==collect(expected.claims)
+            snapshot=deepcopy(memo.planner.history)
+            T.record_count_plan!(session(retired))
+            @test snapshot==memo.planner.history
+            T.record_count_plan!(Dict("scalar_work"=>(;competition=[(;total=0)])))
+            @test snapshot==memo.planner.history
         end
     end
 end

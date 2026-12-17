@@ -102,10 +102,11 @@ def verify_physical_plan(group):
             or group["active"] % (2 * row["guards"]) or not group["active"]):
         raise ValueError("Invalid count plan scope")
     n = plan["samples"]
-    direct = plan["reason"] == "selected" or n >= 2 and plan["complete"] == n
+    direct = plan["reason"] in ("selected", "withdrawn") or n >= 2 and plan["complete"] == n
     lower = group["active"] if direct else 4
     expected = lower if direct else None if not n else lower + (group["active"] - lower) * plan["complete"] // n
-    if (plan["reason"] not in ("selected", "prior_full", "on_demand")
+    if (plan["reason"] not in ("selected", "prior_full", "on_demand", "withdrawn")
+            or plan["reason"] == "withdrawn" and n
             or (plan["reason"] == "on_demand") == direct
             or (row.get("partition") is None) != direct
             or (plan["lower"], plan["upper"], plan["expected"]) != (lower, group["active"], expected)
@@ -165,7 +166,11 @@ def decision_demand(decision):
                 totals["physical_" + reason] += 1
                 totals["planning_ns"] += physical["planning_ns"]  # nested in generation_ns
                 observed = g["active"] if part is None else 4 + part["restored"]
-                if physical["expected"] is not None:
+                # For a forced direct trial the counterfactual demand is
+                # censored. Do not award a zero-error prediction to it.
+                if reason != "on_demand":
+                    totals["fixed_identity_groups"] += 1
+                elif physical["expected"] is not None:
                     totals["estimated_identity_groups"] += 1
                     totals["estimated_identities"] += physical["expected"]
                     totals["observed_identities"] += observed

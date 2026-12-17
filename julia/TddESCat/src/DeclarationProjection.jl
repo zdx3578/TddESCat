@@ -82,6 +82,9 @@ ProjectedClaims(b,s,a,p)=ProjectedClaims(b,s,a,p,nothing)
 ProjectedClaims()=ProjectedClaims(NamedTuple[],Int[],Union{Nothing,DeclarationAlias}[],NamedTuple[])
 has_pending_count(c)=c isa ProjectedClaims && !isnothing(c.pending)
 pending_count_predicates(c)=has_pending_count(c) ? c.pending.branches : ()
+# A predicate-only reader can be given a view without any identity recipes.
+# Missing and non-sparse recipes both leave the visible column reads intact.
+pending_count_recipes(c)=has_pending_count(c) ? something(get(c.pending,:recipes,nothing),()) : ()
 materialized_count_claims(c::ProjectedClaims)=ProjectedClaims(c.bodies,c.slots,c.aliases,c.programs)
 Base.size(c::ProjectedClaims)=(length(c.slots)+(isnothing(c.pending) ? 0 : c.pending.missing),)
 Base.IndexStyle(::Type{ProjectedClaims})=IndexLinear()
@@ -109,10 +112,9 @@ end
 function add_history_reads!(c::ProjectedClaims,reads)
     combined=IdDict{Any,Any}()
     augment(v)=get!(() -> union(v,reads),combined,v)
-    if has_pending_count(c) && !isnothing(c.pending.recipes)
-        for (i,r) in enumerate(c.pending.recipes)
-            c.pending.recipes[i]=CountFormula(r.expression,augment(r.reads),r.definition_reads)
-        end
+    recipes=pending_count_recipes(c)
+    for (i,r) in enumerate(recipes)
+        recipes[i]=CountFormula(r.expression,augment(r.reads),r.definition_reads)
     end
     for (i,q) in enumerate(c.bodies)
         c.bodies[i]=merge(q,(reads=augment(q.reads),))
