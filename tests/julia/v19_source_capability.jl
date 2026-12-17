@@ -58,6 +58,35 @@ end
         Base.structdiff(p,(;reads=nothing)),r.proofs)
 end
 
+@testset "独立后置核验拒绝漏报、借组和虚假的分离" begin
+    T=TddESCat
+    groups=Dict("now"=>"g","alias"=>"g","prior"=>"h","other"=>"h")
+    reads=["alias","other","prior","reset"]
+    origins=T.read_confirmation_origins(groups,"now",reads)
+    proof=T.assess_source_independence(origins,"now",reads)
+    valid(p)=T.check_independence_witness(p,origins,"now",reads)
+    @test T.check_confirmation_origins(origins,groups,"now",reads)
+    @test valid(proof)
+    @test !T.check_confirmation_origins(merge(origins,Dict("prior"=>"g")),groups,"now",reads)
+    @test !T.check_confirmation_origins(merge(origins,Dict("now"=>nothing)),groups,"now",reads)
+    @test !valid(merge(proof,(;missing=String[])))
+    @test !valid(merge(proof,(;overlap=String[],status=:unknown)))
+    @test !valid(merge(proof,(;overlap=String[],missing=String[],status=:separate)))
+    @test !valid(merge(proof,(;overlap=["alias","alias"])))
+    @test !valid(merge(proof,(;source_groups=["g"])))
+    @test !valid(merge(proof,(;source_groups=["g","h","z"])))
+    @test !valid(merge(proof,(;source_groups=["h","g"])))
+    @test !valid(merge(proof,(;source_groups=["g","h","h"])))
+    for event in ("now","unassigned"), refs in (String[],["reset"],["prior"],[event],["prior",event])
+        origins2=T.read_confirmation_origins(groups,event,refs)
+        answer=T.assess_source_independence(origins2,event,refs)
+        @test T.check_independence_witness(answer,origins2,event,refs)
+        if !isempty(answer.missing)
+            @test !T.check_independence_witness(merge(answer,(;missing=String[],status=:separate)),origins2,event,refs)
+        end
+    end
+end
+
 @testset "可从离散历史重建的单列只使用本身的输入，保留发现时全组合和双重身份" begin
     T=TddESCat
     model=T.EffectModel(:count,T.ColorCell[(0,0,0x03)],nothing,[1,2],T.ColorCell[],false,nothing,

@@ -116,15 +116,40 @@ function read_confirmation_origins(groups,event,sources)
 end
 
 function check_confirmation_origins(origins,groups,event,sources)
-    return haskey(origins,event) && length(origins)==length(sources)+Int(event ∉ sources) &&
-        all(r->haskey(origins,r),sources)
+    return haskey(origins,event) && origins[event]==confirmation_group(groups,event) &&
+        length(origins)==length(sources)+Int(event ∉ sources) &&
+        all(r->haskey(origins,r) && origins[r]==confirmation_group(groups,r),sources)
 end
 
+# Check the complete inverse image of each reported outcome. Iterate the
+# verified projection once per distinct key, never its consuming declarations.
 function check_independence_witness(answer,origins,event,sources)
-    return answer.group==origins[event] &&
-        answer.status==(!isempty(answer.overlap) ? :overlap : !isempty(answer.missing) ? :unknown : :separate) &&
-        all(r->haskey(origins,r) && isnothing(origins[r]),answer.missing) &&
-        all(r->r in sources && (r==event || !isnothing(answer.group) && origins[r]==answer.group),answer.overlap)
+    group=origins[event]
+    answer.group==group || return false
+    for entries in (answer.missing,answer.overlap,answer.source_groups)
+        all(i->entries[i-1]<entries[i],2:length(entries)) || return false
+    end
+    missing=overlap=0
+    cited=falses(length(answer.source_groups))
+    self_read=event in sources
+    for (ref,origin) in origins
+        if isnothing(origin)
+            insorted(ref,answer.missing) || return false
+            missing+=1
+        end
+        ref==event && !self_read && continue
+        if !isnothing(origin)
+            i=searchsortedfirst(answer.source_groups,origin)
+            i<=length(cited) && answer.source_groups[i]==origin || return false
+            cited[i]=true
+        end
+        if ref==event || !isnothing(group) && origin==group
+            insorted(ref,answer.overlap) || return false
+            overlap+=1
+        end
+    end
+    return all(cited) && missing==length(answer.missing) && overlap==length(answer.overlap) &&
+        answer.status==(overlap>0 ? :overlap : missing>0 ? :unknown : :separate)
 end
 
 function compute_capabilities()
