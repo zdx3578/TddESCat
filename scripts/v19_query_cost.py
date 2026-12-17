@@ -185,7 +185,7 @@ class GroupEvidence:
                     reset_reads={k: dict(kind=self.boundaries[k], queries=n) for k, n in self.by_reset.items()})
 
 
-def query_counts(declarations, check, before, action, event, *, evidence=None, role_sets=None, decision_sha256=None):
+def query_counts(declarations, check, before, action, event, *, evidence=None, role_sets=None, decision_sha256=None, comparison=None):
     coverage = check["coverage"]
     if (check["event_ref"] != event or coverage["before"] != before or coverage["action"] != action):
         raise ValueError("Query costs belong to a different intervention")
@@ -212,6 +212,8 @@ def query_counts(declarations, check, before, action, event, *, evidence=None, r
                 or unit["asserted"] is not q["holds"] or unit["pre_action_references"] != q["reads"]):
             raise ValueError("Repeated or changed frozen effect query")
         refs.add(ref)
+        if comparison is not None:
+            comparison.observe(q)
         encoded = {k: wire(q[k]) for k in ("expression", "binding", "source_slice", "operand", "reads", "value")}
         for key in fields:
             distinct[key].add(encoded.get(key, q[key]))
@@ -303,6 +305,7 @@ def checkpoint_profile(public, event):
         # Dispatch under this watermark belongs to the NEXT action.
         key = "next_dispatch" if phase == "dispatch" else phase
         result[key] = dict(manifest=ref, examined=examined, reachable=reachable,
+                             **({"incremental": change["incremental"]} if "incremental" in change else {}),
                              reported_before_publication_ns=total, reported_stages_ns=stages)
     return result
 
@@ -512,6 +515,13 @@ def diagnose_expansion(rows):
     return sorted(findings, key=lambda r: -r["queries"])
 
 
+def compared_work(reader):
+    counts = reader.counts
+    return dict(pairs=counts["pairs"], same=counts["same"], assertion=counts["assertion"],
+                unresolved_total=counts["unresolved_total"], evaluations=counts["evaluations"],
+                status="verified" if counts["pairs"] else "no_opportunity")
+
+
 def cost_row(public, row, *, groups=None, predecessors=None):
     evidence = row["evidence"]
     name = row["command"] + ".json"
@@ -523,10 +533,16 @@ def cost_row(public, row, *, groups=None, predecessors=None):
     if (decision["command_id"] != row["command"] or decision["action"] != evidence["action"]
             or decision["before_ref"] != row["before"]):
         raise ValueError("Cost row changed its sealed command")
+    from tddesc_tools.semantic_demand import current_comparison
+    from tddesc_tools.generation_diagnosis import decision_demand
+    demand = decision.get("count_branch_demand_version") == 1
+    comparison = current_comparison() if demand else None
     role_sets = Counter()
     counts = query_counts(effect_declaration_rows(public, decision), check,
                           row["before"], evidence["action"], row["event"], evidence=groups, role_sets=role_sets,
-                          decision_sha256=evidence["decision_sha256"])
+                          decision_sha256=evidence["decision_sha256"], comparison=comparison)
+    if demand:
+        counts.update(generation=decision_demand(decision), comparison=compared_work(comparison))
     check_query_composition(decision, counts)
     if role_sets and predecessors is not None:
         counts["count_role_sources"] = meter_input_sources(public, row, role_sets, predecessors)

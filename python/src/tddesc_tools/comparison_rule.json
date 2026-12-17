@@ -1,0 +1,143 @@
+{
+  "events": [
+    "e-71f9f59aa6b2a2c8-c000000003",
+    "e-71f9f59aa6b2a2c8-c000000004",
+    "e-71f9f59aa6b2a2c8-c000000005",
+    "e-71f9f59aa6b2a2c8-c000000006",
+    "e-71f9f59aa6b2a2c8-c000000007",
+    "e-71f9f59aa6b2a2c8-c000000008",
+    "e-71f9f59aa6b2a2c8-c000000009",
+    "e-71f9f59aa6b2a2c8-c000000010",
+    "e-71f9f59aa6b2a2c8-c000000011",
+    "e-71f9f59aa6b2a2c8-c000000012",
+    "e-71f9f59aa6b2a2c8-c000000013",
+    "e-71f9f59aa6b2a2c8-c000000014",
+    "e-71f9f59aa6b2a2c8-c000000015",
+    "e-71f9f59aa6b2a2c8-c000000016",
+    "e-71f9f59aa6b2a2c8-c000000017",
+    "e-71f9f59aa6b2a2c8-c000000018",
+    "e-71f9f59aa6b2a2c8-c000000019",
+    "e-71f9f59aa6b2a2c8-c000000020",
+    "e-71f9f59aa6b2a2c8-c000000021",
+    "e-71f9f59aa6b2a2c8-c000000022",
+    "e-71f9f59aa6b2a2c8-c000000023",
+    "e-71f9f59aa6b2a2c8-c000000024",
+    "e-71f9f59aa6b2a2c8-c000000025",
+    "e-71f9f59aa6b2a2c8-c000000026"
+  ],
+  "work": {
+    "pairs": 51768,
+    "same": 45977,
+    "evaluations": 103536,
+    "unresolved_total": 5337,
+    "assertion": 454
+  },
+  "witnesses": [
+    {
+      "event": "e-71f9f59aa6b2a2c8-c000000007",
+      "seal": "fb34ff1e12b11dee5c442a06c8362c2870e4c91824fe53347b2e7d4eca5bb800",
+      "guard": "proven",
+      "readable": true,
+      "share": true,
+      "conflict": null,
+      "sufficient": "461e9695861bb89832025f9b9f64968d43c25a42508a18a1017e0cbfdf6ac077",
+      "total": "22e05012b3c0b840780b7c84ee2fc19f928a660837592d75f92379df4b2ab143"
+    },
+    {
+      "event": "e-71f9f59aa6b2a2c8-c000000007",
+      "seal": "fb34ff1e12b11dee5c442a06c8362c2870e4c91824fe53347b2e7d4eca5bb800",
+      "guard": "unknown_truth",
+      "readable": true,
+      "share": false,
+      "conflict": "unresolved_total",
+      "sufficient": "5f4a35e46fc7d2f9bb051a19095c7436ae135e35d7f9a514ffd247774740eaea",
+      "total": "99fe4bd07a66ea017e230cf92d2a479216c411948fd63a6ef61c6e5d44511db5"
+    },
+    {
+      "event": "e-71f9f59aa6b2a2c8-c000000007",
+      "seal": "fb34ff1e12b11dee5c442a06c8362c2870e4c91824fe53347b2e7d4eca5bb800",
+      "guard": "disproven",
+      "readable": true,
+      "share": false,
+      "conflict": "assertion",
+      "sufficient": "4a9bde6b4c4c18cf40b96d2ea8fa8cf70f4e112768ffb041b5a2df2035330e8c",
+      "total": "f0429f34fd7587caa41094591d96bd25cf5030bbc248a74494723559d584661b"
+    },
+    {
+      "event": "e-71f9f59aa6b2a2c8-c000000007",
+      "seal": "fb34ff1e12b11dee5c442a06c8362c2870e4c91824fe53347b2e7d4eca5bb800",
+      "guard": "proven",
+      "readable": false,
+      "share": false,
+      "conflict": "unresolved_total",
+      "sufficient": "93d868a72fd3d78ebd6ba192233bb55405d62fb54be861234316794f24f2889b",
+      "total": "b8fb4d8101cdccaa53fdff9464f73af39e090f6e3d6761281842edd6a603e157"
+    },
+    {
+      "event": "e-71f9f59aa6b2a2c8-c000000007",
+      "seal": "fb34ff1e12b11dee5c442a06c8362c2870e4c91824fe53347b2e7d4eca5bb800",
+      "guard": "unknown_truth",
+      "readable": false,
+      "share": false,
+      "conflict": "unresolved_total",
+      "sufficient": "20288fdcc4b5305969b98783a29dcab5c77813d4beab6aa6442730ef72ff8aed",
+      "total": "8fbc29ce3e9887fba4b5a6b73c07dbbb5fe451cc96f7443d62083502d1de382a"
+    },
+    {
+      "event": "e-71f9f59aa6b2a2c8-c000000007",
+      "seal": "fb34ff1e12b11dee5c442a06c8362c2870e4c91824fe53347b2e7d4eca5bb800",
+      "guard": "disproven",
+      "readable": false,
+      "share": false,
+      "conflict": "unresolved_total",
+      "sufficient": "4d55edb4361256805db319fbd48ad0fe79082a0ad135dd6bd8d0813d97c436d7",
+      "total": "b32e0817e9c065b73f3130199ff1a98c6c4584eb839619207d10a8a34bd82c5b"
+    }
+  ],
+  "candidate": {
+    "conditions": [
+      [
+        "guard",
+        "proven"
+      ],
+      [
+        "readable",
+        true
+      ]
+    ],
+    "rejected": [
+      {
+        "conditions": [],
+        "witness": [
+          "unknown_truth",
+          true
+        ]
+      },
+      {
+        "conditions": [
+          [
+            "guard",
+            "proven"
+          ]
+        ],
+        "witness": [
+          "proven",
+          false
+        ]
+      },
+      {
+        "conditions": [
+          [
+            "readable",
+            true
+          ]
+        ],
+        "witness": [
+          "unknown_truth",
+          true
+        ]
+      }
+    ]
+  },
+  "checked": 6
+}
