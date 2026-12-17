@@ -19,6 +19,11 @@
     "remaining_work"
   ],
   "properties": {
+    "service_ns": {
+      "description": "Worker handler wall time, excluding transport. Absent when not observed.",
+      "type": "integer",
+      "minimum": 0
+    },
     "protocol": {
       "const": "compute/v2"
     },

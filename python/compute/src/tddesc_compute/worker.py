@@ -8,6 +8,7 @@ from importlib.metadata import distribution
 from pathlib import Path
 from importlib.metadata import PackageNotFoundError, version
 import sys
+from time import perf_counter_ns
 
 if __name__ == "__main__" and (sys.prefix != sys.base_prefix or any(
     p.name in ("venv", ".venv") or (p / "pyvenv.cfg").is_file() or (p / "conda-meta/history").is_file()
@@ -256,9 +257,12 @@ def main():
                 raise ValueError("Expected a JSON object")
         except ValueError:
             request = {}
-        print(
-            json.dumps(handle(request), ensure_ascii=False, allow_nan=False), flush=True
-        )
+        # Only the transport envelope contains timing. Never change the
+        # model, the scope digest or any value returned by handle().
+        started = perf_counter_ns()
+        response = handle(request)
+        response["service_ns"] = perf_counter_ns() - started
+        print(json.dumps(response, ensure_ascii=False, allow_nan=False), flush=True)
 
 
 if __name__ == "__main__":

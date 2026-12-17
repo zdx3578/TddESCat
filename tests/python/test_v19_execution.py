@@ -3,6 +3,22 @@ from scripts.v19_execution import execution_intervals
 
 
 class ExecutionTests(unittest.TestCase):
+    def test_partial_worker_timing(self):
+        def observed(**counts):
+            call = dict(worker="a", operation="sample_circuit", status="completed", counts=counts)
+            start = dict(generation="g", command="c", before="b", monotonic_ns=5, sequence=1,
+                         previous_ns=None, counters={}, calls=[], stage="startup")
+            end = dict(start, sequence=2, previous_ns=4, monotonic_ns=9, calls=[call], stage="closed")
+            return execution_intervals([start, end], {})["bridge"][0]["missing_service_reports"]
+
+        self.assertEqual(observed(calls=2), 2)
+        self.assertEqual(observed(calls=2, service_ns=0, service_reports=1), 1)
+        self.assertEqual(observed(calls=2, service_ns=5, service_reports=2), 0)
+        for invalid in [dict(service_ns=0), dict(service_reports=1),
+                        dict(service_ns=1, service_reports=3), dict(service_ns=False, service_reports=1)]:
+            with self.assertRaises(ValueError):
+                observed(calls=2, **invalid)
+
     def test_restart_and_sealing(self):
         a = dict(generation="a", command="c", before="b", monotonic_ns=5, sequence=1,
                  previous_ns=None, counters={}, calls=[], stage="startup")

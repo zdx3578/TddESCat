@@ -55,16 +55,22 @@ def execution_intervals(records, identities):
         if cid in identities and r["before"] != identities[cid]:
             raise ValueError("Observation changed predecessor")
         for c in r["calls"]:
-            if any(type(n) is not int or n < 0 for n in c["counts"].values()):
+            counts = c["counts"]
+            if any(type(n) is not int or n < 0 for n in counts.values()):
                 raise ValueError("Invalid bridge cost")
+            reports = counts.get("service_reports", 0)
+            if (not counts.get("calls") or reports > counts["calls"]
+                    or ("service_ns" in counts) != bool(reports)):
+                raise ValueError("Invalid worker timing coverage")
             key = (c["worker"], c["operation"], c["status"])
-            bridges[key].update({k: n for k, n in c["counts"].items() if not k.endswith("_id")})
+            bridges[key].update({k: n for k, n in counts.items() if not k.endswith("_id")})
         work.update(r["counters"])
         last[generation] = r
     return dict(stage_ns=dict(totals), work=work, ended={k: v["stage"] for k, v in last.items()},
                 incomplete=[k for k, v in last.items() if v["stage"] not in terminal],
                 missing_commands=sorted(identities.keys() - totals.keys()),
-                bridge=[dict(worker=k[0], operation=k[1], status=k[2], measurements=v)
+                bridge=[dict(worker=k[0], operation=k[1], status=k[2], measurements=v,
+                             missing_service_reports=v["calls"] - v["service_reports"])
                         for k, v in bridges.items()])
 
 
