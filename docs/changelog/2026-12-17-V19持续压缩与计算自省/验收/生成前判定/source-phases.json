@@ -1,0 +1,314 @@
+[
+  {
+    "step": 9,
+    "event": "e-71f9f59aa6b2a2c8-c000000011",
+    "dispatch": "bba262b4227935b5ef285138edc6d293c11017a3dd1294d717380ae4c0aa605f",
+    "measurements": [
+      {
+        "round": 1,
+        "time": 0.789707155,
+        "bytes": 61401976,
+        "compile_time": 0.78796906,
+        "stages": {
+          "version": 1,
+          "probe": {
+            "requests": 5238,
+            "ns": 379990,
+            "identity_hits": 5046,
+            "key_hits": 187
+          },
+          "construction": {
+            "requests": 192,
+            "ns": 4700957
+          },
+          "evaluation": {
+            "requests": 5,
+            "ns": 127722089
+          },
+          "recovery": {
+            "requests": 5238,
+            "ns": 202041,
+            "declarations": 5238,
+            "eligibility": 0
+          }
+        },
+        "setup_ns": 72823777,
+        "service_ns": 133005077,
+        "execution_ns": 127722089,
+        "direct": {
+          "overlap": 5238
+        }
+      },
+      {
+        "round": 2,
+        "time": 0.001083956,
+        "bytes": 161376,
+        "compile_time": 0.0,
+        "stages": {
+          "version": 1,
+          "probe": {
+            "requests": 5238,
+            "ns": 372747,
+            "identity_hits": 5046,
+            "key_hits": 187
+          },
+          "construction": {
+            "requests": 192,
+            "ns": 167467
+          },
+          "evaluation": {
+            "requests": 5,
+            "ns": 80792
+          },
+          "recovery": {
+            "requests": 5238,
+            "ns": 201081,
+            "declarations": 5238,
+            "eligibility": 0
+          }
+        },
+        "setup_ns": 24657,
+        "service_ns": 822087,
+        "execution_ns": 80792,
+        "direct": {
+          "overlap": 5238
+        }
+      }
+    ]
+  },
+  {
+    "step": 11,
+    "event": "e-71f9f59aa6b2a2c8-c000000013",
+    "dispatch": "96069cbbcbb59086f2afb194614b703eb48fd05221f474f3bebf6e3754b7205c",
+    "measurements": [
+      {
+        "round": 1,
+        "time": 0.001256189,
+        "bytes": 204432,
+        "compile_time": 0.0,
+        "stages": {
+          "version": 1,
+          "probe": {
+            "requests": 7350,
+            "ns": 406699,
+            "identity_hits": 7221,
+            "key_hits": 126
+          },
+          "construction": {
+            "requests": 129,
+            "ns": 204129
+          },
+          "evaluation": {
+            "requests": 3,
+            "ns": 67797
+          },
+          "recovery": {
+            "requests": 7350,
+            "ns": 264064,
+            "declarations": 7350,
+            "eligibility": 0
+          }
+        },
+        "setup_ns": 31689,
+        "service_ns": 942689,
+        "execution_ns": 67797,
+        "direct": {
+          "overlap": 7350
+        }
+      },
+      {
+        "round": 2,
+        "time": 0.001266038,
+        "bytes": 204464,
+        "compile_time": 0.0,
+        "stages": {
+          "version": 1,
+          "probe": {
+            "requests": 7350,
+            "ns": 406142,
+            "identity_hits": 7221,
+            "key_hits": 126
+          },
+          "construction": {
+            "requests": 129,
+            "ns": 213665
+          },
+          "evaluation": {
+            "requests": 3,
+            "ns": 73167
+          },
+          "recovery": {
+            "requests": 7350,
+            "ns": 263290,
+            "declarations": 7350,
+            "eligibility": 0
+          }
+        },
+        "setup_ns": 26559,
+        "service_ns": 956264,
+        "execution_ns": 73167,
+        "direct": {
+          "overlap": 7350
+        }
+      }
+    ]
+  },
+  {
+    "step": 18,
+    "event": "e-71f9f59aa6b2a2c8-c000000020",
+    "dispatch": "fef5684b6c4979425979da124f24145a453b26ca4490024033b7f794e62683e9",
+    "measurements": [
+      {
+        "round": 1,
+        "time": 0.001811231,
+        "bytes": 226736,
+        "compile_time": 0.0,
+        "stages": {
+          "version": 1,
+          "probe": {
+            "requests": 11308,
+            "ns": 601446,
+            "identity_hits": 11150,
+            "key_hits": 149
+          },
+          "construction": {
+            "requests": 158,
+            "ns": 211264
+          },
+          "evaluation": {
+            "requests": 9,
+            "ns": 120776
+          },
+          "recovery": {
+            "requests": 11308,
+            "ns": 423462,
+            "declarations": 11308,
+            "eligibility": 0
+          }
+        },
+        "setup_ns": 24455,
+        "service_ns": 1356948,
+        "execution_ns": 120776,
+        "direct": {
+          "separate": 104,
+          "unknown": 11204
+        }
+      },
+      {
+        "round": 2,
+        "time": 0.001776707,
+        "bytes": 226736,
+        "compile_time": 0.0,
+        "stages": {
+          "version": 1,
+          "probe": {
+            "requests": 11308,
+            "ns": 604305,
+            "identity_hits": 11150,
+            "key_hits": 149
+          },
+          "construction": {
+            "requests": 158,
+            "ns": 191016
+          },
+          "evaluation": {
+            "requests": 9,
+            "ns": 112622
+          },
+          "recovery": {
+            "requests": 11308,
+            "ns": 406251,
+            "declarations": 11308,
+            "eligibility": 0
+          }
+        },
+        "setup_ns": 23254,
+        "service_ns": 1314194,
+        "execution_ns": 112622,
+        "direct": {
+          "separate": 104,
+          "unknown": 11204
+        }
+      }
+    ]
+  },
+  {
+    "step": 22,
+    "event": "e-71f9f59aa6b2a2c8-c000000024",
+    "dispatch": "98cb949e1be9f084f8b8150cdc4302b1fd3fa4fd61117aa03590f8be76cc5a62",
+    "measurements": [
+      {
+        "round": 1,
+        "time": 0.003567019,
+        "bytes": 395528,
+        "compile_time": 0.0,
+        "stages": {
+          "version": 1,
+          "probe": {
+            "requests": 13428,
+            "ns": 1123850,
+            "identity_hits": 13132,
+            "key_hits": 285
+          },
+          "construction": {
+            "requests": 296,
+            "ns": 804034
+          },
+          "evaluation": {
+            "requests": 11,
+            "ns": 276398
+          },
+          "recovery": {
+            "requests": 13428,
+            "ns": 632854,
+            "declarations": 13428,
+            "eligibility": 0
+          }
+        },
+        "setup_ns": 35066,
+        "service_ns": 2837136,
+        "execution_ns": 276398,
+        "direct": {
+          "separate": 232,
+          "unknown": 13196
+        }
+      },
+      {
+        "round": 2,
+        "time": 0.002556953,
+        "bytes": 395528,
+        "compile_time": 0.0,
+        "stages": {
+          "version": 1,
+          "probe": {
+            "requests": 13428,
+            "ns": 819891,
+            "identity_hits": 13132,
+            "key_hits": 285
+          },
+          "construction": {
+            "requests": 296,
+            "ns": 535589
+          },
+          "evaluation": {
+            "requests": 11,
+            "ns": 157698
+          },
+          "recovery": {
+            "requests": 13428,
+            "ns": 494308,
+            "declarations": 13428,
+            "eligibility": 0
+          }
+        },
+        "setup_ns": 26280,
+        "service_ns": 2007486,
+        "execution_ns": 157698,
+        "direct": {
+          "separate": 232,
+          "unknown": 13196
+        }
+      }
+    ]
+  }
+]

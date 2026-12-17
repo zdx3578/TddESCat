@@ -1,0 +1,876 @@
+{
+  "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+  "comparisons": [
+    {
+      "step": 1,
+      "event": "e-5e74479d970a9269-c000000003",
+      "dispatch": "eb90708e057511964f8014b3eef2d1c127baaf81305929c0ddda4bbcaf999332",
+      "targets_per_meter": {},
+      "generation": {
+        "forms": 0,
+        "outer_branches": 0,
+        "predictions": 0,
+        "count_targets": 0,
+        "display_targets": 0,
+        "absent_targets": 0,
+        "deferred_guards": 0,
+        "avoided_combinations": 0,
+        "attempted": 0,
+        "dormant": 0,
+        "active": 0,
+        "bodies": 0,
+        "selected": 0,
+        "selected_count": 0,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "woken": {},
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {}
+    },
+    {
+      "step": 2,
+      "event": "e-5e74479d970a9269-c000000004",
+      "dispatch": "cb0f83562b2e211de92d9d862b90eea648e860a39b09ea1e7c43239dcd12ab2d",
+      "targets_per_meter": {},
+      "generation": {
+        "forms": 9,
+        "outer_branches": 57,
+        "predictions": 3,
+        "count_targets": 3,
+        "display_targets": 0,
+        "absent_targets": 0,
+        "deferred_guards": 0,
+        "avoided_combinations": 0,
+        "attempted": 552,
+        "dormant": 0,
+        "active": 552,
+        "bodies": 204,
+        "selected": 0,
+        "selected_count": 0,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "woken": {},
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {}
+    },
+    {
+      "step": 3,
+      "event": "e-5e74479d970a9269-c000000005",
+      "dispatch": "b341155fcd972c9f2f495691d5df6fbef9d2cff4a79189d63c36365035ca1088",
+      "targets_per_meter": {},
+      "generation": {
+        "forms": 21,
+        "outer_branches": 141,
+        "predictions": 7,
+        "count_targets": 7,
+        "display_targets": 0,
+        "absent_targets": 0,
+        "deferred_guards": 0,
+        "avoided_combinations": 0,
+        "attempted": 1286,
+        "dormant": 0,
+        "active": 1286,
+        "bodies": 446,
+        "selected": 0,
+        "selected_count": 0,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "woken": {},
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {}
+    },
+    {
+      "step": 4,
+      "event": "e-5e74479d970a9269-c000000006",
+      "dispatch": "c6da7581eb7047a1d715156f6652c4477996db5b599e473f6f85feb3771fc8db",
+      "targets_per_meter": {},
+      "generation": {
+        "forms": 33,
+        "outer_branches": 225,
+        "predictions": 11,
+        "count_targets": 11,
+        "display_targets": 0,
+        "absent_targets": 0,
+        "deferred_guards": 0,
+        "avoided_combinations": 0,
+        "attempted": 2020,
+        "dormant": 0,
+        "active": 2020,
+        "bodies": 712,
+        "selected": 0,
+        "selected_count": 0,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "woken": {},
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {}
+    },
+    {
+      "step": 5,
+      "event": "e-5e74479d970a9269-c000000007",
+      "dispatch": "573ef33cdfbdd9f608c03a955529d18552ffa18c9fd281170b5bbed42067e626",
+      "targets_per_meter": {},
+      "generation": {
+        "forms": 45,
+        "outer_branches": 313,
+        "predictions": 15,
+        "count_targets": 15,
+        "display_targets": 0,
+        "absent_targets": 0,
+        "deferred_guards": 0,
+        "avoided_combinations": 0,
+        "attempted": 2788,
+        "dormant": 0,
+        "active": 2788,
+        "bodies": 904,
+        "selected": 552,
+        "selected_count": 342,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "woken": {},
+      "unresolved": 552,
+      "read_sets": 1,
+      "judgments": {
+        "inapplicable": 14,
+        "refuted": 280,
+        "supported": 156,
+        "unknown": 102
+      }
+    },
+    {
+      "step": 6,
+      "event": "e-5e74479d970a9269-c000000008",
+      "dispatch": "67cd4960b191ecbf5ed611898c2af95cdcde522a0789a40055935dfa3f8e28a4",
+      "targets_per_meter": {},
+      "generation": {
+        "forms": 65,
+        "outer_branches": 375,
+        "predictions": 19,
+        "count_targets": 19,
+        "display_targets": 0,
+        "absent_targets": 0,
+        "deferred_guards": 0,
+        "avoided_combinations": 0,
+        "attempted": 3412,
+        "dormant": 0,
+        "active": 3412,
+        "bodies": 836,
+        "selected": 1176,
+        "selected_count": 986,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "woken": {},
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {
+        "refuted": 248,
+        "supported": 732,
+        "unknown": 196
+      }
+    },
+    {
+      "step": 7,
+      "event": "e-5e74479d970a9269-c000000009",
+      "dispatch": "377936521c4ff006c669ead2f0fa301763697ffbb4c4a12274bcb48dc1d9f7d1",
+      "targets_per_meter": {},
+      "generation": {
+        "forms": 83,
+        "outer_branches": 391,
+        "predictions": 21,
+        "count_targets": 21,
+        "display_targets": 0,
+        "absent_targets": 0,
+        "deferred_guards": 0,
+        "avoided_combinations": 0,
+        "attempted": 3836,
+        "dormant": 0,
+        "active": 3836,
+        "bodies": 822,
+        "selected": 1600,
+        "selected_count": 1410,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "woken": {},
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {
+        "refuted": 316,
+        "supported": 1224,
+        "unknown": 60
+      }
+    },
+    {
+      "step": 8,
+      "event": "e-5e74479d970a9269-c000000010",
+      "dispatch": "e8926846a12f25660910b4ae3a3c96462125148b221110e12de795ae11d812ee",
+      "targets_per_meter": {},
+      "generation": {
+        "forms": 73,
+        "outer_branches": 421,
+        "predictions": 23,
+        "count_targets": 23,
+        "display_targets": 0,
+        "absent_targets": 0,
+        "deferred_guards": 0,
+        "avoided_combinations": 0,
+        "attempted": 3460,
+        "dormant": 0,
+        "active": 3460,
+        "bodies": 950,
+        "selected": 1224,
+        "selected_count": 1110,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "woken": {},
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {
+        "refuted": 60,
+        "supported": 1164
+      }
+    },
+    {
+      "step": 9,
+      "event": "e-5e74479d970a9269-c000000011",
+      "dispatch": "181f43c3af460ed8e4bcf4124469611bf31a5c1817bd8af23f8927a8c98d5abc",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 17
+      },
+      "generation": {
+        "forms": 423,
+        "outer_branches": 451,
+        "predictions": 25,
+        "count_targets": 25,
+        "display_targets": 25,
+        "absent_targets": 23,
+        "deferred_guards": 154,
+        "avoided_combinations": 7924,
+        "attempted": 7786,
+        "dormant": 1382,
+        "active": 6404,
+        "bodies": 1307,
+        "selected": 944,
+        "selected_count": 656,
+        "absent_active": 4272,
+        "tested_conditions": 154,
+        "different_conditions": 0,
+        "physical_probes": 14,
+        "probes": 154
+      },
+      "woken": {},
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {
+        "refuted": 240,
+        "supported": 584,
+        "unknown": 120
+      }
+    },
+    {
+      "step": 10,
+      "event": "e-5e74479d970a9269-c000000012",
+      "dispatch": "c2e008095e99a8f70e8497f963f244d7058e3e7592b317f58402db1d6a0040bc",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 21
+      },
+      "generation": {
+        "forms": 954,
+        "outer_branches": 511,
+        "predictions": 29,
+        "count_targets": 29,
+        "display_targets": 29,
+        "absent_targets": 27,
+        "deferred_guards": 182,
+        "avoided_combinations": 22288,
+        "attempted": 9190,
+        "dormant": 2462,
+        "active": 6728,
+        "bodies": 993,
+        "selected": 1456,
+        "selected_count": 1142,
+        "absent_active": 4818,
+        "tested_conditions": 182,
+        "different_conditions": 0,
+        "physical_probes": 14,
+        "probes": 182
+      },
+      "woken": {},
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {
+        "inapplicable": 5,
+        "refuted": 554,
+        "supported": 680,
+        "unknown": 217
+      }
+    },
+    {
+      "step": 11,
+      "event": "e-5e74479d970a9269-c000000013",
+      "dispatch": "ad0ae8b01da7c3f38900c97c172b8ec0d18401dfc0ecab2cb17b6e3a71999426",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 23
+      },
+      "generation": {
+        "forms": 934,
+        "outer_branches": 541,
+        "predictions": 31,
+        "count_targets": 31,
+        "display_targets": 31,
+        "absent_targets": 29,
+        "deferred_guards": 0,
+        "avoided_combinations": 0,
+        "attempted": 30594,
+        "dormant": 20522,
+        "active": 10072,
+        "bodies": 1014,
+        "selected": 4800,
+        "selected_count": 4770,
+        "absent_active": 8866,
+        "tested_conditions": 210,
+        "different_conditions": 15,
+        "physical_probes": 14,
+        "probes": 210
+      },
+      "woken": {
+        "proven": 4396,
+        "unknown_truth": 314
+      },
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {
+        "refuted": 56,
+        "supported": 4228,
+        "unknown": 516
+      }
+    },
+    {
+      "step": 12,
+      "event": "e-5e74479d970a9269-c000000014",
+      "dispatch": "8eaeac665e68e0dd84447e05aa820fcf693c23a828f86cd99e220dfd5881ea0e",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 23
+      },
+      "generation": {
+        "forms": 1483,
+        "outer_branches": 524,
+        "predictions": 31,
+        "count_targets": 31,
+        "display_targets": 31,
+        "absent_targets": 29,
+        "deferred_guards": 195,
+        "avoided_combinations": 28574,
+        "attempted": 16466,
+        "dormant": 9494,
+        "active": 6972,
+        "bodies": 931,
+        "selected": 1792,
+        "selected_count": 1344,
+        "absent_active": 4728,
+        "tested_conditions": 223,
+        "different_conditions": 2,
+        "physical_probes": 14,
+        "probes": 223
+      },
+      "woken": {},
+      "unresolved": 516,
+      "read_sets": 1,
+      "judgments": {
+        "inapplicable": 42,
+        "refuted": 560,
+        "supported": 518,
+        "unknown": 672
+      }
+    },
+    {
+      "step": 13,
+      "event": "e-5e74479d970a9269-c000000015",
+      "dispatch": "1e7261e6eb5d41a4941e7ad3a39be3fb3c43fb58f7c0a8ecb31f8bc6b511303f",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 25
+      },
+      "generation": {
+        "forms": 987,
+        "outer_branches": 560,
+        "predictions": 35,
+        "count_targets": 35,
+        "display_targets": 35,
+        "absent_targets": 33,
+        "deferred_guards": 197,
+        "avoided_combinations": 19538,
+        "attempted": 11798,
+        "dormant": 3598,
+        "active": 8200,
+        "bodies": 1057,
+        "selected": 4210,
+        "selected_count": 3240,
+        "absent_active": 4996,
+        "tested_conditions": 197,
+        "different_conditions": 0,
+        "physical_probes": 14,
+        "probes": 197
+      },
+      "woken": {},
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {
+        "inapplicable": 135,
+        "refuted": 1833,
+        "supported": 1720,
+        "unknown": 522
+      }
+    },
+    {
+      "step": 14,
+      "event": "e-5e74479d970a9269-c000000016",
+      "dispatch": "61f5a3cf07bd73aa5a127996afef1223e874d7d89deb8382988ec01eb6b4a0f5",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 27
+      },
+      "generation": {
+        "forms": 993,
+        "outer_branches": 580,
+        "predictions": 37,
+        "count_targets": 37,
+        "display_targets": 37,
+        "absent_targets": 35,
+        "deferred_guards": 275,
+        "avoided_combinations": 23386,
+        "attempted": 7610,
+        "dormant": 1854,
+        "active": 5756,
+        "bodies": 1299,
+        "selected": 1792,
+        "selected_count": 1344,
+        "absent_active": 3576,
+        "tested_conditions": 275,
+        "different_conditions": 0,
+        "physical_probes": 27,
+        "probes": 275
+      },
+      "woken": {},
+      "unresolved": 516,
+      "read_sets": 1,
+      "judgments": {
+        "inapplicable": 42,
+        "refuted": 596,
+        "supported": 550,
+        "unknown": 604
+      }
+    },
+    {
+      "step": 15,
+      "event": "e-5e74479d970a9269-c000000017",
+      "dispatch": "68949789e8f33a7861c6c857eb57bd28cc961b044cb99d8838d2ae7a7b3a020b",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 29
+      },
+      "generation": {
+        "forms": 723,
+        "outer_branches": 624,
+        "predictions": 41,
+        "count_targets": 41,
+        "display_targets": 41,
+        "absent_targets": 39,
+        "deferred_guards": 301,
+        "avoided_combinations": 11278,
+        "attempted": 12052,
+        "dormant": 3670,
+        "active": 8382,
+        "bodies": 923,
+        "selected": 4120,
+        "selected_count": 3456,
+        "absent_active": 5652,
+        "tested_conditions": 301,
+        "different_conditions": 0,
+        "physical_probes": 27,
+        "probes": 301
+      },
+      "woken": {},
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {
+        "inapplicable": 126,
+        "refuted": 1768,
+        "supported": 1536,
+        "unknown": 690
+      }
+    },
+    {
+      "step": 16,
+      "event": "e-5e74479d970a9269-c000000018",
+      "dispatch": "51fb6866829391811892f71a34598d70f6430d8f96d67d1820e2498bad3ce70a",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 31
+      },
+      "generation": {
+        "forms": 723,
+        "outer_branches": 646,
+        "predictions": 43,
+        "count_targets": 43,
+        "display_targets": 43,
+        "absent_targets": 41,
+        "deferred_guards": 385,
+        "avoided_combinations": 14806,
+        "attempted": 7968,
+        "dormant": 2278,
+        "active": 5690,
+        "bodies": 881,
+        "selected": 2172,
+        "selected_count": 1656,
+        "absent_active": 3864,
+        "tested_conditions": 385,
+        "different_conditions": 0,
+        "physical_probes": 41,
+        "probes": 385
+      },
+      "woken": {},
+      "unresolved": 468,
+      "read_sets": 1,
+      "judgments": {
+        "refuted": 660,
+        "supported": 1244,
+        "unknown": 268
+      }
+    },
+    {
+      "step": 17,
+      "event": "e-5e74479d970a9269-c000000019",
+      "dispatch": "8df7a32e3f3f3519dcf865ff94f4c4fefdc8c30ca3b1b799e8cd3cba92e8a3a7",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 33
+      },
+      "generation": {
+        "forms": 1739,
+        "outer_branches": 702,
+        "predictions": 47,
+        "count_targets": 47,
+        "display_targets": 47,
+        "absent_targets": 45,
+        "deferred_guards": 465,
+        "avoided_combinations": 38282,
+        "attempted": 13376,
+        "dormant": 7010,
+        "active": 6366,
+        "bodies": 895,
+        "selected": 502,
+        "selected_count": 472,
+        "absent_active": 4424,
+        "tested_conditions": 465,
+        "different_conditions": 0,
+        "physical_probes": 41,
+        "probes": 465
+      },
+      "woken": {},
+      "unresolved": 30,
+      "read_sets": 1,
+      "judgments": {
+        "refuted": 120,
+        "supported": 352,
+        "unknown": 30
+      }
+    },
+    {
+      "step": 18,
+      "event": "e-5e74479d970a9269-c000000020",
+      "dispatch": "2497a8660d107297ddca87db11efc1cc889184e0327e48b3a171c0b94f492805",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 33
+      },
+      "generation": {
+        "forms": 2019,
+        "outer_branches": 702,
+        "predictions": 47,
+        "count_targets": 47,
+        "display_targets": 47,
+        "absent_targets": 45,
+        "deferred_guards": 0,
+        "avoided_combinations": 0,
+        "attempted": 61746,
+        "dormant": 41996,
+        "active": 19750,
+        "bodies": 1836,
+        "selected": 4684,
+        "selected_count": 4224,
+        "absent_active": 15880,
+        "tested_conditions": 463,
+        "different_conditions": 210,
+        "physical_probes": 41,
+        "probes": 463
+      },
+      "woken": {
+        "proven": 2424,
+        "unknown_truth": 1800
+      },
+      "unresolved": 4580,
+      "read_sets": 6,
+      "judgments": {
+        "inapplicable": 18,
+        "supported": 2722,
+        "unknown": 1944
+      }
+    },
+    {
+      "step": 19,
+      "event": "e-5e74479d970a9269-c000000021",
+      "dispatch": "8429fafc4e5e26c9cb73d2a70e47ac308186824a32292a7ac58d147f92c2d991",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 35
+      },
+      "generation": {
+        "forms": 1849,
+        "outer_branches": 620,
+        "predictions": 51,
+        "count_targets": 51,
+        "display_targets": 51,
+        "absent_targets": 49,
+        "deferred_guards": 149,
+        "avoided_combinations": 14094,
+        "attempted": 27928,
+        "dormant": 17206,
+        "active": 10722,
+        "bodies": 1035,
+        "selected": 1876,
+        "selected_count": 1408,
+        "absent_active": 9056,
+        "tested_conditions": 471,
+        "different_conditions": 72,
+        "physical_probes": 35,
+        "probes": 471
+      },
+      "woken": {},
+      "unresolved": 540,
+      "read_sets": 2,
+      "judgments": {
+        "inapplicable": 126,
+        "refuted": 484,
+        "supported": 458,
+        "unknown": 808
+      }
+    },
+    {
+      "step": 20,
+      "event": "e-5e74479d970a9269-c000000022",
+      "dispatch": "df189e201857e3a79063625df1cb218cbbf7f3be3b5ca8171c276ac6326f61d1",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 37
+      },
+      "generation": {
+        "forms": 2551,
+        "outer_branches": 628,
+        "predictions": 55,
+        "count_targets": 55,
+        "display_targets": 55,
+        "absent_targets": 53,
+        "deferred_guards": 179,
+        "avoided_combinations": 23486,
+        "attempted": 29954,
+        "dormant": 18362,
+        "active": 11592,
+        "bodies": 1463,
+        "selected": 1660,
+        "selected_count": 1252,
+        "absent_active": 8628,
+        "tested_conditions": 501,
+        "different_conditions": 72,
+        "physical_probes": 46,
+        "probes": 501
+      },
+      "woken": {},
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {
+        "refuted": 896,
+        "supported": 476,
+        "unknown": 288
+      }
+    },
+    {
+      "step": 21,
+      "event": "e-5e74479d970a9269-c000000023",
+      "dispatch": "84943191eb3a80ebe13e3c66835574e6893b1fa3f81de6331f7675c482d53cf4",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 39
+      },
+      "generation": {
+        "forms": 2577,
+        "outer_branches": 652,
+        "predictions": 57,
+        "count_targets": 57,
+        "display_targets": 57,
+        "absent_targets": 55,
+        "deferred_guards": 201,
+        "avoided_combinations": 24630,
+        "attempted": 28930,
+        "dormant": 18330,
+        "active": 10600,
+        "bodies": 1073,
+        "selected": 1060,
+        "selected_count": 764,
+        "absent_active": 8476,
+        "tested_conditions": 523,
+        "different_conditions": 72,
+        "physical_probes": 46,
+        "probes": 523
+      },
+      "woken": {},
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {
+        "refuted": 544,
+        "supported": 372,
+        "unknown": 144
+      }
+    },
+    {
+      "step": 22,
+      "event": "e-5e74479d970a9269-c000000024",
+      "dispatch": "69a6f4694d1060a64e5a32a87e74e4390f49e9499f7b2a88284048c1888bcab8",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 41
+      },
+      "generation": {
+        "forms": 2961,
+        "outer_branches": 676,
+        "predictions": 59,
+        "count_targets": 59,
+        "display_targets": 59,
+        "absent_targets": 57,
+        "deferred_guards": 223,
+        "avoided_combinations": 27614,
+        "attempted": 33900,
+        "dormant": 21630,
+        "active": 12270,
+        "bodies": 1747,
+        "selected": 2748,
+        "selected_count": 1812,
+        "absent_active": 9936,
+        "tested_conditions": 463,
+        "different_conditions": 54,
+        "physical_probes": 46,
+        "probes": 463
+      },
+      "woken": {},
+      "unresolved": 2516,
+      "read_sets": 6,
+      "judgments": {
+        "inapplicable": 39,
+        "refuted": 364,
+        "supported": 1995,
+        "unknown": 350
+      }
+    },
+    {
+      "step": 23,
+      "event": "e-5e74479d970a9269-c000000025",
+      "dispatch": "d83245d1fe347fad30eaed6648b39aebfe3ae2fa9516940d29faabced8efdd50",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 43
+      },
+      "generation": {
+        "forms": 2531,
+        "outer_branches": 708,
+        "predictions": 63,
+        "count_targets": 63,
+        "display_targets": 63,
+        "absent_targets": 61,
+        "deferred_guards": 265,
+        "avoided_combinations": 23570,
+        "attempted": 31720,
+        "dormant": 19886,
+        "active": 11834,
+        "bodies": 1353,
+        "selected": 1210,
+        "selected_count": 816,
+        "absent_active": 9988,
+        "tested_conditions": 505,
+        "different_conditions": 54,
+        "physical_probes": 46,
+        "probes": 505
+      },
+      "woken": {},
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {
+        "inapplicable": 30,
+        "refuted": 108,
+        "supported": 980,
+        "unknown": 92
+      }
+    },
+    {
+      "step": 24,
+      "event": "e-5e74479d970a9269-c000000026",
+      "dispatch": "0adca335733bc315df659fb36661b25dd139206b88f9036a1c00b16523de3d78",
+      "targets_per_meter": {
+        "12cf6ffddb90d75fba665b5d61842b3139eba5973dfca770d94aa436af1abb5c": 45
+      },
+      "generation": {
+        "forms": 2511,
+        "outer_branches": 724,
+        "predictions": 65,
+        "count_targets": 65,
+        "display_targets": 65,
+        "absent_targets": 63,
+        "deferred_guards": 175,
+        "avoided_combinations": 16926,
+        "attempted": 37722,
+        "dormant": 25114,
+        "active": 12608,
+        "bodies": 1189,
+        "selected": 928,
+        "selected_count": 856,
+        "absent_active": 11276,
+        "tested_conditions": 519,
+        "different_conditions": 70,
+        "physical_probes": 46,
+        "probes": 519
+      },
+      "woken": {
+        "proven": 224,
+        "unknown_truth": 28
+      },
+      "unresolved": 0,
+      "read_sets": 0,
+      "judgments": {
+        "unknown": 928
+      }
+    }
+  ]
+}

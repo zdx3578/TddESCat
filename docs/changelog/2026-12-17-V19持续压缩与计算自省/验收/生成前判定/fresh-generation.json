@@ -1,0 +1,193 @@
+{
+  "receipts": 24,
+  "queries": 40506,
+  "manifest": "0bb11d6be7bead5205f874ab5520e312fa2fb257491fa89dc94add14e4521898",
+  "sources": {
+    "disjoint_recorded_reads": 6600,
+    "overlap": 24188,
+    "unresolved": 9718
+  },
+  "reasons": {
+    "reset_and_separate_actions": 9718,
+    "same_group": 24188,
+    "separate_actions": 6600
+  },
+  "groups22": {
+    "8": {
+      "expressions": 78,
+      "queries": 1248,
+      "occupied": 1248,
+      "ports": 4
+    },
+    "1": {
+      "expressions": 282,
+      "queries": 564,
+      "occupied": 564,
+      "ports": 19
+    }
+  },
+  "physical": {
+    "calls": 14493,
+    "evaluations": 520,
+    "reused": 14021,
+    "saved": 13973,
+    "aliases": 11279,
+    "checks": 48
+  },
+  "phase11": {
+    "arbitration": 1478055375,
+    "fit_and_commit": 3787565841,
+    "ingest": 1380197896,
+    "learning": 3393800087,
+    "observation": 2128916,
+    "persist_check": 3527704226,
+    "persist_decision": 3974001584,
+    "pre_dispatch_checkpoint": 4545734805,
+    "prediction": 1101010155,
+    "programs": 1843398817,
+    "public_roundtrip": 1340367754,
+    "ranking": 1008956225,
+    "ready": 67026,
+    "seal": 867062980,
+    "settle_queries": 88839956746,
+    "source_checkpoint": 5676463378,
+    "spatial": 379068678,
+    "ticket": 184025316,
+    "validate_receipt": 206016,
+    "verify_ticket": 132834057
+  },
+  "all_stages": {
+    "arbitration": 203092125317,
+    "fit_and_commit": 122224878294,
+    "ingest": 141352605179,
+    "learning": 161550991763,
+    "observation": 1122532329,
+    "persist_check": 33876206100,
+    "persist_decision": 60295662277,
+    "pre_dispatch_checkpoint": 107579090550,
+    "prediction": 20591324341,
+    "programs": 3548290557,
+    "public_roundtrip": 12017167326,
+    "ranking": 123702842511,
+    "ready": 20565291229,
+    "seal": 41674615350,
+    "settle_queries": 351294704596,
+    "source_checkpoint": 118857737564,
+    "spatial": 36667626632,
+    "startup": 71503317851,
+    "ticket": 7850053013,
+    "validate_receipt": 3951747,
+    "verify_ticket": 1285141328,
+    "final_checkpoint": 4974280028
+  },
+  "bridge": [
+    {
+      "measurements": {
+        "caller_ns": 213998753698,
+        "calls": 8,
+        "decode": 7657977,
+        "encode": 18661538,
+        "lock": 34296,
+        "service_ns": 27771282856,
+        "service_reports": 8,
+        "validate": 41161586,
+        "wait_read": 201392021596,
+        "write": 12470128717
+      },
+      "missing_service_reports": 0,
+      "operation": "train_circuit",
+      "status": "completed",
+      "worker": "823054-824963-161846360444389"
+    },
+    {
+      "measurements": {
+        "caller_ns": 16945310,
+        "calls": 2,
+        "decode": 56547,
+        "encode": 147927,
+        "lock": 7293,
+        "service_ns": 166343,
+        "service_reports": 2,
+        "validate": 152535,
+        "wait_read": 185618,
+        "write": 16377215
+      },
+      "missing_service_reports": 0,
+      "operation": "release",
+      "status": "completed",
+      "worker": "823054-824850-161841928067192"
+    },
+    {
+      "measurements": {
+        "caller_ns": 503837275384,
+        "calls": 4,
+        "decode": 21476228,
+        "encode": 5798297,
+        "lock": 17793,
+        "service_ns": 339255050836,
+        "service_reports": 4,
+        "validate": 2382539,
+        "wait_read": 503806490806,
+        "write": 1058023
+      },
+      "missing_service_reports": 0,
+      "operation": "sample_circuit",
+      "status": "completed",
+      "worker": "823054-824963-161846360444389"
+    },
+    {
+      "measurements": {
+        "caller_ns": 829236296,
+        "calls": 2,
+        "decode": 82174,
+        "encode": 364537453,
+        "lock": 11813,
+        "service_ns": 191313956,
+        "service_reports": 2,
+        "validate": 696528,
+        "wait_read": 459740344,
+        "write": 4142506
+      },
+      "missing_service_reports": 0,
+      "operation": "compile_bool",
+      "status": "completed",
+      "worker": "823054-824850-161841928067192"
+    },
+    {
+      "measurements": {
+        "caller_ns": 5680454,
+        "calls": 1,
+        "decode": 60915,
+        "encode": 96261,
+        "lock": 7574,
+        "service_ns": 5057704,
+        "service_reports": 1,
+        "validate": 129683,
+        "wait_read": 5308274,
+        "write": 63059
+      },
+      "missing_service_reports": 0,
+      "operation": "entails_bool",
+      "status": "completed",
+      "worker": "823054-824850-161841928067192"
+    },
+    {
+      "measurements": {
+        "caller_ns": 569029,
+        "calls": 1,
+        "decode": 26560,
+        "encode": 89448,
+        "lock": 5571,
+        "service_ns": 164650,
+        "service_reports": 1,
+        "validate": 100709,
+        "wait_read": 233548,
+        "write": 100128
+      },
+      "missing_service_reports": 0,
+      "operation": "count_models",
+      "status": "completed",
+      "worker": "823054-824850-161841928067192"
+    }
+  ]
+}

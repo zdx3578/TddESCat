@@ -1,0 +1,843 @@
+{
+  "scope": "native_receipt_timing",
+  "git_commit": "da12f0380a20b8f0dff866f431471bebded4d255",
+  "solver_sources": "b99c05a2c6aa1c8b99dfd7678b911b3337f4492546ab7b93baffe860d4adef59",
+  "capture": "verified-1928",
+  "through": 14,
+  "step": 11,
+  "command": "c000000013",
+  "event": "e-64368cad4b5e12d3-c000000013",
+  "action": {
+    "id": 1
+  },
+  "check_sha256": "4b2739b26d40a5cb84480683d267d05ec2b2f46e6e49d7a4381b4b3336cfeb9b",
+  "decision_sha256": "cac16ca4e291b2a311872ece6f7f373442cadf822711ebc82c277d9ac9a548e4",
+  "execution_prefix_sha256": "d2bdb8c3bdef14cddf03f7d69f5c1f91c98e6fc43f278e8505b1dc4f55a0a28a",
+  "launch": {
+    "startup_to_first_public_call_ns": 188207210257,
+    "reset_to_first_event_file_mtime_delta_ns": 201892260886,
+    "first_stage_ns": {
+      "startup": 65735456776,
+      "observation": 1216437070,
+      "ranking": 21714778334,
+      "spatial": 23414534583,
+      "programs": 178384,
+      "arbitration": 57309938094,
+      "prediction": 598861176,
+      "seal": 8784175001,
+      "persist_decision": 4042318901,
+      "ticket": 825053613,
+      "pre_dispatch_checkpoint": 4235435884,
+      "verify_ticket": 330042441,
+      "public_roundtrip": 437371490,
+      "validate_receipt": 198493,
+      "ingest": 98634911870,
+      "settle_queries": 51148696530,
+      "persist_check": 6580494629,
+      "source_checkpoint": 13486809535,
+      "fit_and_commit": 13049504943,
+      "ready": 112651,
+      "learning": 1137590962
+    }
+  },
+  "settlement_series": [
+    {
+      "step": 1,
+      "settlement_ns": 51148696530,
+      "compile_ns": 51007719095,
+      "allocated_bytes": 4386967856,
+      "largest_phase": "observed_conditions",
+      "observed_conditions_ns": 13141491188,
+      "observed_conditions_compile_ns": 13047748519
+    },
+    {
+      "step": 2,
+      "settlement_ns": 6093243010,
+      "compile_ns": 5940375054,
+      "allocated_bytes": 484557648,
+      "largest_phase": "transition_frontier",
+      "observed_conditions_ns": 489437683,
+      "observed_conditions_compile_ns": 401229116
+    },
+    {
+      "step": 3,
+      "settlement_ns": 829208758,
+      "compile_ns": 645623412,
+      "allocated_bytes": 69768840,
+      "largest_phase": "relation_observation",
+      "observed_conditions_ns": 113562192,
+      "observed_conditions_compile_ns": 24865656
+    },
+    {
+      "step": 4,
+      "settlement_ns": 286559235,
+      "compile_ns": 103805382,
+      "allocated_bytes": 35159600,
+      "largest_phase": "observed_conditions",
+      "observed_conditions_ns": 109677663,
+      "observed_conditions_compile_ns": 27886127
+    },
+    {
+      "step": 5,
+      "settlement_ns": 24999316273,
+      "compile_ns": 24581298527,
+      "allocated_bytes": 2338547032,
+      "largest_phase": "transition_frontier",
+      "observed_conditions_ns": 2192851083,
+      "observed_conditions_compile_ns": 2046799300
+    },
+    {
+      "step": 6,
+      "settlement_ns": 9458414717,
+      "compile_ns": 8926158748,
+      "allocated_bytes": 866103008,
+      "largest_phase": "control_and_service",
+      "observed_conditions_ns": 720202431,
+      "observed_conditions_compile_ns": 557068609
+    },
+    {
+      "step": 7,
+      "settlement_ns": 4210843739,
+      "compile_ns": 3446466374,
+      "allocated_bytes": 352527312,
+      "largest_phase": "relation_observation",
+      "observed_conditions_ns": 848580281,
+      "observed_conditions_compile_ns": 484867848
+    },
+    {
+      "step": 8,
+      "settlement_ns": 7887579157,
+      "compile_ns": 7079643029,
+      "allocated_bytes": 667612216,
+      "largest_phase": "response_learning",
+      "observed_conditions_ns": 694739157,
+      "observed_conditions_compile_ns": 377637985
+    },
+    {
+      "step": 9,
+      "settlement_ns": 14893068791,
+      "compile_ns": 12544522710,
+      "allocated_bytes": 1819247768,
+      "largest_phase": "output_construction",
+      "observed_conditions_ns": 388368265,
+      "observed_conditions_compile_ns": 61520
+    },
+    {
+      "step": 10,
+      "settlement_ns": 12804113070,
+      "compile_ns": 9121091453,
+      "allocated_bytes": 1414366856,
+      "largest_phase": "verdict",
+      "observed_conditions_ns": 874951988,
+      "observed_conditions_compile_ns": 99771972
+    },
+    {
+      "step": 11,
+      "settlement_ns": 89031527200,
+      "compile_ns": 82046248179,
+      "allocated_bytes": 7669024848,
+      "largest_phase": "observed_conditions",
+      "observed_conditions_ns": 72632754991,
+      "observed_conditions_compile_ns": 69024186991
+    },
+    {
+      "step": 12,
+      "settlement_ns": 5630912872,
+      "compile_ns": 4149347754,
+      "allocated_bytes": 531234584,
+      "largest_phase": "control_and_service",
+      "observed_conditions_ns": 444700164,
+      "observed_conditions_compile_ns": 276147236
+    },
+    {
+      "step": 13,
+      "settlement_ns": 5113309378,
+      "compile_ns": 3443321612,
+      "allocated_bytes": 593517112,
+      "largest_phase": "relation_observation",
+      "observed_conditions_ns": 578278484,
+      "observed_conditions_compile_ns": 239405978
+    },
+    {
+      "step": 14,
+      "settlement_ns": 6687875815,
+      "compile_ns": 5135901796,
+      "allocated_bytes": 655420224,
+      "largest_phase": "transition_frontier",
+      "observed_conditions_ns": 386880272,
+      "observed_conditions_compile_ns": 270715655
+    }
+  ],
+  "focus_to_ready_ns": 130849104446,
+  "stage_ns": {
+    "observation": 2652864,
+    "ranking": 1475369893,
+    "spatial": 584230984,
+    "programs": 2536305616,
+    "arbitration": 2324394900,
+    "prediction": 2019764870,
+    "seal": 1509957592,
+    "persist_decision": 6632720604,
+    "ticket": 319452816,
+    "pre_dispatch_checkpoint": 7544845664,
+    "verify_ticket": 177004729,
+    "public_roundtrip": 1742060358,
+    "validate_receipt": 206047,
+    "ingest": 1655617455,
+    "settle_queries": 89031527200,
+    "persist_check": 3472304989,
+    "source_checkpoint": 5442289606,
+    "fit_and_commit": 4378398259
+  },
+  "post_ready_ns_within_prefix": {
+    "ready": 62407,
+    "learning": 3546319454
+  },
+  "prior_comparison": {
+    "settlement_ns": {
+      "prior_median": 8672996937.0,
+      "prior_peak": 51148696530,
+      "focus": 89031527200
+    },
+    "compile_ns": {
+      "prior_median": 8002900888.5,
+      "prior_peak": 51007719095,
+      "focus": 82046248179
+    },
+    "allocated_bytes": {
+      "prior_median": 766857612.0,
+      "prior_peak": 4386967856,
+      "focus": 7669024848
+    },
+    "observed_conditions_ns": {
+      "prior_median": 707470794.0,
+      "prior_peak": 13141491188,
+      "focus": 72632754991
+    }
+  },
+  "decision_seconds": 8.942778027,
+  "decision_children_seconds": {
+    "observation": 0.002652442,
+    "action_ranking": 1.475403056,
+    "goal_and_spatial_planning": 0.584246272,
+    "program_selection": 2.536281361,
+    "task_arbitration": 2.32443229,
+    "action_binding_and_prediction": 2.019762606
+  },
+  "settlement_totals": {
+    "wall_ns": 89031527200,
+    "compile_ns": 82046248179,
+    "recompile_ns": 5199753,
+    "gc_ns": 1990738216,
+    "allocated_bytes": 7669024848,
+    "owner_lock_ns": 0,
+    "owner_wait_read_ns": 0,
+    "missing_wait_reports": 0
+  },
+  "settlement_phases": {
+    "certificate_publication": {
+      "wall_ns": 2201583186,
+      "compile_ns": 2043582584,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 239668272,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "construction_consumers": {
+      "wall_ns": 969601367,
+      "compile_ns": 954720818,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 54767160,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "control_and_service": {
+      "wall_ns": 734119549,
+      "compile_ns": 720701990,
+      "recompile_ns": 0,
+      "gc_ns": 93340224,
+      "allocated_bytes": 46453648,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "effect_dependencies": {
+      "wall_ns": 30346520,
+      "compile_ns": 26361344,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 2162472,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "effect_queries": {
+      "wall_ns": 386618274,
+      "compile_ns": 270419058,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 44405560,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "history": {
+      "wall_ns": 34754268,
+      "compile_ns": 31488895,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 348624,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "observed_conditions": {
+      "wall_ns": 72632754991,
+      "compile_ns": 69024186991,
+      "recompile_ns": 82998,
+      "gc_ns": 1559274409,
+      "allocated_bytes": 6121869504,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "output_construction": {
+      "wall_ns": 10657116,
+      "compile_ns": 0,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 1929368,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "output_observations": {
+      "wall_ns": 43482,
+      "compile_ns": 0,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 1088,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "program_feedback": {
+      "wall_ns": 1931107,
+      "compile_ns": 1470551,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 311584,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "relation_observation": {
+      "wall_ns": 5500357492,
+      "compile_ns": 5415878823,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 405178960,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "response_learning": {
+      "wall_ns": 275000448,
+      "compile_ns": 21505353,
+      "recompile_ns": 0,
+      "gc_ns": 218297224,
+      "allocated_bytes": 17970144,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "revision_evidence": {
+      "wall_ns": 1986948868,
+      "compile_ns": 127977160,
+      "recompile_ns": 5030720,
+      "gc_ns": 119826359,
+      "allocated_bytes": 352148928,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "source_setup": {
+      "wall_ns": 212960,
+      "compile_ns": 0,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 10976,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "transition_frontier": {
+      "wall_ns": 1655666738,
+      "compile_ns": 1605847081,
+      "recompile_ns": 4749,
+      "gc_ns": 0,
+      "allocated_bytes": 115521904,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "trial_archive": {
+      "wall_ns": 1301940856,
+      "compile_ns": 500665593,
+      "recompile_ns": 81286,
+      "gc_ns": 0,
+      "allocated_bytes": 170681760,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "verdict": {
+      "wall_ns": 1308989978,
+      "compile_ns": 1301441938,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 95594896,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    }
+  },
+  "counters": {
+    "contrast_rows_indexed": 274,
+    "guard_key_serializations": 76,
+    "guard_key_serializations_skipped": 90084,
+    "historical_frame_measurements": 10,
+    "historical_frame_measurements_skipped": 542,
+    "numeric_algebra_aliases": 33,
+    "numeric_role_seeds_considered": 0,
+    "numeric_role_seeds_deferred": 0,
+    "numeric_role_seeds_nonzero": 0,
+    "numeric_role_seeds_zero_contrast": 0,
+    "numeric_target_projection_verified": 56,
+    "numeric_training_frames_read": 2,
+    "numeric_training_frames_reused": 64,
+    "settled_queue_scans_skipped": 42
+  },
+  "bridge_completions": [],
+  "source": {
+    "requests": 4800,
+    "executions": 3,
+    "construction_count": 129,
+    "setup_ns": 37421,
+    "service_ns": 2008609,
+    "execution_ns": 181480,
+    "eligibility": 0,
+    "direct_read_sets": 3,
+    "direct": {
+      "overlap": 4800
+    },
+    "stages": null
+  },
+  "guard_generation": {
+    "attempted": 30594,
+    "active": 10072,
+    "dormant": 20522,
+    "withdrawn": 0,
+    "bodies": 1014,
+    "selected": 4800,
+    "count_targets": 31,
+    "count_candidates": 8866,
+    "terms": 904,
+    "hypotheses": 10708,
+    "forms": 934,
+    "outer_branches": 541,
+    "tested_conditions": 210,
+    "different_conditions": 15,
+    "deferred_guards": 0,
+    "avoided_combinations": 0,
+    "selected_count": 4770,
+    "display_targets": 31,
+    "absent_targets": 29,
+    "absent_active": 8866
+  },
+  "revisions": {
+    "revisions": {
+      "proposed": 1
+    },
+    "certificates": [
+      {
+        "certificate": "002503a6fb83f1d8e22806d04bae1a39ed2f5a844854637fc97223b1c5c528de",
+        "candidates": 7,
+        "comparisons": {
+          "proven": 1,
+          "disproven": 7
+        },
+        "closure": {
+          "offered": 3189,
+          "retained": 339,
+          "version": 1
+        }
+      },
+      {
+        "certificate": "2cdc778c2eb3eabf6e468a643ae19199ed7e2f648b4be133dd9ab00fbf793a9f",
+        "candidates": 2,
+        "comparisons": {
+          "proven": 1,
+          "disproven": 7
+        },
+        "closure": {
+          "offered": 2341,
+          "retained": 108,
+          "version": 1
+        }
+      }
+    ]
+  },
+  "joins_reading_earlier_scopes": [
+    {
+      "request": "797978-160528089317401/1",
+      "source": "e-64368cad4b5e12d3-c000000012",
+      "backend": "index",
+      "input_rows": [
+        54,
+        3
+      ],
+      "pairs": 11
+    },
+    {
+      "request": "797978-160528089317401/2",
+      "source": "e-64368cad4b5e12d3-c000000012",
+      "backend": "index",
+      "input_rows": [
+        54,
+        4
+      ],
+      "pairs": 14
+    },
+    {
+      "request": "797978-160528089317401/3",
+      "source": "e-64368cad4b5e12d3-c000000012",
+      "backend": "index",
+      "input_rows": [
+        10,
+        12
+      ],
+      "pairs": 3
+    },
+    {
+      "request": "797978-160528089317401/4",
+      "source": "e-64368cad4b5e12d3-c000000012",
+      "backend": "index",
+      "input_rows": [
+        54,
+        5
+      ],
+      "pairs": 7
+    },
+    {
+      "request": "797978-160528089317401/5",
+      "source": "e-64368cad4b5e12d3-c000000012",
+      "backend": "index",
+      "input_rows": [
+        3,
+        5
+      ],
+      "pairs": 2
+    },
+    {
+      "request": "797978-160528089317401/6",
+      "source": "e-64368cad4b5e12d3-c000000002",
+      "backend": "index",
+      "input_rows": [
+        46,
+        1
+      ],
+      "pairs": 8
+    }
+  ],
+  "checkpoints": {
+    "source_semantics": {
+      "manifest": "8370b5f546ecacf6bcb0b2ff8ed4646bf69534b48c844d66fcf1e587af161e98",
+      "examined": 53326,
+      "reachable": 75105,
+      "reported_before_publication_ns": 5130719270,
+      "reported_stages_ns": {
+        "codec_ns": 35976448,
+        "compression_verification_and_receipts_ns": 30538725,
+        "encode_nodes_ns": 285013707,
+        "raw_hash_ns": 5466891,
+        "walk_and_evidence_refs_ns": 3877472702
+      },
+      "publish_and_sync_ns": 2723024,
+      "timed_by": "e3f6a9f144be23f64a437f0988b4f580ecef2981de125eae591de4c80eafa0fc"
+    },
+    "event_fit": {
+      "manifest": "e3f6a9f144be23f64a437f0988b4f580ecef2981de125eae591de4c80eafa0fc",
+      "examined": 886,
+      "reachable": 75107,
+      "reported_before_publication_ns": 1885216694,
+      "reported_stages_ns": {
+        "codec_ns": 4448394,
+        "compression_verification_and_receipts_ns": 4099690,
+        "encode_nodes_ns": 4824230,
+        "raw_hash_ns": 483397,
+        "walk_and_evidence_refs_ns": 865041909
+      },
+      "publish_and_sync_ns": 2881331,
+      "timed_by": "e5b93856281b0e8712d52d5e8f96b26bce03d48d9f7c4306c357b073ab9a46e9"
+    },
+    "settled": {
+      "manifest": "e5b93856281b0e8712d52d5e8f96b26bce03d48d9f7c4306c357b073ab9a46e9",
+      "examined": 20,
+      "reachable": 68586,
+      "reported_before_publication_ns": 155939720,
+      "reported_stages_ns": {
+        "codec_ns": 4277675,
+        "compression_verification_and_receipts_ns": 4513286,
+        "encode_nodes_ns": 4842826,
+        "raw_hash_ns": 465254,
+        "walk_and_evidence_refs_ns": 39254755
+      },
+      "publish_and_sync_ns": 4303963,
+      "timed_by": "a3e7e8aa237340e4e96716966d6522d7e9a8ca1e5d5ba629277744e5bf34b8a7"
+    },
+    "pre_dispatch": {
+      "manifest": "6d342083021bf0c69341db5271135235bb0eaa8e6f6c5aa3d00b0b2e590373a3",
+      "examined": 53297,
+      "reachable": 69861,
+      "reported_before_publication_ns": 7048107704,
+      "reported_stages_ns": {
+        "codec_ns": 49139900,
+        "compression_verification_and_receipts_ns": 30511780,
+        "encode_nodes_ns": 48954506,
+        "raw_hash_ns": 4366422,
+        "walk_and_evidence_refs_ns": 5697974097
+      },
+      "publish_and_sync_ns": 3162330,
+      "timed_by": "8370b5f546ecacf6bcb0b2ff8ed4646bf69534b48c844d66fcf1e587af161e98"
+    }
+  },
+  "observations": {
+    "status": "supervisor_samples",
+    "focus": {
+      "samples": 66,
+      "tree.cpu_percent": {
+        "n": 66,
+        "peak": 214.99,
+        "median": 103.49
+      },
+      "tree.rss_bytes": {
+        "n": 66,
+        "peak": 4149915648,
+        "median": 4115574784.0
+      },
+      "tree.read_bps": {
+        "n": 66,
+        "peak": 0.0,
+        "median": 0.0
+      },
+      "tree.write_bps": {
+        "n": 66,
+        "peak": 1327013.41,
+        "median": 2047.88
+      },
+      "host.gpu0.gpu_percent": {
+        "n": 66,
+        "peak": 1,
+        "median": 0.0
+      },
+      "host.gpu0.gpu_mib": {
+        "n": 66,
+        "peak": 380,
+        "median": 380.0
+      },
+      "host.rx_bps": {
+        "n": 66,
+        "peak": 122286.9,
+        "median": 38201.244999999995
+      },
+      "host.tx_bps": {
+        "n": 66,
+        "peak": 141250.64,
+        "median": 34059.0
+      },
+      "missing": {}
+    },
+    "settlement": {
+      "samples": 44,
+      "tree.cpu_percent": {
+        "n": 44,
+        "peak": 214.99,
+        "median": 111.24
+      },
+      "tree.rss_bytes": {
+        "n": 44,
+        "peak": 4146245632,
+        "median": 4117475328.0
+      },
+      "tree.read_bps": {
+        "n": 44,
+        "peak": 0.0,
+        "median": 0.0
+      },
+      "tree.write_bps": {
+        "n": 44,
+        "peak": 278507.0,
+        "median": 2047.875
+      },
+      "host.gpu0.gpu_percent": {
+        "n": 44,
+        "peak": 1,
+        "median": 0.0
+      },
+      "host.gpu0.gpu_mib": {
+        "n": 44,
+        "peak": 380,
+        "median": 380.0
+      },
+      "host.rx_bps": {
+        "n": 44,
+        "peak": 122286.9,
+        "median": 38201.244999999995
+      },
+      "host.tx_bps": {
+        "n": 44,
+        "peak": 141250.64,
+        "median": 33673.345
+      },
+      "missing": {}
+    },
+    "prefix_gaps": [
+      [
+        "process_tree_partial"
+      ]
+    ],
+    "prefix_alerts": {
+      "tree.rss_bytes": 2,
+      "tree.threads": 1,
+      "tree.cpu_percent": 7,
+      "host.tx_bps": 13,
+      "host.rx_bps": 11,
+      "settled.examined.nodes": 1,
+      "dispatch.sealed.hits": 6,
+      "settled.checkpoint_seconds": 5,
+      "settled.encode_nodes.checkpoint_seconds": 1,
+      "settled.walk_and_evidence_refs.checkpoint_seconds": 1,
+      "source_semantics.sealed.hits": 4,
+      "ranking.total.queries": 8,
+      "ranking.expanded.queries": 7,
+      "ranking.projection.aliases.rows": 8,
+      "ranking.projection.bodies.rows": 2,
+      "ranking.projection.reused.rows": 7,
+      "action.decision_seconds": 10,
+      "source_semantics.checkpoint_seconds": 4,
+      "source_semantics.walk_and_evidence_refs.checkpoint_seconds": 4,
+      "dispatch.walk_and_evidence_refs.checkpoint_seconds": 7,
+      "dispatch.checkpoint_seconds": 5,
+      "event_fit.checkpoint_seconds": 3,
+      "action.queries": 7,
+      "action.count.queries": 6,
+      "event_fit.walk_and_evidence_refs.checkpoint_seconds": 1,
+      "action.check_bytes": 7,
+      "tree.write_bps": 36,
+      "source_semantics.nodes": 2,
+      "source_semantics.examined.nodes": 2,
+      "source_semantics.reachable.nodes": 2,
+      "ranking.deferred.queries": 6,
+      "event_fit.nodes": 2,
+      "event_fit.reachable.nodes": 2,
+      "settled.nodes": 2,
+      "settled.reachable.nodes": 2,
+      "dispatch.nodes": 2,
+      "dispatch.examined.nodes": 2,
+      "dispatch.reachable.nodes": 2,
+      "action.translation.queries": 2,
+      "ranking.saved.operations": 3,
+      "ranking.meter.reads": 1,
+      "ranking.reused.reads": 1,
+      "ranking.projection.verified.rows": 4,
+      "action.role_count.queries": 3
+    }
+  },
+  "sites": {
+    "OnlineSession.jl": {
+      "settlement_phase!(\"observed_conditions\")": 1062,
+      "settlement_phase!(\"relation_observation\")": 658,
+      "execution_stage!(\"settle_queries\")": 619,
+      "execution_stage!(\"source_checkpoint\")": 1513
+    },
+    "MechanismLearning.jl": {
+      "function revise_observed_conditions!": 893,
+      "function fit_joint_condition": 245,
+      "sources=rank_guard_sources!": 300,
+      "query = construct_relation": 307,
+      "found = search_guard_branches": 348
+    },
+    "ConceptConstruction.jl": {
+      "function construct_relation(examples": 2386,
+      "guard_witness_closure!(certificate)": 2576
+    },
+    "RelationQueries.jl": {
+      "function eligible_three_join": 2716,
+      "function realize_three_join": 2737
+    }
+  },
+  "interpretation": [
+    "阶段计入前一行标记的区间，结算子段与父项逐纳秒对账。机制修订、来源、检查点、决策计时均嵌套，不另加。",
+    "JIT、GC、累计分配是 Julia 进程计数，可能交叠。等待仅含结算任务桥调用，缺少阶段计时的工作不推定为零。",
+    "首次调用与后续普通动作不同题，不能据此测同输入暖态收益。RESET 文件时间差只反映原件落盘差值。",
+    "监督器按采样时阶段关联进程树，宿主 GPU 和网络含同时运行任务。旧帧连接以当前 cutoff 的已付请求计数，不能按次数归因耗时。"
+  ],
+  "historical_replay": {
+    "report_sha256": "48ea325c61ffb5da385eab8176359e227e6cf1f7ee3872ce9601097a12c14b87",
+    "receipt_sha256": "f66c158119791dcebbc8cfe824ce20d67f8a23d8c02a17cedd3d11263c9a9392",
+    "dispatch": "96069cbbcbb59086f2afb194614b703eb48fd05221f474f3bebf6e3754b7205c",
+    "decision": "2419ab47544f5737d2d61b3c3746d95f81194bae76f311ec7c8864ea2d6095c2",
+    "first": {
+      "whole_ingest_ns": 102417234647,
+      "settlement": {
+        "wall_ns": 97463524550,
+        "compile_ns": 91281274434,
+        "recompile_ns": 3644610,
+        "gc_ns": 2411174884,
+        "allocated_bytes": 9667165904,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "missing_wait_reports": 0
+      },
+      "conditions": {
+        "wall_ns": 71421066459,
+        "compile_ns": 68455178431,
+        "recompile_ns": 78184,
+        "gc_ns": 1880112040,
+        "allocated_bytes": 6907917456,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "missing_wait_reports": 0
+      }
+    },
+    "same_input_again": {
+      "whole_ingest_ns": 6776074765,
+      "settlement": {
+        "wall_ns": 6607973458,
+        "compile_ns": 8069074,
+        "recompile_ns": 3575323,
+        "gc_ns": 258591102,
+        "allocated_bytes": 1453361024,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "missing_wait_reports": 0
+      },
+      "conditions": {
+        "wall_ns": 3607205109,
+        "compile_ns": 4572627,
+        "recompile_ns": 78876,
+        "gc_ns": 134069253,
+        "allocated_bytes": 677054496,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "missing_wait_reports": 0
+      }
+    },
+    "matches_live_receipt": false
+  }
+}

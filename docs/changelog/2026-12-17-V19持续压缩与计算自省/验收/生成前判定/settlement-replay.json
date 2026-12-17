@@ -1,0 +1,167 @@
+{
+  "baseline": {
+    "methods": {
+      "exact": {
+        "lines": 4,
+        "max_reported_seconds": 1.5205,
+        "sum_reported_seconds": 5.0314
+      },
+      "partition": {
+        "lines": 32,
+        "max_reported_seconds": 0.1212,
+        "sum_reported_seconds": 2.9059
+      },
+      "old_ternary": {
+        "lines": 7,
+        "max_reported_seconds": 11.3194,
+        "sum_reported_seconds": 12.3808,
+        "direct_closure_entries": 0,
+        "direct_seconds": 0
+      },
+      "ternary_choice": {
+        "lines": 0,
+        "max_reported_seconds": null,
+        "sum_reported_seconds": 0,
+        "direct_closure_entries": 0,
+        "direct_seconds": 0
+      },
+      "ternary_execution": {
+        "lines": 0,
+        "max_reported_seconds": null,
+        "sum_reported_seconds": 0,
+        "direct_closure_entries": 0,
+        "direct_seconds": 0
+      }
+    },
+    "cost": {
+      "ten": {
+        "wall_s": 86.74972783200792,
+        "compile_s": 79.8595902,
+        "allocated_bytes": 12345174936,
+        "observed_conditions_s": 6.084578623995185
+      },
+      "fresh": {
+        "wall_s": 92.10885360001703,
+        "compile_s": 83.40501156,
+        "allocated_bytes": 14862583288,
+        "observed_conditions_s": 61.45636661798926
+      },
+      "twice": {
+        "wall_s": 7.98012145300163,
+        "compile_s": 0.0024153050000000004,
+        "allocated_bytes": 2694180664,
+        "observed_conditions_s": 3.862208524980815
+      }
+    }
+  },
+  "intermediate": {
+    "methods": {
+      "exact": {
+        "lines": 1,
+        "max_reported_seconds": 1.5625,
+        "sum_reported_seconds": 1.5625
+      },
+      "partition": {
+        "lines": 3,
+        "max_reported_seconds": 0.0405,
+        "sum_reported_seconds": 0.1133
+      },
+      "old_ternary": {
+        "lines": 8,
+        "max_reported_seconds": 12.331700000000001,
+        "sum_reported_seconds": 14.2314,
+        "direct_closure_entries": 1,
+        "direct_seconds": 12.331700000000001
+      },
+      "ternary_choice": {
+        "lines": 0,
+        "max_reported_seconds": null,
+        "sum_reported_seconds": 0,
+        "direct_closure_entries": 0,
+        "direct_seconds": 0
+      },
+      "ternary_execution": {
+        "lines": 0,
+        "max_reported_seconds": null,
+        "sum_reported_seconds": 0,
+        "direct_closure_entries": 0,
+        "direct_seconds": 0
+      }
+    },
+    "cost": {
+      "ten": {
+        "wall_s": 105.820930602,
+        "compile_s": 102.136544691,
+        "allocated_bytes": 11092408400,
+        "observed_conditions_s": 7.297826395
+      },
+      "fresh": {
+        "wall_s": 97.054199199,
+        "compile_s": 91.311656908,
+        "allocated_bytes": 12514861304,
+        "observed_conditions_s": 75.905301599
+      },
+      "twice": {
+        "wall_s": 5.985107989,
+        "compile_s": 0.003525562,
+        "allocated_bytes": 1465887328,
+        "observed_conditions_s": 2.806419883
+      }
+    }
+  },
+  "plan": {
+    "methods": {
+      "exact": {
+        "lines": 1,
+        "max_reported_seconds": 1.9354,
+        "sum_reported_seconds": 1.9354
+      },
+      "partition": {
+        "lines": 3,
+        "max_reported_seconds": 0.0466,
+        "sum_reported_seconds": 0.1314
+      },
+      "old_ternary": {
+        "lines": 0,
+        "max_reported_seconds": null,
+        "sum_reported_seconds": 0,
+        "direct_closure_entries": 0,
+        "direct_seconds": 0
+      },
+      "ternary_choice": {
+        "lines": 7,
+        "max_reported_seconds": 1.1252,
+        "sum_reported_seconds": 2.4753,
+        "direct_closure_entries": 0,
+        "direct_seconds": 0
+      },
+      "ternary_execution": {
+        "lines": 7,
+        "max_reported_seconds": 1.1252,
+        "sum_reported_seconds": 2.4753,
+        "direct_closure_entries": 0,
+        "direct_seconds": 0
+      }
+    },
+    "cost": {
+      "ten": {
+        "wall_s": 101.670273187,
+        "compile_s": 98.042420872,
+        "allocated_bytes": 11116991768,
+        "observed_conditions_s": 6.247899324
+      },
+      "fresh": {
+        "wall_s": 97.46352455,
+        "compile_s": 91.281274434,
+        "allocated_bytes": 9667165904,
+        "observed_conditions_s": 71.421066459
+      },
+      "twice": {
+        "wall_s": 6.607973458,
+        "compile_s": 0.008069074,
+        "allocated_bytes": 1453361024,
+        "observed_conditions_s": 3.607205109
+      }
+    }
+  }
+}

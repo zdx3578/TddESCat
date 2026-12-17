@@ -1,0 +1,62 @@
+{
+  "events": [
+    "e-e9f9dadddb5135d6-c000000003",
+    "e-e9f9dadddb5135d6-c000000004",
+    "e-e9f9dadddb5135d6-c000000005",
+    "e-e9f9dadddb5135d6-c000000006",
+    "e-e9f9dadddb5135d6-c000000007",
+    "e-e9f9dadddb5135d6-c000000008",
+    "e-e9f9dadddb5135d6-c000000009"
+  ],
+  "work": {
+    "pairs": 18,
+    "same": 6,
+    "evaluations": 30,
+    "assertion": 3,
+    "unresolved_total": 9
+  },
+  "witnesses": [
+    {
+      "event": "e-e9f9dadddb5135d6-c000000009",
+      "seal": "b3fb2d08619ada216303685287efc2ede71983bdc6573fc7691255ba26d9a257",
+      "guard": "proven",
+      "readable": true,
+      "share": true,
+      "conflict": null,
+      "sufficient": "4677412eda84f8813992b987a1ea90f0709704444a59a0b778aa0b9d1ef04891",
+      "total": "a51e1871512d6c191bb01cffc3eef2b234186dad81f6a75c524cc93156c88f57"
+    },
+    {
+      "event": "e-e9f9dadddb5135d6-c000000009",
+      "seal": "b3fb2d08619ada216303685287efc2ede71983bdc6573fc7691255ba26d9a257",
+      "guard": "disproven",
+      "readable": true,
+      "share": false,
+      "conflict": "assertion",
+      "sufficient": "3f2fa6f634db0356ff97a182b32acad538d5cff780171e196698553631ccb1f6",
+      "total": "a54e8497e95f9c1d28da1d9237907c3562df3ca93ffde90d37ab0179f5e254a1"
+    },
+    {
+      "event": "e-e9f9dadddb5135d6-c000000009",
+      "seal": "b3fb2d08619ada216303685287efc2ede71983bdc6573fc7691255ba26d9a257",
+      "guard": "unknown_truth",
+      "readable": true,
+      "share": false,
+      "conflict": "unresolved_total",
+      "sufficient": "9214528b89c52813c694c618843e21309b47c7c0a9b4343b9da19e9f15d93416",
+      "total": "8ae2612d1ae7fb31f1ae277519672300f27327dcc76b946c73b1c296ab92fdad"
+    }
+  ],
+  "checked": 6,
+  "frozen": [
+    [
+      "guard",
+      "proven"
+    ],
+    [
+      "readable",
+      true
+    ]
+  ],
+  "status": "observed"
+}

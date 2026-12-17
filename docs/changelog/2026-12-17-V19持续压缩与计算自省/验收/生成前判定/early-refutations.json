@@ -1,0 +1,199 @@
+{
+  "scope": "observed count refutations only",
+  "prefix": {
+    "ordinary": 24,
+    "reset": 1,
+    "sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995",
+    "baseline_sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995",
+    "changed_commands": [],
+    "changed_observations": []
+  },
+  "totals": {
+    "lost": 262,
+    "added": 30,
+    "matched": 262,
+    "representatives": 190
+  },
+  "steps": [
+    {
+      "step": 9,
+      "lost": 120,
+      "added": 0,
+      "matched": 120,
+      "representatives": 120,
+      "edits": {
+        "[\"3\",\"0\",[[\"definition-role/lib_345875be1a4a4e8573d2959ccf4ae53c886b223965b6016fb139dd75b5603951/3c5a396ee9b65f2fb70ae6b01e33869a18276c98370d488cfe55e4922f847bab\",0]],[[\"definition-role/lib_345875be1a4a4e8573d2959ccf4ae53c886b223965b6016fb139dd75b5603951/3c5a396ee9b65f2fb70ae6b01e33869a18276c98370d488cfe55e4922f847bab\",0]]]": 60,
+        "[\"3\",\"0\",[[\"definition-role/lib_345875be1a4a4e8573d2959ccf4ae53c886b223965b6016fb139dd75b5603951/e8b08b36d0bad0d406ad4683364c672a1e1165040427e6f457dfed8b990514ee\",0]],[[\"definition-role/lib_345875be1a4a4e8573d2959ccf4ae53c886b223965b6016fb139dd75b5603951/e8b08b36d0bad0d406ad4683364c672a1e1165040427e6f457dfed8b990514ee\",0]]]": 60
+      },
+      "source_ordinals": {
+        "[0,1,2,3,4,5,6,7,8]": 120
+      },
+      "multiplicities": {
+        "1": 120
+      },
+      "query_pairs_sha256": "9c7b533114ff814d4e0632b92183d3b803bcfc8649ceec72a1ee4d902a06f79d",
+      "identifier_changes": {
+        "definition": 120,
+        "definition_version": 120,
+        "qualification": 120,
+        "numeric_scope": 120,
+        "query_ref": 120
+      },
+      "before": {
+        "cases": {
+          "[1,1,0,\"proven\",\"sufficient\"]": 60,
+          "[1,1,0,\"proven\",\"total\"]": 60
+        },
+        "qualifications": 120,
+        "next_dispatch": "b9629ff7ced4b5929292b9e4760df695769c376a3b684f1dc0c4023eab68735a",
+        "refuted_keys": 120
+      },
+      "after": {
+        "cases": {
+          "[1,1,0,\"proven\",\"sufficient\"]": 60,
+          "[1,1,0,\"proven\",\"total\"]": 60
+        },
+        "qualifications": 120,
+        "next_dispatch": "788e7ae0bc23d54378fec0a55730db3c3c5e6b6439bfe17257cb530008bca7ac",
+        "refuted_keys": 120
+      }
+    },
+    {
+      "step": 13,
+      "lost": 24,
+      "added": 16,
+      "matched": 24,
+      "representatives": 20,
+      "edits": {
+        "[\"13\",\"2\",[[\"component-count/color/3\",3]],[[\"component-count/color/3\",3]]]": 4,
+        "[\"13\",\"2\",[[\"definition-role/lib_345875be1a4a4e8573d2959ccf4ae53c886b223965b6016fb139dd75b5603951/4b6d9bab9dfc009572f404018f7325f615d1a14914d041e26f9537e272909985\",0]],[[\"definition-role/lib_345875be1a4a4e8573d2959ccf4ae53c886b223965b6016fb139dd75b5603951/4b6d9bab9dfc009572f404018f7325f615d1a14914d041e26f9537e272909985\",0]]]": 4,
+        "[\"13\",\"2\",[[\"definition-role/lib_345875be1a4a4e8573d2959ccf4ae53c886b223965b6016fb139dd75b5603951/77eaace47c55818e1c8a542f8353d3f39d666651e402d18c0aa3b3c1206e4438\",0]],[[\"definition-role/lib_345875be1a4a4e8573d2959ccf4ae53c886b223965b6016fb139dd75b5603951/77eaace47c55818e1c8a542f8353d3f39d666651e402d18c0aa3b3c1206e4438\",0]]]": 4,
+        "[\"0\",\"0\",[[\"role-members\",0]],[[\"value\",0]]]": 4,
+        "[\"13\",\"2\",[[\"role-members\",0]],[[\"value\",0]]]": 4,
+        "[\"13\",\"2\",[[\"value\",0]],[[\"value\",0]]]": 4
+      },
+      "source_ordinals": {
+        "[1,2,11,12]": 24
+      },
+      "multiplicities": {
+        "1": 16,
+        "2": 4
+      },
+      "query_pairs_sha256": "3c8e3ba8a56bb2ef68de4e8c1421f5461408cb290e250fa7ea2ff5bde27d48df",
+      "identifier_changes": {
+        "definition": 24,
+        "definition_version": 24,
+        "qualification": 24,
+        "numeric_scope": 24,
+        "query_ref": 24
+      },
+      "before": {
+        "cases": {
+          "[0,0,0,\"disproven\",\"total\"]": 24
+        },
+        "qualifications": 24,
+        "next_dispatch": "5bb5102f301b8cc1146d5b50752e36339b0110199111ca8a35bfc1037e94e03d",
+        "refuted_keys": 24
+      },
+      "after": {
+        "cases": {
+          "[0,0,0,\"disproven\",\"total\"]": 20
+        },
+        "qualifications": 20,
+        "next_dispatch": "9a442c1f01b3ca46bdfd912fa5e9bddc884d09656171ea18e8e73fd2cf18c5aa",
+        "refuted_keys": 20
+      }
+    },
+    {
+      "step": 15,
+      "lost": 22,
+      "added": 14,
+      "matched": 22,
+      "representatives": 18,
+      "edits": {
+        "[\"0\",\"0\",[[\"role-members\",0]],[[\"value\",0]]]": 4,
+        "[\"13\",\"2\",[[\"definition-role/lib_1b0eccdc0ffaa1b0cb42303027fe8d8c7d01ca1554a114a9b96e468323e284c9/0b065d09590833694301201e62affec3f167c45bdeb1c8d21658580bd351e48a\",0]],[[\"definition-role/lib_1b0eccdc0ffaa1b0cb42303027fe8d8c7d01ca1554a114a9b96e468323e284c9/0b065d09590833694301201e62affec3f167c45bdeb1c8d21658580bd351e48a\",0]]]": 4,
+        "[\"13\",\"2\",[[\"definition-role/lib_1b0eccdc0ffaa1b0cb42303027fe8d8c7d01ca1554a114a9b96e468323e284c9/426c4ce69511f100c6c044a3516a3f9f8249f6c378fb8020bd2e80450a97e3aa\",0]],[[\"definition-role/lib_1b0eccdc0ffaa1b0cb42303027fe8d8c7d01ca1554a114a9b96e468323e284c9/426c4ce69511f100c6c044a3516a3f9f8249f6c378fb8020bd2e80450a97e3aa\",0]]]": 4,
+        "[\"13\",\"2\",[[\"role-members\",0]],[[\"value\",0]]]": 4,
+        "[\"13\",\"2\",[[\"value\",0]],[[\"value\",0]]]": 4,
+        "[\"13\",\"2\",[[\"component-count/color/3\",2]],[[\"component-count/color/3\",2]]]": 2
+      },
+      "source_ordinals": {
+        "[2,3,13,14]": 14,
+        "[2,3,4,13,14]": 8
+      },
+      "multiplicities": {
+        "1": 14,
+        "2": 4
+      },
+      "query_pairs_sha256": "9b39da80ab0a1da85e1434afbd557c9e91da11f817d8d84cc8fe2182fb95647b",
+      "identifier_changes": {
+        "definition": 22,
+        "definition_version": 22,
+        "qualification": 22,
+        "numeric_scope": 22,
+        "query_ref": 22
+      },
+      "before": {
+        "cases": {
+          "[0,0,0,\"disproven\",\"total\"]": 22
+        },
+        "qualifications": 22,
+        "next_dispatch": "e6e2f50fdec448d69ddc56dd2355fc837cfd8f6dc5e59d6906ae0054931f591d",
+        "refuted_keys": 22
+      },
+      "after": {
+        "cases": {
+          "[0,0,0,\"disproven\",\"total\"]": 18
+        },
+        "qualifications": 18,
+        "next_dispatch": "b6ea04fe464d73f71fd05f054227ae378507df5d482bf4848f14fee5aecbd06f",
+        "refuted_keys": 18
+      }
+    },
+    {
+      "step": 23,
+      "lost": 96,
+      "added": 0,
+      "matched": 96,
+      "representatives": 32,
+      "edits": {
+        "[\"3\",\"0\",[[\"previous-public-action\",1]],[[\"previous-public-action\",1]]]": 32,
+        "[\"7\",\"0\",[[\"previous-public-action\",1]],[[\"previous-public-action\",1]]]": 32,
+        "[\"8\",\"0\",[[\"previous-public-action\",1]],[[\"previous-public-action\",1]]]": 32
+      },
+      "source_ordinals": {
+        "[0,1,4,5,6,7,8,9,10,11,17,18,21,22]": 96
+      },
+      "multiplicities": {
+        "3": 32
+      },
+      "query_pairs_sha256": "450cb4a48eb09097f1168d741f3ab2ec130b935d37c8d9fafd0c2b0972c691eb",
+      "identifier_changes": {
+        "definition": 96,
+        "definition_version": 96,
+        "qualification": 96,
+        "numeric_scope": 96,
+        "query_ref": 96
+      },
+      "before": {
+        "cases": {
+          "[1,1,0,\"proven\",\"sufficient\"]": 48,
+          "[1,1,0,\"proven\",\"total\"]": 48
+        },
+        "qualifications": 96,
+        "next_dispatch": "8a11d4e497fcd2993af3c2e5c2cb31e3ca0e8e7e701092f627e3763ea52828c8",
+        "refuted_keys": 96
+      },
+      "after": {
+        "cases": {
+          "[1,1,0,\"proven\",\"sufficient\"]": 16,
+          "[1,1,0,\"proven\",\"total\"]": 16
+        },
+        "qualifications": 32,
+        "next_dispatch": "1f8cd68489a142b6600d30714bc3f0472e214210269d2dba80d39c3daef9b94c",
+        "refuted_keys": 32
+      }
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "verification": {
+    "stages": {
+      "original": {
+        "key": [
+          0,
+          1
+        ],
+        "evaluations": 5,
+        "search_work": 6,
+        "rejected": [
+          {
+            "columns": [
+              0
+            ],
+            "witness": [
+              0,
+              1,
+              1
+            ]
+          }
+        ],
+        "reduced": false,
+        "elapsed_ns": 41448
+      },
+      "order_only": {
+        "key": [
+          0,
+          2
+        ],
+        "evaluations": 5,
+        "search_work": 6,
+        "rejected": [
+          {
+            "columns": [
+              0
+            ],
+            "witness": [
+              0,
+              1,
+              1
+            ]
+          }
+        ],
+        "reduced": false,
+        "elapsed_ns": 22682
+      },
+      "revised_generator": {
+        "key": [
+          0
+        ],
+        "evaluations": 2,
+        "search_work": 2,
+        "rejected": [],
+        "reduced": true,
+        "elapsed_ns": 16221
+      },
+      "pure_key_only": {
+        "conflict": [
+          0,
+          1,
+          1
+        ],
+        "evaluations": 1
+      }
+    },
+    "family": "response_fields",
+    "count": 5,
+    "ancestors": [
+      "e-a35d20c3be157d5c-c000000002",
+      "e-a35d20c3be157d5c-c000000003"
+    ],
+    "evidence": "e322cc8cf94ca71ab661c3abef0d61f322b931b283f62cc8f4ac4d079b3e90ef",
+    "passed": true
+  },
+  "measurements": {
+    "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579",
+    "original_ns": 2488959,
+    "transformed_ns": 1112731,
+    "statistics": {
+      "requests": 5,
+      "executions": 2
+    },
+    "output": "869df80b777c099d88cd50dcaa6d5f47736591284cff593b1752c28b56fc551f",
+    "original_calls": 5
+  }
+}

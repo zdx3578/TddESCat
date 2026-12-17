@@ -1,0 +1,72 @@
+{
+  "scope": "development",
+  "diagnostic_overrides": {
+    "julia_opt_level": 0
+  },
+  "agent_template": "544df5406a53433e7da244d1ebb48772e3991168b50d63f3528a45a9d5a88501",
+  "launch": {
+    "full-1535": {
+      "game": "ls20-9607627b",
+      "budget": 24,
+      "version": "8374ed6899306c599778bf57662bfedd910f9a25",
+      "solver_sha256": "4705631c029fbe76280a8385de26e5706f41ecd7409bfd5939481c48f564156c",
+      "config": "a6d5ce0f06acd8d06b482fda878453451ae8da62825ff50716e9972f13755a3c",
+      "strategy": "78c7b86f92a8728e8b67c02d6caa836f8e3ee39b7e0d7375e3bb767188a51dca",
+      "settings_excluding_game_and_budget": "765097ce5e2847b2d067b02be95a6de8f3b2b6daf8409cf7435bfc02e10acc46"
+    },
+    "verified-1928": {
+      "game": "ls20-9607627b",
+      "budget": 24,
+      "version": "da12f0380a20b8f0dff866f431471bebded4d255",
+      "solver_sha256": "b99c05a2c6aa1c8b99dfd7678b911b3337f4492546ab7b93baffe860d4adef59",
+      "config": "a911b8587452be53f8494f2f7721b100ac6737f87039a74d030964512dcbeef7",
+      "strategy": "78c7b86f92a8728e8b67c02d6caa836f8e3ee39b7e0d7375e3bb767188a51dca",
+      "settings_excluding_game_and_budget": "765097ce5e2847b2d067b02be95a6de8f3b2b6daf8409cf7435bfc02e10acc46"
+    },
+    "fresh-1950": {
+      "game": "ls20-9607627b",
+      "budget": 24,
+      "version": "645bd707fd885e5ac67b592f0603877ed5cdb5a1",
+      "solver_sha256": "038ce41348833d647e627c80f2d7435de6db608ec24102f429d01a615e439fee",
+      "config": "fac8fe4fbd08c0f445edd655899c88489af9f62f1143294adf0732473263bd5d",
+      "strategy": "78c7b86f92a8728e8b67c02d6caa836f8e3ee39b7e0d7375e3bb767188a51dca",
+      "settings_excluding_game_and_budget": "765097ce5e2847b2d067b02be95a6de8f3b2b6daf8409cf7435bfc02e10acc46"
+    },
+    "ship-1958": {
+      "game": "ls20-9607627b",
+      "budget": 24,
+      "version": "b21db920cf2bdf106e6aebc0bbb785f0ac45499d",
+      "solver_sha256": "c40d040657d3cd5dc268fd87dbc6880e67289ab18807808611df55f83aba703c",
+      "config": "fd82591ebb43d8a4f669bb65093fdfd58490e7c79f56a7d818fb91f9a13598c6",
+      "strategy": "78c7b86f92a8728e8b67c02d6caa836f8e3ee39b7e0d7375e3bb767188a51dca",
+      "settings_excluding_game_and_budget": "765097ce5e2847b2d067b02be95a6de8f3b2b6daf8409cf7435bfc02e10acc46"
+    },
+    "core-2018": {
+      "game": "ls20-9607627b",
+      "budget": 24,
+      "version": "f34e3bd41eb45e1443ad06ef92524d965dd80ec2",
+      "solver_sha256": "d472216ac81698a97fef1b29258d74645d10b3ac527cac751ff8bfb73496a134",
+      "config": "e39a0e35221982142f3461a10af6f821ce3226dbee124bbf19c8106369cdfb3f",
+      "strategy": "78c7b86f92a8728e8b67c02d6caa836f8e3ee39b7e0d7375e3bb767188a51dca",
+      "settings_excluding_game_and_budget": "765097ce5e2847b2d067b02be95a6de8f3b2b6daf8409cf7435bfc02e10acc46"
+    },
+    "isolate-2018": {
+      "game": "ar25-e3c63847",
+      "budget": 7,
+      "version": "f34e3bd41eb45e1443ad06ef92524d965dd80ec2",
+      "solver_sha256": "d472216ac81698a97fef1b29258d74645d10b3ac527cac751ff8bfb73496a134",
+      "config": "a2d0dbe76a93f3d3fcc66c9963a0b8b5b9556fb072bcb47eccdd3e2088424be9",
+      "strategy": "564e1acf8fa2dee25a6b9418b3268b7667f81c14c937cc1f1c3db1a98b1a705b",
+      "settings_excluding_game_and_budget": "765097ce5e2847b2d067b02be95a6de8f3b2b6daf8409cf7435bfc02e10acc46"
+    },
+    "clickend-2018": {
+      "game": "su15-4c352900",
+      "budget": 6,
+      "version": "f34e3bd41eb45e1443ad06ef92524d965dd80ec2",
+      "solver_sha256": "d472216ac81698a97fef1b29258d74645d10b3ac527cac751ff8bfb73496a134",
+      "config": "4cd8ef286a87748d59abe9520d138a963a2d1ec3edce13f4ae5f517bb62b2720",
+      "strategy": "4d48a8e4ac6bfc4bc1543dcab616744ff72365915bf7ff2c042d89ca9e84d3d3",
+      "settings_excluding_game_and_budget": "765097ce5e2847b2d067b02be95a6de8f3b2b6daf8409cf7435bfc02e10acc46"
+    }
+  }
+}

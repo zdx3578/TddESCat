@@ -1,0 +1,206 @@
+{
+  "format": "v19-revision-syntax-replay-v1",
+  "scope": "Original checks read under artifact-index hashes. Same public, check and answer values after independent Python and Julia expansion. New syntax bodies are offline Julia re-encodings. Counts include the final LF written by atomic_json. No new game or terminal result inferred.",
+  "runs": [
+    {
+      "run": "verified-1928",
+      "commit": "da12f0380a20b8f0dff866f431471bebded4d255",
+      "artifact_index": "43565853ae2904e76f849d49b754a02f2ea33e68ab0681d1d580779715da38f2",
+      "counts": {
+        "unchanged": 16,
+        "checks": 24,
+        "before": 97238111,
+        "after": 49079752,
+        "projections": 5,
+        "positions": 201642,
+        "table_terms": 14443,
+        "answers": 5040,
+        "revisions": 203,
+        "legacy_joint": 3,
+        "saved": 48158359
+      },
+      "projections": [
+        {
+          "filename": "c000000011.json",
+          "hash": "f43744a40500c926ce83b63521fa88d3bce9599d4e7c83e114b42b1dfea75b71",
+          "before": 7396963,
+          "after": 2840551,
+          "slots": 19954,
+          "terms": 1699,
+          "queries": 944,
+          "body_sha256": "35cefda3b60149aff73e5fc62bd3310594fdaa69d3cd1b47569a31e84bef96c0",
+          "projected_sha256": "cf3a3a5998e7796b8437498cba4c2c165768a90064fe6799844c84ec0b7e1676"
+        },
+        {
+          "filename": "c000000012.json",
+          "hash": "d4d696e2409ec73946beba3ef5305c802c8192679b854da541209c4624eb2dfd",
+          "before": 9990956,
+          "after": 3891425,
+          "slots": 26115,
+          "terms": 1784,
+          "queries": 1456,
+          "body_sha256": "eaa652f01ca25302fa3efae676876cc7a3a86fd9a9d63702f65701b85be46640",
+          "projected_sha256": "d3771b95e869fa29fd644601db2623a6fa2bfbb58dfc62a613cfba94b9ff7000"
+        },
+        {
+          "filename": "c000000019.json",
+          "hash": "25d1279f98488ce34236bc2aa483025f3d9d45ebad6cbc2f3667d62bf14bc229",
+          "before": 4030995,
+          "after": 1694334,
+          "slots": 11244,
+          "terms": 1763,
+          "queries": 502,
+          "body_sha256": "ad848ee767adfbc27e43962e848b6191e21f61436e1bd172aefe2312f4085fd1",
+          "projected_sha256": "85489fba2d5459ebd870915eb61f1cac79bce8f666f4c611468ef6bfb1e00ff5"
+        },
+        {
+          "filename": "c000000025.json",
+          "hash": "6c5db65506a2d009e39dcd540504de6095d4edca72eead6f47e9e61aea5904c2",
+          "before": 32963294,
+          "after": 4543255,
+          "slots": 112544,
+          "terms": 4038,
+          "queries": 1210,
+          "body_sha256": "5f938050b73f1e04b386fb7b642d14fd2c39ccbf6d113d586cab4d4dd3e2d2a1",
+          "projected_sha256": "14e5b13085f4e1a421ebf59438b11c090aec6e3f266680e9ee463c84cee5ed70"
+        },
+        {
+          "filename": "c000000026.json",
+          "hash": "d8a489d05e42a2e9d679aec65ecbcf6ce70224fb0dbedcb95954691ff725c6db",
+          "before": 10605155,
+          "after": 3859439,
+          "slots": 31785,
+          "terms": 5159,
+          "queries": 928,
+          "body_sha256": "416e5f874caaa6960dee73d6de4f2a9eb1bb362eb1cd3f1d9a07706b49414efa",
+          "projected_sha256": "3ff4aa727c396fec47c9805d58f02741b1226cfcaa598662ef685fbace705cc9"
+        }
+      ]
+    },
+    {
+      "run": "full-1535",
+      "commit": "8374ed6899306c599778bf57662bfedd910f9a25",
+      "artifact_index": "ef1d49b1dbbda848fa21322e8916d2311211365f2c90dd1dc4bad357c36ed308",
+      "counts": {
+        "unchanged": 13,
+        "checks": 24,
+        "before": 33928011,
+        "after": 33928011,
+        "legacy_joint": 11,
+        "saved": 0
+      },
+      "projections": []
+    }
+  ],
+  "performance": {
+    "scope": "Existing sorted meanings of verified-1928 c000000025, construction of semantic digests and encoding to memory. Excludes sorting, game and filesystem. Baseline reuses sorted inputs. Warm pairs in alternating order.",
+    "summary": [
+      {
+        "projected": false,
+        "mean_seconds": 0.7841136,
+        "mean_allocated": 695683424,
+        "mean_gc": 0.0503930175
+      },
+      {
+        "projected": true,
+        "mean_seconds": 0.37789636400000004,
+        "mean_allocated": 166645128,
+        "mean_gc": 0.0
+      }
+    ],
+    "rows": [
+      {
+        "warm": false,
+        "compact": false,
+        "time": 4.113706926,
+        "bytes": 870167840,
+        "gctime": 0.223289704,
+        "wire_bytes": 32963293
+      },
+      {
+        "warm": false,
+        "compact": true,
+        "time": 2.95991626,
+        "bytes": 317950760,
+        "gctime": 0.03648345,
+        "wire_bytes": 4543254
+      },
+      {
+        "warm": true,
+        "compact": true,
+        "time": 0.361386535,
+        "bytes": 166645128,
+        "gctime": 0.0,
+        "wire_bytes": 4543254
+      },
+      {
+        "warm": true,
+        "compact": false,
+        "time": 0.748177657,
+        "bytes": 695683360,
+        "gctime": 0.046229356,
+        "wire_bytes": 32963293
+      },
+      {
+        "warm": true,
+        "compact": false,
+        "time": 0.820049543,
+        "bytes": 695683488,
+        "gctime": 0.054556679,
+        "wire_bytes": 32963293
+      },
+      {
+        "warm": true,
+        "compact": true,
+        "time": 0.394406193,
+        "bytes": 166645128,
+        "gctime": 0.0,
+        "wire_bytes": 4543254
+      }
+    ]
+  },
+  "monitor_columns": [
+    "elapsed_s",
+    "sampled_peak_tree_rss_bytes",
+    "samples",
+    "sample_errors",
+    "gaps"
+  ],
+  "monitor": {
+    "rev_jl1": [
+      42.858,
+      1002528768,
+      22,
+      0,
+      0
+    ],
+    "rev_py1": [
+      1.208,
+      1179648,
+      1,
+      0,
+      0
+    ],
+    "rev_audit1": [
+      68.97,
+      1712668672,
+      35,
+      0,
+      0
+    ],
+    "rev_verify1": [
+      15.776,
+      235450368,
+      8,
+      0,
+      0
+    ],
+    "rev_perf1": [
+      56.939,
+      1172135936,
+      29,
+      0,
+      0
+    ]
+  }
+}

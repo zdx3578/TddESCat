@@ -1,0 +1,425 @@
+{
+  "receipts": 24,
+  "queries": 103680,
+  "manifest": "5437d07a8d35dabb0231e057130ae1befd65be87844bec553be3ff4561d1cb7c",
+  "sources": {
+    "disjoint_recorded_reads": 11628,
+    "overlap": 65030,
+    "unresolved": 27022
+  },
+  "reasons": {
+    "reset_and_separate_actions": 27022,
+    "same_group": 65030,
+    "separate_actions": 11628
+  },
+  "steps": [
+    {
+      "i": 1,
+      "selection": {
+        "id": 1
+      },
+      "count": 0,
+      "queries": 0,
+      "projection": 4129
+    },
+    {
+      "i": 2,
+      "selection": {
+        "id": 2
+      },
+      "count": 0,
+      "queries": 0,
+      "projection": 3246
+    },
+    {
+      "i": 3,
+      "selection": {
+        "id": 3
+      },
+      "count": 0,
+      "queries": 0,
+      "projection": 4411
+    },
+    {
+      "i": 4,
+      "selection": {
+        "id": 4
+      },
+      "count": 0,
+      "queries": 0,
+      "projection": 5651
+    },
+    {
+      "i": 5,
+      "selection": {
+        "id": 1
+      },
+      "count": 342,
+      "queries": 552,
+      "projection": 8674
+    },
+    {
+      "i": 6,
+      "selection": {
+        "id": 1
+      },
+      "count": 1462,
+      "queries": 1652,
+      "projection": 28096
+    },
+    {
+      "i": 7,
+      "selection": {
+        "id": 1
+      },
+      "count": 2070,
+      "queries": 2260,
+      "projection": 26960
+    },
+    {
+      "i": 8,
+      "selection": {
+        "id": 1
+      },
+      "count": 1770,
+      "queries": 1884,
+      "projection": 27817
+    },
+    {
+      "i": 9,
+      "selection": {
+        "id": 1
+      },
+      "count": 4950,
+      "queries": 5238,
+      "projection": 85712
+    },
+    {
+      "i": 10,
+      "selection": {
+        "id": 1
+      },
+      "count": 7920,
+      "queries": 8234,
+      "projection": 100116
+    },
+    {
+      "i": 11,
+      "selection": {
+        "id": 1
+      },
+      "count": 7320,
+      "queries": 7350,
+      "projection": 135885
+    },
+    {
+      "i": 12,
+      "selection": {
+        "id": 2
+      },
+      "count": 1344,
+      "queries": 1792,
+      "projection": 118183
+    },
+    {
+      "i": 13,
+      "selection": {
+        "id": 2
+      },
+      "count": 3480,
+      "queries": 4450,
+      "projection": 121364
+    },
+    {
+      "i": 14,
+      "selection": {
+        "id": 3
+      },
+      "count": 1344,
+      "queries": 1792,
+      "projection": 121963
+    },
+    {
+      "i": 15,
+      "selection": {
+        "id": 3
+      },
+      "count": 3712,
+      "queries": 4376,
+      "projection": 124440
+    },
+    {
+      "i": 16,
+      "selection": {
+        "id": 2
+      },
+      "count": 2296,
+      "queries": 2812,
+      "projection": 127317
+    },
+    {
+      "i": 17,
+      "selection": {
+        "id": 3
+      },
+      "count": 4860,
+      "queries": 4890,
+      "projection": 199400
+    },
+    {
+      "i": 18,
+      "selection": {
+        "id": 1
+      },
+      "count": 10848,
+      "queries": 11308,
+      "projection": 293256
+    },
+    {
+      "i": 19,
+      "selection": {
+        "id": 4
+      },
+      "count": 1408,
+      "queries": 1876,
+      "projection": 257549
+    },
+    {
+      "i": 20,
+      "selection": {
+        "id": 4
+      },
+      "count": 2304,
+      "queries": 2712,
+      "projection": 290525
+    },
+    {
+      "i": 21,
+      "selection": {
+        "id": 4
+      },
+      "count": 2352,
+      "queries": 2648,
+      "projection": 288627
+    },
+    {
+      "i": 22,
+      "selection": {
+        "id": 1
+      },
+      "count": 12492,
+      "queries": 13428,
+      "projection": 365142
+    },
+    {
+      "i": 23,
+      "selection": {
+        "id": 1
+      },
+      "count": 12028,
+      "queries": 12422,
+      "projection": 394916
+    },
+    {
+      "i": 24,
+      "selection": {
+        "id": 1
+      },
+      "count": 11932,
+      "queries": 12004,
+      "projection": 322833
+    }
+  ],
+  "groups22": {
+    "8": {
+      "expressions": 756,
+      "queries": 12096,
+      "occupied": 12096,
+      "ports": 21
+    },
+    "9": {
+      "expressions": 22,
+      "queries": 396,
+      "occupied": 396,
+      "ports": 2
+    }
+  },
+  "physical": {
+    "calls": 16180,
+    "evaluations": 676,
+    "reused": 15552,
+    "saved": 15504,
+    "aliases": 11202,
+    "checks": 48
+  },
+  "phase11": {
+    "arbitration": 1225637598,
+    "fit_and_commit": 3979158633,
+    "ingest": 906127572,
+    "learning": 2804674223,
+    "observation": 2047837,
+    "persist_check": 1719276022,
+    "persist_decision": 1492349856,
+    "pre_dispatch_checkpoint": 3437182955,
+    "prediction": 906285908,
+    "programs": 1373175853,
+    "public_roundtrip": 728550688,
+    "ranking": 684338501,
+    "ready": 61045,
+    "seal": 722106544,
+    "settle_queries": 86284633902,
+    "source_checkpoint": 5661697197,
+    "spatial": 293325271,
+    "ticket": 135477529,
+    "validate_receipt": 132298,
+    "verify_ticket": 8949538
+  },
+  "all_stages": {
+    "arbitration": 124702202788,
+    "fit_and_commit": 95485476473,
+    "ingest": 74281175925,
+    "learning": 133803441422,
+    "observation": 833814409,
+    "persist_check": 24787056125,
+    "persist_decision": 42102909458,
+    "pre_dispatch_checkpoint": 100750143993,
+    "prediction": 17384972499,
+    "programs": 2650643901,
+    "public_roundtrip": 7514387180,
+    "ranking": 100221270978,
+    "ready": 23339424174,
+    "seal": 28233148529,
+    "settle_queries": 327957970154,
+    "source_checkpoint": 116090523729,
+    "spatial": 21027238851,
+    "startup": 46597553768,
+    "ticket": 5566819868,
+    "validate_receipt": 2844992,
+    "verify_ticket": 741855760,
+    "final_checkpoint": 4681776136
+  },
+  "bridge": [
+    {
+      "measurements": {
+        "caller_ns": 235415895767,
+        "calls": 9,
+        "decode": 7386851,
+        "encode": 17629500,
+        "lock": 33833,
+        "service_ns": 35102377761,
+        "service_reports": 9,
+        "validate": 29627203,
+        "wait_read": 223499135396,
+        "write": 11817207183
+      },
+      "missing_service_reports": 0,
+      "operation": "train_circuit",
+      "status": "completed",
+      "worker": "732323-732895-146480255721189"
+    },
+    {
+      "measurements": {
+        "caller_ns": 455884310831,
+        "calls": 4,
+        "decode": 19459194,
+        "encode": 4524336,
+        "lock": 14508,
+        "service_ns": 279750717115,
+        "service_reports": 4,
+        "validate": 2125289,
+        "wait_read": 455857353780,
+        "write": 798759
+      },
+      "missing_service_reports": 0,
+      "operation": "sample_circuit",
+      "status": "completed",
+      "worker": "732323-732895-146480255721189"
+    },
+    {
+      "measurements": {
+        "caller_ns": 612909,
+        "calls": 1,
+        "decode": 22162,
+        "encode": 91622,
+        "lock": 6642,
+        "service_ns": 246242,
+        "service_reports": 1,
+        "validate": 89307,
+        "wait_read": 325971,
+        "write": 68679
+      },
+      "missing_service_reports": 0,
+      "operation": "count_models",
+      "status": "completed",
+      "worker": "732323-732857-146476660988041"
+    },
+    {
+      "measurements": {
+        "caller_ns": 714236058,
+        "calls": 2,
+        "decode": 60363,
+        "encode": 295319617,
+        "lock": 13355,
+        "service_ns": 224020250,
+        "service_reports": 2,
+        "validate": 552866,
+        "wait_read": 414700636,
+        "write": 3568050
+      },
+      "missing_service_reports": 0,
+      "operation": "compile_bool",
+      "status": "completed",
+      "worker": "732323-732857-146476660988041"
+    },
+    {
+      "measurements": {
+        "caller_ns": 17535610,
+        "calls": 2,
+        "decode": 47448,
+        "encode": 155963,
+        "lock": 6722,
+        "service_ns": 213320,
+        "service_reports": 2,
+        "validate": 159068,
+        "wait_read": 228309,
+        "write": 16920326
+      },
+      "missing_service_reports": 0,
+      "operation": "release",
+      "status": "completed",
+      "worker": "732323-732857-146476660988041"
+    },
+    {
+      "measurements": {
+        "caller_ns": 7068694,
+        "calls": 1,
+        "decode": 38963,
+        "encode": 104787,
+        "lock": 7884,
+        "service_ns": 6620453,
+        "service_reports": 1,
+        "validate": 96371,
+        "wait_read": 6748934,
+        "write": 62287
+      },
+      "missing_service_reports": 0,
+      "operation": "entails_bool",
+      "status": "completed",
+      "worker": "732323-732857-146476660988041"
+    }
+  ],
+  "build": "8374ed6899306c599778bf57662bfedd910f9a25",
+  "pressure": {
+    "before_filter": 821728,
+    "total": 349750,
+    "bodies": 38174,
+    "dormant": 471978
+  },
+  "cold_seconds": 1385.278,
+  "public_bytes": 333939787,
+  "solver": {
+    "cpu_user_seconds": 1746.03,
+    "cpu_system_seconds": 11.16,
+    "peak_rss_kib": 4526868.0
+  }
+}

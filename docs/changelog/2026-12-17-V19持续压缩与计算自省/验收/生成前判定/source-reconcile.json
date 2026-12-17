@@ -1,0 +1,68 @@
+{
+  "old_sha256": "8f5b526497f235d96aa74a2ab5ce5dac7e28d11e816611dc111bebe0c5230903",
+  "old_bytes_equal": true,
+  "scoped_steps": [
+    9,
+    11,
+    18,
+    22
+  ],
+  "order_preserved": true,
+  "comparison": "independent receipts with no eligibility consumers",
+  "totals": {
+    "1": {
+      "stages": {
+        "version": 1,
+        "measured": 4,
+        "unmeasured": 0,
+        "probe": {
+          "requests": 37324,
+          "ns": 2511985,
+          "identity_hits": 36549,
+          "key_hits": 747
+        },
+        "construction": {
+          "requests": 775,
+          "ns": 5920384
+        },
+        "evaluation": {
+          "requests": 28,
+          "ns": 128187060
+        },
+        "recovery": {
+          "requests": 37324,
+          "ns": 1522421,
+          "declarations": 37324,
+          "eligibility": 0
+        }
+      }
+    },
+    "2": {
+      "stages": {
+        "version": 1,
+        "measured": 4,
+        "unmeasured": 0,
+        "probe": {
+          "requests": 37324,
+          "ns": 2203085,
+          "identity_hits": 36549,
+          "key_hits": 747
+        },
+        "construction": {
+          "requests": 775,
+          "ns": 1107737
+        },
+        "evaluation": {
+          "requests": 28,
+          "ns": 424279
+        },
+        "recovery": {
+          "requests": 37324,
+          "ns": 1364930,
+          "declarations": 37324,
+          "eligibility": 0
+        }
+      }
+    }
+  }
+}

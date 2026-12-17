@@ -1,0 +1,298 @@
+[
+  {
+    "step": 9,
+    "dispatch": "607dad76bd4b1a640a9ec320e641bfd5c46ddc94b85bd40a55ec6ce048d725aa",
+    "models": [
+      {
+        "version": "mechanism-f78d6432896db7e8e73a3acac2b6c9eb59e80320e842c274fbf8c76545164862",
+        "training": 5,
+        "basis": 1,
+        "roles": 17,
+        "terms": 38,
+        "grammar_cursor": 5,
+        "pairs": 60,
+        "removed_program_guard_pairs": 2,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 2,
+        "checks": 300,
+        "outcomes": {
+          "outside": 60,
+          "positive": 240
+        }
+      },
+      {
+        "version": "mechanism-c39396ed48bf6c3d88f43de26371552f4e22be9016c80a62d055a499a2d33352",
+        "training": 5,
+        "basis": 1,
+        "roles": 17,
+        "terms": 38,
+        "grammar_cursor": 5,
+        "pairs": 60,
+        "removed_program_guard_pairs": 2,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 2,
+        "checks": 300,
+        "outcomes": {
+          "outside": 60,
+          "positive": 240
+        }
+      }
+    ]
+  },
+  {
+    "step": 13,
+    "dispatch": "ab4aa4ef60107708cb6e1034c65c52c2106f81d0766f04b90d4045010f7409af",
+    "models": [
+      {
+        "version": "mechanism-3449f44eda0466e740f0f474983051641dab7d85ea7e5ba8f0ff90b4067995e9",
+        "training": 2,
+        "basis": 0,
+        "roles": 17,
+        "terms": 16,
+        "grammar_cursor": 3,
+        "pairs": 3,
+        "removed_program_guard_pairs": 3,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 3,
+        "checks": 6,
+        "outcomes": {
+          "outside": 3,
+          "positive": 3
+        }
+      },
+      {
+        "version": "mechanism-c99d3c18a38a24c7fc23500fd73e93167668ee0129921bc0b2ce24a0b923d482",
+        "training": 2,
+        "basis": 0,
+        "roles": 17,
+        "terms": 13,
+        "grammar_cursor": 3,
+        "pairs": 6,
+        "removed_program_guard_pairs": 6,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 5,
+        "checks": 12,
+        "outcomes": {
+          "outside": 6,
+          "positive": 6
+        }
+      },
+      {
+        "version": "mechanism-b17adc3b9a5b673c450e5152a4a4a3c3a6620977098e3ceb7f941abf8ff05dab",
+        "training": 2,
+        "basis": 0,
+        "roles": 17,
+        "terms": 13,
+        "grammar_cursor": 3,
+        "pairs": 6,
+        "removed_program_guard_pairs": 6,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 5,
+        "checks": 12,
+        "outcomes": {
+          "outside": 6,
+          "positive": 6
+        }
+      },
+      {
+        "version": "mechanism-e438b6d8cbe7377f1811942371b6de78407efcf3e98a9b8598187db06db736e4",
+        "training": 2,
+        "basis": 0,
+        "roles": 17,
+        "terms": 16,
+        "grammar_cursor": 3,
+        "pairs": 3,
+        "removed_program_guard_pairs": 3,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 3,
+        "checks": 6,
+        "outcomes": {
+          "outside": 3,
+          "positive": 3
+        }
+      },
+      {
+        "version": "mechanism-380611912180076edd93a6519af312834b9955fbf9a23577b589129521fc0689",
+        "training": 2,
+        "basis": 0,
+        "roles": 17,
+        "terms": 9,
+        "grammar_cursor": 2,
+        "pairs": 3,
+        "removed_program_guard_pairs": 3,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 2,
+        "checks": 6,
+        "outcomes": {
+          "outside": 3,
+          "positive": 3
+        }
+      },
+      {
+        "version": "mechanism-95934e372fb6e9bc0d2875a10e256fb440c97772e2bae4b2ad79896f4af1586e",
+        "training": 2,
+        "basis": 0,
+        "roles": 17,
+        "terms": 9,
+        "grammar_cursor": 2,
+        "pairs": 3,
+        "removed_program_guard_pairs": 3,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 2,
+        "checks": 6,
+        "outcomes": {
+          "outside": 3,
+          "positive": 3
+        }
+      }
+    ]
+  },
+  {
+    "step": 15,
+    "dispatch": "950bb2ed34b44fdb863e75a02b95eb9d2f891d97471ebfd62c3c0562f7f8875d",
+    "models": [
+      {
+        "version": "mechanism-1071109210821ccb8f6332d12d1d1ac00b48fd5de203a272a847adcf179d65e1",
+        "training": 2,
+        "basis": 0,
+        "roles": 17,
+        "terms": 13,
+        "grammar_cursor": 4,
+        "pairs": 5,
+        "removed_program_guard_pairs": 5,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 4,
+        "checks": 10,
+        "outcomes": {
+          "outside": 5,
+          "positive": 5
+        }
+      },
+      {
+        "version": "mechanism-d29c73bb867fb81a326c24d2004f5d689e596e26cc915fd9433e909fa9303169",
+        "training": 2,
+        "basis": 0,
+        "roles": 17,
+        "terms": 16,
+        "grammar_cursor": 3,
+        "pairs": 2,
+        "removed_program_guard_pairs": 2,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 2,
+        "checks": 4,
+        "outcomes": {
+          "outside": 2,
+          "positive": 2
+        }
+      },
+      {
+        "version": "mechanism-7501da0917a47cfb06222b921b890bc8ecc4bd2adaa87538a349b6ae5263bd9b",
+        "training": 2,
+        "basis": 0,
+        "roles": 17,
+        "terms": 16,
+        "grammar_cursor": 3,
+        "pairs": 2,
+        "removed_program_guard_pairs": 2,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 2,
+        "checks": 4,
+        "outcomes": {
+          "outside": 2,
+          "positive": 2
+        }
+      },
+      {
+        "version": "mechanism-978ab605988f354d7c8bd2a18156d77f4a5e0e29d01851981173b75fe7c12897",
+        "training": 2,
+        "basis": 0,
+        "roles": 17,
+        "terms": 13,
+        "grammar_cursor": 3,
+        "pairs": 5,
+        "removed_program_guard_pairs": 5,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 4,
+        "checks": 10,
+        "outcomes": {
+          "outside": 5,
+          "positive": 5
+        }
+      },
+      {
+        "version": "mechanism-eb83dedbece93e72b8f3c8d6b8e04b6ab4be039118cffe4ab0ec1dc044ae8b8c",
+        "training": 2,
+        "basis": 0,
+        "roles": 17,
+        "terms": 9,
+        "grammar_cursor": 2,
+        "pairs": 4,
+        "removed_program_guard_pairs": 4,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 3,
+        "checks": 8,
+        "outcomes": {
+          "outside": 4,
+          "positive": 4
+        }
+      },
+      {
+        "version": "mechanism-3ee84cd6c011cea78de0bfb057d34f2d2f679c0993e9c2a5377fb41efe70f575",
+        "training": 2,
+        "basis": 0,
+        "roles": 17,
+        "terms": 9,
+        "grammar_cursor": 2,
+        "pairs": 4,
+        "removed_program_guard_pairs": 4,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 3,
+        "checks": 8,
+        "outcomes": {
+          "outside": 4,
+          "positive": 4
+        }
+      }
+    ]
+  },
+  {
+    "step": 23,
+    "dispatch": "ffbcc4112b5a08bd4e6fd0e987890163ce5f2e2fa31bf8a5a424de4ce9074363",
+    "models": [
+      {
+        "version": "mechanism-f34ddb9a8d73c7cb8359e3fb8a0d3535ecb163c156e281239a6e26b1ea700094",
+        "training": 10,
+        "basis": 1,
+        "roles": 31,
+        "terms": 59,
+        "grammar_cursor": 10,
+        "pairs": 48,
+        "removed_program_guard_pairs": 3,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 1,
+        "checks": 480,
+        "outcomes": {
+          "outside": 192,
+          "positive": 288
+        }
+      },
+      {
+        "version": "mechanism-27b70a93d1ac51277c7223601e7c8f02300c69597ce9db88535305b28ddec53c",
+        "training": 10,
+        "basis": 1,
+        "roles": 31,
+        "terms": 59,
+        "grammar_cursor": 10,
+        "pairs": 48,
+        "removed_program_guard_pairs": 3,
+        "removed_still_in_frontier": 0,
+        "retained_program_guard_pairs": 1,
+        "checks": 480,
+        "outcomes": {
+          "outside": 192,
+          "positive": 288
+        }
+      }
+    ]
+  }
+]

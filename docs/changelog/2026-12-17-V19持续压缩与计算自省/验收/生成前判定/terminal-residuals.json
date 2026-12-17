@@ -1,0 +1,148 @@
+{
+  "core": [
+    {
+      "start": 1,
+      "end": 5,
+      "record": "2125ad451fbb4ee2dd8c4d541a96d2109b7329b4286b15816b524dd14042eca5",
+      "due": 15,
+      "verified": 15,
+      "violated": 0,
+      "inconclusive": 0,
+      "decidable": 1.0,
+      "status": "verified",
+      "unresolved": [],
+      "inconsistent": [],
+      "eligible": 0,
+      "detected": 0
+    },
+    {
+      "start": 6,
+      "end": 10,
+      "record": "3a99123847229c7bcbad7569fb0d40de845ca115eb422a187e675bdaec842467",
+      "due": 15,
+      "verified": 15,
+      "violated": 0,
+      "inconclusive": 0,
+      "decidable": 1.0,
+      "status": "verified",
+      "unresolved": [],
+      "inconsistent": [],
+      "eligible": 0,
+      "detected": 0
+    },
+    {
+      "start": 11,
+      "end": 15,
+      "record": "08b4bb99d97ee477d78c6f1e65c2deabdb4dae2ea78a27009744a39acd742bfe",
+      "due": 15,
+      "verified": 15,
+      "violated": 0,
+      "inconclusive": 0,
+      "decidable": 1.0,
+      "status": "verified",
+      "unresolved": [],
+      "inconsistent": [],
+      "eligible": 5,
+      "detected": 5
+    },
+    {
+      "start": 16,
+      "end": 20,
+      "record": "7ed0cfc0f349ed76b97c36a0222f96acc1c31117ac9813074ccb0d33dddb7629",
+      "due": 15,
+      "verified": 15,
+      "violated": 0,
+      "inconclusive": 0,
+      "decidable": 1.0,
+      "status": "verified",
+      "unresolved": [],
+      "inconsistent": [],
+      "eligible": 7,
+      "detected": 7
+    },
+    {
+      "start": 21,
+      "end": 24,
+      "record": "dae61ebd9c22ba9c84d62163d5b065feffe331520322a431874a1982cc2b1a1b",
+      "due": 12,
+      "verified": 11,
+      "violated": 0,
+      "inconclusive": 1,
+      "decidable": 0.9166666666666666,
+      "status": "inconclusive",
+      "unresolved": [
+        {
+          "event": "e-5e74479d970a9269-c000000026",
+          "reason": "level_boundary"
+        }
+      ],
+      "inconsistent": [],
+      "eligible": 0,
+      "detected": 0
+    }
+  ],
+  "isolate": [
+    {
+      "start": 1,
+      "end": 5,
+      "record": "b203b3b133b83371e0248ff0515d9e943b21b1c7a34fe3ebfff55bbfa9526529",
+      "due": 15,
+      "verified": 15,
+      "violated": 0,
+      "inconclusive": 0,
+      "decidable": 1.0,
+      "status": "verified",
+      "unresolved": [],
+      "inconsistent": [],
+      "eligible": 12,
+      "detected": 12
+    },
+    {
+      "start": 6,
+      "end": 7,
+      "record": "422ea94aadd5d8b3e7c480cc73f13cdc30d805452a4c6b9915b55b57d2a3df45",
+      "due": 6,
+      "verified": 6,
+      "violated": 0,
+      "inconclusive": 0,
+      "decidable": 1.0,
+      "status": "verified",
+      "unresolved": [],
+      "inconsistent": [],
+      "eligible": 3,
+      "detected": 3
+    }
+  ],
+  "clickend": [
+    {
+      "start": 1,
+      "end": 5,
+      "record": "2096a7efef2950da8c727b90bd982dfa59278d5c730c28b5f7544bceae6b9519",
+      "due": 15,
+      "verified": 15,
+      "violated": 0,
+      "inconclusive": 0,
+      "decidable": 1.0,
+      "status": "verified",
+      "unresolved": [],
+      "inconsistent": [],
+      "eligible": 35,
+      "detected": 35
+    },
+    {
+      "start": 6,
+      "end": 6,
+      "record": "153afd3321ad91e0c721df8f813cf9b3867dd30577ee8ff34687a51ce3f143d2",
+      "due": 3,
+      "verified": 3,
+      "violated": 0,
+      "inconclusive": 0,
+      "decidable": 1.0,
+      "status": "verified",
+      "unresolved": [],
+      "inconsistent": [],
+      "eligible": 9,
+      "detected": 9
+    }
+  ]
+}

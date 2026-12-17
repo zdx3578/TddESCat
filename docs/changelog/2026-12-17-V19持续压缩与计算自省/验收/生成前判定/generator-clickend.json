@@ -1,0 +1,92 @@
+{
+  "verification": {
+    "stages": {
+      "original": {
+        "key": [
+          0,
+          1
+        ],
+        "evaluations": 27,
+        "search_work": 28,
+        "rejected": [
+          {
+            "columns": [
+              0
+            ],
+            "witness": [
+              0,
+              1,
+              1
+            ]
+          }
+        ],
+        "reduced": false,
+        "elapsed_ns": 67798
+      },
+      "order_only": {
+        "key": [
+          0,
+          2
+        ],
+        "evaluations": 27,
+        "search_work": 28,
+        "rejected": [
+          {
+            "columns": [
+              0
+            ],
+            "witness": [
+              0,
+              1,
+              1
+            ]
+          }
+        ],
+        "reduced": false,
+        "elapsed_ns": 48441
+      },
+      "revised_generator": {
+        "key": [
+          0
+        ],
+        "evaluations": 9,
+        "search_work": 9,
+        "rejected": [],
+        "reduced": true,
+        "elapsed_ns": 40446
+      },
+      "pure_key_only": {
+        "conflict": [
+          0,
+          1,
+          1
+        ],
+        "evaluations": 1
+      }
+    },
+    "family": "type_count",
+    "count": 27,
+    "ancestors": [
+      "e-dfe01abcada9220e-c000000002",
+      "e-dfe01abcada9220e-c000000003",
+      "e-dfe01abcada9220e-c000000004",
+      "e-dfe01abcada9220e-c000000005",
+      "e-dfe01abcada9220e-c000000006",
+      "e-dfe01abcada9220e-c000000007",
+      "e-dfe01abcada9220e-c000000008"
+    ],
+    "evidence": "cf27d89f9f76778dae6fde98b8f94570815c1af2ad7d71eea49c79b6c14997a9",
+    "passed": true
+  },
+  "measurements": {
+    "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579",
+    "original_ns": 8093040,
+    "transformed_ns": 2771261,
+    "statistics": {
+      "requests": 27,
+      "executions": 9
+    },
+    "output": "fc5055759a7483419729218e07310f1726cba4eb0a22a72b05df89bcc5834a36",
+    "original_calls": 27
+  }
+}

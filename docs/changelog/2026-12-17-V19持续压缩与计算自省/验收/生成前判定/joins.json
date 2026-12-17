@@ -1,0 +1,131 @@
+{
+  "original_generation": "732323-146473681190369",
+  "equal_except_request_generation": true,
+  "rows": [
+    {
+      "ordinal": 1,
+      "original_sha": "66c1ffb59bc25198c618244c7d4f497912987177bff5b3a41d29bf58e8db1cfb",
+      "backend": "index",
+      "input_rows": [
+        54,
+        3
+      ],
+      "matched_pairs": 11,
+      "fresh_sha": "ee3919120b93cdb360fc08fea78d8028ef80e877b2fef28bc57f1e5e2b179535",
+      "fresh_generation": "792227-160494746096356",
+      "twice_sha": "cdd745782c9fc826d1580175f1fe6712386e6b046bfe85811441f56de479080d",
+      "twice_generation": "792227-160614265872526"
+    },
+    {
+      "ordinal": 2,
+      "original_sha": "5be25c0e531c8084de7bee211cc6361c4525d004e77368021660a241779ce9df",
+      "backend": "index",
+      "input_rows": [
+        54,
+        4
+      ],
+      "matched_pairs": 14,
+      "fresh_sha": "b0b09fb41a0950351a37eae33b0e0f7f2044149dd457360f2492f79bf12cd7a3",
+      "fresh_generation": "792227-160494746096356",
+      "twice_sha": "ad2a9a9381d97aef5af1cf263898f183f208e0f7a2e2dbad1e8cafe3e2a627fe",
+      "twice_generation": "792227-160614265872526"
+    },
+    {
+      "ordinal": 3,
+      "original_sha": "0270e28c9607f43a1bddd0877bd191fda990ee4931b1ecaaebec481083e9848c",
+      "backend": "index",
+      "input_rows": [
+        10,
+        12
+      ],
+      "matched_pairs": 3,
+      "fresh_sha": "3cc67b300dba3a2b0ec6e03b54c536ee4467f95591ff686f3695ed845f966cc2",
+      "fresh_generation": "792227-160494746096356",
+      "twice_sha": "73a66c5b79c4b71249230b4ec37dd351af670920dc8d4bb1f29268478ee55ee8",
+      "twice_generation": "792227-160614265872526"
+    },
+    {
+      "ordinal": 4,
+      "original_sha": "974e398165fa99bce9dfccca8696a7c7cc3c8a0dfb95fe3810d5fce8dfc7e1e2",
+      "backend": "index",
+      "input_rows": [
+        54,
+        5
+      ],
+      "matched_pairs": 7,
+      "fresh_sha": "baa7d2c75895c26687ce1d3e3bffbad771c6573ba0822b01d138003852712f86",
+      "fresh_generation": "792227-160494746096356",
+      "twice_sha": "392e6eef76cd58c37dd6aebcff22c5a9e0d32cdbd6c029aeadf189e9083277c9",
+      "twice_generation": "792227-160614265872526"
+    },
+    {
+      "ordinal": 5,
+      "original_sha": "30d78dbcdb1e0385ae70536d69d899da070ead4e83fcd2c11f2a9d9648550793",
+      "backend": "index",
+      "input_rows": [
+        3,
+        5
+      ],
+      "matched_pairs": 2,
+      "fresh_sha": "f8643386ff4884b60eacae8509a8443fac71c83a9fa6bcbc329f7c0b6df62545",
+      "fresh_generation": "792227-160494746096356",
+      "twice_sha": "76c7a9be96ca1ecd45787b02b5b773b069ecc440cbf455bedf04aa246091b50d",
+      "twice_generation": "792227-160614265872526"
+    },
+    {
+      "ordinal": 6,
+      "original_sha": "3db9b3e00fd3451629292c4fcd03e416c630451a471b6e63212163bc347b55b2",
+      "backend": "index",
+      "input_rows": [
+        46,
+        1
+      ],
+      "matched_pairs": 8,
+      "fresh_sha": "54f6eabb8629dbc41d91177fd077df983c3f5a6c0929e76e12f2cdece89545f0",
+      "fresh_generation": "792227-160494746096356",
+      "twice_sha": "b46d552899731a54afea55354e40f09d485d2332ed8689c892d7695cedb9a479",
+      "twice_generation": "792227-160614265872526"
+    }
+  ],
+  "first_cold": {
+    "workload": {
+      "consumer": "exact-relation-join",
+      "left": 54,
+      "right": 3,
+      "columns": 1,
+      "types": {
+        "left": [
+          "RoleBefore"
+        ],
+        "right": [
+          "RoleBefore"
+        ]
+      },
+      "schedule": "default",
+      "first": true,
+      "cold": true
+    },
+    "backend": "index",
+    "lane": "ordinary",
+    "counts": {
+      "requests": 0,
+      "attempts": 1,
+      "deliveries": 0,
+      "failures": 0,
+      "pairs": 11,
+      "repeated": 0,
+      "verified_reuses": 0,
+      "fragments": 0,
+      "cache_hits": 0,
+      "invalidations": 0,
+      "wall_ns": 263532459,
+      "allocated": 27023568,
+      "exclusive_ns": 263531697,
+      "bridge_ns": 762,
+      "nested_ns": 0,
+      "lock_wait_ns": 762,
+      "identity_ns": 0,
+      "identity_allocated": 0
+    }
+  }
+}

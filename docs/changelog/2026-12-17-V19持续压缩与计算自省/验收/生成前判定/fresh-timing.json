@@ -1,0 +1,786 @@
+{
+  "scope": "native_receipt_timing",
+  "git_commit": "645bd707fd885e5ac67b592f0603877ed5cdb5a1",
+  "solver_sources": "038ce41348833d647e627c80f2d7435de6db608ec24102f429d01a615e439fee",
+  "capture": "fresh-1950",
+  "through": 11,
+  "step": 11,
+  "command": "c000000013",
+  "event": "e-4bf201304e0719be-c000000013",
+  "action": {
+    "id": 1
+  },
+  "check_sha256": "1f3eda66b2d0b4ff710af65958043691420f260b906acf09aafc607f2b4455ee",
+  "decision_sha256": "db74917fe616616b7ec0e5f44b7d5fe04659e250e8194ff1a8a78d74dbdafe3b",
+  "execution_prefix_sha256": "328029e7392a4454741912b90642f5342c4f1a0cb2557770bc5a14a8e96f0ab8",
+  "launch": {
+    "startup_to_first_public_call_ns": 236199953255,
+    "reset_to_first_event_file_mtime_delta_ns": 251404649444,
+    "first_stage_ns": {
+      "startup": 71503317851,
+      "observation": 1062104622,
+      "ranking": 18891228755,
+      "spatial": 28493507521,
+      "programs": 132508,
+      "arbitration": 88950538095,
+      "prediction": 859009831,
+      "seal": 12419179190,
+      "persist_decision": 6837477116,
+      "ticket": 890013530,
+      "pre_dispatch_checkpoint": 5877647179,
+      "verify_ticket": 415797057,
+      "public_roundtrip": 556509023,
+      "validate_receipt": 220845,
+      "ingest": 123654535797,
+      "settle_queries": 54972547958,
+      "persist_check": 7584004468,
+      "source_checkpoint": 13763183394,
+      "fit_and_commit": 13255284255,
+      "ready": 123020,
+      "learning": 1115365416
+    }
+  },
+  "settlement_series": [
+    {
+      "step": 1,
+      "settlement_ns": 54972547958,
+      "compile_ns": 54827101500,
+      "allocated_bytes": 4390540088,
+      "largest_phase": "observed_conditions",
+      "observed_conditions_ns": 14155966015,
+      "observed_conditions_compile_ns": 14060714547
+    },
+    {
+      "step": 2,
+      "settlement_ns": 6667732673,
+      "compile_ns": 6518757380,
+      "allocated_bytes": 484391944,
+      "largest_phase": "transition_frontier",
+      "observed_conditions_ns": 510432587,
+      "observed_conditions_compile_ns": 426147812
+    },
+    {
+      "step": 3,
+      "settlement_ns": 1020278856,
+      "compile_ns": 639498459,
+      "allocated_bytes": 69585248,
+      "largest_phase": "observed_conditions",
+      "observed_conditions_ns": 339231385,
+      "observed_conditions_compile_ns": 32843635
+    },
+    {
+      "step": 4,
+      "settlement_ns": 299056559,
+      "compile_ns": 112882185,
+      "allocated_bytes": 34696624,
+      "largest_phase": "observed_conditions",
+      "observed_conditions_ns": 118139272,
+      "observed_conditions_compile_ns": 30789928
+    },
+    {
+      "step": 5,
+      "settlement_ns": 29798940984,
+      "compile_ns": 29361216535,
+      "allocated_bytes": 2333136112,
+      "largest_phase": "transition_frontier",
+      "observed_conditions_ns": 2561140105,
+      "observed_conditions_compile_ns": 2390385727
+    },
+    {
+      "step": 6,
+      "settlement_ns": 12254590455,
+      "compile_ns": 11389329793,
+      "allocated_bytes": 914151408,
+      "largest_phase": "effect_dependencies",
+      "observed_conditions_ns": 1127077492,
+      "observed_conditions_compile_ns": 737547036
+    },
+    {
+      "step": 7,
+      "settlement_ns": 4189790263,
+      "compile_ns": 3557356970,
+      "allocated_bytes": 357021960,
+      "largest_phase": "relation_observation",
+      "observed_conditions_ns": 714612931,
+      "observed_conditions_compile_ns": 448703893
+    },
+    {
+      "step": 8,
+      "settlement_ns": 8271484906,
+      "compile_ns": 7557353228,
+      "allocated_bytes": 666801016,
+      "largest_phase": "response_learning",
+      "observed_conditions_ns": 724304230,
+      "observed_conditions_compile_ns": 395096046
+    },
+    {
+      "step": 9,
+      "settlement_ns": 17066368671,
+      "compile_ns": 14336407164,
+      "allocated_bytes": 1821734448,
+      "largest_phase": "output_construction",
+      "observed_conditions_ns": 625364672,
+      "observed_conditions_compile_ns": 71574
+    },
+    {
+      "step": 10,
+      "settlement_ns": 10761784204,
+      "compile_ns": 7779375076,
+      "allocated_bytes": 1410344672,
+      "largest_phase": "verdict",
+      "observed_conditions_ns": 827901027,
+      "observed_conditions_compile_ns": 107123178
+    },
+    {
+      "step": 11,
+      "settlement_ns": 88839956746,
+      "compile_ns": 82592904846,
+      "allocated_bytes": 7666942704,
+      "largest_phase": "observed_conditions",
+      "observed_conditions_ns": 74558816973,
+      "observed_conditions_compile_ns": 71541270120
+    }
+  ],
+  "focus_to_ready_ns": 120068738765,
+  "stage_ns": {
+    "observation": 2128916,
+    "ranking": 1008956225,
+    "spatial": 379068678,
+    "programs": 1843398817,
+    "arbitration": 1478055375,
+    "prediction": 1101010155,
+    "seal": 867062980,
+    "persist_decision": 3974001584,
+    "ticket": 184025316,
+    "pre_dispatch_checkpoint": 4545734805,
+    "verify_ticket": 132834057,
+    "public_roundtrip": 1340367754,
+    "validate_receipt": 206016,
+    "ingest": 1380197896,
+    "settle_queries": 88839956746,
+    "persist_check": 3527704226,
+    "source_checkpoint": 5676463378,
+    "fit_and_commit": 3787565841
+  },
+  "post_ready_ns_within_prefix": {},
+  "prior_comparison": {
+    "settlement_ns": {
+      "prior_median": 9516634555.0,
+      "prior_peak": 54972547958,
+      "focus": 88839956746
+    },
+    "compile_ns": {
+      "prior_median": 7668364152.0,
+      "prior_peak": 54827101500,
+      "focus": 82592904846
+    },
+    "allocated_bytes": {
+      "prior_median": 790476212.0,
+      "prior_peak": 4390540088,
+      "focus": 7666942704
+    },
+    "observed_conditions_ns": {
+      "prior_median": 719458580.5,
+      "prior_peak": 14155966015,
+      "focus": 74558816973
+    }
+  },
+  "decision_seconds": 5.812665144,
+  "decision_children_seconds": {
+    "observation": 0.002124658,
+    "action_ranking": 1.009002592,
+    "goal_and_spatial_planning": 0.379069129,
+    "program_selection": 1.843415809,
+    "task_arbitration": 1.478035859,
+    "action_binding_and_prediction": 1.101017097
+  },
+  "settlement_totals": {
+    "wall_ns": 88839956746,
+    "compile_ns": 82592904846,
+    "recompile_ns": 3554112,
+    "gc_ns": 3131730891,
+    "allocated_bytes": 7666942704,
+    "owner_lock_ns": 0,
+    "owner_wait_read_ns": 0,
+    "missing_wait_reports": 0
+  },
+  "settlement_phases": {
+    "certificate_publication": {
+      "wall_ns": 2187506086,
+      "compile_ns": 2032682384,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 239645120,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "construction_consumers": {
+      "wall_ns": 776887654,
+      "compile_ns": 764311213,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 55144840,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "control_and_service": {
+      "wall_ns": 571201909,
+      "compile_ns": 557165187,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 46483096,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "effect_dependencies": {
+      "wall_ns": 19520506,
+      "compile_ns": 17109449,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 2162472,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "effect_queries": {
+      "wall_ns": 278824621,
+      "compile_ns": 205893440,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 44422040,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "history": {
+      "wall_ns": 30046646,
+      "compile_ns": 27794409,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 348240,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "observed_conditions": {
+      "wall_ns": 74558816973,
+      "compile_ns": 71541270120,
+      "recompile_ns": 76311,
+      "gc_ns": 2674170164,
+      "allocated_bytes": 6122217936,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "output_construction": {
+      "wall_ns": 11040777,
+      "compile_ns": 0,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 1930120,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "output_observations": {
+      "wall_ns": 36208,
+      "compile_ns": 0,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 1088,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "program_feedback": {
+      "wall_ns": 1657792,
+      "compile_ns": 1258633,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 311584,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "relation_observation": {
+      "wall_ns": 4183404675,
+      "compile_ns": 4132744090,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 405200720,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "response_learning": {
+      "wall_ns": 293393261,
+      "compile_ns": 16718194,
+      "recompile_ns": 0,
+      "gc_ns": 245574652,
+      "allocated_bytes": 17970400,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "revision_evidence": {
+      "wall_ns": 1919300391,
+      "compile_ns": 82392908,
+      "recompile_ns": 3391241,
+      "gc_ns": 211986075,
+      "allocated_bytes": 349796800,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "source_setup": {
+      "wall_ns": 220164,
+      "compile_ns": 0,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 10992,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "transition_frontier": {
+      "wall_ns": 1510800242,
+      "compile_ns": 1468311044,
+      "recompile_ns": 3224,
+      "gc_ns": 0,
+      "allocated_bytes": 114934592,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "trial_archive": {
+      "wall_ns": 1218259792,
+      "compile_ns": 473578027,
+      "recompile_ns": 83336,
+      "gc_ns": 0,
+      "allocated_bytes": 170932344,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "verdict": {
+      "wall_ns": 1279039049,
+      "compile_ns": 1271675748,
+      "recompile_ns": 0,
+      "gc_ns": 0,
+      "allocated_bytes": 95430320,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    }
+  },
+  "counters": {
+    "contrast_rows_indexed": 274,
+    "guard_key_serializations": 76,
+    "guard_key_serializations_skipped": 90084,
+    "historical_frame_measurements": 10,
+    "historical_frame_measurements_skipped": 542,
+    "numeric_algebra_aliases": 33,
+    "numeric_role_seeds_considered": 0,
+    "numeric_role_seeds_deferred": 0,
+    "numeric_role_seeds_nonzero": 0,
+    "numeric_role_seeds_zero_contrast": 0,
+    "numeric_target_projection_verified": 56,
+    "numeric_training_frames_read": 2,
+    "numeric_training_frames_reused": 64,
+    "settled_queue_scans_skipped": 42
+  },
+  "bridge_completions": [],
+  "source": {
+    "requests": 4800,
+    "executions": 3,
+    "construction_count": 129,
+    "setup_ns": 39594,
+    "service_ns": 1442243,
+    "execution_ns": 132228,
+    "eligibility": 0,
+    "direct_read_sets": 3,
+    "direct": {
+      "overlap": 4800
+    },
+    "stages": {
+      "version": 1,
+      "probe": {
+        "requests": 4800,
+        "ns": 587665,
+        "identity_hits": 4671,
+        "key_hits": 126
+      },
+      "construction": {
+        "requests": 129,
+        "ns": 463440
+      },
+      "evaluation": {
+        "requests": 3,
+        "ns": 132228
+      },
+      "recovery": {
+        "requests": 4800,
+        "ns": 258910,
+        "declarations": 4800,
+        "eligibility": 0
+      }
+    }
+  },
+  "guard_generation": {
+    "attempted": 30594,
+    "active": 10072,
+    "dormant": 20522,
+    "withdrawn": 0,
+    "bodies": 1014,
+    "selected": 4800,
+    "count_targets": 31,
+    "count_candidates": 8866,
+    "terms": 904,
+    "hypotheses": 10708,
+    "forms": 934,
+    "outer_branches": 541,
+    "preparation_ns": 9729603,
+    "generation_ns": 109593712,
+    "probes": 210,
+    "physical_probes": 14,
+    "predictions": 31,
+    "predicted_attempts": 29388,
+    "observed_attempts": 29388,
+    "absolute_error": 0,
+    "tested_conditions": 210,
+    "different_conditions": 15,
+    "deferred_guards": 0,
+    "avoided_combinations": 0,
+    "selected_count": 4770,
+    "display_targets": 31,
+    "absent_targets": 29,
+    "absent_active": 8866
+  },
+  "revisions": {
+    "revisions": {
+      "proposed": 1
+    },
+    "certificates": [
+      {
+        "certificate": "528523ad80883d1886b3f8d6769566a8613bbf33fe2d92a972ea368f1882720b",
+        "candidates": 7,
+        "comparisons": {
+          "proven": 1,
+          "disproven": 7
+        },
+        "closure": {
+          "offered": 3189,
+          "retained": 339,
+          "version": 1
+        }
+      },
+      {
+        "certificate": "612d5a1b6c754d0301d462e238f24f6b19c6bcfa50cca3f2395beec19c359ae4",
+        "candidates": 2,
+        "comparisons": {
+          "proven": 1,
+          "disproven": 7
+        },
+        "closure": {
+          "offered": 2341,
+          "retained": 108,
+          "version": 1
+        }
+      }
+    ]
+  },
+  "joins_reading_earlier_scopes": [
+    {
+      "request": "823054-161837731656006/1",
+      "source": "e-4bf201304e0719be-c000000012",
+      "backend": "index",
+      "input_rows": [
+        54,
+        3
+      ],
+      "pairs": 11
+    },
+    {
+      "request": "823054-161837731656006/2",
+      "source": "e-4bf201304e0719be-c000000012",
+      "backend": "index",
+      "input_rows": [
+        54,
+        4
+      ],
+      "pairs": 14
+    },
+    {
+      "request": "823054-161837731656006/3",
+      "source": "e-4bf201304e0719be-c000000012",
+      "backend": "index",
+      "input_rows": [
+        10,
+        12
+      ],
+      "pairs": 3
+    },
+    {
+      "request": "823054-161837731656006/4",
+      "source": "e-4bf201304e0719be-c000000012",
+      "backend": "index",
+      "input_rows": [
+        54,
+        5
+      ],
+      "pairs": 7
+    },
+    {
+      "request": "823054-161837731656006/5",
+      "source": "e-4bf201304e0719be-c000000012",
+      "backend": "index",
+      "input_rows": [
+        3,
+        5
+      ],
+      "pairs": 2
+    },
+    {
+      "request": "823054-161837731656006/6",
+      "source": "e-4bf201304e0719be-c000000002",
+      "backend": "index",
+      "input_rows": [
+        46,
+        1
+      ],
+      "pairs": 8
+    }
+  ],
+  "checkpoints": {
+    "source_semantics": {
+      "manifest": "83dc8720b4e6307f51ebcebf148c6d5f5da7a9488e6c85add12696bd6905211f",
+      "examined": 44983,
+      "reachable": 74950,
+      "reported_before_publication_ns": 5316272273,
+      "reported_stages_ns": {
+        "codec_ns": 33842794,
+        "compression_verification_and_receipts_ns": 28310216,
+        "encode_nodes_ns": 67015503,
+        "raw_hash_ns": 5195235,
+        "walk_and_evidence_refs_ns": 4233475956
+      },
+      "publish_and_sync_ns": 2803994,
+      "timed_by": "4184d5f1881d9660a3034820d481e54b8cce0c8430b0e42e6433198480839ef1"
+    },
+    "event_fit": {
+      "manifest": "4184d5f1881d9660a3034820d481e54b8cce0c8430b0e42e6433198480839ef1",
+      "examined": 886,
+      "reachable": 74952,
+      "reported_before_publication_ns": 1734163147,
+      "reported_stages_ns": {
+        "codec_ns": 4217939,
+        "compression_verification_and_receipts_ns": 4282750,
+        "encode_nodes_ns": 4935355,
+        "raw_hash_ns": 461586,
+        "walk_and_evidence_refs_ns": 804066196
+      },
+      "publish_and_sync_ns": 2876018,
+      "timed_by": "f4bf8a415b3d0406622abc368f519d773cffd0b7c04a9481b44250be4e3a2438"
+    },
+    "settled": {
+      "manifest": "f4bf8a415b3d0406622abc368f519d773cffd0b7c04a9481b44250be4e3a2438",
+      "examined": 20,
+      "reachable": 68600,
+      "reported_before_publication_ns": 149117153,
+      "reported_stages_ns": {
+        "codec_ns": 4361648,
+        "compression_verification_and_receipts_ns": 4108012,
+        "encode_nodes_ns": 4526289,
+        "raw_hash_ns": 487726,
+        "walk_and_evidence_refs_ns": 35728372
+      },
+      "publish_and_sync_ns": 4228468,
+      "timed_by": "1d5eecc799dbd9ccaeb386256686aefd5aeb35d2e0ccff93968189801310c351"
+    },
+    "pre_dispatch": {
+      "manifest": "3c8d64420bf217658030b6c9d810b04d82f377192571fc74198ea75d4e90e37b",
+      "examined": 44743,
+      "reachable": 69689,
+      "reported_before_publication_ns": 4244859317,
+      "reported_stages_ns": {
+        "codec_ns": 29944875,
+        "compression_verification_and_receipts_ns": 27344343,
+        "encode_nodes_ns": 34760546,
+        "raw_hash_ns": 4166248,
+        "walk_and_evidence_refs_ns": 3408434885
+      },
+      "publish_and_sync_ns": 3899360,
+      "timed_by": "83dc8720b4e6307f51ebcebf148c6d5f5da7a9488e6c85add12696bd6905211f"
+    }
+  },
+  "observations": {
+    "status": "supervisor_samples",
+    "focus": {
+      "samples": 60,
+      "tree.cpu_percent": {
+        "n": 60,
+        "peak": 215.98,
+        "median": 107.495
+      },
+      "tree.rss_bytes": {
+        "n": 60,
+        "peak": 4211204096,
+        "median": 4119932928.0
+      },
+      "tree.read_bps": {
+        "n": 60,
+        "peak": 2047.87,
+        "median": 0.0
+      },
+      "tree.write_bps": {
+        "n": 60,
+        "peak": 939979.72,
+        "median": 3071.815
+      },
+      "host.gpu0.gpu_percent": {
+        "n": 60,
+        "peak": 1,
+        "median": 0.0
+      },
+      "host.gpu0.gpu_mib": {
+        "n": 60,
+        "peak": 379,
+        "median": 379.0
+      },
+      "host.rx_bps": {
+        "n": 60,
+        "peak": 54592.96,
+        "median": 23282.915
+      },
+      "host.tx_bps": {
+        "n": 60,
+        "peak": 49623.24,
+        "median": 20940.754999999997
+      },
+      "missing": {}
+    },
+    "settlement": {
+      "samples": 44,
+      "tree.cpu_percent": {
+        "n": 44,
+        "peak": 215.98,
+        "median": 112.24
+      },
+      "tree.rss_bytes": {
+        "n": 44,
+        "peak": 4205043712,
+        "median": 4120326144.0
+      },
+      "tree.read_bps": {
+        "n": 44,
+        "peak": 0.0,
+        "median": 0.0
+      },
+      "tree.write_bps": {
+        "n": 44,
+        "peak": 212980.02,
+        "median": 2047.88
+      },
+      "host.gpu0.gpu_percent": {
+        "n": 44,
+        "peak": 0,
+        "median": 0.0
+      },
+      "host.gpu0.gpu_mib": {
+        "n": 44,
+        "peak": 379,
+        "median": 379.0
+      },
+      "host.rx_bps": {
+        "n": 44,
+        "peak": 47323.77,
+        "median": 21723.114999999998
+      },
+      "host.tx_bps": {
+        "n": 44,
+        "peak": 38076.03,
+        "median": 19647.315000000002
+      },
+      "missing": {}
+    },
+    "prefix_gaps": [],
+    "prefix_alerts": {
+      "tree.rss_bytes": 2,
+      "tree.threads": 1,
+      "tree.cpu_percent": 5,
+      "host.rx_bps": 10,
+      "host.tx_bps": 11,
+      "settled.examined.nodes": 1,
+      "dispatch.sealed.hits": 5,
+      "settled.checkpoint_seconds": 4,
+      "settled.encode_nodes.checkpoint_seconds": 1,
+      "settled.walk_and_evidence_refs.checkpoint_seconds": 1,
+      "source_semantics.sealed.hits": 3,
+      "dispatch.checkpoint_seconds": 6,
+      "dispatch.walk_and_evidence_refs.checkpoint_seconds": 6,
+      "ranking.total.queries": 6,
+      "ranking.expanded.queries": 5,
+      "ranking.projection.aliases.rows": 6,
+      "ranking.projection.bodies.rows": 2,
+      "ranking.projection.reused.rows": 4,
+      "action.decision_seconds": 7,
+      "source_semantics.checkpoint_seconds": 5,
+      "source_semantics.walk_and_evidence_refs.checkpoint_seconds": 6,
+      "event_fit.checkpoint_seconds": 4,
+      "action.queries": 4,
+      "action.count.queries": 3,
+      "event_fit.walk_and_evidence_refs.checkpoint_seconds": 1,
+      "action.check_bytes": 4,
+      "tree.write_bps": 21,
+      "source_semantics.nodes": 2,
+      "source_semantics.examined.nodes": 3,
+      "source_semantics.reachable.nodes": 2,
+      "ranking.deferred.queries": 4,
+      "event_fit.nodes": 2,
+      "event_fit.reachable.nodes": 2,
+      "settled.nodes": 2,
+      "settled.reachable.nodes": 2,
+      "dispatch.nodes": 2,
+      "dispatch.reachable.nodes": 2,
+      "dispatch.examined.nodes": 1,
+      "action.translation.queries": 1,
+      "ranking.saved.operations": 2,
+      "ranking.meter.reads": 1,
+      "ranking.reused.reads": 1,
+      "ranking.projection.verified.rows": 3,
+      "action.role_count.queries": 2
+    }
+  },
+  "sites": {
+    "OnlineSession.jl": {
+      "settlement_phase!(\"observed_conditions\")": 1062,
+      "settlement_phase!(\"relation_observation\")": 658,
+      "execution_stage!(\"settle_queries\")": 619,
+      "execution_stage!(\"source_checkpoint\")": 1513
+    },
+    "MechanismLearning.jl": {
+      "function revise_observed_conditions!": 893,
+      "function fit_joint_condition": 245,
+      "sources=rank_guard_sources!": 300,
+      "query = construct_relation": 307,
+      "found = search_guard_branches": 348
+    },
+    "ConceptConstruction.jl": {
+      "function construct_relation(examples": 2386,
+      "guard_witness_closure!(certificate)": 2576
+    },
+    "RelationQueries.jl": {
+      "function eligible_three_join": 2716,
+      "function realize_three_join": 2737
+    }
+  },
+  "interpretation": [
+    "阶段计入前一行标记的区间，结算子段与父项逐纳秒对账。机制修订、来源、检查点、决策计时均嵌套，不另加。",
+    "JIT、GC、累计分配是 Julia 进程计数，可能交叠。等待仅含结算任务桥调用，缺少阶段计时的工作不推定为零。",
+    "首次调用与后续普通动作不同题，不能据此测同输入暖态收益。RESET 文件时间差只反映原件落盘差值。",
+    "监督器按采样时阶段关联进程树，宿主 GPU 和网络含同时运行任务。旧帧连接以当前 cutoff 的已付请求计数，不能按次数归因耗时。"
+  ]
+}

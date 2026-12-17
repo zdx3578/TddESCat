@@ -1,0 +1,429 @@
+{
+  "implementation": "f34e3bd41eb45e1443ad06ef92524d965dd80ec2",
+  "game": "su15-4c352900",
+  "through": {
+    "event": "e-dfe01abcada9220e-c000000008",
+    "manifest": "3b94d18b6d555f4fe3f6ed9087b28868f7543406d4bc04da19edbb20e6a0be8c",
+    "sequence": 8
+  },
+  "config": "4cd8ef286a87748d59abe9520d138a963a2d1ec3edce13f4ae5f517bb62b2720",
+  "checker": "8cc4a44bb25c5615eb8e249f7117aef1907999d8212f0af4c87b991932ac7dc4",
+  "host": "zdx-2070",
+  "files": {
+    "clickend-2018-verified.json": "85af5bdddda0fad67f469ad3b3bca196deb3a688a79f7eaa99f59edcd0077fa4",
+    "clickend-health.json": "36a18da146de5398a35d04ed1e89b267a2870ebc0c81cd9c066892ffbc172672",
+    "clickend-cost.json": "73603aaa1e56cfabef95f41638fb871bf80774be205ecc032f1c90afc853b8da",
+    "clickend-source.json": "199c88f576abb4d3a76ebbf4fc843ca5092d4fd930088869f4a7ce088803ee61",
+    "clickend-domains.json": "5dea05f626e7e1c74051f2f004fa9a1ea56a9fc0fe5549068216ca366414c311"
+  },
+  "ordinary": 6,
+  "state": "NOT_FINISHED",
+  "win": false,
+  "progress": [],
+  "work": {
+    "active": 136,
+    "attempted": 136,
+    "bodies": 136,
+    "dormant": 0,
+    "selected": 0,
+    "withdrawn": 0
+  },
+  "programs": {
+    "candidate": 0,
+    "transferred": 0,
+    "selected": 0,
+    "selected_transfers": 0,
+    "selected_forms": 0,
+    "outside_action": 0
+  },
+  "comparison": {
+    "assertion": 0,
+    "evaluations": 0,
+    "pairs": 0,
+    "same": 0,
+    "unresolved_total": 0
+  },
+  "source": {},
+  "reasons": {},
+  "unresolved": {},
+  "service": {
+    "requests": 0,
+    "executions": 0,
+    "constructions": 0,
+    "eligibility": 0,
+    "shared_eligibility": 0,
+    "service_ns": 0,
+    "setup_ns": 62732156,
+    "execution_ns": 0,
+    "stages": {
+      "version": 1,
+      "measured": 6,
+      "unmeasured": 0,
+      "probe": {
+        "requests": 0,
+        "ns": 0,
+        "identity_hits": 0,
+        "key_hits": 0
+      },
+      "construction": {
+        "requests": 0,
+        "ns": 0
+      },
+      "evaluation": {
+        "requests": 0,
+        "ns": 0
+      },
+      "recovery": {
+        "requests": 0,
+        "ns": 0,
+        "declarations": 0,
+        "eligibility": 0
+      }
+    }
+  },
+  "reader": {
+    "requests": 12,
+    "executions": 8
+  },
+  "controls": {
+    "scope_receipts": 0,
+    "grants": 0,
+    "selected_adoptions": 0,
+    "independently_supported": 0,
+    "refined_role_adoptions": 0,
+    "withdrawals": []
+  },
+  "control_opportunities": {
+    "offers": 0,
+    "scopes": 0,
+    "revisits": 0,
+    "ready_grants": 0,
+    "selections": 0,
+    "paid": 0,
+    "verified_adoptions": 0,
+    "outside_adoptions": 0,
+    "independent_support": 0,
+    "refuted": 0,
+    "withdrawals": 0
+  },
+  "work_counters": {
+    "contrast_rows_indexed": 12,
+    "guard_key_serializations": 68,
+    "guard_key_serializations_skipped": 1438,
+    "historical_frame_measurements": 10,
+    "historical_frame_measurements_skipped": 1,
+    "numeric_role_seeds_considered": 0,
+    "numeric_role_seeds_deferred": 0,
+    "numeric_role_seeds_nonzero": 0,
+    "numeric_role_seeds_zero_contrast": 0,
+    "numeric_training_frames_read": 1,
+    "settled_queue_scans_skipped": 9,
+    "source_eligibility": 0,
+    "source_executions": 0,
+    "source_requests": 0
+  },
+  "increments": {
+    "changed_slots": 437,
+    "dispatch_forecasts": 0,
+    "new_leaf_prior_matches": 825,
+    "new_leaf_slots": 1257,
+    "new_slots": 18494,
+    "proof_references": 0,
+    "proof_reuses": 0,
+    "reader_actions": 0,
+    "retained_readers": 0,
+    "unchanged_slots": 11680
+  },
+  "checkpoints": {
+    "event_fit_examined": 1339,
+    "event_fit_walk_ns": 2939717983,
+    "next_dispatch_examined": 12856,
+    "next_dispatch_walk_ns": 4698987021,
+    "settled_examined": 4771,
+    "settled_walk_ns": 528060841,
+    "source_semantics_examined": 30611,
+    "source_semantics_walk_ns": 14502065432
+  },
+  "stage_ns": {
+    "arbitration": 76649753102,
+    "fit_and_commit": 25503948921,
+    "ingest": 68260515465,
+    "learning": 9552341541,
+    "observation": 1124213349,
+    "persist_check": 9251790650,
+    "persist_decision": 9255362984,
+    "pre_dispatch_checkpoint": 12829029924,
+    "prediction": 1639030852,
+    "programs": 293493,
+    "public_roundtrip": 866038531,
+    "ranking": 24215405882,
+    "ready": 381218,
+    "seal": 8473792648,
+    "settle_queries": 74797107352,
+    "source_checkpoint": 20077098274,
+    "spatial": 22442284891,
+    "startup": 65599269379,
+    "ticket": 711047864,
+    "validate_receipt": 796790,
+    "verify_ticket": 271773435,
+    "final_checkpoint": 2185352860
+  },
+  "structural": {
+    "due": 15,
+    "verified": 15,
+    "violated": 0,
+    "inconclusive": 0,
+    "decidable": 1.0,
+    "status": "verified"
+  },
+  "rechecked": {
+    "due": 15,
+    "verified": 15,
+    "violated": 0,
+    "inconclusive": 0,
+    "decidable": 1.0,
+    "status": "verified"
+  },
+  "terminal_residuals": {
+    "due": 18,
+    "verified": 18,
+    "violated": 0,
+    "inconclusive": 0
+  },
+  "sampling": {
+    "samples": 284,
+    "max_gap_seconds": 2.230000000000018,
+    "reliable": true,
+    "partial_samples": {
+      "process_tree_partial": 1
+    },
+    "alarms": {
+      "resource_change": 13,
+      "io_accounting_scope": 2,
+      "no_new_receipt_or_checkpoint": 5,
+      "checkpoint_pressure": 6,
+      "solver_work_change": 17
+    },
+    "peaks": {
+      "tree.rss_bytes": 3135164416,
+      "tree.threads": 41,
+      "host.free_bytes": 109042606080,
+      "host.available_bytes": 53530791936,
+      "host.gpu0.gpu_percent": 1,
+      "host.gpu0.gpu_mib": 379,
+      "tree.cpu_percent": 144.49,
+      "tree.read_bps": 0.0,
+      "tree.write_bps": 258032.84,
+      "host.rx_bps": 91826.15,
+      "host.tx_bps": 37615.91
+    },
+    "longest_silence_seconds": 120.00697397100157
+  },
+  "backlog": {
+    "peak_outstanding": 2,
+    "longest_delivery_to_first_reply_seconds": 0.40358325399574824,
+    "oldest_queued_seconds": null,
+    "pending": []
+  },
+  "windows": 2,
+  "rotation_checks": {
+    "due": 15,
+    "verified": 15,
+    "violated": 0,
+    "inconclusive": 0,
+    "decidable": 1.0,
+    "status": "verified"
+  },
+  "rechecks_after_route": 1,
+  "cold_seconds": 573.876,
+  "public_bytes": 4311994,
+  "solver": {
+    "cpu_user_seconds": 542.29,
+    "cpu_system_seconds": 6.98,
+    "peak_rss_kib": 2649500.0
+  },
+  "details": [
+    {
+      "i": 1,
+      "action": {
+        "id": 6,
+        "x": 6,
+        "y": 57
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 0,
+        "dormant": 0,
+        "active": 0,
+        "bodies": 0,
+        "selected": 0,
+        "selected_count": 0,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "count": 0,
+      "verdicts": {},
+      "origin": {},
+      "unresolved_sets": 0,
+      "source_examined": 6261,
+      "settle_ns": 38847033588
+    },
+    {
+      "i": 2,
+      "action": {
+        "id": 6,
+        "x": 0,
+        "y": 0
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 0,
+        "dormant": 0,
+        "active": 0,
+        "bodies": 0,
+        "selected": 0,
+        "selected_count": 0,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "count": 0,
+      "verdicts": {},
+      "origin": {},
+      "unresolved_sets": 0,
+      "source_examined": 1456,
+      "settle_ns": 8043901286
+    },
+    {
+      "i": 3,
+      "action": {
+        "id": 6,
+        "x": 8,
+        "y": 55
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 0,
+        "dormant": 0,
+        "active": 0,
+        "bodies": 0,
+        "selected": 0,
+        "selected_count": 0,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "count": 0,
+      "verdicts": {},
+      "origin": {},
+      "unresolved_sets": 0,
+      "source_examined": 5719,
+      "settle_ns": 17675895622
+    },
+    {
+      "i": 4,
+      "action": {
+        "id": 6,
+        "x": 12,
+        "y": 51
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 0,
+        "dormant": 0,
+        "active": 0,
+        "bodies": 0,
+        "selected": 0,
+        "selected_count": 0,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "count": 0,
+      "verdicts": {},
+      "origin": {},
+      "unresolved_sets": 0,
+      "source_examined": 7075,
+      "settle_ns": 1188503394
+    },
+    {
+      "i": 5,
+      "action": {
+        "id": 6,
+        "x": 14,
+        "y": 49
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 4,
+        "dormant": 0,
+        "active": 4,
+        "bodies": 4,
+        "selected": 0,
+        "selected_count": 0,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "count": 0,
+      "verdicts": {},
+      "origin": {},
+      "unresolved_sets": 0,
+      "source_examined": 4480,
+      "settle_ns": 6118355362
+    },
+    {
+      "i": 6,
+      "action": {
+        "id": 6,
+        "x": 16,
+        "y": 47
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 132,
+        "dormant": 0,
+        "active": 132,
+        "bodies": 132,
+        "selected": 0,
+        "selected_count": 0,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "count": 0,
+      "verdicts": {},
+      "origin": {},
+      "unresolved_sets": 0,
+      "source_examined": 5620,
+      "settle_ns": 2923418100
+    }
+  ],
+  "review_methods": {
+    "failures": {},
+    "setup_or_execution_ns": {
+      "comparison": 2895414,
+      "paired_source": 5771,
+      "shared_value": 3805236
+    },
+    "uses": {
+      "comparison": 6,
+      "paired_source": 1,
+      "shared_value": 1
+    },
+    "withdrawn": {}
+  }
+}

@@ -1,0 +1,1114 @@
+{
+  "implementation": "f34e3bd41eb45e1443ad06ef92524d965dd80ec2",
+  "game": "ls20-9607627b",
+  "through": {
+    "event": "e-5e74479d970a9269-c000000026",
+    "manifest": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+    "sequence": 26
+  },
+  "config": "e39a0e35221982142f3461a10af6f821ce3226dbee124bbf19c8106369cdfb3f",
+  "checker": "8cc4a44bb25c5615eb8e249f7117aef1907999d8212f0af4c87b991932ac7dc4",
+  "host": "zdx-2070",
+  "files": {
+    "core-2018-verified.json": "7c2a419dc88bc094da9a0adb3a957348f0028827b3e49034cd689dcae774f207",
+    "core-health.json": "51caaf5d91503cf4f9ea10e04063c312431e7370991474bb15d9d3daf7f8b81f",
+    "core-cost.json": "b956bd0b1e2c101646b464cf0265f1d6a5276e29c8f2abcceaa81eff24b2251e",
+    "core-source.json": "ffa93cd959188f770da3540686b6f96ec3165d9661d26ec55ff9b4bdb8ba7c9e",
+    "core-domains.json": "41d8e0ad15e8dbb50eaa5b0f6ade243c19739b5a0df961303b99e0a6d996e631",
+    "core-contrast.json": "baf7aad4c195221ae81f5db5c5c1516c234126bba200a69f440c1d86a6b1c690",
+    "core-readings.json": "097f41b6e3134be1d02d74b9e3fd7a42f409c1d085d5d85cb125afa359fa2c6d"
+  },
+  "ordinary": 24,
+  "state": "NOT_FINISHED",
+  "win": false,
+  "progress": [
+    {
+      "event": "e-5e74479d970a9269-c000000026",
+      "from": 0,
+      "to": 1
+    }
+  ],
+  "work": {
+    "absolute_error": 0,
+    "active": 171300,
+    "attempted": 386094,
+    "avoided_combinations": 296396,
+    "bodies": 23870,
+    "count_candidates": 138706,
+    "count_targets": 815,
+    "deferred_guards": 3346,
+    "dormant": 214794,
+    "forms": 26287,
+    "generation_ns": 5858428046,
+    "hypotheses": 391997,
+    "observed_attempts": 353500,
+    "outer_branches": 11772,
+    "physical_probes": 512,
+    "predicted_attempts": 353500,
+    "predictions": 815,
+    "preparation_ns": 499429051,
+    "probes": 5837,
+    "terms": 26408,
+    "withdrawn": 0,
+    "selected": 40506,
+    "selected_count": 33060,
+    "absent_active": 118436,
+    "absent_targets": 684,
+    "different_conditions": 621,
+    "display_targets": 716,
+    "selected_avoided": 103978,
+    "tested_conditions": 5837
+  },
+  "programs": {
+    "candidate": 1413,
+    "transferred": 1209,
+    "selected": 360,
+    "selected_transfers": 297,
+    "selected_forms": 8969,
+    "outside_action": 1053
+  },
+  "comparison": {
+    "assertion": 438,
+    "evaluations": 24343,
+    "pairs": 20181,
+    "same": 16019,
+    "unresolved_total": 3724
+  },
+  "source": {
+    "unknown": 9718,
+    "overlap": 24188,
+    "separate": 6600
+  },
+  "reasons": {
+    "reset_and_separate_actions": 9718,
+    "same_group": 24188,
+    "separate_actions": 6600
+  },
+  "unresolved": {
+    "training": 5414,
+    "measurement": 2064,
+    "translation": 340,
+    "roles": 936,
+    "count": 388,
+    "roles+training": 576
+  },
+  "service": {
+    "requests": 40506,
+    "executions": 94,
+    "constructions": 4052,
+    "eligibility": 0,
+    "shared_eligibility": 0,
+    "service_ns": 213169378,
+    "setup_ns": 68173598,
+    "execution_ns": 197379927,
+    "stages": {
+      "version": 1,
+      "measured": 24,
+      "unmeasured": 0,
+      "probe": {
+        "requests": 40506,
+        "ns": 4932680,
+        "identity_hits": 36454,
+        "key_hits": 3958
+      },
+      "construction": {
+        "requests": 4052,
+        "ns": 9185524
+      },
+      "evaluation": {
+        "requests": 94,
+        "ns": 197379927
+      },
+      "recovery": {
+        "requests": 40506,
+        "ns": 1671247,
+        "declarations": 40506,
+        "eligibility": 0
+      }
+    }
+  },
+  "reader": {
+    "requests": 48,
+    "executions": 29
+  },
+  "controls": {
+    "scope_receipts": 16,
+    "grants": 2,
+    "selected_adoptions": 0,
+    "independently_supported": 0,
+    "refined_role_adoptions": 0,
+    "withdrawals": []
+  },
+  "control_opportunities": {
+    "offers": 16,
+    "scopes": 16,
+    "revisits": 0,
+    "ready_grants": 0,
+    "selections": 0,
+    "paid": 0,
+    "verified_adoptions": 0,
+    "outside_adoptions": 0,
+    "independent_support": 0,
+    "refuted": 0,
+    "withdrawals": 0
+  },
+  "work_counters": {
+    "chunk_encodes_skipped": 25,
+    "contrast_rows_indexed": 7549,
+    "guard_key_serializations": 1177,
+    "guard_key_serializations_skipped": 913096,
+    "historical_frame_measurements": 145,
+    "historical_frame_measurements_skipped": 5471,
+    "numeric_algebra_aliases": 715,
+    "numeric_read_calibrations": 876,
+    "numeric_read_prefixes": 2151,
+    "numeric_read_requests": 33868,
+    "numeric_read_roles": 5806,
+    "numeric_role_seeds_considered": 3756,
+    "numeric_role_seeds_deferred": 1102,
+    "numeric_role_seeds_nonzero": 758,
+    "numeric_role_seeds_zero_contrast": 2766,
+    "numeric_target_projection_verified": 3112,
+    "numeric_training_frames_read": 160,
+    "numeric_training_frames_reused": 2876,
+    "reopened_uniform_history_terms": 123,
+    "settled_queue_scans_skipped": 1718,
+    "source_eligibility": 0,
+    "source_executions": 94,
+    "source_requests": 40506
+  },
+  "increments": {
+    "changed_slots": 4592,
+    "dispatch_forecasts": 298,
+    "new_leaf_prior_matches": 14263,
+    "new_leaf_slots": 19004,
+    "new_slots": 151599,
+    "proof_references": 167624,
+    "proof_reuses": 163959,
+    "reader_actions": 22,
+    "retained_readers": 23128,
+    "unchanged_slots": 814148
+  },
+  "checkpoints": {
+    "event_fit_examined": 21119,
+    "event_fit_walk_ns": 17251385782,
+    "next_dispatch_examined": 960061,
+    "next_dispatch_walk_ns": 66979359807,
+    "settled_examined": 78033,
+    "settled_walk_ns": 3155857366,
+    "source_semantics_examined": 970339,
+    "source_semantics_walk_ns": 67199526574
+  },
+  "stage_ns": {
+    "arbitration": 148574983080,
+    "fit_and_commit": 97675895360,
+    "ingest": 101827165834,
+    "learning": 125672657173,
+    "observation": 983650629,
+    "persist_check": 26553863499,
+    "persist_decision": 47893268902,
+    "pre_dispatch_checkpoint": 94224162012,
+    "prediction": 17683793125,
+    "programs": 2843860423,
+    "public_roundtrip": 10166878168,
+    "ranking": 102583837461,
+    "ready": 19269419130,
+    "seal": 32071817460,
+    "settle_queries": 281255720459,
+    "source_checkpoint": 96902435456,
+    "spatial": 27561662882,
+    "startup": 57689665476,
+    "ticket": 6428883202,
+    "validate_receipt": 3072574,
+    "verify_ticket": 1319854226,
+    "final_checkpoint": 3384194586
+  },
+  "structural": {
+    "due": 56,
+    "verified": 56,
+    "violated": 0,
+    "inconclusive": 0,
+    "decidable": 1.0,
+    "status": "verified"
+  },
+  "rechecked": {
+    "due": 56,
+    "verified": 56,
+    "violated": 0,
+    "inconclusive": 0,
+    "decidable": 1.0,
+    "status": "verified"
+  },
+  "terminal_residuals": {
+    "due": 72,
+    "verified": 71,
+    "violated": 0,
+    "inconclusive": 1
+  },
+  "sampling": {
+    "samples": 701,
+    "max_gap_seconds": 3.0960000000000036,
+    "reliable": true,
+    "partial_samples": {
+      "process_tree_partial": 1,
+      "task_io_partial": 1
+    },
+    "alarms": {
+      "resource_change": 98,
+      "io_accounting_scope": 2,
+      "no_new_receipt_or_checkpoint": 7,
+      "checkpoint_pressure": 23,
+      "solver_work_change": 64
+    },
+    "peaks": {
+      "tree.rss_bytes": 4929122304,
+      "tree.threads": 41,
+      "host.free_bytes": 109554970624,
+      "host.available_bytes": 56151502848,
+      "host.gpu0.gpu_percent": 1,
+      "host.gpu0.gpu_mib": 379,
+      "tree.cpu_percent": 278.28,
+      "tree.read_bps": 2047.89,
+      "tree.write_bps": 3137235.89,
+      "host.rx_bps": 602569.97,
+      "host.tx_bps": 623659.28
+    },
+    "longest_silence_seconds": 120.00743179800338
+  },
+  "backlog": {
+    "peak_outstanding": 2,
+    "longest_delivery_to_first_reply_seconds": 1.6082945769885555,
+    "oldest_queued_seconds": null,
+    "pending": []
+  },
+  "windows": 5,
+  "rotation_checks": {
+    "due": 45,
+    "verified": 45,
+    "violated": 0,
+    "inconclusive": 0,
+    "decidable": 1.0,
+    "status": "verified"
+  },
+  "rechecks_after_route": 5,
+  "cold_seconds": 1406.881,
+  "public_bytes": 266155887,
+  "solver": {
+    "cpu_user_seconds": 1675.57,
+    "cpu_system_seconds": 10.83,
+    "peak_rss_kib": 4029944.0
+  },
+  "details": [
+    {
+      "i": 1,
+      "action": {
+        "id": 1
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 0,
+        "dormant": 0,
+        "active": 0,
+        "bodies": 0,
+        "selected": 0,
+        "selected_count": 0,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "count": 0,
+      "verdicts": {},
+      "origin": {},
+      "unresolved_sets": 0,
+      "source_examined": 4027,
+      "settle_ns": 41938329772
+    },
+    {
+      "i": 2,
+      "action": {
+        "id": 2
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 552,
+        "dormant": 0,
+        "active": 552,
+        "bodies": 204,
+        "selected": 0,
+        "selected_count": 0,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "count": 0,
+      "verdicts": {},
+      "origin": {},
+      "unresolved_sets": 0,
+      "source_examined": 2984,
+      "settle_ns": 5413854454
+    },
+    {
+      "i": 3,
+      "action": {
+        "id": 3
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 1286,
+        "dormant": 0,
+        "active": 1286,
+        "bodies": 446,
+        "selected": 0,
+        "selected_count": 0,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "count": 0,
+      "verdicts": {},
+      "origin": {},
+      "unresolved_sets": 0,
+      "source_examined": 3993,
+      "settle_ns": 899443132
+    },
+    {
+      "i": 4,
+      "action": {
+        "id": 4
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 2020,
+        "dormant": 0,
+        "active": 2020,
+        "bodies": 712,
+        "selected": 0,
+        "selected_count": 0,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "count": 0,
+      "verdicts": {},
+      "origin": {},
+      "unresolved_sets": 0,
+      "source_examined": 5073,
+      "settle_ns": 273823071
+    },
+    {
+      "i": 5,
+      "action": {
+        "id": 1
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 2788,
+        "dormant": 0,
+        "active": 2788,
+        "bodies": 904,
+        "selected": 552,
+        "selected_count": 342,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "count": 342,
+      "verdicts": {
+        "inapplicable": 14,
+        "refuted": 280,
+        "supported": 156,
+        "unknown": 102
+      },
+      "origin": {
+        "unknown": 552
+      },
+      "unresolved_sets": 1,
+      "source_examined": 7313,
+      "settle_ns": 27651317860
+    },
+    {
+      "i": 6,
+      "action": {
+        "id": 1
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 3412,
+        "dormant": 0,
+        "active": 3412,
+        "bodies": 836,
+        "selected": 1176,
+        "selected_count": 986,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "count": 986,
+      "verdicts": {
+        "refuted": 248,
+        "supported": 732,
+        "unknown": 196
+      },
+      "origin": {
+        "overlap": 1176
+      },
+      "unresolved_sets": 0,
+      "source_examined": 20393,
+      "settle_ns": 9784439410
+    },
+    {
+      "i": 7,
+      "action": {
+        "id": 1
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 3836,
+        "dormant": 0,
+        "active": 3836,
+        "bodies": 822,
+        "selected": 1600,
+        "selected_count": 1410,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "count": 1410,
+      "verdicts": {
+        "refuted": 316,
+        "supported": 1224,
+        "unknown": 60
+      },
+      "origin": {
+        "overlap": 1600
+      },
+      "unresolved_sets": 0,
+      "source_examined": 10972,
+      "settle_ns": 4433072451
+    },
+    {
+      "i": 8,
+      "action": {
+        "id": 1
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 3460,
+        "dormant": 0,
+        "active": 3460,
+        "bodies": 950,
+        "selected": 1224,
+        "selected_count": 1110,
+        "absent_active": 0,
+        "tested_conditions": 0,
+        "different_conditions": 0,
+        "physical_probes": 0,
+        "probes": 0
+      },
+      "count": 1110,
+      "verdicts": {
+        "refuted": 60,
+        "supported": 1164
+      },
+      "origin": {
+        "overlap": 1224
+      },
+      "unresolved_sets": 0,
+      "source_examined": 11314,
+      "settle_ns": 7025526225
+    },
+    {
+      "i": 9,
+      "action": {
+        "id": 1
+      },
+      "generation": {
+        "avoided_combinations": 7924,
+        "attempted": 7786,
+        "dormant": 1382,
+        "active": 6404,
+        "bodies": 1307,
+        "selected": 944,
+        "selected_count": 656,
+        "absent_active": 4272,
+        "tested_conditions": 154,
+        "different_conditions": 0,
+        "physical_probes": 14,
+        "probes": 154
+      },
+      "count": 656,
+      "verdicts": {
+        "refuted": 240,
+        "supported": 584,
+        "unknown": 120
+      },
+      "origin": {
+        "overlap": 944
+      },
+      "unresolved_sets": 0,
+      "source_examined": 30652,
+      "settle_ns": 13978578327
+    },
+    {
+      "i": 10,
+      "action": {
+        "id": 1
+      },
+      "generation": {
+        "avoided_combinations": 22288,
+        "attempted": 9190,
+        "dormant": 2462,
+        "active": 6728,
+        "bodies": 993,
+        "selected": 1456,
+        "selected_count": 1142,
+        "absent_active": 4818,
+        "tested_conditions": 182,
+        "different_conditions": 0,
+        "physical_probes": 14,
+        "probes": 182
+      },
+      "count": 1142,
+      "verdicts": {
+        "inapplicable": 5,
+        "refuted": 554,
+        "supported": 680,
+        "unknown": 217
+      },
+      "origin": {
+        "overlap": 1456
+      },
+      "unresolved_sets": 0,
+      "source_examined": 33721,
+      "settle_ns": 8944299536
+    },
+    {
+      "i": 11,
+      "action": {
+        "id": 1
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 30594,
+        "dormant": 20522,
+        "active": 10072,
+        "bodies": 1014,
+        "selected": 4800,
+        "selected_count": 4770,
+        "absent_active": 8866,
+        "tested_conditions": 210,
+        "different_conditions": 15,
+        "physical_probes": 14,
+        "probes": 210
+      },
+      "count": 4770,
+      "verdicts": {
+        "refuted": 56,
+        "supported": 4228,
+        "unknown": 516
+      },
+      "origin": {
+        "overlap": 4800
+      },
+      "unresolved_sets": 0,
+      "source_examined": 37086,
+      "settle_ns": 66685018833
+    },
+    {
+      "i": 12,
+      "action": {
+        "id": 2
+      },
+      "generation": {
+        "avoided_combinations": 28574,
+        "attempted": 16466,
+        "dormant": 9494,
+        "active": 6972,
+        "bodies": 931,
+        "selected": 1792,
+        "selected_count": 1344,
+        "absent_active": 4728,
+        "tested_conditions": 223,
+        "different_conditions": 2,
+        "physical_probes": 14,
+        "probes": 223
+      },
+      "count": 1344,
+      "verdicts": {
+        "inapplicable": 42,
+        "refuted": 560,
+        "supported": 518,
+        "unknown": 672
+      },
+      "origin": {
+        "unknown": 516,
+        "separate": 1276
+      },
+      "unresolved_sets": 1,
+      "source_examined": 37336,
+      "settle_ns": 4623465958
+    },
+    {
+      "i": 13,
+      "action": {
+        "id": 2
+      },
+      "generation": {
+        "avoided_combinations": 19538,
+        "attempted": 11798,
+        "dormant": 3598,
+        "active": 8200,
+        "bodies": 1057,
+        "selected": 4210,
+        "selected_count": 3240,
+        "absent_active": 4996,
+        "tested_conditions": 197,
+        "different_conditions": 0,
+        "physical_probes": 14,
+        "probes": 197
+      },
+      "count": 3240,
+      "verdicts": {
+        "inapplicable": 135,
+        "refuted": 1833,
+        "supported": 1720,
+        "unknown": 522
+      },
+      "origin": {
+        "overlap": 4210
+      },
+      "unresolved_sets": 0,
+      "source_examined": 38585,
+      "settle_ns": 4494995694
+    },
+    {
+      "i": 14,
+      "action": {
+        "id": 3
+      },
+      "generation": {
+        "avoided_combinations": 23386,
+        "attempted": 7610,
+        "dormant": 1854,
+        "active": 5756,
+        "bodies": 1299,
+        "selected": 1792,
+        "selected_count": 1344,
+        "absent_active": 3576,
+        "tested_conditions": 275,
+        "different_conditions": 0,
+        "physical_probes": 27,
+        "probes": 275
+      },
+      "count": 1344,
+      "verdicts": {
+        "inapplicable": 42,
+        "refuted": 596,
+        "supported": 550,
+        "unknown": 604
+      },
+      "origin": {
+        "unknown": 516,
+        "separate": 1276
+      },
+      "unresolved_sets": 1,
+      "source_examined": 40312,
+      "settle_ns": 5195624000
+    },
+    {
+      "i": 15,
+      "action": {
+        "id": 3
+      },
+      "generation": {
+        "avoided_combinations": 11278,
+        "attempted": 12052,
+        "dormant": 3670,
+        "active": 8382,
+        "bodies": 923,
+        "selected": 4120,
+        "selected_count": 3456,
+        "absent_active": 5652,
+        "tested_conditions": 301,
+        "different_conditions": 0,
+        "physical_probes": 27,
+        "probes": 301
+      },
+      "count": 3456,
+      "verdicts": {
+        "inapplicable": 126,
+        "refuted": 1768,
+        "supported": 1536,
+        "unknown": 690
+      },
+      "origin": {
+        "overlap": 4120
+      },
+      "unresolved_sets": 0,
+      "source_examined": 41188,
+      "settle_ns": 1708866764
+    },
+    {
+      "i": 16,
+      "action": {
+        "id": 2
+      },
+      "generation": {
+        "avoided_combinations": 14806,
+        "attempted": 7968,
+        "dormant": 2278,
+        "active": 5690,
+        "bodies": 881,
+        "selected": 2172,
+        "selected_count": 1656,
+        "absent_active": 3864,
+        "tested_conditions": 385,
+        "different_conditions": 0,
+        "physical_probes": 41,
+        "probes": 385
+      },
+      "count": 1656,
+      "verdicts": {
+        "refuted": 660,
+        "supported": 1244,
+        "unknown": 268
+      },
+      "origin": {
+        "unknown": 468,
+        "separate": 1704
+      },
+      "unresolved_sets": 1,
+      "source_examined": 42660,
+      "settle_ns": 2537529495
+    },
+    {
+      "i": 17,
+      "action": {
+        "id": 3
+      },
+      "generation": {
+        "avoided_combinations": 38282,
+        "attempted": 13376,
+        "dormant": 7010,
+        "active": 6366,
+        "bodies": 895,
+        "selected": 502,
+        "selected_count": 472,
+        "absent_active": 4424,
+        "tested_conditions": 465,
+        "different_conditions": 0,
+        "physical_probes": 41,
+        "probes": 465
+      },
+      "count": 472,
+      "verdicts": {
+        "refuted": 120,
+        "supported": 352,
+        "unknown": 30
+      },
+      "origin": {
+        "unknown": 30,
+        "separate": 472
+      },
+      "unresolved_sets": 1,
+      "source_examined": 60590,
+      "settle_ns": 11343473220
+    },
+    {
+      "i": 18,
+      "action": {
+        "id": 1
+      },
+      "generation": {
+        "avoided_combinations": 0,
+        "attempted": 61746,
+        "dormant": 41996,
+        "active": 19750,
+        "bodies": 1836,
+        "selected": 4684,
+        "selected_count": 4224,
+        "absent_active": 15880,
+        "tested_conditions": 463,
+        "different_conditions": 210,
+        "physical_probes": 41,
+        "probes": 463
+      },
+      "count": 4224,
+      "verdicts": {
+        "inapplicable": 18,
+        "supported": 2722,
+        "unknown": 1944
+      },
+      "origin": {
+        "separate": 104,
+        "unknown": 4580
+      },
+      "unresolved_sets": 6,
+      "source_examined": 70764,
+      "settle_ns": 16394529994
+    },
+    {
+      "i": 19,
+      "action": {
+        "id": 4
+      },
+      "generation": {
+        "avoided_combinations": 14094,
+        "attempted": 27928,
+        "dormant": 17206,
+        "active": 10722,
+        "bodies": 1035,
+        "selected": 1876,
+        "selected_count": 1408,
+        "absent_active": 9056,
+        "tested_conditions": 471,
+        "different_conditions": 72,
+        "physical_probes": 35,
+        "probes": 471
+      },
+      "count": 1408,
+      "verdicts": {
+        "inapplicable": 126,
+        "refuted": 484,
+        "supported": 458,
+        "unknown": 808
+      },
+      "origin": {
+        "unknown": 540,
+        "separate": 1336
+      },
+      "unresolved_sets": 2,
+      "source_examined": 68666,
+      "settle_ns": 4128165664
+    },
+    {
+      "i": 20,
+      "action": {
+        "id": 4
+      },
+      "generation": {
+        "avoided_combinations": 23486,
+        "attempted": 29954,
+        "dormant": 18362,
+        "active": 11592,
+        "bodies": 1463,
+        "selected": 1660,
+        "selected_count": 1252,
+        "absent_active": 8628,
+        "tested_conditions": 501,
+        "different_conditions": 72,
+        "physical_probes": 46,
+        "probes": 501
+      },
+      "count": 1252,
+      "verdicts": {
+        "refuted": 896,
+        "supported": 476,
+        "unknown": 288
+      },
+      "origin": {
+        "overlap": 1660
+      },
+      "unresolved_sets": 0,
+      "source_examined": 87544,
+      "settle_ns": 4974464212
+    },
+    {
+      "i": 21,
+      "action": {
+        "id": 4
+      },
+      "generation": {
+        "avoided_combinations": 24630,
+        "attempted": 28930,
+        "dormant": 18330,
+        "active": 10600,
+        "bodies": 1073,
+        "selected": 1060,
+        "selected_count": 764,
+        "absent_active": 8476,
+        "tested_conditions": 523,
+        "different_conditions": 72,
+        "physical_probes": 46,
+        "probes": 523
+      },
+      "count": 764,
+      "verdicts": {
+        "refuted": 544,
+        "supported": 372,
+        "unknown": 144
+      },
+      "origin": {
+        "overlap": 1060
+      },
+      "unresolved_sets": 0,
+      "source_examined": 73915,
+      "settle_ns": 5887688921
+    },
+    {
+      "i": 22,
+      "action": {
+        "id": 1
+      },
+      "generation": {
+        "avoided_combinations": 27614,
+        "attempted": 33900,
+        "dormant": 21630,
+        "active": 12270,
+        "bodies": 1747,
+        "selected": 2748,
+        "selected_count": 1812,
+        "absent_active": 9936,
+        "tested_conditions": 463,
+        "different_conditions": 54,
+        "physical_probes": 46,
+        "probes": 463
+      },
+      "count": 1812,
+      "verdicts": {
+        "inapplicable": 39,
+        "refuted": 364,
+        "supported": 1995,
+        "unknown": 350
+      },
+      "origin": {
+        "separate": 232,
+        "unknown": 2516
+      },
+      "unresolved_sets": 6,
+      "source_examined": 81235,
+      "settle_ns": 12309487663
+    },
+    {
+      "i": 23,
+      "action": {
+        "id": 1
+      },
+      "generation": {
+        "avoided_combinations": 23570,
+        "attempted": 31720,
+        "dormant": 19886,
+        "active": 11834,
+        "bodies": 1353,
+        "selected": 1210,
+        "selected_count": 816,
+        "absent_active": 9988,
+        "tested_conditions": 505,
+        "different_conditions": 54,
+        "physical_probes": 46,
+        "probes": 505
+      },
+      "count": 816,
+      "verdicts": {
+        "inapplicable": 30,
+        "refuted": 108,
+        "supported": 980,
+        "unknown": 92
+      },
+      "origin": {
+        "overlap": 1010,
+        "separate": 200
+      },
+      "unresolved_sets": 0,
+      "source_examined": 83989,
+      "settle_ns": 14936404421
+    },
+    {
+      "i": 24,
+      "action": {
+        "id": 1
+      },
+      "generation": {
+        "avoided_combinations": 16926,
+        "attempted": 37722,
+        "dormant": 25114,
+        "active": 12608,
+        "bodies": 1189,
+        "selected": 928,
+        "selected_count": 856,
+        "absent_active": 11276,
+        "tested_conditions": 519,
+        "different_conditions": 70,
+        "physical_probes": 46,
+        "probes": 519
+      },
+      "count": 856,
+      "verdicts": {
+        "unknown": 928
+      },
+      "origin": {
+        "overlap": 928
+      },
+      "unresolved_sets": 0,
+      "source_examined": 76027,
+      "settle_ns": 5693321382
+    }
+  ],
+  "review_methods": {
+    "failures": {},
+    "setup_or_execution_ns": {
+      "comparison": 8504097,
+      "paired_source": 5611,
+      "shared_value": 3872881
+    },
+    "uses": {
+      "comparison": 24,
+      "paired_source": 1,
+      "shared_value": 1
+    },
+    "withdrawn": {}
+  },
+  "projections": {
+    "shared": {
+      "unknown": 315,
+      "supported": 435,
+      "inapplicable": 75,
+      "refuted": 199
+    },
+    "lost": {},
+    "added": {}
+  },
+  "branches": {
+    "shared": {
+      "refuted": 7613,
+      "unknown": 7033,
+      "inapplicable": 353,
+      "supported": 16221
+    },
+    "lost": {
+      "supported": 50280,
+      "unknown": 14424,
+      "refuted": 262,
+      "inapplicable": 48
+    },
+    "added": {
+      "supported": 1640,
+      "unknown": 138,
+      "inapplicable": 32,
+      "refuted": 30
+    }
+  },
+  "prefix": {
+    "ordinary": 24,
+    "reset": 1,
+    "sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995",
+    "baseline_sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995",
+    "changed_commands": [],
+    "changed_observations": []
+  },
+  "reopened": 4
+}

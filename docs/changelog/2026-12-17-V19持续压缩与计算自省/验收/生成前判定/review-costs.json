@@ -1,0 +1,1747 @@
+{
+  "baseline": {
+    "manifest": "5437d07a8d35dabb0231e057130ae1befd65be87844bec553be3ff4561d1cb7c",
+    "ledger_sha256": "7785595cfea954bbbf16b9a993e4ca873e27a0d132196843b1d008a414073003",
+    "first": {
+      "count": 55,
+      "cpu_seconds": 5.999716932000002,
+      "sum_elapsed_seconds": 6.0004143169499,
+      "max_delivery_seconds": 3.2092704540118575
+    },
+    "repeat": {
+      "count": 44,
+      "cpu_seconds": 0.8494339390000001,
+      "sum_elapsed_seconds": 0.8497530740860384,
+      "max_delivery_seconds": 0.20309911901131272
+    },
+    "close_wait_seconds": 0.11486910600797273,
+    "checks_bytes": 33928011
+  },
+  "ls": {
+    "manifest": "ce5616aa374a8a7a43e388967c1487366914d2c7075afa534602da790a4133b1",
+    "ledger_sha256": "43edf3b3ad9e02b4a4bc64044a1a7bbb67e88912cd8df763fff6a9f0fab451b0",
+    "first": {
+      "count": 56,
+      "cpu_seconds": 10.438969116,
+      "sum_elapsed_seconds": 10.581128341087606,
+      "max_delivery_seconds": 3.612304133013822
+    },
+    "repeat": {
+      "count": 57,
+      "cpu_seconds": 2.469548231999997,
+      "sum_elapsed_seconds": 2.481750768958591,
+      "max_delivery_seconds": 0.9704612989735324
+    },
+    "close_wait_seconds": 0.11621694901259616,
+    "checks_bytes": 97238111,
+    "routes": [
+      {
+        "window": "window/1/5",
+        "focus": {
+          "stage": "ingest",
+          "settlement": "observed_conditions",
+          "jit": "relation_observation",
+          "gc": "relation_observation",
+          "allocation": "transition_frontier",
+          "construction": "guard_key_serializations",
+          "request": "source_requests",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-64368cad4b5e12d3-c000000003",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/6/10",
+        "focus": {
+          "stage": "learning",
+          "allocation": "output_construction",
+          "gc": "revision_evidence",
+          "settlement": "verdict",
+          "jit": "verdict",
+          "construction": "contrast_rows_indexed",
+          "request": "source_requests",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-64368cad4b5e12d3-c000000010",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/11/15",
+        "focus": {
+          "stage": "settle_queries",
+          "settlement": "observed_conditions",
+          "jit": "observed_conditions",
+          "gc": "observed_conditions",
+          "allocation": "observed_conditions",
+          "construction": "numeric_read_roles",
+          "request": "source_requests",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-64368cad4b5e12d3-c000000013",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/16/20",
+        "focus": {
+          "stage": "settle_queries",
+          "jit": "observed_conditions",
+          "settlement": "revision_evidence",
+          "gc": "revision_evidence",
+          "allocation": "revision_evidence",
+          "construction": "contrast_rows_indexed",
+          "request": "source_requests",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-64368cad4b5e12d3-c000000020",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/21/24",
+        "focus": {
+          "stage": "settle_queries",
+          "gc": "certificate_publication",
+          "allocation": "revision_evidence",
+          "settlement": "trial_archive",
+          "jit": "trial_archive",
+          "request": "numeric_read_requests",
+          "construction": "numeric_read_roles",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-64368cad4b5e12d3-c000000025",
+        "subsequent_recheck": true
+      }
+    ],
+    "settings": {
+      "resident_workers": 1,
+      "max_workers": 2,
+      "review_seconds": 30,
+      "max_gap_seconds": 8,
+      "catchup_seconds": 60
+    },
+    "timing": {
+      "coverage": "complete",
+      "calls": 17,
+      "service_reports": 17,
+      "missing_service_reports": 0,
+      "missing_commands": [],
+      "incomplete_generations": [],
+      "partial_tail": false
+    },
+    "phase_totals": {
+      "certificate_publication": {
+        "allocated_bytes": 894918392,
+        "compile_ns": 2383282370,
+        "gc_ns": 3255666637,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 8581472425
+      },
+      "construction_consumers": {
+        "allocated_bytes": 501204600,
+        "compile_ns": 4276135187,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 4813405190
+      },
+      "control_and_service": {
+        "allocated_bytes": 1718433408,
+        "compile_ns": 21173298806,
+        "gc_ns": 93340224,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 22254858386
+      },
+      "effect_dependencies": {
+        "allocated_bytes": 593740480,
+        "compile_ns": 6806075235,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 6979359637
+      },
+      "effect_queries": {
+        "allocated_bytes": 706971968,
+        "compile_ns": 3515198318,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 4798859247
+      },
+      "history": {
+        "allocated_bytes": 295570992,
+        "compile_ns": 3144081945,
+        "gc_ns": 203468216,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 3253889088
+      },
+      "observed_conditions": {
+        "allocated_bytes": 10179302392,
+        "compile_ns": 92351013984,
+        "gc_ns": 3429751964,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 4715413,
+        "wall_ns": 110890528645
+      },
+      "output_construction": {
+        "allocated_bytes": 1776016968,
+        "compile_ns": 18129677813,
+        "gc_ns": 534886861,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 19089546373
+      },
+      "output_observations": {
+        "allocated_bytes": 2976008,
+        "compile_ns": 86750176,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 88017345
+      },
+      "program_feedback": {
+        "allocated_bytes": 72962640,
+        "compile_ns": 940699914,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 947743461
+      },
+      "relation_observation": {
+        "allocated_bytes": 3085603728,
+        "compile_ns": 38124257451,
+        "gc_ns": 1284889045,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 38887550377
+      },
+      "response_learning": {
+        "allocated_bytes": 732028640,
+        "compile_ns": 8524079114,
+        "gc_ns": 432612312,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 9159420149
+      },
+      "revision_evidence": {
+        "allocated_bytes": 6550243120,
+        "compile_ns": 2804972352,
+        "gc_ns": 2547775651,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 86219718,
+        "wall_ns": 40089470606
+      },
+      "source_setup": {
+        "allocated_bytes": 37348544,
+        "compile_ns": 576839238,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 581153295
+      },
+      "transition_frontier": {
+        "allocated_bytes": 3294853296,
+        "compile_ns": 24987277094,
+        "gc_ns": 298869102,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 93172,
+        "wall_ns": 28382296824
+      },
+      "trial_archive": {
+        "allocated_bytes": 5036879760,
+        "compile_ns": 27744115562,
+        "gc_ns": 2126314365,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 920731,
+        "wall_ns": 53974407273
+      },
+      "verdict": {
+        "allocated_bytes": 1704777272,
+        "compile_ns": 22442401675,
+        "gc_ns": 279907374,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 22706535458
+      }
+    },
+    "event11": "e-64368cad4b5e12d3-c000000013"
+  },
+  "fresh": {
+    "manifest": "0bb11d6be7bead5205f874ab5520e312fa2fb257491fa89dc94add14e4521898",
+    "ledger_sha256": "647084a8d32e499d5989e7e651eaf82b4bd1d1adbf4c8795d7bbbf02191c4347",
+    "first": {
+      "count": 55,
+      "cpu_seconds": 6.301506244,
+      "sum_elapsed_seconds": 6.303747501136968,
+      "max_delivery_seconds": 2.00721223000437
+    },
+    "repeat": {
+      "count": 56,
+      "cpu_seconds": 1.2953061640000008,
+      "sum_elapsed_seconds": 1.296099025028525,
+      "max_delivery_seconds": 0.5674226779956371
+    },
+    "close_wait_seconds": 0.06485973502276465,
+    "checks_bytes": 97242693,
+    "routes": [
+      {
+        "window": "window/1/5",
+        "focus": {
+          "stage": "ingest",
+          "gc": "effect_queries",
+          "settlement": "observed_conditions",
+          "jit": "relation_observation",
+          "allocation": "transition_frontier",
+          "construction": "guard_key_serializations",
+          "request": "source_requests",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-4bf201304e0719be-c000000003",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/6/10",
+        "focus": {
+          "stage": "learning",
+          "gc": "observed_conditions",
+          "settlement": "output_construction",
+          "jit": "output_construction",
+          "allocation": "output_construction",
+          "construction": "contrast_rows_indexed",
+          "request": "source_requests",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-4bf201304e0719be-c000000010",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/11/15",
+        "focus": {
+          "stage": "settle_queries",
+          "settlement": "observed_conditions",
+          "jit": "observed_conditions",
+          "gc": "observed_conditions",
+          "allocation": "observed_conditions",
+          "construction": "numeric_read_roles",
+          "request": "source_requests",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-4bf201304e0719be-c000000013",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/16/20",
+        "focus": {
+          "stage": "settle_queries",
+          "jit": "observed_conditions",
+          "settlement": "revision_evidence",
+          "gc": "revision_evidence",
+          "allocation": "revision_evidence",
+          "construction": "contrast_rows_indexed",
+          "request": "source_requests",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-4bf201304e0719be-c000000020",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/21/24",
+        "focus": {
+          "stage": "settle_queries",
+          "gc": "revision_evidence",
+          "allocation": "revision_evidence",
+          "settlement": "trial_archive",
+          "jit": "trial_archive",
+          "request": "numeric_read_requests",
+          "construction": "numeric_read_roles",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-4bf201304e0719be-c000000025",
+        "subsequent_recheck": false
+      }
+    ],
+    "settings": {
+      "resident_workers": 1,
+      "max_workers": 2,
+      "review_seconds": 30,
+      "max_gap_seconds": 8,
+      "catchup_seconds": 60
+    },
+    "timing": {
+      "coverage": "complete",
+      "calls": 18,
+      "service_reports": 18,
+      "missing_service_reports": 0,
+      "missing_commands": [],
+      "incomplete_generations": [],
+      "partial_tail": false
+    },
+    "phase_totals": {
+      "certificate_publication": {
+        "allocated_bytes": 952676568,
+        "compile_ns": 2427193409,
+        "gc_ns": 90167102,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 4441090342
+      },
+      "construction_consumers": {
+        "allocated_bytes": 502292488,
+        "compile_ns": 4402983729,
+        "gc_ns": 174324530,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 4970725509
+      },
+      "control_and_service": {
+        "allocated_bytes": 1717235448,
+        "compile_ns": 21627828738,
+        "gc_ns": 94677682,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 22708662035
+      },
+      "effect_dependencies": {
+        "allocated_bytes": 658215832,
+        "compile_ns": 7569587628,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 7794832531
+      },
+      "effect_queries": {
+        "allocated_bytes": 718372560,
+        "compile_ns": 5720337598,
+        "gc_ns": 1809337493,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 6990736807
+      },
+      "history": {
+        "allocated_bytes": 295488736,
+        "compile_ns": 3445233508,
+        "gc_ns": 259970646,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 3511243583
+      },
+      "observed_conditions": {
+        "allocated_bytes": 10180536384,
+        "compile_ns": 96867595423,
+        "gc_ns": 4594963713,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 4450140,
+        "wall_ns": 110819981504
+      },
+      "output_construction": {
+        "allocated_bytes": 1773496416,
+        "compile_ns": 17383653560,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 18104702822
+      },
+      "output_observations": {
+        "allocated_bytes": 2976040,
+        "compile_ns": 93652429,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 94780617
+      },
+      "program_feedback": {
+        "allocated_bytes": 72955640,
+        "compile_ns": 796333715,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 803733892
+      },
+      "relation_observation": {
+        "allocated_bytes": 3085496840,
+        "compile_ns": 35693030154,
+        "gc_ns": 826510032,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 36372916872
+      },
+      "response_learning": {
+        "allocated_bytes": 733778264,
+        "compile_ns": 8811880496,
+        "gc_ns": 390314736,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 9415077100
+      },
+      "revision_evidence": {
+        "allocated_bytes": 6511310504,
+        "compile_ns": 2837406428,
+        "gc_ns": 3801931689,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 53748422,
+        "wall_ns": 34120501053
+      },
+      "source_setup": {
+        "allocated_bytes": 37280584,
+        "compile_ns": 662178076,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 666618522
+      },
+      "transition_frontier": {
+        "allocated_bytes": 3966629472,
+        "compile_ns": 26855208200,
+        "gc_ns": 663064345,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 75337,
+        "wall_ns": 31795718952
+      },
+      "trial_archive": {
+        "allocated_bytes": 5166670496,
+        "compile_ns": 22518828726,
+        "gc_ns": 1076890803,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 799958,
+        "wall_ns": 36993641253
+      },
+      "verdict": {
+        "allocated_bytes": 1708634184,
+        "compile_ns": 21470333039,
+        "gc_ns": 109445891,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 21689741202
+      }
+    },
+    "event11": "e-4bf201304e0719be-c000000013"
+  },
+  "ship": {
+    "manifest": "aaf0a233bdb3f1de35f61f802e6bac8bfe123570116a9020d065cfa07dc2e86b",
+    "ledger_sha256": "208c115cba7fa50350be3c32147bb42463c115c668181d2f2ef24ebdd5968fc2",
+    "first": {
+      "count": 55,
+      "cpu_seconds": 6.279419000999999,
+      "sum_elapsed_seconds": 6.280614435992902,
+      "max_delivery_seconds": 2.0063774729787838
+    },
+    "repeat": {
+      "count": 52,
+      "cpu_seconds": 1.0739452750000005,
+      "sum_elapsed_seconds": 1.0749396970204543,
+      "max_delivery_seconds": 0.20910464800545014
+    },
+    "close_wait_seconds": 0.06608312801108696,
+    "checks_bytes": 97244183,
+    "routes": [
+      {
+        "window": "window/1/5",
+        "focus": {
+          "stage": "ingest",
+          "settlement": "observed_conditions",
+          "jit": "observed_conditions",
+          "gc": "relation_observation",
+          "allocation": "transition_frontier",
+          "construction": "guard_key_serializations",
+          "request": "source_requests",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-55ba6a24e4a3b5ad-c000000003",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/6/10",
+        "focus": {
+          "stage": "learning",
+          "gc": "observed_conditions",
+          "allocation": "output_construction",
+          "settlement": "verdict",
+          "jit": "verdict",
+          "construction": "contrast_rows_indexed",
+          "request": "source_requests",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-55ba6a24e4a3b5ad-c000000010",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/11/15",
+        "focus": {
+          "stage": "settle_queries",
+          "settlement": "observed_conditions",
+          "jit": "observed_conditions",
+          "gc": "observed_conditions",
+          "allocation": "observed_conditions",
+          "construction": "numeric_read_roles",
+          "request": "source_requests",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-55ba6a24e4a3b5ad-c000000013",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/16/20",
+        "focus": {
+          "stage": "settle_queries",
+          "jit": "observed_conditions",
+          "settlement": "revision_evidence",
+          "gc": "revision_evidence",
+          "allocation": "revision_evidence",
+          "construction": "contrast_rows_indexed",
+          "request": "source_requests",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-55ba6a24e4a3b5ad-c000000020",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/21/24",
+        "focus": {
+          "stage": "settle_queries",
+          "allocation": "revision_evidence",
+          "settlement": "trial_archive",
+          "jit": "trial_archive",
+          "gc": "trial_archive",
+          "request": "numeric_read_requests",
+          "construction": "numeric_read_roles",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-55ba6a24e4a3b5ad-c000000025",
+        "subsequent_recheck": false
+      }
+    ],
+    "settings": {
+      "resident_workers": 1,
+      "max_workers": 2,
+      "review_seconds": 30,
+      "max_gap_seconds": 8,
+      "catchup_seconds": 60
+    },
+    "timing": {
+      "coverage": "complete",
+      "calls": 18,
+      "service_reports": 18,
+      "missing_service_reports": 0,
+      "missing_commands": [],
+      "incomplete_generations": [],
+      "partial_tail": false
+    },
+    "phase_totals": {
+      "certificate_publication": {
+        "allocated_bytes": 893250752,
+        "compile_ns": 2555900991,
+        "gc_ns": 139746780,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 4359940167
+      },
+      "construction_consumers": {
+        "allocated_bytes": 501147520,
+        "compile_ns": 3867158046,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 4283117421
+      },
+      "control_and_service": {
+        "allocated_bytes": 1680702784,
+        "compile_ns": 20580718958,
+        "gc_ns": 170579945,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 21537623323
+      },
+      "effect_dependencies": {
+        "allocated_bytes": 653337816,
+        "compile_ns": 6935321743,
+        "gc_ns": 175344756,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 7162368702
+      },
+      "effect_queries": {
+        "allocated_bytes": 703692520,
+        "compile_ns": 3242386049,
+        "gc_ns": 542035731,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 4826922728
+      },
+      "history": {
+        "allocated_bytes": 295421752,
+        "compile_ns": 2855847185,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 2912498347
+      },
+      "observed_conditions": {
+        "allocated_bytes": 10178158952,
+        "compile_ns": 83651214997,
+        "gc_ns": 2441293027,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 4214335,
+        "wall_ns": 97330935612
+      },
+      "output_construction": {
+        "allocated_bytes": 1789228456,
+        "compile_ns": 17659031116,
+        "gc_ns": 164466452,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 18484654160
+      },
+      "output_observations": {
+        "allocated_bytes": 2976008,
+        "compile_ns": 88151043,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 89446752
+      },
+      "program_feedback": {
+        "allocated_bytes": 72947144,
+        "compile_ns": 718249652,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 725368219
+      },
+      "relation_observation": {
+        "allocated_bytes": 3085639592,
+        "compile_ns": 32689407390,
+        "gc_ns": 1487097529,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 33548465557
+      },
+      "response_learning": {
+        "allocated_bytes": 731483120,
+        "compile_ns": 7523102323,
+        "gc_ns": 218384588,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 8027312557
+      },
+      "revision_evidence": {
+        "allocated_bytes": 6505873992,
+        "compile_ns": 2784654905,
+        "gc_ns": 2421730135,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 51930415,
+        "wall_ns": 32751581888
+      },
+      "source_setup": {
+        "allocated_bytes": 37274312,
+        "compile_ns": 690410899,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 694360640
+      },
+      "transition_frontier": {
+        "allocated_bytes": 3524074120,
+        "compile_ns": 25768991551,
+        "gc_ns": 1242860365,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 79085,
+        "wall_ns": 29894632283
+      },
+      "trial_archive": {
+        "allocated_bytes": 5049286216,
+        "compile_ns": 21009180669,
+        "gc_ns": 3644650895,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 798751,
+        "wall_ns": 39711969518
+      },
+      "verdict": {
+        "allocated_bytes": 1703674600,
+        "compile_ns": 21979282633,
+        "gc_ns": 412897430,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 22190369140
+      }
+    },
+    "event11": "e-55ba6a24e4a3b5ad-c000000013"
+  },
+  "isolate": {
+    "manifest": "a52547663311ea21228d074db62add9741aeb9bb55356dd555fc78952b171b65",
+    "ledger_sha256": "89fa82a5a64e5cf56c855ffd81a2883364005ac80c7cd3cf9c443e6f4d79e25c",
+    "first": {
+      "count": 17,
+      "cpu_seconds": 0.6484132159999998,
+      "sum_elapsed_seconds": 0.6485690990230069,
+      "max_delivery_seconds": 0.401188665011432
+    },
+    "repeat": {
+      "count": 15,
+      "cpu_seconds": 0.030249880000000118,
+      "sum_elapsed_seconds": 0.030348143976880237,
+      "max_delivery_seconds": 0.2025230909930542
+    },
+    "close_wait_seconds": 0.11477843901957385,
+    "checks_bytes": 435354,
+    "routes": [
+      {
+        "window": "window/1/5",
+        "focus": {
+          "stage": "arbitration",
+          "gc": "observed_conditions",
+          "settlement": "relation_observation",
+          "jit": "relation_observation",
+          "allocation": "relation_observation",
+          "construction": "guard_key_serializations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-d468e5b10d9113ee-c000000003",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/6/7",
+        "focus": {
+          "stage": "settle_queries",
+          "gc": "relation_observation",
+          "settlement": "transition_frontier",
+          "jit": "transition_frontier",
+          "allocation": "transition_frontier",
+          "construction": "guard_key_serializations",
+          "request": "source_requests",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-d468e5b10d9113ee-c000000009",
+        "subsequent_recheck": false
+      }
+    ],
+    "settings": {
+      "resident_workers": 1,
+      "max_workers": 2,
+      "review_seconds": 30,
+      "max_gap_seconds": 8,
+      "catchup_seconds": 60
+    },
+    "timing": {
+      "coverage": "no_opportunity",
+      "calls": 0,
+      "service_reports": 0,
+      "missing_service_reports": 0,
+      "missing_commands": [],
+      "incomplete_generations": [],
+      "partial_tail": false
+    },
+    "phase_totals": {
+      "certificate_publication": {
+        "allocated_bytes": 17455992,
+        "compile_ns": 275592596,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 277110532
+      },
+      "construction_consumers": {
+        "allocated_bytes": 149693632,
+        "compile_ns": 1821603386,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 1825941377
+      },
+      "control_and_service": {
+        "allocated_bytes": 469712400,
+        "compile_ns": 4629547336,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 4641685498
+      },
+      "effect_dependencies": {
+        "allocated_bytes": 203857768,
+        "compile_ns": 1759522326,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 1760898107
+      },
+      "effect_queries": {
+        "allocated_bytes": 163905512,
+        "compile_ns": 1421263363,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 1425916088
+      },
+      "history": {
+        "allocated_bytes": 255813560,
+        "compile_ns": 2002653779,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 2019010760
+      },
+      "observed_conditions": {
+        "allocated_bytes": 954309872,
+        "compile_ns": 8597360968,
+        "gc_ns": 429131062,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 172158,
+        "wall_ns": 8940941325
+      },
+      "output_construction": {
+        "allocated_bytes": 181602544,
+        "compile_ns": 1246473168,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 1246919149
+      },
+      "output_observations": {
+        "allocated_bytes": 1974416,
+        "compile_ns": 48505092,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 48704809
+      },
+      "program_feedback": {
+        "allocated_bytes": 68803456,
+        "compile_ns": 560237642,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 561320369
+      },
+      "relation_observation": {
+        "allocated_bytes": 1209840000,
+        "compile_ns": 11744292812,
+        "gc_ns": 328654584,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 11814726265
+      },
+      "response_learning": {
+        "allocated_bytes": 137483248,
+        "compile_ns": 1625002271,
+        "gc_ns": 174360394,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 1628421079
+      },
+      "revision_evidence": {
+        "allocated_bytes": 34956896,
+        "compile_ns": 325798297,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 308736,
+        "wall_ns": 401390233
+      },
+      "source_setup": {
+        "allocated_bytes": 37084216,
+        "compile_ns": 467406711,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 468430165
+      },
+      "transition_frontier": {
+        "allocated_bytes": 1540175184,
+        "compile_ns": 12276431207,
+        "gc_ns": 127088642,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 3144,
+        "wall_ns": 12396366403
+      },
+      "trial_archive": {
+        "allocated_bytes": 681213536,
+        "compile_ns": 5185237098,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 5185908222
+      },
+      "verdict": {
+        "allocated_bytes": 244847664,
+        "compile_ns": 2793114670,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 2804718339
+      }
+    },
+    "event11": null
+  },
+  "clickend": {
+    "manifest": "3b94d18b6d555f4fe3f6ed9087b28868f7543406d4bc04da19edbb20e6a0be8c",
+    "ledger_sha256": "aa86d6ca6ba95f105f2f6c8927db168f731562ff9f3bc545a631ec09339dcfc1",
+    "first": {
+      "count": 15,
+      "cpu_seconds": 0.7210116390000001,
+      "sum_elapsed_seconds": 0.7211535600363277,
+      "max_delivery_seconds": 0.40141701299580745
+    },
+    "repeat": {
+      "count": 15,
+      "cpu_seconds": 0.041017606999999956,
+      "sum_elapsed_seconds": 0.04110696096904576,
+      "max_delivery_seconds": 0.2023838490131311
+    },
+    "close_wait_seconds": 0.06474295299267396,
+    "checks_bytes": 311224,
+    "routes": [
+      {
+        "window": "window/1/5",
+        "focus": {
+          "stage": "arbitration",
+          "settlement": "observed_conditions",
+          "jit": "observed_conditions",
+          "allocation": "observed_conditions",
+          "gc": "relation_observation",
+          "construction": "guard_key_serializations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-dfe01abcada9220e-c000000003",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/6/6",
+        "focus": {
+          "stage": "learning",
+          "settlement": "relation_observation",
+          "jit": "relation_observation",
+          "gc": "relation_observation",
+          "allocation": "relation_observation",
+          "construction": "contrast_rows_indexed",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-dfe01abcada9220e-c000000008",
+        "subsequent_recheck": false
+      }
+    ],
+    "settings": {
+      "resident_workers": 1,
+      "max_workers": 2,
+      "review_seconds": 30,
+      "max_gap_seconds": 8,
+      "catchup_seconds": 60
+    },
+    "timing": {
+      "coverage": "no_opportunity",
+      "calls": 0,
+      "service_reports": 0,
+      "missing_service_reports": 0,
+      "missing_commands": [],
+      "incomplete_generations": [],
+      "partial_tail": false
+    },
+    "phase_totals": {
+      "certificate_publication": {
+        "allocated_bytes": 15817040,
+        "compile_ns": 277810411,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 278386685
+      },
+      "construction_consumers": {
+        "allocated_bytes": 155813480,
+        "compile_ns": 2003672137,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 2009510941
+      },
+      "control_and_service": {
+        "allocated_bytes": 557222480,
+        "compile_ns": 5549941313,
+        "gc_ns": 123956138,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 5566040364
+      },
+      "effect_dependencies": {
+        "allocated_bytes": 113593536,
+        "compile_ns": 1209829449,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 1210696760
+      },
+      "effect_queries": {
+        "allocated_bytes": 76642968,
+        "compile_ns": 552816006,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 553010941
+      },
+      "history": {
+        "allocated_bytes": 242829528,
+        "compile_ns": 2130301638,
+        "gc_ns": 152819835,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 2145149099
+      },
+      "observed_conditions": {
+        "allocated_bytes": 2389619488,
+        "compile_ns": 20795817503,
+        "gc_ns": 353315353,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 58999,
+        "wall_ns": 21073562018
+      },
+      "output_construction": {
+        "allocated_bytes": 173639200,
+        "compile_ns": 1287074080,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 1287452211
+      },
+      "output_observations": {
+        "allocated_bytes": 990040,
+        "compile_ns": 24441388,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 24552667
+      },
+      "program_feedback": {
+        "allocated_bytes": 68493544,
+        "compile_ns": 599228431,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 600049224
+      },
+      "relation_observation": {
+        "allocated_bytes": 1867926952,
+        "compile_ns": 16675819425,
+        "gc_ns": 1077918575,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 16955863521
+      },
+      "response_learning": {
+        "allocated_bytes": 118400112,
+        "compile_ns": 1196664735,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 1199073254
+      },
+      "revision_evidence": {
+        "allocated_bytes": 10070832,
+        "compile_ns": 137740292,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 75433,
+        "wall_ns": 152421182
+      },
+      "source_setup": {
+        "allocated_bytes": 37106528,
+        "compile_ns": 452781444,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 453722566
+      },
+      "transition_frontier": {
+        "allocated_bytes": 1289556704,
+        "compile_ns": 10798677200,
+        "gc_ns": 126925819,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 11078979671
+      },
+      "trial_archive": {
+        "allocated_bytes": 679058512,
+        "compile_ns": 5525703894,
+        "gc_ns": 138044897,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 5526381578
+      },
+      "verdict": {
+        "allocated_bytes": 493755208,
+        "compile_ns": 4663992889,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 4682254670
+      }
+    },
+    "event11": null
+  },
+  "core": {
+    "manifest": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+    "ledger_sha256": "a969d2d6e05a484856e9f53856d9ef1d76f814630f510fe5ceecd1eba3032576",
+    "first": {
+      "count": 56,
+      "cpu_seconds": 6.4147235049999995,
+      "sum_elapsed_seconds": 6.415431023953715,
+      "max_delivery_seconds": 1.6082360969739966
+    },
+    "repeat": {
+      "count": 45,
+      "cpu_seconds": 0.8283697500000002,
+      "sum_elapsed_seconds": 0.8286718660092447,
+      "max_delivery_seconds": 0.20399080897914246
+    },
+    "close_wait_seconds": 0.06537374600884505,
+    "checks_bytes": 49085654,
+    "routes": [
+      {
+        "window": "window/1/5",
+        "focus": {
+          "stage": "ingest",
+          "settlement": "transition_frontier",
+          "jit": "transition_frontier",
+          "allocation": "transition_frontier",
+          "gc": "trial_archive",
+          "construction": "guard_key_serializations",
+          "request": "source_requests",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-5e74479d970a9269-c000000003",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/6/10",
+        "focus": {
+          "stage": "learning",
+          "gc": "observed_conditions",
+          "settlement": "output_construction",
+          "jit": "output_construction",
+          "allocation": "output_construction",
+          "construction": "contrast_rows_indexed",
+          "request": "source_requests",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-5e74479d970a9269-c000000010",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/11/15",
+        "focus": {
+          "stage": "settle_queries",
+          "settlement": "observed_conditions",
+          "jit": "observed_conditions",
+          "gc": "observed_conditions",
+          "allocation": "observed_conditions",
+          "construction": "numeric_read_roles",
+          "request": "source_requests",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-5e74479d970a9269-c000000013",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/16/20",
+        "focus": {
+          "stage": "settle_queries",
+          "settlement": "observed_conditions",
+          "jit": "observed_conditions",
+          "gc": "observed_conditions",
+          "allocation": "revision_evidence",
+          "construction": "contrast_rows_indexed",
+          "request": "source_requests",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "generation_growth_without_more_separate_read_sets": "growth_without_more_separate_read_sets",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-5e74479d970a9269-c000000020",
+        "subsequent_recheck": true
+      },
+      {
+        "window": "window/21/24",
+        "focus": {
+          "stage": "settle_queries",
+          "gc": "revision_evidence",
+          "settlement": "trial_archive",
+          "jit": "trial_archive",
+          "allocation": "trial_archive",
+          "request": "numeric_read_requests",
+          "construction": "numeric_read_roles",
+          "generation_absent_target_declarations": "absent_target_declarations",
+          "generation_outside_selected_action": "outside_selected_action",
+          "generation_unchanged_checkpoint_slots": "unchanged_checkpoint_slots",
+          "generation_indistinguishable_outer_guards": "indistinguishable_outer_guards",
+          "representation": "declaration_aliases",
+          "review": "independent_worker"
+        },
+        "selected": "settlement/e-5e74479d970a9269-c000000025",
+        "subsequent_recheck": true
+      }
+    ],
+    "settings": {
+      "resident_workers": 1,
+      "max_workers": 2,
+      "review_seconds": 30,
+      "max_gap_seconds": 8,
+      "catchup_seconds": 60
+    },
+    "timing": {
+      "coverage": "complete",
+      "calls": 17,
+      "service_reports": 17,
+      "missing_service_reports": 0,
+      "missing_commands": [],
+      "incomplete_generations": [],
+      "partial_tail": false
+    },
+    "phase_totals": {
+      "certificate_publication": {
+        "allocated_bytes": 952636256,
+        "compile_ns": 2155373923,
+        "gc_ns": 326427378,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 4119675310
+      },
+      "construction_consumers": {
+        "allocated_bytes": 502359120,
+        "compile_ns": 3554508271,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 3929845604
+      },
+      "control_and_service": {
+        "allocated_bytes": 1699504864,
+        "compile_ns": 17450984418,
+        "gc_ns": 187044510,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 18278852944
+      },
+      "effect_dependencies": {
+        "allocated_bytes": 659105600,
+        "compile_ns": 6209080148,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 6420286138
+      },
+      "effect_queries": {
+        "allocated_bytes": 718322200,
+        "compile_ns": 3529876830,
+        "gc_ns": 337335463,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 4792927754
+      },
+      "history": {
+        "allocated_bytes": 297136184,
+        "compile_ns": 3012478862,
+        "gc_ns": 379240474,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 3071278045
+      },
+      "observed_conditions": {
+        "allocated_bytes": 10204345648,
+        "compile_ns": 74091795457,
+        "gc_ns": 4748323624,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 3450073,
+        "wall_ns": 87144983377
+      },
+      "output_construction": {
+        "allocated_bytes": 1794326784,
+        "compile_ns": 13719267560,
+        "gc_ns": 162976708,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 14337953819
+      },
+      "output_observations": {
+        "allocated_bytes": 2976008,
+        "compile_ns": 75593227,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 76466800
+      },
+      "program_feedback": {
+        "allocated_bytes": 72951312,
+        "compile_ns": 766990754,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 772327510
+      },
+      "relation_observation": {
+        "allocated_bytes": 3184220424,
+        "compile_ns": 28930388048,
+        "gc_ns": 655940097,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 29511129271
+      },
+      "response_learning": {
+        "allocated_bytes": 733716424,
+        "compile_ns": 7386762844,
+        "gc_ns": 108941480,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 7756693782
+      },
+      "revision_evidence": {
+        "allocated_bytes": 5111192632,
+        "compile_ns": 2607864126,
+        "gc_ns": 2474511999,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 39473799,
+        "wall_ns": 25595841268
+      },
+      "source_setup": {
+        "allocated_bytes": 37278504,
+        "compile_ns": 479580322,
+        "gc_ns": 0,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 483025577
+      },
+      "transition_frontier": {
+        "allocated_bytes": 3624754904,
+        "compile_ns": 23107251422,
+        "gc_ns": 776135147,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 70385,
+        "wall_ns": 27211853919
+      },
+      "trial_archive": {
+        "allocated_bytes": 5117456120,
+        "compile_ns": 17557630869,
+        "gc_ns": 1846162114,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 672938,
+        "wall_ns": 30665266724
+      },
+      "verdict": {
+        "allocated_bytes": 1708813072,
+        "compile_ns": 16902887464,
+        "gc_ns": 131691488,
+        "missing_wait_reports": 0,
+        "owner_lock_ns": 0,
+        "owner_wait_read_ns": 0,
+        "recompile_ns": 0,
+        "wall_ns": 17087312617
+      }
+    },
+    "event11": "e-5e74479d970a9269-c000000013"
+  }
+}

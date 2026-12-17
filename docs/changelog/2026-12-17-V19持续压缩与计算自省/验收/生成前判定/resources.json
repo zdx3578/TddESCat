@@ -1,0 +1,498 @@
+{
+  "host": "zdx-2070",
+  "root": "/home/zdx/github/VSAHDC/.runtime/TddESCat/v19-fulfill-1908",
+  "disk": {
+    "files": 29982,
+    "inodes": 29982,
+    "logical_bytes": 1814172878,
+    "allocated_file_bytes": 1895006208,
+    "logs": 1160,
+    "log_bytes": 29250393,
+    "sampling_bytes": 16741107
+  },
+  "free": 108692492288,
+  "scope": "outer wrapper files below root, sources, storage and watch. Nested processes and files may overlap; no summation of CPU or peaks.",
+  "wrappers": 291,
+  "samples": 14831,
+  "alerts": {
+    "resource_change": 1450,
+    "io_accounting_scope": 104,
+    "child_failed": 21
+  },
+  "partial": {
+    "process_tree_partial": 29,
+    "task_io_partial": 23
+  },
+  "unfinished": [],
+  "prior_failed_commands": [
+    "build1.usage",
+    "click-1925.usage",
+    "julia-all.usage",
+    "retry-1925.usage",
+    "sources/audit_unit.usage",
+    "sources/catalog.usage",
+    "sources/first9.usage",
+    "sources/first9b.usage",
+    "sources/new5.usage",
+    "sources/probe_contrast.usage",
+    "storage/checkpoint.usage",
+    "storage/checkpoint2.usage",
+    "storage/checkpoint3.usage",
+    "storage/holders_first.usage",
+    "storage/reader_validate_three.usage",
+    "storage/reader_verify_old.usage",
+    "storage/rev_trial_verified.usage",
+    "storage/seed_projection_tests.usage",
+    "storage/task_rows.usage",
+    "watch/version.usage"
+  ],
+  "peaks": {
+    "tree.rss_bytes": 5258141696,
+    "tree.threads": 46,
+    "host.free_bytes": 112934371328,
+    "host.available_bytes": 59936858112,
+    "host.gpu0.gpu_percent": 1,
+    "host.gpu0.gpu_mib": 380,
+    "tree.cpu_percent": 291.98,
+    "tree.read_bps": 2047.9,
+    "tree.write_bps": 16489618.41,
+    "host.rx_bps": 611930.02,
+    "host.tx_bps": 718101.07
+  },
+  "runs": {
+    "first-1925": {
+      "full": {
+        "files": 4952,
+        "inodes": 4952,
+        "logical_bytes": 334863696,
+        "allocated_file_bytes": 348340224,
+        "logs": 13,
+        "log_bytes": 1580289,
+        "sampling_bytes": 937914
+      },
+      "public": {
+        "files": 4938,
+        "inodes": 4938,
+        "logical_bytes": 316695675,
+        "allocated_file_bytes": 330125312,
+        "logs": 8,
+        "log_bytes": 29329,
+        "sampling_bytes": 0
+      },
+      "directory_bytes": {
+        "blobs": 89304797,
+        "checks": 97236804,
+        "commands": 25873,
+        "decisions": 43897087,
+        "effect-confirmations": 33876,
+        "events": 25832,
+        "experiments": 2497,
+        "grounding": 75731,
+        "learning": 36015339,
+        "predictions": 42255911,
+        "publication": 6512958
+      },
+      "wrapper_wall": "34:18.72"
+    },
+    "verified-1928": {
+      "full": {
+        "files": 4952,
+        "inodes": 4952,
+        "logical_bytes": 334981254,
+        "allocated_file_bytes": 348446720,
+        "logs": 13,
+        "log_bytes": 1671900,
+        "sampling_bytes": 995788
+      },
+      "public": {
+        "files": 4938,
+        "inodes": 4938,
+        "logical_bytes": 316730431,
+        "allocated_file_bytes": 330141696,
+        "logs": 8,
+        "log_bytes": 29394,
+        "sampling_bytes": 0
+      },
+      "directory_bytes": {
+        "blobs": 89313987,
+        "checks": 97238111,
+        "commands": 25873,
+        "decisions": 43896967,
+        "effect-confirmations": 33876,
+        "events": 25832,
+        "experiments": 2497,
+        "grounding": 75731,
+        "learning": 36039684,
+        "predictions": 42255911,
+        "publication": 6512958
+      },
+      "wrapper_wall": "35:18.74"
+    },
+    "fresh-1950": {
+      "full": {
+        "files": 4945,
+        "inodes": 4945,
+        "logical_bytes": 336852980,
+        "allocated_file_bytes": 350359552,
+        "logs": 13,
+        "log_bytes": 1655804,
+        "sampling_bytes": 983912
+      },
+      "public": {
+        "files": 4931,
+        "inodes": 4931,
+        "logical_bytes": 318596132,
+        "allocated_file_bytes": 332054528,
+        "logs": 8,
+        "log_bytes": 29332,
+        "sampling_bytes": 0
+      },
+      "directory_bytes": {
+        "blobs": 90089826,
+        "checks": 97242693,
+        "commands": 25873,
+        "decisions": 43988644,
+        "effect-confirmations": 33876,
+        "events": 25832,
+        "experiments": 2497,
+        "grounding": 75731,
+        "learning": 36577652,
+        "predictions": 42255911,
+        "publication": 6970120
+      },
+      "wrapper_wall": "34:18.03"
+    },
+    "ship-1958": {
+      "full": {
+        "files": 4944,
+        "inodes": 4944,
+        "logical_bytes": 331545306,
+        "allocated_file_bytes": 345051136,
+        "logs": 13,
+        "log_bytes": 1575020,
+        "sampling_bytes": 929860
+      },
+      "public": {
+        "files": 4930,
+        "inodes": 4930,
+        "logical_bytes": 313357515,
+        "allocated_file_bytes": 326811648,
+        "logs": 8,
+        "log_bytes": 29304,
+        "sampling_bytes": 0
+      },
+      "directory_bytes": {
+        "blobs": 85906799,
+        "checks": 97244183,
+        "commands": 25873,
+        "decisions": 43987948,
+        "effect-confirmations": 33876,
+        "events": 25832,
+        "experiments": 2497,
+        "grounding": 75731,
+        "learning": 35993316,
+        "predictions": 42255911,
+        "publication": 6498317
+      },
+      "wrapper_wall": "32:30.05"
+    },
+    "core-2018": {
+      "full": {
+        "files": 4931,
+        "inodes": 4931,
+        "logical_bytes": 284189333,
+        "allocated_file_bytes": 297656320,
+        "logs": 13,
+        "log_bytes": 1427511,
+        "sampling_bytes": 832662
+      },
+      "public": {
+        "files": 4917,
+        "inodes": 4917,
+        "logical_bytes": 266155887,
+        "allocated_file_bytes": 279576576,
+        "logs": 8,
+        "log_bytes": 29311,
+        "sampling_bytes": 0
+      },
+      "directory_bytes": {
+        "blobs": 85798656,
+        "checks": 49085654,
+        "commands": 25873,
+        "decisions": 43988882,
+        "effect-confirmations": 33876,
+        "events": 25832,
+        "experiments": 2497,
+        "grounding": 75731,
+        "learning": 36588370,
+        "predictions": 42255911,
+        "publication": 6970120
+      },
+      "wrapper_wall": "27:33.48"
+    },
+    "isolated-1928": {
+      "full": {
+        "files": 282,
+        "inodes": 282,
+        "logical_bytes": 5296119,
+        "allocated_file_bytes": 6070272,
+        "logs": 6,
+        "log_bytes": 518622,
+        "sampling_bytes": 321352
+      },
+      "public": {
+        "files": 268,
+        "inodes": 268,
+        "logical_bytes": 3894801,
+        "allocated_file_bytes": 4616192,
+        "logs": 1,
+        "log_bytes": 1667,
+        "sampling_bytes": 0
+      },
+      "directory_bytes": {
+        "blobs": 2118285,
+        "checks": 433772,
+        "commands": 8601,
+        "decisions": 404107,
+        "effect-confirmations": 10255,
+        "events": 7945,
+        "experiments": 40100,
+        "grounding": 17645,
+        "learning": 709351,
+        "predictions": 49762
+      },
+      "wrapper_wall": "12:11.41"
+    },
+    "bind-1928": {
+      "full": {
+        "files": 314,
+        "inodes": 314,
+        "logical_bytes": 5086991,
+        "allocated_file_bytes": 5914624,
+        "logs": 6,
+        "log_bytes": 544970,
+        "sampling_bytes": 340648
+      },
+      "public": {
+        "files": 300,
+        "inodes": 300,
+        "logical_bytes": 4308969,
+        "allocated_file_bytes": 5087232,
+        "logs": 1,
+        "log_bytes": 1636,
+        "sampling_bytes": 0
+      },
+      "directory_bytes": {
+        "blobs": 2807774,
+        "checks": 309732,
+        "commands": 7689,
+        "decisions": 441410,
+        "effect-confirmations": 8714,
+        "events": 7139,
+        "experiments": 40063,
+        "grounding": 42661,
+        "learning": 504419,
+        "predictions": 18732
+      },
+      "wrapper_wall": "13:17.43"
+    },
+    "seven-1950": {
+      "full": {
+        "files": 282,
+        "inodes": 282,
+        "logical_bytes": 5349856,
+        "allocated_file_bytes": 6115328,
+        "logs": 6,
+        "log_bytes": 567080,
+        "sampling_bytes": 354746
+      },
+      "public": {
+        "files": 268,
+        "inodes": 268,
+        "logical_bytes": 3900092,
+        "allocated_file_bytes": 4616192,
+        "logs": 1,
+        "log_bytes": 1667,
+        "sampling_bytes": 0
+      },
+      "directory_bytes": {
+        "blobs": 2121610,
+        "checks": 435353,
+        "commands": 8601,
+        "decisions": 404307,
+        "effect-confirmations": 10255,
+        "events": 7945,
+        "experiments": 40100,
+        "grounding": 17645,
+        "learning": 709565,
+        "predictions": 49762
+      },
+      "wrapper_wall": "13:48.89"
+    },
+    "tap-1950": {
+      "full": {
+        "files": 314,
+        "inodes": 314,
+        "logical_bytes": 5150781,
+        "allocated_file_bytes": 5971968,
+        "logs": 6,
+        "log_bytes": 604703,
+        "sampling_bytes": 381122
+      },
+      "public": {
+        "files": 300,
+        "inodes": 300,
+        "logical_bytes": 4313051,
+        "allocated_file_bytes": 5087232,
+        "logs": 1,
+        "log_bytes": 1636,
+        "sampling_bytes": 0
+      },
+      "directory_bytes": {
+        "blobs": 2809904,
+        "checks": 311256,
+        "commands": 7689,
+        "decisions": 441775,
+        "effect-confirmations": 8714,
+        "events": 7139,
+        "experiments": 40063,
+        "grounding": 42661,
+        "learning": 504301,
+        "predictions": 18924
+      },
+      "wrapper_wall": "15:02.68"
+    },
+    "hold-1958": {
+      "full": {
+        "files": 282,
+        "inodes": 282,
+        "logical_bytes": 5282237,
+        "allocated_file_bytes": 6049792,
+        "logs": 6,
+        "log_bytes": 498088,
+        "sampling_bytes": 307744
+      },
+      "public": {
+        "files": 268,
+        "inodes": 268,
+        "logical_bytes": 3901125,
+        "allocated_file_bytes": 4620288,
+        "logs": 1,
+        "log_bytes": 1301,
+        "sampling_bytes": 0
+      },
+      "directory_bytes": {
+        "blobs": 2123112,
+        "checks": 435354,
+        "commands": 8601,
+        "decisions": 404308,
+        "effect-confirmations": 10255,
+        "events": 7945,
+        "experiments": 40100,
+        "grounding": 17645,
+        "learning": 709469,
+        "predictions": 49762
+      },
+      "wrapper_wall": "11:35.29"
+    },
+    "coord-1958": {
+      "full": {
+        "files": 314,
+        "inodes": 314,
+        "logical_bytes": 5050891,
+        "allocated_file_bytes": 5873664,
+        "logs": 6,
+        "log_bytes": 505047,
+        "sampling_bytes": 313563
+      },
+      "public": {
+        "files": 300,
+        "inodes": 300,
+        "logical_bytes": 4312447,
+        "allocated_file_bytes": 5087232,
+        "logs": 1,
+        "log_bytes": 1269,
+        "sampling_bytes": 0
+      },
+      "directory_bytes": {
+        "blobs": 2809530,
+        "checks": 311224,
+        "commands": 7689,
+        "decisions": 441771,
+        "effect-confirmations": 8714,
+        "events": 7139,
+        "experiments": 40063,
+        "grounding": 42661,
+        "learning": 504484,
+        "predictions": 18892
+      },
+      "wrapper_wall": "11:43.65"
+    },
+    "isolate-2018": {
+      "full": {
+        "files": 282,
+        "inodes": 282,
+        "logical_bytes": 5220641,
+        "allocated_file_bytes": 5992448,
+        "logs": 6,
+        "log_bytes": 438534,
+        "sampling_bytes": 270764
+      },
+      "public": {
+        "files": 268,
+        "inodes": 268,
+        "logical_bytes": 3899051,
+        "allocated_file_bytes": 4620288,
+        "logs": 1,
+        "log_bytes": 1301,
+        "sampling_bytes": 0
+      },
+      "directory_bytes": {
+        "blobs": 2121199,
+        "checks": 435354,
+        "commands": 8601,
+        "decisions": 404313,
+        "effect-confirmations": 10255,
+        "events": 7945,
+        "experiments": 40100,
+        "grounding": 17645,
+        "learning": 709274,
+        "predictions": 49762
+      },
+      "wrapper_wall": "9:58.23"
+    },
+    "clickend-2018": {
+      "full": {
+        "files": 314,
+        "inodes": 314,
+        "logical_bytes": 5000249,
+        "allocated_file_bytes": 5820416,
+        "logs": 6,
+        "log_bytes": 455199,
+        "sampling_bytes": 281802
+      },
+      "public": {
+        "files": 300,
+        "inodes": 300,
+        "logical_bytes": 4311994,
+        "allocated_file_bytes": 5087232,
+        "logs": 1,
+        "log_bytes": 1635,
+        "sampling_bytes": 0
+      },
+      "directory_bytes": {
+        "blobs": 2808919,
+        "checks": 311224,
+        "commands": 7689,
+        "decisions": 441771,
+        "effect-confirmations": 8714,
+        "events": 7139,
+        "experiments": 40063,
+        "grounding": 42661,
+        "learning": 504248,
+        "predictions": 18892
+      },
+      "wrapper_wall": "10:43.55"
+    }
+  }
+}

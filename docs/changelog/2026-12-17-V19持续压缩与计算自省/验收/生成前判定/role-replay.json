@@ -1,0 +1,2724 @@
+{
+  "rows": [
+    {
+      "step": 9,
+      "manifest": "bba262b4227935b5ef285138edc6d293c11017a3dd1294d717380ae4c0aa605f",
+      "ports": [
+        {
+          "channel": "count-0e90d72744a457010dcc8ab77140ac73d4509916ad09d11e1b2feae6c6165c8d",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 48,
+            "claims": 458,
+            "images": 16,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 3.084154591,
+            "bytes": 311969960,
+            "compile_time": 3.058000213
+          },
+          "new": {
+            "terms": 44,
+            "claims": 414,
+            "images": 14,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.122849242,
+            "bytes": 10250232,
+            "compile_time": 0.109049897
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-e4388ca41a1f5a8efedfd372abee638e66cdef8138d3e1975edf75c0acc56ac2",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 46,
+            "claims": 452,
+            "images": 49,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.018587835,
+            "bytes": 4508872,
+            "compile_time": 0.000669766
+          },
+          "new": {
+            "terms": 38,
+            "claims": 427,
+            "images": 43,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.018297912,
+            "bytes": 4270328,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-81ba8089359a245505e70a0f1bee27522c3880aabb5f7951a0087bfabf8ff4e0",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 48,
+            "claims": 420,
+            "images": 20,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.018317278,
+            "bytes": 4051848,
+            "compile_time": 0.000511239
+          },
+          "new": {
+            "terms": 44,
+            "claims": 402,
+            "images": 18,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.018540787,
+            "bytes": 3870960,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-9f9597a375a77f79d4e18c303456b8f33990f3673a10a8962da474445fa3569f",
+          "input": 1,
+          "original": [
+            [
+              0,
+              "proven"
+            ],
+            [
+              1,
+              "proven"
+            ],
+            [
+              2,
+              "proven"
+            ],
+            [
+              null,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 42,
+            "claims": 434,
+            "images": 20,
+            "values": [
+              [
+                0,
+                "proven"
+              ],
+              [
+                1,
+                "proven"
+              ],
+              [
+                2,
+                "proven"
+              ],
+              [
+                null,
+                "proven"
+              ]
+            ],
+            "time": 0.012334877,
+            "bytes": 3411320,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 38,
+            "claims": 398,
+            "images": 16,
+            "values": [
+              [
+                0,
+                "proven"
+              ],
+              [
+                1,
+                "proven"
+              ],
+              [
+                2,
+                "proven"
+              ],
+              [
+                null,
+                "proven"
+              ]
+            ],
+            "time": 0.011138062,
+            "bytes": 3085232,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-e003764c06617d931ddbe6d3a1daceb773a00d908a76a613c24b63fe4252fc7f",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 46,
+            "claims": 454,
+            "images": 40,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.017908822,
+            "bytes": 4354648,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 38,
+            "claims": 430,
+            "images": 36,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.016848163,
+            "bytes": 4218816,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-bf2088359659e2431096798751f5414288f7669793b4036a88099549fc9899fd",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 48,
+            "claims": 458,
+            "images": 16,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.017091689,
+            "bytes": 3709760,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 44,
+            "claims": 414,
+            "images": 14,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.014898105,
+            "bytes": 3405688,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-ad73cb7f9253f956ff4c1c2430d6f1bc5b0c96b209042f2c4fe05570f0d51796",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 47,
+            "claims": 505,
+            "images": 16,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.025648108,
+            "bytes": 3925632,
+            "compile_time": 0.009066587
+          },
+          "new": {
+            "terms": 41,
+            "claims": 435,
+            "images": 16,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.015690631,
+            "bytes": 3376520,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-5608f36f9de6d8e5960fb43e0e122a997974c15372b9d2108c58817ec772a180",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 47,
+            "claims": 505,
+            "images": 16,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.015701241,
+            "bytes": 3807984,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 41,
+            "claims": 435,
+            "images": 16,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.013132503,
+            "bytes": 3375928,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-eda643f5cdbca53e67aefc6e8e10d1eec9569aab4c4b824dde7981c0d0ec482d",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 46,
+            "claims": 452,
+            "images": 49,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.017296483,
+            "bytes": 4407928,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 38,
+            "claims": 427,
+            "images": 43,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.023216588,
+            "bytes": 4267704,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-09587f6e3b546f47e5a3c44ba40dbdc718e44e0d7d3762863f3021a3030a4fa3",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 48,
+            "claims": 445,
+            "images": 16,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.022442966,
+            "bytes": 3946280,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 44,
+            "claims": 414,
+            "images": 14,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.020410715,
+            "bytes": 3766384,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-12ab7a698f010e838f6fb8430184343ef4c4cda37e02d45cedf4ae1624fc9d99",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 48,
+            "claims": 420,
+            "images": 20,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.0185101,
+            "bytes": 3953384,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 44,
+            "claims": 402,
+            "images": 18,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.017997638,
+            "bytes": 3871152,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-a3231e0b6a03fc821a3b39372ce49e9ff3b4bbb5996ac730e332c928de0649c4",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 48,
+            "claims": 445,
+            "images": 16,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.015275973,
+            "bytes": 3945992,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 44,
+            "claims": 414,
+            "images": 14,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.014712376,
+            "bytes": 3766192,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-eeea5eb3e01ec5f1ee2d035069a5f3ebbdda1b7ab863053b5a17fa8fbda2ae42",
+          "input": 1,
+          "original": [
+            [
+              0,
+              "proven"
+            ],
+            [
+              1,
+              "proven"
+            ],
+            [
+              2,
+              "proven"
+            ],
+            [
+              null,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 42,
+            "claims": 434,
+            "images": 20,
+            "values": [
+              [
+                0,
+                "proven"
+              ],
+              [
+                1,
+                "proven"
+              ],
+              [
+                2,
+                "proven"
+              ],
+              [
+                null,
+                "proven"
+              ]
+            ],
+            "time": 0.014733196,
+            "bytes": 3408136,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 38,
+            "claims": 398,
+            "images": 16,
+            "values": [
+              [
+                0,
+                "proven"
+              ],
+              [
+                1,
+                "proven"
+              ],
+              [
+                2,
+                "proven"
+              ],
+              [
+                null,
+                "proven"
+              ]
+            ],
+            "time": 0.012553537,
+            "bytes": 3083488,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        }
+      ],
+      "old": {
+        "terms": 604,
+        "claims": 5882,
+        "images": 314
+      },
+      "new": {
+        "terms": 536,
+        "claims": 5410,
+        "images": 278
+      },
+      "same": 13,
+      "same_as_capture": 13
+    },
+    {
+      "step": 22,
+      "manifest": "98cb949e1be9f084f8b8150cdc4302b1fd3fa4fd61117aa03590f8be76cc5a62",
+      "ports": [
+        {
+          "channel": "count-7d0bab17ad7101fb5b24e93751ede736a7ca1f382a008fa440e414b1140d1682",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 69,
+            "claims": 1124,
+            "images": 144,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.208663964,
+            "bytes": 24104728,
+            "compile_time": 0.156912309
+          },
+          "new": {
+            "terms": 53,
+            "claims": 1108,
+            "images": 144,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.106282861,
+            "bytes": 17670856,
+            "compile_time": 0.054451008
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-d8172598074f8e2d6f8152a0a635d91b2e6616eadeeff190eea2138599ae266a",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 69,
+            "claims": 1124,
+            "images": 144,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.050639407,
+            "bytes": 13402776,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 53,
+            "claims": 1108,
+            "images": 144,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.052561573,
+            "bytes": 13327648,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-df649e0b79f72070e1c8d0c96effcb2226b98df7b3252eddc5b5c321011c4e1e",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 72,
+            "claims": 1363,
+            "images": 62,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.292222228,
+            "bytes": 37622208,
+            "compile_time": 0.196919886
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1278,
+            "images": 58,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.092009738,
+            "bytes": 20080832,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-0e90d72744a457010dcc8ab77140ac73d4509916ad09d11e1b2feae6c6165c8d",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 77,
+            "claims": 1316,
+            "images": 88,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.101637268,
+            "bytes": 21313312,
+            "compile_time": 0.004672905
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1227,
+            "images": 82,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.098085636,
+            "bytes": 20120144,
+            "compile_time": 0.004512654
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-d4b3711bd4a7b083cf4521927017c83725fcec694ee61613619d87467c30718b",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 72,
+            "claims": 1460,
+            "images": 69,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.104943107,
+            "bytes": 20979640,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 60,
+            "claims": 1355,
+            "images": 63,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.093479956,
+            "bytes": 19905944,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-e4388ca41a1f5a8efedfd372abee638e66cdef8138d3e1975edf75c0acc56ac2",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ],
+            [
+              1,
+              "proven"
+            ],
+            [
+              null,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 76,
+            "claims": 1330,
+            "images": 96,
+            "values": [
+              [
+                0,
+                "proven"
+              ],
+              [
+                1,
+                "proven"
+              ],
+              [
+                null,
+                "proven"
+              ]
+            ],
+            "time": 0.100363569,
+            "bytes": 23834400,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 57,
+            "claims": 1288,
+            "images": 90,
+            "values": [
+              [
+                0,
+                "proven"
+              ],
+              [
+                1,
+                "proven"
+              ],
+              [
+                null,
+                "proven"
+              ]
+            ],
+            "time": 0.101433785,
+            "bytes": 23518376,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-81ba8089359a245505e70a0f1bee27522c3880aabb5f7951a0087bfabf8ff4e0",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ],
+            [
+              1,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 77,
+            "claims": 1232,
+            "images": 53,
+            "values": [
+              [
+                0,
+                "proven"
+              ],
+              [
+                1,
+                "proven"
+              ]
+            ],
+            "time": 0.102969276,
+            "bytes": 20865600,
+            "compile_time": 0.001066881
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1197,
+            "images": 51,
+            "values": [
+              [
+                0,
+                "proven"
+              ],
+              [
+                1,
+                "proven"
+              ]
+            ],
+            "time": 0.097994574,
+            "bytes": 20460616,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-9f9597a375a77f79d4e18c303456b8f33990f3673a10a8962da474445fa3569f",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 72,
+            "claims": 1322,
+            "images": 69,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.098954064,
+            "bytes": 20672984,
+            "compile_time": 0.00052272
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1240,
+            "images": 65,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.094797858,
+            "bytes": 19756336,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-e003764c06617d931ddbe6d3a1daceb773a00d908a76a613c24b63fe4252fc7f",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 76,
+            "claims": 1358,
+            "images": 110,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.107693368,
+            "bytes": 24046864,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 57,
+            "claims": 1317,
+            "images": 106,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.105760031,
+            "bytes": 23740352,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-392a9b0e29f0827419edafdc5bca86a29c88bb44c46efb0e7c96d9fa81f69f28",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 72,
+            "claims": 1363,
+            "images": 62,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.097231283,
+            "bytes": 20973416,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1278,
+            "images": 58,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.09492179,
+            "bytes": 20080432,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-bf2088359659e2431096798751f5414288f7669793b4036a88099549fc9899fd",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 77,
+            "claims": 1316,
+            "images": 88,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.101226237,
+            "bytes": 20956232,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1227,
+            "images": 82,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.097571501,
+            "bytes": 20117472,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-ad73cb7f9253f956ff4c1c2430d6f1bc5b0c96b209042f2c4fe05570f0d51796",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 76,
+            "claims": 1787,
+            "images": 74,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.086351505,
+            "bytes": 20810440,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 59,
+            "claims": 1320,
+            "images": 74,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.075428917,
+            "bytes": 17951496,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-5608f36f9de6d8e5960fb43e0e122a997974c15372b9d2108c58817ec772a180",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 76,
+            "claims": 1787,
+            "images": 74,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.090675005,
+            "bytes": 20810056,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 59,
+            "claims": 1320,
+            "images": 74,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.086006208,
+            "bytes": 17951352,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-eda643f5cdbca53e67aefc6e8e10d1eec9569aab4c4b824dde7981c0d0ec482d",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ],
+            [
+              1,
+              "proven"
+            ],
+            [
+              null,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 76,
+            "claims": 1330,
+            "images": 96,
+            "values": [
+              [
+                0,
+                "proven"
+              ],
+              [
+                1,
+                "proven"
+              ],
+              [
+                null,
+                "proven"
+              ]
+            ],
+            "time": 0.120314011,
+            "bytes": 23831392,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 57,
+            "claims": 1288,
+            "images": 90,
+            "values": [
+              [
+                0,
+                "proven"
+              ],
+              [
+                1,
+                "proven"
+              ],
+              [
+                null,
+                "proven"
+              ]
+            ],
+            "time": 0.142402343,
+            "bytes": 23515048,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-76b4573519d1a88b64dcdd3b2869c7298f2bd5cf09af29242f8833fa9e11bc04",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 72,
+            "claims": 1460,
+            "images": 69,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.124090896,
+            "bytes": 20978888,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 60,
+            "claims": 1355,
+            "images": 63,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.106465053,
+            "bytes": 19904904,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-09587f6e3b546f47e5a3c44ba40dbdc718e44e0d7d3762863f3021a3030a4fa3",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 77,
+            "claims": 1289,
+            "images": 86,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.677469535,
+            "bytes": 21355072,
+            "compile_time": 0.00057035
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1227,
+            "images": 82,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.11769069,
+            "bytes": 20738072,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-12ab7a698f010e838f6fb8430184343ef4c4cda37e02d45cedf4ae1624fc9d99",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ],
+            [
+              1,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 77,
+            "claims": 1232,
+            "images": 53,
+            "values": [
+              [
+                0,
+                "proven"
+              ],
+              [
+                1,
+                "proven"
+              ]
+            ],
+            "time": 0.102365534,
+            "bytes": 20671568,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1197,
+            "images": 51,
+            "values": [
+              [
+                0,
+                "proven"
+              ],
+              [
+                1,
+                "proven"
+              ]
+            ],
+            "time": 0.096000185,
+            "bytes": 20459000,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-a3231e0b6a03fc821a3b39372ce49e9ff3b4bbb5996ac730e332c928de0649c4",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 77,
+            "claims": 1289,
+            "images": 86,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.099677111,
+            "bytes": 21242352,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1227,
+            "images": 82,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.098886098,
+            "bytes": 20734488,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-eeea5eb3e01ec5f1ee2d035069a5f3ebbdda1b7ab863053b5a17fa8fbda2ae42",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 72,
+            "claims": 1322,
+            "images": 69,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.093446013,
+            "bytes": 20574168,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1240,
+            "images": 65,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.097062688,
+            "bytes": 19754816,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-905767b2418240a5ece0a77e356d443329bf608765d1b89cdfc0269c061a62b5",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 63,
+            "claims": 1347,
+            "images": 108,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.117406377,
+            "bytes": 23265328,
+            "compile_time": 0.004808229
+          },
+          "new": {
+            "terms": 55,
+            "claims": 1318,
+            "images": 106,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.105903861,
+            "bytes": 22574560,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-570c7c6cd840324cb0195fc976566fca3c47e259e8acffd093716886c08449d6",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 64,
+            "claims": 1468,
+            "images": 78,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.083079398,
+            "bytes": 18865304,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 58,
+            "claims": 1342,
+            "images": 78,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.073860606,
+            "bytes": 17231696,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-338a67443152f2d6c8c00f4d9aa45f8f40fb2e5ace8c7e78eedc3a2b4d2509b6",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 64,
+            "claims": 1468,
+            "images": 78,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.081142996,
+            "bytes": 18865448,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 58,
+            "claims": 1342,
+            "images": 78,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.086872022,
+            "bytes": 17231536,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-aa6de0e04e337b3110cc08aec92165827c9c25c67179e934a3bdcd7d45d8355f",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 63,
+            "claims": 1347,
+            "images": 108,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.119550821,
+            "bytes": 22844816,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 55,
+            "claims": 1318,
+            "images": 106,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.133990545,
+            "bytes": 22573808,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        }
+      ],
+      "old": {
+        "terms": 1666,
+        "claims": 31434,
+        "images": 1964
+      },
+      "new": {
+        "terms": 1361,
+        "claims": 29117,
+        "images": 1892
+      },
+      "same": 23,
+      "same_as_capture": 23
+    },
+    {
+      "step": 24,
+      "manifest": "8a11d4e497fcd2993af3c2e5c2cb31e3ca0e8e7e701092f627e3763ea52828c8",
+      "ports": [
+        {
+          "channel": "count-7d0bab17ad7101fb5b24e93751ede736a7ca1f382a008fa440e414b1140d1682",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 72,
+            "claims": 1206,
+            "images": 120,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.065339824,
+            "bytes": 17334352,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 53,
+            "claims": 1187,
+            "images": 120,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.064785674,
+            "bytes": 17236872,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-d8172598074f8e2d6f8152a0a635d91b2e6616eadeeff190eea2138599ae266a",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 72,
+            "claims": 1206,
+            "images": 120,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.064316815,
+            "bytes": 17324224,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 53,
+            "claims": 1187,
+            "images": 120,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.064678414,
+            "bytes": 17236456,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-df649e0b79f72070e1c8d0c96effcb2226b98df7b3252eddc5b5c321011c4e1e",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 73,
+            "claims": 1464,
+            "images": 18,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.278826732,
+            "bytes": 43911400,
+            "compile_time": 0.113718855
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1374,
+            "images": 16,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.145984447,
+            "bytes": 34150024,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-0e90d72744a457010dcc8ab77140ac73d4509916ad09d11e1b2feae6c6165c8d",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 79,
+            "claims": 1414,
+            "images": 46,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.15384403,
+            "bytes": 35135880,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1319,
+            "images": 42,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.163735925,
+            "bytes": 33838336,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-d4b3711bd4a7b083cf4521927017c83725fcec694ee61613619d87467c30718b",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 73,
+            "claims": 1563,
+            "images": 24,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.161550918,
+            "bytes": 36186432,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 60,
+            "claims": 1453,
+            "images": 20,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.165545219,
+            "bytes": 34547344,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-e4388ca41a1f5a8efedfd372abee638e66cdef8138d3e1975edf75c0acc56ac2",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 78,
+            "claims": 1422,
+            "images": 88,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.191595885,
+            "bytes": 39377024,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 57,
+            "claims": 1378,
+            "images": 82,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.184615661,
+            "bytes": 38928672,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-81ba8089359a245505e70a0f1bee27522c3880aabb5f7951a0087bfabf8ff4e0",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 79,
+            "claims": 1326,
+            "images": 48,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.178335981,
+            "bytes": 34223336,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1289,
+            "images": 46,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.17273778,
+            "bytes": 33919312,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-9f9597a375a77f79d4e18c303456b8f33990f3673a10a8962da474445fa3569f",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 74,
+            "claims": 1422,
+            "images": 26,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.179723155,
+            "bytes": 34645760,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1334,
+            "images": 24,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.177976808,
+            "bytes": 33390208,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-e003764c06617d931ddbe6d3a1daceb773a00d908a76a613c24b63fe4252fc7f",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 78,
+            "claims": 1452,
+            "images": 80,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.190962978,
+            "bytes": 39906032,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 57,
+            "claims": 1409,
+            "images": 76,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 1.072537656,
+            "bytes": 39480200,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-392a9b0e29f0827419edafdc5bca86a29c88bb44c46efb0e7c96d9fa81f69f28",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 73,
+            "claims": 1464,
+            "images": 18,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.145379592,
+            "bytes": 35492232,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1374,
+            "images": 16,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.133470073,
+            "bytes": 34149816,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-bf2088359659e2431096798751f5414288f7669793b4036a88099549fc9899fd",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 79,
+            "claims": 1414,
+            "images": 46,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.139471702,
+            "bytes": 35135336,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1319,
+            "images": 42,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.141494084,
+            "bytes": 33839120,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-ad73cb7f9253f956ff4c1c2430d6f1bc5b0c96b209042f2c4fe05570f0d51796",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 78,
+            "claims": 1981,
+            "images": 44,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.116238141,
+            "bytes": 34822168,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 59,
+            "claims": 1418,
+            "images": 44,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.102831281,
+            "bytes": 30091792,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-5608f36f9de6d8e5960fb43e0e122a997974c15372b9d2108c58817ec772a180",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 78,
+            "claims": 1981,
+            "images": 44,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.115596686,
+            "bytes": 34823096,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 59,
+            "claims": 1418,
+            "images": 44,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.103104955,
+            "bytes": 30092000,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-eda643f5cdbca53e67aefc6e8e10d1eec9569aab4c4b824dde7981c0d0ec482d",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 78,
+            "claims": 1422,
+            "images": 88,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.165024463,
+            "bytes": 39378688,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 57,
+            "claims": 1378,
+            "images": 82,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.168481228,
+            "bytes": 38931248,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-76b4573519d1a88b64dcdd3b2869c7298f2bd5cf09af29242f8833fa9e11bc04",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 73,
+            "claims": 1563,
+            "images": 24,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.176614895,
+            "bytes": 36188992,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 60,
+            "claims": 1453,
+            "images": 20,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.15146567,
+            "bytes": 34548640,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-09587f6e3b546f47e5a3c44ba40dbdc718e44e0d7d3762863f3021a3030a4fa3",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 79,
+            "claims": 1385,
+            "images": 45,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.159912935,
+            "bytes": 35715896,
+            "compile_time": 0.004266693
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1319,
+            "images": 42,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.17199552,
+            "bytes": 34533720,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-12ab7a698f010e838f6fb8430184343ef4c4cda37e02d45cedf4ae1624fc9d99",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 79,
+            "claims": 1326,
+            "images": 48,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.158789007,
+            "bytes": 34224168,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1289,
+            "images": 46,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.168198548,
+            "bytes": 33945200,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-a3231e0b6a03fc821a3b39372ce49e9ff3b4bbb5996ac730e332c928de0649c4",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 79,
+            "claims": 1385,
+            "images": 45,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.173501125,
+            "bytes": 35329768,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1319,
+            "images": 42,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.148054922,
+            "bytes": 34531784,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-eeea5eb3e01ec5f1ee2d035069a5f3ebbdda1b7ab863053b5a17fa8fbda2ae42",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 74,
+            "claims": 1422,
+            "images": 26,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.165514122,
+            "bytes": 34643248,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1334,
+            "images": 24,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.15559188,
+            "bytes": 33390176,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-7cf4da999fc13a5055d38c9a31cae8479ae484a4b5c0528503e1f31cd2ef7878",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 65,
+            "claims": 1495,
+            "images": 54,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.191539912,
+            "bytes": 38040688,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 56,
+            "claims": 1465,
+            "images": 52,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.179875803,
+            "bytes": 37635568,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-a1e362a97ab715791b32bcd53efb9a6590355230e4b82f4aeee0d0afd6001970",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 65,
+            "claims": 1495,
+            "images": 54,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.164364787,
+            "bytes": 38041136,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 56,
+            "claims": 1465,
+            "images": 52,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.162714341,
+            "bytes": 37635552,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-905767b2418240a5ece0a77e356d443329bf608765d1b89cdfc0269c061a62b5",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 65,
+            "claims": 1443,
+            "images": 78,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.174945334,
+            "bytes": 39347928,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 56,
+            "claims": 1413,
+            "images": 76,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.182169926,
+            "bytes": 38953368,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-570c7c6cd840324cb0195fc976566fca3c47e259e8acffd093716886c08449d6",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 66,
+            "claims": 1612,
+            "images": 48,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.132151852,
+            "bytes": 32736272,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 59,
+            "claims": 1445,
+            "images": 48,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.122246661,
+            "bytes": 29771080,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-338a67443152f2d6c8c00f4d9aa45f8f40fb2e5ace8c7e78eedc3a2b4d2509b6",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 66,
+            "claims": 1612,
+            "images": 48,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.252406957,
+            "bytes": 32740608,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 59,
+            "claims": 1445,
+            "images": 48,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.130857333,
+            "bytes": 29781160,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-c19463df7858d1486cb15429f3ca723e800b19a29e54f7f7cc503ddebcf2534a",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 67,
+            "claims": 1665,
+            "images": 5,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.152866188,
+            "bytes": 32143968,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1515,
+            "images": 5,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.125376222,
+            "bytes": 29981192,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-0c12591e8557f57c55c84b5fe49c8e4c0949831c1a30fd26baec8674b2806721",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 67,
+            "claims": 1665,
+            "images": 5,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.149371092,
+            "bytes": 32140432,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 62,
+            "claims": 1515,
+            "images": 5,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.12028934,
+            "bytes": 29981208,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        },
+        {
+          "channel": "count-aa6de0e04e337b3110cc08aec92165827c9c25c67179e934a3bdcd7d45d8355f",
+          "input": 0,
+          "original": [
+            [
+              0,
+              "proven"
+            ]
+          ],
+          "old": {
+            "terms": 65,
+            "claims": 1443,
+            "images": 78,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.159634855,
+            "bytes": 39347800,
+            "compile_time": 0.0
+          },
+          "new": {
+            "terms": 56,
+            "claims": 1413,
+            "images": 76,
+            "values": [
+              [
+                0,
+                "proven"
+              ]
+            ],
+            "time": 0.159511895,
+            "bytes": 38953688,
+            "compile_time": 0.0
+          },
+          "same": true,
+          "same_as_capture": true
+        }
+      ],
+      "old": {
+        "terms": 1974,
+        "claims": 40248,
+        "images": 1368
+      },
+      "new": {
+        "terms": 1601,
+        "claims": 37227,
+        "images": 1310
+      },
+      "same": 27,
+      "same_as_capture": 27
+    }
+  ],
+  "julia": "1.12.6",
+  "script": "a159d3004328994976c179ff537fd153023b1bfed9f0d93d9df42abd36c0e818"
+}
