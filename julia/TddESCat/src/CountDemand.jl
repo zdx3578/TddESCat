@@ -135,7 +135,8 @@ function count_partition(p,evaluated,guards,condition,row)
     leaders=Int[b.truth===proven ? 1 : first_unknown for b in evaluated]
     # There is no relationship between equality of truth and equality of
     # authorization. Keep an explicit descriptor for each deferred predicate.
-    return (;leaders,branches=NamedTuple[])
+    branches=NamedTuple{(:index,:predicate,:truth,:bytes),Tuple{Int,String,Truth,Vector{UInt8}}}[]
+    return (;leaders,branches)
 end
 
 function postpone_count_branch!(partition,index,bytes,predicate,truth,p,attempted)
@@ -199,8 +200,13 @@ function discrimination_definitions(forecasts)
 end
 
 function append_count_definitions!(ids,c::ProjectedClaims)
-    data=c.pending
     start=time_ns()
+    return append_count_pairs!(ids,c.pending,start)
+end
+
+# The optional recipe field is abstract. Dispatch on its concrete wire types
+# once per port, outside both loops. Charge first specialization to the reader.
+function append_count_pairs!(ids,data,start)
     for b in data.branches
         b.truth===proven || continue
         pairs=get(data.definitions,b.index,nothing)
@@ -224,7 +230,10 @@ end
 function restore_count_identities!(c::ProjectedClaims)
     data=c.pending
     isnothing(data) && return c
-    started=time_ns()
+    return restore_count_columns!(c,data,time_ns())
+end
+
+function restore_count_columns!(c,data,started)
     slots=Vector{Int}(undef,length(c))
     aliases=Vector{Union{Nothing,DeclarationAlias}}(undef,length(c))
     width=data.width
