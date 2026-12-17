@@ -62,6 +62,43 @@ def readers(public, row, decision):
         raise ValueError("Unaccounted declarations")
 
 
+class ActionSources:
+    """Reuse only the classification of a set in one frozen receipt prefix.
+
+    Compare event-set and confirmation-group multiplicities. No two reset or
+    missing references are interchangeable, even when both are unresolved.
+    Raw query counts and per-formula attributions are still charged in explain.
+    """
+    def __init__(self, groups, group):
+        self.groups, self.group = groups, group
+        self.classes = {}
+        self.direct = Counter()
+
+    def classify(self, refs):
+        if refs not in self.classes:
+            self.classes[refs] = self.groups.classify(self.group, refs)[0]
+        return self.classes[refs]
+
+    def compare(self, refs, portfolio):
+        if not refs <= portfolio:
+            raise ValueError("A direct read is outside the frozen portfolio")
+        self.direct[refs] += 1
+        return self.classify(frozenset(portfolio)), self.classify(refs)
+
+    def pressure(self):
+        by_event, by_group = Counter(), Counter()
+        for refs in self.direct:
+            key = frozenset(("group", group) if (group := self.groups.receipts.get(ref)) is not None
+                            else ("unresolved", ref) for ref in refs)
+            status = self.classes[refs]
+            by_event[status] += 1
+            by_group[status, key] += self.direct[refs]
+        return dict(read_sets=len(self.direct), disjoint_read_sets=by_event["disjoint_recorded_reads"],
+                    event_sets_by_status=by_event, group_sets_by_status=Counter(status for status, _ in by_group),
+                    source_requests=2 * self.direct.total(), source_classifications=len(self.classes),
+                    largest_event_set_multiplicity=max(self.direct.values(), default=0))
+
+
 def explain(public, actions, boundaries):
     groups = GroupEvidence()
     for r in boundaries:
@@ -75,36 +112,30 @@ def explain(public, actions, boundaries):
             raise ValueError("Formula-level evidence not recorded")
         group = (decision.get("repeat_confirmation") or {}).get("group", event)
         direct, broad, changes, unknown, overlaps = (Counter() for _ in range(5))
-        read_sets, independent = set(), set()
+        sources = ActionSources(groups, group)
         narrower = factored = 0
         for q, portfolio, origins in readers(public, action, decision):
             refs = frozenset(q["reads"])
-            if not refs <= portfolio:
-                raise ValueError("A direct read is outside the frozen portfolio")
+            before, after = sources.compare(refs, portfolio)
             factored += origins is not None
             narrower += refs != portfolio
-            before = groups.classify(group, portfolio)[0]
-            after = groups.classify(group, refs)[0]
-            read_sets.add(refs)
             direct[after] += 1
             broad[before] += 1
             if before != after:
                 changes[before + "_to_" + after] += 1
-            if after == "disjoint_recorded_reads":
-                independent.add(refs)
-            elif after == "unresolved":
+            if after == "unresolved":
                 missing = {r for r in refs if groups.receipts.get(r) is None}
                 unknown[source_label(origins, missing, channel_family(q["channel"]))] += 1
             elif after == "overlap":
                 shared = {r for r in refs if groups.receipts.get(r) == group}
                 overlaps[source_label(origins, shared, channel_family(q["channel"]))] += 1
-        groups.register(event, group)
         result.append(dict(step=i, event=event, group=group, direct=direct, portfolio=broad, changes=changes,
-                           unresolved=unknown, overlap=overlaps, read_sets=len(read_sets),
-                           disjoint_read_sets=len(independent), factored=factored, narrower=narrower))
+                           unresolved=unknown, overlap=overlaps, factored=factored, narrower=narrower,
+                           **sources.pressure()))
+        groups.register(event, group)
     totals = {k: dict(sum((r[k] for r in result), Counter())) for k in
-              ("direct", "portfolio", "changes", "unresolved", "overlap")}
-    for key in ("read_sets", "disjoint_read_sets", "factored", "narrower"):
+              ("direct", "portfolio", "changes", "unresolved", "overlap", "event_sets_by_status", "group_sets_by_status")}
+    for key in ("read_sets", "disjoint_read_sets", "factored", "narrower", "source_requests", "source_classifications"):
         totals[key] = sum(r[key] for r in result)
     return dict(events=len(result), totals=totals, steps=result)
 
