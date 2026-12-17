@@ -19,6 +19,34 @@ from scripts.v19_recursive_review import contact_use, retry_summary
 from scripts.v19_spatial_replication import checked_replication
 
 
+def spatial_opportunities(offers, controls):
+    """Count later *offers* for the original scope, including unserved ones.
+
+    The evidence that qualifies a use arrives after its own decision. A
+    repeated scope with a retraction is still a revisit, never an adoption.
+    """
+    admitted, by_scope = {}, {}
+    for r in controls:
+        if not r["issued"]:
+            continue
+        if r["issued"] in admitted:
+            raise ValueError("A spatial grant was issued twice")
+        admitted[r["issued"]] = r
+        by_scope.setdefault(r["scope"], []).append(r["step"])
+    matches = []
+    for item in offers:
+        grant = item["grant"]
+        origin = admitted.get(grant)
+        if grant and (not origin or origin["step"] >= item["step"] or origin["scope"] != item["scope"]):
+            raise ValueError("Spatial offer does not have a prior matching grant")
+        prior = [n for n in by_scope.get(item["scope"], ()) if n < item["step"]]
+        if prior:
+            matches.append(dict(item, prior=prior))
+    return dict(offers=len(offers), distinct_scopes=len({r["scope"] for r in offers}),
+                later_matches=matches, ready_adoptions=sum(bool(m["grant"]) and m["ready"] for m in matches),
+                paid_adoptions=sum(bool(m["grant"]) and m["paid"] for m in matches))
+
+
 def audit(public, rows):
     events = [r["event"] for r in rows]
     positions = {e: i for i, e in enumerate(events, 1)}
@@ -35,6 +63,7 @@ def audit(public, rows):
 
     known = set()
     confirmation = None
+    offers = []
     for i, row in enumerate(rows, 1):
         ref = row["event"]
         event, response = receipt(ref)
@@ -51,6 +80,16 @@ def audit(public, rows):
         check = json.loads(verified_bytes(public, Path("checks") / name, row["check_sha256"]))
         if decision["task_arbitration"].get("spatial_start_version") != 4:
             raise ValueError("Expected contact identity protocol v4")
+        arb = decision["task_arbitration"]
+        for proposal in arb["candidates"]:
+            use, rejection = proposal.get("control_use"), proposal.get("control_refutation")
+            if proposal["source"] != "spatial" or not (use or rejection):
+                continue
+            if use and (rejection or use["mode"] != ("adopt" if use["grant"] else "validate")):
+                raise ValueError("Inconsistent spatial offer")
+            offers.append(dict(step=i, scope=(use or rejection)["scope"], question=proposal["question"],
+                               ready=proposal["ready"], paid=proposal["question"] in arb["served"],
+                               grant=use and use["grant"], refuted=bool(rejection)))
         checked_contact_candidates(decision, prior, known, samples, receipt)
         if check.get("contact_feedback"):
             checked_contact_receipt(samples, event, prior, response, check["contact_feedback"], receipt)
@@ -105,7 +144,8 @@ def audit(public, rows):
     return dict(actions=len(rows), contacts=list(contacts.values()), **retry_summary(events, contacts),
                 spatial_scopes=len(controls), original=dict(Counter(c["original"] for c in controls)),
                 replicas=dict(Counter(c["replica"] or "unavailable" for c in controls)),
-                spatial_grants=sum(bool(c["issued"]) for c in controls), controls=controls)
+                spatial_grants=sum(bool(c["issued"]) for c in controls), controls=controls,
+                spatial_opportunities=spatial_opportunities(offers, controls))
 
 
 def main():
