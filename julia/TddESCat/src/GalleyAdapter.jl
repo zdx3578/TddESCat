@@ -186,7 +186,12 @@ function note_join_suggestions!(ledger,context,request,identity,scope,distributi
         suggestion=(;id,request,identity,column,definitions,library=library.snapshot.version,cutoff=get(context,:cutoff,nothing),
             before,reads=get(context,:reads,String[]),proof=(;scope,operands))
         lock(ledger.lock) do
-            get!(ledger.exact_joins.suggestions,id,suggestion)
+            joins=ledger.exact_joins
+            if !haskey(joins.suggestions,id)
+                joins.suggestions[id]=suggestion
+                push!(get!(Set{String},joins.by_predecessor,before),id)
+                push!(joins.pending_predecessors,before)
+            end
         end
     end
 end

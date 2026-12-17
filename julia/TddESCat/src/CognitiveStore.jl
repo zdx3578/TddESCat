@@ -189,10 +189,12 @@ const ScalarClaimTable = Dict{Tuple,NamedTuple}
 const ScalarClaimKey = Tuple{ScalarProgram,Tuple{Vararg{NumericAtom}}}
 const ScalarAnswerMap = Dict{String,Symbol}
 valid_scalar_suffix(v) = v isa NamedTuple &&
-    keys(v) in ((),(:numeric_cover,),(:cover_only,),(:cover_only,:numeric_cover)) &&
+    keys(v) in ((),(:numeric_cover,),(:cover_only,),(:cover_only,:numeric_cover),(:contrast_only,)) &&
+    (!haskey(v,:contrast_only) || v.contrast_only isa Int) &&
     get(v,:cover_only,false) isa Bool && get(v,:numeric_cover,nothing) isa Union{Nothing,NamedTuple}
 
 function derived_scalar_suffix(suffix,key,code)
+    haskey(suffix,:contrast_only) && !isempty(key[2]) && return nothing
     proof=get(suffix,:numeric_cover,nothing)
     isnothing(proof) && return suffix
     # Verify the entire expression first. An unfamiliar proof keeps the old
@@ -272,6 +274,7 @@ function restore_scalar_claims(entry,unpack)
         answers isa ScalarAnswerMap || error("Invalid scalar answers")
         key=(columns[1][indices[1]],columns[2][indices[2]])
         suffix=columns[3][indices[3]]
+        haskey(suffix,:contrast_only) && !isempty(key[2]) && error("Contrast belongs to an unguarded term")
         proof=get(suffix,:numeric_cover,nothing)
         if !isnothing(proof)
             hasproperty(proof,:expression) && error("Duplicate scalar expression")
@@ -810,20 +813,35 @@ function write_cognitive_chunks(store,bytes,single;metrics=nothing)
                 (;value=encoded(),alternate=true)
             else
                 digest = content_hash(source)
-                built = @timed encoded()
+                ledger=COMPRESSION_RUN[]
+                # Same run, codec, compression level and sealed byte string.
+                # The physical winner is reconsidered on every use: material
+                # already on disk and the metadata cost may have changed.
+                key=(store.public_dir,digest,length(source),1)
+                prior=lock(() -> get(ledger.certified_zlib,key,nothing),ledger.lock)
+                built = @timed if !isnothing(prior) && isfile(blob_path(store,prior))
+                    count_work!("chunk_encodes_skipped")
+                    cognitive_duration(()->read_blob(store,prior),metrics,"codec_ns")
+                else
+                    encoded()
+                end
                 raw_live = isfile(store_path(store,"blobs",digest))
                 coded_live = isfile(store_path(store,"blobs",content_hash(built.value)))
                 before = isempty(raw_chunks) ? (;codec="zlib-gear-v1") : (;codec="gear-v2",raw_chunks)
                 after = (;codec="gear-v2",raw_chunks=[raw_chunks;length(chunks)+1])
                 metadata = ncodeunits(JSON.json(after))-ncodeunits(JSON.json(before))
                 reads = [digest,string(raw_live,"/",coded_live,"/",metadata)]
-                cognitive_duration(metrics,"compression_verification_and_receipts_ns") do
+                selected=cognitive_duration(metrics,"compression_verification_and_receipts_ns") do
                     compression_choice(:raw,"cognitive-chunk-"*digest,reads,()->source,()->built.value,
                         (plain,coded)->transcode(CodecZlib.ZlibDecompressor,coded)==plain;
                         consumer="cognitive-owner-reader",objective=:stored_bytes,
                         size_cost=(plain,coded)->((raw_live ? 0 : length(plain))+metadata,coded_live ? 0 : length(coded)),
                         setup_ns=compression_ns(built),setup_allocated=built.bytes,certified_operands=certified)
                 end
+                if !isnothing(certified[]) && certified[].alternative.storage=="blobs"
+                    lock(() -> ledger.certified_zlib[key]=certified[].alternative.sha256,ledger.lock)
+                end
+                selected
             end
             stored = if decision.alternate && !isnothing(certified[])
                 # A fresh reversible certificate already sealed its compressed operand.

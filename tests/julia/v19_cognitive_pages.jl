@@ -70,3 +70,31 @@ end
     @test restored.run.state.a===restored.run.state.b
     @test restored.run.state.a==["source","event"]
 end
+
+@testset "压缩前复查同一运行的可逆凭证，损坏不能视为命中" begin
+    T=TddESCat
+    mktempdir() do dir
+        T.with_compression_run(T.RunStore(dir)) do store
+            trace=T.ExecutionTrace(store)
+            Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
+                source=fill(UInt8(10),131072)
+                save()=T.write_cognitive_chunks(store,source,true)
+                a=save()
+                key=only(a.chunks)
+                @test length(T.COMPRESSION_RUN[].certified_zlib)==1
+                b=save()
+                @test b==a
+                @test trace.counters["chunk_encodes_skipped"]==1
+                source[1]=0
+                @test only(save().chunks)!=key
+                @test trace.counters["chunk_encodes_skipped"]==1
+                source[1]=10
+                rm(T.blob_path(store,key))
+                @test save()==a
+                @test trace.counters["chunk_encodes_skipped"]==1
+                write(T.blob_path(store,key),"changed")
+                @test_throws ErrorException save()
+            end
+        end
+    end
+end

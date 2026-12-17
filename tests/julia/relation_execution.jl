@@ -252,6 +252,23 @@ end
             T.stage_join_attribute_suggestions!(knowledge,live)
             @test length(knowledge.constructions.queue)==1
             @test count(image->get(image,:attribute_probe,nothing)==attribute["stable_id"],catalog.seeds)==1
+            ledger=T.COMPRESSION_RUN[]
+            @test isempty(T.pending_join_suggestions!(ledger,knowledge.dependencies))
+            @test isempty(ledger.exact_joins.pending_predecessors)
+            function subscribe(before,id)
+                origin=(;kind=:construction_residual,key="original",receipts=[(;before)],source_set="new-proof",
+                    reopen=Dict{String,NamedTuple}())
+                T.register_consumer!(knowledge.dependencies,id,origin;reads=[before])
+            end
+            subscribe("later","new-conflict")
+            @test length(T.pending_join_suggestions!(ledger,knowledge.dependencies))==2
+            T.stage_join_attribute_suggestions!(knowledge,live)
+            @test length(knowledge.dependencies.owners["new-conflict"].origin.physical_sources)==2
+            subscribe("first","original-conflict")
+            @test length(T.pending_join_suggestions!(ledger,knowledge.dependencies))==2
+            T.stage_join_attribute_suggestions!(knowledge,live)
+            @test isempty(T.pending_join_suggestions!(ledger,knowledge.dependencies))
+            @test length(knowledge.constructions.queue)==1
         end
         joins=T.read_json(only(readdir(joinpath(dir,"learning","compression");join=true)))["exact_joins"]
         suggestions=joins["suggestions"]

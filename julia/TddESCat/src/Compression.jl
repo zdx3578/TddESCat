@@ -8,13 +8,17 @@ mutable struct ExactJoinMeasurements
     delivery_samples::Dict{String,NamedTuple}
     suggestions::Dict{String,NamedTuple}
     routed_suggestions::Set{Tuple{String,String}}
+    by_predecessor::Dict{String,Set{String}}
+    pending_predecessors::Set{String}
+    subscriber_index::WeakRef
+    subscriber_generation::Int
     window_reviews::Dict{Tuple{String,String},NamedTuple}
     window_feedback::Dict{String,NamedTuple}
     right_index::Union{Nothing,NamedTuple}
 end
 
 ExactJoinMeasurements() = ExactJoinMeasurements(string(getpid(),"-",time_ns()),0,Dict(),Set(),
-    Dict(),Dict(),Dict(),Dict(),Set(),Dict(),Dict(),nothing)
+    Dict(),Dict(),Dict(),Dict(),Set(),Dict(),Set(),WeakRef(nothing),-1,Dict(),Dict(),nothing)
 
 const EMPTY_JOIN_ACCOUNT=(requests=0,attempts=0,deliveries=0,failures=0,pairs=0,repeated=0,verified_reuses=0,
     fragments=0,cache_hits=0,invalidations=0,wall_ns=0,allocated=0,exclusive_ns=0,bridge_ns=0,nested_ns=0,
@@ -43,6 +47,7 @@ mutable struct CompressionDecisions
     monitoring::Dict{Symbol,NamedTuple}
     maintenance::Dict{Tuple{Symbol,String},Int}
     preparations::Set{String}
+    certified_zlib::Dict{Tuple{String,String,Int,Int},String}
     exact_joins::ExactJoinMeasurements
     query_costs::QueryCosts
     lock::ReentrantLock
@@ -265,7 +270,7 @@ end
 
 function with_compression_run(f,store)
     (!MEASURE_COMPRESSION[] || !isnothing(COMPRESSION_RUN[])) && return f(store)
-    ledger = CompressionDecisions(store,Dict(),Dict(),Dict(),Dict(),Dict(),Set(),ExactJoinMeasurements(),QueryCosts(),ReentrantLock())
+    ledger = CompressionDecisions(store,Dict(),Dict(),Dict(),Dict(),Dict(),Set(),Dict(),ExactJoinMeasurements(),QueryCosts(),ReentrantLock())
     return Base.ScopedValues.with(COMPRESSION_RUN=>ledger) do
         try
             f(store)

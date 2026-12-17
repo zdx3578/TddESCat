@@ -151,7 +151,8 @@ class DispatchGraph:
         last = 0
         suffixes = [self.named(v) for v in extras]
         for s in suffixes:
-            require(tuple(s) in ((), ("cover_only",), ("numeric_cover",), ("cover_only", "numeric_cover"))
+            require(tuple(s) in ((), ("cover_only",), ("numeric_cover",), ("cover_only", "numeric_cover"), ("contrast_only",))
+                    and ("contrast_only" not in s or type(s["contrast_only"]) is int)
                     and isinstance(s.get("cover_only", False), bool), "Invalid claim suffix")
         for term in programs:
             self.struct(term, "ScalarProgram", 2)
@@ -174,6 +175,8 @@ class DispatchGraph:
                 used[j] = max(k, used[j])
             i, j, k = slots
             term, guard = programs[i - 1], guards[j - 1]
+            if "contrast_only" in suffixes[k - 1]:
+                require(not self.node(guard, "tuple")[1], "Contrast on a guarded term")
             key = (term[1], guard[1])
             require(key not in seen, "Repeated scalar claim")
             seen.add(key)

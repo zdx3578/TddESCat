@@ -210,3 +210,25 @@ end
         @test save(root,epoch).owner.one==one
     end
 end
+
+@testset "休眠标记保持声明按列封存及独立纠错" begin
+    T=TddESCat
+    table=T.ScalarClaimTable()
+    for i in 1:8, j in 0:6
+        key=(T.ScalarProgram(i),iszero(j) ? () : (("tag",j),))
+        answers=Dict("a"=>:positive,"b"=>:outside)
+        table[key]=iszero(j) ? (;answers,contrast_only=0) : (;answers)
+    end
+    epoch=T.CognitiveEpoch()
+    root=T.pack_cognition(table;epoch).root
+    @test epoch.nodes[epoch.objects[table]][1]=="scalar_claims"
+    w=T.parse_json(T.JSON.json((;schema_version=1,types=epoch.types,nodes=epoch.nodes,root)))
+    decoded=T.unpack_cognition(w)
+    @test decoded==table
+    a,b=map(i->decoded[(T.ScalarProgram(i),())],(1,2))
+    a.answers["a"]=:counterexample
+    @test b.answers["a"]===:positive
+    @test b.contrast_only===0
+    @test !T.valid_scalar_suffix((;contrast_only=false))
+    @test !T.valid_scalar_suffix((;contrast_only=0,cover_only=true))
+end

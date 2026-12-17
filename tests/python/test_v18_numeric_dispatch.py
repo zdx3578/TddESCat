@@ -115,6 +115,19 @@ class DispatchPageMath(unittest.TestCase):
         graph = view(rows)
         claims = list(graph.scalar_claims(ref(1)))
         self.assertEqual(len(claims), 32)
+        sleeping = deepcopy(rows)
+        sleeping[2] = ["named",["contrast_only"],[0]]
+        with self.assertRaises(ValueError):
+            list(view(sleeping).scalar_claims(ref(1)))
+        sleeping[5] = ["tuple",[]]
+        sleeping.append(["named",[],[]])
+        sleeping[0][3].append(ref(len(sleeping)))
+        for row in sleeping[0][4][1:]:
+            row[2] = 2
+        self.assertEqual(list(view(sleeping).scalar_claims(ref(1)))[0][2]["contrast_only"], 0)
+        sleeping[2][2] = [False]
+        with self.assertRaises(ValueError):
+            list(view(sleeping).scalar_claims(ref(1)))
         self.assertEqual(claims[0], (ref(2), ref(6), dict(answers=ref(4), cover_only=True)))
         self.assertEqual(graph.value(ref(4)), dict(x="positive", y="counterexample"))
         owned = deepcopy(rows)

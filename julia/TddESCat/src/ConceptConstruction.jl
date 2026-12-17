@@ -4193,8 +4193,47 @@ function stage_join_attribute_suggestions!(knowledge,library)
     return stage_join_attribute_suggestions!(knowledge,library,ledger)
 end
 
+function pending_join_suggestions!(ledger,index)
+    lock(ledger.lock) do
+        joins=ledger.exact_joins
+        isempty(joins.suggestions) && return NamedTuple[]
+        if joins.subscriber_index.value !== index || joins.subscriber_generation != index.generation
+            # New subscriptions can wake old proposals. A new index may
+            # have the same counter as its predecessor after restoration.
+            joins.subscriber_index=WeakRef(index)
+            joins.subscriber_generation=index.generation
+            union!(joins.pending_predecessors,keys(joins.by_predecessor))
+        end
+        ready=NamedTuple[]
+        done=String[]
+        for before in joins.pending_predecessors
+            offered=get(joins.by_predecessor,before,())
+            waiting=false
+            for id in offered
+                for reader in get(index.readers,before,())
+                    record=get(index.owners,reader,nothing)
+                    isnothing(record) && continue
+                    r=record.origin
+                    r.kind==:construction_residual && any(s->s.before==before,r.receipts) || continue
+                    # The historical delivery receipt alone cannot establish
+                    # that a replacement reader still owns the suggestion.
+                    any(f->f.id==id,get(r,:physical_sources,())) && continue
+                    push!(ready,joins.suggestions[id])
+                    waiting=true
+                    break
+                end
+            end
+            # An applicable but unfinished task stays eligible even if only
+            # the library or the available computation budget changes.
+            waiting || push!(done,before)
+        end
+        setdiff!(joins.pending_predecessors,done)
+        return ready
+    end
+end
+
 function stage_join_attribute_suggestions!(knowledge,library,ledger)
-    suggestions=lock(() -> collect(values(ledger.exact_joins.suggestions)),ledger.lock)
+    suggestions=pending_join_suggestions!(ledger,knowledge.dependencies)
     isempty(suggestions) && return
     index=knowledge.dependencies
     bank=knowledge.constructions
@@ -4208,8 +4247,7 @@ function stage_join_attribute_suggestions!(knowledge,library,ledger)
             original=get(bank.tasks,r.key,nothing)
             isnothing(original) && continue
             marker=(suggestion.id,candidate.id)
-            visited=lock(() -> marker in ledger.exact_joins.routed_suggestions,ledger.lock)
-            visited && continue
+            any(f->f.id==suggestion.id,get(r,:physical_sources,())) && continue
             vocabulary=before_residual_vocabulary(library.signature,library.snapshot.entries,c.definition,original.family)
             isnothing(vocabulary) && continue
             checkbounds(Bool,vocabulary.header,c.column+1) && vocabulary.header[c.column+1]==(c.sort,c.phase) || continue
