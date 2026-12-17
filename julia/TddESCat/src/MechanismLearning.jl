@@ -1589,11 +1589,14 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
             union!(reads,[proof["event"],proof["source_before"],proof["before_ref"]])
         end
     end
+    method_dependencies=String[]
     if !isempty(invoked)
         methods=Dict(r.symbol=>r.p for r in task.front.rules if r.kind==:method)
-        method_reads=unique(String[ref for id in invoked for ref in methods[id]["reads"]])
-        isempty(intersect(reads,method_reads)) || return nothing
-        union!(reads,method_reads)
+        bound=bind_construction_supports(uses,methods,task.base_question,reads,knowledge.dependencies.invalid)
+        isnothing(bound) && return nothing
+        uses=bound.applications
+        method_dependencies=bound.dependencies
+        union!(reads,bound.reads)
     end
     rel=(;task.family,structure,sources,reads,certificate=(;question=task.base_question,catalog=task.front.catalog,evidence,evidence_ref),image=compact)
     isnothing(partition) || (rel=merge(rel,(residual_partition=partition,)))
@@ -1642,9 +1645,10 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     added=get(publication,:new_evidence,0)
     isnothing(known) || push!(known,proof_key)
     id in task.accepted && iszero(added) && return nothing
-    stage_output_methods!(knowledge,publication,get(publication,:new_methods,()))
+    changed=Dict{String,Any}[get(publication,:new_methods,())...,get(publication,:supported_methods,())...]
+    stage_output_methods!(knowledge,publication,changed)
     bind_partition_publication!(knowledge,task,partition,id,evidence_ref,compact)
-    bind_method_publication!(knowledge,task,rows,id,evidence_ref,invoked)
+    bind_method_publication!(knowledge,task,rows,id,evidence_ref,invoked;method_dependencies)
     model_added=!any(r->r.id==rid,knowledge.rules)
     if model_added
         active=fit_joint_condition(rule,knowledge.trials,limits;knowledge)

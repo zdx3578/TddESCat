@@ -2,7 +2,9 @@
 from copy import deepcopy
 import unittest
 
-from scripts.v18_numeric_cover import checked_expressions, checked_numeric_covers, role_supported, term_proofs
+from scripts.v18_numeric_cover import (
+    checked_expressions, checked_numeric_covers, role_supported, source_evidence_reader, term_proofs,
+)
 
 
 def scalar_row(label, x, y, *, slots=None, **features):
@@ -14,6 +16,23 @@ def proofs(rows, code="0", *ports):
 
 
 class TestNumericCover(unittest.TestCase):
+    def test_only_cited_evidence_is_shared_for_one_dispatch(self):
+        visits = []
+        version = 1
+
+        def read_check(ref):
+            visits.append(ref)
+            return dict(evidence=dict(event_ref=ref, version=version), effect_query_checks=[ref])
+
+        first = source_evidence_reader(read_check)
+        self.assertEqual([], visits)
+        for ref in "abcdef" * 3:
+            self.assertEqual(dict(event_ref=ref, version=1), first(ref))
+        self.assertEqual(list("abcdef"), visits)
+        version = 2
+        self.assertEqual(dict(event_ref="a", version=2), source_evidence_reader(read_check)("a"))
+        self.assertEqual(list("abcdefa"), visits)
+
     def setUp(self):
         self.rows = [
             scalar_row("p2", 1, 1, a=1, b=2, c=3, missing=7),

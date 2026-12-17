@@ -845,6 +845,8 @@ function guard_method_source(row,guard_reader)
         lengths=[ncodeunits(canonical_bytes(only(traces)))],guard_use=use)
 end
 
+include("ConstructionSupports.jl")
+
 function method_source(row,signature,registry;guard_reader=nothing)
     proof=get(row,"typed_evidence",nothing)
     isnothing(proof) && return guard_method_source(row,guard_reader)
@@ -856,18 +858,25 @@ function method_source(row,signature,registry;guard_reader=nothing)
     wires=[layout["head"];[layout["constraint"]]]
     traces=copy(wires)
     roots=Set{Int}()
+    supports=Dict{Int,Any}()
     for application in get(proof,"method_applications",())
         root=application["root"]
         strict_integer(root) && checkbounds(Bool,traces,root) && root ∉ roots ||
             error("Construction method changed its published output port")
         traces[root]=application["term"]
         isempty(construction_method_calls(traces[root])) && error("Missing construction method invocation")
+        if haskey(application,"supports")
+            chosen=application["supports"]
+            chosen isa AbstractDict && !isempty(chosen) && all(in(construction_method_calls(traces[root])),keys(chosen)) ||
+                error("Construction method support has no corresponding invocation")
+            supports[root]=chosen
+        end
         push!(roots,root)
     end
     ref=semantic_hash([row["stable_id"],proof["question"],proof["evidence_ref"],get(proof,"catalog",nothing),
         get(proof["structure"],"role_layout",nothing),get(proof,"method_applications",())])
     return (;ref,question=proof["question"],header,reads=typed_publication_training_reads(proof),
-        wires,traces,roots,params=first.(columns),lengths=[ncodeunits(canonical_bytes(trace)) for trace in traces],guard_use=nothing)
+        wires,traces,roots,supports,params=first.(columns),lengths=[ncodeunits(canonical_bytes(trace)) for trace in traces],guard_use=nothing)
 end
 
 # Lower bound from three method identifiers, one ordered header and two
@@ -950,8 +959,9 @@ function learn_construction_method(left,lport,right,rport,registry,methods)
         !isempty(parents) && body["kind"]=="Call" && body["operator"] isa String &&
             registry[body["operator"]]["descriptor"]["kind"]=="Join" || return nothing
     end
-    reads=sort!(unique!([left.reads;right.reads;[r for id in parents for r in methods[id]["reads"]]]))
-    questions=sort!(unique!([left.question;right.question;[q for id in parents for q in methods[id]["questions"]]]))
+    paths=construction_parent_supports(left,lport,right,rport,parents,methods)
+    reads=sort!(unique!([left.reads;right.reads;[r for path in paths for r in path["reads"]]]))
+    questions=sort!(unique!([left.question;right.question;[q for path in paths for q in path["questions"]]]))
     result=wire_sort(left.wires[lport],registry;params=left.params)
     wire_sort(right.wires[rport],registry;params=right.params)==result || return nothing
     id="method_"*semantic_hash([left.header,result,parameters,body])
@@ -1023,20 +1033,21 @@ function verify_construction_methods(rows,signature,registry,definitions,methods
             !haskey(row,"guard_method_application"),rows)
         return true
     end
-    guards=Set(s["row"] for m in methods if startswith(m["header"],"guard_") for s in m["sources"])
+    guards=Set(s["row"] for m in methods if startswith(m["header"],"guard_")
+        for path in construction_paths(m) for s in path["sources"])
     revealed=Dict{String,Any}()
     checked_domains=Set{String}()
     source_rows=Dict{String,NamedTuple}()
     pending=Dict{String,Vector{Any}}()
     claimed=Set{Tuple{String,Int}}()
-    for method in methods
+    for published in methods, (ordinal,method) in enumerate(construction_derivations(published))
         length(method["sources"])==2 || error("Construction method lacks its two source traces")
         for source in method["sources"]
             key=(source["row"],source["root"])
             key ∉ claimed || error("A construction trace contributes savings to two methods")
             push!(claimed,key)
         end
-        push!(get!(Vector{Any},pending,last(method["sources"])["row"]),method)
+        push!(get!(Vector{Any},pending,last(method["sources"])["row"]),(ordinal,method))
     end
     for row in rows
         needed=haskey(row,"guard_method_application") ||
@@ -1052,10 +1063,13 @@ function verify_construction_methods(rows,signature,registry,definitions,methods
         for root in source.roots
             trace=source.traces[root]
             ids=construction_method_calls(trace)
+            selected=haskey(source,:supports) ? get(source.supports,root,()) : ()
             for id in ids
                 method=revealed[id]
-                source.question ∉ method["questions"] && isempty(intersect(source.reads,method["reads"])) ||
+                all(path->source.question ∉ path["questions"] && isdisjoint(source.reads,path["reads"]),
+                    construction_paths(method)) ||
                     error("Construction method used its own source evidence")
+                construction_support(method,selected)
             end
             expanded=expand_construction_calls(trace,revealed,registry,source.header)
             expanded==source.wires[root] || error("Construction method does not recreate its published query")
@@ -1075,15 +1089,21 @@ function verify_construction_methods(rows,signature,registry,definitions,methods
             end
         end
         source_rows[source.ref]=source
-        for method in pop!(pending,source.ref,())
+        for (ordinal,method) in pop!(pending,source.ref,())
             left,right=method["sources"]
             prior=source_rows[left["row"]]
             checked=learn_construction_method(prior,left["root"],source,right["root"],registry,revealed)
             !isnothing(checked) && canonical_bytes(checked.method)==canonical_bytes(method) ||
                 error("Construction method does not reconstruct its source traces")
             id=method["id"]
-            haskey(revealed,id) && error("Duplicate construction method")
-            revealed[id]=method
+            if ordinal==1
+                haskey(revealed,id) && error("Duplicate construction method")
+                revealed[id]=method
+            else
+                haskey(revealed,id) && ordinal==length(get(revealed[id],"support_paths",()))+2 ||
+                    error("Construction proof changed its publication order")
+                revealed[id]=add_construction_path(revealed[id],method)
+            end
         end
     end
     isempty(pending) || error("Construction method lacks its original typed publication")
@@ -1096,7 +1116,9 @@ function extend_construction_methods(old,rows,first_new,signature,entries;guard_
     read_guards=any(i->haskey(rows[i],"guard_certificate"),first_new:length(rows))
     registry,_=registry_from(signature,entries)
     known=Dict(method["id"]=>method for method in methods)
-    claimed=Set{Tuple{String,Int}}((s["row"],s["root"]) for m in methods for s in m["sources"])
+    positions=Dict(m["id"]=>i for (i,m) in enumerate(methods))
+    claimed=Set{Tuple{String,Int}}((s["row"],s["root"]) for m in methods for path in construction_paths(m)
+        for s in path["sources"])
     sources=Dict{Tuple{String,String},Vector{Tuple{NamedTuple,Int}}}()
     function shape(trace)
         kind=trace["kind"]
@@ -1122,20 +1144,28 @@ function extend_construction_methods(old,rows,first_new,signature,entries;guard_
                 # A direct rebinding of a method adds no new procedure. Old
                 # compressed definitions still expand during library recovery.
                 candidate.method["body"]["kind"]=="ApplyMethod" && continue
-                haskey(known,candidate.method["id"]) && continue
+                found=get(known,candidate.method["id"],nothing)
+                !isnothing(found) && !independent_construction_path(found,candidate.method) && continue
                 prior=get(best,rport,nothing)
-                if isnothing(prior) || candidate.saved>prior.saved
+                if isnothing(prior) || (isnothing(found),candidate.saved)>
+                        (!haskey(known,prior.method["id"]),prior.saved)
                     best[rport]=candidate
                 end
             end
-            for rport in sort!(collect(keys(best));by=i->(-best[i].saved,i))
+            for rport in sort!(collect(keys(best));by=i->(haskey(known,best[i].method["id"]),-best[i].saved,i))
                 method=best[rport].method
                 id=method["id"]
-                haskey(known,id) && continue
                 roots=[(s["row"],s["root"]) for s in method["sources"]]
                 any(in(claimed),roots) && continue
+                if haskey(known,id)
+                    independent_construction_path(known[id],method) || continue
+                    known[id]=methods[positions[id]]=add_construction_path(known[id],method)
+                    union!(claimed,roots)
+                    continue
+                end
                 union!(claimed,roots)
                 push!(methods,method)
+                positions[id]=length(methods)
                 known[id]=method
             end
         end
@@ -1299,7 +1329,7 @@ function typed_prediction_training_reader(directory)
                     evidence=(;definition,question=proof["question"],evidence=proof["evidence_ref"])
                     reads=typed_publication_training_reads(proof)
                     for use in get(proof,"method_applications",()), id in construction_method_calls(use["term"])
-                        union!(reads,methods[id]["reads"])
+                        union!(reads,construction_support(methods[id],get(use,"supports",()))["reads"])
                     end
                     (;evidence,reads=sort!(reads),family=proof["structure"]["family"])
                 end
@@ -1359,7 +1389,8 @@ function publish_constructed_definitions!(directory,schemas,signature)
         new_definitions=setdiff(registered,Set(e["stable_id"] for e in base.snapshot.entries))
         stage_library_block!(store.public_dir,"construction",ref,new_definitions)
         new_methods=methods[length(base.methods)+1:end]
-        return (;snapshot=LibrarySnapshot(library_version(entries),entries),signature=merged,evidence,methods,new_methods,ref,
+        supported_methods=[methods[i] for i in eachindex(base.methods) if methods[i]!==base.methods[i]]
+        return (;snapshot=LibrarySnapshot(library_version(entries),entries),signature=merged,evidence,methods,new_methods,supported_methods,ref,
             new_definitions,new_evidence=length(evidence)-length(base.evidence))
     end
 end

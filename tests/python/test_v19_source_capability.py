@@ -1,8 +1,9 @@
 import copy
+from types import SimpleNamespace
 import unittest
 
 from scripts.v14_effect_alternatives import ConfirmationGroups
-from scripts.v18_numeric_cover import singleton_guard_columns
+from scripts.v18_numeric_cover import direct_singleton_source, singleton_guard_columns
 from scripts.v18_numeric_dispatch import check_count_sources
 from scripts.v19_source_capability import check_source_capability, _STEPS
 from tests.bench.v14_numeric_process import digest
@@ -55,6 +56,20 @@ class SourceCapability(unittest.TestCase):
         self.groups["a"] = "other"
         with self.assertRaises(ValueError):
             check_source_capability(1, self.groups, "b", self.decision, self.check)
+
+    def test_matching_syntax_cannot_authorize_a_multiport_or_unbound_scope(self):
+        guard = [["value", 1]]
+        proof = dict(path="singleton", literals=guard, expression=dict(ports=[""], guard=guard))
+        domain = dict(include_displays=True, exclusions=[])
+        scope = dict(family="count", source=domain, language={})
+        dispatch = SimpleNamespace(direct_source_scopes={"one"})
+        self.assertTrue(direct_singleton_source(dispatch, "one", scope, proof))
+        self.assertFalse(direct_singleton_source(dispatch, "many", scope, proof))
+        self.assertFalse(direct_singleton_source(None, "one", scope, proof))
+        for other in (dict(scope, family="meter"), dict(scope, source=dict(domain, include_displays=False)),
+                      dict(scope, source=dict(domain, exclusions=["x"]))):
+            self.assertFalse(direct_singleton_source(dispatch, "one", other, proof))
+        self.assertFalse(direct_singleton_source(dispatch, "one", scope, dict(proof, path="joint")))
 
     def test_only_independent_singletons_lose_incidental_calibration(self):
         guard = [["value", 1]]

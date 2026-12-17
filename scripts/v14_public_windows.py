@@ -1192,6 +1192,13 @@ def verify_capture_windows(capture, audit_game, *, compact=False, include_compac
     completeness = verify_terminal_diagnoses(report, version) if version else None
     if completeness and "introspection" in report:
         completeness["introspection"] = report["introspection"]
+    action_domains = None
+    if completeness and version >= 5:
+        from scripts.v19_action_coverage import action_coverage as audit_action_domains
+        session = json.loads(read_public_file(capture["public"], "learning/session.json")[0])
+        if (session.get("action_object_contract_version") == 6 and session.get("action_object_stability_version") == 1
+                and session.get("click_binding_version") == 1 and not session.get("frozen")):
+            action_domains = audit_action_domains(capture["public"], report)
     actions = [r for group in groups for r in group["actions"]]
     ordered = sorted([*actions, *report["confirmed_resets"]], key=lambda r: r["sequence"])
     if len(ordered) != len(capture["receipts"]) or len({r["sequence"] for r in ordered}) != len(ordered):
@@ -1260,6 +1267,8 @@ def verify_capture_windows(capture, audit_game, *, compact=False, include_compac
         from scripts.v19_control_lineages import control_report
         from scripts.v19_recursive_review import recursive_report
         output = compact_windows(capture["public"], report)
+        if action_domains:
+            output["action_coverage_v19"] = action_domains
         if output.get("recursive_service") != recursive_report(summary.get("recursive_discovery", ())):
             raise ValueError("Window and launch audits disagree on binding or family service")
         if output["conditional_history"] != history_report(summary.get("recursive_discovery", ())):
@@ -1277,4 +1286,6 @@ def verify_capture_windows(capture, audit_game, *, compact=False, include_compac
                   resets=len(report["confirmed_resets"]), windows=result)
     if completeness:
         output["terminal_diagnosis"] = completeness
+    if action_domains:
+        output["action_coverage_v19"] = action_domains
     return (output, compact_report) if include_compact else output

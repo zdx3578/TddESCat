@@ -170,9 +170,12 @@ function construction_method_vocabulary(term,registry,definitions)
 end
 
 function construction_method_independent(method,question,sources)
-    question in method["questions"] && return false
-    reads=Set(method["reads"])
-    return all(s->s.event ∉ reads && s.before ∉ reads,sources)
+    for path in construction_paths(method)
+        question in path["questions"] && return false
+        reads=Set(path["reads"])
+        all(s->s.event ∉ reads && s.before ∉ reads,sources) || return false
+    end
+    return true
 end
 
 function is_scalar_definition(name,registry,definitions)

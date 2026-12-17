@@ -397,6 +397,9 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
     # Keep a separate answer cell (including :outside) for each formula.
     results=Dict{ScalarProgram,Symbol}()
     for ((term,guard),claim) in f.claims
+        if hasproperty(claim,:contrast_only) && (!isnothing(old) || (!isnothing(x) && x!=claim.contrast_only))
+            f.claims[(term,guard)]=Base.structdiff(claim,(contrast_only=nothing,))
+        end
         g=scalar_guard(guard,row.state)
         claim.answers[event]=g==disproven ? :outside : g==unknown_truth ? :unresolved :
             get!(() -> numeric_verdict(term,(),row),results,term)
@@ -534,6 +537,7 @@ end
 struct TrialProgramIndex
     programs::Vector{ScalarProgram}
     guards::Vector{Tuple{Tuple,Bool,Vector{Int}}}
+    contrast::Vector{Union{Nothing,Int}}
 end
 
 function TrialProgramIndex(f::ScalarFrontier)
@@ -548,7 +552,8 @@ function TrialProgramIndex(f::ScalarFrontier)
         key=(guard,get(claim,:cover_only,false))
         push!(get!(Vector{Int},groups,key),id)
     end
-    return TrialProgramIndex(programs,[(k[1],k[2],members) for (k,members) in groups])
+    contrast=Union{Nothing,Int}[get(get(f.claims,(term,()),(;)),:contrast_only,nothing) for term in programs]
+    return TrialProgramIndex(programs,[(k[1],k[2],members) for (k,members) in groups],contrast)
 end
 
 const TrialProgramCache = IdDict{ScalarFrontier,TrialProgramIndex}
@@ -560,8 +565,9 @@ function trial_consensus!(cache::TrialProgramCache,f,state,input,upper,instance)
         restricted && f.rows[first(f.order)].guard_input.instance!=instance && continue
         truth=scalar_guard(guard,state)
         truth==disproven && continue
-        truth==proven || return nothing
         for id in ids
+            !isnothing(index.contrast[id]) && isequal(index.contrast[id],input) && continue
+            truth==proven || return nothing
             active[id]=true
         end
     end
@@ -708,7 +714,8 @@ function numeric_successors(f,state,input;lower=0,upper=nothing,scalar_binding=n
     # A layout-compatible display can belong to a different calibration.
     # Only the ordinary grammar may transfer without this proof.
     bindings = ((term,guard,claim,scalar_guard(guard,state)) for ((term,guard),claim) in numeric_claims(f)
-        if !get(claim,:cover_only,false) || f.rows[first(f.order)].guard_input.instance==instance)
+        if (isnothing(input) || !isequal(get(get(f.claims,(term,()),(;)),:contrast_only,nothing),input)) &&
+           (!get(claim,:cover_only,false) || f.rows[first(f.order)].guard_input.instance==instance))
     return (successor(term,guard,claim,applicable)
         for (term,guard,claim,applicable) in bindings if applicable != disproven)
 end

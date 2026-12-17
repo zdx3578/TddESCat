@@ -120,6 +120,9 @@ function seed_uniform_history!(f,term,source,batch,seeds)
     claim=writable_claim!(f,(term,()),source)
     isempty(claim.answers) || return
     merge!(claim.answers,identity.answers)
+    # The accelerated witness only has a new question outside this
+    # singleton domain. A paid contrast reopens the term normally.
+    f.claims[(term,())]=merge(claim,(;contrast_only=first_input))
     seed_numeric_guards!(f,term;source,batch,seeds)
     count_work!("reopened_uniform_history_terms")
 end

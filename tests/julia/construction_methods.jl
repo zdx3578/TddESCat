@@ -131,6 +131,67 @@ const T=TddESCat
         @test isempty(T.freeze_construction_use_lineage(knowledge,[query]))
         @test isempty(T.construction_settlement_lineage(knowledge.dependencies,query,nothing))
         @test T.construction_settlement_lineage(knowledge.dependencies,query,Dict(query.query_ref=>lineage))==lineage
+
+        # A new pair recovers the same program on disjoint rows. Preserve
+        # the original publication and its exact method dependencies.
+        publish(dir,"repeat-left",image_for(program(add)),examples("repeat-left",x->expected(add,x)))
+        updated=publish(dir,"repeat-right",image_for(program(subtract)),
+            examples("repeat-right",x->expected(subtract,x)))
+        @test isempty(updated.new_methods)
+        @test only(updated.supported_methods)["id"]==method["id"]
+        @test !haskey(method,"support_paths")
+        recovered=T.current_learning_library(dir)
+        @test length(recovered.methods)==length(retained.methods)
+        available=Dict(m["id"]=>m for m in recovered.methods)
+        secondary=only(available[method["id"]]["support_paths"])
+        @test isdisjoint(secondary["reads"],method["reads"])
+        @test !T.independent_construction_path(available[method["id"]],method)
+        bind(dead)=T.bind_construction_supports(real.method_applications,available,"heldout",["fresh"],dead)
+        nested(dead)=T.bind_construction_supports(actual.method_applications,available,"heldout",["fresh"],dead)
+        @test method["id"] in nested(Set{String}()).dependencies
+        @test isnothing(nested(Set([method["id"]])))
+        @test bind(Set{String}()).reads==method["reads"]
+        lost=first(method["reads"])
+        rebound=bind(Set([lost]))
+        @test rebound.reads==secondary["reads"]
+        @test only(rebound.applications).supports[method["id"]]==T.construction_path_id(method["id"],secondary)
+        @test isnothing(bind(Set([method["id"]])))
+        @test isnothing(bind(Set([lost,first(secondary["reads"])])))
+        @test isnothing(T.bind_construction_supports(real.method_applications,available,"heldout",[lost],Set([lost])))
+        @test isnothing(T.bind_construction_supports(real.method_applications,available,"repeat-left",["fresh"],Set([lost])))
+        @test isnothing(T.bind_construction_supports(real.method_applications,available,"heldout",secondary["reads"],Set{String}()))
+        @test !T.construction_method_independent(available[method["id"]],"repeat-left",later)
+        @test !haskey(only(real.method_applications),:supports)
+        forged=deepcopy(recovered.methods)
+        alternative=only(only(m for m in forged if m["id"]==method["id"])["support_paths"])
+        alternative["reads"]=method["reads"]
+        @test_throws ErrorException T.verify_constructed_sources(recovered.evidence,recovered.signature,
+            recovered.snapshot.entries;methods=forged)
+        heldout=examples("heldout",x->expected(multiply,x))
+        learned=publish(dir,"heldout",merge(real,(method_applications=rebound.applications,)),heldout)
+        @test T.current_learning_library(dir).methods==learned.methods
+        # An application owns its selected proof. The previous proof may
+        # expire without revoking it, including across checkpoint recovery.
+        application=T.OnlineKnowledge()
+        current=last(learned.evidence)
+        typed=current["typed_evidence"]
+        target=merge(task,(base_question=typed["question"],))
+        cases=[merge(s,(;command=action,cutoff=i)) for (i,s) in enumerate(heldout)]
+        T.bind_method_publication!(application,target,cases,current["stable_id"],typed["evidence_ref"],
+            [method["id"]];method_dependencies=rebound.dependencies)
+        owner=only(keys(application.dependencies.owners))
+        T.invalidate_dependents!(application.dependencies,[lost])
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(application))))
+        @test owner ∉ restored.dependencies.invalid
+        @test bind(restored.dependencies.invalid)==rebound
+        T.invalidate_dependents!(restored.dependencies,[first(secondary["reads"])])
+        @test owner in restored.dependencies.invalid
+        @test isnothing(bind(restored.dependencies.invalid))
+        changed=deepcopy(learned.evidence)
+        last(changed)["typed_evidence"]["method_applications"][1]["supports"][method["id"]]="unpublished"
+        @test_throws ErrorException T.verify_constructed_sources(changed,learned.signature,
+            learned.snapshot.entries;methods=learned.methods)
+        retained=learned
         isempty(ARGS) || cp(joinpath(dir,"construction-"*retained.ref*".json"),only(ARGS))
     end
 end

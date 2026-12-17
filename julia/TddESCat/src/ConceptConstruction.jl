@@ -2769,7 +2769,8 @@ function output_construction_language(family,library;access=nothing)
         nothing
     else
         revision=isempty(methods) ? library.snapshot.version :
-            semantic_hash([library.snapshot.version,[m["id"] for m in methods]])
+            semantic_hash([library.snapshot.version,[haskey(m,"support_paths") ?
+                (m["id"],[construction_path_id(m["id"],p) for p in m["support_paths"]]) : m["id"] for m in methods]])
         (revision,family)
     end
     if !isnothing(access) && !isnothing(key) && haskey(access.languages,key)
@@ -3230,7 +3231,7 @@ function bind_partition_publication!(knowledge,task,partition,definition,proof,i
     end
 end
 
-function bind_method_publication!(knowledge,task,rows,definition,proof,invoked)
+function bind_method_publication!(knowledge,task,rows,definition,proof,invoked;method_dependencies=String[])
     isempty(invoked) && return
     methods=sort!(unique(invoked))
     question=task.base_question
@@ -3241,7 +3242,7 @@ function bind_method_publication!(knowledge,task,rows,definition,proof,invoked)
     origin=(;kind=:construction_method_application,key=question,task.family,receipts,
         source_set=response_digest(receipts),status=:awaiting_independent_receipt,uses=NamedTuple[],
         publications=[(;definition,proof,methods)])
-    reads=[question;definition;methods;[s.event for s in receipts];[s.before for s in receipts]]
+    reads=[question;definition;methods;method_dependencies;[s.event for s in receipts];[s.before for s in receipts]]
     write_construction_owner!(knowledge,id,origin;reads=unique!(reads),watches=())
 end
 

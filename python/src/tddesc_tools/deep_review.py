@@ -135,10 +135,21 @@ def inspect_window(public, task):
             or [item["event"] for item in body["interventions"]] != events):
         raise ValueError("Diagnosis differs from the sealed ordinary-action window")
     rows = {row["event"]: row for row in body["interventions"]}
+    # Two roles, one immutable public receipt. The learned program must
+    # restore both source positions, even when an event serves both roles.
+    from .projection_learning import current_reader
+    reader = current_reader()
+    requests = ((source, ref, role) for ref in events for role, source in
+                (("current", ref), ("previous", rows[ref]["before"])))
+    decoded = reader.apply(requests, lambda key: _event(public, key), generation=task["manifest"])
     actions = []
     for ref in events:
-        event, _, response = _event(public, ref)
-        _, _, prior = _event(public, event["before_ref"])
+        (event, _, response), owner, role = next(decoded)
+        (predecessor, _, prior), origin, prior_role = next(decoded)
+        if (owner != ref or origin != ref or role != "current" or prior_role != "previous"
+                or event["event_id"] != ref or predecessor["event_id"] != event["before_ref"]):
+            reader.revoke("role_placement")
+            raise ValueError("Shared observation changed the original request")
         observed = window_public_observation(event, response, prior, include_residuals=True)
         row = rows[ref]
         if (row["response"] != event["response_blob"] or row["command"] != event["command_ref"]
@@ -152,6 +163,7 @@ def inspect_window(public, task):
     status = ("violated" if mismatches or residuals["violated"] else "inconclusive"
               if len(adjudicated) != len(events) or body["phase"] != "settled" else "verified")
     return dict(status=status, record=record, phase=body["phase"], phase_mismatches=mismatches,
+                reader=dict(version=reader.version, **reader.stats),
                 pending_adjudication=sorted(set(events)-adjudicated), residuals=residuals,
                 pending_requests=len(body.get("pending_requests", ())))
 

@@ -107,8 +107,10 @@ function available_discovery_sources(index,excluded;groups=nothing)
         return t.origin.material
     end
     left,right=families["numeric_guard"],families["count_decoder"]
-    for a in left, b in right
-        isdisjoint(a.used,b.used) && return NamedTuple[original(a),original(b)]
+    if !isempty(left) && !isempty(right)
+        plan=resolve_capability(calculation_methods(),:source_pair,(:left,:right))
+        pair=execute_capability(plan,(;left,right))
+        isnothing(pair) || return NamedTuple[original(left[pair[1]]),original(right[pair[2]])]
     end
     pool=isempty(left) ? right : left
     return isempty(pool) ? NamedTuple[] : NamedTuple[original(first(pool))]

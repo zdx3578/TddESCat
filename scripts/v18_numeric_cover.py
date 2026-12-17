@@ -139,7 +139,16 @@ def checked_state(scope, frame, groups, action, previous):
     return x, state
 
 
-def checked_rows(rows, scope, event, receipt, check_at, groups, checked):
+def source_evidence_reader(check_at):
+    """Keep only the original evidence per cited receipt for one frozen dispatch."""
+    @lru_cache(maxsize=None)
+    def evidence_at(ref):
+        return check_at(ref)["evidence"]
+
+    return evidence_at
+
+
+def checked_rows(rows, scope, event, receipt, evidence_at, groups, checked):
     from scripts.v14_public_validation import aligned_frontier_receipt
 
     seen, reads = set(), set()
@@ -151,7 +160,7 @@ def checked_rows(rows, scope, event, receipt, check_at, groups, checked):
         packet, after = receipt(ref)
         before = packet["before_ref"]
         parent, prior = receipt(before)
-        evidence = check_at(ref)["evidence"]
+        evidence = evidence_at(ref)
         require(packet["event_id"] == evidence["event_ref"] == ref and
                 before == parent["event_id"] == evidence["before_ref"] and packet["completion"] == "confirmed" and
                 parent["sequence"] < packet["sequence"] < event["sequence"] and
@@ -191,10 +200,10 @@ def role_supported(effect, template, groups):
                frozenset((x, y, color) for x, y in cells) in originals for color, cells in groups)
 
 
-def checked_role_reads(role, event, receipt, check_at, groups):
+def checked_role_reads(role, event, receipt, evidence_at, groups):
     ref = role["observed_at"]
     origin = receipt(ref)[0]
-    evidence = check_at(ref)["evidence"]
+    evidence = evidence_at(ref)
     reads = role["reads"]
     template = tuple(map(tuple, role["template"]))
     require(type(role["port"]) is int and 0 < role["port"] <= len(evidence["effects"]) and
@@ -213,6 +222,13 @@ def singleton_guard_columns(expr, literals, language):
     raw = set(language) | {f"component-count/color/{i}" for i in range(16)}
     features = {"value", "command", "previous-public-action", "role-members", "selected-member"}
     return literals[0][0] in raw | features and set(expr["ports"]) <= raw | {""}
+
+
+def direct_singleton_source(dispatch, key, scope, proof):
+    return (key in getattr(dispatch, "direct_source_scopes", ()) and scope["family"] == "count"
+            and scope["source"]["include_displays"] and not scope["source"]["exclusions"]
+            and proof["path"] == "singleton"
+            and singleton_guard_columns(proof["expression"], proof["literals"], scope["language"]))
 
 
 def checked_consumers(queries, proof, scope, operand, state, event, frozen, reads, *, singleton=None):
@@ -295,6 +311,7 @@ def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, ve
     # scalar scope may have been dropped in full, along with every proof.
     require(event is None or dispatch is not None, "Missing original scalar dispatch audit")
     domains = dispatch.check(event, decision, scopes) if dispatch is not None else {}
+    evidence_at = source_evidence_reader(check_at)
     for key, scope in scopes.items():
         if "guard_covers" not in scope:
             continue
@@ -302,7 +319,7 @@ def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, ve
         rows, proofs = record["rows"] or domains.get(key, ()), record["proofs"]
         if not rows:
             continue
-        root = checked_rows(rows, scope, event, receipt, check_at, groups, calibrated)
+        root = checked_rows(rows, scope, event, receipt, evidence_at, groups, calibrated)
         checked_expressions(rows, proofs)
         previous, prior = receipt(event["before_ref"])
         frame = prior["frame"][-1]
@@ -316,19 +333,15 @@ def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, ve
         for proof in proofs:
             expr = proof["expression"]
             reads = root.copy()
-            source = scope["source"]
             singleton = None
-            if (decision.get("source_capability_version") == 1 and scope["family"] == "count"
-                    and source["include_displays"] and not source["exclusions"]
-                    and proof["path"] == "singleton"
-                    and singleton_guard_columns(expr, proof["literals"], scope["language"])):
+            if decision.get("source_capability_version") == 1 and direct_singleton_source(dispatch, key, scope, proof):
                 singleton = {ref for row in rows for ref in row["reads"]}
             for name in [*expr["ports"], *(k for k, _ in proof["literals"])]:
                 role = scope["language"].get(name)
                 if role is not None:
                     identity = digest(role)
                     if identity not in roles:
-                        roles[identity] = checked_role_reads(role, event, receipt, check_at, groups)
+                        roles[identity] = checked_role_reads(role, event, receipt, evidence_at, groups)
                     reads.update(roles[identity])
                     if singleton is not None:
                         singleton.update(roles[identity])

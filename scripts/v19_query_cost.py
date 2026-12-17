@@ -11,6 +11,7 @@ from pathlib import Path
 
 from scripts.v19_execution import checkpoint_timings, read_execution
 from tddesc_tools.resource_watch import checkpoint_reviews
+from tddesc_tools.projection_learning import current_reader
 from scripts.v14_public_prefix import coverage_triples, effect_declaration_rows, expand_effect_verdicts, live_cognitive_progress, read_public_file
 from scripts.v18_scalar_work import check_scalar_stream, check_scalar_summary
 from scripts.v19_meter_roles import meter_input_sources
@@ -93,14 +94,27 @@ class GroupEvidence:
         self.by_event = defaultdict(Counter)
         self.by_reset = Counter()
         self.by_missing = Counter()
+        self.reader = current_reader()
+        self.generation = 0
 
     def register_reset(self, event, kind):
         if (not event or event in self.receipts or event in self.boundaries
                 or kind not in ("initial_reset", "reset", "session_reset")):
             raise ValueError("Invalid or conflicting confirmed reset")
         self.boundaries[event] = kind
+        self.generation += 1
 
     def classify(self, group, refs):
+        collection = frozenset(refs)
+        key = (group, collection)
+        (status, reason, resets, unknown), _, _ = self.reader.resolve(
+            (key, group, collection), self._assessment, generation=self.generation)
+        self.by_reset.update(resets)
+        self.by_missing.update(unknown)
+        return status, reason
+
+    def _assessment(self, key):
+        group, refs = key
         # Keep the original conservative overlap count. Explain the evidence
         # needed for each unresolved answer without making RESET a trial.
         known, boundaries, missing, ungrouped = set(), set(), set(), set()
@@ -113,8 +127,11 @@ class GroupEvidence:
                 ungrouped.add(ref)
             else:
                 known.add(self.receipts[ref])
-        self.by_reset.update(boundaries)
-        self.by_missing.update(missing | ungrouped)
+        result = self._label(group, known, boundaries, missing, ungrouped)
+        return *result, frozenset(boundaries), frozenset(missing | ungrouped)
+
+    @staticmethod
+    def _label(group, known, boundaries, missing, ungrouped):
         if group is None:
             return "ungrouped", "current_ungrouped"
         if group in known:
@@ -132,6 +149,7 @@ class GroupEvidence:
                 group is not None and (not isinstance(group, str) or not group)):
             raise ValueError("Malformed confirmation group or repeated receipt")
         self.receipts[event] = group
+        self.generation += 1
 
     def observe(self, event, q, verdict):
         group = self.receipts[event]
@@ -158,7 +176,8 @@ class GroupEvidence:
                 combined |= answer
             conflicting += (combined & 3) == 3
         labels = {"+".join(k for k, bit in self.bits.items() if mask & bit): n for mask, n in patterns.items()}
-        return dict(claim_fields=list(self.fields), claims=len(self.answers), groups_per_claim=dict(frequencies),
+        return dict(reader=dict(version=self.reader.version, **self.reader.stats),
+                    claim_fields=list(self.fields), claims=len(self.answers), groups_per_claim=dict(frequencies),
                     claim_groups=sum(patterns.values()), verdict_sets=labels, claims_with_both_answers=conflicting,
                     query_read_overlap=dict(self.sources),
                     direct_read_reasons=dict(self.by_origin), reasons_by_family=dict(self.by_family),

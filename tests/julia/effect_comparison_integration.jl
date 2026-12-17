@@ -309,3 +309,16 @@ end
         @test (!isnothing(p) && p.stage == :other_binding) == (variant_version == "old")
     end
 end
+
+@testset "隔离动作的可见变化不能留下一项永远没有确认组的复试" begin
+    memory=C.EffectComparisons()
+    left=receipt(1,[board(1)],MOVE;available=[2,7])
+    middle=receipt(2,[board(2)],Dict("id"=>7);available=[2,7])
+    right=receipt(3,[board(3)],MOVE;available=[2,7])
+    actual=C.settle_effect_comparison!(memory,left,middle,nothing;remaining=3,context="isolated")
+    @test actual.status==:isolated_observation && actual.actual.changed
+    @test isnothing(memory.pending) && isempty(memory.completed)
+    following=C.settle_effect_comparison!(memory,middle,right,nothing;remaining=2,context="ordinary")
+    @test following.status==:pending && following.seed=="e3"
+    @test_throws ErrorException C.settle_effect_comparison!(memory,right,middle,nothing;remaining=1,context="blocked")
+end

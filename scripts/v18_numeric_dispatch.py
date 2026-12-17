@@ -510,6 +510,12 @@ class NumericDispatchAudit:
             available = view.mapping(catalog[20])
             self.counts["catalog_roles_by_dispatch"] += len(available)
         domains = {}
+        # Only this receipt's verified ordinary single-port envelopes may
+        # discharge calibration. Predicate bases cannot be inferred from
+        # the numerical syntax alone.
+        self.direct_source_scopes = set()
+        source_version = decision.get("source_capability_version") == 1
+        dispatched_reads = {}
         for forecast in forecasts:
             group = view.named(forecast)
             choice = view.named(group["choice"])
@@ -527,8 +533,13 @@ class NumericDispatchAudit:
                 require(q and all(frozen[k] == q[k] for k in ("query_ref", "port", "channel", "definition",
                                                              "definition_version", "semantic_digest", "qualification")) and
                         1 <= frozen["port"] <= len(effects), "Dispatch dropped or reassigned an effect declaration")
-                if bases is not None:
-                    require(view.value(frozen["reads"]) == q["reads"], "Settled count sources differ from dispatch")
+                if bases is not None or source_version:
+                    atom = frozen["reads"]
+                    require(isinstance(atom, list) and len(atom) == 2 and atom[0] == "ref" and type(atom[1]) is int,
+                            "Invalid original source vector")
+                    if atom[1] not in dispatched_reads:
+                        dispatched_reads[atom[1]] = view.value(atom)
+                    require(dispatched_reads[atom[1]] == q["reads"], "Settled sources differ from dispatch")
                 readers[frozen["port"]].append(q)
             for port, claims in readers.items():
                 effect = view.struct(effects[port - 1], "EffectModel", 11)
@@ -541,7 +552,7 @@ class NumericDispatchAudit:
                                                                    "competing_joint_outputs"))
                     require(eligible == (bases is not None), "Count predicate source envelope missing or misapplied")
                     if eligible:
-                        isolated = {} if decision.get("source_capability_version") == 1 else None
+                        isolated = {} if source_version else None
                         portfolio, images = count_image_reads(view, effect, view.named(part), singletons=isolated)
                         self.counts["separated_count_reads"] += check_count_sources(
                             rule[4], bases, claims, portfolio, images, singletons=isolated)
@@ -567,6 +578,8 @@ class NumericDispatchAudit:
                                                         view.value(frontier[7]), states))
                     self.counts["relevance_scopes"] += 1
                 domains[scope] = rows
+                if bases is not None:
+                    self.direct_source_scopes.add(scope)
                 self.counts["scalar_declarations"] += len(claims)
                 self.counts["bound_training_rows"] += len(rows)
                 self.counts["voted_proofs"] += len(scopes[scope]["guard_covers"]["proofs"])

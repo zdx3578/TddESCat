@@ -1662,6 +1662,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         execution_stage!("ready")
         ready_at = time_ns()
         if !frozen && isnothing(inflight)
+            execution_stage!("learning")
             count_for_batch = config.learning["batch_confirmed_events"]
             prepared = nothing
             if !isnothing(pending_synthesis) && istaskdone(pending_synthesis.task)
@@ -1729,7 +1730,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                         input=Base.structdiff(prepared,(;job=nothing))))
                     inflight = job
                 else
+                    execution_stage!("learning_wait")
                     status = wait_worker(job.job,store_path(rec.store))
+                    execution_stage!("learning_publication")
                     collect_online_job!(knowledge,config,rec,job,status,publications,program_jobs,completed_cohorts;
                         live_agenda=relations)
                 end

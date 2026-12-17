@@ -1505,6 +1505,33 @@ def guard_method_source(row, defs, read_guard, receipt, methods):
     return row_ref, source, [dict(use, root=1)] if use else []
 
 
+def construction_path(method, selected):
+    """Resolve only the branch named by this use, including legacy first-path uses."""
+    if method["id"] not in selected:
+        return method
+    ref = method["id"]
+    for path in method.get("support_paths", ()):
+        if digest([ref, path["sources"]]) == selected[ref]:
+            return path
+    raise ValueError("Unpublished construction method support")
+
+
+def construction_derivations(published):
+    primary = dict(published)
+    paths = primary.pop("support_paths", None)
+    yield primary
+    if "support_paths" not in published:
+        return
+    if not isinstance(paths, list) or not paths:
+        raise ValueError("Empty construction proofs")
+    fields = {"sources", "reads", "questions", "bindings", "repair"}
+    program = {k: v for k, v in primary.items() if k not in fields}
+    for path in paths:
+        if not isinstance(path, dict) or set(path) - fields or not {"sources", "reads", "questions"} <= path.keys():
+            raise ValueError("Construction proof changed its program or omitted sources")
+        yield {**program, **path}
+
+
 def verify_construction_methods(record, defs, *, read_guard=None, receipt=None):
     from scripts.v14_public_validation import typed_publication_training_reads
 
@@ -1512,14 +1539,14 @@ def verify_construction_methods(record, defs, *, read_guard=None, receipt=None):
     if not methods and not any("method_applications" in row.get("typed_evidence", {}) or
                                "guard_method_application" in row for row in rows):
         return
-    guarded_sources = {s["row"] for m in methods if m["header"].startswith("guard_") for s in m["sources"]}
+    guarded_sources = set()
     operators = {op["symbol"]: op for op in record["signature"]["operators"]}
     operators.update({ref: dict(inputs=d["parameter_sorts"], output=d["result_sort"]) for ref, d in defs.items()})
     columns = {s["id"]: s["descriptor"]["columns"] for s in record["signature"]["sorts"]
                if s.get("descriptor", {}).get("kind") == "relation"}
     pending = defaultdict(list)
     claimed = set()
-    for method in methods:
+    for ordinal, method in (pair for m in methods for pair in enumerate(construction_derivations(m))):
         if len(method["sources"]) != 2:
             raise ValueError("Construction method needs two source traces")
         for origin in method["sources"]:
@@ -1527,7 +1554,9 @@ def verify_construction_methods(record, defs, *, read_guard=None, receipt=None):
             if key in claimed:
                 raise ValueError("A construction trace contributes savings to two methods")
             claimed.add(key)
-        pending[method["sources"][-1]["row"]].append(method)
+            if method["header"].startswith("guard_"):
+                guarded_sources.add(origin["row"])
+        pending[method["sources"][-1]["row"]].append((ordinal, method))
     revealed, sources, checked_domains = {}, {}, set()
 
     def ports(name):
@@ -1620,13 +1649,18 @@ def verify_construction_methods(record, defs, *, read_guard=None, receipt=None):
             row_ref = digest([row["stable_id"], proof["question"], proof["evidence_ref"], proof.get("catalog"),
                               proof["structure"].get("role_layout"), uses])
         header, question, reads, wires = (source[k] for k in ("header", "question", "reads", "wires"))
-        traces, replaced = wires.copy(), set()
+        traces, replaced, supports = wires.copy(), set(), {}
         for use in uses:
             root = use["root"] - 1
             deps = construction_method_references(use["term"])
+            selected = use.get("supports", {})
+            if "supports" in use and (not isinstance(selected, dict) or not selected or set(selected) - deps
+                                      or header.startswith("guard_")):
+                raise ValueError("Construction proof changed its applied method")
+            supports[root] = {ref: construction_path(revealed[ref], selected) for ref in deps}
             if (type(use["root"]) is not int or not 0 <= root < len(wires) or root in replaced or not deps
-                    or any(question in revealed[ref]["questions"] or reads.intersection(revealed[ref]["reads"])
-                           for ref in deps)
+                    or any(question in path["questions"] or reads.intersection(path["reads"])
+                           for ref in deps for path in (revealed[ref], *revealed[ref].get("support_paths", ())))
                     or expand(use["term"], header) != wires[root]):
                 raise ValueError("Construction method used its own sources or changed the actual query")
             if header.startswith("guard_") and use["reads"] != sorted({r for ref in deps for r in revealed[ref]["reads"]}):
@@ -1648,15 +1682,16 @@ def verify_construction_methods(record, defs, *, read_guard=None, receipt=None):
                     raise ValueError("Guard method changed the transfer credit of its first producer")
             traces[root] = use["term"]
             replaced.add(root)
-        sources[row_ref] = dict(source, traces=traces)
-        for method in pending.pop(row_ref, ()):
+        sources[row_ref] = dict(source, traces=traces, supports=supports)
+        for ordinal, method in pending.pop(row_ref, ()):
             body, params = method["body"], method["parameters"]
             identity = "method_" + digest([method["header"], method["result"], params, body])
-            if identity != method["id"] or identity in revealed or not params:
+            previous = revealed.get(identity)
+            if (identity != method["id"] or not params or
+                    ordinal != (1 + len(previous.get("support_paths", ())) if previous else 0)):
                 raise ValueError("Construction method identity changed")
-            parents = [revealed[ref] for ref in construction_method_references(body)]
-            required_reads = {r for parent in parents for r in parent["reads"]}
-            questions = {q for parent in parents for q in parent["questions"]}
+            parents = construction_method_references(body)
+            required_reads, questions = set(), set()
             samples, refits, bound = [], [], []
             for origin in method["sources"]:
                 source = sources[origin["row"]]
@@ -1667,6 +1702,10 @@ def verify_construction_methods(record, defs, *, read_guard=None, receipt=None):
                                          or source["question"] == samples[0]["question"]))):
                     raise ValueError("Construction method lacks independent compatible sources")
                 trace = source["traces"][port]
+                for parent in parents:
+                    chosen = source["supports"][port][parent]
+                    required_reads.update(chosen["reads"])
+                    questions.update(chosen["questions"])
                 operators_bound = fit(body, trace, params)
                 if expand(body, header, operators_bound) != source["wires"][port]:
                     raise ValueError("Construction method fails ordinary source reconstruction")
@@ -1693,7 +1732,15 @@ def verify_construction_methods(record, defs, *, read_guard=None, receipt=None):
                     or header.startswith("guard_") and method.get("bindings") != bound
                     or not repair and encoded >= sum(map(length, refits))):
                 raise ValueError("Construction method changed its shared bindings, evidence, or cost")
-            revealed[identity] = method
+            if not ordinal:
+                revealed[identity] = method
+            else:
+                earlier = [previous, *previous.get("support_paths", ())]
+                if (not required_reads or ("repair" in previous) != ("repair" in method)
+                        or any(required_reads.intersection(p["reads"]) or questions.intersection(p["questions"])
+                               for p in earlier)):
+                    raise ValueError("Construction method reused a dependent support")
+                previous.setdefault("support_paths", []).append(method)
     if pending:
         raise ValueError("Construction method lacks its original published source traces")
 

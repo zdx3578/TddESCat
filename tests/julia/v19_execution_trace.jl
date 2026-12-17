@@ -16,6 +16,7 @@ using Test,TddESCat
             term=t.ScalarProgram(4)
             @test f.claims[(term,())].answers==Dict("a"=>:positive,"b"=>:counterexample)
             @test f.claims[(term,())].answers!==f.claims[(t.ScalarProgram(0),())].answers
+            @test all(i->i.term!=term,t.numeric_successors(f,state(0),0))
             @test any(i->i.term==term && i.value==2,t.numeric_successors(f,state(0),1))
             t.observe_numeric!(f,"c",1,1,state(0))
             @test f.claims[(term,(("x",0),))].answers["c"]==:counterexample

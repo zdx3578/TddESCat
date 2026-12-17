@@ -48,10 +48,38 @@ def window_request_report(windows):
         return None
     observed = [r["feedback"] for r in promoted.values() if "feedback" in r]
     selected = [r for r in observed if r["status"] in ("construction_slice_reordered", "ordinary_slice_already_due")]
+    # The independently reconstructed queue establishes opportunity. A
+    # summary saying "reordered" alone cannot establish its denominator.
+    due = {}
+    for w in windows:
+        for read in (w.get("runtime_diagnosis") or {}).get("consumers", ()):
+            key = read.get("id")
+            if key not in promoted or read.get("owner", "construction") != "construction":
+                continue
+            if read.get("status") not in ("ordinary_slice_already_due", "construction_slice_reordered"):
+                continue
+            if not read.get("candidates") or read.get("selected") not in read["candidates"]:
+                continue
+            if key in due or read.get("window") != promoted[key]["window"] or not read.get("event"):
+                raise ValueError("Duplicate or out-of-scope promotion opportunity")
+            due[key] = read
+    returned = applied = 0
+    for key, read in due.items():
+        response = promoted[key].get("feedback")
+        if response is None:
+            continue
+        if any(response[k] != read[k] for k in ("status", "event", "window")):
+            raise ValueError("Promotion returned a different opportunity")
+        returned += 1
+        applied += read["status"] == "construction_slice_reordered"
     return dict(revisions=rows, settled_by_owner=dict(totals), promotions=list(promoted.values()),
                 unique_promoted=len(promoted), reported_back=len(observed), selected_slices=len(selected),
                 changed_slices=sum(r["status"] == "construction_slice_reordered" for r in selected),
-                promotion_completion=None)
+                promotion_completion=returned / len(due) if due else None,
+                due_with_opportunity=len(due), awaiting_feedback=len(due)-returned,
+                no_verified_opportunity=len(promoted)-len(due),
+                adopted=applied, awaiting_matched_comparison=applied, improvement_rate=None,
+                opportunity_events={k: v["event"] for k, v in due.items()})
 
 
 def retry_priority_comparison(arb):

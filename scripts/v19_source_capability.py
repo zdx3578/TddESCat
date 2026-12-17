@@ -124,6 +124,7 @@ def review_source_capability(public: Path, *, legacy=False):
             check = expand_effect_verdicts(check, declared, evidence["decision_sha256"])
             result = check_source_capability(version, groups, event, dict(decision, effect_declarations=declared), check)
         actual, broad, projected, unresolved, changes = (Counter() for _ in range(5))
+        with_output = with_origin = 0
         projections, cache = {}, {}
         unknown_sets, direct_sets = set(), set()
 
@@ -134,6 +135,10 @@ def review_source_capability(public: Path, *, legacy=False):
             return cache[identity]
 
         for q, _, origins in readers(public, action, decision, projections=projections):
+            # A separated declaration alone does not trigger a control
+            # reader. Count its frozen prerequisites independently of uses.
+            with_output += bool(q.get("output_reads"))
+            with_origin += q.get("qualification_origin") is not None
             refs = frozenset(q["reads"])
             direct_sets.add(refs)
             proof = classify(refs)
@@ -155,10 +160,12 @@ def review_source_capability(public: Path, *, legacy=False):
             raise ValueError("Reported source pressure differs from independent per-claim replay")
         rows.append(dict(step=i, event=event, group=groups[event], ordinary=result, actual=dict(actual),
                          before_projection=dict(broad), projected=dict(projected), transitions=dict(changes),
+                         declarations_with_output_reads=with_output, declarations_with_qualification_origin=with_origin,
                          unknown_origins=dict(unresolved), read_sets=len(direct_sets), unknown_sets=len(unknown_sets)))
     totals = {k: dict(sum((Counter(r[k]) for r in rows), Counter()))
               for k in ("actual", "before_projection", "projected", "transitions", "unknown_origins")}
-    totals.update({k: sum(r[k] for r in rows) for k in ("read_sets", "unknown_sets")})
+    totals.update({k: sum(r[k] for r in rows) for k in (
+        "read_sets", "unknown_sets", "declarations_with_output_reads", "declarations_with_qualification_origin")})
     if version:
         totals["ordinary"] = {k: sum(r["ordinary"][k] for r in rows) for k in
                               ("requests", "executions", "constructions", "eligibility", "shared_eligibility",

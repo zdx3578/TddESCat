@@ -18,6 +18,7 @@ if __name__ == "__main__":
     sys.path[:0] = [str(repository / "python/src"), str(repository)]
 
 from tddesc_tools.deep_review import coverage, inspect
+from tddesc_tools.execution_pressure import PhaseReader, investigations
 from tddesc_tools.resource_watch import checkpoint_reviews
 from tddesc_tools.window_observer import WINDOW_SIZE, receipt_paths
 
@@ -92,6 +93,9 @@ class ReviewService:
         self.restarts = Counter()
         self.failures = set()
         self.high = 0
+        self.phases = PhaseReader(public)
+        self.review_ns = {}
+        self.previous_focus = {}
 
     def log(self, kind, **details):
         self.stream.write(json.dumps(dict(kind=kind, time_ns=time_ns(), elapsed_seconds=monotonic()-self.start,
@@ -229,6 +233,8 @@ class ReviewService:
         count, cpu, elapsed = self.service.get(task["kind"], (0, 0., 0.))
         self.service[task["kind"]] = (count+1, cpu+receipt["cpu"], elapsed+receipt["elapsed"])
         if not stale:
+            if not repeat:
+                self.review_ns[key] = round(receipt["elapsed"]*1e9)
             if original is not None and original != result:
                 self.log("reopened", obligation=key, previous=original, current=result)
                 if {original["status"], result["status"]} == {"verified", "violated"}:
@@ -239,8 +245,43 @@ class ReviewService:
             if not repeat and task["kind"] == "settlement":
                 self.route(task, result)
             if task["kind"] == "window":
-                self.log("window", **self.window(task["start"], task["end"]))
+                snapshot = self.window(task["start"], task["end"])
+                self.log("window", **snapshot)
+                if not repeat and result["status"] == "verified":
+                    self.schedule_review(task, snapshot)
+
         state["active"] = None
+
+    def schedule_review(self, task, snapshot):
+        events = task["events"]
+        try:
+            profile = self.phases.window([e.rsplit("-", 1)[1] for e in events])
+        except (ValueError, KeyError, IndexError, TypeError, OSError) as exc:
+            self.log("execution_gap", manifest=task["manifest"], detail=str(exc))
+            return
+        wall = sum(self.review_ns.get(k+"/"+e, 0) for e in events for k in ("settlement", "dispatch"))
+        wall += self.review_ns.get(f"window/{task['start']}/{task['end']}", 0)
+        observations = [self.results.get("settlement/"+e, {}) for e in events]
+        targets = investigations(profile, observations, wall)
+        focus = {r["kind"]:r["source"] for r in targets}
+        # Change the next periodic verification only. Never displace a
+        # first check, resequence gameplay, or rotate an unresolved item.
+        selected = None
+        if (not snapshot["pending"] and self.rotation and focus != self.previous_focus
+                and not profile["missing_commands"]):
+            stage = focus.get("stage")
+            largest = max(events, key=lambda e: self.phases.stages[
+                self.phases.commands[e.rsplit("-", 1)[1]]][stage])
+            prefix = "dispatch" if stage in ("public_roundtrip", "verify_ticket") else "settlement"
+            selected = prefix+"/"+largest
+            if selected in self.rotation:
+                self.rotation.remove(selected)
+                self.rotation.appendleft(selected)
+            else:
+                selected = None
+        self.log("computation_window", manifest=task["manifest"], evidence=profile, due_recheck=selected,
+                 targets=targets, previous=self.previous_focus, method=snapshot.get("reader"))
+        self.previous_focus = focus
 
     def window(self, start, end):
         refs = self.actions[start-1:end]
@@ -253,6 +294,7 @@ class ReviewService:
         settlements = [outcomes.get("settlement/"+e, {}) for e in refs]
         answers = sum((Counter(row.get("reported_answers", {})) for row in settlements), Counter())
         return dict(start=start, end=end, events=refs, pending=pending, structural_checks=status,
+                    reader=record.get("reader"),
                     reported_world_answers=dict(answers), residual_checks=record.get("residuals"),
                     pending_requests=record.get("pending_requests"), record=record.get("record"),
                     independent_model_review="awaiting_terminal_audit", control_success=None)

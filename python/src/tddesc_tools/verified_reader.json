@@ -1,0 +1,233 @@
+{
+  "rule": {
+    "version": 1,
+    "arity": 3,
+    "outputs": 3,
+    "reads": [
+      0
+    ],
+    "projections": [
+      [
+        1,
+        1
+      ],
+      [
+        2,
+        2
+      ]
+    ],
+    "attempts": [
+      {
+        "problem": "response_size",
+        "projection": [],
+        "work": 1,
+        "conflict": [
+          0,
+          1,
+          1
+        ]
+      },
+      {
+        "problem": "type_count",
+        "projection": [],
+        "work": 1,
+        "conflict": [
+          0,
+          1,
+          1
+        ]
+      },
+      {
+        "problem": "response_size",
+        "projection": [
+          [
+            1,
+            1
+          ]
+        ],
+        "work": 1,
+        "conflict": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "problem": "type_count",
+        "projection": [
+          [
+            1,
+            1
+          ]
+        ],
+        "work": 1,
+        "conflict": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "problem": "response_size",
+        "projection": [
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            2
+          ]
+        ],
+        "work": 7,
+        "conflict": null
+      },
+      {
+        "problem": "type_count",
+        "projection": [
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            2
+          ]
+        ],
+        "work": 6,
+        "conflict": null
+      }
+    ],
+    "failures": [
+      {
+        "family": "response_size",
+        "witness": "3378c95181ef81bd169e498075a3e4ef17452d2c96f2fcbe2bafc1353cd0293e",
+        "output": 1
+      },
+      {
+        "family": "type_count",
+        "witness": "2570ae747faadfaeba5550c23523a158e4f5d0a48b1bd8fd45171741ff3e78e6",
+        "output": 1
+      },
+      {
+        "family": "response_size",
+        "witness": "3378c95181ef81bd169e498075a3e4ef17452d2c96f2fcbe2bafc1353cd0293e",
+        "output": 2
+      },
+      {
+        "family": "type_count",
+        "witness": "2570ae747faadfaeba5550c23523a158e4f5d0a48b1bd8fd45171741ff3e78e6",
+        "output": 2
+      }
+    ],
+    "training": [
+      {
+        "family": "response_size",
+        "ancestors": [
+          "e-808917b89f9928bc-c000000002",
+          "e-808917b89f9928bc-c000000003",
+          "e-808917b89f9928bc-c000000004",
+          "e-808917b89f9928bc-c000000005",
+          "e-808917b89f9928bc-c000000006",
+          "e-808917b89f9928bc-c000000007",
+          "e-808917b89f9928bc-c000000008",
+          "e-808917b89f9928bc-c000000009",
+          "e-808917b89f9928bc-c000000010",
+          "e-808917b89f9928bc-c000000011",
+          "e-808917b89f9928bc-c000000012",
+          "e-808917b89f9928bc-c000000013",
+          "e-808917b89f9928bc-c000000014",
+          "e-808917b89f9928bc-c000000015",
+          "e-808917b89f9928bc-c000000016",
+          "e-808917b89f9928bc-c000000017",
+          "e-808917b89f9928bc-c000000018"
+        ],
+        "evidence": "20b7878ce75c457e670b630b3d788c4f2608d78f5fcd538699654eea6a485e91"
+      },
+      {
+        "family": "type_count",
+        "ancestors": [
+          "e-1e2e2824a03ee82e-c000000002",
+          "e-1e2e2824a03ee82e-c000000003",
+          "e-1e2e2824a03ee82e-c000000004",
+          "e-1e2e2824a03ee82e-c000000005",
+          "e-1e2e2824a03ee82e-c000000006",
+          "e-1e2e2824a03ee82e-c000000007"
+        ],
+        "evidence": "f0f83c4da391f497494a63a278b14fcab8c904a038a32d4bbd58479a226d5f91"
+      }
+    ]
+  },
+  "selection": {
+    "stages": {
+      "original": {
+        "key": [
+          0,
+          1
+        ],
+        "evaluations": 5,
+        "search_work": 6,
+        "rejected": [
+          {
+            "columns": [
+              0
+            ],
+            "witness": [
+              0,
+              1,
+              1
+            ]
+          }
+        ],
+        "reduced": false
+      },
+      "order_only": {
+        "key": [
+          0,
+          2
+        ],
+        "evaluations": 5,
+        "search_work": 6,
+        "rejected": [
+          {
+            "columns": [
+              0
+            ],
+            "witness": [
+              0,
+              1,
+              1
+            ]
+          }
+        ],
+        "reduced": false
+      },
+      "revised_generator": {
+        "key": [
+          0
+        ],
+        "evaluations": 2,
+        "search_work": 2,
+        "rejected": [],
+        "reduced": true
+      },
+      "pure_key_only": {
+        "conflict": [
+          0,
+          1,
+          1
+        ],
+        "evaluations": 1
+      }
+    },
+    "family": "response_fields",
+    "count": 5,
+    "ancestors": [
+      "e-a35d20c3be157d5c-c000000002",
+      "e-a35d20c3be157d5c-c000000003"
+    ],
+    "evidence": "e322cc8cf94ca71ab661c3abef0d61f322b931b283f62cc8f4ac4d079b3e90ef",
+    "passed": true
+  },
+  "version": "2a233524fb977de5651e359eb2df400be50ecd988709ad7fc177174a0944c579"
+}

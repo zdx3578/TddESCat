@@ -6329,7 +6329,7 @@ def checked_rebound_response(contract,row,event,prior,response,receipt,predictio
 
 
 def output_observation_proofs(public, *, evidence=None, methods=()):
-    from tests.bench.v14_numeric_process import construction_method_references, construction_publication
+    from tests.bench.v14_numeric_process import construction_method_references, construction_path, construction_publication
 
     @lru_cache(maxsize=1)
     def records():
@@ -6358,7 +6358,9 @@ def output_observation_proofs(public, *, evidence=None, methods=()):
                    for ref in construction_method_references(use["term"])}
         if not invoked <= available.keys():
             raise ValueError("Query used a construction method outside its frozen publication")
-        return {read for ref in invoked for read in available[ref]["reads"]}
+        return {read for use in proof.get("method_applications", ())
+                for ref in construction_method_references(use["term"])
+                for read in construction_path(available[ref], use.get("supports", {}))["reads"]}
 
     lookup.method_reads = method_reads
     lookup.has_methods = lambda: bool(records()[2])

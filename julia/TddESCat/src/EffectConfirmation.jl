@@ -456,6 +456,13 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
         return (;status=:scene_boundary,reason=boundary.reason,seed=isnothing(prior) ? nothing : prior.reads[2],
             event=ref,actual,local_checks)
     end
+    # The same isolation rule as observe_effect_confirmation!: a visible
+    # change is still evidence, but no repeat group can ever consume it.
+    if next.action["id"]==7
+        isnothing(memory.pending) && isnothing(proposal) && isnothing(conditional) ||
+            error("An isolated intervention entered a response study")
+        return (;status=:isolated_observation,event=ref,actual,local_checks)
+    end
     conditional_result = if !isnothing(conditional)
         check = compare_response(conditional.expected,actual)
         if check ∉ (:same_at_origin,:same_no_change,:unresolved)

@@ -42,6 +42,19 @@ class FeedbackTest(unittest.TestCase):
         self.assertEqual([both[k] for k in ("unique_promoted", "reported_back", "selected_slices", "changed_slices")],
                          [3, 3, 2, 1])
         self.assertIsNone(both["promotion_completion"])
+        complete = copy.deepcopy(second)
+        observations = [dict(item, candidates=["q"], selected="q") for item in (a, b)]
+        complete["runtime_diagnosis"]["consumers"] = observations
+        verified = window_request_report([first, complete])
+        self.assertEqual(verified["promotion_completion"], 1)
+        self.assertEqual(verified["due_with_opportunity"], 2)
+        self.assertEqual(verified["awaiting_matched_comparison"], 1)
+        self.assertIsNone(verified["improvement_rate"])
+        complete["runtime_diagnosis"]["revisions"][0]["scheduling"]["settled"] = [a]
+        self.assertEqual(window_request_report([first, complete])["promotion_completion"], 0.5)
+        observations.append(observations[0])
+        with self.assertRaises(ValueError):
+            window_request_report([first, complete])
         for broken in (dict(a, window="other"), dict(a, owner="history"), dict(a, event=None)):
             other = copy.deepcopy(second)
             other["runtime_diagnosis"]["revisions"][0]["scheduling"]["settled"][0] = broken

@@ -316,6 +316,17 @@ def audit(public, *, require_complete=False, reconstruct_confidence=False):
             previous = ref, obs
             continue
         require(isinstance(result, dict) and bool(result), f"Invalid comparison feedback {ref}")
+        if result.get("status") == "isolated_observation":
+            actual = pixel_response(before, obs)
+            require(action == (7,) and trial is None and repeat is None and pending is None
+                    and not decision.get("controlled_response") and not checks.get("repeat_confirmation")
+                    and result.get("event") == ref and all(k in result["actual"] and
+                    result["actual"][k] == v for k, v in actual.items()),
+                    f"Wrong isolated observation {ref}")
+            counters["isolated_observations"] = counters.get("isolated_observations", 0) + 1
+            processed.add(ref)
+            previous = ref, obs
+            continue
         if result.get("status") == "confirmation_without_study":
             if dynamic and repeat and repeat.get("mode")=="revisit":
                 origin = repeat["origin"]
