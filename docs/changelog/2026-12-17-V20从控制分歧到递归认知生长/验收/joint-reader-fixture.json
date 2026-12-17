@@ -1,0 +1,135 @@
+{
+  "scope": "synthetic_julia_receipts_and_python_recheck",
+  "source": "tests/julia/v20_joint_role_methods.jl",
+  "source_sha256": "1e3d65ed1de34bc3fc625d82b86c37ae4d12c69700cdb9fd257abc4e9985406a",
+  "fixture": "v20-joint-reader/joint-cases.json",
+  "fixture_sha256": "1a4f16bf375f2a3a2c61388c80bd987d7ef30f86f195a5ea4102db618b16bfc2",
+  "steps": [
+    {
+      "case": 1,
+      "phase": "induction",
+      "status": "missing_origin",
+      "definition": null,
+      "actual": true,
+      "primary": null,
+      "changed": null
+    },
+    {
+      "case": 2,
+      "phase": "induction",
+      "status": "unread",
+      "definition": null,
+      "actual": null,
+      "primary": null,
+      "changed": null
+    },
+    {
+      "case": 3,
+      "phase": "induction",
+      "status": "unread",
+      "definition": null,
+      "actual": null,
+      "primary": null,
+      "changed": null
+    },
+    {
+      "case": 4,
+      "phase": "induction",
+      "status": "needs_independent_repair",
+      "definition": null,
+      "actual": true,
+      "primary": null,
+      "changed": null
+    },
+    {
+      "case": 5,
+      "phase": "induction",
+      "status": "needs_independent_repair",
+      "definition": null,
+      "actual": false,
+      "primary": null,
+      "changed": null
+    },
+    {
+      "case": 6,
+      "phase": "induction",
+      "status": "needs_independent_repair",
+      "definition": null,
+      "actual": true,
+      "primary": null,
+      "changed": null
+    },
+    {
+      "case": 7,
+      "phase": "induction",
+      "status": "generated",
+      "definition": null,
+      "actual": false,
+      "primary": null,
+      "changed": null
+    },
+    {
+      "case": 8,
+      "phase": "selection",
+      "status": "shared_ancestor",
+      "definition": "b0025a7677f804a4b8ea5da7c8442af0ef6dbb5d7324d102e6974c6ec06191d1",
+      "actual": false,
+      "primary": null,
+      "changed": null
+    },
+    {
+      "case": 9,
+      "phase": "selection",
+      "status": "selected",
+      "definition": "b0025a7677f804a4b8ea5da7c8442af0ef6dbb5d7324d102e6974c6ec06191d1",
+      "actual": true,
+      "primary": null,
+      "changed": null
+    },
+    {
+      "case": 10,
+      "phase": "holdout",
+      "status": "needs_opposite_holdout",
+      "definition": "b0025a7677f804a4b8ea5da7c8442af0ef6dbb5d7324d102e6974c6ec06191d1",
+      "actual": true,
+      "primary": null,
+      "changed": null
+    },
+    {
+      "case": 11,
+      "phase": "holdout",
+      "status": "certified",
+      "definition": "b0025a7677f804a4b8ea5da7c8442af0ef6dbb5d7324d102e6974c6ec06191d1",
+      "actual": false,
+      "primary": null,
+      "changed": null
+    },
+    {
+      "case": 12,
+      "phase": "ordinary",
+      "status": "supported",
+      "definition": "b0025a7677f804a4b8ea5da7c8442af0ef6dbb5d7324d102e6974c6ec06191d1",
+      "actual": true,
+      "primary": true,
+      "changed": true
+    },
+    {
+      "case": 13,
+      "phase": "ordinary",
+      "status": "refuted",
+      "definition": "b0025a7677f804a4b8ea5da7c8442af0ef6dbb5d7324d102e6974c6ec06191d1",
+      "actual": false,
+      "primary": true,
+      "changed": true
+    },
+    {
+      "case": 14,
+      "phase": "selection",
+      "status": "selected",
+      "definition": "259b5feddea1374001ac6f301a34354b71285de71724840b066f0250f7ec68a9",
+      "actual": true,
+      "primary": null,
+      "changed": null
+    }
+  ]
+}

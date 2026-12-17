@@ -1,0 +1,134 @@
+{
+  "log_sha256": "4eaccfe927401fb88c415a724db82b4c038ff82def9026cfe1a128c7725ca25d",
+  "prior_log_sha256": "43e1a2c0b6e4ee44fdd9ca5cb25eb2cc91aba328ef95f9e99abf09e20e028178",
+  "sources": [
+    {
+      "commit": "69761568b1e2ddf6f4c27bbc008929e5c7c5440b",
+      "competing_rows": 35,
+      "episodes": 3,
+      "families": {
+        "e7f7fc07f31e3620bd63677c83f617629c0f31e17f7e0ed03b4cd84a005409eb": [
+          [
+            5,
+            6
+          ],
+          [
+            7,
+            8
+          ]
+        ]
+      },
+      "inputs": 9,
+      "n": 9,
+      "primary_rebuild_verified": true,
+      "prior_mismatches": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "programs": "40d6ca047c386c7aa41e6e05c4eae72ce30c1943ec130fae12241a285647ad6e",
+      "source": "/home/zdx/github/VSAHDC/.runtime/TddESCat/v19-reflect-20261217-1403/sealed-1507/ls20-9607627b"
+    },
+    {
+      "commit": "69761568b1e2ddf6f4c27bbc008929e5c7c5440b",
+      "competing_rows": 83,
+      "episodes": 12,
+      "families": {
+        "0025a412ec87ff271b8409ef62d92dbcfad6df4737a1e8852891c6e048e75ea9": [
+          [
+            4,
+            5,
+            6
+          ],
+          [
+            21,
+            22,
+            23
+          ]
+        ],
+        "5d8f761ade095f0ddfaf4e421568bce4cff7b55db7789c3d7b72469f0baa762e": [
+          [
+            1,
+            2
+          ],
+          [
+            10,
+            12
+          ]
+        ],
+        "91352faa241052506d12f9a06df3b6e3229844fd530744cfecf1731297467e05": [
+          [
+            2,
+            3
+          ],
+          [
+            13,
+            14
+          ]
+        ],
+        "93330ac557a2079112b123378aec513acf8d8a668b355ad80de816cea8d9b32e": [
+          [
+            4,
+            5
+          ],
+          [
+            21,
+            22
+          ]
+        ],
+        "e7f7fc07f31e3620bd63677c83f617629c0f31e17f7e0ed03b4cd84a005409eb": [
+          [
+            5,
+            6
+          ],
+          [
+            7,
+            8
+          ],
+          [
+            9,
+            10
+          ],
+          [
+            22,
+            23
+          ]
+        ]
+      },
+      "inputs": 22,
+      "n": 24,
+      "primary_rebuild_verified": true,
+      "prior_mismatches": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        12,
+        13,
+        14,
+        15,
+        16,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23
+      ],
+      "programs": "98eb860a91b7b6442b684e21b86d436b10414837fd7ab41dfa1a1ecc198c88b5",
+      "source": "/home/zdx/github/VSAHDC/.runtime/TddESCat/v19-reflect-20261217-1403/reflect-1417/ls20-9607627b"
+    }
+  ]
+}

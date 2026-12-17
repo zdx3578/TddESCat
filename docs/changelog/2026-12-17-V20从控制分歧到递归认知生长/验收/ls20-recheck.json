@@ -1,0 +1,111 @@
+{
+  "actions": 1253,
+  "advance": [
+    24,
+    126,
+    230,
+    387,
+    670,
+    791,
+    1253
+  ],
+  "budget": 2650,
+  "card_state": "WIN",
+  "clean": true,
+  "commit": "69761568b1e2ddf6f4c27bbc008929e5c7c5440b",
+  "level_actions": [
+    24,
+    102,
+    104,
+    157,
+    283,
+    121,
+    462
+  ],
+  "levels": 7,
+  "live_seconds": 293.08626127499156,
+  "log_sha256": "103a1cafca4cbde48230f57fcc0cb7de247261bf2207c2ee2f55e49dd8ada080",
+  "matching_observations": 1254,
+  "monitoring": {
+    "alert_counts": {
+      "io_accounting_scope": 3,
+      "resource_change": 36
+    },
+    "coverage": {
+      "age_seconds": 0.846759039995959,
+      "checkpoint_errors": 0,
+      "errors": 0,
+      "gaps": 0,
+      "max_observed_gap": 2.117016874020919,
+      "output_failure": null,
+      "samples": 172,
+      "status": "observed"
+    },
+    "elapsed": 342.915,
+    "interval": 2.0,
+    "log_sha256": "7324b2eb4f6e7cee7b87878ab85c18ad7e3da3f7fe20c8476c09df357aad35ed",
+    "partial": {},
+    "peaks": {
+      "host.available_bytes": 56423022592,
+      "host.free_bytes": 100962877440,
+      "host.gpu0.gpu_mib": 383,
+      "host.gpu0.gpu_percent": 1,
+      "host.rx_bps": 977205.91,
+      "host.tx_bps": 976423.96,
+      "tree.cpu_percent": 124.49,
+      "tree.read_bps": 0.0,
+      "tree.rss_bytes": 3026292736,
+      "tree.threads": 30,
+      "tree.write_bps": 1693603.21
+    },
+    "resource_sha256": "4f2946ce6383e8efb3db9c9683cf9afffbcfa98d588ca2b93877d805e152ea5c",
+    "role": "ls20-recheck",
+    "samples": 172,
+    "sampling_cpu_ns": 1989172796
+  },
+  "ordinary": 1249,
+  "protocol": "spatial_visual_levels_v3",
+  "reader_sha256": "c0798ec0572588eaecec2ceec1f0d977d46ab2cb019296d7a5611d9299cde037",
+  "receipts": {
+    "live": {
+      "card_sha256": "d457e145535e2adff1e8a6e5f660562763fac93b153e892e754d9d485921eabc",
+      "levels_completed": 7,
+      "log_sha256": "103a1cafca4cbde48230f57fcc0cb7de247261bf2207c2ee2f55e49dd8ada080",
+      "resets": 4,
+      "score": 36.47398680077044,
+      "state": "WIN",
+      "terminal_sha256": "f9dee74000bdd17cdc17c8eb6fea727b6bc0a027eb3855550c18e0614f32ca43"
+    },
+    "replay": {
+      "card_sha256": "10952419a1478dfd82e77f83682071e51cc07f98c08c204640c32e50f3e52fc9",
+      "levels_completed": 7,
+      "log_sha256": "c51b8cd12639fe0303d3adac7a3bf6cfaff3c4c384dd1432ab0f374cbd0c19e0",
+      "resets": 4,
+      "score": 36.47398680077044,
+      "state": "WIN",
+      "terminal_sha256": "a08cab2558346ccf6a002e25a217da7ad9ef56b2f0eb98ef4e0ec9069401c095"
+    }
+  },
+  "resets": 4,
+  "retry": [
+    483,
+    555,
+    955,
+    1184
+  ],
+  "runner_sha256": "a4ea552b16006a2192caea45fb1d36cfc57e40e608465da58790ee2e327e69ad",
+  "score": 36.47398680077044,
+  "solver_sha256": "5aa90f1dc5a4a60283252347d14360ecc03ecdb47e9749b903ad18b91465c477",
+  "source": {
+    "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+    "engine": "0.9.3",
+    "environment": "official_offline_http",
+    "game_id": "ls20-9607627b",
+    "game_source_sha256": "298c810da2850d557c95d92a2cbd846df29a45d7134e20888617bedf5dafcd92",
+    "metadata_sha256": "311c6ae235ec0c52127a3197800e36793092d6f5ca404f873ed04ea7a48819b5",
+    "toolkit": "0.9.10"
+  },
+  "state": "WIN",
+  "total_seconds": 342.1758136530116,
+  "win_levels": 7
+}

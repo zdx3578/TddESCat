@@ -1,0 +1,350 @@
+{
+  "jobs": [
+    {
+      "job": "httppy",
+      "log_sha256": "82b015f5c5ec64176ad14bb97958c09fe29eaeb60e5b385e54a8fe16be24c99f",
+      "monitor": {
+        "alert_counts": {
+          "io_accounting_scope": 2,
+          "resource_change": 6
+        },
+        "coverage": {
+          "age_seconds": 0.9222103510110173,
+          "checkpoint_errors": 0,
+          "errors": 0,
+          "gaps": 0,
+          "max_observed_gap": 2.0064990950049832,
+          "output_failure": null,
+          "samples": 10,
+          "status": "observed"
+        },
+        "elapsed": 18.968,
+        "interval": 2.0,
+        "log_sha256": "82b015f5c5ec64176ad14bb97958c09fe29eaeb60e5b385e54a8fe16be24c99f",
+        "partial": {},
+        "peaks": {
+          "host.available_bytes": 51235512320,
+          "host.free_bytes": 100776927232,
+          "host.gpu0.gpu_mib": 383,
+          "host.gpu0.gpu_percent": 0,
+          "host.rx_bps": 30961.7,
+          "host.tx_bps": 24981.55,
+          "tree.cpu_percent": 126.49,
+          "tree.read_bps": 0.0,
+          "tree.rss_bytes": 392929280,
+          "tree.threads": 17,
+          "tree.write_bps": 1302457.89
+        },
+        "resource_sha256": "03d5369cff2148e81da8259dbe8dd3e2d2d7c022eb9fe7d9849e2b0443d1e8db",
+        "role": "httppy",
+        "samples": 10,
+        "sampling_cpu_ns": 65089263
+      },
+      "passed": 813,
+      "skipped": 4,
+      "tests": [
+        558,
+        231,
+        28
+      ],
+      "usage_sha256": "d9ee28d2af68eb4418fc561c9aef724afe09787b22b9bf12ac7e0255f924aaca"
+    },
+    {
+      "job": "httpbuild",
+      "log_sha256": "f023e5381207592429c9b23b5426561796b863ac67482e99914536bd5840bc4b",
+      "monitor": {
+        "alert_counts": {},
+        "coverage": {
+          "age_seconds": 1.141912119986955,
+          "checkpoint_errors": 0,
+          "errors": 0,
+          "gaps": 0,
+          "max_observed_gap": 1.141912119986955,
+          "output_failure": null,
+          "samples": 1,
+          "status": "observed"
+        },
+        "elapsed": 1.186,
+        "interval": 2.0,
+        "log_sha256": "f023e5381207592429c9b23b5426561796b863ac67482e99914536bd5840bc4b",
+        "partial": {},
+        "peaks": {
+          "host.available_bytes": 50117836800,
+          "host.free_bytes": 100766236672,
+          "host.gpu0.gpu_mib": 383,
+          "host.gpu0.gpu_percent": 0,
+          "tree.rss_bytes": 4116480,
+          "tree.threads": 2
+        },
+        "resource_sha256": "3770bdfe0dfbcd761a2e273e60a8888e8511cd1c219279c961ff28324afdd664",
+        "role": "httpbuild",
+        "samples": 1,
+        "sampling_cpu_ns": 7312401
+      },
+      "usage_sha256": "7be6c2d1538d01d770185a390dd5d21a15d59127423541c12ca950fc50313ceb"
+    },
+    {
+      "assertions": 112,
+      "job": "policyfocused",
+      "log_sha256": "2bd46f11f81af122b905303d6cec6a5f87a52924437c1e7ec9b2eb028db15f68",
+      "monitor": {
+        "alert_counts": {
+          "resource_change": 5
+        },
+        "coverage": {
+          "age_seconds": 1.0510085329879075,
+          "checkpoint_errors": 0,
+          "errors": 0,
+          "gaps": 0,
+          "max_observed_gap": 2.135626076022163,
+          "output_failure": null,
+          "samples": 81,
+          "status": "observed"
+        },
+        "elapsed": 161.11,
+        "interval": 2.0,
+        "log_sha256": "2bd46f11f81af122b905303d6cec6a5f87a52924437c1e7ec9b2eb028db15f68",
+        "partial": {},
+        "peaks": {
+          "host.available_bytes": 58113167360,
+          "host.free_bytes": 101278527488,
+          "host.gpu0.gpu_mib": 383,
+          "host.gpu0.gpu_percent": 1,
+          "host.rx_bps": 238159.02,
+          "host.tx_bps": 188135.89,
+          "tree.cpu_percent": 128.49,
+          "tree.read_bps": 0.0,
+          "tree.rss_bytes": 2015916032,
+          "tree.threads": 11,
+          "tree.write_bps": 22526.64
+        },
+        "resource_sha256": "cf098a9f4be9fe5377f58791660b3ce2129a273a57985ac808d44b537b67a6fc",
+        "role": "policyfocused",
+        "samples": 81,
+        "sampling_cpu_ns": 505976353
+      },
+      "usage_sha256": "f1619f010601cb7b20990f63ba11eb53e93887e920985507075723fba5de9383"
+    },
+    {
+      "assertions": 352,
+      "job": "policyround",
+      "log_sha256": "4cd4a9b74aff1fd24b9f8112810238763250de3dcd4b121f66787e68c68f30fe",
+      "monitor": {
+        "alert_counts": {
+          "resource_change": 26
+        },
+        "coverage": {
+          "age_seconds": 0.09868120498140343,
+          "checkpoint_errors": 0,
+          "errors": 0,
+          "gaps": 0,
+          "max_observed_gap": 2.14548243599711,
+          "output_failure": null,
+          "samples": 135,
+          "status": "observed"
+        },
+        "elapsed": 268.155,
+        "interval": 2.0,
+        "log_sha256": "4cd4a9b74aff1fd24b9f8112810238763250de3dcd4b121f66787e68c68f30fe",
+        "partial": {
+          "process_tree_partial": 1,
+          "task_io_partial": 1
+        },
+        "peaks": {
+          "host.available_bytes": 57759154176,
+          "host.free_bytes": 101115801600,
+          "host.gpu0.gpu_mib": 383,
+          "host.gpu0.gpu_percent": 1,
+          "host.rx_bps": 691384.01,
+          "host.tx_bps": 694692.34,
+          "tree.cpu_percent": 128.49,
+          "tree.read_bps": 0.0,
+          "tree.rss_bytes": 2193600512,
+          "tree.threads": 12,
+          "tree.write_bps": 0.0
+        },
+        "resource_sha256": "ffee00259df367d98b123ba1f6eee61af68f68aaa0b4a5394a77a7cffe091383",
+        "role": "policyround",
+        "samples": 135,
+        "sampling_cpu_ns": 812400398
+      },
+      "usage_sha256": "3ee9070187ce822e34b94a140c67291978771b29d7fe2331efdd0f6f824e9f83"
+    },
+    {
+      "assertions": 129,
+      "job": "reboundfinal",
+      "log_sha256": "864ab0fa7cc85e73906a0b6fd6f0db00d938a1d8079377fe35d7b47bbddd8b5d",
+      "monitor": {
+        "alert_counts": {
+          "resource_change": 12
+        },
+        "coverage": {
+          "age_seconds": 0.3073736339865718,
+          "checkpoint_errors": 0,
+          "errors": 0,
+          "gaps": 0,
+          "max_observed_gap": 2.0306304869882297,
+          "output_failure": null,
+          "samples": 92,
+          "status": "observed"
+        },
+        "elapsed": 182.369,
+        "interval": 2.0,
+        "log_sha256": "864ab0fa7cc85e73906a0b6fd6f0db00d938a1d8079377fe35d7b47bbddd8b5d",
+        "partial": {},
+        "peaks": {
+          "host.available_bytes": 48457318400,
+          "host.free_bytes": 100882984960,
+          "host.gpu0.gpu_mib": 383,
+          "host.gpu0.gpu_percent": 0,
+          "host.rx_bps": 910087.13,
+          "host.tx_bps": 909435.67,
+          "tree.cpu_percent": 116.99,
+          "tree.read_bps": 0.0,
+          "tree.rss_bytes": 1884209152,
+          "tree.threads": 11,
+          "tree.write_bps": 0.0
+        },
+        "resource_sha256": "5a6026c7039a84fcd42fd0eef2443b8ead203c17a9e30fea473d849badc3c9cf",
+        "role": "reboundfinal",
+        "samples": 92,
+        "sampling_cpu_ns": 568586770
+      },
+      "usage_sha256": "b1cf0d7b9418673f32dbf31f7c8a5232ce423bb60dedf99178db6a6bf1b14af0"
+    },
+    {
+      "job": "policyhttpfinal",
+      "log_sha256": "f418c228673084d05cdb46c11322091024148dc7d4a03fe3ee3023491ad7784e",
+      "monitor": {
+        "alert_counts": {
+          "resource_change": 8
+        },
+        "coverage": {
+          "age_seconds": 1.4173793410009239,
+          "checkpoint_errors": 0,
+          "errors": 0,
+          "gaps": 0,
+          "max_observed_gap": 2.0274657940026373,
+          "output_failure": null,
+          "samples": 95,
+          "status": "observed"
+        },
+        "elapsed": 189.489,
+        "interval": 2.0,
+        "log_sha256": "f418c228673084d05cdb46c11322091024148dc7d4a03fe3ee3023491ad7784e",
+        "partial": {
+          "process_tree_partial": 2,
+          "task_io_partial": 2
+        },
+        "peaks": {
+          "host.available_bytes": 54382481408,
+          "host.free_bytes": 100782047232,
+          "host.gpu0.gpu_mib": 383,
+          "host.gpu0.gpu_percent": 0,
+          "host.rx_bps": 229376.37,
+          "host.tx_bps": 130985.07,
+          "tree.cpu_percent": 543.47,
+          "tree.read_bps": 28670.65,
+          "tree.rss_bytes": 12053504000,
+          "tree.threads": 73,
+          "tree.write_bps": 325607.98
+        },
+        "resource_sha256": "2ed6a2abd55786d13614f743b565e9f437449386d99ff24aad1ea86fdc9ef97b",
+        "role": "policyhttpfinal",
+        "samples": 95,
+        "sampling_cpu_ns": 2614483542
+      },
+      "usage_sha256": "dd3dd90b9e54733c89bc08150102b02e516e38dcc4a25d58715b29520bc4d8c6"
+    },
+    {
+      "assertions": 23848,
+      "job": "afterpolicy",
+      "log_sha256": "d4db7ebf8b7b49d06e74fcffd1c0fd1947bdf39f06b9d510f1368a5c5723d747",
+      "monitor": {
+        "alert_counts": {
+          "resource_change": 41
+        },
+        "coverage": {
+          "age_seconds": 0.0837366719788406,
+          "checkpoint_errors": 0,
+          "errors": 0,
+          "gaps": 0,
+          "max_observed_gap": 2.1392575789941475,
+          "output_failure": null,
+          "samples": 403,
+          "status": "observed"
+        },
+        "elapsed": 804.183,
+        "interval": 2.0,
+        "log_sha256": "d4db7ebf8b7b49d06e74fcffd1c0fd1947bdf39f06b9d510f1368a5c5723d747",
+        "partial": {
+          "process_tree_partial": 1,
+          "task_io_partial": 1
+        },
+        "peaks": {
+          "host.available_bytes": 57099403264,
+          "host.free_bytes": 100962938880,
+          "host.gpu0.gpu_mib": 383,
+          "host.gpu0.gpu_percent": 1,
+          "host.rx_bps": 1020813.15,
+          "host.tx_bps": 1020092.69,
+          "tree.cpu_percent": 128.99,
+          "tree.read_bps": 0.0,
+          "tree.rss_bytes": 2654089216,
+          "tree.threads": 12,
+          "tree.write_bps": 253935.41
+        },
+        "resource_sha256": "3232cc1fbe0722b3084b8bac5e0a8d61da10925f904e77296e6f4bf38ec0e799",
+        "role": "afterpolicy",
+        "samples": 403,
+        "sampling_cpu_ns": 2374349450
+      },
+      "usage_sha256": "411bb6835aed279d194300c726e8850f93a8c25065ce5690511e6220db7bf6c0"
+    }
+  ],
+  "julia_build": "69761568b1e2ddf6f4c27bbc008929e5c7c5440b",
+  "overlap": true,
+  "synthetic_http": [
+    {
+      "assertions": 61,
+      "mode": "outcome-policy",
+      "receipts": 18,
+      "solver_log": "be0870651a1f032698164f8c5578596b5d216449a72c274f50eae42ca01d4c1f",
+      "state": "WIN",
+      "verified": "8126242fab4daea4712385dd8f3df43a0760cccb5e8fbc44d11c1b3024ab4f62"
+    },
+    {
+      "assertions": 61,
+      "mode": "outcome-policy-failure",
+      "receipts": 18,
+      "solver_log": "173980fb857839cccfd9ca422176747c2a85ef63e2e9ebb16e5e9871ab494973",
+      "state": "GAME_OVER",
+      "verified": "0df659a786784f2855409e20fe63663b18fcc16cac1c83f8dca1c0d25cfa6312"
+    },
+    {
+      "assertions": 30,
+      "mode": "outcome-availability-policy",
+      "receipts": 7,
+      "solver_log": "c407e09dd9c14ffe2da6459aebb7a49991e94e3d4e979b2a7ba9b995786f8c61",
+      "state": "WIN",
+      "verified": "9c34365f13992d0b630e89e27f0e7b2ba6e74ed8e7f81725c0b28900ba120662"
+    },
+    {
+      "assertions": 72,
+      "mode": "outcome-distractor-policy",
+      "receipts": 24,
+      "solver_log": "4ee43a52a6f59766b47736ebd06bf65cb2425b350625e75dc9f93b11521add30",
+      "state": "WIN",
+      "verified": "5724f3f2a742dde873369fe83b5b97ef26b51eb098e9defd4fac779ed4b41dc9"
+    },
+    {
+      "assertions": 47,
+      "mode": "multi-preparation-policy",
+      "receipts": 22,
+      "solver_log": "bc4bf0259605f50b18f66dd8c8d328964b73faf5de990a6c8ee94baf4596b127",
+      "state": "WIN",
+      "verified": "47a402e1fadf138aa0b68fffbad7b132e4faccb7f34e4a8af8f3b977111163f1"
+    }
+  ],
+  "test_update": "bd4c9d2f16379ec4f011b006ccda8d8d60e1f43a"
+}

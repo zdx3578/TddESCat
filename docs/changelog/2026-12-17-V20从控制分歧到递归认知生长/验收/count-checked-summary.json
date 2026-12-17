@@ -1,0 +1,563 @@
+{
+  "after": {
+    "audit": {
+      "head": "494e342168392e9ad2310f55f14c6cf786d785700145d436acbac5839086d31b",
+      "receipts": {
+        "supported": 2014,
+        "unknown": 604
+      },
+      "totals": {
+        "actions": 24,
+        "avoided": 103978,
+        "forms": 5910,
+        "guards": 1097,
+        "live": 2618,
+        "ports": 237
+      }
+    },
+    "capture": "8c12a7b9d428281305adbb7ca412457f621496a7",
+    "mixed": {
+      "active": 59798,
+      "built": 9794,
+      "initial": 752,
+      "ns": 1085244609,
+      "ports": 188,
+      "restored": 9042,
+      "unbuilt": 50004
+    },
+    "physical": {
+      "confusion": {
+        "body_to_body": 36,
+        "body_to_definitions": 28,
+        "full_to_body": 2
+      },
+      "definitions_only": 78,
+      "distinct_step_shape": 89,
+      "exact_rate": 0.9696969696969697,
+      "fresh_restored": 36,
+      "fresh_without_history": 122,
+      "identity_absolute_error": {
+        "mean": 2.606060606060606,
+        "median": 0.0,
+        "n": 66,
+        "p95": 0,
+        "peak": 86,
+        "total": 172
+      },
+      "identity_estimable": 66,
+      "identity_hits": 64,
+      "missed": [
+        {
+          "actual": 4,
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "expected": 90,
+          "selected": false,
+          "shape": [
+            1,
+            90,
+            15,
+            1,
+            6,
+            false
+          ],
+          "step": 12
+        },
+        {
+          "actual": 4,
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "expected": 90,
+          "selected": false,
+          "shape": [
+            1,
+            90,
+            15,
+            1,
+            6,
+            false
+          ],
+          "step": 12
+        }
+      ],
+      "overpredicted": 172,
+      "port_visits": 188,
+      "restored": 36,
+      "step_shape_accuracy": {
+        "all_correct": 30,
+        "any_error": 1
+      },
+      "time_abs_percent": {
+        "mean": 26.04787383361107,
+        "median": 6.7268221651151405,
+        "n": 24,
+        "p95": 69.36772484114564,
+        "peak": 95.13658549947432,
+        "total": 625.1489720066658
+      },
+      "time_absolute_ns": {
+        "mean": 1209028.5416666667,
+        "median": 113167.5,
+        "n": 24,
+        "p95": 2080456,
+        "peak": 17296149,
+        "total": 29016685
+      },
+      "time_estimable": 24,
+      "underpredicted": 0,
+      "unique_shapes": 58
+    },
+    "stages": {
+      "arbitration": 151540715430,
+      "final_checkpoint": 4271786043,
+      "fit_and_commit": 106643915398,
+      "ingest": 86556510345,
+      "learning": 132111786664,
+      "observation": 1060635530,
+      "persist_check": 28446839379,
+      "persist_decision": 53694764035,
+      "pre_dispatch_checkpoint": 101266669460,
+      "prediction": 19171836498,
+      "programs": 4024568948,
+      "public_roundtrip": 9993998836,
+      "ranking": 113259311544,
+      "ready": 20487086195,
+      "seal": 36008230061,
+      "settle_queries": 306786473283,
+      "settlement_allocated_bytes": 35418693928,
+      "settlement_compile_ns": 235980865875,
+      "settlement_gc_ns": 13382774588,
+      "settlement_recompile_ns": 55091329,
+      "settlement_wall_ns": 306786473283,
+      "source_checkpoint": 107118965146,
+      "spatial": 27568360629,
+      "startup": 56626131316,
+      "ticket": 7037513595,
+      "validate_receipt": 3511276,
+      "verify_ticket": 1235498693
+    },
+    "totals": {
+      "absent_active": 118436,
+      "absent_targets": 684,
+      "absolute_error": 0,
+      "active": 171300,
+      "attempted": 386094,
+      "avoided_combinations": 296396,
+      "bodies": 23682,
+      "count_candidates": 138706,
+      "count_targets": 815,
+      "covered_ns": 6580695780,
+      "deferred_guards": 3346,
+      "definition_only": 21924,
+      "different_conditions": 621,
+      "discrimination_definitions": 21924,
+      "discrimination_ns": 124106673,
+      "display_targets": 716,
+      "dormant": 214794,
+      "estimated_identities": 436,
+      "estimated_identity_groups": 66,
+      "estimated_ns": 26970368,
+      "estimated_time_groups": 24,
+      "forms": 26287,
+      "generation_ns": 5816970795,
+      "hypotheses": 391997,
+      "identity_absolute_error": 172,
+      "materialized_absent": 68432,
+      "materialized_active": 121296,
+      "observed_attempts": 353500,
+      "observed_identities": 264,
+      "observed_ns": 55575795,
+      "outer_branches": 11772,
+      "partition_branches": 2303,
+      "partition_groups": 188,
+      "physical_on_demand": 188,
+      "physical_probes": 512,
+      "planning_ns": 399690,
+      "postponed_rows": 59046,
+      "predicted_attempts": 353500,
+      "predictions": 815,
+      "preparation_ns": 485346223,
+      "probes": 5837,
+      "restore_ns": 154272089,
+      "restored_rows": 9042,
+      "selected": 40506,
+      "selected_avoided": 103978,
+      "selected_count": 33060,
+      "selected_restored_rows": 9042,
+      "stage_fit_and_commit_ns": 106643915398,
+      "stage_ingest_ns": 86556510345,
+      "stage_persist_check_ns": 28446839379,
+      "stage_persist_decision_ns": 53694764035,
+      "stage_pre_dispatch_checkpoint_ns": 101266669460,
+      "stage_ranking_ns": 113259311544,
+      "stage_settle_queries_ns": 306786473283,
+      "stage_source_checkpoint_ns": 107118965146,
+      "terms": 26408,
+      "tested_conditions": 5837,
+      "time_absolute_error_ns": 29016685,
+      "unbuilt_definitions": 28080,
+      "unbuilt_rows": 50004,
+      "withdrawn": 0
+    },
+    "window_ns": 1374915108304
+  },
+  "artifact_sha256": {
+    "basecount.json": "717fcb074f8551ceffa1d57e91ea0da5678efa9f36b53b2539c4c7b6761726bb",
+    "checked_summary.py": "243fcd769347dfda7adf2775fc9ccb31689529d5e843b151a2458c282b066a9d",
+    "count.json": "04145569f221b0e615859d3ed3e8acc9cbf3ee70a4ed058b94f7c54099aa0910",
+    "order.json": "a9dbbb5294ce6bb9a6fc6a33b6072096d8e28e0e4de075896fcef5b08f057a04",
+    "report.json": "e478c909a3f2159dde2ba29f5d06df60004ebba50291802d12324aa08336c536",
+    "report.py": "f2b838dab114b37133bf460fd6ab76509df50fd0e61d8695ca1451fb74558209",
+    "work.json": "b663d48056869fddd7e61271075c137ee21d4de4f031fb4d118b3793099b89ad"
+  },
+  "before": {
+    "audit": {
+      "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+      "receipts": {
+        "supported": 2014,
+        "unknown": 604
+      },
+      "totals": {
+        "actions": 24,
+        "avoided": 103978,
+        "forms": 5910,
+        "guards": 1097,
+        "live": 2618,
+        "ports": 237
+      }
+    },
+    "capture": "260f821ef367f58fadd0dcef4713a0dda3bf9165",
+    "mixed": {
+      "active": 59798,
+      "built": 16266,
+      "initial": 8364,
+      "ns": 600304409,
+      "ports": 188,
+      "restored": 7902,
+      "unbuilt": 43532
+    },
+    "physical": {
+      "confusion": {},
+      "definitions_only": 0,
+      "distinct_step_shape": 0,
+      "exact_rate": null,
+      "fresh_restored": 0,
+      "fresh_without_history": 0,
+      "identity_absolute_error": null,
+      "identity_estimable": 0,
+      "identity_hits": 0,
+      "missed": [],
+      "overpredicted": 0,
+      "port_visits": 0,
+      "restored": 0,
+      "step_shape_accuracy": {},
+      "time_abs_percent": null,
+      "time_absolute_ns": null,
+      "time_estimable": 0,
+      "underpredicted": 0,
+      "unique_shapes": 0
+    },
+    "stages": {
+      "arbitration": 119926609460,
+      "final_checkpoint": 3250078273,
+      "fit_and_commit": 86725159302,
+      "ingest": 73987928395,
+      "learning": 109131838486,
+      "observation": 827449732,
+      "persist_check": 23025360559,
+      "persist_decision": 40458442264,
+      "pre_dispatch_checkpoint": 102945173758,
+      "prediction": 14817935787,
+      "programs": 2357508104,
+      "public_roundtrip": 8240871245,
+      "ranking": 81403356228,
+      "ready": 15641901856,
+      "seal": 26427845095,
+      "settle_queries": 236874033835,
+      "settlement_allocated_bytes": 35809709008,
+      "settlement_compile_ns": 177895354553,
+      "settlement_gc_ns": 10776915699,
+      "settlement_recompile_ns": 38899527,
+      "settlement_wall_ns": 236874033835,
+      "source_checkpoint": 105428637185,
+      "spatial": 21075735370,
+      "startup": 46269172527,
+      "ticket": 5258546274,
+      "validate_receipt": 2585863,
+      "verify_ticket": 1064559725
+    },
+    "totals": {
+      "absent_active": 118436,
+      "absent_targets": 684,
+      "absolute_error": 0,
+      "active": 171300,
+      "attempted": 386094,
+      "avoided_combinations": 296396,
+      "bodies": 23682,
+      "count_candidates": 138706,
+      "count_targets": 815,
+      "covered_ns": 5393195063,
+      "deferred_guards": 3346,
+      "definition_only": 19976,
+      "different_conditions": 621,
+      "discrimination_definitions": 19976,
+      "discrimination_ns": 89362092,
+      "display_targets": 716,
+      "dormant": 214794,
+      "forms": 26287,
+      "generation_ns": 4758819813,
+      "hypotheses": 391997,
+      "materialized_absent": 74904,
+      "materialized_active": 127768,
+      "observed_attempts": 353500,
+      "outer_branches": 11772,
+      "partition_branches": 2303,
+      "partition_groups": 188,
+      "physical_probes": 512,
+      "postponed_rows": 51434,
+      "predicted_attempts": 353500,
+      "predictions": 815,
+      "preparation_ns": 424291848,
+      "probes": 5837,
+      "restore_ns": 120721310,
+      "restored_rows": 7902,
+      "selected": 40506,
+      "selected_avoided": 103978,
+      "selected_count": 33060,
+      "selected_restored_rows": 7902,
+      "stage_fit_and_commit_ns": 86725159302,
+      "stage_ingest_ns": 73987928395,
+      "stage_persist_check_ns": 23025360559,
+      "stage_persist_decision_ns": 40458442264,
+      "stage_pre_dispatch_checkpoint_ns": 102945173758,
+      "stage_ranking_ns": 81403356228,
+      "stage_settle_queries_ns": 236874033835,
+      "stage_source_checkpoint_ns": 105428637185,
+      "terms": 26408,
+      "tested_conditions": 5837,
+      "unbuilt_definitions": 23556,
+      "unbuilt_rows": 43532,
+      "withdrawn": 0
+    },
+    "window_ns": 1125140729323
+  },
+  "cohorts": {
+    "deferred": {
+      "after_ns": {
+        "mean": 139696800,
+        "median": 105021074.5,
+        "n": 6,
+        "p95": 342755335,
+        "peak": 342755335,
+        "total": 838180800
+      },
+      "before_ns": {
+        "mean": 101417771.33333333,
+        "median": 75564398.5,
+        "n": 6,
+        "p95": 223287287,
+        "peak": 223287287,
+        "total": 608506628
+      },
+      "change_ns": {
+        "mean": 38279028.666666664,
+        "median": 20126782.5,
+        "n": 6,
+        "p95": 119468048,
+        "peak": 119468048,
+        "total": 229674172
+      },
+      "final_reduction": {
+        "mean": 726.6666666666666,
+        "median": 836.0,
+        "n": 6,
+        "p95": 936,
+        "peak": 936,
+        "total": 4360
+      },
+      "initial_reduction": {
+        "mean": 726.6666666666666,
+        "median": 836.0,
+        "n": 6,
+        "p95": 936,
+        "peak": 936,
+        "total": 4360
+      },
+      "steps": [
+        12,
+        19,
+        20,
+        21,
+        22,
+        23
+      ]
+    },
+    "no_deferral": {
+      "after_ns": {
+        "mean": 309373227.3333333,
+        "median": 150476535,
+        "n": 15,
+        "p95": 1545200703,
+        "peak": 1545200703,
+        "total": 4640598410
+      },
+      "before_ns": {
+        "mean": 277050408.4,
+        "median": 109123738,
+        "n": 15,
+        "p95": 1491931943,
+        "peak": 1491931943,
+        "total": 4155756126
+      },
+      "change_ns": {
+        "mean": 32322818.933333334,
+        "median": 21929962,
+        "n": 15,
+        "p95": 186197392,
+        "peak": 186197392,
+        "total": 484842284
+      },
+      "final_reduction": {
+        "mean": 0,
+        "median": 0,
+        "n": 15,
+        "p95": 0,
+        "peak": 0,
+        "total": 0
+      },
+      "initial_reduction": {
+        "mean": 0,
+        "median": 0,
+        "n": 15,
+        "p95": 0,
+        "peak": 0,
+        "total": 0
+      },
+      "steps": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        13,
+        14,
+        15,
+        16,
+        17
+      ]
+    },
+    "restored": {
+      "after_ns": {
+        "mean": 367305523.3333333,
+        "median": 459513106,
+        "n": 3,
+        "p95": 533212633,
+        "peak": 533212633,
+        "total": 1101916570
+      },
+      "before_ns": {
+        "mean": 209644103,
+        "median": 255448291,
+        "n": 3,
+        "p95": 269235735,
+        "peak": 269235735,
+        "total": 628932309
+      },
+      "change_ns": {
+        "mean": 157661420.33333334,
+        "median": 204064815,
+        "n": 3,
+        "p95": 263976898,
+        "peak": 263976898,
+        "total": 472984261
+      },
+      "final_reduction": {
+        "mean": 704,
+        "median": 1016,
+        "n": 3,
+        "p95": 1096,
+        "peak": 1096,
+        "total": 2112
+      },
+      "initial_reduction": {
+        "mean": 1084,
+        "median": 1144,
+        "n": 3,
+        "p95": 1540,
+        "peak": 1540,
+        "total": 3252
+      },
+      "steps": [
+        11,
+        18,
+        24
+      ]
+    }
+  },
+  "method": {
+    "covered_ns": "preparation_ns + generation_ns + restore_ns + discrimination_ns. planning_ns nested in generation. No cross-machine or causal interpretation.",
+    "forecast": "Exact identity count hit among non-censored on-demand plans with prior samples, cold and fixed work excluded.",
+    "group": "Each candidate action and mixed count port. Same-shape training collapses repeated uses within a prefix.",
+    "timings": "Settlement process compilation and GC may overlap measured wall times. Shared host tree only, GPU and network host-wide."
+  },
+  "order": {
+    "changed_order_steps": [],
+    "distinct_identities": {
+      "definition": 24740,
+      "definition_version": 237,
+      "numeric_scope": 237,
+      "qualification": 33060,
+      "semantic_digest": 237
+    },
+    "last_refuted_keys_without_successor": 0,
+    "prefix": {
+      "baseline_sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995",
+      "changed_commands": [],
+      "changed_observations": [],
+      "ordinary": 24,
+      "reset": 1,
+      "sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995"
+    },
+    "require_restoration": true,
+    "scope": "verified_dispatch_order_and_aligned_within_port_order",
+    "strict_order": false,
+    "totals": {
+      "admissions": 2,
+      "adoptions": 0,
+      "all_rows": 40506,
+      "checked_refuted_keys": 7643,
+      "control_uses": 16,
+      "count_rows": 33060,
+      "inapplicable": 385,
+      "mixed_ports": 36,
+      "mixed_rows": 9186,
+      "moved_port_positions": 0,
+      "ports": 237,
+      "refuted": 7643,
+      "restored_left": 7902,
+      "restored_right": 9042,
+      "supported": 17861,
+      "unknown": 7171,
+      "withdrawals": 0
+    }
+  },
+  "same_prefix": {
+    "baseline_sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995",
+    "changed_commands": [],
+    "changed_observations": [],
+    "ordinary": 24,
+    "reset": 1,
+    "sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995"
+  }
+}

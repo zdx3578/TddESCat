@@ -1,0 +1,19 @@
+{
+  "builds": [
+    "838450dc5ddbffb092e15de6bf588ed60aad75c8",
+    "69761568b1e2ddf6f4c27bbc008929e5c7c5440b"
+  ],
+  "canonical_sha256": "bb71bb18f82f3db69b52d5a41baf56a7284158d3e292751030096f5e6fc651b5",
+  "fresh_live": 2,
+  "fresh_replay": 2,
+  "live_decision_trajectory_equal": true,
+  "log_sha256": [
+    "decc968da40c626ed00a8c38976dd2a0795b87054d48e508ee1f137bc9a7f3a5",
+    "a14ae08f00578dd8f8b459e3327756460d536affdf5ff658193857868499a878",
+    "103a1cafca4cbde48230f57fcc0cb7de247261bf2207c2ee2f55e49dd8ada080",
+    "c51b8cd12639fe0303d3adac7a3bf6cfaff3c4c384dd1432ab0f374cbd0c19e0"
+  ],
+  "matching_observations_per_session": 1254,
+  "scope": "command_path_and_complete_response_without_guid",
+  "unique_sessions": 4
+}

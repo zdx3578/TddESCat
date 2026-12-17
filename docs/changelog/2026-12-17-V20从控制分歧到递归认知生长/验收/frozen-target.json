@@ -1,0 +1,596 @@
+[
+  {
+    "agent_sha256": "183efd3024a98bd4f998a1454cfd73973057089322c839a870c90292a6ef4023",
+    "commit": null,
+    "identity_sha256": "899c756af23054839bf38604010aa102f0fd2aade2102ec60025463ddd5a2f4e",
+    "monitoring": {
+      "alert_counts": {
+        "child_failed": 1,
+        "io_accounting_scope": 7,
+        "resource_change": 238
+      },
+      "coverage": {
+        "age_seconds": 1.455371574003948,
+        "checkpoint_errors": 0,
+        "errors": 0,
+        "gaps": 0,
+        "max_observed_gap": 2.157898789999308,
+        "output_failure": null,
+        "samples": 915,
+        "status": "observed"
+      },
+      "elapsed": 1829.625,
+      "interval": 2.0,
+      "log_sha256": "467b575ab125a53b59a8a83fa84b47a0b150dfb1a077099da68e23be3644d9f5",
+      "partial": {
+        "process_tree_partial": 3,
+        "task_io_partial": 3
+      },
+      "peaks": {
+        "host.available_bytes": 55643340800,
+        "host.free_bytes": 103741435904,
+        "host.gpu0.gpu_mib": 387,
+        "host.gpu0.gpu_percent": 2,
+        "host.rx_bps": 1391158.51,
+        "host.tx_bps": 1388834.15,
+        "tree.cpu_percent": 206.99,
+        "tree.read_bps": 2047.9,
+        "tree.rss_bytes": 12807692288,
+        "tree.threads": 38,
+        "tree.write_bps": 12836175.42
+      },
+      "resource_sha256": "3d2c0bd793db592f29eeb3f886d2afcade1e32cd169c575c7dd8440855cac604",
+      "role": "frozen-ka59-1",
+      "samples": 915,
+      "sampling_cpu_ns": 15091470888
+    },
+    "ordinary": 0,
+    "prior_input_sha256": "63d8a9096c764fb61095bac5cded1898ac3a3c16e933b1e1a05ce210578b0365",
+    "prior_relation_policies_only": false,
+    "public_source": "ls20-9607627b",
+    "run": "frozen-ka59-1",
+    "solver_sha256": "f6b39d5563c0d993c88d85dd08530c84f914629c1cfd62aba9e5723e88240603",
+    "sources": [
+      {
+        "actions": 24,
+        "attempts": 1,
+        "available_after": "e-48af8c84bb0b8f6f-c000000026",
+        "origin": "e-48af8c84bb0b8f6f-c000000002",
+        "result": "no_replicated_policy"
+      }
+    ],
+    "stack_sha256": "ad0686ee184ba019132165241dbe3e758bd9de3db6bd81ba61edd99a550a7a32",
+    "state": "FAILED",
+    "stopped": "SIGTERM",
+    "target": {
+      "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+      "engine": "0.9.3",
+      "environment": "official_offline_http",
+      "game_id": "ka59-9f096b4a",
+      "game_source_sha256": "d60295f9614c659f5fcf0625b95ad645e13b457c5c06745cdeb41dd5697a536c",
+      "metadata_sha256": "eeb0fa8469a71197483eb75b8d14d0047084a66f2d98336aa130d8462c7b187e",
+      "toolkit": "0.9.10"
+    },
+    "training_jobs": 85
+  },
+  {
+    "agent_sha256": "08a933cbb867aedd547ef90fa6f99b0d453e29bc263e6a6523399f8067d64f79",
+    "audit": {
+      "candidates": 0,
+      "dispatched": 0,
+      "ordinary": 2,
+      "primary": 0,
+      "source": "7898c9624d7615c75a485c341574a1c402251b70be34fc245e5ab516f79d071f",
+      "source_events": 10,
+      "source_scopes": 0,
+      "target_events": 3,
+      "withdrawn": []
+    },
+    "commit": "d82545cc7cad7925a359b0e532b2a2bd6baaef32",
+    "identity_sha256": "d18e8e2ab189ac25494ca236457a5b0068639f1765165ffd8d1be9ab8f7d7d07",
+    "knowledge": {
+      "knowledge_sha256": "7898c9624d7615c75a485c341574a1c402251b70be34fc245e5ab516f79d071f",
+      "publication": "78f79a748b75157e0db75e9843e0a70527068370ce2a385a8f9bee7741ada1eb"
+    },
+    "monitoring": {
+      "alert_counts": {
+        "io_accounting_scope": 7,
+        "resource_change": 96
+      },
+      "coverage": {
+        "age_seconds": 0.30798251897795126,
+        "checkpoint_errors": 0,
+        "errors": 0,
+        "gaps": 0,
+        "max_observed_gap": 2.1432079279911704,
+        "output_failure": null,
+        "samples": 595,
+        "status": "observed"
+      },
+      "elapsed": 1188.408,
+      "interval": 2.0,
+      "log_sha256": "0ff5f608010e06a0e0cc763e28fa34d53a8982e810e872f7c92ffee2be45680e",
+      "partial": {
+        "process_tree_partial": 3,
+        "task_io_partial": 3
+      },
+      "peaks": {
+        "host.available_bytes": 57790664704,
+        "host.free_bytes": 102210654208,
+        "host.gpu0.gpu_mib": 387,
+        "host.gpu0.gpu_percent": 1,
+        "host.rx_bps": 1214105.61,
+        "host.tx_bps": 1215576.54,
+        "tree.cpu_percent": 179.49,
+        "tree.read_bps": 2047.89,
+        "tree.rss_bytes": 8245587968,
+        "tree.threads": 38,
+        "tree.write_bps": 36809985.62
+      },
+      "resource_sha256": "a57c92cc0719f3aa0b8e5b01e482a97d1838e28426c6f163eec58c608da7dff8",
+      "role": "frozen-ka59-short",
+      "samples": 595,
+      "sampling_cpu_ns": 10533984433
+    },
+    "paired": {
+      "actions": [
+        0,
+        2,
+        1
+      ],
+      "command_response_excluding_guid_sha256": "cc59d0dce2927a83d97f882164822c691b6269a7f7feb2bad5c748ef9b4d82a9",
+      "paired_sha256": "581d06015d8450916390f739d0f035d99d63c59579293f1420983b0e98414a58",
+      "response_blobs": [
+        "461f50201080a360233e9118fbcd07f82cfe1bb485071dddb464058bf23a45e0",
+        "880b01918aff791c749cab9598387065d181d6f920c0c26ba7917d83e81c366f",
+        "dac795b056f2b5b28ff9b3b7d629924f507823e14dc6a487265903a50dd58eda"
+      ]
+    },
+    "prior_input_sha256": "9b8a333f04aed74d410f112a112fecde261e8a699b60b50d8a467860a2f80453",
+    "prior_relation_policies_only": false,
+    "public_source": "ls20-9607627b",
+    "rows": [
+      {
+        "action": {
+          "id": 2
+        },
+        "active": false,
+        "change": true,
+        "event": "e-f7ae4c9bc1294702-c000000003",
+        "feedback": null
+      },
+      {
+        "action": {
+          "id": 1
+        },
+        "active": false,
+        "change": false,
+        "event": "e-f7ae4c9bc1294702-c000000004",
+        "feedback": null
+      }
+    ],
+    "run": "frozen-ka59-short",
+    "solver_sha256": "ae4e635ac595d54490b564ebdd600c155abef4efe183d038bad9de43bb848f49",
+    "sources": [
+      {
+        "actions": 9,
+        "attempts": 1,
+        "available_after": "e-2e640fe7eb6fd23a-c000000011",
+        "origin": "e-2e640fe7eb6fd23a-c000000002",
+        "result": "no_replicated_policy"
+      }
+    ],
+    "state": "FINISHED",
+    "target": {
+      "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+      "engine": "0.9.3",
+      "environment": "official_offline_http",
+      "game_id": "ka59-9f096b4a",
+      "game_source_sha256": "d60295f9614c659f5fcf0625b95ad645e13b457c5c06745cdeb41dd5697a536c",
+      "metadata_sha256": "eeb0fa8469a71197483eb75b8d14d0047084a66f2d98336aa130d8462c7b187e",
+      "toolkit": "0.9.10"
+    },
+    "training_jobs": 40,
+    "verified_sha256": "703ce34ac404bff379bd8da0f89ac0bb453fd4a1127591311959a23fd98211a9"
+  },
+  {
+    "agent_sha256": "205cada07456f9d4d82cf57fc567be34af6c7eaf125c71f358e7833b20ccae07",
+    "audit": {
+      "candidates": 0,
+      "dispatched": 0,
+      "ordinary": 3,
+      "primary": 0,
+      "source": "5785c8c3164e2b8abe275f8db751800e84161fa33e2f708adf03e81a0bea1340",
+      "source_events": 25,
+      "source_scopes": 5,
+      "target_events": 4,
+      "withdrawn": []
+    },
+    "commit": "69761568b1e2ddf6f4c27bbc008929e5c7c5440b",
+    "identity_sha256": "a757312782d88a929faae182b58d0aad57590e5c33000759a22892345523031a",
+    "knowledge": {
+      "knowledge_sha256": "5785c8c3164e2b8abe275f8db751800e84161fa33e2f708adf03e81a0bea1340",
+      "publication": "21101a33cdccaa53bcf3d2c644d36dd91058aad49b0e1ab414c4174dbe457d99"
+    },
+    "monitoring": {
+      "alert_counts": {
+        "io_accounting_scope": 2,
+        "resource_change": 46
+      },
+      "coverage": {
+        "age_seconds": 0.09691423198091798,
+        "checkpoint_errors": 0,
+        "errors": 0,
+        "gaps": 0,
+        "max_observed_gap": 2.1370478089957032,
+        "output_failure": null,
+        "samples": 254,
+        "status": "observed"
+      },
+      "elapsed": 506.165,
+      "interval": 2.0,
+      "log_sha256": "aab18651dad3ae51aa85afc343fec05e12c63a9e4e1670da66bbb1bb80fb2f67",
+      "partial": {
+        "process_tree_partial": 1,
+        "task_io_partial": 1
+      },
+      "peaks": {
+        "host.available_bytes": 58763251712,
+        "host.free_bytes": 101116059648,
+        "host.gpu0.gpu_mib": 383,
+        "host.gpu0.gpu_percent": 1,
+        "host.rx_bps": 1057176.36,
+        "host.tx_bps": 1055919.43,
+        "tree.cpu_percent": 156.99,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 3213041664,
+        "tree.threads": 38,
+        "tree.write_bps": 77819.16
+      },
+      "resource_sha256": "f50f90b1eeb895a1586459588931ffed663303261d84b79618235563167d417d",
+      "role": "frozen-ka59-policies",
+      "samples": 254,
+      "sampling_cpu_ns": 4183709856
+    },
+    "prior_input_sha256": "63d8a9096c764fb61095bac5cded1898ac3a3c16e933b1e1a05ce210578b0365",
+    "prior_relation_policies_only": true,
+    "public_source": "ls20-9607627b",
+    "rows": [
+      {
+        "action": {
+          "id": 1
+        },
+        "active": false,
+        "change": false,
+        "event": "e-6f980aad4235c6af-c000000003",
+        "feedback": null
+      },
+      {
+        "action": {
+          "id": 2
+        },
+        "active": false,
+        "change": false,
+        "event": "e-6f980aad4235c6af-c000000004",
+        "feedback": null
+      },
+      {
+        "action": {
+          "id": 2
+        },
+        "active": false,
+        "change": true,
+        "event": "e-6f980aad4235c6af-c000000005",
+        "feedback": null
+      }
+    ],
+    "run": "frozen-ka59-policies",
+    "solver_sha256": "2575574f297b6b6f8c0a0ed2a92d97f384397ca32f5d2302bcb74e2a2ff37cf2",
+    "sources": [
+      {
+        "actions": 24,
+        "attempts": 1,
+        "available_after": "e-48af8c84bb0b8f6f-c000000026",
+        "episodes": 12,
+        "job": "job-000001",
+        "origin": "e-48af8c84bb0b8f6f-c000000002",
+        "publication": "21101a33cdccaa53bcf3d2c644d36dd91058aad49b0e1ab414c4174dbe457d99",
+        "result": "published"
+      }
+    ],
+    "state": "FINISHED",
+    "target": {
+      "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+      "engine": "0.9.3",
+      "environment": "official_offline_http",
+      "game_id": "ka59-9f096b4a",
+      "game_source_sha256": "d60295f9614c659f5fcf0625b95ad645e13b457c5c06745cdeb41dd5697a536c",
+      "metadata_sha256": "eeb0fa8469a71197483eb75b8d14d0047084a66f2d98336aa130d8462c7b187e",
+      "toolkit": "0.9.10"
+    },
+    "training_jobs": 1,
+    "verified_sha256": "a0033d20e2e093faed8ccaa9854dff907028a6d7cd58d4fa48d0b7b1aaa9d0eb"
+  },
+  {
+    "agent_sha256": "9df7605e2401fed004e27148c826c6ebd4816451ae6ce7cc4e8b8995f97ff7a1",
+    "audit": {
+      "candidates": 0,
+      "dispatched": 0,
+      "ordinary": 2,
+      "primary": 0,
+      "source": "66d8e3c1f6291a7536f15dbfd117611ef9d9030a3d0ecc6890c87fc92f225252",
+      "source_events": 10,
+      "source_scopes": 2,
+      "target_events": 3,
+      "withdrawn": []
+    },
+    "commit": "69761568b1e2ddf6f4c27bbc008929e5c7c5440b",
+    "identity_sha256": "36050b0e16308ecd64ff269cfe900d8e920d4f7d20f05645dd9defedb17347ed",
+    "knowledge": {
+      "knowledge_sha256": "66d8e3c1f6291a7536f15dbfd117611ef9d9030a3d0ecc6890c87fc92f225252",
+      "publication": "e4a5111706293aa54e976847f7b224e2e5557204ed1159dbec7fd586da71b932"
+    },
+    "monitoring": {
+      "alert_counts": {
+        "io_accounting_scope": 5,
+        "resource_change": 100
+      },
+      "coverage": {
+        "age_seconds": 0.343941036000615,
+        "checkpoint_errors": 0,
+        "errors": 0,
+        "gaps": 0,
+        "max_observed_gap": 2.146015259990236,
+        "output_failure": null,
+        "samples": 635,
+        "status": "observed"
+      },
+      "elapsed": 1268.455,
+      "interval": 2.0,
+      "log_sha256": "88fc0f2a1526f52434f56afdc1a28648e3d1f36639595e51a633957f0b992c3a",
+      "partial": {
+        "process_tree_partial": 2,
+        "task_io_partial": 2
+      },
+      "peaks": {
+        "host.available_bytes": 60607148032,
+        "host.free_bytes": 101532000256,
+        "host.gpu0.gpu_mib": 383,
+        "host.gpu0.gpu_percent": 1,
+        "host.rx_bps": 934644.93,
+        "host.tx_bps": 934068.97,
+        "tree.cpu_percent": 172.99,
+        "tree.read_bps": 8191.5,
+        "tree.rss_bytes": 8289583104,
+        "tree.threads": 38,
+        "tree.write_bps": 30443986.45
+      },
+      "resource_sha256": "6e4dc4ab49a39d78812a6ee8e488e2f291dc289caefb9a8aee0deedb2ae4e7ed",
+      "role": "frozen-ka59-fixed",
+      "samples": 635,
+      "sampling_cpu_ns": 10816721087
+    },
+    "paired": {
+      "actions": [
+        0,
+        2,
+        1
+      ],
+      "command_response_excluding_guid_sha256": "cc59d0dce2927a83d97f882164822c691b6269a7f7feb2bad5c748ef9b4d82a9",
+      "paired_sha256": "581d06015d8450916390f739d0f035d99d63c59579293f1420983b0e98414a58",
+      "response_blobs": [
+        "f46179b168fb12b85f04acfd0685f2aeedf37d1946d562eeccbb3cd9f491f6ce",
+        "40a94ca13919ffa4c707c1b235d157e90b4492bf3b0fe1e48c31282bdbeb16e4",
+        "d48c460fd6658d307f1d1a20fc0b825a1ba668415e5b895cbd20d8e88e676c5d"
+      ]
+    },
+    "prior_input_sha256": "9b8a333f04aed74d410f112a112fecde261e8a699b60b50d8a467860a2f80453",
+    "prior_relation_policies_only": false,
+    "public_source": "ls20-9607627b",
+    "rows": [
+      {
+        "action": {
+          "id": 2
+        },
+        "active": false,
+        "change": true,
+        "event": "e-e4e9b7249dc8a1aa-c000000003",
+        "feedback": null
+      },
+      {
+        "action": {
+          "id": 1
+        },
+        "active": false,
+        "change": false,
+        "event": "e-e4e9b7249dc8a1aa-c000000004",
+        "feedback": null
+      }
+    ],
+    "run": "frozen-ka59-fixed",
+    "solver_sha256": "2575574f297b6b6f8c0a0ed2a92d97f384397ca32f5d2302bcb74e2a2ff37cf2",
+    "sources": [
+      {
+        "actions": 9,
+        "attempts": 1,
+        "available_after": "e-2e640fe7eb6fd23a-c000000011",
+        "episodes": 3,
+        "job": "job-000041",
+        "origin": "e-2e640fe7eb6fd23a-c000000002",
+        "publication": "e4a5111706293aa54e976847f7b224e2e5557204ed1159dbec7fd586da71b932",
+        "result": "published"
+      }
+    ],
+    "state": "FINISHED",
+    "target": {
+      "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+      "engine": "0.9.3",
+      "environment": "official_offline_http",
+      "game_id": "ka59-9f096b4a",
+      "game_source_sha256": "d60295f9614c659f5fcf0625b95ad645e13b457c5c06745cdeb41dd5697a536c",
+      "metadata_sha256": "eeb0fa8469a71197483eb75b8d14d0047084a66f2d98336aa130d8462c7b187e",
+      "toolkit": "0.9.10"
+    },
+    "training_jobs": 41,
+    "verified_sha256": "dee1f2cc375ac3a6336c9dc8f971008678739f19d4cf716aa1b7b35556b4a808"
+  },
+  {
+    "agent_sha256": "8f61371db56c89de7fbfae90d0a97b5fdd58fc6718cace9f2923b2fa7d3faba5",
+    "audit": {
+      "candidates": 0,
+      "dispatched": 0,
+      "ordinary": 8,
+      "primary": 0,
+      "source": "5785c8c3164e2b8abe275f8db751800e84161fa33e2f708adf03e81a0bea1340",
+      "source_events": 25,
+      "source_scopes": 5,
+      "target_events": 9,
+      "withdrawn": []
+    },
+    "commit": "69761568b1e2ddf6f4c27bbc008929e5c7c5440b",
+    "identity_sha256": "27f3f7b0da370e5f113790a2abe444a3196fcab4594e0be78beb7511c72a3565",
+    "knowledge": {
+      "knowledge_sha256": "5785c8c3164e2b8abe275f8db751800e84161fa33e2f708adf03e81a0bea1340",
+      "publication": "21101a33cdccaa53bcf3d2c644d36dd91058aad49b0e1ab414c4174dbe457d99"
+    },
+    "monitoring": {
+      "alert_counts": {
+        "resource_change": 27
+      },
+      "coverage": {
+        "age_seconds": 1.2380113989929669,
+        "checkpoint_errors": 0,
+        "errors": 0,
+        "gaps": 0,
+        "max_observed_gap": 2.143662887014216,
+        "output_failure": null,
+        "samples": 224,
+        "status": "observed"
+      },
+      "elapsed": 447.324,
+      "interval": 2.0,
+      "log_sha256": "ace549b08681bde3e33e25a28634f087514e33eac2757e2e41bc69a90cfb6085",
+      "partial": {},
+      "peaks": {
+        "host.available_bytes": 54737948672,
+        "host.free_bytes": 100904857600,
+        "host.gpu0.gpu_mib": 383,
+        "host.gpu0.gpu_percent": 1,
+        "host.rx_bps": 1085226.89,
+        "host.tx_bps": 1083969.96,
+        "tree.cpu_percent": 200.46,
+        "tree.read_bps": 0.0,
+        "tree.rss_bytes": 3018276864,
+        "tree.threads": 38,
+        "tree.write_bps": 280559.68
+      },
+      "resource_sha256": "70580f6d9a18323c099622bc290bb5e5f9280061fad2ee916319c726effcfa54",
+      "role": "frozen-ls20-policies",
+      "samples": 224,
+      "sampling_cpu_ns": 3608963953
+    },
+    "prior_input_sha256": "63d8a9096c764fb61095bac5cded1898ac3a3c16e933b1e1a05ce210578b0365",
+    "prior_relation_policies_only": true,
+    "public_source": "ls20-9607627b",
+    "rows": [
+      {
+        "action": {
+          "id": 1
+        },
+        "active": false,
+        "change": false,
+        "event": "e-d162d1023d05e6c1-c000000003",
+        "feedback": null
+      },
+      {
+        "action": {
+          "id": 2
+        },
+        "active": false,
+        "change": false,
+        "event": "e-d162d1023d05e6c1-c000000004",
+        "feedback": null
+      },
+      {
+        "action": {
+          "id": 2
+        },
+        "active": false,
+        "change": true,
+        "event": "e-d162d1023d05e6c1-c000000005",
+        "feedback": null
+      },
+      {
+        "action": {
+          "id": 3
+        },
+        "active": false,
+        "change": false,
+        "event": "e-d162d1023d05e6c1-c000000006",
+        "feedback": null
+      },
+      {
+        "action": {
+          "id": 3
+        },
+        "active": false,
+        "change": true,
+        "event": "e-d162d1023d05e6c1-c000000007",
+        "feedback": null
+      },
+      {
+        "action": {
+          "id": 4
+        },
+        "active": false,
+        "change": false,
+        "event": "e-d162d1023d05e6c1-c000000008",
+        "feedback": null
+      },
+      {
+        "action": {
+          "id": 1
+        },
+        "active": false,
+        "change": false,
+        "event": "e-d162d1023d05e6c1-c000000009",
+        "feedback": null
+      },
+      {
+        "action": {
+          "id": 1
+        },
+        "active": false,
+        "change": true,
+        "event": "e-d162d1023d05e6c1-c000000010",
+        "feedback": null
+      }
+    ],
+    "run": "frozen-ls20-policies",
+    "solver_sha256": "2575574f297b6b6f8c0a0ed2a92d97f384397ca32f5d2302bcb74e2a2ff37cf2",
+    "sources": [
+      {
+        "actions": 24,
+        "attempts": 1,
+        "available_after": "e-48af8c84bb0b8f6f-c000000026",
+        "episodes": 12,
+        "job": "job-000001",
+        "origin": "e-48af8c84bb0b8f6f-c000000002",
+        "publication": "21101a33cdccaa53bcf3d2c644d36dd91058aad49b0e1ab414c4174dbe457d99",
+        "result": "published"
+      }
+    ],
+    "state": "FINISHED",
+    "target": {
+      "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+      "engine": "0.9.3",
+      "environment": "official_offline_http",
+      "game_id": "ls20-9607627b",
+      "game_source_sha256": "298c810da2850d557c95d92a2cbd846df29a45d7134e20888617bedf5dafcd92",
+      "metadata_sha256": "311c6ae235ec0c52127a3197800e36793092d6f5ca404f873ed04ea7a48819b5",
+      "toolkit": "0.9.10"
+    },
+    "training_jobs": 1,
+    "verified_sha256": "c7743883087a15fdb430b9715ea07deeaabaa28f4888c4d6ce2d622134dc596a"
+  }
+]

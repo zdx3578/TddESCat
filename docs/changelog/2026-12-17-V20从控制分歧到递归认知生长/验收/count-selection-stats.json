@@ -1,0 +1,188 @@
+{
+  "capture": "8c12a7b9d428281305adbb7ca412457f621496a7",
+  "cohorts": {
+    "all": {
+      "active": 9186,
+      "deferred": 9042,
+      "modes": {
+        "columns": {
+          "compile_s": 0.0,
+          "gc_s": 0.791497823,
+          "median_bytes": 29793472.0,
+          "median_ms": 149.746172,
+          "ms_faster_than_sparse": 15
+        },
+        "direct": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 32364176.0,
+          "median_ms": 163.3437635,
+          "ms_faster_than_sparse": 0
+        },
+        "forced": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 32526784.0,
+          "median_ms": 165.7354085,
+          "ms_faster_than_sparse": 2
+        },
+        "sparse": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 30009232.0,
+          "median_ms": 148.636068,
+          "ms_faster_than_sparse": 0
+        }
+      },
+      "n": 36
+    },
+    "single_prior_action_reader_tp": {
+      "active": 3864,
+      "deferred": 3796,
+      "modes": {
+        "columns": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 12830584.0,
+          "median_ms": 64.5639745,
+          "ms_faster_than_sparse": 7
+        },
+        "direct": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 14038024.0,
+          "median_ms": 69.090603,
+          "ms_faster_than_sparse": 0
+        },
+        "forced": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 14113928.0,
+          "median_ms": 70.1846805,
+          "ms_faster_than_sparse": 1
+        },
+        "sparse": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 12927768.0,
+          "median_ms": 63.258776,
+          "ms_faster_than_sparse": 0
+        }
+      },
+      "n": 17
+    },
+    "step11": {
+      "active": 4710,
+      "deferred": 4650,
+      "modes": {
+        "columns": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 14504632.0,
+          "median_ms": 70.6548115,
+          "ms_faster_than_sparse": 6
+        },
+        "direct": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 15755320.0,
+          "median_ms": 79.259529,
+          "ms_faster_than_sparse": 0
+        },
+        "forced": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 15824872.0,
+          "median_ms": 80.4316795,
+          "ms_faster_than_sparse": 1
+        },
+        "sparse": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 14596136.0,
+          "median_ms": 70.7557285,
+          "ms_faster_than_sparse": 0
+        }
+      },
+      "n": 15
+    },
+    "step18": {
+      "active": 4224,
+      "deferred": 4148,
+      "modes": {
+        "columns": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 14211912.0,
+          "median_ms": 72.62134,
+          "ms_faster_than_sparse": 7
+        },
+        "direct": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 15498872.0,
+          "median_ms": 77.312,
+          "ms_faster_than_sparse": 0
+        },
+        "forced": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 15583864.0,
+          "median_ms": 78.4954365,
+          "ms_faster_than_sparse": 1
+        },
+        "sparse": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 14324680.0,
+          "median_ms": 71.2664615,
+          "ms_faster_than_sparse": 0
+        }
+      },
+      "n": 19
+    },
+    "step24": {
+      "active": 252,
+      "deferred": 244,
+      "modes": {
+        "columns": {
+          "compile_s": 0.0,
+          "gc_s": 0.791497823,
+          "median_bytes": 1076928.0,
+          "median_ms": 6.4700205,
+          "ms_faster_than_sparse": 2
+        },
+        "direct": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 1109984.0,
+          "median_ms": 6.7722345,
+          "ms_faster_than_sparse": 0
+        },
+        "forced": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 1118048.0,
+          "median_ms": 6.8082925,
+          "ms_faster_than_sparse": 0
+        },
+        "sparse": {
+          "compile_s": 0.0,
+          "gc_s": 0.0,
+          "median_bytes": 1088416.0,
+          "median_ms": 6.613878,
+          "ms_faster_than_sparse": 0
+        }
+      },
+      "n": 2
+    }
+  },
+  "scope": "Selected mixed ports only on the original prefix. Per-port medians over six rounds excluding warm up, summed by cohort. Full identity reader with equal outputs. Calling each fresh activation in isolation, no net solver timing estimate. Direct omits partition and planner while forced builds immediately after planning. All costs measured with -O0. Hand-picked post hoc cohorts are exploratory.",
+  "sha": {
+    "all-selected.jl": "6bf5894e45998d28975e3d5fd69169bad09937644694f9cddca90eaa3c71433e",
+    "all-selected.json": "257b22b4d6016765dfc081fa58c9dac30ca1b8a4af330ad4f088d40967003a29",
+    "checked-summary.json": "ab37ae807f8f2214f57d3fa6328b14ee972a9e5caf448a6c1cde53c619abed8b",
+    "prequential.json": "19009446e681a62b1752d635fd50b568fbb5634bdeec4610409434f9df776b30",
+    "selection_stats.py": "90404f4541994dccf27ba175e053bebf6ad47016be05491ecc03f83b7c2b5ecd"
+  }
+}

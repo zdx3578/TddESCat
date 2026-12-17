@@ -1,0 +1,964 @@
+{
+  "checks": [
+    {
+      "count_variants": 0,
+      "id": 1,
+      "policy": [
+        1,
+        3
+      ],
+      "primary": null,
+      "rejected": "missing_target_producer",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-5feb60188b23440e4cad69ceea0279f402df0161fc041a1c2a156f098eb042be",
+        "translation-bbec8b9ae163d40688d9058d87ee0aa4d00ad64131994b37fde423529e728fb4"
+      ],
+      "step": 1
+    },
+    {
+      "count_variants": 0,
+      "id": 4,
+      "policy": [
+        2,
+        5
+      ],
+      "primary": null,
+      "rejected": "missing_target_producer",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-67ae0fc3152738f60f2ab2613175b5e5dc47cc922c11ff106126a5d2513b1792",
+        "translation-6a87a3e5fb2cbd27c6e9d1b0befaea401ce889680bba3febdae84c820c26ec44"
+      ],
+      "step": 1
+    },
+    {
+      "count_variants": 0,
+      "id": 2,
+      "policy": [
+        4
+      ],
+      "primary": null,
+      "rejected": "missing_target_producer",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-a6c137a7505b5dc4bd08dafedfde3420a741468e731cc7fbd0db67a135c3df78",
+        "translation-c9d453b54afb8fa95f974ac5886815dedb953b5c7eafa410cd166ebea14800b6"
+      ],
+      "step": 1
+    },
+    {
+      "count_variants": 0,
+      "id": 1,
+      "policy": [
+        1,
+        3
+      ],
+      "primary": {
+        "anchors": [
+          [
+            34,
+            47
+          ],
+          [
+            34,
+            45
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(0, -5)",
+            "family": "translation",
+            "key": "translation-34-42"
+          },
+          {
+            "expected": "(0, -5)",
+            "family": "translation",
+            "key": "translation-34-40"
+          }
+        ],
+        "id": 1,
+        "key": "8662477fbc7d7fdbdd58d1b484bdf43148555fc614191c3b79424d1f7e145c10",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 2,
+        "support": [
+          1
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-5feb60188b23440e4cad69ceea0279f402df0161fc041a1c2a156f098eb042be",
+        "translation-bbec8b9ae163d40688d9058d87ee0aa4d00ad64131994b37fde423529e728fb4"
+      ],
+      "step": 2
+    },
+    {
+      "count_variants": 0,
+      "id": 4,
+      "policy": [
+        2,
+        5
+      ],
+      "primary": null,
+      "rejected": "missing_target_producer",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-67ae0fc3152738f60f2ab2613175b5e5dc47cc922c11ff106126a5d2513b1792",
+        "translation-6a87a3e5fb2cbd27c6e9d1b0befaea401ce889680bba3febdae84c820c26ec44"
+      ],
+      "step": 2
+    },
+    {
+      "count_variants": 0,
+      "id": 2,
+      "policy": [
+        4
+      ],
+      "primary": null,
+      "rejected": "missing_target_producer",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-a6c137a7505b5dc4bd08dafedfde3420a741468e731cc7fbd0db67a135c3df78",
+        "translation-c9d453b54afb8fa95f974ac5886815dedb953b5c7eafa410cd166ebea14800b6"
+      ],
+      "step": 2
+    },
+    {
+      "count_variants": 2,
+      "id": 1,
+      "policy": [
+        1,
+        3
+      ],
+      "primary": {
+        "anchors": [
+          [
+            34,
+            47
+          ],
+          [
+            34,
+            45
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(0, -5)",
+            "family": "translation",
+            "key": "translation-34-47"
+          },
+          {
+            "expected": "(0, -5)",
+            "family": "translation",
+            "key": "translation-34-45"
+          }
+        ],
+        "id": 1,
+        "key": "8662477fbc7d7fdbdd58d1b484bdf43148555fc614191c3b79424d1f7e145c10",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 3,
+        "support": [
+          1
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-5feb60188b23440e4cad69ceea0279f402df0161fc041a1c2a156f098eb042be",
+        "translation-bbec8b9ae163d40688d9058d87ee0aa4d00ad64131994b37fde423529e728fb4"
+      ],
+      "step": 3
+    },
+    {
+      "count_variants": 0,
+      "id": 4,
+      "policy": [
+        2,
+        5
+      ],
+      "primary": null,
+      "rejected": "missing_target_producer",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-67ae0fc3152738f60f2ab2613175b5e5dc47cc922c11ff106126a5d2513b1792",
+        "translation-6a87a3e5fb2cbd27c6e9d1b0befaea401ce889680bba3febdae84c820c26ec44"
+      ],
+      "step": 3
+    },
+    {
+      "count_variants": 0,
+      "id": 2,
+      "policy": [
+        4
+      ],
+      "primary": {
+        "anchors": [
+          [
+            34,
+            42
+          ],
+          [
+            34,
+            40
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(0, 5)",
+            "family": "translation",
+            "key": "translation-34-47"
+          },
+          {
+            "expected": "(0, 5)",
+            "family": "translation",
+            "key": "translation-34-45"
+          }
+        ],
+        "id": 2,
+        "key": "c6f6405082e76dafdd589c9346e31f0bfdf455b14617ac873deb6b2d4485eb64",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 3,
+        "support": [
+          2
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-a6c137a7505b5dc4bd08dafedfde3420a741468e731cc7fbd0db67a135c3df78",
+        "translation-c9d453b54afb8fa95f974ac5886815dedb953b5c7eafa410cd166ebea14800b6"
+      ],
+      "step": 3
+    },
+    {
+      "count_variants": 2,
+      "id": 1,
+      "policy": [
+        1,
+        3
+      ],
+      "primary": {
+        "anchors": [
+          [
+            34,
+            47
+          ],
+          [
+            34,
+            45
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(0, -5)",
+            "family": "translation",
+            "key": "translation-34-47"
+          },
+          {
+            "expected": "(0, -5)",
+            "family": "translation",
+            "key": "translation-34-45"
+          }
+        ],
+        "id": 1,
+        "key": "8662477fbc7d7fdbdd58d1b484bdf43148555fc614191c3b79424d1f7e145c10",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 4,
+        "support": [
+          1
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-5feb60188b23440e4cad69ceea0279f402df0161fc041a1c2a156f098eb042be",
+        "translation-bbec8b9ae163d40688d9058d87ee0aa4d00ad64131994b37fde423529e728fb4"
+      ],
+      "step": 4
+    },
+    {
+      "count_variants": 0,
+      "id": 4,
+      "policy": [
+        2,
+        5
+      ],
+      "primary": null,
+      "rejected": "missing_target_producer",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-67ae0fc3152738f60f2ab2613175b5e5dc47cc922c11ff106126a5d2513b1792",
+        "translation-6a87a3e5fb2cbd27c6e9d1b0befaea401ce889680bba3febdae84c820c26ec44"
+      ],
+      "step": 4
+    },
+    {
+      "count_variants": 2,
+      "id": 2,
+      "policy": [
+        4
+      ],
+      "primary": {
+        "anchors": [
+          [
+            34,
+            42
+          ],
+          [
+            34,
+            40
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(0, 5)",
+            "family": "translation",
+            "key": "translation-34-47"
+          },
+          {
+            "expected": "(0, 5)",
+            "family": "translation",
+            "key": "translation-34-45"
+          }
+        ],
+        "id": 2,
+        "key": "c6f6405082e76dafdd589c9346e31f0bfdf455b14617ac873deb6b2d4485eb64",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 4,
+        "support": [
+          2
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-a6c137a7505b5dc4bd08dafedfde3420a741468e731cc7fbd0db67a135c3df78",
+        "translation-c9d453b54afb8fa95f974ac5886815dedb953b5c7eafa410cd166ebea14800b6"
+      ],
+      "step": 4
+    },
+    {
+      "count_variants": 2,
+      "id": 1,
+      "policy": [
+        1,
+        3
+      ],
+      "primary": {
+        "anchors": [
+          [
+            34,
+            47
+          ],
+          [
+            34,
+            45
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(0, -5)",
+            "family": "translation",
+            "key": "translation-29-47"
+          },
+          {
+            "expected": "(0, -5)",
+            "family": "translation",
+            "key": "translation-29-45"
+          }
+        ],
+        "id": 1,
+        "key": "8662477fbc7d7fdbdd58d1b484bdf43148555fc614191c3b79424d1f7e145c10",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 5,
+        "support": [
+          1
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-5feb60188b23440e4cad69ceea0279f402df0161fc041a1c2a156f098eb042be",
+        "translation-bbec8b9ae163d40688d9058d87ee0aa4d00ad64131994b37fde423529e728fb4"
+      ],
+      "step": 5
+    },
+    {
+      "count_variants": 0,
+      "id": 4,
+      "policy": [
+        2,
+        5
+      ],
+      "primary": null,
+      "rejected": "missing_target_producer",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-67ae0fc3152738f60f2ab2613175b5e5dc47cc922c11ff106126a5d2513b1792",
+        "translation-6a87a3e5fb2cbd27c6e9d1b0befaea401ce889680bba3febdae84c820c26ec44"
+      ],
+      "step": 5
+    },
+    {
+      "count_variants": 4,
+      "id": 2,
+      "policy": [
+        4
+      ],
+      "primary": {
+        "anchors": [
+          [
+            34,
+            42
+          ],
+          [
+            34,
+            40
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(0, 5)",
+            "family": "translation",
+            "key": "translation-29-47"
+          },
+          {
+            "expected": "(0, 5)",
+            "family": "translation",
+            "key": "translation-29-45"
+          }
+        ],
+        "id": 2,
+        "key": "c6f6405082e76dafdd589c9346e31f0bfdf455b14617ac873deb6b2d4485eb64",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 5,
+        "support": [
+          2
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-a6c137a7505b5dc4bd08dafedfde3420a741468e731cc7fbd0db67a135c3df78",
+        "translation-c9d453b54afb8fa95f974ac5886815dedb953b5c7eafa410cd166ebea14800b6"
+      ],
+      "step": 5
+    },
+    {
+      "count_variants": 2,
+      "id": 1,
+      "policy": [
+        1,
+        3
+      ],
+      "primary": {
+        "anchors": [
+          [
+            34,
+            47
+          ],
+          [
+            34,
+            45
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(0, -5)",
+            "family": "translation",
+            "key": "translation-24-47"
+          },
+          {
+            "expected": "(0, -5)",
+            "family": "translation",
+            "key": "translation-24-45"
+          }
+        ],
+        "id": 1,
+        "key": "8662477fbc7d7fdbdd58d1b484bdf43148555fc614191c3b79424d1f7e145c10",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 6,
+        "support": [
+          1
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-5feb60188b23440e4cad69ceea0279f402df0161fc041a1c2a156f098eb042be",
+        "translation-bbec8b9ae163d40688d9058d87ee0aa4d00ad64131994b37fde423529e728fb4"
+      ],
+      "step": 6
+    },
+    {
+      "count_variants": 0,
+      "id": 4,
+      "policy": [
+        2,
+        5
+      ],
+      "primary": null,
+      "rejected": "missing_target_producer",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-67ae0fc3152738f60f2ab2613175b5e5dc47cc922c11ff106126a5d2513b1792",
+        "translation-6a87a3e5fb2cbd27c6e9d1b0befaea401ce889680bba3febdae84c820c26ec44"
+      ],
+      "step": 6
+    },
+    {
+      "count_variants": 4,
+      "id": 2,
+      "policy": [
+        4
+      ],
+      "primary": {
+        "anchors": [
+          [
+            34,
+            42
+          ],
+          [
+            34,
+            40
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(0, 5)",
+            "family": "translation",
+            "key": "translation-24-47"
+          },
+          {
+            "expected": "(0, 5)",
+            "family": "translation",
+            "key": "translation-24-45"
+          }
+        ],
+        "id": 2,
+        "key": "c6f6405082e76dafdd589c9346e31f0bfdf455b14617ac873deb6b2d4485eb64",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 6,
+        "support": [
+          2
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-a6c137a7505b5dc4bd08dafedfde3420a741468e731cc7fbd0db67a135c3df78",
+        "translation-c9d453b54afb8fa95f974ac5886815dedb953b5c7eafa410cd166ebea14800b6"
+      ],
+      "step": 6
+    },
+    {
+      "count_variants": 2,
+      "id": 1,
+      "policy": [
+        1,
+        3
+      ],
+      "primary": {
+        "anchors": [
+          [
+            34,
+            47
+          ],
+          [
+            34,
+            45
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(0, -5)",
+            "family": "translation",
+            "key": "translation-29-47"
+          },
+          {
+            "expected": "(0, -5)",
+            "family": "translation",
+            "key": "translation-29-45"
+          }
+        ],
+        "id": 1,
+        "key": "8662477fbc7d7fdbdd58d1b484bdf43148555fc614191c3b79424d1f7e145c10",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 7,
+        "support": [
+          1
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-5feb60188b23440e4cad69ceea0279f402df0161fc041a1c2a156f098eb042be",
+        "translation-bbec8b9ae163d40688d9058d87ee0aa4d00ad64131994b37fde423529e728fb4"
+      ],
+      "step": 7
+    },
+    {
+      "count_variants": 0,
+      "id": 4,
+      "policy": [
+        2,
+        5
+      ],
+      "primary": {
+        "anchors": [
+          [
+            24,
+            47
+          ],
+          [
+            24,
+            45
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(5, 0)",
+            "family": "translation",
+            "key": "translation-29-47"
+          },
+          {
+            "expected": "(5, 0)",
+            "family": "translation",
+            "key": "translation-29-45"
+          }
+        ],
+        "id": 4,
+        "key": "13ab3e7150c395a67dcaaa5469f8841a56561ec7b3851798a9bc77f5d02588b3",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 7,
+        "support": [
+          6
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-67ae0fc3152738f60f2ab2613175b5e5dc47cc922c11ff106126a5d2513b1792",
+        "translation-6a87a3e5fb2cbd27c6e9d1b0befaea401ce889680bba3febdae84c820c26ec44"
+      ],
+      "step": 7
+    },
+    {
+      "count_variants": 4,
+      "id": 2,
+      "policy": [
+        4
+      ],
+      "primary": {
+        "anchors": [
+          [
+            34,
+            42
+          ],
+          [
+            34,
+            40
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(0, 5)",
+            "family": "translation",
+            "key": "translation-29-47"
+          },
+          {
+            "expected": "(0, 5)",
+            "family": "translation",
+            "key": "translation-29-45"
+          }
+        ],
+        "id": 2,
+        "key": "c6f6405082e76dafdd589c9346e31f0bfdf455b14617ac873deb6b2d4485eb64",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 7,
+        "support": [
+          2
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-a6c137a7505b5dc4bd08dafedfde3420a741468e731cc7fbd0db67a135c3df78",
+        "translation-c9d453b54afb8fa95f974ac5886815dedb953b5c7eafa410cd166ebea14800b6"
+      ],
+      "step": 7
+    },
+    {
+      "count_variants": 2,
+      "id": 1,
+      "policy": [
+        1,
+        3
+      ],
+      "primary": {
+        "anchors": [
+          [
+            34,
+            47
+          ],
+          [
+            34,
+            45
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(0, -5)",
+            "family": "translation",
+            "key": "translation-29-47"
+          },
+          {
+            "expected": "(0, -5)",
+            "family": "translation",
+            "key": "translation-29-45"
+          }
+        ],
+        "id": 1,
+        "key": "8662477fbc7d7fdbdd58d1b484bdf43148555fc614191c3b79424d1f7e145c10",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 8,
+        "support": [
+          1
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-5feb60188b23440e4cad69ceea0279f402df0161fc041a1c2a156f098eb042be",
+        "translation-bbec8b9ae163d40688d9058d87ee0aa4d00ad64131994b37fde423529e728fb4"
+      ],
+      "step": 8
+    },
+    {
+      "count_variants": 2,
+      "id": 4,
+      "policy": [
+        2,
+        5
+      ],
+      "primary": {
+        "anchors": [
+          [
+            24,
+            47
+          ],
+          [
+            24,
+            45
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(5, 0)",
+            "family": "translation",
+            "key": "translation-29-47"
+          },
+          {
+            "expected": "(5, 0)",
+            "family": "translation",
+            "key": "translation-29-45"
+          }
+        ],
+        "id": 4,
+        "key": "13ab3e7150c395a67dcaaa5469f8841a56561ec7b3851798a9bc77f5d02588b3",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 8,
+        "support": [
+          6
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-67ae0fc3152738f60f2ab2613175b5e5dc47cc922c11ff106126a5d2513b1792",
+        "translation-6a87a3e5fb2cbd27c6e9d1b0befaea401ce889680bba3febdae84c820c26ec44"
+      ],
+      "step": 8
+    },
+    {
+      "count_variants": 4,
+      "id": 2,
+      "policy": [
+        4
+      ],
+      "primary": {
+        "anchors": [
+          [
+            34,
+            42
+          ],
+          [
+            34,
+            40
+          ]
+        ],
+        "fragments": [
+          {
+            "expected": "nothing",
+            "family": "measurement",
+            "key": "measurement-f25048161b5ed6c1e3dd937a349cd98f783b55fb34839434e435dd2b8dbbe5f2"
+          },
+          {
+            "expected": "(0, 5)",
+            "family": "translation",
+            "key": "translation-29-47"
+          },
+          {
+            "expected": "(0, 5)",
+            "family": "translation",
+            "key": "translation-29-45"
+          }
+        ],
+        "id": 2,
+        "key": "c6f6405082e76dafdd589c9346e31f0bfdf455b14617ac873deb6b2d4485eb64",
+        "reason": "competing_measurement_successors",
+        "status": "unverified",
+        "step": 8,
+        "support": [
+          2
+        ],
+        "truth": "unknown_truth"
+      },
+      "rejected": "competing_measurement_successors",
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-a6c137a7505b5dc4bd08dafedfde3420a741468e731cc7fbd0db67a135c3df78",
+        "translation-c9d453b54afb8fa95f974ac5886815dedb953b5c7eafa410cd166ebea14800b6"
+      ],
+      "step": 8
+    }
+  ],
+  "checksums": {
+    "frozen-ls20-policies/public/learning/job-000001/policy-publication.json": "343e6204fb84f07da0aa6495ebce1c8ed1c7d9cd69dc797bc6b585a08558b740",
+    "ls20_bindings.log": "4baac8288eb131ab18163522e62945f38a57d815344a05f296985273a555cdab",
+    "ls20_bindings_verify.log": "13ef25133365da03cd3c5b185759c06deda3a3bbb8eab13c3fbdbcb777e43095"
+  },
+  "scope": "offline_reconstruction_of_the_first_policy_instruction_per_target_step",
+  "source": {
+    "knowledge_sha256": "5785c8c3164e2b8abe275f8db751800e84161fa33e2f708adf03e81a0bea1340",
+    "publication": "21101a33cdccaa53bcf3d2c644d36dd91058aad49b0e1ab414c4174dbe457d99"
+  },
+  "strategies": {
+    "allowed": 24,
+    "evaluated_count_variants": 46,
+    "first_rejection": {
+      "competing_measurement_successors": 24,
+      "missing_target_producer": 16
+    },
+    "row_count": 40
+  },
+  "summary_sha256": "5d10cd43fb5cc6d317521f20c5c95322debb1ac5be01e1abe49da2c94e71d98c",
+  "unique_task_and_action": {
+    "allowed": 15,
+    "evaluated_count_variants": 32,
+    "first_rejection": {
+      "competing_measurement_successors": 15,
+      "missing_target_producer": 9
+    },
+    "row_count": 24
+  }
+}
