@@ -13,6 +13,24 @@ from tddesc_tools.resource_watch import (Changes, ResourceWatch, SolverPressure,
 
 
 class ResourceWatchTests(unittest.TestCase):
+    def test_query_metrics_require_integer_timing_even_without_pending_identities(self):
+        vote = dict(action=[1,-1,-1], attempts=[], total=0, expanded=0, deferred=0)
+        decision = dict(action=dict(id=1), count_branch_demand_version=1, count_partition_version=1,
+                        scalar_work=dict(version=2, competition=[vote],
+                                         physical=dict(evaluations=0,saved=0,calls=0,checks=0),
+                                         projection=dict(covered=0,reused=0,rejected=0,verified=0)))
+        self.assertEqual(query_metrics(decision)["ranking.restore.ns"], 0)
+        stats = dict(postponed=12, restored=12, restore_ns=34567)
+        vote.update(attempts=[dict(demand=dict(partition=stats))],total=16,deferred=16)
+        metrics = query_metrics(decision)
+        self.assertEqual(metrics["ranking.restored.identities"],12)
+        self.assertEqual(metrics["ranking.restore.ns"],34567)
+        self.assertTrue(all(type(v) is int for k,v in metrics.items() if k.startswith("ranking.")))
+        for bad in (0.0, -1):
+            stats["restore_ns"] = bad
+            with self.assertRaisesRegex(ValueError, "physical costs"):
+                query_metrics(decision)
+
     def test_program_selection_requires_coordinates_and_preserves_transfers(self):
         from tddesc_tools.resource_watch import program_metrics
         other = dict(action=[6,1,4], projection=dict(programs=3,transferred=1))

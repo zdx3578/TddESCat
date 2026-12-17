@@ -209,7 +209,7 @@ def program_metrics(decision):
     extra = {}
     if decision.get("count_partition_version") == 1:
         extra = {"ranking.postponed.identities": pending, "ranking.unbuilt.identities": pending - restored,
-                 "ranking.restored.identities": restored, "ranking.restore.seconds": restore_ns / 1e9}
+                 "ranking.restored.identities": restored, "ranking.restore.ns": restore_ns}
     return {**extra, "projection_programs.candidate.operations": live,
             "projection_programs.selected.operations": chosen,
             "projection_programs.outside_action.operations": live-chosen,
