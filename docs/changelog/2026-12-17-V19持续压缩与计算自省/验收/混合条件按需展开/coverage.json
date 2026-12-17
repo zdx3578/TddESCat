@@ -1,0 +1,205 @@
+[
+  {
+    "run": "core-2018",
+    "ledger": "b894fe2dd9b6efbab9c5ed088a2d13f093057600c8e5d2eadf661d61385037f2",
+    "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+    "online": {
+      "expected": 99,
+      "recorded": 99,
+      "distinct": 99,
+      "missing": 0,
+      "repeated": 0,
+      "unexpected": 0,
+      "gaps": {},
+      "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+      "complete": true
+    },
+    "online_reliable": true,
+    "errors": {},
+    "rebuilt": 99,
+    "source_phases": 24,
+    "recovered_alerts": {
+      "checkpoint_pressure": 23,
+      "solver_work_change": 64
+    },
+    "metrics": {},
+    "observed_manifest_matches": 99,
+    "checkpoints_sha256": "be6b42a0d9d490abcaa6b6eadeadc85eff49bcd4f6432e5af124c9a97c962fff"
+  },
+  {
+    "run": "mixed-2109",
+    "ledger": "55cd9c38c8f430e5ca14d31cffb32c2cf19ba6bfe83a09baa63c571d592f9d4f",
+    "head": "17206bec25f530a8325469cc800ce5556a81eeccd784c2aa57efe5f460cb6e3e",
+    "online": {
+      "expected": 99,
+      "recorded": 2,
+      "distinct": 2,
+      "missing": 97,
+      "repeated": 0,
+      "unexpected": 0,
+      "gaps": {
+        "checkpoint": 517
+      },
+      "head": "ef60f8909dfa93d3c32d9c12fb28eb26ff76ff2524bd2fe85459eea41c41528e",
+      "complete": false
+    },
+    "online_reliable": false,
+    "errors": {
+      "Invalid physical costs at resource observation": 517
+    },
+    "rebuilt": 99,
+    "source_phases": 24,
+    "recovered_alerts": {
+      "checkpoint_pressure": 23,
+      "solver_work_change": 63
+    },
+    "metrics": {
+      "ranking.postponed.identities": 51434,
+      "ranking.unbuilt.identities": 17748,
+      "ranking.restored.identities": 33686,
+      "ranking.restore.ns": 370678729
+    },
+    "observed_manifest_matches": 2,
+    "checkpoints_sha256": "a0cbd0c80c892a209a7b81937acec3845c53bdc852d7ad950aaae0ed54cb0843"
+  },
+  {
+    "run": "select-2112",
+    "ledger": "b6bdf1398b7268a301015f11ea6e5cda08c6d48848652aeb9145a6dd2473c01d",
+    "head": "c47d6e1a912516b92722fbe12628a1f87e57e5b4d6a0db424905b3b9353140ce",
+    "online": {
+      "expected": 99,
+      "recorded": 2,
+      "distinct": 2,
+      "missing": 97,
+      "repeated": 0,
+      "unexpected": 0,
+      "gaps": {
+        "checkpoint": 527
+      },
+      "head": "15d6c471050af89de94b251d437cddf3def09908eb91400f472c055769772dd2",
+      "complete": false
+    },
+    "online_reliable": false,
+    "errors": {
+      "Invalid physical costs at resource observation": 527
+    },
+    "rebuilt": 99,
+    "source_phases": 24,
+    "recovered_alerts": {
+      "checkpoint_pressure": 23,
+      "solver_work_change": 64
+    },
+    "metrics": {
+      "ranking.postponed.identities": 51434,
+      "ranking.unbuilt.identities": 43532,
+      "ranking.restored.identities": 7902,
+      "ranking.restore.ns": 151098998
+    },
+    "observed_manifest_matches": 2,
+    "checkpoints_sha256": "1eadbb337a9de0e713f2a2f65d03c526a95f0fe1c8aaf9db3f0fba4e343541e1"
+  },
+  {
+    "run": "verified-2117",
+    "ledger": "0025232a8bdd64d612a187bbca5551a3a8e255941077f56bf453232be90fc272",
+    "head": "e7746403a639a8c74ce87742b9e0500631baf901e21422a52b776386007ce027",
+    "online": {
+      "expected": 99,
+      "recorded": 545,
+      "distinct": 3,
+      "missing": 96,
+      "repeated": 542,
+      "unexpected": 0,
+      "gaps": {
+        "checkpoint": 543
+      },
+      "head": "78956850ee904000a7dc9e8713bd3974c7e04dfd9ee38c8ca20754e4a26101e0",
+      "complete": false
+    },
+    "online_reliable": false,
+    "errors": {
+      "'identities'": 543
+    },
+    "rebuilt": 99,
+    "source_phases": 24,
+    "recovered_alerts": {
+      "checkpoint_pressure": 23,
+      "solver_work_change": 61
+    },
+    "metrics": {
+      "ranking.postponed.identities": 51434,
+      "ranking.unbuilt.identities": 43532,
+      "ranking.restored.identities": 7902,
+      "ranking.restore.ns": 148486725
+    },
+    "observed_manifest_matches": 545,
+    "checkpoints_sha256": "00f63a335f6e5699dcc8754ed88c15e8b05bbb7da14d55e99e991a7460a6e31c"
+  },
+  {
+    "run": "typed-2137",
+    "ledger": "1dbf78421675ec1308cd98739f1646e487e244ada196ac6fc756a68e71d7567f",
+    "head": "57ee00f4cca8af56c6959d70623f88696b8f7239f4bc97fd4772c7f9b7913cd3",
+    "online": {
+      "expected": 99,
+      "recorded": 457,
+      "distinct": 3,
+      "missing": 96,
+      "repeated": 454,
+      "unexpected": 0,
+      "gaps": {
+        "checkpoint": 455
+      },
+      "head": "db83792de97577b4a5faa54c7f620dd0db30d434b594fa243229c51a018f879b",
+      "complete": false
+    },
+    "online_reliable": false,
+    "errors": {
+      "'identities'": 455
+    },
+    "rebuilt": 99,
+    "source_phases": 24,
+    "recovered_alerts": {
+      "checkpoint_pressure": 23,
+      "solver_work_change": 65
+    },
+    "metrics": {
+      "ranking.postponed.identities": 51434,
+      "ranking.unbuilt.identities": 43532,
+      "ranking.restored.identities": 7902,
+      "ranking.restore.ns": 117771286
+    },
+    "observed_manifest_matches": 457,
+    "checkpoints_sha256": "cb1c8da2538f94ef5a29a808eeec7572a8606f1a1205c2391e49a1d21484f6d2"
+  },
+  {
+    "run": "observed-2207",
+    "ledger": "091f1e35748862356b30503889bae6554cb991f5aeeb38f503a18325f8c08b0a",
+    "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+    "online": {
+      "expected": 99,
+      "recorded": 99,
+      "distinct": 99,
+      "missing": 0,
+      "repeated": 0,
+      "unexpected": 0,
+      "gaps": {},
+      "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+      "complete": true
+    },
+    "online_reliable": true,
+    "errors": {},
+    "rebuilt": 99,
+    "source_phases": 24,
+    "recovered_alerts": {
+      "checkpoint_pressure": 23,
+      "solver_work_change": 61
+    },
+    "metrics": {
+      "ranking.postponed.identities": 51434,
+      "ranking.unbuilt.identities": 43532,
+      "ranking.restored.identities": 7902,
+      "ranking.restore.ns": 120721310
+    },
+    "observed_manifest_matches": 99,
+    "checkpoints_sha256": "0f03a0e58cd9fb97a4e57b6e6c671f85a60d4c1c5ce77e779edbf1c309023857"
+  }
+]

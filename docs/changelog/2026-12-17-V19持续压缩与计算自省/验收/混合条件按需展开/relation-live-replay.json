@@ -1,0 +1,341 @@
+{
+  "scope": "two frozen public dispatches. First ten then eleven twice. Time excluded from content. Same event, decision, check answers, proofs and order on matched replays. Original step ten has a different transition witness iteration order. Join request process prefix normalized, body bytes equal.",
+  "baseline": "f34e3bd41eb45e1443ad06ef92524d965dd80ec2",
+  "change": "0c0c199238e8f19dd26e033161f8a0e60651c60ecc88ac0c78a654a1fe25b871",
+  "prevten": {
+    "dispatch": "c2e008095e99a8f70e8497f963f244d7058e3e7592b317f58402db1d6a0040bc",
+    "event": "e-5e74479d970a9269-c000000012",
+    "decision": "528b7dbfa66926fe6ea1b405ae8033b3d963b24741f282836ca61b76462b6885",
+    "original": "3d702462e8d3eda226b3d904a264fb8bc29b492c148b06c0034ddc4af0b95527",
+    "replay": "fa664dc12ac1311821a68ac71e87cd70dfaa136a513fd708d2c0c81cbafe69d6",
+    "fields": 50,
+    "transition_read_order_differs_from_original": true,
+    "relation_bodies": {},
+    "stages": {
+      "startup": 273314121,
+      "ingest": 89284235373,
+      "settle_queries": 83589952070,
+      "persist_check": 11897414041
+    },
+    "settle": {
+      "wall_ns": 83589952070,
+      "compile_ns": 80536395766,
+      "recompile_ns": 4072767,
+      "gc_ns": 2510769820,
+      "allocated_bytes": 10967626032,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "observed": {
+      "wall_ns": 5298071541,
+      "compile_ns": 4442359915,
+      "recompile_ns": 94584,
+      "gc_ns": 174819374,
+      "allocated_bytes": 846359704,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    }
+  },
+  "prevnew": {
+    "dispatch": "ad0ae8b01da7c3f38900c97c172b8ec0d18401dfc0ecab2cb17b6e3a71999426",
+    "event": "e-5e74479d970a9269-c000000013",
+    "decision": "5770ec4a01e96c4330959c04e01cdc8bcfd5b29c1f8b6e590e432b8af3272187",
+    "original": "409bdbc224f94f29d7e8f84d8c15d39f9d94ea2b3b313a9871d73e1c05f7f493",
+    "replay": "f6b1711c760da2e1d7281ea797db4bb91ac50e45c00510bc0ab211faa4de4661",
+    "fields": 49,
+    "transition_read_order_differs_from_original": false,
+    "relation_bodies": {
+      "SelectEqual": 6,
+      "CountDistinct": 6,
+      "Project": 6,
+      "Join": 6
+    },
+    "stages": {
+      "startup": 365917,
+      "ingest": 1076806487,
+      "settle_queries": 84326268501,
+      "persist_check": 3248607225
+    },
+    "settle": {
+      "wall_ns": 84326268501,
+      "compile_ns": 78908803292,
+      "recompile_ns": 3003605,
+      "gc_ns": 1849912000,
+      "allocated_bytes": 9458822880,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "observed": {
+      "wall_ns": 63496612203,
+      "compile_ns": 60522580623,
+      "recompile_ns": 80308,
+      "gc_ns": 1600168322,
+      "allocated_bytes": 6884330136,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    }
+  },
+  "prevagain": {
+    "dispatch": "ad0ae8b01da7c3f38900c97c172b8ec0d18401dfc0ecab2cb17b6e3a71999426",
+    "event": "e-5e74479d970a9269-c000000013",
+    "decision": "5770ec4a01e96c4330959c04e01cdc8bcfd5b29c1f8b6e590e432b8af3272187",
+    "original": "409bdbc224f94f29d7e8f84d8c15d39f9d94ea2b3b313a9871d73e1c05f7f493",
+    "replay": "99608ce506904128343c54a9c6079506a4053f00bdab874235b925c8a30429b8",
+    "fields": 49,
+    "transition_read_order_differs_from_original": false,
+    "relation_bodies": {
+      "SelectEqual": 6,
+      "CountDistinct": 6,
+      "Project": 6,
+      "Join": 6
+    },
+    "stages": {
+      "startup": 489901,
+      "ingest": 19768331,
+      "settle_queries": 4491199448,
+      "persist_check": 67394560
+    },
+    "settle": {
+      "wall_ns": 4491199448,
+      "compile_ns": 2922647,
+      "recompile_ns": 2922647,
+      "gc_ns": 0,
+      "allocated_bytes": 1243254136,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "observed": {
+      "wall_ns": 2388727671,
+      "compile_ns": 78385,
+      "recompile_ns": 78385,
+      "gc_ns": 0,
+      "allocated_bytes": 652169336,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    }
+  },
+  "probeten": {
+    "dispatch": "c2e008095e99a8f70e8497f963f244d7058e3e7592b317f58402db1d6a0040bc",
+    "event": "e-5e74479d970a9269-c000000012",
+    "decision": "528b7dbfa66926fe6ea1b405ae8033b3d963b24741f282836ca61b76462b6885",
+    "original": "3d702462e8d3eda226b3d904a264fb8bc29b492c148b06c0034ddc4af0b95527",
+    "replay": "7cd58b90eb2e7ec6be059ac8825804dc4eb338213c83b2d5f0e3627b4e8c873c",
+    "fields": 50,
+    "transition_read_order_differs_from_original": true,
+    "relation_bodies": {},
+    "stages": {
+      "startup": 322893395,
+      "ingest": 99115538237,
+      "settle_queries": 91434139613,
+      "persist_check": 15520358845
+    },
+    "settle": {
+      "wall_ns": 91434139613,
+      "compile_ns": 88765537585,
+      "recompile_ns": 4574496,
+      "gc_ns": 2254138620,
+      "allocated_bytes": 10966449944,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "observed": {
+      "wall_ns": 5374727744,
+      "compile_ns": 4802787278,
+      "recompile_ns": 113727,
+      "gc_ns": 194073957,
+      "allocated_bytes": 846334152,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    }
+  },
+  "probenew": {
+    "dispatch": "ad0ae8b01da7c3f38900c97c172b8ec0d18401dfc0ecab2cb17b6e3a71999426",
+    "event": "e-5e74479d970a9269-c000000013",
+    "decision": "5770ec4a01e96c4330959c04e01cdc8bcfd5b29c1f8b6e590e432b8af3272187",
+    "original": "409bdbc224f94f29d7e8f84d8c15d39f9d94ea2b3b313a9871d73e1c05f7f493",
+    "replay": "9ad996d6f382c1c6fc41bb591029d12eac19255f8b3fa31d2bbdb9b92434d5b4",
+    "fields": 49,
+    "transition_read_order_differs_from_original": false,
+    "relation_bodies": {
+      "SelectEqual": 6,
+      "CountDistinct": 6,
+      "Project": 6,
+      "Join": 6
+    },
+    "stages": {
+      "startup": 676210,
+      "ingest": 1152432134,
+      "settle_queries": 69460033865,
+      "persist_check": 2719390581
+    },
+    "settle": {
+      "wall_ns": 69460033865,
+      "compile_ns": 65265745273,
+      "recompile_ns": 2198086,
+      "gc_ns": 1609212664,
+      "allocated_bytes": 8915254176,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "observed": {
+      "wall_ns": 50683817114,
+      "compile_ns": 48533242399,
+      "recompile_ns": 68271,
+      "gc_ns": 1290810978,
+      "allocated_bytes": 6356506760,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    }
+  },
+  "probeagain": {
+    "dispatch": "ad0ae8b01da7c3f38900c97c172b8ec0d18401dfc0ecab2cb17b6e3a71999426",
+    "event": "e-5e74479d970a9269-c000000013",
+    "decision": "5770ec4a01e96c4330959c04e01cdc8bcfd5b29c1f8b6e590e432b8af3272187",
+    "original": "409bdbc224f94f29d7e8f84d8c15d39f9d94ea2b3b313a9871d73e1c05f7f493",
+    "replay": "16b2146793e4ccb4a9e86cf40b8dd7511d2cbf59a6d6b2acff3e0414840da582",
+    "fields": 49,
+    "transition_read_order_differs_from_original": false,
+    "relation_bodies": {
+      "SelectEqual": 6,
+      "CountDistinct": 6,
+      "Join": 6,
+      "Project": 6
+    },
+    "stages": {
+      "startup": 530106,
+      "ingest": 18440552,
+      "settle_queries": 3906285603,
+      "persist_check": 192999389
+    },
+    "settle": {
+      "wall_ns": 3906285603,
+      "compile_ns": 2190136,
+      "recompile_ns": 2190136,
+      "gc_ns": 0,
+      "allocated_bytes": 1243613696,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    },
+    "observed": {
+      "wall_ns": 2077125791,
+      "compile_ns": 62584,
+      "recompile_ns": 62584,
+      "gc_ns": 0,
+      "allocated_bytes": 652537464,
+      "owner_lock_ns": 0,
+      "owner_wait_read_ns": 0,
+      "missing_wait_reports": 0
+    }
+  },
+  "trace_scope": "Top-level --trace-compile-timing JSON.json(family,operation,[cutoff],body) writer specializations for the relation wire view. Compiler timers may nest and are excluded from wall totals.",
+  "prev_writer": {
+    "samples": [
+      {
+        "line": 5754,
+        "ms": 244.4,
+        "bytes": 653,
+        "sig": "4c406f07df6bc8657d0583c8280b1cb74404b07dc70cf6f74e8aa00f61d111fa",
+        "cutoff": false
+      },
+      {
+        "line": 5755,
+        "ms": 42.7,
+        "bytes": 670,
+        "sig": "c701c53b6b6ce0e5119ff75fc3d76e40d2c5fcc8a0dfc3a386dae4615c1f9016",
+        "cutoff": true
+      },
+      {
+        "line": 5867,
+        "ms": 454.7,
+        "bytes": 1334,
+        "sig": "13f3dc170af5eb53adb6cbe8c09db87785938715d1b63f3d433973f366fa64b2",
+        "cutoff": false
+      },
+      {
+        "line": 5876,
+        "ms": 51.0,
+        "bytes": 1351,
+        "sig": "669d15099de00d0286a3796c91ba3bacc2aa70a9b167ba3878dd08046f007161",
+        "cutoff": true
+      },
+      {
+        "line": 5896,
+        "ms": 580.6,
+        "bytes": 664,
+        "sig": "d6023bffd9d2a20f4f87ae37d95f0142a59a7f7fe379e6dffc162b174efff130",
+        "cutoff": false
+      },
+      {
+        "line": 5897,
+        "ms": 47.6,
+        "bytes": 681,
+        "sig": "c3ebfbc985cc98377ec1ec34299d3db28048dc1cb9715408b66413c303fd8430",
+        "cutoff": true
+      },
+      {
+        "line": 5921,
+        "ms": 382.4,
+        "bytes": 1499,
+        "sig": "34f21e6aa30ce33a9ca4eaad1de6224ec211324c47f697da1aa428fed7b7d2c3",
+        "cutoff": false
+      },
+      {
+        "line": 5923,
+        "ms": 48.5,
+        "bytes": 1516,
+        "sig": "87dcb46a9809acc894e7922ee033cbbc3c144c8d6dfdec812a1bef7cf4da52e1",
+        "cutoff": true
+      },
+      {
+        "line": 6527,
+        "ms": 2188.9,
+        "bytes": 11233,
+        "sig": "9cf3f422f16308b70748ff00a476349dff426d97b4bddf3e1c169f7ab3638115",
+        "cutoff": false
+      },
+      {
+        "line": 6542,
+        "ms": 158.9,
+        "bytes": 11250,
+        "sig": "c95adcc414da976f803d0d0c0e3cdc046b56d633db5d7fb7d76c766960c33830",
+        "cutoff": true
+      }
+    ],
+    "count": 10,
+    "ms": 4199.7,
+    "trace_sha256": "55a03d6a4d20c7e66e70e7d09626273b5df449c9aa03370cc138a927e16c406a"
+  },
+  "updated_writer": {
+    "samples": [
+      {
+        "line": 5932,
+        "ms": 65.5,
+        "bytes": 143,
+        "sig": "0e18d261d549df01a760ba448d20462f02c41a97d077569fcd0e2561c4b183b1",
+        "cutoff": false
+      },
+      {
+        "line": 5937,
+        "ms": 41.9,
+        "bytes": 160,
+        "sig": "3c8d090b89fcc4ac0a066872d1838cd2d4d31b1a17d67ae3f1b6c0f840ac8c4e",
+        "cutoff": true
+      }
+    ],
+    "count": 2,
+    "ms": 107.4,
+    "trace_sha256": "1e2ed11a87c97c5d3ad930a889a61b4c380d81aa207d73563e23783589ca31c2"
+  },
+  "module_sha256": "09ffca50df535056978b4714195012bdd9385dfcc467bb54af251d459bc3e695"
+}

@@ -1,0 +1,423 @@
+{
+  "scope": "Synthetic 15 guards, 48 expressions and 2 semantics. Times in ms are medians of batches 2 to 14 in one Julia process per build. Active count guard plan, eager and lazy readout, identical ordered claims and discrimination IDs. Excludes full action and decision. Memo on and off.",
+  "before": [
+    {
+      "a": {
+        "lazy": false,
+        "selected": false,
+        "discriminate": true,
+        "mem": true,
+        "first": 5.291270415,
+        "compiled": 5.267358573,
+        "gc": 0.25810417799999996,
+        "ms": 16.3241,
+        "allocated": 3733048,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": false,
+        "discriminate": true,
+        "mem": true,
+        "first": 0.296360408,
+        "compiled": 0.290276721,
+        "gc": 0.0,
+        "ms": 4.6137,
+        "allocated": 1280808,
+        "batches": 14
+      }
+    },
+    {
+      "a": {
+        "lazy": false,
+        "selected": true,
+        "discriminate": true,
+        "mem": true,
+        "first": 0.017147974,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 13.5408,
+        "allocated": 3733048,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": true,
+        "discriminate": true,
+        "mem": true,
+        "first": 0.016788486,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 16.1123,
+        "allocated": 3834360,
+        "batches": 14
+      }
+    },
+    {
+      "a": {
+        "lazy": false,
+        "selected": true,
+        "discriminate": false,
+        "mem": true,
+        "first": 0.013182658,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 12.1186,
+        "allocated": 2503536,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": true,
+        "discriminate": false,
+        "mem": true,
+        "first": 0.016855772,
+        "compiled": 0.0,
+        "gc": 0.068815749,
+        "ms": 15.5198,
+        "allocated": 3579168,
+        "batches": 14
+      }
+    },
+    {
+      "a": {
+        "lazy": false,
+        "selected": false,
+        "discriminate": false,
+        "mem": true,
+        "first": 0.012773656,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 11.507,
+        "allocated": 2503536,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": false,
+        "discriminate": false,
+        "mem": true,
+        "first": 0.003404908,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 3.9924,
+        "allocated": 650256,
+        "batches": 14
+      }
+    },
+    {
+      "a": {
+        "lazy": false,
+        "selected": false,
+        "discriminate": true,
+        "mem": false,
+        "first": 0.146724777,
+        "compiled": 0.132279107,
+        "gc": 0.0,
+        "ms": 14.1874,
+        "allocated": 4548552,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": false,
+        "discriminate": true,
+        "mem": false,
+        "first": 0.046688335,
+        "compiled": 0.042500048,
+        "gc": 0.0,
+        "ms": 4.1954,
+        "allocated": 1425496,
+        "batches": 14
+      }
+    },
+    {
+      "a": {
+        "lazy": false,
+        "selected": true,
+        "discriminate": true,
+        "mem": false,
+        "first": 0.016164527,
+        "compiled": 0.0,
+        "gc": 0.034326707,
+        "ms": 14.6151,
+        "allocated": 4548552,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": true,
+        "discriminate": true,
+        "mem": false,
+        "first": 0.01612868,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 16.3036,
+        "allocated": 3979048,
+        "batches": 14
+      }
+    },
+    {
+      "a": {
+        "lazy": false,
+        "selected": true,
+        "discriminate": false,
+        "mem": false,
+        "first": 0.013086667,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 12.9901,
+        "allocated": 3319040,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": true,
+        "discriminate": false,
+        "mem": false,
+        "first": 0.015829245,
+        "compiled": 0.0,
+        "gc": 0.029936238,
+        "ms": 15.7668,
+        "allocated": 3723856,
+        "batches": 14
+      }
+    },
+    {
+      "a": {
+        "lazy": false,
+        "selected": false,
+        "discriminate": false,
+        "mem": false,
+        "first": 0.012941393,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 13.5081,
+        "allocated": 3319040,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": false,
+        "discriminate": false,
+        "mem": false,
+        "first": 0.002934851,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 2.9944,
+        "allocated": 794944,
+        "batches": 14
+      }
+    }
+  ],
+  "after": [
+    {
+      "a": {
+        "lazy": false,
+        "selected": false,
+        "discriminate": true,
+        "mem": true,
+        "first": 5.570638562,
+        "compiled": 5.548563933,
+        "gc": 0.156412089,
+        "ms": 13.2107,
+        "allocated": 3733240,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": false,
+        "discriminate": true,
+        "mem": true,
+        "first": 0.265710845,
+        "compiled": 0.260681097,
+        "gc": 0.0,
+        "ms": 4.1955,
+        "allocated": 1222584,
+        "batches": 14
+      }
+    },
+    {
+      "a": {
+        "lazy": false,
+        "selected": true,
+        "discriminate": true,
+        "mem": true,
+        "first": 0.01824715,
+        "compiled": 0.0,
+        "gc": 0.117661748,
+        "ms": 15.7141,
+        "allocated": 3733048,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": true,
+        "discriminate": true,
+        "mem": true,
+        "first": 0.013399663,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 12.9943,
+        "allocated": 3251080,
+        "batches": 14
+      }
+    },
+    {
+      "a": {
+        "lazy": false,
+        "selected": true,
+        "discriminate": false,
+        "mem": true,
+        "first": 0.013391808,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 11.8427,
+        "allocated": 2503536,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": true,
+        "discriminate": false,
+        "mem": true,
+        "first": 0.012942661,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 12.6281,
+        "allocated": 3053968,
+        "batches": 14
+      }
+    },
+    {
+      "a": {
+        "lazy": false,
+        "selected": false,
+        "discriminate": false,
+        "mem": true,
+        "first": 0.014145751,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 12.4091,
+        "allocated": 2503536,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": false,
+        "discriminate": false,
+        "mem": true,
+        "first": 0.003506978,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 3.0191,
+        "allocated": 650400,
+        "batches": 14
+      }
+    },
+    {
+      "a": {
+        "lazy": false,
+        "selected": false,
+        "discriminate": true,
+        "mem": false,
+        "first": 0.162921445,
+        "compiled": 0.146532762,
+        "gc": 0.065592823,
+        "ms": 14.5999,
+        "allocated": 4548552,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": false,
+        "discriminate": true,
+        "mem": false,
+        "first": 0.048963897,
+        "compiled": 0.044627135,
+        "gc": 0.0,
+        "ms": 4.1157,
+        "allocated": 1367272,
+        "batches": 14
+      }
+    },
+    {
+      "a": {
+        "lazy": false,
+        "selected": true,
+        "discriminate": true,
+        "mem": false,
+        "first": 0.014757355,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 14.5273,
+        "allocated": 4548552,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": true,
+        "discriminate": true,
+        "mem": false,
+        "first": 0.012900421,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 13.4167,
+        "allocated": 3395768,
+        "batches": 14
+      }
+    },
+    {
+      "a": {
+        "lazy": false,
+        "selected": true,
+        "discriminate": false,
+        "mem": false,
+        "first": 0.015362617,
+        "compiled": 0.0,
+        "gc": 0.033561114,
+        "ms": 13.1258,
+        "allocated": 3319040,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": true,
+        "discriminate": false,
+        "mem": false,
+        "first": 0.013028503,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 12.7027,
+        "allocated": 3198656,
+        "batches": 14
+      }
+    },
+    {
+      "a": {
+        "lazy": false,
+        "selected": false,
+        "discriminate": false,
+        "mem": false,
+        "first": 0.013038021,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 13.1796,
+        "allocated": 3319040,
+        "batches": 14
+      },
+      "b": {
+        "lazy": true,
+        "selected": false,
+        "discriminate": false,
+        "mem": false,
+        "first": 0.002897828,
+        "compiled": 0.0,
+        "gc": 0.0,
+        "ms": 2.9652,
+        "allocated": 795088,
+        "batches": 14
+      }
+    }
+  ]
+}

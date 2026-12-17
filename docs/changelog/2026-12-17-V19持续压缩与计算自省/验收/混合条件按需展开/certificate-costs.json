@@ -1,0 +1,110 @@
+{
+  "scope": "Encoding only the existing mathematical count support certificate. Here the ordered wire view runs first in a third cold process, then the legacy path. A single sample can include the first compilation of the JSON library. The operations in the native replay are measured separately.",
+  "runs": [
+    {
+      "bound": 3,
+      "old": {
+        "seconds": 2.254617132,
+        "compiled": 2.254366673,
+        "bytes": 210120848,
+        "body": "e2903c74c88f5acce79fd061b4c353835fb07fdffaf14972c9fd4e698e79305e",
+        "n": 3544,
+        "repeats": 1
+      },
+      "new": {
+        "seconds": 2.921190757,
+        "compiled": 2.92044594,
+        "bytes": 708515792,
+        "body": "e2903c74c88f5acce79fd061b4c353835fb07fdffaf14972c9fd4e698e79305e",
+        "n": 3544,
+        "repeats": 1
+      },
+      "warm_old": {
+        "seconds": 0.021458241,
+        "compiled": 0.0,
+        "bytes": 15895008,
+        "body": "e2903c74c88f5acce79fd061b4c353835fb07fdffaf14972c9fd4e698e79305e",
+        "n": 3544,
+        "repeats": 500
+      },
+      "warm_new": {
+        "seconds": 0.110240184,
+        "compiled": 0.0,
+        "bytes": 45893856,
+        "body": "e2903c74c88f5acce79fd061b4c353835fb07fdffaf14972c9fd4e698e79305e",
+        "n": 3544,
+        "repeats": 500
+      }
+    },
+    {
+      "bound": 2,
+      "old": {
+        "seconds": 0.380933558,
+        "compiled": 0.380831787,
+        "bytes": 45511752,
+        "body": "65861463c76893f540749bead1a89ebea754b2e0a67f1ea6f980d20c3d60d9bd",
+        "n": 1110,
+        "repeats": 1
+      },
+      "new": {
+        "seconds": 0.108319516,
+        "compiled": 0.108096606,
+        "bytes": 13493064,
+        "body": "65861463c76893f540749bead1a89ebea754b2e0a67f1ea6f980d20c3d60d9bd",
+        "n": 1110,
+        "repeats": 1
+      },
+      "warm_old": {
+        "seconds": 0.004882743,
+        "compiled": 0.0,
+        "bytes": 4344032,
+        "body": "65861463c76893f540749bead1a89ebea754b2e0a67f1ea6f980d20c3d60d9bd",
+        "n": 1110,
+        "repeats": 500
+      },
+      "warm_new": {
+        "seconds": 0.029886293,
+        "compiled": 0.0,
+        "bytes": 7792032,
+        "body": "65861463c76893f540749bead1a89ebea754b2e0a67f1ea6f980d20c3d60d9bd",
+        "n": 1110,
+        "repeats": 500
+      }
+    },
+    {
+      "bound": 1,
+      "old": {
+        "seconds": 0.262298364,
+        "compiled": 0.262189219,
+        "bytes": 30273328,
+        "body": "6fb8b3b69a1fa022976d6352c8b206dd61e82a871f9e4bc52419dba994994849",
+        "n": 867,
+        "repeats": 1
+      },
+      "new": {
+        "seconds": 0.091201058,
+        "compiled": 0.09097862,
+        "bytes": 10438248,
+        "body": "6fb8b3b69a1fa022976d6352c8b206dd61e82a871f9e4bc52419dba994994849",
+        "n": 867,
+        "repeats": 1
+      },
+      "warm_old": {
+        "seconds": 0.047915873,
+        "compiled": 0.0,
+        "bytes": 4024032,
+        "body": "6fb8b3b69a1fa022976d6352c8b206dd61e82a871f9e4bc52419dba994994849",
+        "n": 867,
+        "repeats": 500
+      },
+      "warm_new": {
+        "seconds": 0.021460234,
+        "compiled": 0.0,
+        "bytes": 6128032,
+        "body": "6fb8b3b69a1fa022976d6352c8b206dd61e82a871f9e4bc52419dba994994849",
+        "n": 867,
+        "repeats": 500
+      }
+    }
+  ]
+}

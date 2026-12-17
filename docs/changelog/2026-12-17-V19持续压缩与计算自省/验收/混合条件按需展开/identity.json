@@ -1,0 +1,1530 @@
+{
+  "scope": "verified_dispatch_order_and_aligned_within_port_order",
+  "prefix": {
+    "ordinary": 24,
+    "reset": 1,
+    "sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995",
+    "baseline_sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995",
+    "changed_commands": [],
+    "changed_observations": []
+  },
+  "strict_order": false,
+  "changed_order_steps": [
+    18,
+    22,
+    23,
+    24
+  ],
+  "require_restoration": true,
+  "last_refuted_keys_without_successor": 0,
+  "distinct_identities": {
+    "definition": 24740,
+    "qualification": 33060,
+    "semantic_digest": 237,
+    "definition_version": 237,
+    "numeric_scope": 237
+  },
+  "totals": {
+    "count_rows": 33060,
+    "ports": 237,
+    "moved_port_positions": 8,
+    "mixed_ports": 36,
+    "mixed_rows": 9186,
+    "restored_left": 0,
+    "restored_right": 7902,
+    "control_uses": 16,
+    "admissions": 2,
+    "adoptions": 0,
+    "withdrawals": 0,
+    "checked_refuted_keys": 7643,
+    "all_rows": 40506,
+    "refuted": 7643,
+    "unknown": 7171,
+    "inapplicable": 385,
+    "supported": 17861
+  },
+  "steps": [
+    {
+      "step": 1,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000003",
+        "dispatch": "eb90708e057511964f8014b3eef2d1c127baaf81305929c0ddda4bbcaf999332",
+        "decision": "d066f4c48a7d9c3f3cd7c6d78e9cfbcdf8021b27094c2d73da6e293efaa8bac3",
+        "check": "3dd9088f33d35892e5484e8f5eed46f1bed3caf2014db4d50433863f2551edad",
+        "declarations": 0,
+        "verdicts": {},
+        "group": 1,
+        "count_position_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "partition_version": 0,
+        "next_dispatch_checks": 0,
+        "refuted_keys": 0
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000003",
+        "dispatch": "109747b040e47a9ddc2f3f8db903a84fe0e36c0b6ac4911fd7fa4f08db9716eb",
+        "decision": "898ab25e9fd7c451d5581911c0702ebb883ae9073fa42a587c1d4fcffe7a6b31",
+        "check": "559a721994d32efae891a6b7822c48807e8eb1e1c700e392a76e189d1e3ffa09",
+        "declarations": 0,
+        "verdicts": {},
+        "group": 1,
+        "count_position_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "partition_version": 1,
+        "next_dispatch_checks": 0,
+        "refuted_keys": 0
+      },
+      "control_sha256": "036611d98c030223c5a8cbcf408b74b11f4c9766f7dff13dcb73c616fb9b347c",
+      "count_rows": 0,
+      "ports": 0,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 0,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 2,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000004",
+        "dispatch": "cb0f83562b2e211de92d9d862b90eea648e860a39b09ea1e7c43239dcd12ab2d",
+        "decision": "0b9297b08f52018fce0061d0bf643db5a82a69aadbc626a61ceabeb5a873b5aa",
+        "check": "2528854b2f9aef8c511b082bbc0c7617ee5e65891c6af5ecfca1875868f8c635",
+        "declarations": 0,
+        "verdicts": {},
+        "group": 2,
+        "count_position_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "partition_version": 0,
+        "next_dispatch_checks": 0,
+        "refuted_keys": 0
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000004",
+        "dispatch": "2fcd5b47f501c51fb7d50d23fe44443356c03d518b226aab65a23e566314753c",
+        "decision": "5d57abfd7c84e43877b3591af3a66b92470c53a112c15904e01a5ead483c9e34",
+        "check": "ef9251cbccd8182aa08a2a612eea900cd278a8596f8d6c43956129558856f12e",
+        "declarations": 0,
+        "verdicts": {},
+        "group": 2,
+        "count_position_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "partition_version": 1,
+        "next_dispatch_checks": 0,
+        "refuted_keys": 0
+      },
+      "control_sha256": "8ed99fb0dd31354040966582824a4d431b44caca10ce02f6097d40c3f5d448ac",
+      "count_rows": 0,
+      "ports": 0,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 0,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 3,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000005",
+        "dispatch": "b341155fcd972c9f2f495691d5df6fbef9d2cff4a79189d63c36365035ca1088",
+        "decision": "e6eaefbde5a659221386f600301a94fd2059960ac3421df1e6ceff5cb04fe0a4",
+        "check": "13b88a1d82256b5a6cfee185449a5ed88d2df0dd0b842dd3a1c207c2ba0041df",
+        "declarations": 0,
+        "verdicts": {},
+        "group": 3,
+        "count_position_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "partition_version": 0,
+        "next_dispatch_checks": 0,
+        "refuted_keys": 0
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000005",
+        "dispatch": "1053a62b0bdb58285b6044d6ac4c61154b2d1ab6f9b92a82ec5286220eba3511",
+        "decision": "edf8b9145a9fa562c4eead7c0d084410a05e8407769b91c317d8a8f8a5ed181d",
+        "check": "4ec66e2a2b6f70fba80442543613b4eff38e8950a91ba36185db2424e743da41",
+        "declarations": 0,
+        "verdicts": {},
+        "group": 3,
+        "count_position_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "partition_version": 1,
+        "next_dispatch_checks": 0,
+        "refuted_keys": 0
+      },
+      "control_sha256": "4cc06d53e7feec55fef405080ea78d7838766d50b6703992792c0e921a3b4d1e",
+      "count_rows": 0,
+      "ports": 0,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 0,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 4,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000006",
+        "dispatch": "c6da7581eb7047a1d715156f6652c4477996db5b599e473f6f85feb3771fc8db",
+        "decision": "dc34820903a1dc14de8b687b4e4a069444bfec33226ccce60cc30935fd3a3bb6",
+        "check": "5c078428c983adf85a284cac0503bd7b51a946f60f5eba99f00ea9efa972e09e",
+        "declarations": 0,
+        "verdicts": {},
+        "group": 4,
+        "count_position_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "partition_version": 0,
+        "next_dispatch_checks": 0,
+        "refuted_keys": 0
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000006",
+        "dispatch": "f369c84339155cc91df6e195a4afb51a621e16ddc4758bce3ab7042e4e4c6880",
+        "decision": "d24bdf54b18671f7b8b4b5039ba36f55015a3b1c0d6d2c07c120a2808476aa7a",
+        "check": "900464dd2f58fcc870491c3b036fe8dabadaa17ecca95a7649408cc5d7005f5b",
+        "declarations": 0,
+        "verdicts": {},
+        "group": 4,
+        "count_position_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "partition_version": 1,
+        "next_dispatch_checks": 0,
+        "refuted_keys": 0
+      },
+      "control_sha256": "1346801fbca5f87eeeebb5566453bd2e794d401a81f15da24e041f1fd9f70894",
+      "count_rows": 0,
+      "ports": 0,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 0,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 5,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000007",
+        "dispatch": "573ef33cdfbdd9f608c03a955529d18552ffa18c9fd281170b5bbed42067e626",
+        "decision": "ddbf5ad9f24f473ceb694a099a5849c3385b2e9861ec003395308c9162b8c066",
+        "check": "f8877cc65bf4a2b398f7084fd4f997cb517ee2fc5023fb0515bd868db8d7a263",
+        "declarations": 552,
+        "verdicts": {
+          "refuted": 239,
+          "unknown": 53,
+          "inapplicable": 9,
+          "supported": 41
+        },
+        "group": 5,
+        "count_position_sha256": "1e56e7e6928732dd124d45e7b6fc27df00f20d6c915996ea3cc2dca6e65b9e80",
+        "partition_version": 0,
+        "next_dispatch_checks": 0,
+        "refuted_keys": 239
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000007",
+        "dispatch": "c12934978444b873536d55ff6a81a8d3134360a434fd48a7ed19f74dafca63de",
+        "decision": "42914bd461453f412a992fbb85ea310569addac98dd9500e174a5858d8bab595",
+        "check": "b3ca464d70da4f71b2cfeb42c59f5c62148f0361b6113a9c17ee943acf7e9300",
+        "declarations": 552,
+        "verdicts": {
+          "refuted": 239,
+          "unknown": 53,
+          "inapplicable": 9,
+          "supported": 41
+        },
+        "group": 5,
+        "count_position_sha256": "1e56e7e6928732dd124d45e7b6fc27df00f20d6c915996ea3cc2dca6e65b9e80",
+        "partition_version": 1,
+        "next_dispatch_checks": 0,
+        "refuted_keys": 239
+      },
+      "control_sha256": "12cba257ca0de8c4e45bf97bf035239798c54ad6c4809eebccd5db59abd33b28",
+      "count_rows": 342,
+      "ports": 3,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "35f2b8451569a38cb74d7f9f0f130dddef09a85f49472aaa576b5b690369508d",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 6,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000008",
+        "dispatch": "67cd4960b191ecbf5ed611898c2af95cdcde522a0789a40055935dfa3f8e28a4",
+        "decision": "39acbed8dbdd1c8ca52659e01084f55a2f4bb220a2f6ac5c542414c6c4ffba31",
+        "check": "51ccc0241bc524c5e922cd2bffc066e7480f363db143d0634cde4c774e45b9f7",
+        "declarations": 1176,
+        "verdicts": {
+          "supported": 630,
+          "unknown": 176,
+          "refuted": 180
+        },
+        "group": 5,
+        "count_position_sha256": "21495721d03c4bff67e56b19013068c27b9e6db6daf9bf1f032497c1f4fabc48",
+        "partition_version": 0,
+        "next_dispatch_checks": 239,
+        "refuted_keys": 180
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000008",
+        "dispatch": "f91ebe9a132d0c56d0847d6a28f1c6cd650a99a4b3f0c9facee85d1e6b272520",
+        "decision": "326eb81d48853c8cb3fd01dc8f231b3515336a47172de19a022570b700e91439",
+        "check": "f1b4838f592b008a7f6e854284260d56a730c6b205ca439a7467e00975980486",
+        "declarations": 1176,
+        "verdicts": {
+          "supported": 630,
+          "unknown": 176,
+          "refuted": 180
+        },
+        "group": 5,
+        "count_position_sha256": "21495721d03c4bff67e56b19013068c27b9e6db6daf9bf1f032497c1f4fabc48",
+        "partition_version": 1,
+        "next_dispatch_checks": 239,
+        "refuted_keys": 180
+      },
+      "control_sha256": "00e1bcb92e79cceecf62dc886372a1266d6a1f0143993ddf00a14657fde4577e",
+      "count_rows": 986,
+      "ports": 7,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "078ade56d403ea2f23165fd5495786f58e52794c614992b810f92ca060e02659",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 7,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000009",
+        "dispatch": "377936521c4ff006c669ead2f0fa301763697ffbb4c4a12274bcb48dc1d9f7d1",
+        "decision": "b6013c84c7e8f6684310932a0e703350f39177ea2bbd600a10990af84155cf18",
+        "check": "b700fb1ffab49150e831c8c76e0a9c296a4d6c40be35efa6ba94efa535d92104",
+        "declarations": 1600,
+        "verdicts": {
+          "supported": 1110,
+          "unknown": 60,
+          "refuted": 240
+        },
+        "group": 5,
+        "count_position_sha256": "976864cf9f374aedfcab26e9e2b73fc8f6738b5fc03cf8c6ed8af69cf7c1e107",
+        "partition_version": 0,
+        "next_dispatch_checks": 180,
+        "refuted_keys": 240
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000009",
+        "dispatch": "2e66cf138923c701db5ccdb8f2d8b20a1118f157afc5699dda5e1cce3981a549",
+        "decision": "60c1975019a07a972411582dd6e39f5eaa3858d0687a819d5aec2eeb7d128e5c",
+        "check": "8591e07190d262915cdaed1b1e494dea056eb9c8d16597cea0166ef0f19921fa",
+        "declarations": 1600,
+        "verdicts": {
+          "supported": 1110,
+          "unknown": 60,
+          "refuted": 240
+        },
+        "group": 5,
+        "count_position_sha256": "976864cf9f374aedfcab26e9e2b73fc8f6738b5fc03cf8c6ed8af69cf7c1e107",
+        "partition_version": 1,
+        "next_dispatch_checks": 180,
+        "refuted_keys": 240
+      },
+      "control_sha256": "3acebb30a98e4bb12b8c95b786dc707a91c8d022ba2cbd35fc46245cf413c1e5",
+      "count_rows": 1410,
+      "ports": 9,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "069e31242fa130eea3f1b5b05f93e683ef54b4153e7f3b450efc0e9376a0d719",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 8,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000010",
+        "dispatch": "e8926846a12f25660910b4ae3a3c96462125148b221110e12de795ae11d812ee",
+        "decision": "fe7edc60352b26a4ceeb68a182389240b7c7639fcdee184011332e22aad160b7",
+        "check": "98e204374b20ce4c5699dbb39c0a711c046eab5935bcc0e48e736b9ae3bdc0db",
+        "declarations": 1224,
+        "verdicts": {
+          "supported": 1050,
+          "refuted": 60
+        },
+        "group": 5,
+        "count_position_sha256": "48b71f6dfd07165ecf79c278d0b2114f655500e2ff73bc0ce8e935ecd3e7635b",
+        "partition_version": 0,
+        "next_dispatch_checks": 240,
+        "refuted_keys": 60
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000010",
+        "dispatch": "3bfede6cda00496a09864320d79efc76856d6023120dbae35247151c84ccf79b",
+        "decision": "aadce7c2d9ba8adc18e5bc58fa152ed22c98df976bd0b3f995a7332ebb2a0015",
+        "check": "024cf200bc3b6b190a2bb0653a982a66c999028af130d7435e9cfb22d2de8ad7",
+        "declarations": 1224,
+        "verdicts": {
+          "supported": 1050,
+          "refuted": 60
+        },
+        "group": 5,
+        "count_position_sha256": "48b71f6dfd07165ecf79c278d0b2114f655500e2ff73bc0ce8e935ecd3e7635b",
+        "partition_version": 1,
+        "next_dispatch_checks": 240,
+        "refuted_keys": 60
+      },
+      "control_sha256": "07f26104c89355ce79ffa491514bfd35d6cc80c42fbafe504f7fc359340657d8",
+      "count_rows": 1110,
+      "ports": 9,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "4b5bf8e8b5ecdea60b62d36bf3e5940fdd2aea4b26f9fe8df43f57eff9cdada4",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 9,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000011",
+        "dispatch": "181f43c3af460ed8e4bcf4124469611bf31a5c1817bd8af23f8927a8c98d5abc",
+        "decision": "fb332ea07157bbb094600ea9f84ab109bdc9a18560dc7ade530d4fdfa48334b6",
+        "check": "89368a874a1b298593d788deae6e1d19563c4df2ec33401919376010b2ff80c1",
+        "declarations": 944,
+        "verdicts": {
+          "supported": 296,
+          "refuted": 240,
+          "unknown": 120
+        },
+        "group": 5,
+        "count_position_sha256": "ff436c0da9d1a7e3d07a9806fb322ef9678505c59d282b65c47453a7d0316729",
+        "partition_version": 0,
+        "next_dispatch_checks": 60,
+        "refuted_keys": 240
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000011",
+        "dispatch": "b78f2f86ef026668294c393395c1c87c90c3f52d189091970f7d044af28db864",
+        "decision": "c9dbdf2d47279acf903a93a19e7372a88083226dc62c53b3871ddffdbd6c1cfc",
+        "check": "34b9377950afdba9701d701347d89d5ac7330edafa71e1038b45084c2e23862e",
+        "declarations": 944,
+        "verdicts": {
+          "supported": 296,
+          "refuted": 240,
+          "unknown": 120
+        },
+        "group": 5,
+        "count_position_sha256": "ff436c0da9d1a7e3d07a9806fb322ef9678505c59d282b65c47453a7d0316729",
+        "partition_version": 1,
+        "next_dispatch_checks": 60,
+        "refuted_keys": 240
+      },
+      "control_sha256": "4591edb7d4c30789d0ec13dccb50445731ab34670570d1dc1967355a14ae5a34",
+      "count_rows": 656,
+      "ports": 13,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "58d1652b26bea7c8ec83bdf99ec087823636ad23e5a975dcbf9bb43adcfd284e",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 10,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000012",
+        "dispatch": "c2e008095e99a8f70e8497f963f244d7058e3e7592b317f58402db1d6a0040bc",
+        "decision": "528b7dbfa66926fe6ea1b405ae8033b3d963b24741f282836ca61b76462b6885",
+        "check": "3d702462e8d3eda226b3d904a264fb8bc29b492c148b06c0034ddc4af0b95527",
+        "declarations": 1456,
+        "verdicts": {
+          "supported": 542,
+          "unknown": 180,
+          "refuted": 420
+        },
+        "group": 5,
+        "count_position_sha256": "ca219d99fcf10efe7f64433200f7a5532bea7a8b3c6afd050fbb7b9df4532804",
+        "partition_version": 0,
+        "next_dispatch_checks": 240,
+        "refuted_keys": 420
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000012",
+        "dispatch": "278b9b612488f9fc4c50cc160d02bbf47430ea3942eb5927094f52916c55551d",
+        "decision": "c3ed3eb91c780c377137f3e844666712566627428ee03ea1205a77952fef48df",
+        "check": "82d4a227beaad1507c2d72091990920bbbd53aee2eedc4570f447591497cbbc3",
+        "declarations": 1456,
+        "verdicts": {
+          "supported": 542,
+          "unknown": 180,
+          "refuted": 420
+        },
+        "group": 5,
+        "count_position_sha256": "ca219d99fcf10efe7f64433200f7a5532bea7a8b3c6afd050fbb7b9df4532804",
+        "partition_version": 1,
+        "next_dispatch_checks": 240,
+        "refuted_keys": 420
+      },
+      "control_sha256": "faf23d1831b6bc94134e0931a82e45695b29901b5c923a52eb1549e5ad483384",
+      "count_rows": 1142,
+      "ports": 17,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "5cf3f5ef12740fc13c7b260f8db01c5f5b93ebfb2492f08c6ef7fa140921b5b1",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 0,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 11,
+      "before": {
+        "mixed": {
+          "groups": 15,
+          "rows": 4710,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000013",
+        "dispatch": "ad0ae8b01da7c3f38900c97c172b8ec0d18401dfc0ecab2cb17b6e3a71999426",
+        "decision": "5770ec4a01e96c4330959c04e01cdc8bcfd5b29c1f8b6e590e432b8af3272187",
+        "check": "409bdbc224f94f29d7e8f84d8c15d39f9d94ea2b3b313a9871d73e1c05f7f493",
+        "declarations": 4800,
+        "verdicts": {
+          "supported": 4228,
+          "unknown": 486,
+          "refuted": 56
+        },
+        "group": 5,
+        "count_position_sha256": "a77192da0698faa4739e90b00e5b14e64fff283c823026304ae1d21ca2c9fd42",
+        "partition_version": 0,
+        "next_dispatch_checks": 420,
+        "refuted_keys": 56
+      },
+      "after": {
+        "mixed": {
+          "groups": 15,
+          "rows": 4710,
+          "restored": 4082
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000013",
+        "dispatch": "72c67d1d652fa9867f18e919761d6901ede515c906584fe95773e41d79eefb03",
+        "decision": "b67eb65b8f3c7b81861b98de543f261704b121204652b5222b814575a58c7d7a",
+        "check": "b973144566af068dac5e0355906dd1fe0a724e9d560f940f0c3bd8d70f3b03b0",
+        "declarations": 4800,
+        "verdicts": {
+          "supported": 4228,
+          "unknown": 486,
+          "refuted": 56
+        },
+        "group": 5,
+        "count_position_sha256": "a77192da0698faa4739e90b00e5b14e64fff283c823026304ae1d21ca2c9fd42",
+        "partition_version": 1,
+        "next_dispatch_checks": 420,
+        "refuted_keys": 56
+      },
+      "control_sha256": "8930c7cc3e2fb301d433799448816f313a2ec22e92b79f0c8fd81bf206e1ac16",
+      "count_rows": 4770,
+      "ports": 17,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "2f468ea4facb91036d0df1fba9c635455b473ee2deba653cbc50a8fb4a85da4b",
+      "changed_count_order": false,
+      "mixed_ports": 15,
+      "mixed_rows": 4710,
+      "restored_left": 0,
+      "restored_right": 4082,
+      "control_uses": 0,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 12,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000014",
+        "dispatch": "8eaeac665e68e0dd84447e05aa820fcf693c23a828f86cd99e220dfd5881ea0e",
+        "decision": "6200d6707e310aaa52971730820f40bfb0b59737a101cea544ff5e7a70cc56a8",
+        "check": "2149f3763954aa2648b52cc066933297d85e87ce09ca11973dea122b2d55abfb",
+        "declarations": 1792,
+        "verdicts": {
+          "refuted": 490,
+          "supported": 316,
+          "inapplicable": 32,
+          "unknown": 506
+        },
+        "group": 12,
+        "count_position_sha256": "2689b10475242f4c6c357caa5a30c84bc921e930c18c88dca57a4deeff33537d",
+        "partition_version": 0,
+        "next_dispatch_checks": 56,
+        "refuted_keys": 490
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000014",
+        "dispatch": "81b66fa3bcd1d6e7ff3889a1b725add0c52928ef3a2968591eb4179f1230da2c",
+        "decision": "e7007c1ec04e871aecac12bf65cec938d386923ea00b614a30fa5193d31cb02b",
+        "check": "a6476da2f751474d8f77734a825b1dd1db89a0c54cb482d85df455fb2de36f2f",
+        "declarations": 1792,
+        "verdicts": {
+          "refuted": 490,
+          "supported": 316,
+          "inapplicable": 32,
+          "unknown": 506
+        },
+        "group": 12,
+        "count_position_sha256": "2689b10475242f4c6c357caa5a30c84bc921e930c18c88dca57a4deeff33537d",
+        "partition_version": 1,
+        "next_dispatch_checks": 56,
+        "refuted_keys": 490
+      },
+      "control_sha256": "81496ad09c5d963a7432651f169523b54e4528456ff846c253f9de39de062043",
+      "count_rows": 1344,
+      "ports": 4,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "ea1dd97f60cc57fe516dde7a181b9322cdd8578a0a67575409ea50e8b85b2f64",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 1,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 13,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000015",
+        "dispatch": "1e7261e6eb5d41a4941e7ad3a39be3fb3c43fb58f7c0a8ecb31f8bc6b511303f",
+        "decision": "4c718bc979399d145df3a12156b0c226e61a7bfc9ee93e2c76db74b00919c3cb",
+        "check": "c567279d3030880e58e665a643d386cc57781d6b8f4e018436f6c3e386dc5275",
+        "declarations": 4210,
+        "verdicts": {
+          "supported": 1386,
+          "inapplicable": 108,
+          "refuted": 1224,
+          "unknown": 522
+        },
+        "group": 12,
+        "count_position_sha256": "81e61931c36d90826276411e415653c6d51190a4478438f8d7237d46db67aaee",
+        "partition_version": 0,
+        "next_dispatch_checks": 490,
+        "refuted_keys": 1224
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000015",
+        "dispatch": "77ffb999c34b4ade3542a3af5b1d1f8a1f3991dac61fa6d4d8869980f51424f8",
+        "decision": "7b517399ef86abd62786020aa4efb532e0d02cab0eb3f19641d6345402871918",
+        "check": "3e071b0a88a829c4b3d5a16067f40131ef42dbc091f357a7f32c79be1e9c380e",
+        "declarations": 4210,
+        "verdicts": {
+          "supported": 1386,
+          "inapplicable": 108,
+          "refuted": 1224,
+          "unknown": 522
+        },
+        "group": 12,
+        "count_position_sha256": "81e61931c36d90826276411e415653c6d51190a4478438f8d7237d46db67aaee",
+        "partition_version": 1,
+        "next_dispatch_checks": 490,
+        "refuted_keys": 1224
+      },
+      "control_sha256": "052774c246d20a90438fc93b634bd332c4a1e8f3bf3fa88228426425aaf35aab",
+      "count_rows": 3240,
+      "ports": 8,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "220a84137d0c800f4adf803c523a0ffd0923f832d5ff0d42a01ee986466bde40",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 14,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000016",
+        "dispatch": "61f5a3cf07bd73aa5a127996afef1223e874d7d89deb8382988ec01eb6b4a0f5",
+        "decision": "0c64527d43b9ae15efba84183bcae153013f165633bf2bb65663131bef702aad",
+        "check": "4c3206525891887d7896d0bca4244586f6ba1f8c8c9e68645a1a096cc52d6b41",
+        "declarations": 1792,
+        "verdicts": {
+          "supported": 336,
+          "unknown": 454,
+          "refuted": 522,
+          "inapplicable": 32
+        },
+        "group": 14,
+        "count_position_sha256": "c8a04d14f1e14a742395530d31c9401e3a2993460e5cff0515202f5da2c2bc76",
+        "partition_version": 0,
+        "next_dispatch_checks": 1224,
+        "refuted_keys": 522
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000016",
+        "dispatch": "39f89ec8706dd56f0019d2ae2f1acc6a711d15c2631f0cac0cad8042735b424b",
+        "decision": "57d0d4d953c8af8ab8ccab430a0bc4d5f5036331f126c4fffc2eaf182ba6f8d9",
+        "check": "fdef97c6abd62ff64950df4bde61971b164b3823c18f9d59e9b1b99305a5fd0d",
+        "declarations": 1792,
+        "verdicts": {
+          "supported": 336,
+          "unknown": 454,
+          "refuted": 522,
+          "inapplicable": 32
+        },
+        "group": 14,
+        "count_position_sha256": "c8a04d14f1e14a742395530d31c9401e3a2993460e5cff0515202f5da2c2bc76",
+        "partition_version": 1,
+        "next_dispatch_checks": 1224,
+        "refuted_keys": 522
+      },
+      "control_sha256": "f574f26d0f231be7eb3c50f904516be1d87e4dacc48062fc888fb906702ced1b",
+      "count_rows": 1344,
+      "ports": 4,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "3c2a5b5b320c080b5502d8dcd65411c055a6d16c92c5bc0f45325f397cc9f76a",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 1,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 15,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000017",
+        "dispatch": "68949789e8f33a7861c6c857eb57bd28cc961b044cb99d8838d2ae7a7b3a020b",
+        "decision": "ebf448c2309a838c7626f4295c8ab2859ee34a5995bd5eb04e3191e0b6d9dff1",
+        "check": "7bdddb6ca2cd4dd6ddf5974d4566c3edd239a95694aa6611bda2975473aaf7da",
+        "declarations": 4120,
+        "verdicts": {
+          "supported": 1306,
+          "unknown": 620,
+          "refuted": 1422,
+          "inapplicable": 108
+        },
+        "group": 14,
+        "count_position_sha256": "e6b71593de0223d8690e2a367b9212b7339b8dee3de70510e57bbde7653e45bc",
+        "partition_version": 0,
+        "next_dispatch_checks": 522,
+        "refuted_keys": 1422
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000017",
+        "dispatch": "845f25a02fec2320440a5c2b7094c48ce5f95af24bc70b152482a486590bae0e",
+        "decision": "22b05d329d9234f152baedaa1aa8af9876b1e3c7c23f63c264750a74075a9d51",
+        "check": "e291a5998baae48eebe98551881760126c9c9381bf28b8aaef050dca032782e3",
+        "declarations": 4120,
+        "verdicts": {
+          "supported": 1306,
+          "unknown": 620,
+          "refuted": 1422,
+          "inapplicable": 108
+        },
+        "group": 14,
+        "count_position_sha256": "e6b71593de0223d8690e2a367b9212b7339b8dee3de70510e57bbde7653e45bc",
+        "partition_version": 1,
+        "next_dispatch_checks": 522,
+        "refuted_keys": 1422
+      },
+      "control_sha256": "652589cbf87956d577ac23bf9fac6c0eec2f3020db609abaac51b1a2c4c3b307",
+      "count_rows": 3456,
+      "ports": 8,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "48660096ea15f01645ec1166e201ffbcd6b0ff4fecfeadf6138a432088a5b058",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 16,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000018",
+        "dispatch": "51fb6866829391811892f71a34598d70f6430d8f96d67d1820e2498bad3ce70a",
+        "decision": "5ecb7efbd675921fe468c51a4c211f874a04f78b4ab465094786bc4bb41bb632",
+        "check": "d8bf091565792e33c5297936777b21e1012adf23f5f5096c1b5ac2bd0b5ab69c",
+        "declarations": 2172,
+        "verdicts": {
+          "refuted": 560,
+          "supported": 928,
+          "unknown": 168
+        },
+        "group": 16,
+        "count_position_sha256": "ae74d41300c453d2266f30ca48f5bbf741895f207e4cfe5f47f1d74dc03ebea9",
+        "partition_version": 0,
+        "next_dispatch_checks": 1422,
+        "refuted_keys": 560
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000018",
+        "dispatch": "4ada5e81f025548e1e51f8f270409c8004aea70ca2096f3ed1f08fe7d46165cb",
+        "decision": "8a6388bb9c8dcb139ca0680e97115842ad5f1d635e3247699fd9f53f67150d95",
+        "check": "7cdd903b5633c45f6885a203db3226140e565bc07e2eb4bb58ec82a6260e2764",
+        "declarations": 2172,
+        "verdicts": {
+          "refuted": 560,
+          "supported": 928,
+          "unknown": 168
+        },
+        "group": 16,
+        "count_position_sha256": "ae74d41300c453d2266f30ca48f5bbf741895f207e4cfe5f47f1d74dc03ebea9",
+        "partition_version": 1,
+        "next_dispatch_checks": 1422,
+        "refuted_keys": 560
+      },
+      "control_sha256": "44b388d72115353b578329ea59e7c22c2dd9f5e308fb067be6c2b39446e4240b",
+      "count_rows": 1656,
+      "ports": 10,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "ecc9186be207813d150594905d338e8f38c75549d3fbda5e943ddf8d47f43b48",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 17,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000019",
+        "dispatch": "8df7a32e3f3f3519dcf865ff94f4c4fefdc8c30ca3b1b799e8cd3cba92e8a3a7",
+        "decision": "61fdba01fb479deac720489778b79868e2457278202eaae27ccdd075ded7d417",
+        "check": "6bd0182552b986ab38b743954eb7ea2636eb00f8676a31b1d135bd503ca9f297",
+        "declarations": 502,
+        "verdicts": {
+          "supported": 352,
+          "refuted": 120
+        },
+        "group": 17,
+        "count_position_sha256": "30430d13cec9e22cfc8e3fb9424a18e2fb130bd044ede747ae0afb9a9ab1a40f",
+        "partition_version": 0,
+        "next_dispatch_checks": 560,
+        "refuted_keys": 120
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000019",
+        "dispatch": "691a9b450ee98720820b385130a58099dedbd6ca7e33a1dee5c20a15f8dc7c17",
+        "decision": "e02cf2002ac6f40bc192cab4f3f2bdb6417169ac59ed51485223abd98cd0f6ea",
+        "check": "2cde02896bf2fabff1425a04c18942e529dcc214efba4540fb8f47cb9e3e8273",
+        "declarations": 502,
+        "verdicts": {
+          "supported": 352,
+          "refuted": 120
+        },
+        "group": 17,
+        "count_position_sha256": "30430d13cec9e22cfc8e3fb9424a18e2fb130bd044ede747ae0afb9a9ab1a40f",
+        "partition_version": 1,
+        "next_dispatch_checks": 560,
+        "refuted_keys": 120
+      },
+      "control_sha256": "44eacd44a8cb6273aaa0d4c5f7a26e53840b6820b497b3ce9348ff9f8e0b7223",
+      "count_rows": 472,
+      "ports": 10,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "2b054b39dcf95c66a664a913f1e38b7c14f264a37aab02b9b467b1e47a989f06",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 0,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 18,
+      "before": {
+        "mixed": {
+          "groups": 19,
+          "rows": 4224,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000020",
+        "dispatch": "2497a8660d107297ddca87db11efc1cc889184e0327e48b3a171c0b94f492805",
+        "decision": "7f48f640ab05768cc00ca23cfb1ef37c27d46cef7f6e7da36744dc651da61a9c",
+        "check": "6066e67eadc85e35e8c8eb5c11be6077e003891a1687184fb9be6205efac8551",
+        "declarations": 4684,
+        "verdicts": {
+          "supported": 2424,
+          "unknown": 1800
+        },
+        "group": 18,
+        "count_position_sha256": "336b7ce462fbca2c57da4afad8226be0980d2135f95c882f208480deb8cd9bb5",
+        "partition_version": 0,
+        "next_dispatch_checks": 120,
+        "refuted_keys": 0
+      },
+      "after": {
+        "mixed": {
+          "groups": 19,
+          "rows": 4224,
+          "restored": 3624
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000020",
+        "dispatch": "08ba007248c8d9b40284112fc703a670662002a682011181af782f9c2a8ba2ba",
+        "decision": "322c814422ba00ed1d4954fcc5d8146616e8df519ca6a39ebad43cbb3dab23bf",
+        "check": "97a208165f65fad89ff6ef43e5c155158fe6caf4b354df00b5da906528005d87",
+        "declarations": 4684,
+        "verdicts": {
+          "supported": 2424,
+          "unknown": 1800
+        },
+        "group": 18,
+        "count_position_sha256": "0cb5134527f6484a21b51dcacacbb8ca6da5873b6a88b7ec1175c9a843c3a4de",
+        "partition_version": 1,
+        "next_dispatch_checks": 120,
+        "refuted_keys": 0
+      },
+      "control_sha256": "25e0ac80d68fef16afa3c6d1f7451fcce7e94a38a64f7121f3c7826918dff7bd",
+      "count_rows": 4224,
+      "ports": 19,
+      "moved_port_positions": 2,
+      "aligned_order_sha256": "0d025dce612ee543b6b59f0a5d8503a44c356b5bf6658d79f4597cc6ef232f4a",
+      "changed_count_order": true,
+      "mixed_ports": 19,
+      "mixed_rows": 4224,
+      "restored_left": 0,
+      "restored_right": 3624,
+      "control_uses": 1,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 19,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000021",
+        "dispatch": "8429fafc4e5e26c9cb73d2a70e47ac308186824a32292a7ac58d147f92c2d991",
+        "decision": "e37ec3216514e434723d7a7b4c398234d7978efc817dc614a3f4f92e5b3b4c0b",
+        "check": "23c52b013693f9898df6992dfc6a43d16a2d1aaadf8c0ddf08c4f31b58087cac",
+        "declarations": 1876,
+        "verdicts": {
+          "supported": 288,
+          "unknown": 610,
+          "refuted": 414,
+          "inapplicable": 96
+        },
+        "group": 19,
+        "count_position_sha256": "7f9a07d5a2f9aa4092ec3f165b1037747e7bade05fe9682264aaaeb589d7a30c",
+        "partition_version": 0,
+        "next_dispatch_checks": 0,
+        "refuted_keys": 414
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000021",
+        "dispatch": "72f47413818ce55452538f2e7ef6b74aa702f39e3f5fc6b050ec744f343cf6a4",
+        "decision": "68a2cef06c16706e002b7be07aac761bb7e1020a7396608dcc1ccf1621001e33",
+        "check": "957fcf1e7656b3f3e81b78adb507acc8b0aacf761a1d4d8fd075c6a7646cfc5f",
+        "declarations": 1876,
+        "verdicts": {
+          "supported": 288,
+          "unknown": 610,
+          "refuted": 414,
+          "inapplicable": 96
+        },
+        "group": 19,
+        "count_position_sha256": "7f9a07d5a2f9aa4092ec3f165b1037747e7bade05fe9682264aaaeb589d7a30c",
+        "partition_version": 1,
+        "next_dispatch_checks": 0,
+        "refuted_keys": 414
+      },
+      "control_sha256": "1ae59ed9116919d5c96d64256f65c663545fd00c1ef779ece61baf11eca580ce",
+      "count_rows": 1408,
+      "ports": 4,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "c392dcf27a15d58d695826a2584a12dce5fe6fcbe1cd7235573ea305b6b43acb",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 20,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000022",
+        "dispatch": "df189e201857e3a79063625df1cb218cbbf7f3be3b5ca8171c276ac6326f61d1",
+        "decision": "9ef754063246165ac1694fea4c2b4d0c71989a97233a4e06a676ba01c2298580",
+        "check": "73d194937495e88b0faaac255fbbbee781dce4aa794ba83913a27055ab65a817",
+        "declarations": 1660,
+        "verdicts": {
+          "supported": 292,
+          "unknown": 288,
+          "refuted": 672
+        },
+        "group": 19,
+        "count_position_sha256": "9488db077771f7c19bab3496959b65d7495484975da6670bfd26bc0dedcf7585",
+        "partition_version": 0,
+        "next_dispatch_checks": 414,
+        "refuted_keys": 672
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000022",
+        "dispatch": "2cf56196ca75ece62ae531ae4546e38810b7b82e0780c739e1585e8f0f060683",
+        "decision": "7af74c545d852681302635c6c7e21c39751987dcdd90e340e761bc47eda65bda",
+        "check": "a03d1b375fef0c0d03c06d7d8439d4c3f7198ff9281f3b2821933da7eb783413",
+        "declarations": 1660,
+        "verdicts": {
+          "supported": 292,
+          "unknown": 288,
+          "refuted": 672
+        },
+        "group": 19,
+        "count_position_sha256": "9488db077771f7c19bab3496959b65d7495484975da6670bfd26bc0dedcf7585",
+        "partition_version": 1,
+        "next_dispatch_checks": 414,
+        "refuted_keys": 672
+      },
+      "control_sha256": "370f185214a48629e660e598ad5135152a2fe28c3c70059bf94021f1f73680e0",
+      "count_rows": 1252,
+      "ports": 8,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "ccee6b5b04766825a12f873ed294936e2b85ba26305edb0e12277af3c3d760d7",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 21,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000023",
+        "dispatch": "84943191eb3a80ebe13e3c66835574e6893b1fa3f81de6331f7675c482d53cf4",
+        "decision": "ee8429508e8a5ecd8e77c81e497cc26cf78accd22046337747a3e60a83730df6",
+        "check": "c3f0758bbfae84e4a0e477df9af8f8ef2595164481a3173958489916ca51aa6e",
+        "declarations": 1060,
+        "verdicts": {
+          "supported": 188,
+          "refuted": 432,
+          "unknown": 144
+        },
+        "group": 19,
+        "count_position_sha256": "5544b7e25b30d83534230d0be2023790585f82ce347292a85dc6573c8a24f0f1",
+        "partition_version": 0,
+        "next_dispatch_checks": 672,
+        "refuted_keys": 432
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000023",
+        "dispatch": "6d31a4c91e2841f744132c7df085c25c7705f11ab9eaa85424731f5ad7f6a6da",
+        "decision": "304382284946e93d5e16a41014b618b3fcf06856f7f0eb292c3e0738e4568f79",
+        "check": "81ea08271a41d2ccca941ec916972b21a569855ce23ba7a3c095b4c13e010190",
+        "declarations": 1060,
+        "verdicts": {
+          "supported": 188,
+          "refuted": 432,
+          "unknown": 144
+        },
+        "group": 19,
+        "count_position_sha256": "5544b7e25b30d83534230d0be2023790585f82ce347292a85dc6573c8a24f0f1",
+        "partition_version": 1,
+        "next_dispatch_checks": 672,
+        "refuted_keys": 432
+      },
+      "control_sha256": "604b271a6c6f33e6d63b25f72250bf81aa72967c5df5d1f0390ed75fecff7b15",
+      "count_rows": 764,
+      "ports": 10,
+      "moved_port_positions": 0,
+      "aligned_order_sha256": "18ec75e9bb831ae9a28b8cfd03f7319b06753d44a5ef2e500e777f24f189eb02",
+      "changed_count_order": false,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 22,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000024",
+        "dispatch": "69a6f4694d1060a64e5a32a87e74e4390f49e9499f7b2a88284048c1888bcab8",
+        "decision": "3f687b78ac656b20227154aa4c4a301bbb42793eb1f5ea89940abe39da810a79",
+        "check": "8a86ff1135cea5000cd3b8780d0ee9d6ffd06ef7c87052ae339d83121ba2ce21",
+        "declarations": 2748,
+        "verdicts": {
+          "supported": 1460,
+          "unknown": 96,
+          "refuted": 256
+        },
+        "group": 22,
+        "count_position_sha256": "ba70b0ef1044ae17cf499eefc4a8fc565c04f1c6ea537e601621548ecddf7531",
+        "partition_version": 0,
+        "next_dispatch_checks": 432,
+        "refuted_keys": 256
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000024",
+        "dispatch": "e68cddb66c861d6c18919775c049e23f65fdac3be4cc47ce58dca2f76bb0ab9f",
+        "decision": "5902e7905ae28292f1533a4d47ed2daf3dbac8cb91f7718c41c5c8af28c143c5",
+        "check": "59ee83d050970cf71c852f93523d6e7eb7eb88e7099c6833ba0d57dabcf63a5a",
+        "declarations": 2748,
+        "verdicts": {
+          "supported": 1460,
+          "unknown": 96,
+          "refuted": 256
+        },
+        "group": 22,
+        "count_position_sha256": "f8870aee4706380eaeab41ab564a46ecad6902d4dd5466e07a97dc2e0094f05b",
+        "partition_version": 1,
+        "next_dispatch_checks": 432,
+        "refuted_keys": 256
+      },
+      "control_sha256": "53e8937afbae83d373b273ad6ddb7e5a41213823ae244518f9196d0caef48e28",
+      "count_rows": 1812,
+      "ports": 23,
+      "moved_port_positions": 2,
+      "aligned_order_sha256": "ff8bc8c0bb00c22696592cb8f2088dd4123d6dc4e3a97b4c0dfcf7e14b384254",
+      "changed_count_order": true,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 23,
+      "before": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000025",
+        "dispatch": "d83245d1fe347fad30eaed6648b39aebfe3ae2fa9516940d29faabced8efdd50",
+        "decision": "87b85b225bbfa9c9fb28c6abe649bf36932361ea8ac2cf54496aa553dd1fac1a",
+        "check": "cb12e0e21bee4fc885876a4b1ce9cc084cba4539ce681eb8f7845999ce5535fc",
+        "declarations": 1210,
+        "verdicts": {
+          "supported": 688,
+          "refuted": 96,
+          "unknown": 32
+        },
+        "group": 22,
+        "count_position_sha256": "2f7a67a3ba6db14a7c671bf16029fe6c2af85853ce6fd649642bb26762be7d69",
+        "partition_version": 0,
+        "next_dispatch_checks": 256,
+        "refuted_keys": 96
+      },
+      "after": {
+        "mixed": {
+          "groups": 0,
+          "rows": 0,
+          "restored": 0
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000025",
+        "dispatch": "c6fce3b9dbbd87ebf1d51322c339cc8932a567aeb0836fc847936c039b0a42a1",
+        "decision": "bbee0f6255690e2d4db1ac5aa757fb6f44443168a08d2f84e112bf3bbd049a99",
+        "check": "df6f9e2fa830f75e68aa3aa29cdf8c538d60874295665cb71f516df704dd7dc0",
+        "declarations": 1210,
+        "verdicts": {
+          "supported": 688,
+          "refuted": 96,
+          "unknown": 32
+        },
+        "group": 22,
+        "count_position_sha256": "523c6223db6372c787376057aa3b750a9f34885345cdcee0f9b8a559a71624cf",
+        "partition_version": 1,
+        "next_dispatch_checks": 256,
+        "refuted_keys": 96
+      },
+      "control_sha256": "9a2be7e73c5ac1a6daded008c67d6b4f08dbb3891f47ca3ef598bc6cafd35f25",
+      "count_rows": 816,
+      "ports": 27,
+      "moved_port_positions": 2,
+      "aligned_order_sha256": "8adfeaca016f1ee43cbd1db5529343b5baa2f8d4cc93f83e824a24704374a5f9",
+      "changed_count_order": true,
+      "mixed_ports": 0,
+      "mixed_rows": 0,
+      "restored_left": 0,
+      "restored_right": 0,
+      "control_uses": 1,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    },
+    {
+      "step": 24,
+      "before": {
+        "mixed": {
+          "groups": 2,
+          "rows": 252,
+          "restored": 0
+        },
+        "head": "a78c751b93921be343dcd10eb52651b6e88d3f8eba4ef36f412dfaa6f1837743",
+        "event": "e-5e74479d970a9269-c000000026",
+        "dispatch": "0adca335733bc315df659fb36661b25dd139206b88f9036a1c00b16523de3d78",
+        "decision": "972992aa07bec6a6a47f0f69a6ddc76da8f289c0a4e920969afc6de8fc5df078",
+        "check": "a016379e6db51b3ca92f5b25ea2d739d084ec5c9f1848dde322dd8a356f43eb6",
+        "declarations": 928,
+        "verdicts": {
+          "unknown": 856
+        },
+        "group": 22,
+        "count_position_sha256": "df48939ea1a0ec1dd1f0f9821e6aaa5834134034017eb7adde5898ad86edfcc5",
+        "partition_version": 0,
+        "next_dispatch_checks": 96,
+        "refuted_keys": 0
+      },
+      "after": {
+        "mixed": {
+          "groups": 2,
+          "rows": 252,
+          "restored": 196
+        },
+        "head": "6685b3e9e80482d5e93ee729e8aa91a98ff6816e419683bb632b77e5f0840b74",
+        "event": "e-3b649a24fb94b730-c000000026",
+        "dispatch": "353b48d6b7de15b0ebb9d2bda55694e85f519e2294b8b853e1e1525336e34475",
+        "decision": "ba8b2cd0f4451a519cf313ed31e3146bb70703d8a0f479f0e3c5744a3e7d6dee",
+        "check": "b8cb16828bc1302b034485622586130b8328016d234657ab174a7a469dcf86e2",
+        "declarations": 928,
+        "verdicts": {
+          "unknown": 856
+        },
+        "group": 22,
+        "count_position_sha256": "44a6a4850bdee4b2c01d56058ca7b690f4d33ada01fd2828de7f9d2a5ec7bf8f",
+        "partition_version": 1,
+        "next_dispatch_checks": 96,
+        "refuted_keys": 0
+      },
+      "control_sha256": "96016baf19f66f100e4b3e16856bbc8360b9f14f24734629a2c839cce3f1cbc3",
+      "count_rows": 856,
+      "ports": 27,
+      "moved_port_positions": 2,
+      "aligned_order_sha256": "01744bedca7d9eedf443ae141ca90cd2d5e62a68814a1f42e16ce50671d39287",
+      "changed_count_order": true,
+      "mixed_ports": 2,
+      "mixed_rows": 252,
+      "restored_left": 0,
+      "restored_right": 196,
+      "control_uses": 0,
+      "admissions": 0,
+      "adoptions": 0,
+      "withdrawals": 0
+    }
+  ]
+}

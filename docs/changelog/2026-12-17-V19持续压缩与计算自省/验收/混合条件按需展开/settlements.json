@@ -1,0 +1,85 @@
+{
+  "review": "260f821ef367f58fadd0dcef4713a0dda3bf9165",
+  "scope": "Read-only recheck of settlement originals. It cannot replace the original live supervision.",
+  "sessions": [
+    {
+      "run": "mixed-2109",
+      "implementation": "8508c73f105cf24cffca6e9915a0893dbab62b36",
+      "log_sha256": "a7cd3e78e7374348b3087aedbdd44b473021b7acb87e08885558fc8634fb0e2c",
+      "original": {
+        "violated": 24
+      },
+      "rotations": 16,
+      "detail": {
+        "Invalid physical costs at resource observation": 24
+      },
+      "rechecked": {
+        "verified": 24
+      },
+      "queries": 40506,
+      "settlement_sha256": "99d9083c22d3c6fd957752639cb72e07a33ac1e672ece68f23e6bdf4f9ea49b8"
+    },
+    {
+      "run": "select-2112",
+      "implementation": "54cd44624fddd89cade4e3f91860239885eb0e07",
+      "log_sha256": "c86274a0f03f89005677276be7b8d4cf59735e74ed4891a9f2302df09133a199",
+      "original": {
+        "violated": 24
+      },
+      "rotations": 16,
+      "detail": {
+        "Invalid physical costs at resource observation": 24
+      },
+      "rechecked": {
+        "verified": 24
+      },
+      "queries": 40506,
+      "settlement_sha256": "367be8c5bd12f70a3b6c4f910fa06ecfb5a200e72d87c00bd511b0dc192423ac"
+    },
+    {
+      "run": "verified-2117",
+      "implementation": "00b0f1b6b480f408480042b7527a1b00942a1357",
+      "log_sha256": "4b5be603b64bad9cd184cfe3e65434e23d252229c6bb9a4b9f267c286e564215",
+      "original": {
+        "verified": 24
+      },
+      "rotations": 17,
+      "detail": {},
+      "rechecked": {
+        "verified": 24
+      },
+      "queries": 40506,
+      "settlement_sha256": "8a93b1a61a97739e77b7acabd95f5ffaf232725c830e9b430b5e35c347b2fdfd"
+    },
+    {
+      "run": "typed-2137",
+      "implementation": "6f784e71db21bf011c83a41047d5481ed1323645",
+      "log_sha256": "e5ca697add20aedb635371156524cdbdc3f3bd307950744132a4b6139a54d551",
+      "original": {
+        "verified": 24
+      },
+      "rotations": 14,
+      "detail": {},
+      "rechecked": {
+        "verified": 24
+      },
+      "queries": 40506,
+      "settlement_sha256": "fcdcf5d6255a8d39981d0d0a00b46767caa2c02a4ca013a7d1f4d983827ffa4d"
+    },
+    {
+      "run": "observed-2207",
+      "implementation": "260f821ef367f58fadd0dcef4713a0dda3bf9165",
+      "log_sha256": "e4a61afcc967a5f2e12213c3f96b9464fccb2c971ee6893c0fcb782eecbe7448",
+      "original": {
+        "verified": 24
+      },
+      "rotations": 14,
+      "detail": {},
+      "rechecked": {
+        "verified": 24
+      },
+      "queries": 40506,
+      "settlement_sha256": "cdc76b7e1d15ab55e234adc3928a3fe23b6901fdceee37a6bd78b038f33f444e"
+    }
+  ]
+}

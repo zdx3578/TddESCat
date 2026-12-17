@@ -1,0 +1,1373 @@
+{
+  "prefix": {
+    "ordinary": 24,
+    "reset": 1,
+    "sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995",
+    "baseline_sha256": "20ed6b00896993ef59c1ed1f4ab31fd27484435335b79ec399371c0346c80995",
+    "changed_commands": [],
+    "changed_observations": []
+  },
+  "before": {
+    "unbuilt": 0,
+    "built": 171300,
+    "absent_built": 118436,
+    "covered_ns": 6357857097,
+    "active": 171300,
+    "attempted": 386094,
+    "dormant": 214794,
+    "withdrawn": 0,
+    "forms": 26287,
+    "guards": 11772,
+    "omitted_before_attempt": 296396,
+    "generation_ns": 5858428046,
+    "preparation_ns": 499429051,
+    "selected": 40506,
+    "absent_active": 118436,
+    "selected_absent": 24764,
+    "other_unpartitioned": 89840,
+    "other_uniform_representatives": 3832
+  },
+  "after": {
+    "unbuilt": 43532,
+    "built": 127768,
+    "absent_built": 74904,
+    "covered_ns": 5393195063,
+    "active": 171300,
+    "attempted": 386094,
+    "dormant": 214794,
+    "withdrawn": 0,
+    "forms": 26287,
+    "guards": 11772,
+    "omitted_before_attempt": 296396,
+    "generation_ns": 4758819813,
+    "preparation_ns": 424291848,
+    "selected": 40506,
+    "absent_active": 118436,
+    "selected_absent": 24764,
+    "other_unpartitioned": 39228,
+    "skipped_grid_positions": 178664,
+    "delayed_live": 51434,
+    "restored": 7902,
+    "restore_ns": 120721310,
+    "definition_ns": 89362092,
+    "other_uniform_representatives": 3832,
+    "other_anchors": 7080,
+    "other_restored": 0,
+    "definition_only": 19976,
+    "no_definition": 23556
+  },
+  "steps": [
+    {
+      "step": 1,
+      "before": {
+        "decision": "d066f4c48a7d9c3f3cd7c6d78e9cfbcdf8021b27094c2d73da6e293efaa8bac3",
+        "targets_per_meter": [],
+        "workload_sha256": "bc401ea190334bfe6a0c7a48d91635ec367afaa8570c4b5cc134c8c9c8544b1a",
+        "costs": {
+          "unbuilt": 0,
+          "built": 0,
+          "absent_built": 0,
+          "covered_ns": 0
+        }
+      },
+      "after": {
+        "decision": "898ab25e9fd7c451d5581911c0702ebb883ae9073fa42a587c1d4fcffe7a6b31",
+        "targets_per_meter": [],
+        "workload_sha256": "bc401ea190334bfe6a0c7a48d91635ec367afaa8570c4b5cc134c8c9c8544b1a",
+        "costs": {
+          "unbuilt": 0,
+          "built": 0,
+          "absent_built": 0,
+          "covered_ns": 0
+        }
+      }
+    },
+    {
+      "step": 2,
+      "before": {
+        "decision": "0b9297b08f52018fce0061d0bf643db5a82a69aadbc626a61ceabeb5a873b5aa",
+        "targets_per_meter": [],
+        "workload_sha256": "fd5713a289d5b01a693a309580421d9f929957e792c80030a1879e0971d41b63",
+        "costs": {
+          "active": 552,
+          "attempted": 552,
+          "dormant": 0,
+          "withdrawn": 0,
+          "forms": 9,
+          "guards": 57,
+          "omitted_before_attempt": 0,
+          "generation_ns": 2009835440,
+          "preparation_ns": 5088230,
+          "unbuilt": 0,
+          "built": 552,
+          "absent_built": 0,
+          "covered_ns": 2014923670
+        }
+      },
+      "after": {
+        "decision": "5d57abfd7c84e43877b3591af3a66b92470c53a112c15904e01a5ead483c9e34",
+        "targets_per_meter": [],
+        "workload_sha256": "fd5713a289d5b01a693a309580421d9f929957e792c80030a1879e0971d41b63",
+        "costs": {
+          "active": 552,
+          "attempted": 552,
+          "dormant": 0,
+          "withdrawn": 0,
+          "forms": 9,
+          "guards": 57,
+          "omitted_before_attempt": 0,
+          "generation_ns": 1487573988,
+          "preparation_ns": 4357955,
+          "unbuilt": 0,
+          "built": 552,
+          "absent_built": 0,
+          "covered_ns": 1491931943
+        }
+      }
+    },
+    {
+      "step": 3,
+      "before": {
+        "decision": "e6eaefbde5a659221386f600301a94fd2059960ac3421df1e6ceff5cb04fe0a4",
+        "targets_per_meter": [],
+        "workload_sha256": "8656b917f916730c8290aabd4aeeb70762ba37aa7f9920e4bebe214924d99595",
+        "costs": {
+          "active": 1286,
+          "attempted": 1286,
+          "dormant": 0,
+          "withdrawn": 0,
+          "forms": 21,
+          "guards": 141,
+          "omitted_before_attempt": 0,
+          "generation_ns": 415519794,
+          "preparation_ns": 138760,
+          "unbuilt": 0,
+          "built": 1286,
+          "absent_built": 0,
+          "covered_ns": 415658554
+        }
+      },
+      "after": {
+        "decision": "edf8b9145a9fa562c4eead7c0d084410a05e8407769b91c317d8a8f8a5ed181d",
+        "targets_per_meter": [],
+        "workload_sha256": "8656b917f916730c8290aabd4aeeb70762ba37aa7f9920e4bebe214924d99595",
+        "costs": {
+          "active": 1286,
+          "attempted": 1286,
+          "dormant": 0,
+          "withdrawn": 0,
+          "forms": 21,
+          "guards": 141,
+          "omitted_before_attempt": 0,
+          "generation_ns": 228625816,
+          "preparation_ns": 110286,
+          "unbuilt": 0,
+          "built": 1286,
+          "absent_built": 0,
+          "covered_ns": 228736102
+        }
+      }
+    },
+    {
+      "step": 4,
+      "before": {
+        "decision": "dc34820903a1dc14de8b687b4e4a069444bfec33226ccce60cc30935fd3a3bb6",
+        "targets_per_meter": [],
+        "workload_sha256": "d6241a2c310892d66df480f987ee878356bc30c4b50705e87a943ed5c667a95d",
+        "costs": {
+          "active": 2020,
+          "attempted": 2020,
+          "dormant": 0,
+          "withdrawn": 0,
+          "forms": 33,
+          "guards": 225,
+          "omitted_before_attempt": 0,
+          "generation_ns": 26095177,
+          "preparation_ns": 133881,
+          "unbuilt": 0,
+          "built": 2020,
+          "absent_built": 0,
+          "covered_ns": 26229058
+        }
+      },
+      "after": {
+        "decision": "d24bdf54b18671f7b8b4b5039ba36f55015a3b1c0d6d2c07c120a2808476aa7a",
+        "targets_per_meter": [],
+        "workload_sha256": "d6241a2c310892d66df480f987ee878356bc30c4b50705e87a943ed5c667a95d",
+        "costs": {
+          "active": 2020,
+          "attempted": 2020,
+          "dormant": 0,
+          "withdrawn": 0,
+          "forms": 33,
+          "guards": 225,
+          "omitted_before_attempt": 0,
+          "generation_ns": 21721804,
+          "preparation_ns": 73158,
+          "unbuilt": 0,
+          "built": 2020,
+          "absent_built": 0,
+          "covered_ns": 21794962
+        }
+      }
+    },
+    {
+      "step": 5,
+      "before": {
+        "decision": "ddbf5ad9f24f473ceb694a099a5849c3385b2e9861ec003395308c9162b8c066",
+        "targets_per_meter": [],
+        "workload_sha256": "84e29f248d6df804604cbd2b9b82ded0fffabd93a9bffeebcb77801ffb8a4b8f",
+        "costs": {
+          "active": 2788,
+          "attempted": 2788,
+          "dormant": 0,
+          "withdrawn": 0,
+          "selected": 552,
+          "forms": 45,
+          "guards": 313,
+          "omitted_before_attempt": 0,
+          "generation_ns": 34624903,
+          "preparation_ns": 161966,
+          "unbuilt": 0,
+          "built": 2788,
+          "absent_built": 0,
+          "covered_ns": 34786869
+        }
+      },
+      "after": {
+        "decision": "42914bd461453f412a992fbb85ea310569addac98dd9500e174a5858d8bab595",
+        "targets_per_meter": [],
+        "workload_sha256": "84e29f248d6df804604cbd2b9b82ded0fffabd93a9bffeebcb77801ffb8a4b8f",
+        "costs": {
+          "active": 2788,
+          "attempted": 2788,
+          "dormant": 0,
+          "withdrawn": 0,
+          "selected": 552,
+          "forms": 45,
+          "guards": 313,
+          "omitted_before_attempt": 0,
+          "generation_ns": 31768147,
+          "preparation_ns": 114144,
+          "unbuilt": 0,
+          "built": 2788,
+          "absent_built": 0,
+          "covered_ns": 31882291
+        }
+      }
+    },
+    {
+      "step": 6,
+      "before": {
+        "decision": "39acbed8dbdd1c8ca52659e01084f55a2f4bb220a2f6ac5c542414c6c4ffba31",
+        "targets_per_meter": [],
+        "workload_sha256": "e85e191e50e22821bc24913313c249589add636ff7ad7875714bc31cb241743e",
+        "costs": {
+          "active": 3412,
+          "attempted": 3412,
+          "dormant": 0,
+          "withdrawn": 0,
+          "selected": 1176,
+          "forms": 65,
+          "guards": 375,
+          "omitted_before_attempt": 0,
+          "generation_ns": 177509365,
+          "preparation_ns": 239628,
+          "unbuilt": 0,
+          "built": 3412,
+          "absent_built": 0,
+          "covered_ns": 177748993
+        }
+      },
+      "after": {
+        "decision": "326eb81d48853c8cb3fd01dc8f231b3515336a47172de19a022570b700e91439",
+        "targets_per_meter": [],
+        "workload_sha256": "e85e191e50e22821bc24913313c249589add636ff7ad7875714bc31cb241743e",
+        "costs": {
+          "active": 3412,
+          "attempted": 3412,
+          "dormant": 0,
+          "withdrawn": 0,
+          "selected": 1176,
+          "forms": 65,
+          "guards": 375,
+          "omitted_before_attempt": 0,
+          "generation_ns": 128402853,
+          "preparation_ns": 143720,
+          "unbuilt": 0,
+          "built": 3412,
+          "absent_built": 0,
+          "covered_ns": 128546573
+        }
+      }
+    },
+    {
+      "step": 7,
+      "before": {
+        "decision": "b6013c84c7e8f6684310932a0e703350f39177ea2bbd600a10990af84155cf18",
+        "targets_per_meter": [],
+        "workload_sha256": "19b6c932fcf7615dc27c2f9d0eba0a3e241b83f5a6f5c63fded95cc1f9dba810",
+        "costs": {
+          "active": 3836,
+          "attempted": 3836,
+          "dormant": 0,
+          "withdrawn": 0,
+          "selected": 1600,
+          "forms": 83,
+          "guards": 391,
+          "omitted_before_attempt": 0,
+          "generation_ns": 52245572,
+          "preparation_ns": 284376,
+          "unbuilt": 0,
+          "built": 3836,
+          "absent_built": 0,
+          "covered_ns": 52529948
+        }
+      },
+      "after": {
+        "decision": "60c1975019a07a972411582dd6e39f5eaa3858d0687a819d5aec2eeb7d128e5c",
+        "targets_per_meter": [],
+        "workload_sha256": "19b6c932fcf7615dc27c2f9d0eba0a3e241b83f5a6f5c63fded95cc1f9dba810",
+        "costs": {
+          "active": 3836,
+          "attempted": 3836,
+          "dormant": 0,
+          "withdrawn": 0,
+          "selected": 1600,
+          "forms": 83,
+          "guards": 391,
+          "omitted_before_attempt": 0,
+          "generation_ns": 40607039,
+          "preparation_ns": 166253,
+          "unbuilt": 0,
+          "built": 3836,
+          "absent_built": 0,
+          "covered_ns": 40773292
+        }
+      }
+    },
+    {
+      "step": 8,
+      "before": {
+        "decision": "fe7edc60352b26a4ceeb68a182389240b7c7639fcdee184011332e22aad160b7",
+        "targets_per_meter": [],
+        "workload_sha256": "5fbdd259f98a387814b871c0313fbde8e9dd7d61866ccfe016e2c0e1eddd3f3e",
+        "costs": {
+          "active": 3460,
+          "attempted": 3460,
+          "dormant": 0,
+          "withdrawn": 0,
+          "selected": 1224,
+          "forms": 73,
+          "guards": 421,
+          "omitted_before_attempt": 0,
+          "generation_ns": 505094803,
+          "preparation_ns": 329229,
+          "unbuilt": 0,
+          "built": 3460,
+          "absent_built": 0,
+          "covered_ns": 505424032
+        }
+      },
+      "after": {
+        "decision": "aadce7c2d9ba8adc18e5bc58fa152ed22c98df976bd0b3f995a7332ebb2a0015",
+        "targets_per_meter": [],
+        "workload_sha256": "5fbdd259f98a387814b871c0313fbde8e9dd7d61866ccfe016e2c0e1eddd3f3e",
+        "costs": {
+          "active": 3460,
+          "attempted": 3460,
+          "dormant": 0,
+          "withdrawn": 0,
+          "selected": 1224,
+          "forms": 73,
+          "guards": 421,
+          "omitted_before_attempt": 0,
+          "generation_ns": 368219018,
+          "preparation_ns": 221586,
+          "unbuilt": 0,
+          "built": 3460,
+          "absent_built": 0,
+          "covered_ns": 368440604
+        }
+      }
+    },
+    {
+      "step": 9,
+      "before": {
+        "decision": "fb332ea07157bbb094600ea9f84ab109bdc9a18560dc7ade530d4fdfa48334b6",
+        "targets_per_meter": [
+          17
+        ],
+        "workload_sha256": "245ecb4a5f0e1b3a6763c2c91ab1872660a4fb42540f18ab8df27a685e20c45b",
+        "costs": {
+          "active": 6404,
+          "attempted": 7786,
+          "dormant": 1382,
+          "withdrawn": 0,
+          "selected": 944,
+          "forms": 423,
+          "guards": 451,
+          "omitted_before_attempt": 7924,
+          "generation_ns": 697638720,
+          "preparation_ns": 337140779,
+          "absent_active": 4272,
+          "selected_absent": 176,
+          "other_unpartitioned": 4096,
+          "unbuilt": 0,
+          "built": 6404,
+          "absent_built": 4272,
+          "covered_ns": 1034779499
+        }
+      },
+      "after": {
+        "decision": "c9dbdf2d47279acf903a93a19e7372a88083226dc62c53b3871ddffdbd6c1cfc",
+        "targets_per_meter": [
+          17
+        ],
+        "workload_sha256": "245ecb4a5f0e1b3a6763c2c91ab1872660a4fb42540f18ab8df27a685e20c45b",
+        "costs": {
+          "active": 6404,
+          "attempted": 7786,
+          "dormant": 1382,
+          "withdrawn": 0,
+          "selected": 944,
+          "forms": 423,
+          "guards": 451,
+          "omitted_before_attempt": 7924,
+          "generation_ns": 737302671,
+          "preparation_ns": 268920500,
+          "absent_active": 4272,
+          "selected_absent": 176,
+          "other_unpartitioned": 4096,
+          "unbuilt": 0,
+          "built": 6404,
+          "absent_built": 4272,
+          "covered_ns": 1006223171
+        }
+      }
+    },
+    {
+      "step": 10,
+      "before": {
+        "decision": "528b7dbfa66926fe6ea1b405ae8033b3d963b24741f282836ca61b76462b6885",
+        "targets_per_meter": [
+          21
+        ],
+        "workload_sha256": "d219610c3fb9c657ad1b4748cac0dab2fcb785bcfd3e8d2d99079b2af822849b",
+        "costs": {
+          "active": 6728,
+          "attempted": 9190,
+          "dormant": 2462,
+          "withdrawn": 0,
+          "selected": 1456,
+          "forms": 954,
+          "guards": 511,
+          "omitted_before_attempt": 22288,
+          "generation_ns": 216755530,
+          "preparation_ns": 5700212,
+          "absent_active": 4818,
+          "selected_absent": 722,
+          "other_unpartitioned": 4096,
+          "unbuilt": 0,
+          "built": 6728,
+          "absent_built": 4818,
+          "covered_ns": 222455742
+        }
+      },
+      "after": {
+        "decision": "c3ed3eb91c780c377137f3e844666712566627428ee03ea1205a77952fef48df",
+        "targets_per_meter": [
+          21
+        ],
+        "workload_sha256": "d219610c3fb9c657ad1b4748cac0dab2fcb785bcfd3e8d2d99079b2af822849b",
+        "costs": {
+          "active": 6728,
+          "attempted": 9190,
+          "dormant": 2462,
+          "withdrawn": 0,
+          "selected": 1456,
+          "forms": 954,
+          "guards": 511,
+          "omitted_before_attempt": 22288,
+          "generation_ns": 194872041,
+          "preparation_ns": 5197500,
+          "absent_active": 4818,
+          "selected_absent": 722,
+          "other_unpartitioned": 4096,
+          "unbuilt": 0,
+          "built": 6728,
+          "absent_built": 4818,
+          "covered_ns": 200069541
+        }
+      }
+    },
+    {
+      "step": 11,
+      "before": {
+        "decision": "5770ec4a01e96c4330959c04e01cdc8bcfd5b29c1f8b6e590e432b8af3272187",
+        "targets_per_meter": [
+          23
+        ],
+        "workload_sha256": "a3e488342f302bed1c23c143015ec9a206dbf0f67b7b723db367c7cf25d2ef06",
+        "costs": {
+          "active": 10072,
+          "attempted": 30594,
+          "dormant": 20522,
+          "withdrawn": 0,
+          "selected": 4800,
+          "forms": 934,
+          "guards": 541,
+          "omitted_before_attempt": 0,
+          "generation_ns": 99919906,
+          "preparation_ns": 9223200,
+          "absent_active": 8866,
+          "selected_absent": 4770,
+          "other_unpartitioned": 4096,
+          "unbuilt": 0,
+          "built": 10072,
+          "absent_built": 8866,
+          "covered_ns": 109143106
+        }
+      },
+      "after": {
+        "decision": "b67eb65b8f3c7b81861b98de543f261704b121204652b5222b814575a58c7d7a",
+        "targets_per_meter": [
+          23
+        ],
+        "workload_sha256": "a3e488342f302bed1c23c143015ec9a206dbf0f67b7b723db367c7cf25d2ef06",
+        "costs": {
+          "active": 10072,
+          "attempted": 30594,
+          "dormant": 20522,
+          "withdrawn": 0,
+          "selected": 4800,
+          "forms": 934,
+          "guards": 541,
+          "omitted_before_attempt": 0,
+          "generation_ns": 167678379,
+          "preparation_ns": 8282642,
+          "absent_active": 8866,
+          "skipped_grid_positions": 21424,
+          "delayed_live": 4082,
+          "restored": 4082,
+          "restore_ns": 93274714,
+          "definition_ns": 0,
+          "selected_absent": 4770,
+          "other_unpartitioned": 4096,
+          "unbuilt": 0,
+          "built": 10072,
+          "absent_built": 8866,
+          "covered_ns": 269235735
+        }
+      }
+    },
+    {
+      "step": 12,
+      "before": {
+        "decision": "6200d6707e310aaa52971730820f40bfb0b59737a101cea544ff5e7a70cc56a8",
+        "targets_per_meter": [
+          23
+        ],
+        "workload_sha256": "dd8fe788ed9e7ace2b118c52d32b9d3636449a4f71bd2f062f9c7dba410ad1c5",
+        "costs": {
+          "active": 6972,
+          "attempted": 16466,
+          "dormant": 9494,
+          "withdrawn": 0,
+          "forms": 1483,
+          "guards": 524,
+          "omitted_before_attempt": 28574,
+          "generation_ns": 70546601,
+          "preparation_ns": 7476094,
+          "absent_active": 4728,
+          "other_uniform_representatives": 452,
+          "other_unpartitioned": 2932,
+          "selected": 1792,
+          "selected_absent": 1344,
+          "unbuilt": 0,
+          "built": 6972,
+          "absent_built": 4728,
+          "covered_ns": 78022695
+        }
+      },
+      "after": {
+        "decision": "e7007c1ec04e871aecac12bf65cec938d386923ea00b614a30fa5193d31cb02b",
+        "targets_per_meter": [
+          23
+        ],
+        "workload_sha256": "dd8fe788ed9e7ace2b118c52d32b9d3636449a4f71bd2f062f9c7dba410ad1c5",
+        "costs": {
+          "active": 6972,
+          "attempted": 16466,
+          "dormant": 9494,
+          "withdrawn": 0,
+          "forms": 1483,
+          "guards": 524,
+          "omitted_before_attempt": 28574,
+          "generation_ns": 60792967,
+          "preparation_ns": 6266630,
+          "absent_active": 4728,
+          "other_uniform_representatives": 452,
+          "skipped_grid_positions": 4680,
+          "delayed_live": 156,
+          "restored": 0,
+          "restore_ns": 0,
+          "definition_ns": 0,
+          "other_anchors": 24,
+          "other_restored": 0,
+          "definition_only": 0,
+          "no_definition": 156,
+          "selected": 1792,
+          "selected_absent": 1344,
+          "other_unpartitioned": 2752,
+          "unbuilt": 156,
+          "built": 6816,
+          "absent_built": 4572,
+          "covered_ns": 67059597
+        }
+      }
+    },
+    {
+      "step": 13,
+      "before": {
+        "decision": "4c718bc979399d145df3a12156b0c226e61a7bfc9ee93e2c76db74b00919c3cb",
+        "targets_per_meter": [
+          25
+        ],
+        "workload_sha256": "26a9d7c12108f00b9a1ce9b5d08e5fbc444e6d8bcf91139fa50d50a7c6541cfe",
+        "costs": {
+          "active": 8200,
+          "attempted": 11798,
+          "dormant": 3598,
+          "withdrawn": 0,
+          "forms": 987,
+          "guards": 560,
+          "omitted_before_attempt": 19538,
+          "generation_ns": 294163695,
+          "preparation_ns": 6562686,
+          "absent_active": 4996,
+          "other_uniform_representatives": 264,
+          "other_unpartitioned": 2752,
+          "selected": 4210,
+          "selected_absent": 1980,
+          "unbuilt": 0,
+          "built": 8200,
+          "absent_built": 4996,
+          "covered_ns": 300726381
+        }
+      },
+      "after": {
+        "decision": "7b517399ef86abd62786020aa4efb532e0d02cab0eb3f19641d6345402871918",
+        "targets_per_meter": [
+          25
+        ],
+        "workload_sha256": "26a9d7c12108f00b9a1ce9b5d08e5fbc444e6d8bcf91139fa50d50a7c6541cfe",
+        "costs": {
+          "active": 8200,
+          "attempted": 11798,
+          "dormant": 3598,
+          "withdrawn": 0,
+          "forms": 987,
+          "guards": 560,
+          "omitted_before_attempt": 19538,
+          "generation_ns": 291288311,
+          "preparation_ns": 6056260,
+          "absent_active": 4996,
+          "other_uniform_representatives": 264,
+          "other_unpartitioned": 2752,
+          "selected": 4210,
+          "selected_absent": 1980,
+          "unbuilt": 0,
+          "built": 8200,
+          "absent_built": 4996,
+          "covered_ns": 297344571
+        }
+      }
+    },
+    {
+      "step": 14,
+      "before": {
+        "decision": "0c64527d43b9ae15efba84183bcae153013f165633bf2bb65663131bef702aad",
+        "targets_per_meter": [
+          27
+        ],
+        "workload_sha256": "8b14cd5e112f258fa0e48c28e1341618ca82616275bb7df3b2e376cdd50f2ecb",
+        "costs": {
+          "active": 5756,
+          "attempted": 7610,
+          "dormant": 1854,
+          "withdrawn": 0,
+          "forms": 993,
+          "guards": 580,
+          "omitted_before_attempt": 23386,
+          "generation_ns": 57516969,
+          "preparation_ns": 8631931,
+          "absent_active": 3576,
+          "other_uniform_representatives": 376,
+          "other_unpartitioned": 1856,
+          "selected": 1792,
+          "selected_absent": 1344,
+          "unbuilt": 0,
+          "built": 5756,
+          "absent_built": 3576,
+          "covered_ns": 66148900
+        }
+      },
+      "after": {
+        "decision": "57d0d4d953c8af8ab8ccab430a0bc4d5f5036331f126c4fffc2eaf182ba6f8d9",
+        "targets_per_meter": [
+          27
+        ],
+        "workload_sha256": "8b14cd5e112f258fa0e48c28e1341618ca82616275bb7df3b2e376cdd50f2ecb",
+        "costs": {
+          "active": 5756,
+          "attempted": 7610,
+          "dormant": 1854,
+          "withdrawn": 0,
+          "forms": 993,
+          "guards": 580,
+          "omitted_before_attempt": 23386,
+          "generation_ns": 77178756,
+          "preparation_ns": 8783013,
+          "absent_active": 3576,
+          "other_uniform_representatives": 376,
+          "other_unpartitioned": 1856,
+          "selected": 1792,
+          "selected_absent": 1344,
+          "unbuilt": 0,
+          "built": 5756,
+          "absent_built": 3576,
+          "covered_ns": 85961769
+        }
+      }
+    },
+    {
+      "step": 15,
+      "before": {
+        "decision": "ebf448c2309a838c7626f4295c8ab2859ee34a5995bd5eb04e3191e0b6d9dff1",
+        "targets_per_meter": [
+          29
+        ],
+        "workload_sha256": "6256a8e65cf1b67ac9a9d2979fba1d8662a9945e29f90690594dd5f237546212",
+        "costs": {
+          "active": 8382,
+          "attempted": 12052,
+          "dormant": 3670,
+          "withdrawn": 0,
+          "forms": 723,
+          "guards": 624,
+          "omitted_before_attempt": 11278,
+          "generation_ns": 88352374,
+          "preparation_ns": 8156321,
+          "absent_active": 5652,
+          "other_uniform_representatives": 252,
+          "other_unpartitioned": 3032,
+          "selected": 4120,
+          "selected_absent": 2368,
+          "unbuilt": 0,
+          "built": 8382,
+          "absent_built": 5652,
+          "covered_ns": 96508695
+        }
+      },
+      "after": {
+        "decision": "22b05d329d9234f152baedaa1aa8af9876b1e3c7c23f63c264750a74075a9d51",
+        "targets_per_meter": [
+          29
+        ],
+        "workload_sha256": "6256a8e65cf1b67ac9a9d2979fba1d8662a9945e29f90690594dd5f237546212",
+        "costs": {
+          "active": 8382,
+          "attempted": 12052,
+          "dormant": 3670,
+          "withdrawn": 0,
+          "forms": 723,
+          "guards": 624,
+          "omitted_before_attempt": 11278,
+          "generation_ns": 101315038,
+          "preparation_ns": 7808700,
+          "absent_active": 5652,
+          "other_uniform_representatives": 252,
+          "other_unpartitioned": 3032,
+          "selected": 4120,
+          "selected_absent": 2368,
+          "unbuilt": 0,
+          "built": 8382,
+          "absent_built": 5652,
+          "covered_ns": 109123738
+        }
+      }
+    },
+    {
+      "step": 16,
+      "before": {
+        "decision": "5ecb7efbd675921fe468c51a4c211f874a04f78b4ab465094786bc4bb41bb632",
+        "targets_per_meter": [
+          31
+        ],
+        "workload_sha256": "f865b455ae9ce146176fb4e816490ca59f7e1ec22faa84c43a11e5c67b443a17",
+        "costs": {
+          "active": 5690,
+          "attempted": 7968,
+          "dormant": 2278,
+          "withdrawn": 0,
+          "forms": 723,
+          "guards": 646,
+          "omitted_before_attempt": 14806,
+          "generation_ns": 55435365,
+          "preparation_ns": 10173528,
+          "absent_active": 3864,
+          "other_uniform_representatives": 320,
+          "selected": 2172,
+          "selected_absent": 1656,
+          "other_unpartitioned": 1888,
+          "unbuilt": 0,
+          "built": 5690,
+          "absent_built": 3864,
+          "covered_ns": 65608893
+        }
+      },
+      "after": {
+        "decision": "8a6388bb9c8dcb139ca0680e97115842ad5f1d635e3247699fd9f53f67150d95",
+        "targets_per_meter": [
+          31
+        ],
+        "workload_sha256": "f865b455ae9ce146176fb4e816490ca59f7e1ec22faa84c43a11e5c67b443a17",
+        "costs": {
+          "active": 5690,
+          "attempted": 7968,
+          "dormant": 2278,
+          "withdrawn": 0,
+          "forms": 723,
+          "guards": 646,
+          "omitted_before_attempt": 14806,
+          "generation_ns": 54521594,
+          "preparation_ns": 9751735,
+          "absent_active": 3864,
+          "other_uniform_representatives": 320,
+          "selected": 2172,
+          "selected_absent": 1656,
+          "other_unpartitioned": 1888,
+          "unbuilt": 0,
+          "built": 5690,
+          "absent_built": 3864,
+          "covered_ns": 64273329
+        }
+      }
+    },
+    {
+      "step": 17,
+      "before": {
+        "decision": "61fdba01fb479deac720489778b79868e2457278202eaae27ccdd075ded7d417",
+        "targets_per_meter": [
+          33
+        ],
+        "workload_sha256": "051c811fbc812444387c0bcd698737fd6233cbc8ca76b17b1847ad45fb662c83",
+        "costs": {
+          "active": 6366,
+          "attempted": 13376,
+          "dormant": 7010,
+          "withdrawn": 0,
+          "forms": 1739,
+          "guards": 702,
+          "omitted_before_attempt": 38282,
+          "generation_ns": 68637079,
+          "preparation_ns": 12721531,
+          "absent_active": 4424,
+          "other_uniform_representatives": 528,
+          "other_unpartitioned": 3424,
+          "selected": 502,
+          "selected_absent": 472,
+          "unbuilt": 0,
+          "built": 6366,
+          "absent_built": 4424,
+          "covered_ns": 81358610
+        }
+      },
+      "after": {
+        "decision": "e02cf2002ac6f40bc192cab4f3f2bdb6417169ac59ed51485223abd98cd0f6ea",
+        "targets_per_meter": [
+          33
+        ],
+        "workload_sha256": "051c811fbc812444387c0bcd698737fd6233cbc8ca76b17b1847ad45fb662c83",
+        "costs": {
+          "active": 6366,
+          "attempted": 13376,
+          "dormant": 7010,
+          "withdrawn": 0,
+          "forms": 1739,
+          "guards": 702,
+          "omitted_before_attempt": 38282,
+          "generation_ns": 68105904,
+          "preparation_ns": 12548336,
+          "absent_active": 4424,
+          "other_uniform_representatives": 528,
+          "other_unpartitioned": 3424,
+          "selected": 502,
+          "selected_absent": 472,
+          "unbuilt": 0,
+          "built": 6366,
+          "absent_built": 4424,
+          "covered_ns": 80654240
+        }
+      }
+    },
+    {
+      "step": 18,
+      "before": {
+        "decision": "7f48f640ab05768cc00ca23cfb1ef37c27d46cef7f6e7da36744dc651da61a9c",
+        "targets_per_meter": [
+          33
+        ],
+        "workload_sha256": "73efc626e22d1b0ed0d11ef56ddf41fe3497798b635bcfcddcc640eb49a74653",
+        "costs": {
+          "active": 19750,
+          "attempted": 61746,
+          "dormant": 41996,
+          "withdrawn": 0,
+          "selected": 4684,
+          "forms": 2019,
+          "guards": 702,
+          "omitted_before_attempt": 0,
+          "generation_ns": 183180146,
+          "preparation_ns": 7408428,
+          "absent_active": 15880,
+          "selected_absent": 4224,
+          "other_unpartitioned": 11656,
+          "unbuilt": 0,
+          "built": 19750,
+          "absent_built": 15880,
+          "covered_ns": 190588574
+        }
+      },
+      "after": {
+        "decision": "322c814422ba00ed1d4954fcc5d8146616e8df519ca6a39ebad43cbb3dab23bf",
+        "targets_per_meter": [
+          33
+        ],
+        "workload_sha256": "73efc626e22d1b0ed0d11ef56ddf41fe3497798b635bcfcddcc640eb49a74653",
+        "costs": {
+          "active": 19750,
+          "attempted": 61746,
+          "dormant": 41996,
+          "withdrawn": 0,
+          "selected": 4684,
+          "forms": 2019,
+          "guards": 702,
+          "omitted_before_attempt": 0,
+          "generation_ns": 162775183,
+          "preparation_ns": 7719938,
+          "absent_active": 15880,
+          "skipped_grid_positions": 41300,
+          "delayed_live": 10316,
+          "restored": 3624,
+          "restore_ns": 25813814,
+          "definition_ns": 59139356,
+          "selected_absent": 4224,
+          "other_anchors": 1080,
+          "other_restored": 0,
+          "definition_only": 3992,
+          "no_definition": 2700,
+          "other_unpartitioned": 3884,
+          "unbuilt": 6692,
+          "built": 13058,
+          "absent_built": 9188,
+          "covered_ns": 255448291
+        }
+      }
+    },
+    {
+      "step": 19,
+      "before": {
+        "decision": "e37ec3216514e434723d7a7b4c398234d7978efc817dc614a3f4f92e5b3b4c0b",
+        "targets_per_meter": [
+          35
+        ],
+        "workload_sha256": "8ce5b9e96723e180039b898bcc66541105feec9ba54e55ccb1cf4ea6b5dc0913",
+        "costs": {
+          "active": 10722,
+          "attempted": 27928,
+          "dormant": 17206,
+          "withdrawn": 0,
+          "forms": 1849,
+          "guards": 620,
+          "omitted_before_attempt": 14094,
+          "generation_ns": 106329279,
+          "preparation_ns": 10943296,
+          "absent_active": 9056,
+          "other_uniform_representatives": 424,
+          "other_unpartitioned": 7224,
+          "selected": 1876,
+          "selected_absent": 1408,
+          "unbuilt": 0,
+          "built": 10722,
+          "absent_built": 9056,
+          "covered_ns": 117272575
+        }
+      },
+      "after": {
+        "decision": "68a2cef06c16706e002b7be07aac761bb7e1020a7396608dcc1ccf1621001e33",
+        "targets_per_meter": [
+          35
+        ],
+        "workload_sha256": "8ce5b9e96723e180039b898bcc66541105feec9ba54e55ccb1cf4ea6b5dc0913",
+        "costs": {
+          "active": 10722,
+          "attempted": 27928,
+          "dormant": 17206,
+          "withdrawn": 0,
+          "forms": 1849,
+          "guards": 620,
+          "omitted_before_attempt": 14094,
+          "generation_ns": 58676460,
+          "preparation_ns": 10650597,
+          "absent_active": 9056,
+          "other_uniform_representatives": 424,
+          "skipped_grid_positions": 19304,
+          "delayed_live": 6216,
+          "restored": 0,
+          "restore_ns": 0,
+          "definition_ns": 0,
+          "other_anchors": 1008,
+          "other_restored": 0,
+          "definition_only": 0,
+          "no_definition": 6216,
+          "selected": 1876,
+          "selected_absent": 1408,
+          "unbuilt": 6216,
+          "built": 4506,
+          "absent_built": 2840,
+          "covered_ns": 69327057
+        }
+      }
+    },
+    {
+      "step": 20,
+      "before": {
+        "decision": "9ef754063246165ac1694fea4c2b4d0c71989a97233a4e06a676ba01c2298580",
+        "targets_per_meter": [
+          37
+        ],
+        "workload_sha256": "5474d7076c65bd13406f129d734c8743e102aac1b9ab25193fccd59c06f423a0",
+        "costs": {
+          "active": 11592,
+          "attempted": 29954,
+          "dormant": 18362,
+          "withdrawn": 0,
+          "forms": 2551,
+          "guards": 628,
+          "omitted_before_attempt": 23486,
+          "generation_ns": 108557179,
+          "preparation_ns": 12230566,
+          "absent_active": 8628,
+          "other_uniform_representatives": 512,
+          "other_unpartitioned": 7536,
+          "selected": 1660,
+          "selected_absent": 580,
+          "unbuilt": 0,
+          "built": 11592,
+          "absent_built": 8628,
+          "covered_ns": 120787745
+        }
+      },
+      "after": {
+        "decision": "7af74c545d852681302635c6c7e21c39751987dcdd90e340e761bc47eda65bda",
+        "targets_per_meter": [
+          37
+        ],
+        "workload_sha256": "5474d7076c65bd13406f129d734c8743e102aac1b9ab25193fccd59c06f423a0",
+        "costs": {
+          "active": 11592,
+          "attempted": 29954,
+          "dormant": 18362,
+          "withdrawn": 0,
+          "forms": 2551,
+          "guards": 628,
+          "omitted_before_attempt": 23486,
+          "generation_ns": 66847377,
+          "preparation_ns": 12196726,
+          "absent_active": 8628,
+          "other_uniform_representatives": 512,
+          "other_unpartitioned": 928,
+          "skipped_grid_positions": 17048,
+          "delayed_live": 5688,
+          "restored": 0,
+          "restore_ns": 0,
+          "definition_ns": 0,
+          "other_anchors": 920,
+          "other_restored": 0,
+          "definition_only": 0,
+          "no_definition": 5688,
+          "selected": 1660,
+          "selected_absent": 580,
+          "unbuilt": 5688,
+          "built": 5904,
+          "absent_built": 2940,
+          "covered_ns": 79044103
+        }
+      }
+    },
+    {
+      "step": 21,
+      "before": {
+        "decision": "ee8429508e8a5ecd8e77c81e497cc26cf78accd22046337747a3e60a83730df6",
+        "targets_per_meter": [
+          39
+        ],
+        "workload_sha256": "7a3e509ea4fd77563d6f0d4843e1b8b4c5c2d85a7d522d397748ded25747c776",
+        "costs": {
+          "active": 10600,
+          "attempted": 28930,
+          "dormant": 18330,
+          "withdrawn": 0,
+          "forms": 2577,
+          "guards": 652,
+          "omitted_before_attempt": 24630,
+          "generation_ns": 104216543,
+          "preparation_ns": 14262945,
+          "absent_active": 8476,
+          "other_uniform_representatives": 512,
+          "other_unpartitioned": 7536,
+          "selected": 1060,
+          "selected_absent": 428,
+          "unbuilt": 0,
+          "built": 10600,
+          "absent_built": 8476,
+          "covered_ns": 118479488
+        }
+      },
+      "after": {
+        "decision": "304382284946e93d5e16a41014b618b3fcf06856f7f0eb292c3e0738e4568f79",
+        "targets_per_meter": [
+          39
+        ],
+        "workload_sha256": "7a3e509ea4fd77563d6f0d4843e1b8b4c5c2d85a7d522d397748ded25747c776",
+        "costs": {
+          "active": 10600,
+          "attempted": 28930,
+          "dormant": 18330,
+          "withdrawn": 0,
+          "forms": 2577,
+          "guards": 652,
+          "omitted_before_attempt": 24630,
+          "generation_ns": 59616173,
+          "preparation_ns": 12468521,
+          "absent_active": 8476,
+          "other_uniform_representatives": 512,
+          "other_unpartitioned": 928,
+          "skipped_grid_positions": 17048,
+          "delayed_live": 5688,
+          "restored": 0,
+          "restore_ns": 0,
+          "definition_ns": 0,
+          "other_anchors": 920,
+          "other_restored": 0,
+          "definition_only": 0,
+          "no_definition": 5688,
+          "selected": 1060,
+          "selected_absent": 428,
+          "unbuilt": 5688,
+          "built": 4912,
+          "absent_built": 2788,
+          "covered_ns": 72084694
+        }
+      }
+    },
+    {
+      "step": 22,
+      "before": {
+        "decision": "3f687b78ac656b20227154aa4c4a301bbb42793eb1f5ea89940abe39da810a79",
+        "targets_per_meter": [
+          41
+        ],
+        "workload_sha256": "68771d56b996cf7ca39749ba395755fec2c55f53198e0b9930b7926ff00a46ea",
+        "costs": {
+          "active": 12270,
+          "attempted": 33900,
+          "dormant": 21630,
+          "withdrawn": 0,
+          "selected": 2748,
+          "forms": 2961,
+          "guards": 676,
+          "omitted_before_attempt": 27614,
+          "generation_ns": 252186706,
+          "preparation_ns": 15510982,
+          "absent_active": 9936,
+          "selected_absent": 1812,
+          "other_unpartitioned": 8028,
+          "other_uniform_representatives": 96,
+          "unbuilt": 0,
+          "built": 12270,
+          "absent_built": 9936,
+          "covered_ns": 267697688
+        }
+      },
+      "after": {
+        "decision": "5902e7905ae28292f1533a4d47ed2daf3dbac8cb91f7718c41c5c8af28c143c5",
+        "targets_per_meter": [
+          41
+        ],
+        "workload_sha256": "68771d56b996cf7ca39749ba395755fec2c55f53198e0b9930b7926ff00a46ea",
+        "costs": {
+          "active": 12270,
+          "attempted": 33900,
+          "dormant": 21630,
+          "withdrawn": 0,
+          "selected": 2748,
+          "forms": 2961,
+          "guards": 676,
+          "omitted_before_attempt": 27614,
+          "generation_ns": 200580870,
+          "preparation_ns": 13855653,
+          "absent_active": 9936,
+          "selected_absent": 1812,
+          "skipped_grid_positions": 15836,
+          "delayed_live": 5692,
+          "restored": 0,
+          "restore_ns": 0,
+          "definition_ns": 8850764,
+          "other_anchors": 920,
+          "other_restored": 0,
+          "definition_only": 4772,
+          "no_definition": 920,
+          "other_unpartitioned": 1416,
+          "other_uniform_representatives": 96,
+          "unbuilt": 5692,
+          "built": 6578,
+          "absent_built": 4244,
+          "covered_ns": 223287287
+        }
+      }
+    },
+    {
+      "step": 23,
+      "before": {
+        "decision": "87b85b225bbfa9c9fb28c6abe649bf36932361ea8ac2cf54496aa553dd1fac1a",
+        "targets_per_meter": [
+          43
+        ],
+        "workload_sha256": "6633456b5846750dd6892529832a910141bdb52aaf5f89578eeee6bebafdd3e6",
+        "costs": {
+          "active": 11834,
+          "attempted": 31720,
+          "dormant": 19886,
+          "withdrawn": 0,
+          "selected": 1210,
+          "forms": 2531,
+          "guards": 708,
+          "omitted_before_attempt": 23570,
+          "generation_ns": 113232673,
+          "preparation_ns": 13810996,
+          "absent_active": 9988,
+          "selected_absent": 624,
+          "other_unpartitioned": 9268,
+          "other_uniform_representatives": 96,
+          "unbuilt": 0,
+          "built": 11834,
+          "absent_built": 9988,
+          "covered_ns": 127043669
+        }
+      },
+      "after": {
+        "decision": "bbee0f6255690e2d4db1ac5aa757fb6f44443168a08d2f84e112bf3bbd049a99",
+        "targets_per_meter": [
+          43
+        ],
+        "workload_sha256": "6633456b5846750dd6892529832a910141bdb52aaf5f89578eeee6bebafdd3e6",
+        "costs": {
+          "active": 11834,
+          "attempted": 31720,
+          "dormant": 19886,
+          "withdrawn": 0,
+          "selected": 1210,
+          "forms": 2531,
+          "guards": 708,
+          "omitted_before_attempt": 23570,
+          "generation_ns": 73968862,
+          "preparation_ns": 14333419,
+          "absent_active": 9988,
+          "selected_absent": 624,
+          "skipped_grid_positions": 17996,
+          "delayed_live": 6220,
+          "restored": 0,
+          "restore_ns": 0,
+          "definition_ns": 9401609,
+          "other_anchors": 1008,
+          "other_restored": 0,
+          "definition_only": 5212,
+          "no_definition": 1008,
+          "other_unpartitioned": 2040,
+          "other_uniform_representatives": 96,
+          "unbuilt": 6220,
+          "built": 5614,
+          "absent_built": 3768,
+          "covered_ns": 97703890
+        }
+      }
+    },
+    {
+      "step": 24,
+      "before": {
+        "decision": "972992aa07bec6a6a47f0f69a6ddc76da8f289c0a4e920969afc6de8fc5df078",
+        "targets_per_meter": [
+          45
+        ],
+        "workload_sha256": "0e4945addec85c1769e04147a4b0fca8e8c01902f982a302abd4d5e025eb1a98",
+        "costs": {
+          "active": 12608,
+          "attempted": 37722,
+          "dormant": 25114,
+          "withdrawn": 0,
+          "selected": 928,
+          "forms": 2511,
+          "guards": 724,
+          "omitted_before_attempt": 16926,
+          "generation_ns": 120834227,
+          "preparation_ns": 13099486,
+          "absent_active": 11276,
+          "selected_absent": 856,
+          "other_unpartitioned": 10420,
+          "unbuilt": 0,
+          "built": 12608,
+          "absent_built": 11276,
+          "covered_ns": 133933713
+        }
+      },
+      "after": {
+        "decision": "ba8b2cd0f4451a519cf313ed31e3146bb70703d8a0f479f0e3c5744a3e7d6dee",
+        "targets_per_meter": [
+          45
+        ],
+        "workload_sha256": "0e4945addec85c1769e04147a4b0fca8e8c01902f982a302abd4d5e025eb1a98",
+        "costs": {
+          "active": 12608,
+          "attempted": 37722,
+          "dormant": 25114,
+          "withdrawn": 0,
+          "selected": 928,
+          "forms": 2511,
+          "guards": 724,
+          "omitted_before_attempt": 16926,
+          "generation_ns": 76380562,
+          "preparation_ns": 14264576,
+          "absent_active": 11276,
+          "skipped_grid_positions": 24028,
+          "delayed_live": 7376,
+          "restored": 196,
+          "restore_ns": 1632782,
+          "definition_ns": 11970363,
+          "selected_absent": 856,
+          "other_anchors": 1200,
+          "other_restored": 0,
+          "definition_only": 6000,
+          "no_definition": 1180,
+          "other_unpartitioned": 2040,
+          "unbuilt": 7180,
+          "built": 5428,
+          "absent_built": 4096,
+          "covered_ns": 104248283
+        }
+      }
+    }
+  ]
+}
