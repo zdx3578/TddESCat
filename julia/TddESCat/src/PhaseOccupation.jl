@@ -26,12 +26,25 @@ end
 # occupancy between frames. Screen reference stability requires the exact same
 # coloured component at all sampled phases, not just the same bounding box.
 function occupation_program(query,frame,responses,phases,boundary)
+    version=get(query,:occupation_version,1)
+    strict_integer(version) && version in (1,2) || throw(ArgumentError("Unknown occupation version"))
+    length(responses)==length(phases)>0 || throw(ArgumentError("Invalid public phase count"))
+    if version==2
+        all(i->strict_integer(phases[i].phase) && phases[i].phase==i-1,eachindex(phases)) ||
+            throw(ArgumentError("Missing or reordered public phase"))
+        scope=semantic_hash([query.before_ref,query.scope,query.action])
+        samples=Union{Bool,Nothing}[boundary==:continuous && !isnothing(p.binding) ? true : nothing for p in phases]
+        timing=sampled_coverage(scope,"response","phase",samples,0,length(samples)-1)
+        extra=(;timing)
+    else
+        extra=(;)
+    end
     templates=(query.role,query.orientations...)
     origin=binding_extent(templates,query.binding)
     sequence=[binding_extent(templates,p.binding) for p in phases]
     finish=last(sequence)
     missing=findall(isnothing,sequence).-1
-    empty_result(status)=(;status,origin,sequence,missing,references=NamedTuple[])
+    empty_result(status)=(;status,origin,sequence,missing,references=NamedTuple[],extra...)
     boundary==:continuous || return empty_result(:outside_extent)
     isnothing(finish) && return empty_result(:unbound)
     # Restrict the search to nonempty intervals strictly between the two
@@ -70,9 +83,30 @@ function occupation_program(query,frame,responses,phases,boundary)
         across=findall(==(0),sides).-1
         window=!all(stationary) ? :changing_reference : !isempty(missing) ? :missing_binding :
             isempty(across) ? :unsampled : :sampled
-        push!(references,(;c.axis,c.box,c.entry,reference=content_hash(c.identity),
-            stationary,sides,side_change,across,clearance,window))
+        reference=content_hash(c.identity)
+        row=(;c.axis,c.box,c.entry,reference,stationary,sides,side_change,across,clearance,window)
+        if version==2
+            bound=semantic_hash([scope,c.axis,c.box,reference])
+            row=merge(row,(;time_coverage=reference_coverage(bound,row)))
+        end
+        push!(references,row)
     end
     sort!(references;by=r->(r.axis,r.box,r.reference))
-    return (;status=:compared,origin,sequence,missing,references)
+    return (;status=:compared,origin,sequence,missing,references,extra...)
+end
+
+# Certify only one uninterrupted *sampled* crossing: the first through
+# last aligned sample followed by an observation on the opposite side.
+# Distinct passes around the same reference are not a longer passage.
+function reference_coverage(scope,row)
+    unresolved(reason)=(;status=:unknown,reason)
+    row.window==:sampled || return unresolved(row.window)
+    first_tick,last_tick=first(row.across),last(row.across)
+    exit=last_tick+1
+    exit<length(row.sides) && row.sides[exit+1]==-row.entry || return unresolved(:missing_exit)
+    seen=map(eachindex(row.sides)) do i
+        i-1<=last_tick ? row.sides[i]==0 : row.sides[i]==-row.entry
+    end
+    result=sampled_coverage(scope,"response","phase",seen,first_tick,exit)
+    return (;result...,reason=result.status==:covered ? :sampled_passage : :interrupted_passage)
 end

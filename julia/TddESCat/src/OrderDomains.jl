@@ -1,10 +1,13 @@
+include("TemporalCoverage.jl")
+
 # A relation is a set of complete assignments, never a product of its marginals.
 # Each constraint names bound columns. Missing values cannot prove a conflict.
 function order_constraints(distinct,constraints)
     rules=Tuple[(:different,String(a),String(b)) for (a,b) in distinct]
-    arity=(different=2,equal=2,less=2,at_most=2,difference=3,overlap=6)
+    arity=(different=2,equal=2,less=2,at_most=2,difference=3,overlap=6,covers=2,deadline=2,time_margin=3)
     for rule in constraints
-        !isempty(rule) && first(rule) isa Symbol && get(arity,first(rule),-1)==length(rule)-1 ||
+        !isempty(rule) && first(rule) isa Symbol && (get(arity,first(rule),-1)==length(rule)-1 ||
+            first(rule)==:overlap && length(rule)==3) ||
             throw(ArgumentError("Unknown order constraint or arity"))
         push!(rules,(first(rule),String.(Base.tail(Tuple(rule)))...))
     end
@@ -35,12 +38,19 @@ function constraint_truth(row,rule)
     if op in (:equal,:different)
         return (order_binding_equal(a,b)==(op==:equal)) ? proven : disproven
     end
+    if op in (:covers,:deadline,:time_margin) || op==:overlap && length(names)==2
+        answer=temporal_reading(a,b)
+        op==:time_margin || return getproperty(answer,op)
+        expected=row[names[3]]
+        strict_integer(expected) && !isnothing(answer.margin) || return unknown_truth
+        return answer.margin==expected ? proven : disproven
+    end
     strict_integer(a) && strict_integer(b) || return unknown_truth
     if op==:overlap
         # Both intervals are closed. Different clocks require an explicit
         # translation before comparing the timestamps.
         c,d,t,u=map(k->row[k],names[3:end])
-        order_binding_equal(t,u) && strict_integer(c) && strict_integer(d) && a<=b && c<=d || return unknown_truth
+        time_label(t) && order_binding_equal(t,u) && strict_integer(c) && strict_integer(d) && a<=b && c<=d || return unknown_truth
         return max(a,c)<=min(b,d) ? proven : disproven
     elseif op==:difference
         c=row[names[3]]

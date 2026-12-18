@@ -8,7 +8,41 @@ def extent(points):
     return [min(xs), min(ys), max(xs), max(ys)]
 
 
+def sampled_coverage(scope, values, first, last):
+    """Only a consecutive series of known samples carries through an endpoint."""
+    def window(end):
+        return dict(scope=scope, clock="response", unit="phase", start=first, finish=end,
+                    start_order=0, finish_order=0, start_closed=True, finish_closed=True)
+
+    missing = [k for k in range(first, last + 1) if values[k] is None]
+    failed = [k for k in range(first, last + 1) if values[k] is False]
+    limit = first
+    while limit < len(values) and values[limit] is True:
+        limit += 1
+    status = "refuted" if failed else "unknown" if missing or limit <= last else "covered"
+    return dict(status=status, required=window(last), available=None if first == limit else window(limit - 1),
+                missing=missing, failed=failed, margin_lower=limit - 1 - last if status == "covered" else None)
+
+
+def reference_coverage(scope, row):
+    if row["window"] != "sampled":
+        return dict(status="unknown", reason=row["window"])
+    first, end = row["across"][0], row["across"][-1] + 1
+    sides, target = row["sides"], -row["entry"]
+    if end >= len(sides) or sides[end] != target:
+        return dict(status="unknown", reason="missing_exit")
+    sustained = [side == (0 if i < end else target) for i, side in enumerate(sides)]
+    key = semantic_digest([scope, row["axis"], row["box"], row["reference"]])
+    timed = sampled_coverage(key, sustained, first, end)
+    return dict(timed, reason="sampled_passage" if timed["status"] == "covered" else "interrupted_passage")
+
+
 def occupation(query, before, responses, phases, boundary):
+    version = query.get("occupation_version", 1)
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError("Invalid spatial occupation contract")
+    if not phases or len(phases) != len(responses):
+        raise ValueError("Invalid public phase count")
     templates = [query["role"], *query["orientations"]]
 
     def bounds(binding):
@@ -22,6 +56,12 @@ def occupation(query, before, responses, phases, boundary):
     end = sequence[-1]
     missing = [i for i, row in enumerate(sequence) if row is None]
     result = dict(origin=start, sequence=sequence, missing=missing, references=[])
+    if version == 2:
+        if any(type(p.get("phase")) is not int or p["phase"] != k for k, p in enumerate(phases)):
+            raise ValueError("Missing or reordered public phase")
+        scope = semantic_digest([query["before_ref"], query["scope"], query["action"]])
+        held = [True if boundary == "continuous" and b is not None else None for b in sequence]
+        result["timing"] = sampled_coverage(scope, held, 0, len(held) - 1)
     if boundary != "continuous":
         return dict(result, status="outside_extent")
     if end is None:
@@ -55,5 +95,8 @@ def occupation(query, before, responses, phases, boundary):
                                              reference=semantic_digest(sorted((x, y, color) for x, y in cells)),
                                              stationary=stationary, sides=sides, across=sampled, clearance=margins,
                                              side_change="observed" if all(stationary) else "unknown", window=window))
+            if version == 2:
+                row = result["references"][-1]
+                row["time_coverage"] = reference_coverage(scope, row)
     result["references"].sort(key=lambda r: (r["axis"], r["box"], r["reference"]))
     return dict(result, status="compared" if result["references"] else "no_reference")

@@ -254,10 +254,37 @@ end
 
 function obligation_certificate(node,obligations)
     isnothing(obligations) && return true
+    # The preparation premise lasts through consumer dispatch on each
+    # actual branch. The command clock cannot fill holes between frames.
+    time_field(time_field(obligations,:scope),:phase)=="command_boundary" || return false
     rows=obligations.rows
-    all(s->rows[s].maintain===true,node.belief) || return false
-    isnothing(node.action) && return all(s->rows[s].settled===true,node.belief)
-    return all(child->obligation_certificate(child,obligations),values(node.branches))
+    path=Union{Nothing,Bool}[]
+    branch=0
+    function verify(current)
+        isempty(current.belief) && return false
+        held=true
+        for state in current.belief
+            reading=rows[state].maintain
+            if reading===false
+                held=false
+                break
+            elseif reading!==true
+                held=nothing
+            end
+        end
+        push!(path,held)
+        if isnothing(current.action)
+            isempty(current.branches) && all(s->rows[s].settled===true,current.belief) || return false
+            branch+=1
+            sample=sampled_coverage("branch-$branch","command_boundary","command",path,0,length(path)-1)
+            ok=sample.status==:covered
+        else
+            ok=!isempty(current.branches) && all(verify,values(current.branches))
+        end
+        pop!(path)
+        return ok
+    end
+    return verify(node)
 end
 
 """Jointly plan across the original projected roots. Measure the need for

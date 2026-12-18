@@ -121,7 +121,7 @@ function spatial_probe_contract(model,proposal,observation,before_ref)
     binding=spatial_binding(last(observation.frames),model)
     binding isa NamedTuple && binding.point==proposal.role && all(in(proposal.reads),model.role_reads) ||
         error("Spatial probe changed its declared predecessor binding")
-    query=(;before_ref,scope,action=Dict("id"=>proposal.id),binding,occupation_version=1,
+    query=(;before_ref,scope,action=Dict("id"=>proposal.id),binding,occupation_version=2,
         role=copy(model.role),orientations=deepcopy(model.orientations),reads=copy(proposal.reads))
     isnothing(proposal.destination) && return query
     orientation=get(get(proposal,:pose,(;)),:after,nothing)
@@ -163,6 +163,11 @@ function spatial_probe_answer(query,before,after)
     end
     complete=!isnothing(first_landing) && !isnothing(final)
     forecast=get(query,:forecast,nothing)
+    # Transport asks for an ordered response. A known destination or
+    # survey viewpoint has a separate, explicitly final-frame reader.
+    if isnothing(forecast) && hasproperty(occupation,:timing)
+        complete &= occupation.timing.status==:covered
+    end
     reason=if isnothing(forecast)
         :spatial_transport_observed
     else

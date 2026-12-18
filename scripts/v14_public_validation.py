@@ -5735,7 +5735,7 @@ def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,
     expected=dict(boundary=boundary,phases=phases,first_landing=first,final=final)
     if "occupation_version" in q:
         from scripts.v21_phase_occupation import occupation
-        if type(q["occupation_version"]) is not int or q["occupation_version"] != 1:
+        if type(q["occupation_version"]) is not int or q["occupation_version"] not in (1, 2):
             raise ValueError("Invalid spatial occupation contract")
         expected["occupation"] = occupation(q, before, response["frame"], phases, boundary)
     if "side_forecast" in q:
@@ -5756,7 +5756,9 @@ def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,
                                      if arrived else None)
     if semantic_digest(row.get("observed")) != semantic_digest(expected):
         raise ValueError("Spatial question disagrees with its raw ordered frames")
-    if first is None or final is None:
+    interrupted = (forecast is None and q.get("occupation_version") == 2 and
+                   expected["occupation"]["timing"]["status"] != "covered")
+    if first is None or final is None or interrupted:
         return ("pending","spatial_window_unresolved")
     if survey is not None:
         return ("resolved","survey_viewpoint_observed") if arrived else ("pending","survey_viewpoint_pending")
