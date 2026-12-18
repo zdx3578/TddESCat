@@ -53,6 +53,9 @@ function effect_dimension_evidence(port,model,part)
         (;before=part.value,support=part.basis,relative=get(part,:relative,false),
             click_origin=get(part,:click_origin,nothing))
     end
+    if hasproperty(part,:entry_alternatives)
+        binding=merge(binding,(competing=true,))
+    end
     if hasproperty(part,:images)
         projection=evaluate_dimension(definition,part.images)
         projection.expected==part.expected || error("Scalar prediction changed before freezing")
@@ -92,7 +95,9 @@ function effect_dimension_evidence(port,model,part)
         push!(gaps,"value_conflict")
         expected=nothing
     end
-    return (;port,family,signature,binding,expected,branches,complete,gaps,reads,expression,rows)
+    result=(;port,family,signature,binding,expected,branches,complete,gaps,reads,expression,rows)
+    hasproperty(part,:operand) || return result
+    return merge(result,(value_contract=numeric_read_contract(model,part;value_only=true),))
 end
 
 # Never multiply the marginals of two competing ports. A typed joint output

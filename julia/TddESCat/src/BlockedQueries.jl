@@ -32,35 +32,7 @@ function query_route(reason)
     return ("role_binding","role_or_condition_change")
 end
 
-# A partial reader is a test of a public consequence only. It supplies
-# neither a joint prediction nor a qualification for the blocked policy.
-function query_readers!(batch,rule,result,action,frame)
-    readers=String[]
-    result.truth==disproven && return readers
-    for (i,f) in enumerate(result.fragments)
-        isnothing(f) && continue
-        probe=if f.family==:translation && !isnothing(f.expected) && f.expected!=(0,0) &&
-                !hasproperty(f,:entry_alternatives) && visible_support(frame,f.basis)
-            x,y=f.expected
-            target=[(a+x,b+y,c) for (a,b,c) in f.basis]
-            # Test the observable contrast between displacement and persistence.
-            # An already occupied or clipped target cannot separate them.
-            all(c->checkbounds(Bool,frame,c[2]+1,c[1]+1),target) && !visible_support(frame,target) || continue
-            (;kind="support",source=f.basis,target)
-        elseif f.family in (:measurement,:count) && hasproperty(f,:images)
-            alternatives=[(;definition=semantic_hash([f.instance,v.expression]),v.value)
-                for v in f.images if v.applicable==proven && !isnothing(v.value)]
-            length(unique(p.value for p in alternatives))>=2 || continue
-            (;kind="value",binding=numeric_read_contract(rule.effects[i],f;value_only=true),alternatives)
-        else
-            continue
-        end
-        id=response_digest((;batch.before,action,probe))
-        get!(batch.readers,id,(;id,action,probe))
-        push!(readers,id)
-    end
-    return unique!(readers)
-end
+include("BlockedEffectReaders.jl")
 
 function query_binding!(agenda,obs,decision,meters,action,sought)
     batch=decision.query_batch
@@ -93,13 +65,17 @@ function query_binding!(agenda,obs,decision,meters,action,sought)
             evidence=if !isnothing(r.result)
                 e=joint_dimension_evidence(r.rule,r.result,action;before_ref=batch.before)
                 append!(reads,e.reads)
-                if r.reason in ("competing_measurement_successors","unresolved_joint_output")
-                    append!(readers,query_readers!(batch,r.rule,r.result,action,last(obs.frames)))
-                end
                 e
             end
             isnothing(r.condition) || append!(reads,r.condition.reads)
-            push!(rejections,(;r.key,scope=string(r.scope),r.reason,r.condition,evidence))
+            rejected=(;r.key,scope=string(r.scope),r.reason,r.condition,evidence)
+            if !isnothing(evidence) && r.reason in ("competing_measurement_successors","unresolved_joint_output",
+                    "incomplete_effect_binding","competing_joint_outputs","unresolved_joint_role_equality",
+                    "unresolved_condition","learned_condition_unknown","measurement_interaction_unproved")
+                plan=blocked_effect_plan!(batch,r,evidence,action,obs)
+                rejected=merge(rejected,(;plan))
+            end
+            push!(rejections,rejected)
         end
         relevant=filter(t->t.key in producers,bound.tests)
         for t in relevant
@@ -115,7 +91,10 @@ function query_binding!(agenda,obs,decision,meters,action,sought)
             "ready"
         end
     end
-    return (;action,reason,producers,reads=sort!(unique!(reads)),rejections,readers=sort!(unique!(readers)))
+    result=(;action,reason,producers,reads=sort!(unique!(reads)),rejections,readers)
+    any(r->hasproperty(r,:plan),rejections) || return result
+    history=(previous=obs.action,receipt=relation_receipt(obs,batch.context))
+    return merge(result,(;history))
 end
 
 function register_blocked_query!(agenda,batch,request,consumer,bindings,reason)
@@ -126,6 +105,9 @@ function register_blocked_query!(agenda,batch,request,consumer,bindings,reason)
         return current
     end
     prior=get(agenda.query_heads,id,nothing)
+    if any(b->hasproperty(b,:history),bindings)
+        bindings=[hasproperty(b,:history) ? bind_effect_duties(b,prior,b.history) : b for b in bindings]
+    end
     owner,wake=query_route(reason)
     version=response_digest((;batch.context,bindings,reason))
     attempt=isnothing(prior) ? 1 : prior.attempt+1
@@ -282,7 +264,8 @@ function query_experiments!(agenda,obs,decision,meters;endpoint=(),service=nothi
             discovery=b.reason=="missing_target_producer" && row.request.use=="first_instruction"
             discovery || !isempty(b.readers) || continue
             prior=get(agenda.query_heads,id,nothing)
-            !isnothing(prior) && query_trial_key(batch.context,b,batch.readers) in prior.tested && continue
+            !hasproperty(b,:duties) && !isnothing(prior) &&
+                query_trial_key(batch.context,b,batch.readers) in prior.tested && continue
             plan=get!(plans,command,(;b.action,requests=String[],readers=String[],reads=String[],reopened=String[]))
             !isempty(b.readers) && !isnothing(row.pending_since) && push!(plan.reopened,id)
             push!(plan.requests,id)
@@ -306,7 +289,7 @@ function freeze_query_batch(batch,arbitration)
         push!(proposals,(;p.question,p.action,o.requests,o.readers,served,selected=p.question==arbitration.choice.question))
     end
     without=arbitration.without_query
-    return (;batch.before,batch.context,batch.transfer,attempts,proposals,
+    return (;effect_query_version=1,batch.before,batch.context,batch.transfer,attempts,proposals,
         readers=[batch.readers[k] for k in sort!(collect(keys(batch.readers)))],
         without=(;without.action,without.question),changed=arbitration.choice.action!=without.action)
 end
@@ -356,12 +339,14 @@ end
 function query_observation_status(observations,acquired)
     any(r->r.status=="separated",observations) && return :separated
     any(r->r.status=="neither",observations) && return :neither
+    any(r->r.status=="observed",observations) && return :observed
     return isempty(observations) && acquired ? :producer_observed : :unresolved
 end
 
 function query_request_outcome(row,action,observations,producer)
     b=only(b for b in row.bindings if b.action==action)
     local_reads=filter(r->r.id in b.readers,observations)
+    hasproperty(b,:duties) && return settle_effect_duties(row,b,local_reads)
     required=get(get(row.request,:layout,Dict()),"relations",())
     matching=!isnothing(producer) && any(p->isempty(required) || p.relations==required,
         (producer,producer.domains...))
@@ -379,6 +364,7 @@ function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,a
     attempts=Dict(row.id=>row for row in frozen.attempts)
     served=Dict{String,NamedTuple}()
     slot_failures=Set{String}()
+    sample_groups=Dict{Int,Any}()
     for p in frozen.proposals
         p.served || continue
         c=only(c for c in contracts if c.question==p.question)
@@ -391,6 +377,8 @@ function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,a
                 error("Stale probe binding")
             result=if reader.probe.kind=="slot_route"
                 read_slot_route(reader.probe,before,after,after_groups,boundary)
+            elseif reader.probe.kind in ("quantity_samples","pigment","selection")
+                read_effect_probe(reader.probe,before,after,groups,after_groups,boundary,sample_groups)
             elseif reader.probe.kind=="endpoint"
                 trials=get(something(get(something(feedback,(;)),:feedback,nothing),(;)),:transition_checks,())
                 checks=Dict(q.query_ref=>q for t in trials for q in get(t,:queries,()) if hasproperty(q,:query_ref))
@@ -407,7 +395,14 @@ function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,a
             haskey(served,outcome.id) && error("One query consumed twice")
             served[outcome.id]=outcome
         end
-        status=query_observation_status(observations,any(o->o.status==:producer_observed,outcomes))
+        status=if any(o->hasproperty(o,:complete),outcomes)
+            incomplete=any(o->o.status in (:unresolved,:partial),outcomes)
+            informative=any(o->o.status!=:unresolved,outcomes)
+            summary=query_observation_status(observations,false)
+            incomplete ? (informative ? :partial : :unresolved) : summary==:unresolved ? :observed : summary
+        else
+            query_observation_status(observations,any(o->o.status==:producer_observed,outcomes))
+        end
         answer=(;p.question,p.requests,observations,outcomes,status,event=ref)
         push!(results,answer)
         answers[p.question]=answer
@@ -426,17 +421,28 @@ function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,a
                 prior.before==row.previous && prior.attempt+1==row.attempt) ||
             error("Lost blocked-query predecessor")
         outcome=get(served,row.id,nothing)
-        answered=!isnothing(outcome) && outcome.status in (:separated,:neither)
+        answered=!isnothing(outcome) && get(outcome,:complete,outcome.status in (:separated,:neither))
         tested=isnothing(prior) ? Set{String}() : prior.tested
+        resolved=isnothing(prior) ? Dict{String,String}() : get(prior,:resolved,Dict{String,String}())
+        tried=isnothing(prior) ? Dict{String,String}() : get(prior,:tried,Dict{String,String}())
+        pending_since=answered ? nothing : row.pending_since
         if !isnothing(outcome) && boundary.history==:continuous
             binding=only(b for b in row.bindings if b.action==event["action"])
-            push!(tested,query_trial_key(frozen.context,binding,readers))
+            if hasproperty(outcome,:checks)
+                for c in outcome.checks
+                    t=binding.duties[c.duty]
+                    tried[t.attempt]=ref
+                    c.verdict==:unread || (resolved[t.key]=ref)
+                end
+                answered || (pending_since=something(row.pending_since,row.before))
+            else
+                push!(tested,query_trial_key(frozen.context,binding,readers))
+            end
         end
-        pending_since=answered ? nothing : row.pending_since
         slot_refuted=!isnothing(outcome) && any(id->id in slot_failures,outcome.readers)
         slot_refuted && retire_slot_route!(agenda,row.request.proof,ref)
         agenda.query_heads[row.id]=(;row.before,row.attempt,row.version,row.reason,event=ref,
-            row.consumers,level=row.request.level,pending_since,tested,slot_refuted)
+            row.consumers,level=row.request.level,pending_since,tested,slot_refuted,resolved,tried)
     end
     boundary.history==:continuous || empty!(agenda.query_heads)
     return (;answers,results)

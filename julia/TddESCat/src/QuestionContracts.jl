@@ -538,7 +538,7 @@ function question_result(contract,checks,observations;event=nothing)
     elseif source==:relation && contract.reason=="probe_blocked_query"
         answer=observations.query_feedback.answers[contract.question]
         answer.event==event || error("Probe read a different receipt")
-        return (answer.status==:unresolved ? :pending : :resolved,answer.status)
+        return (answer.status in (:unresolved,:partial) ? :pending : :resolved,answer.status)
     elseif source==:relation && contract.reason=="test_joint_role_method"
         return joint_method_service(contract,observations.click_trace)
     elseif source==:experiment && first(first(contract.subject))==:public_parameters

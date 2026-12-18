@@ -99,6 +99,9 @@ def read_probe(probe, event, prior, response, *, decision=None, check=None):
         return read_route(probe, event, prior, response)
     if not continuous(event, prior, response):
         return dict(status="interrupted", value=None, excluded=[])
+    if probe["kind"] in {"quantity_samples", "pigment", "selection"}:
+        from scripts.v21_effect_readers import read_effect
+        return read_effect(probe, prior, response)
     if probe["kind"] == "endpoint":
         from scripts.v21_query_endpoints import read_endpoint
         return read_endpoint(probe, decision, check, event, prior, response)
@@ -438,12 +441,17 @@ def outcome_status(observations, acquired):
         return "separated"
     if any(o["status"] == "neither" for o in observations):
         return "neither"
+    if any(o["status"] == "observed" for o in observations):
+        return "observed"
     return "producer_observed" if not observations and acquired else "unresolved"
 
 
 def request_outcome(row, action, observations, producer):
     binding, = (b for b in row["bindings"] if b["action"] == action)
     local = [o for o in observations if o["id"] in binding["readers"]]
+    if "duties" in binding:
+        from scripts.v21_effect_readers import settle_effects
+        return settle_effects(row, binding, local, outcome_status)
     sought = row["request"].get("layout", {}).get("relations")
     acquired = producer and any(not sought or p["relations"] == sought for p in [producer, *producer["domains"]])
     return dict(id=row["id"], readers=binding["readers"], status=outcome_status(local, acquired))
@@ -457,7 +465,7 @@ def matches_effect(probe, effect):
         dx, dy = effect["expected"]
         return (probe["source"] == binding["support"] and probe["target"] ==
                 [[x + dx, y + dy, c] for x, y, c in binding["support"]])
-    if probe["kind"] == "value" and "contract" in effect:
+    if probe["kind"] in ("value", "quantity_samples") and "contract" in effect:
         scope = effect["contract"]
         return (all(probe["binding"][k] == scope[k] for k in
                     ("family", "instance", "unit", "capacity", "source", "before"))
@@ -469,6 +477,10 @@ def matches_effect(probe, effect):
 
 def verify_batch(decision, check, event, prior, response, heads=None, local=None, *, service=None, slot_sources=None, receipt=None):
     batch = decision["query_batch"]
+    version = batch.get("effect_query_version", 0)
+    require(type(version) is int and version in (0, 1) and ("effect_query_version" in batch) == bool(version),
+            "Unsupported effect query protocol")
+    prior_heads = {}
     before, action = event["before_ref"], event["action"]
     require(decision["unified_cognition_version"] == 1 and event["completion"] == "confirmed"
             and before == batch["before"] == decision["before_ref"] and context(prior) == batch["context"]
@@ -497,7 +509,9 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
                 if due is None and row["reason"] == "missing_target_producer":
                     due = before
             require(row["pending_since"] == due, "Unverified second chance")
-            heads[key] = dict(row)
+            prior_heads[key] = old or {}
+            heads[key] = dict(row, resolved=dict((old or {}).get("resolved", {})),
+                              tried=dict((old or {}).get("tried", {})))
         for b in row["bindings"]:
             require(b["action"]["id"] in prior["available_actions"] and
                     (b["reason"] != "missing_target_producer" or not b["producers"]),
@@ -516,6 +530,14 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
         before=before, action=r["action"], probe=r["probe"])) for k, r in readers.items()), "Reader digest changed")
     for row in attempts.values():
         for b in row["bindings"]:
+            if version:
+                from scripts.v21_effect_readers import verify_binding
+                verify_binding(b, batch, prior, readers, prior_heads.get(row["id"], {}))
+                if "duties" in b:
+                    continue
+            else:
+                require("duties" not in b and not any("plan" in r for r in b["rejections"]),
+                        "Effect query protocol was removed")
             effects = [f for r in b["rejections"] if r["evidence"] and r["reason"] in
                        {"competing_measurement_successors", "unresolved_joint_output"}
                        for f in r["evidence"]["effects"]]
@@ -604,16 +626,30 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
         producer = (check["public_relation_feedback"] or {}).get("producer") if continuous(event, prior, response) else None
         outcomes = [request_outcome(attempts[k], action, observations, producer) for k in p["requests"]]
         status = outcome_status(observations, any(o["status"] == "producer_observed" for o in outcomes))
+        if any("complete" in o for o in outcomes):
+            if any(o["status"] in ("unresolved", "partial") for o in outcomes):
+                status = "partial" if any(o["status"] != "unresolved" for o in outcomes) else "unresolved"
+            elif status == "unresolved":
+                status = "observed"
         expected.append(dict(question=question, requests=p["requests"], event=event["event_id"],
                              observations=observations, outcomes=outcomes, status=status))
         for outcome in outcomes:
-            if heads is not None and outcome["status"] in ("separated", "neither"):
+            if heads is not None and "checks" in outcome and continuous(event, prior, response):
+                state = heads[outcome["id"]]
+                binding, = (b for b in state["bindings"] if b["action"] == action)
+                for trial in outcome["checks"]:
+                    duty = binding["duties"][trial["duty"] - 1]
+                    state["tried"][duty["attempt"]] = event["event_id"]
+                    if trial["verdict"] != "unread":
+                        state["resolved"][duty["key"]] = event["event_id"]
+                state["pending_since"] = None if outcome["complete"] else state["pending_since"] or before
+            elif heads is not None and outcome["status"] in ("separated", "neither"):
                 heads[outcome["id"]]["pending_since"] = None
                 if any(r["id"] in outcome["readers"] and readers[r["id"]]["probe"]["kind"] == "slot_route"
                        and "route" in r["excluded"] for r in observations):
                     heads[outcome["id"]]["slot_refuted"] = True
-        statuses[question] = ("pending" if status == "unresolved" else "resolved", status)
-    require(statuses.keys() == contracts.keys() and expected == check["query_results"],
+        statuses[question] = ("pending" if status in ("unresolved", "partial") else "resolved", status)
+    require(statuses.keys() == contracts.keys() and wire_hash(expected) == wire_hash(check["query_results"]),
             "Query settlement differs from original public observations")
     # Remove just the contradicted proof, even if this receipt also
     # clears the short-lived blocked-query predecessor table.

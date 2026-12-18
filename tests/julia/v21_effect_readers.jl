@@ -28,6 +28,10 @@ using Test, TddESCat
     p=answers(q,request(2,:threshold;lower=3),request(1,:threshold;lower=2),
         request(1,:threshold;lower=5),request(1,:exact),request(2,:interval;lower=2,upper=4))
     @test p.joint_complete && p.answers[1].failing==[1] && p.answers[2].failing==[2]
+    @test T.match_effect_rows(e,Dict(1=>4,2=>4)).verdict==:incompatible
+    @test T.match_effect_rows(e,Dict(1=>2,2=>4)).matching==[1]
+    @test T.match_effect_rows(e,Dict(1=>4)).verdict==:partial
+    @test T.match_effect_rows(e,Dict()).verdict==:unknown
     @test isnothing(p.answers[1].value) && p.answers[1].guarantee===false
     @test p.answers[3].value===p.answers[3].guarantee===true
     @test p.answers[4].value===p.answers[4].guarantee===false
