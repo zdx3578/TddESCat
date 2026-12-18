@@ -40,6 +40,16 @@ def control_step(event, decision, answers, uses, withdrawals):
                    ports=dict(Counter(p["status"] for p in r["ports"])),
                    issued=issued and issued["id"], grant=grant and grant["id"],
                    grant_event=grant and grant["event"], withdrawn=withdrawal and withdrawal["grant"])
+        if decision.get("unified_cognition_version") == 1:
+            paths = r["proof_paths"]
+            if bool(paths) != row["outside"] or any(
+                    path["question"] not in row["aliases"] or ref not in path["reads"]
+                    or event["response_blob"] not in path["reads"]
+                    or grant and not {grant["id"], grant["event"]} <= set(path["reads"])
+                    for path in paths):
+                raise ValueError("Incomplete control lineage proof")
+            row["proof_modes"] = sorted({path["mode"] for path in paths})
+            row["proof_count"] = len(paths)
         if d["owner"] == "relation":
             probe = contracts[question]["role_binding_probe"]
             child = probe.get("residual") or {}

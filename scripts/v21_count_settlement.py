@@ -1,0 +1,79 @@
+"""Recompute physical reader settlement from the sealed count demand and timing columns."""
+
+import json
+
+
+def verify_count_settlement(state, decision):
+    """Call in dispatch order with an empty state after each process restart."""
+    from scripts.v18_scalar_work import action_key, natural, require
+
+    sealed = decision.get("count_settlement")
+    require(isinstance(sealed, dict) and set(sealed) == {"ledger", "monitoring_ns", "previous_maintenance"}
+            and natural(sealed["monitoring_ns"]), "Missing or malformed count settlement")
+    previous = sealed["previous_maintenance"]
+    if state:
+        require(isinstance(previous, dict) and set(previous) == {"command", "history_ns"}
+                and previous["command"] == state["previous"] and natural(previous["history_ns"]),
+                "Count maintenance does not refer to the preceding command")
+    else:
+        require(previous is None, "Count settlement imported another process's timings")
+    selected = list(action_key(decision["action"]))
+    stages = [decision["scalar_work"]]
+    if decision.get("scalar_supplement"):
+        stages.append(decision["scalar_supplement"]["work"])
+    rows = []
+    prior_shapes = state.get("shapes", set())
+    shapes = set()
+    first_difference = None
+    for stage_index, stage in enumerate(stages, 1):
+        for vote_index, vote in enumerate(stage["competition"], 1):
+            for attempt, group in enumerate(vote["attempts"], 1):
+                demand = group["demand"]
+                if not demand or not demand["physical"]:
+                    continue
+                plan = demand["physical"]
+                part = demand["partition"]
+                shape = (vote["action"][0], demand["forms"], demand["guards"], demand["separated"],
+                         group["active"] // demand["guards"], plan["direct_reads"])
+                shapes.add(shape)
+                reader = dict(stage=stage_index, vote=vote_index, attempt=attempt, action=vote["action"],
+                              version=group["version"], channel=demand["channel"])
+                recovery = None if part is None else {k: part[k] for k in ("restored", "postponed")}
+                actual = group["active"] if part is None else 4 + part["restored"]
+                require(vote["action"] != selected or actual == group["active"],
+                        "Physical plan omitted a selected identity")
+                generation = demand["generation_ns"]
+                preparation = demand["forecast"]["preparation_ns"]
+                require(plan["planning_ns"] <= generation, "Planning exceeded its enclosing generation stage")
+                definitions = part["definition_ns"] if part else 0
+                restore = part["restore_ns"] if part else 0
+                elapsed = generation + definitions + restore
+                costs = dict(preparation_ns=preparation, generation_ns=generation, planning_ns=plan["planning_ns"],
+                             definition_ns=definitions, restore_ns=restore, total_ns=elapsed + preparation)
+                identity_error = None if part is None or plan["expected"] is None else actual - plan["expected"]
+                time_error = None if plan["expected_ns"] is None else elapsed - plan["expected_ns"]
+                reason = None
+                if identity_error:
+                    reason = "restore" if identity_error > 0 else "unused_at_delivery"
+                elif time_error:
+                    reason = "elapsed_at_delivery"
+                if first_difference is None and reason:
+                    first_difference = dict(reader=reader, reason=reason)
+                delivery = dict(required=4 if part else group["active"], possible=group["active"], actual=actual,
+                                recovery=recovery, identity_error=identity_error, time_error_ns=time_error,
+                                first_deviation=reason, costs=costs)
+                rows.append(dict(reader=reader, shape=shape, first_shape=shape not in prior_shapes,
+                                 reason=plan["reason"], expected=plan["expected"], expected_ns=plan["expected_ns"],
+                                 delivery=delivery))
+    expected = dict(version=1, before=decision["before_ref"], command=decision["command_id"], selected=selected,
+                    rows=rows, first_deviation=first_difference,
+                    comparison=dict(equivalent=None, first_difference="unpaired", gross_ns=None, net_ns=None))
+    require(json.dumps(sealed["ledger"], sort_keys=True) == json.dumps(expected, sort_keys=True),
+            "Count settlement changed its scope, first deviation, coverage or cost")
+    state.update(previous=decision["command_id"], shapes=prior_shapes | shapes)
+    return dict(groups=len(rows), shapes=len(shapes), first_shapes=len(shapes - prior_shapes),
+                first_groups=sum(r["first_shape"] for r in rows),
+                forecasts=sum(r["delivery"]["identity_error"] is not None for r in rows),
+                recoveries=sum(bool((r["delivery"]["recovery"] or {}).get("restored")) for r in rows),
+                first_deviation=first_difference, total_ns=sum(r["delivery"]["costs"]["total_ns"] for r in rows),
+                monitoring_ns=sealed["monitoring_ns"], previous_maintenance=previous)

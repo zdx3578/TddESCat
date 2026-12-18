@@ -1024,6 +1024,20 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
     if start:
         admissible = [p for p in admissible if (public_action_key(p["action"]), p["question"]) == start]
         coverage = set()
+    if not constraints and mode is None and not start and not coverage and not (schedule and schedule["due"]):
+        active = [p for p in admissible if p["question"] in selection]
+        fresh_visual = active and all(
+            p["source"] == "spatial" and not p["control"] and "visual_continuation" not in p
+            and p["reason"] in {"experiment_on_unknown_visual_effect", "experiment_on_contact_relation"}
+            and len(p["subject"]) >= 2 and p["subject"][1] is not None and "contact_retry" not in p for p in active)
+        eligible_round = [p for p in admissible if p["question"] in ready] if fresh_visual else active
+        if not any(p["control"] or p["source"] == "repeat_confirmation" for p in eligible_round):
+            reopened = [p for p in eligible_round if p["source"] == "relation" and p["reason"] == "probe_blocked_query"
+                        and p["subject"][-1].get("reopened")]
+            if reopened:
+                if fresh_visual:
+                    selection = ready
+                admissible = reopened
     scopes = sorted(coverage or {p["comparison_scope"] for p in admissible if p["question"] in selection})
     if not scopes:
         raise ValueError("No available comparison domain")
@@ -1308,6 +1322,10 @@ def autonomous_report(root, run):
                             domain=domain,
                             domain_reads=domain_reads,
                             domain_version=site_domain.version,
+                            unified_cognition=config.get("learning", {}).get("unified_cognition_version"),
+                            settlement=check.get("progress_settlement"),
+                            sample=check.get("contact_feedback"),
+                            result=receipt, event=ref, prefix=parents[ref],
                         )
                         if executing:
                             reported = check.get("contact_feedback")

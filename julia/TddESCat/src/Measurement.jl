@@ -33,7 +33,7 @@ function scalar_value(program::ScalarProgram,x,slots=())
         if iszero(code)
             port += 1
             name = port <= length(program.ports) ? program.ports[port] : ""
-            value = isempty(name) ? x : get(slots,name,nothing)
+            value = isempty(name) ? x : slots===() ? nothing : get(slots,name,nothing)
             return isnothing(value) ? nothing : big(value)
         end
         payload,tag = divrem(code-1,8)
@@ -1192,18 +1192,44 @@ function numeric_obligations(f)
     return (;indistinguishable,missing)
 end
 
-function numeric_consensus(images)
-    expected=nothing
-    for image in images
-        (image.applicable==proven && !isnothing(image.value)) || return nothing
-        if isnothing(expected)
-            expected=image.value
-        elseif image.value!=expected
-            return nothing
-        end
-    end
-    return expected
+const COUNT_DIMENSION = DimensionDefinition(:count,:members,"discrete-component")
+const METER_DIMENSION = DimensionDefinition(:measurement,:display,METER_UNIT)
+
+"""Project one bound port over its admitted interpretations. An interval
+describes all successors only if every guard and value is known. Any threshold
+proof is scoped to this projection and never discharges an exact obligation.
+"""
+function evaluate_dimension(definition::DimensionDefinition,images;threshold=nothing)
+    definition in (COUNT_DIMENSION,METER_DIMENSION) || throw(ArgumentError("Not a quantity dimension"))
+    isnothing(threshold) || strict_integer(threshold) || throw(ArgumentError("Expected integral threshold"))
+    return quantity_projection(images,threshold)
 end
+
+function quantity_projection(images,threshold)
+    lower=upper=nothing
+    unknown_guard=missing_value=false
+    seen=false
+    for image in images
+        image.applicable==disproven && continue
+        seen=true
+        unknown_guard |= image.applicable!=proven
+        missing_value |= isnothing(image.value)
+        (image.applicable==proven && !isnothing(image.value)) || continue
+        strict_integer(image.value) || throw(ArgumentError("Expected integral successor"))
+        lower=isnothing(lower) ? image.value : min(lower,image.value)
+        upper=isnothing(upper) ? image.value : max(upper,image.value)
+    end
+    conflict=lower!=upper
+    complete=seen && !unknown_guard && !missing_value
+    expected=complete && !conflict ? lower : nothing
+    at_least=if complete && !isnothing(threshold)
+        lower>=threshold ? true : upper<threshold ? false : nothing
+    end
+    return (;expected,complete,at_least,threshold,known_bounds=isnothing(lower) ? nothing : (lower,upper),
+        no_expression=!seen,unknown_guard,missing_value,conflict)
+end
+
+numeric_consensus(images) = quantity_projection(images,nothing).expected
 
 """Freeze the alternative successor values of one named public measurement.
 The experiment shares the same qualified reading and arithmetic expressions

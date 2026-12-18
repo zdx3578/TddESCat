@@ -90,7 +90,8 @@ class ReviewService:
         self.start = self.last_report = self.last_rotation = monotonic()
         self.last_error = self.summary = None
         self.service, self.arrivals = {}, Counter()
-        self.limit = min(cfg["max_workers"], len(os.sched_getaffinity(0)))
+        cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+        self.limit = min(cfg["max_workers"], cpus)
         self.restarts = Counter()
         self.failures = set()
         self.high = 0

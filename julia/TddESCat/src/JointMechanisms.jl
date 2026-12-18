@@ -679,6 +679,17 @@ function motion_role_bindings(rule,movers,groups,enclosure,index;join_pairs=exac
     return rows
 end
 
+const MOTION_DIMENSION=DimensionDefinition(:translation,:support,"screen-pixel")
+
+function evaluate_dimension(definition::DimensionDefinition,delta,trained_unit,bound_unit)
+    definition==MOTION_DIMENSION && length(delta)==2 && all(strict_integer,delta) &&
+        positive_integer(trained_unit) && positive_integer(bound_unit) ||
+        throw(ArgumentError("Expected displacement and two positive grid units"))
+    scaled=Tuple(Base.Checked.checked_mul(v,bound_unit) for v in delta)
+    all(v->iszero(mod(v,trained_unit)),scaled) || return nothing
+    return div.(scaled,trained_unit)
+end
+
 function motion_fragment(model,bound,index,relative;groups=nothing,before_ref=nothing,history=nothing,defer=false)
     if !isnothing(model.output_relation)
         solved = open_effect_value(model.output_relation,bound,groups,index;before_ref,history,defer)
@@ -687,9 +698,9 @@ function motion_fragment(model,bound,index,relative;groups=nothing,before_ref=no
             reads=model.output_relation.reads))
     end
     unit = indexed_grid(model.template,index).unit
-    scaled = model.values .* indexed_grid(bound,index).unit
-    all(v->mod(v,unit) == 0,scaled) || return nothing
-    return (family=:translation,basis=bound,expected=Tuple(div.(scaled,unit)),value=anchor(bound),relative=relative)
+    expected=evaluate_dimension(MOTION_DIMENSION,model.values,unit,indexed_grid(bound,index).unit)
+    isnothing(expected) && return nothing
+    return (family=:translation,basis=bound,expected,value=anchor(bound),relative=relative)
 end
 
 function destination_colors(frame,movers)
@@ -802,9 +813,10 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
                     channel=effect_channel(model.family,operand.instance),operand.capacity)
             end
             images = numeric_images(model.numeric,state,n;upper=operand.capacity,scalar_binding,instance=guard_instance)
-            expected = numeric_consensus(images)
+            definition=model.family==:count ? COUNT_DIMENSION : METER_DIMENSION
+            reading=evaluate_dimension(definition,images)
             reads = sort!(unique!([r for image in images for r in image.reads]))
-            return (;images,expected,reads,numeric_obligations=obligations)
+            return (;images,reading.expected,reads,numeric_obligations=obligations)
         end
         result = if isnothing(numeric_cache)
             evaluated(numeric_obligations(model.numeric))
@@ -1033,6 +1045,8 @@ function joint_query_truth(assessments)
 end
 
 joint_alternatives(prediction) = hasproperty(prediction,:alternatives)
+
+include("DimensionEvidence.jl")
 
 function unique_joint_motion_source(basis,groups)
     template=shape_template(basis)

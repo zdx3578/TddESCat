@@ -874,6 +874,8 @@ function invalidate_policy_reads!(knowledge,agenda)
     return conflicts
 end
 
+include("BlockedQueries.jl")
+
 function policy_task_options(agenda,instruction,obs,decision;meters=(),test_precondition=false,preparers=(),revalidate=false)
     op = instruction.node["layout"]
     id = op["id"]
@@ -897,7 +899,7 @@ function policy_task_options(agenda,instruction,obs,decision;meters=(),test_prec
             isempty(sought) && continue
             allowed = reduce(intersect,(Set(get(agenda.by_relation,relation,String[])) for relation in sought))
             isempty(allowed) && continue
-            observed = prepare_relation_tests(agenda,context,obs,decision.groups,action;meters,condition_view)
+            observed = query_relation_tests(agenda,context,obs,decision,action,meters).tests
             [test for test in observed if test.key in allowed && test.relations == sought &&
                 (test.scope in (:bound,:replicated) || (revalidate || test_precondition || test.key in preparers) && test.scope==:unverified &&
                     !unverified_competing_role(test)) &&
@@ -1484,9 +1486,16 @@ function relation_policy_choice(policies,cursor,attempted,agenda,obs,decision;me
             end
         end
         next = peek_relation_instruction(candidate,obs)
-        next.status == :task || return nothing
+        if next.status in (:unknown_guard,:unresolved_repeat_progress,:task,:stopped) &&
+                isempty(candidate.observed) && hasproperty(decision,:query_batch)
+            register_first_guard!(agenda,decision.query_batch,policy,next.status)
+        end
+        next.status==:task || return nothing
         revalidate && next.instruction.node["layout"]["id"]==7 && return nothing
         proposal = bind_relation_instruction(next.cursor,next.instruction,obs,decision,agenda;meters,revalidate)
+        if isempty(next.cursor.observed) && hasproperty(decision,:query_batch)
+            register_first_instruction!(agenda,obs,decision,meters,next,proposal)
+        end
         isnothing(proposal) && return nothing
         required = get(next.instruction,:required_outputs,[])
         if !isempty(required)
@@ -1558,7 +1567,9 @@ function relation_policy_choice(policies,cursor,attempted,agenda,obs,decision;me
         end
         return current
     end
-    sort!(choices;by=policy->(!haskey(policy.body,"preparation_trials"),policy.body["structure"] == "sequence"))
+    waiting=waiting_policy_scopes(agenda,obs.levels_completed)
+    sort!(choices;by=policy->(policy.body["scope"] ∉ waiting,
+        !haskey(policy.body,"preparation_trials"),policy.body["structure"] == "sequence"))
     preparation = nothing
     comparison = nothing
     for policy in choices

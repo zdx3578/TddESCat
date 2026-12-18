@@ -98,6 +98,11 @@ function import_recorded_slot_graph(store,events;build,reuse_epoch=false)
         node isa Vector && node[1]=="struct" || continue
         tag,fields = node[2:3]
         name = wire["types"][tag]
+        if name==["type","SlotTransfer"] && length(fields)==3
+            # Historical correspondence classes contain no landmark proof.
+            push!(fields,nothing)
+            continue
+        end
         (name==["type","PublicEffects"] && length(fields)==13 ||
             name==["type","ReceiptRegions"] && length(fields)==5) || continue
         # An older diagnostic checkpoint supplies no phase-complete pattern.

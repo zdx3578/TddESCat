@@ -741,6 +741,8 @@ def audit_count_history(history, decision):
 
 def audit(public, *, after=0, through=None):
     """Ranges use ordinary action numbers. Unsettled receipts never count as success."""
+    from scripts.v21_count_settlement import verify_count_settlement
+
     public = Path(public)
     session = json.loads(read_public_file(public, "learning/session.json")[0])
     require(session.get("meter_activation_version") == 3 and session.get("count_branch_demand_version") == 1,
@@ -749,6 +751,8 @@ def audit(public, *, after=0, through=None):
     closed = committed_action_verdicts(public, head)
     earlier = {}
     history = {}
+    settlement_state = {}
+    settle = session.get("unified_cognition_version") == 1 and session.get("count_plan_version") == 1
     resumes = {p.stem for p in (public / "learning/online-resumes").glob("*.json")}
     steps = []
     ordinal = 0
@@ -759,11 +763,15 @@ def audit(public, *, after=0, through=None):
             ordinal += 1
             if event["command_ref"] in resumes:
                 history.clear()
+                settlement_state.clear()
             if ordinal <= after and session.get("count_plan_version"):
                 raw = read_public_file(public, Path("decisions") / (event["command_ref"] + ".json"))[0]
                 require(path.stem in closed and sha256(raw).hexdigest() == event["dispatch"]["decision_sha256"],
                         "Missing prefix for physical forecast")
-                audit_count_history(history, json.loads(raw))
+                decision = json.loads(raw)
+                audit_count_history(history, decision)
+                if settle:
+                    verify_count_settlement(settlement_state, decision)
             if ordinal > after:
                 if ordinal > (through or ordinal) or path.stem not in closed:
                     break
@@ -783,6 +791,8 @@ def audit(public, *, after=0, through=None):
                                      earlier=earlier, previous=previous["action"]["id"], prior=prior, session=session)
                 if session.get("count_plan_version"):
                     row["physical"] = audit_count_history(history, decision)
+                if settle:
+                    row["settlement"] = verify_count_settlement(settlement_state, decision)
                 steps.append(dict(step=ordinal, dispatch=seal["dispatch"], **row))
         earlier[path.stem] = event
     require(after >= 0 and (through is None or through > after and len(steps) == through - after),

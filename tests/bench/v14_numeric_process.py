@@ -1929,7 +1929,8 @@ def endpoint_port_matches(claim, q, edge):
         port = claim["ports"][index - 1]
         return (target == port["box"] and sources == port["sources"] and expected == port["expected"] and
                 (variable is None or (len(sources) == 1 and q["predicted_value"] == expected and
-                 variable == [kind, claim["ports"][sources[0] - 1]["box"], target, window, phase])))
+                 variable in ([kind, target, window, phase],
+                              [kind, claim["ports"][sources[0] - 1]["box"], target, window, phase]))))
     if kind == "pixel":
         x, y, sign, color = operand[1:]
         return (claim["query_color"] == color and
@@ -1953,7 +1954,8 @@ def read_endpoint_port(query, before, frame, before_boxes, after_boxes):
     elif kind in ("slot", "rectangle"):
         raw = after_boxes.get(tuple(operand[2] if kind == "slot" else operand[1]))
         if variable := query.get("variable"):
-            source = tuple(variable[1])
+            # Older archives encoded the source in the comparison key.
+            source = tuple(variable[1] if len(variable)==5 else query["slot"]["box"])
             raw = raw if source in before_boxes else None
             measured = raw
     elif kind == "edge":

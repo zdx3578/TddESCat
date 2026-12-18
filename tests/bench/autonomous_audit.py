@@ -169,6 +169,92 @@ def progress_variables(row, action):
     }
 
 
+def progress_induction(cases, fields, candidates):
+    """Rebuild substitutions and omission witnesses from pre-command values."""
+    positives = [i for i, row in enumerate(cases) if row["answer"]]
+    constants, slots, arguments = [], [], {}
+    for key in fields if positives else ():
+        values = tuple(cases[i]["inputs"][key] for i in positives)
+        if len(set(values)) == 1:
+            constants.append(dict(field=key, value=values[0]))
+        else:
+            signature = (key == "remaining_sites", values)
+            index = arguments.setdefault(signature, len(arguments) + 1)
+            slots.append(dict(field=key, slot=index))
+    instances = [
+        dict(occurrence=i+1, event=cases[i]["event"],
+             arguments=[values[j] for _, values in arguments])
+        for j, i in enumerate(positives)
+    ]
+
+    def collision(retained):
+        seen, by_command, witness = {}, {}, None
+        for i, row in enumerate(cases):
+            key = tuple(row["inputs"][f] for f in retained)
+            j = seen.setdefault(key, i)
+            if "action" in fields:
+                k = by_command.setdefault((key, row["inputs"]["action"]), i)
+                if row["answer"] != cases[k]["answer"]:
+                    j = k
+            if row["answer"] != cases[j]["answer"]:
+                p, n = (i, j) if row["answer"] else (j, i)
+                same = row["inputs"]["action"] == cases[j]["inputs"]["action"] if "action" in fields else None
+                if not witness or same:
+                    witness = dict(positive=cases[p]["event"], negative=cases[n]["event"],
+                                   positive_occurrence=p+1, negative_occurrence=n+1, same_action=same)
+                if same is not False:
+                    break
+        return witness
+
+    conflict = collision(fields)
+    status = ("no_progress" if not positives else "no_contrast" if len(positives) == len(cases)
+              else "unseparated" if conflict else "covered")
+    explanations = []
+    for group in candidates:
+        deletions = []
+        for omitted in group:
+            witness = collision([f for f in group if f != omitted])
+            require(witness is not None, "redundant_progress_column")
+            deletions.append(dict(field=omitted, **witness))
+        explanations.append(dict(fields=list(group), deletions=deletions))
+    return dict(version="progress-anti-unification-v1", fields=list(fields), status=status,
+                template=dict(constants=constants, slots=slots, instances=instances),
+                explanations=explanations, conflict=conflict)
+
+
+def audit_progress_settlement(plan, settlement, votes, sample, before, result, prefix, event):
+    p = plan["progress"]
+    require(result is not None and event and prefix and event not in p["reads"] and
+            event not in p["sample_events"] and plan["selected_at"] == prefix,
+            "progress_holdout_scope")
+    advanced = result["levels_completed"] > before["levels_completed"]
+    session = [before["game_id"], before["guid"]]
+    require(session == [result["game_id"], result["guid"]] and before["state"] == "NOT_FINISHED"
+            and result.get("full_reset") is not True
+            and result["levels_completed"] >= before["levels_completed"]
+            and result["action_input"]["id"] == p["action"] in range(1, 6),
+            "progress_holdout_window")
+    if sample:
+        require(sample["event"] == event and sample["before"] == prefix and
+                sample["session"] == session and sample["level"] == before["levels_completed"] and
+                sample["action"] == p["action"] and sample["facts"] == p["facts"] and
+                all(sample[key] == plan[key] for key in ("site", "point", "field", "context")),
+                "progress_holdout_binding")
+    exclusion = "unobserved" if not sample else "not_entered" if sample["outcome"] == "blocked" else None
+    observed = "unknown" if exclusion else "progress" if advanced else "enter_only"
+
+    def scored(prediction):
+        status = exclusion or ("unresolved" if prediction == "unknown" else
+                               "supported" if prediction == observed else "refuted")
+        return dict(prediction=prediction, status=status)
+
+    alternatives = [scored("unknown" if v is None else "progress" if v else "enter_only") for v in votes]
+    expected = dict(**scored(p["judgment"]), event=event, observed=observed, alternatives=alternatives,
+                    comparable=exclusion is None, independent_intervention=False, before=prefix, model=p["model"],
+                    advanced=advanced, won=result["state"] == "WIN", terminal=result["state"], window="this_receipt")
+    require(settlement == expected, "progress_holdout_settlement")
+
+
 def audit_progress_plan(
     plan,
     samples,
@@ -181,8 +267,17 @@ def audit_progress_plan(
     domain=None,
     domain_reads=None,
     domain_version=None,
+    settlement=None,
+    sample=None,
+    result=None,
+    prefix=None,
+    event=None,
+    unified_cognition=None,
 ):
     progress = plan["progress"]
+    induction = "induction" in progress
+    require(induction or (unified_cognition is None and settlement is None), "missing_progress_induction")
+    require(executing or settlement is None, "premature_progress_settlement")
     facts = progress["facts"]
     points = audit_site_facts(
         facts,
@@ -204,12 +299,14 @@ def audit_progress_plan(
 
     entries = []
     for ref in receipts:
-        sample = samples.get(ref)
+        entry = samples.get(ref)
         outstanding = (
-            sample and [sample["point"], sample["site"]] in sample["facts"]["remaining"]
+            entry and [entry["point"], entry["site"]] in entry["facts"]["remaining"]
         )
-        if outstanding and sample["outcome"] in ("entered", "progress"):
-            entries.append(sample)
+        if outstanding and entry["outcome"] in ("entered", "progress"):
+            if not induction or (entry["action"] in range(1, 6) and
+                                 entry["facts"]["domain_version"] == OBSERVED_CONTACT_DOMAIN):
+                entries.append(entry)
         if ref == plan["selected_at"]:
             break
     require(
@@ -228,12 +325,15 @@ def audit_progress_plan(
     candidates = []
     inputs = progress_variables(facts, progress["action"])
     votes = []
+    chosen = []
     if observed == {False, True}:
-        widths = (
+        widths = range(1, len(inputs)+1) if induction else (
             (1, 2) if facts.get("domain_version") == OBSERVED_CONTACT_DOMAIN else (1,)
         )
         for width in widths:
             for variables in combinations(inputs, width):
+                if any(set(group) <= set(variables) for group in chosen):
+                    continue
                 outcomes = {}
                 for entry in entries:
                     row = progress_variables(entry["facts"], entry["action"])
@@ -248,9 +348,14 @@ def audit_progress_plan(
                     ]
                     variable = variables[0] if width == 1 else list(variables)
                     candidates.append({"variable": variable, "rows": rows})
+                    chosen.append(variables)
                     votes.append(outcomes.get(tuple(inputs[key] for key in variables)))
-            if candidates:
+            if candidates and not induction:
                 break
+    if induction:
+        cases = [dict(event=r["event"], inputs=progress_variables(r["facts"], r["action"]),
+                      answer=r["outcome"] == "progress") for r in entries]
+        require(progress["induction"] == progress_induction(cases, inputs, chosen), "progress_induction")
     require(progress["rules"] == candidates, "progress_rules")
     body = [[row["variable"], row["rows"]] for row in candidates]
     if body and facts.get("domain_version") in (
@@ -269,6 +374,8 @@ def audit_progress_plan(
     if votes and len(set(votes)) == 1 and votes[0] is not None:
         verdict = "progress" if votes[0] else "enter_only"
     require(progress["judgment"] == verdict, "progress_judgment")
+    if induction and executing:
+        audit_progress_settlement(plan, settlement, votes, sample, before, result, prefix, event)
     return verdict
 
 

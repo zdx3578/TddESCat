@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -1224,6 +1224,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             use=c.control_use
             required=replication_version===1 && use.definition.owner==:spatial
             required==hasproperty(use,:replication) || error("Spatial proof missing or out of scope")
+            required==hasproperty(use,:replication_basis) || error("Spatial prefix missing or out of scope")
             if required
                 expected=replicated_spatial_transition(use,r->experiment_event(store,r),
                     e->experiment_entry(store,e).observation)
@@ -1265,9 +1266,18 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     construction_answers=Dict(c.question=>construction_probe_answer(c.construction_probe,entry,resulting,effects.pattern,
         item.forecasts,confirmations.seen) for c in contracts if hasproperty(c,:construction_probe))
     visual_continuation_answers=read_visual_continuations(contracts,obs,resulting.observation,event,boundary)
+    query_feedback=if haskey(decision_record,"query_batch")
+        mark_cognitive_write!(:relations)
+        settle_query_batch!(relations,decision_record["query_batch"],contracts,obs,resulting.observation,
+            event,decision.groups,after_groups,boundary,relation_feedback)
+    elseif boundary.history!=:continuous && !isempty(relations.query_heads)
+        mark_cognitive_write!(:relations)
+        empty!(relations.query_heads)
+        nothing
+    end
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
-        observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
+        observations=(;query_feedback,public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
             history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
             role_bindings,typed_control_validations,construction_answers,click_trace,visual_continuations=visual_continuation_answers,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
@@ -1309,6 +1319,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_transitions"=>site_transitions,
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
+    isnothing(query_feedback) || (check_record["query_results"]=query_feedback.results)
+    if !isnothing(spatial_choice) && get(spatial_choice,:executes_contact,false) &&
+            !isnothing(get(spatial_choice,:contact,nothing))
+        check_record["progress_settlement"]=settle_progress_prediction(spatial_choice.contact,entry,resulting,contact_feedback)
+    end
     if transfer
         check_record["target_revalidation"]=(;event=event["event_id"],feedback=relation_policy_feedback,
             withdrawn=sort!(collect(state.target_withdrawals)))
@@ -1581,6 +1596,7 @@ Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry
     relation_policy_cursor = nothing
     policy_experiment_after = nothing
     program_recoveries = recover_program_steps!(program_frontier,nothing,store,entry,reset_entry)
+    empty!(relations.query_heads)
     policy_recoveries = recover_relation_policy_steps!(relations,store,entry,reset_entry)
     close_program_context!(program_frontier,program_refutations,event["event_id"])
     fresh_binding = failed || reset_entry.observation.levels_completed != obs.levels_completed
@@ -1753,6 +1769,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
             ar.endpoint_blocked,ar.retired_controls,ar.service_index,remaining_actions=remaining),
         "question_contracts"=>contracts,"pending_before"=>sort!(collect(keys(state.service.pending))),
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
+    record["unified_cognition_version"]=1
     action_domain_version==1 && (record["action_domain_coverage_version"]=1)
     history_input_carrier_version==2 && (record["history_input_carrier_version"]=2)
     history_projection_version>=1 && (record["history_projection_version"]=history_projection_version)

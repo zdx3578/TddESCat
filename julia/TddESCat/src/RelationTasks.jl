@@ -76,10 +76,12 @@ mutable struct RelationAgenda
     restart::Union{Nothing,NamedTuple}
     preparing::Union{Nothing,NamedTuple}
     policy_obligations::Dict{Tuple{String,String},NamedTuple}
+    # Only the latest confirmed attempt. Immutable decisions contain the entire chain.
+    query_heads::Dict{String,NamedTuple}
 end
 
 RelationAgenda() = RelationAgenda(TransitionMemory(),RelationSample[],Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Set(),Dict(),Dict(),Set(),Set(),Dict(),Set(),
-    Dict(),Dict(),Dict(),Dict(),Dict(),NamedTuple[],OutcomeRelationWitness[],RelationUseIndex(),Dict(),Set(),1,1,0,nothing,nothing,Dict())
+    Dict(),Dict(),Dict(),Dict(),Dict(),NamedTuple[],OutcomeRelationWitness[],RelationUseIndex(),Dict(),Set(),1,1,0,nothing,nothing,Dict(),Dict())
 
 relation_context(obs) = semantic_hash([obs.levels_completed,size(last(obs.frames)),
     content_hash(vec(last(obs.frames))),sort(obs.available_actions)])
@@ -1066,7 +1068,7 @@ function witnessed_motion_channel(rule,fragments,frame)
 end
 
 function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condition_view=nothing,
-                                enclosure=nothing,role_index=nothing,competing_only=false)
+                                enclosure=nothing,role_index=nothing,competing_only=false,rejections=nothing)
     point = action_key(action)
     role = action["id"] == 6 ? point_component(groups,point[2:3]) : nothing
     action["id"] == 6 && isnothing(role) && return NamedTuple[]
@@ -1089,7 +1091,11 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
             any(ambiguous,producer.rule.effects) || continue
         end
         scope = verified_instance(agenda,producer,context,point,previous,obs.levels_completed)
-        scope == :counterexample && continue
+        function reject(reason; result=nothing, rule=producer.rule, condition=nothing)
+            isnothing(rejections) || push!(rejections,(;key,scope,reason,result,rule,condition))
+            return false
+        end
+        scope == :counterexample && (reject("local_counterexample"); continue)
         # Unrestricted matches of a deterministic relative footprint are still
         # experiments until there are concrete outcomes at multiple bindings.
         rule = producer.rule
@@ -1097,14 +1103,15 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
         conditions = NamedTuple[]
         if isempty(models)
             eval = evaluate_joint_rule(rule,frame,groups,enclosure,action;meters,relative_transfer=true,role_index)
-            assessable_binding(eval) || continue
+            assessable_binding(eval) || reject(eval.reason;result=eval) || continue
         else
             matches = NamedTuple[]
             for model in models
                 known = candidate_evaluation(model,frame,groups,enclosure,action,condition_view.history;
                     meters,transients=condition_view.transients,role_index,relative_transfer=true,source=get(condition_view,:source,nothing),
                     components=get(condition_view,:components,nothing))
-                assessable_binding(known) || continue
+                assessable_binding(known) || reject(known.reason;result=known,rule=model.rule,
+                    condition=(;version=active_id(model),reads=condition_view.reads(model))) || continue
                 # The condition may be shared with another training instance. Bind this
                 # producer's roles as well before attributing that instance's prediction.
                 bound = if model.rule === rule
@@ -1114,12 +1121,15 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
                         meters,transients=condition_view.transients,role_index,relative_transfer=true,
                         source=get(condition_view,:source,nothing),components=get(condition_view,:components,nothing))
                 end
-                assessable_binding(bound) && plan_channels(bound.fragments) == plan_channels(known.fragments) || continue
+                assessable_binding(bound) && plan_channels(bound.fragments) == plan_channels(known.fragments) ||
+                    reject(assessable_binding(bound) ? "channel_mismatch" : bound.reason;result=bound,
+                        condition=(;version=active_id(model),reads=condition_view.reads(model))) || continue
                 push!(matches,(;model,bound))
             end
             isempty(matches) && continue
             eval = first(matches).bound
-            all(match->plan_channels(match.bound.fragments) == plan_channels(eval.fragments),matches) || continue
+            all(match->plan_channels(match.bound.fragments) == plan_channels(eval.fragments),matches) ||
+                reject("competing_channels") || continue
             for match in matches
                 model = match.model
                 push!(conditions,(;version=active_id(model),reads=condition_view.reads(model)))
@@ -1130,7 +1140,7 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
             end
         end
         expected = plan_channels(eval.fragments)
-        isnothing(expected) && continue
+        isnothing(expected) && (reject("unknown_channels"); continue)
         competing = findfirst(part->haskey(part,:entry_alternatives),eval.fragments)
         competition_reads = String[]
         pointer = nothing
@@ -1138,7 +1148,7 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
         if !isnothing(competing)
             scope,competition_reads,pointer = competition_scope(agenda,producer,context,previous,obs.levels_completed,
                 scope,eval.fragments[competing],isempty(conditions) ? () : (match.model for match in matches))
-            scope == :withdrawn && continue
+            scope == :withdrawn && (reject("withdrawn_role"); continue)
             isnothing(pointer) || push!(conditions,(;version=semantic_hash([string(pointer.kind),[(string(h.owner),string.(h.zones)) for h in pointer.hypotheses],
                 pointer.supports,pointer.excludes]),reads=pointer.reads,comparison=pointer))
         end
@@ -1155,6 +1165,7 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
                 # and the successor scene have no prediction in this contract.
                 projection_scope = pointer.replicated ? :witnessed_motion_channel : :candidate_motion_channel
             else
+                reject("unverified_projection";result=eval)
                 continue
             end
         end

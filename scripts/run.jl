@@ -41,7 +41,9 @@ function resume_session(config,public_dir)
         current = TddESCat.resume_recorder(store,config,events)
         rec = current.rec
         entry = last(events)
-        frozen = TddESCat.read_json(TddESCat.store_path(store,"learning","session.json"))["frozen"]
+        session = TddESCat.read_json(TddESCat.store_path(store,"learning","session.json"))
+        get(session,"unified_cognition_version",nothing)===1 || error("Cannot resume a different cognition protocol")
+        frozen = session["frozen"]
         restored = TddESCat.recover_cognitive_watermarks!(store,events,config;frozen)
         isnothing(restored) && error("Missing original cognitive transaction")
         restored.report.watermark==rec.before_ref && restored.state.count==rec.ordinary_sent ||
@@ -95,6 +97,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         only_policies && !transfer && error("Policy-only transfer needs confirmed source actions and target evaluation")
         if !isnothing(config.learning)
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
+                "unified_cognition_version"=>config.learning["unified_cognition_version"],
                 "frozen"=>frozen,"frozen_relation_version"=>Int(transfer),"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,"online_startup_version"=>1,
                 "prior_relation_policies_only"=>only_policies,"julia_opt_level"=>Int(Base.JLOptions().opt_level),
                 "julia_trace_compile"=>(Base.JLOptions().trace_compile != C_NULL && Base.JLOptions().trace_compile_timing==1),

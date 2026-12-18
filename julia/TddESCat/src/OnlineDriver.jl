@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
+using ..TddESCat: query_batch, query_experiments!, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,
@@ -38,7 +38,7 @@ using ..TddESCat: ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     inner_predicate, interrupt_effect_confirmation!, intervention_offers, intervention_record,
     intervention_scene, learned_advancement, load_learning_input, may_retry_visual_attempt!,
     mechanism_limits, meter_context!, mixed_prefix_experiments, next_effect_comparison,
-    next_effect_definition_prefix!, record_count_plan!, next_program_corpus, open_effect_questions, open_repair_offers,
+    next_effect_definition_prefix!, record_count_plan!, settle_computation_plan!, next_program_corpus, open_effect_questions, open_repair_offers,
     output_distinction_comparison, output_distinction_proposals, output_observation, partition_experiments,
     peek_visual_plan, pending_learning_work, pending_program_jobs, persist_effect_confirmation!,
     persist_pending_confirmation!, persist_projection_scopes!, persist_sequence_corpus,
@@ -103,11 +103,15 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         get(session_contract,"confirmation_source_version",0)===1) || error("Unknown joint role method protocol")
     joint_methods=joint_version==1 && !frozen ?
         (isnothing(restored) ? joint_method_state() : restored.state.joint_methods) : nothing
+    get(session_contract,"unified_cognition_version",nothing)===1 ||
+        error("The current solver requires a V21 session with bound query evidence")
     relations = RelationAgenda()
     transfer_version=get(session_contract,"frozen_relation_version",0)
     transfer_version===0 || (transfer_version===1 && frozen) || error("Invalid frozen relation protocol")
     transfer=transfer_version==1
     if !isnothing(restored)
+        get(restored.state,:unified_cognition_version,nothing)===1 ||
+            error("Cannot resume without V21 blocked-query evidence")
         get(restored.state,:transfer_version,0)===transfer_version || error("Target protocol changed on resume")
     end
     target_withdrawals=isnothing(restored) ? Set{String}() : get(restored.state,:target_withdrawals,Set{String}())
@@ -282,7 +286,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     frozen_version = frozen ? frozen_knowledge_digest(knowledge) : nothing
     frozen_publication = frozen ? read_published_stitch(store_path(rec.store,"publication")) : nothing
     build = cognitive_build(rec.store,config)
-    current_state() = (;knowledge,relations,transfer_version,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
+    current_state() = (;knowledge,relations,unified_cognition_version=1,transfer_version,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
         confirmations,effect_comparisons,exploration_frontier,intervention_closure,count,continuation,goal_pending,
         contact_pending,program_cursor,program_attempts,program_frontier,program_refutations,sequence_events,
         measurement,policy_needs_review,policy_refutations,pending_policy,policy_counterexample,
@@ -762,6 +766,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     [candidate],nothing,decision,obs,rec.before_ref,remaining))
             end
         end
+        batch=query_batch(rec.before_ref,obs,context,transfer)
+        decision=merge(decision,(query_batch=batch,))
         relation_policy = if (relation_tasks || transfer) && isnothing(relations.restart)
             relation_policy_choice(knowledge.policies,relation_policy_cursor,attempted_relation_policies,
                 relations,obs,decision;meters,relation=relation_offers,
@@ -776,6 +782,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             relation_policy = relation_policy_choice(alternatives,nothing,attempted_relation_policies,
                 relations,obs,decision;meters,relation=relation_offers,
                 revalidate=transfer,withdrawn=target_withdrawals)
+        end
+        if (relation_tasks || transfer) && isnothing(relations.restart)
+            isnothing(relation_offers) && (relation_offers=NamedTuple[])
+            append!(relation_offers,query_experiments!(relations,obs,decision,meters))
         end
         policy_yield = !isnothing(policy_experiment_after) && !isnothing(relation_policy) &&
             isnothing(relation_policy_cursor)
@@ -1413,6 +1423,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 if hasproperty(c,:control_use)
                     use=c.control_use
                     union!(prediction.payload["event_reads"],use.training)
+                    union!(prediction.payload["event_reads"],get(use,:replication_basis,()))
                     isnothing(use.grant) || union!(prediction.payload["event_reads"],[use.grant.event])
                 end
                 hasproperty(c,:output_observation) && union!(prediction.payload["event_reads"],c.output_observation.reads)
@@ -1579,6 +1590,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             any(p->p.source==:relation_policy && p.control,arbitration.candidates) &&
                 error("A source hypothesis cannot grant control")
             decision_record["frozen_relation_version"]=transfer_version
+            decision_record["query_arbitration"]=(;arbitration.candidates,arbitration.choice,arbitration.served,
+                arbitration.ready,arbitration.service_index,arbitration.history_continuations,
+                arbitration.history_starts,arbitration.branch_continuations,
+                ranking_ready=arbitration.compatible_service_votes ? arbitration.ranking_ready : arbitration.ready,
+                service_vote_version=Int(arbitration.compatible_service_votes))
             offers=[(;p.question,p.action,p.control) for p in arbitration.candidates if p.source==:relation_policy]
             decision_record["target_revalidation"]=(;source=frozen_version,context,candidate,activated,offers,
                 choice=(;selected.source,selected.action,selected.question,selected.control),
@@ -1688,6 +1704,13 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         empty!(withdrawn_before_dispatch)
         scalar_work_version>0 && (decision_record["scalar_work"]=decision.scalar_work)
         meter_activation==3 && (decision_record["scalar_supplement"]=scalar_supplement)
+        decision_record["unified_cognition_version"]=1
+        if relation_tasks || transfer
+            decision_record["query_batch"]=freeze_query_batch(batch,arbitration)
+        end
+        if meter_activation==3 && get(session_contract,"count_plan_version",0)==1
+            settle_computation_plan!(decision_record)
+        end
         execution_stage!("persist_decision")
         decision_digest = write_public_decision(rec.store,id * ".json",decision_record)
         if meter_activation==3 && get(session_contract,"count_plan_version",0)==1

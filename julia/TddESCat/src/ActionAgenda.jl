@@ -374,6 +374,26 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
     elseif cover
         scopes=coverage_scopes
     end
+    # Only a previously blocked, now measurable question can take this
+    # turn. Protected continuations, deadlines and control retain priority.
+    if isnothing(opportunities) && isnothing(recheck) && isnothing(start) && !cover &&
+            (isnothing(deadline) || isempty(deadline.due))
+        active=filter(p->p.question in priority,admissible)
+        # A new visual experiment has no paid continuation yet. Give an
+        # outstanding discrimination a turn before opening another chain.
+        fresh_visual=!isempty(active) && all(p->spatial_start_candidate(p) &&
+            p.reason!="test_unbound_spatial_action" && !hasproperty(p,:contact_retry),active)
+        eligible_round=fresh_visual ? filter(p->p.question in service_ready,admissible) : active
+        if !any(p->p.control || p.source==:repeat_confirmation,eligible_round)
+            reopened=filter(p->p.source==:relation && p.reason=="probe_blocked_query" &&
+                !isempty(last(p.subject).reopened),eligible_round)
+            if !isempty(reopened)
+                fresh_visual && (priority=service_ready)
+                admissible=reopened
+                scopes=sort!(unique(p.comparison_scope for p in reopened))
+            end
+        end
+    end
     scope=scopes[mod1(service_index+1,length(scopes))]
     eligible(p)=p.question in priority && p.comparison_scope==scope &&
         (isnothing(start) ? (!cover || unexplored_command_offer(p)) : selected_start(p))
@@ -991,7 +1011,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             !isnothing(scoped.grant)
         add(source,task.action,string(task.intent),subject;identity=domain,measure,available=ready,scientific,control,
             separation=max(get(task,:separation,0),get(task,:intent,nothing) == :distinguish_response_model ? 1 : 0),
-            contrast=task.intent in (:test_context_suffix,:test_context_transfer,:test_conditional_history) ||
+            contrast=task.intent in (:probe_blocked_query,:test_context_suffix,:test_context_transfer,:test_conditional_history) ||
                 (!isnothing(scoped) && !control) || get(task,:information,0.0)>0 ||
                 any(t->get(t,:contrast,false),get(task,:transitions,())))
         bind_control_use(scoped;origin=role_binding)
@@ -1360,6 +1380,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         control_use=get(get(control_tickets,ticket_key(choice),(;)),:use,nothing),control_offers,
         goal_ticket_question=isnothing(goal_ticket) ? nothing : goal_ticket.question,
         coverage_start,without_comparison=without_source(:effect_comparison),
+        without_query=without_source(:relation;matches=p->p.source==:relation && p.reason=="probe_blocked_query"),
         without_joint_method=without_source(:relation;matches=p->p.source==:relation && p.reason=="test_joint_role_method"),
         without_circuit=without_source(:circuit))
 end

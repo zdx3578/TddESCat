@@ -31,9 +31,47 @@ def replay_tree(nodes, proof, successors):
     return ranks[len(nodes)], valid[len(nodes)] and set(nodes[-1]["belief"]) == set(proof["belief"])
 
 
-def check_comparison(result, proof, successors, ranks, missing, interrupted):
+def check_diagnosis(result, proof, successors, ranks):
+    """Derive every observable split from separate roots, retaining their original indices."""
+    inputs = proof.get("projected_inputs", {})
+    deadline = inputs.get("prefix", {}).get("depth")
+    if deadline is not None and (type(deadline) is not int or deadline < 0):
+        raise ValueError("Invalid common-policy horizon")
+    if result["status"] == "work_limit":
+        if "diagnosis" not in result or result["diagnosis"] is not None:
+            raise ValueError("An interrupted search cannot certify its alternatives")
+        return deadline
+    roots = sorted(proof["belief"], key=repr)
+    menus = {r["state"]: set(map(tuple, r["actions"])) for r in proof["enabled"]}
+    experiments, rejected = [], []
+    if not set(roots) <= set(proof["goal"]):
+        for action in sorted(set.intersection(*(menus[s] for s in roots)), key=repr):
+            outcomes = [successors([s], action)[0] for s in roots]
+            if not all(outcomes):
+                rejected.append(list(action))
+                continue
+            branches = []
+            for label in sorted(set().union(*outcomes)):
+                survivors = [i for i, out in enumerate(outcomes, 1) if label in out]
+                states = frozenset().union(*(out.get(label, ()) for out in outcomes))
+                branches.append(dict(label=label, survivors=survivors, states=sorted(states, key=repr),
+                                     rank=ranks.get(states)))
+            experiments.append(dict(action=list(action), branches=branches,
+                                    worst=max(len(b["survivors"]) for b in branches)))
+    expected = dict(deadline=deadline, frontier=sorted(set(inputs.get("frontier", ())), key=repr),
+                    rejected=rejected, experiments=experiments)
+    if canonical(result.get("diagnosis")) != canonical(expected):
+        raise ValueError("Changed the common-policy deadline, unresolved actions or observable branches")
+    return deadline
+
+
+def check_comparison(result, proof, successors, ranks, missing, interrupted, *, require_diagnosis=False):
     prior, valid = replay_tree(result["prior"], proof, successors)
     status = result["status"]
+    deadline = None
+    if require_diagnosis or "diagnosis" in result:
+        deadline = check_diagnosis(result, proof, successors, ranks)
+        valid = valid and (deadline is None or prior <= deadline)
     certified = status == "solved"
     weighted = any(t.get("weights") is not None for t in proof["transitions"])
     limit = result["limit"]
@@ -45,7 +83,8 @@ def check_comparison(result, proof, successors, ranks, missing, interrupted):
     root_rank = ranks.get(frozenset(proof["belief"]))
     if certified:
         rank, ok = replay_tree(result["certified_tree"], proof, successors)
-        if not ok or rank != result["rank"] or result["certified_tree"][-1]["action"] != result["command"]:
+        if (not ok or rank != result["rank"] or result["certified_tree"][-1]["action"] != result["command"]
+                or deadline is not None and rank > deadline):
             raise ValueError("Lost the joint policy's certified branches")
         reason = ("first_solution" if prior is None else "invalid_incumbent" if not valid else
                   "shorter" if rank < prior else "longer" if rank > prior else
@@ -55,6 +94,8 @@ def check_comparison(result, proof, successors, ranks, missing, interrupted):
                 or status == "work_limit" and result["work"] != limit
                 or status in ("incomplete", "no_policy_in_scope") and
                 (interrupted or root_rank is not None or missing != (status == "incomplete"))
+                or status == "depth_limit" and
+                (interrupted or deadline is None or root_rank is None or root_rank <= deadline)
                 or status == "uncertified" and root_rank is None):
             raise ValueError("Uncertified family search changed its failure evidence")
         reason = "retained_after_failure" if valid else "no_certified_policy"

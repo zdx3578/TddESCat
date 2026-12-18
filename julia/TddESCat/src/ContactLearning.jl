@@ -158,8 +158,7 @@ function contact_observed(samples, level, point, context, value; facts=nothing, 
 end
 
 const PROGRESS_VARIABLES = (:remaining_sites, :action, :previous_action)
-const JOINT_PROGRESS_VARIABLES = [(PROGRESS_VARIABLES[i],PROGRESS_VARIABLES[j])
-    for i in eachindex(PROGRESS_VARIABLES) for j in i+1:length(PROGRESS_VARIABLES)]
+const PROGRESS_INDUCTION_VERSION = "progress-anti-unification-v1"
 
 function progress_value(variable, facts, action)
     variable == :remaining_sites && return length(facts.remaining)
@@ -188,51 +187,154 @@ function joint_progress_values(variables, entries, witnesses)
         return observe_relation!(evaluation,string(variable),header,rows;
             event_reads=refs,domain_complete=false)
     end
-    tables = atom.(variables)
-    joined = exact_relation_join(evaluation,tables...,Dict(
-        "shared"=>[(0,0),(1,1)],"output"=>[0,1,2,5],"distinct"=>Tuple{Int,Int}[]))
-    by_occurrence = Dict((r[1],r[2])=>(r[3],r[4]) for r in keys(joined.rows))
+    joined = atom(first(variables))
+    for variable in Base.tail(variables)
+        n = length(joined.columns)
+        joined = exact_relation_join(evaluation,joined,atom(variable),Dict(
+            "shared"=>[(0,0),(1,1)],"output"=>[0:n-1;n+2],"distinct"=>Tuple{Int,Int}[]))
+    end
+    by_occurrence = Dict((r[1],r[2])=>r[3:end] for r in keys(joined.rows))
     return [by_occurrence[(s.event,i)] for (i,s) in enumerate(entries)]
 end
 
-function fit_progress_relations(samples)
+progress_inputs(facts,action) = NamedTuple{PROGRESS_VARIABLES}(progress_value(PROGRESS_VARIABLES,facts,action))
+
+# Keep the positive substitutions. Equal command roles may share a parameter,
+# but a site count is never unified with an action merely because integers agree.
+function progress_template(cases,fields)
+    positives = findall(c->c.answer,cases)
+    constants, parameters = NamedTuple[], Symbol[]
+    slots = NamedTuple[]
+    for name in fields
+        isempty(positives) && break
+        values = [cases[i].inputs[name] for i in positives]
+        if allequal(values)
+            push!(constants,(field=String(name),value=first(values)))
+        else
+            slot = findfirst(parameters) do key
+                (key == :remaining_sites) == (name == :remaining_sites) &&
+                    all(cases[i].inputs[key] == cases[i].inputs[name] for i in positives)
+            end
+            if isnothing(slot)
+                push!(parameters,name)
+                slot = length(parameters)
+            end
+            push!(slots,(field=String(name),slot=slot))
+        end
+    end
+    instances = [(;occurrence=i,event=cases[i].event,
+        arguments=[cases[i].inputs[key] for key in parameters]) for i in positives]
+    return (;constants,slots,instances)
+end
+
+"""Fit every inclusion-minimal finite predictor over the public pre-command columns.
+
+A projection collision is a positive and negative agreeing on all retained
+columns. This gives an omission witness for every indispensable column without
+materializing the quadratic product of observed contacts. Missing combinations
+stay unknown. Contrasts across commands are predictive evidence only.
+"""
+function induce_progress_rules(cases;fields=PROGRESS_VARIABLES)
+    !isempty(fields) && allunique(fields) && all(in(PROGRESS_VARIABLES),fields) ||
+        throw(ArgumentError("Unknown or duplicate progress input"))
+    all(c->c.answer isa Bool && c.event isa String &&
+        all(f->haskey(c.inputs,f) && c.inputs[f] isa Int,fields),cases) ||
+        throw(ArgumentError("Incomplete progress observation"))
+    template = progress_template(cases,fields)
+    samples = unique(String[c.event for c in cases])
+    rules, explanations = NamedTuple[], NamedTuple[]
+    collisions = Dict{Int,NamedTuple}()
+    full = (1<<length(fields))-1
+    status = !any(c->c.answer,cases) ? "no_progress" :
+        all(c->c.answer,cases) ? "no_contrast" : "covered"
+    if status == "covered"
+        for mask in sort!(collect(0:full);by=count_ones)
+            indices = [i for i in eachindex(fields) if !iszero(mask & (1<<(i-1)))]
+            omissions = [mask ⊻ (1<<(i-1)) for i in indices]
+            # A separating proper subset makes this projection redundant.
+            all(haskey(collisions,m) for m in omissions) || continue
+            selected = Tuple(fields[i] for i in indices)
+            table, by_command = Dict{Tuple,Int}(), Dict{Tuple,Int}()
+            for (i,row) in enumerate(cases)
+                key = Tuple(row.inputs[f] for f in selected)
+                j = get!(table,key,i)
+                if :action in fields
+                    same = get!(by_command,(key,row.inputs.action),i)
+                    cases[same].answer != row.answer && (j=same)
+                end
+                cases[j].answer == row.answer && continue
+                p,n = row.answer ? (i,j) : (j,i)
+                same_action = :action in fields ? cases[p].inputs.action == cases[n].inputs.action : nothing
+                haskey(collisions,mask) && same_action !== true && continue
+                collisions[mask] = (positive=cases[p].event,negative=cases[n].event,
+                    positive_occurrence=p,negative_occurrence=n,same_action=same_action)
+                # Prefer an omission witness at the same command if one exists.
+                same_action !== false && break
+            end
+            haskey(collisions,mask) && continue
+            variable = length(selected)==1 ? only(selected) : selected
+            rows = sort!([(length(k)==1 ? only(k) : k,cases[i].answer) for (k,i) in table])
+            deletions = [merge((field=String(f),),collisions[m]) for (f,m) in zip(selected,omissions)]
+            push!(rules,(;variable,rows))
+            push!(explanations,(fields=String.(selected),deletions=deletions))
+        end
+        isempty(rules) && (status="unseparated")
+    end
+    induction = (;version=PROGRESS_INDUCTION_VERSION,fields=String.(fields),status,
+        template,explanations,conflict=get(collisions,full,nothing))
+    return (;rules,samples,induction)
+end
+
+function progress_forecast(rules,inputs)
+    predictions = map(rules) do rule
+        variable = rule.variable
+        key = variable isa Tuple ? Tuple(inputs[f] for f in variable) : inputs[variable]
+        i = findfirst(row->first(row)==key,rule.rows)
+        return isnothing(i) ? :unknown : last(rule.rows[i]) ? :progress : :enter_only
+    end
+    judgment = !isempty(predictions) && allequal(predictions) ? first(predictions) : :unknown
+    return (;judgment,predictions)
+end
+
+function fit_progress_relations(samples;domain=CONTACT_DOMAIN)
     # A blocked move answers the admission question. An actual entry can
     # distinguish advancement from completing only an intermediate step.
     entries = filter(samples) do sample
-        sample.outcome in (:entered,:progress) && sample.point in first.(sample.facts.remaining)
+        sample.outcome in (:entered,:progress) && (sample.point,sample.site) in sample.facts.remaining &&
+            sample.facts.domain_version == domain && sample.action in 1:5
     end
     outcomes = Bool[sample.outcome == :progress for sample in entries]
     models = Pair{Any,FiniteRelation}[]
     witnesses = progress_witnesses.(entries)
     reads = sort!(unique!(reduce(vcat,witnesses;init=String[])))
-    if any(outcomes) && !all(outcomes)
-        for variables in (PROGRESS_VARIABLES,JOINT_PROGRESS_VARIABLES)
-            for variable in variables
-                values = variable isa Tuple ? joint_progress_values(variable,entries,witnesses) :
-                    [progress_value(variable,sample.facts,sample.action) for sample in entries]
-                relation = empirical_relation(values,outcomes,witnesses)
-                isnothing(relation) || push!(models,variable=>relation)
-            end
-            isempty(models) || break
-        end
+    induced = induce_progress_rules([(;event=s.event,inputs=progress_inputs(s.facts,s.action),
+        answer=outcomes[i]) for (i,s) in enumerate(entries)])
+    for rule in induced.rules
+        variable = rule.variable
+        values = variable isa Tuple ? joint_progress_values(variable,entries,witnesses) :
+            [progress_value(variable,sample.facts,sample.action) for sample in entries]
+        relation = empirical_relation(values,outcomes,witnesses)
+        !isnothing(relation) && sort!(collect(keys(relation.evidence))) == rule.rows ||
+            error("Progress projection lost the binding of a public observation")
+        push!(models,variable=>relation)
     end
-    rules = [(variable=variable,rows=sort!(collect(keys(relation.evidence))))
-        for (variable,relation) in models]
+    rules = induced.rules
     model = isempty(models) ? nothing : "progress-" * semantic_hash(
-        [CONTACT_DOMAIN,[[row.variable isa Tuple ? string.(row.variable) : string(row.variable),row.rows]
+        [domain,[[row.variable isa Tuple ? string.(row.variable) : string(row.variable),row.rows]
             for row in rules]])
-    return (;models,rules,model,reads,samples=unique(sample.event for sample in entries))
+    return (;models,rules,model,domain,reads,induced.samples,induced.induction)
 end
 
 function progress_conditions(fit, facts, action)
     results = [empirical_successor(relation,progress_value(variable,facts,action))
         for (variable,relation) in fit.models]
-    verdict = if isempty(results) || any(isnothing,results) || !allequal(results)
+    verdict = if fit.domain != facts.domain_version || action ∉ 1:5 ||
+            isempty(results) || any(isnothing,results) || !allequal(results)
         :unknown
     else
         first(results) ? :progress : :enter_only
     end
-    return (judgment=verdict,facts,action,model=fit.model,rules=fit.rules,
+    return (judgment=verdict,facts,action,model=fit.model,rules=fit.rules,induction=fit.induction,
         sample_events=fit.samples,reads=unique([fit.reads;facts.domain_reads;
             [site.event for (_,site) in facts.remaining]]))
 end

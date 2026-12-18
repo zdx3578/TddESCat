@@ -752,9 +752,13 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
     return GoalProjection(model,states,edges,roots,census,goals,gaps,work,obs.levels_completed)
 end
 
-function projection_inputs(projection;effect_route=false,prefix_depth=nothing)
-    frontier=sort!(unique([g.state for g in projection.gaps if g.reason in
+function projection_frontier(projection)
+    return sort!(unique([g.state for g in projection.gaps if g.reason in
         ("unexpanded_task_frontier","unmodeled_click_domain","unproved_public_history_successor")]))
+end
+
+function projection_inputs(projection;effect_route=false,prefix_depth=nothing)
+    frontier=projection_frontier(projection)
     views=[(;id,observable_successor(s.frame,s.actions)...,s.history) for (id,s) in pairs(projection.states)]
     bindings=NamedTuple[]
     joint_goal=nothing
@@ -829,12 +833,13 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
         projection.model.versions[event] = semantic_hash(knowledge.projections.abstraction_trials[event])
     end
     family_task=nothing
-    solved = solve_policy(projection.model,projection.roots,projection.goals;
+    solved = solve_policy(projection.model,projection.roots,projection.goals;depth=prefix_depth,
         on_revision=w->record_projection_abstraction_gap!(projection,role_maps,w),
         observation=o->role_maps[o].observation,queries=learned.queries,query_reads=learned.reads)
     if !isnothing(root_decision) && get(root_decision,:recursive_discovery_version,0)>=4 &&
             (length(projection.roots)>1 || any(t->length(t.states)>1,values(projection.model.effects)))
-        solved=joint_goal_policy(projection.model,projection.roots,projection.goals,solved)
+        solved=joint_goal_policy(projection.model,projection.roots,projection.goals,solved;
+            deadline=prefix_depth,frontier=projection_frontier(projection))
         if hasproperty(root_decision,:family_searches)
             target=hasproperty(goal,:definition) ? goal.definition : semantic_hash(goal_query_record(goal))
             wire=planning_wire(projection.model,projection.roots,projection.goals,

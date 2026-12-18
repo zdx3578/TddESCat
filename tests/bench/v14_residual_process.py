@@ -52,7 +52,16 @@ def rows(frame,action,syntax,profile):
     selected=set()
     for term in selectors:
         kind=term["kind"]
-        if kind=="coordinate":
+        if kind=="relative_image":
+            dx,dy=term["dx"],term["dy"]
+            verify(list(op)==["copy",-dx,-dy] and len(selectors)==1,
+                   "Relative support lost its inverse color read")
+            template=json.loads(term["shape"])
+            image={(x+dx,y+dy) for g in all_groups.values() if geom(g)==template
+                   for x,y in g if frame[y][x]==new}
+            if all(inside(x,y) and frame[y][x]==old for x,y in image):
+                selected.update(image)
+        elif kind=="coordinate":
             x=x0+term["dx"]; y=y0+term["dy"]
             if inside(x,y) and frame[y][x]==old:
                 selected.add((x,y))

@@ -179,8 +179,10 @@ function load_run_config(path::AbstractString)
     learning = get(data, "learning", nothing)
     if !isnothing(learning)
         require_keys(learning, ("engine", "policy_file", "batch_confirmed_events");
-            optional=("prior_evidence","association","relation_guards","sequences","background_search","prior_relation_policies_only",
+            optional=("unified_cognition_version","prior_evidence","association","relation_guards","sequences","background_search","prior_relation_policies_only",
                 "competing_role_backend","circuit_policy"), at="learning")
+        get!(learning,"unified_cognition_version",1) === 1 ||
+            throw(ArgumentError("Unsupported learning.unified_cognition_version"))
         if haskey(learning,"circuit_policy")
             policy = require_keys(learning["circuit_policy"],();
                 optional=("steps","structure_work","threads","seed","rate","checkpoint_steps","change_process"),at="learning.circuit_policy")

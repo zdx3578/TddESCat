@@ -441,6 +441,17 @@ def implementation_identity(root, build):
 
 
 @contextmanager
+def supervised_solver(*args, **kwargs):
+    # A failed monitor startup must not leave the solver waiting for jobs.
+    with native_process(*args, **kwargs) as solver:
+        try:
+            yield solver
+        finally:
+            if solver.poll() is None:
+                stop_native_process(solver)
+
+
+@contextmanager
 def supervisor_liveness(public, state, *, recovery):
     with public_stream(public, public / "supervisor.lock", "ab" if recovery else "xb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -628,7 +639,7 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
     with (
         supervisor_liveness(public, state, recovery=existing),
         public_stream(public, public / ("recovery.log" if recovery else "solver.log"), "ab" if existing else "xb") as log,
-        native_process(runtime, "solver", command, cwd=public, memory=solver_memory,
+        supervised_solver(runtime, "solver", command, cwd=public, memory=solver_memory,
                        stdout=log, stderr=subprocess.STDOUT) as solver,
         watch_resources(public.parent / "grade", os.getpid(), "supervisor", public=public,
                         max_gap=review["max_gap_seconds"] if review else None) as sampler,

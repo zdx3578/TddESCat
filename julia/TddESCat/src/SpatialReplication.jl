@@ -25,14 +25,48 @@ function exposed_mover(a,b,role,start,finish)
     end
 end
 
-function replicated_spatial_transition(use,read_event,read_obs)
+"""Follow actual predecessors before freezing, including every intervening counterexample.
+
+The planner's sparse source set remains separate. A missing predecessor,
+new level, reset, isolation or changed display domain cuts the derivation.
+"""
+function spatial_replication_basis(use,read_event,read_obs)
     d=use.definition
     t=d.target
     d.owner==:spatial && isempty(d.ports) && isempty(t.orientations) && !isempty(t.role) &&
+        isnothing(t.orientation) && d.action["id"] ∉ (0,6,7) && t.destination!=t.binding.point || return String[]
+    refs=String[]
+    ref=use.before_ref
+    next=nothing
+    limit=use.cutoff
+    while !isnothing(ref)
+        row=read_event(ref)
+        row["event_id"]==ref && row["completion"]=="confirmed" &&
+            (isempty(refs) ? row["sequence"]==limit : row["sequence"]<limit) || return String[]
+        row["action"]["id"]==7 && return String[]
+        obs=read_obs(row)
+        isnothing(next) || receipt_query_boundary(obs,next).history==:continuous || return String[]
+        push!(refs,ref)
+        if row["action"]["id"]==0
+            length(refs)>=3 && issubset(use.training,refs) || return String[]
+            return sort!(refs)
+        end
+        limit=row["sequence"]
+        next=obs
+        ref=row["before_ref"]
+    end
+    return String[]
+end
+
+function replicated_spatial_transition(use,read_event,read_obs)
+    d=use.definition
+    t=d.target
+    basis=get(use,:replication_basis,use.training)
+    d.owner==:spatial && isempty(d.ports) && isempty(t.orientations) && !isempty(t.role) &&
         isnothing(t.orientation) && d.action["id"] ∉ (0,6,7) && t.destination!=t.binding.point &&
-        length(use.training)>=3 || return nothing
+        length(basis)>=3 && issubset(use.training,basis) || return nothing
     # Missing links cannot be repaired by selecting a convenient subset.
-    rows=sort!(map(read_event,use.training);by=e->e["sequence"])
+    rows=sort!(map(read_event,basis);by=e->e["sequence"])
     boundary=first(rows)
     boundary["action"]["id"]==0 && last(rows)["event_id"]==use.before_ref &&
         last(rows)["sequence"]==use.cutoff && all(i->rows[i]["before_ref"]==rows[i-1]["event_id"] &&
@@ -41,6 +75,8 @@ function replicated_spatial_transition(use,read_event,read_obs)
     ordinary=rows[2:end]
     any(r->r["action"]==d.action,@view ordinary[2:end]) || return nothing
     samples=map(read_obs,ordinary)
+    hasproperty(use,:replication_basis) &&
+        receipt_query_boundary(read_obs(boundary),first(samples)).history!=:continuous && return nothing
     now=last(samples)
     all(i->receipt_query_boundary(samples[i-1],samples[i]).history==:continuous,2:length(samples)) &&
         now.state=="NOT_FINISHED" && all(o->o.full_reset!==true,samples) &&
@@ -80,11 +116,16 @@ function replicated_spatial_transition(use,read_event,read_obs)
 end
 
 function freeze_spatial_replications!(uses,store)
+    events=Dict{String,Any}()
+    observations=Dict{String,PublicObservation}()
+    read_event(ref)=get!(()->experiment_event(store,ref),events,ref)
+    read_obs(row)=get!(()->experiment_entry(store,row).observation,observations,row["event_id"])
     for (key,use) in uses
         use.definition.owner==:spatial || continue
-        replication=replicated_spatial_transition(use,r->experiment_event(store,r),
-            e->experiment_entry(store,e).observation)
-        uses[key]=merge(use,(;replication))
+        basis=spatial_replication_basis(use,read_event,read_obs)
+        extended=merge(use,(;replication_basis=basis))
+        replication=replicated_spatial_transition(extended,read_event,read_obs)
+        uses[key]=merge(extended,(;replication))
     end
 end
 
@@ -92,9 +133,10 @@ function replicated_motion_sources(use)
     p=get(use,:replication,nothing)
     isnothing(p) && return nothing
     d=use.definition
+    basis=get(use,:replication_basis,use.training)
     d.owner==:spatial && p.version==1 && p.scope==use.scope && p.boundary ∉ p.reads &&
         allunique(p.reads) && length(p.reads)>=2 && last(p.reads)==use.before_ref &&
-        sort([p.boundary;p.reads])==use.training && !isempty(p.witnesses) &&
+        sort([p.boundary;p.reads])==basis && issubset(use.training,basis) && !isempty(p.witnesses) &&
         all(in(@view(p.reads[2:end])),p.witnesses) &&
         p.delta==d.target.destination .- d.target.binding.point || error("Detached spatial replication")
     return p.reads

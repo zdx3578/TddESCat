@@ -1,4 +1,12 @@
-const ASSOCIATION_AXES = (:set,:attribute,:condition,:object,:mechanism,:time)
+# These are the built-in views, not a list of all admissible dimensions.
+const ASSOCIATION_VIEWS = (
+    set=DimensionDefinition(:set,:support,"pixel";comparison=:subset),
+    attribute=DimensionDefinition(:attribute,:satisfier,"location";comparison=:extension),
+    condition=DimensionDefinition(:condition,:satisfier,"public-color";comparison=:implies),
+    object=DimensionDefinition(:object,:member,"incidence";comparison=:submap),
+    mechanism=DimensionDefinition(:mechanism,:endpoint,"witnessed-transition";comparison=:simulates),
+    time=DimensionDefinition(:time,:history,"command";comparison=:prefix))
+const ASSOCIATION_AXES = keys(ASSOCIATION_VIEWS)
 
 """A finite lower/upper approximation with an explicit semantic universe.
 
@@ -12,17 +20,25 @@ struct OrderValue
     domain::String
     known::Vector{String}
     possible::Union{Nothing,Vector{String}}
+    definition::DimensionDefinition
+    OrderValue(d::DimensionDefinition,domain,known,possible) = new(d.name,domain,known,possible,d)
 end
 
-function order_value(axis,domain,known;possible=known)
-    axis in ASSOCIATION_AXES || throw(ArgumentError("Unknown association dimension"))
-    encode(xs) = axis==:time ? canonical_bytes.(collect(xs)) : sort!(unique!(canonical_bytes.(collect(xs))))
+function order_value(axis::Symbol,domain,known;possible=known)
+    definition=get(ASSOCIATION_VIEWS,axis,nothing)
+    isnothing(definition) && (definition=DimensionDefinition(axis,:unresolved,"undeclared"))
+    return order_value(definition,domain,known;possible)
+end
+
+function order_value(d::DimensionDefinition,domain,known;possible=known)
+    temporal=d.comparison in (:prefix,:subsequence)
+    encode(xs) = temporal ? canonical_bytes.(collect(xs)) : sort!(unique!(canonical_bytes.(collect(xs))))
     positive = String[encode(known)...]
     upper = isnothing(possible) ? nothing : String[encode(possible)...]
-    valid = isnothing(upper) || (axis==:time ? first(upper,min(length(positive),length(upper)))==positive :
+    valid = isnothing(upper) || (temporal ? first(upper,min(length(positive),length(upper)))==positive :
         issubset(positive,upper))
     valid || throw(ArgumentError("Witness escaped possible association domain"))
-    return OrderValue(axis,domain,positive,upper)
+    return OrderValue(d,domain,positive,upper)
 end
 
 function ordered_within(a,b,mode)
@@ -39,23 +55,79 @@ function ordered_within(a,b,mode)
     throw(ArgumentError("Unknown temporal order"))
 end
 
-function order_truth(a::OrderValue,b::OrderValue;mode=:default)
-    (a.axis,a.domain) == (b.axis,b.domain) || return unknown_truth
-    ops = (set=:subset,attribute=:extension,condition=:implies,object=:submap,mechanism=:simulates,time=:prefix)
-    mode == :default && (mode=getproperty(ops,a.axis))
-    (mode==getproperty(ops,a.axis) || (a.axis==:time && mode==:subsequence)) ||
-        throw(ArgumentError("Order does not apply to this dimension"))
-    within = a.axis==:time ? (x,y)->ordered_within(x,y,mode) : issubset
-    !isnothing(b.possible) && !within(a.known,b.possible) && return disproven
-    if a.axis==:time && mode==:prefix
-        n = min(length(a.known),length(b.known))
-        first(a.known,n)==first(b.known,n) || return disproven
-    end
-    !isnothing(a.possible) && within(a.possible,b.known) && return proven
-    return unknown_truth
+function dimension_comparator(d,mode)
+    op=d.comparison
+    op in (:subset,:extension,:implies,:submap,:simulates,:prefix,:subsequence,:refines) || return nothing
+    mode==:subsequence && op==:prefix && return mode
+    return mode in (:default,op) ? op : nothing
 end
 
-order_material(v::OrderValue) = Dict("axis"=>String(v.axis),"domain"=>v.domain,"known"=>v.known,"possible"=>v.possible)
+order_proof(truth,reason,witness=nothing) = (;truth,reason,witness)
+
+# Members are (input, answer) pairs. Only witnessed disagreements can refute
+# a refinement. Proving it requires complete, coincident input universes.
+function partition_refinement(a,b)
+    function assignments(value)
+        result=Dict{String,String}()
+        for member in value.known
+            row=parse_json(member)
+            row isa AbstractVector && length(row)==2 || throw(ArgumentError("Expected (input, answer)"))
+            key=canonical_bytes(first(row))
+            haskey(result,key) && throw(ArgumentError("Partition is not a function"))
+            result[key]=canonical_bytes(last(row))
+        end
+        return result
+    end
+    left,right=assignments(a),assignments(b)
+    representative=Dict{String,String}()
+    for input in sort!(collect(keys(left)))
+        haskey(right,input) || continue
+        other=get!(representative,left[input],input)
+        right[input]==right[other] || return order_proof(disproven,:split_class,(other,input))
+    end
+    order_finite(a) && order_finite(b) && keys(left)==keys(right) ||
+        return order_proof(unknown_truth,:incomplete_partition)
+    return order_proof(proven,:refinement)
+end
+
+function dimension_order(a::OrderValue,b::OrderValue,mode)
+    a.domain==b.domain || return order_proof(unknown_truth,:missing_domain_map)
+    a.definition==b.definition || return order_proof(unknown_truth,:incompatible_definition)
+    op=dimension_comparator(a.definition,mode)
+    isnothing(op) && return order_proof(unknown_truth,:undeclared_comparison)
+    op==:refines && return partition_refinement(a,b)
+    temporal=op in (:prefix,:subsequence)
+    within(x,y) = temporal ? ordered_within(x,y,op) : issubset(x,y)
+    if !isnothing(b.possible) && !within(a.known,b.possible)
+        outside=temporal ? a.known : a.known[findfirst(x->x ∉ b.possible,a.known)]
+        return order_proof(disproven,:outside_bound,outside)
+    end
+    if op==:prefix
+        n = min(length(a.known),length(b.known))
+        mismatch=findfirst(i->a.known[i]!=b.known[i],1:n)
+        isnothing(mismatch) || return order_proof(disproven,:different_prefix,mismatch)
+    end
+    !isnothing(a.possible) && within(a.possible,b.known) && return order_proof(proven,op)
+    return order_proof(unknown_truth,:open_bounds)
+end
+
+order_truth(a::OrderValue,b::OrderValue;mode=:default) = dimension_order(a,b,mode).truth
+
+function compare_dimension_scopes(a::OrderValue,b::OrderValue;mode=:default)
+    forward=dimension_order(a,b,mode)
+    backward=dimension_order(b,a,mode)
+    relation=if unknown_truth in (forward.truth,backward.truth)
+        :unknown
+    elseif forward.truth==proven
+        backward.truth==proven ? :equivalent : :strictly_finer
+    else
+        backward.truth==proven ? :strictly_coarser : :incomparable
+    end
+    return (;forward,backward,relation)
+end
+
+order_material(v::OrderValue) = Dict("axis"=>String(v.axis),"domain"=>v.domain,"known"=>v.known,"possible"=>v.possible,
+    "definition"=>Dict(String(k)=>x for (k,x) in pairs(dimension_material(v.definition))))
 order_group(v::OrderValue) = (v.axis,v.domain)
 order_finite(v) = !isnothing(v.possible) && v.possible==v.known
 
@@ -109,7 +181,7 @@ function revise_order!(index,id,value,bindings;reads=String[],indexed=true)
         end
         push!(get!(Set{String},index.domains,group),id)
         partial = get!(Set{String},index.partial,group)
-        if !indexed || !order_finite(value)
+        if !indexed || !order_finite(value) || value.definition!=get(ASSOCIATION_VIEWS,value.axis,nothing)
             push!(partial,id)
         end
         if indexed
@@ -128,7 +200,7 @@ function invalidate_order_read!(index,read)
         affected = copy(get(index.readers,read,Set{String}()))
         for id in affected
             row = index.records[id]
-            value = order_value(row.value.axis,row.value.domain,[];possible=nothing)
+            value = order_value(row.value.definition,row.value.domain,[];possible=nothing)
             revise_order!(index,id,value,row.bindings;reads=row.reads,indexed=false)
         end
         return affected
@@ -155,7 +227,9 @@ function order_candidates(index,request,indexed)
     value = request.value
     g = order_group(value)
     domain = get(index.domains,g,Set{String}())
-    if indexed && get(request,:direction,:above)==:above && !isempty(value.known)
+    if indexed && get(request,:direction,:above)==:above && !isempty(value.known) &&
+            value.definition==get(ASSOCIATION_VIEWS,value.axis,nothing) &&
+            !isnothing(dimension_comparator(value.definition,get(request,:mode,:default)))
         # Every known atom must be present in a fully enumerated superobject.
         # A partial or missing index is always checked by the fallback scan.
         lists = [get(index.postings,(g...,index.digest(x)),Set{String}()) for x in value.known]
@@ -295,7 +369,11 @@ function restore_orders(snapshot;digest=association_bucket)
     index = AssociationOrders(;digest)
     for r in data["rows"]
         p = r["value"]
-        val = OrderValue(Symbol(p["axis"]),p["domain"],String[p["known"]...],
+        d=get(p,"definition",nothing)
+        !isnothing(d) && d["name"]==p["axis"] || throw(ArgumentError("Missing association definition"))
+        definition=DimensionDefinition(Symbol(d["name"]),Symbol(d["role"]),d["unit"];
+            version=d["version"],comparison=Symbol(d["comparison"]))
+        val = OrderValue(definition,p["domain"],String[p["known"]...],
             isnothing(p["possible"]) ? nothing : String[p["possible"]...])
         revise_order!(index,r["id"],val,r["bindings"];reads=r["reads"],indexed=r["indexed"])
     end

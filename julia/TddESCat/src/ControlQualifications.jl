@@ -11,7 +11,28 @@ function active_control_grant(index,scope)
     entry=get(index.owners,scope,nothing)
     isnothing(entry) && return nothing
     r=entry.origin
-    return r.kind==:control_qualification && isnothing(r.withdrawal) && scope ∉ index.invalid ? r.grant : nothing
+    r.kind==:control_qualification && isnothing(r.withdrawal) && !isnothing(r.grant) &&
+        scope ∉ index.invalid || return nothing
+    # Check the sealed proof again on every ranking and dispatch. A missing
+    # dependency posting or reader after restore cannot confer permission.
+    g=r.grant
+    e=get(r,:authorization,nothing)
+    !isnothing(e) && g.scope==scope==e.scope && g.event==e.event && e.status==:supported &&
+        e.source_outside && !isempty(e.proof_paths) && g.proof==response_digest(e) &&
+        g.id==response_digest(Base.structdiff(g,(id=nothing,))) &&
+        r.proof_paths==[p.reads for p in e.proof_paths] || return nothing
+    function live(ref)
+        scope in get(index.readers,ref,()) || return false
+        startswith(ref,"action-object-read/") || return true
+        reader=get(index.owners,ref,nothing)
+        isnothing(reader) && return false
+        obj=reader.origin
+        return obj.kind==:action_object_interpretation_read && obj.event==g.event &&
+            obj.response_blob==g.response && obj.result=="supported" && !hasproperty(obj,:withdrawn_at) &&
+            ref=="action-object-read/"*semantic_hash([obj.event,obj.question,obj.unit,obj.version]) &&
+            obj.version in reader.reads && isdisjoint(reader.reads,index.invalid)
+    end
+    return dependency_proof_status(index,scope,entry,live)==:preserved ? g : nothing
 end
 
 function control_refutation(index,use)
@@ -353,10 +374,13 @@ end
 function withdraw_control_use!(index,scope,question,grant,evidence;changes,aliases=nothing)
     withdrawal=(;event=evidence.event,grant=grant.id,evidence=response_digest(evidence))
     entry=index.owners[scope]
-    owner=merge(entry.origin,(;grant,withdrawal))
+    # Keep the original authorization for audit. No path may continue to
+    # support an explicitly refuted use or any pending plans that depend on it.
+    owner=merge(Base.structdiff(entry.origin,(proof_paths=nothing,required_reads=nothing,)),(;grant,withdrawal))
     isnothing(aliases) || (owner=merge(owner,(;representative=question,aliases)))
     register_consumer!(index,scope,owner;
         reads=[entry.reads;evidence.event],watches=entry.watches)
+    revalidate_consumers!(index;withdrawn=(scope,grant.id))
     record_learning_change!(changes,evidence.event,"control_qualification",question,scope,
         :qualified,:withdrawn,withdrawal)
     return withdrawal
@@ -397,26 +421,21 @@ function evaluate_control_use(use,before,after,event,prior_sequence,confirmation
     return (;event=ref,use.scope,use.question,result,ports,status,group=origin,source_outside)
 end
 
-function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=nothing,training=use.training,
-                                 alternatives=())
+function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=nothing,training=use.training)
     ref=evidence.event
     live=use.grant
     d=use.definition
     admitted=rejection=withdrawal=nothing
-    if learn && isnothing(live) && !haskey(index.owners,use.scope) && evidence.status==:supported && evidence.source_outside
+    if learn && isnothing(live) && !haskey(index.owners,use.scope) && use.scope ∉ index.invalid &&
+            evidence.status==:supported && evidence.source_outside && !isempty(evidence.proof_paths)
         material=(;scope=use.scope,event=ref,before=use.before_ref,sequence=event["sequence"],group=evidence.group,
             response=event["response_blob"],proof=response_digest(evidence))
         admitted=(;material...,id=response_digest(material))
-        owner=(kind=:control_qualification,grant=admitted,withdrawal=nothing,
+        owner=(kind=:control_qualification,grant=admitted,withdrawal=nothing,authorization=deepcopy(evidence),
+            proof_paths=[copy(p.reads) for p in evidence.proof_paths],
             scene=get(get(d,:context,(;)),:scene,nothing))
         isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases)))
-        required=[ref;[p.definition_version for p in d.ports if p.kind==:effect];
-            [p.version for p in d.ports if p.kind==:endpoint]]
-        if !isempty(alternatives)
-            paths=unique([sort!(unique([required;source])) for source in alternatives])
-            owner=merge(owner,(proof_paths=paths,))
-        end
-        register_consumer!(index,use.scope,owner;reads=[required;training],watches=recheck_watches(d))
+        register_consumer!(index,use.scope,owner;watches=recheck_watches(d))
         record_learning_change!(changes,ref,"control_qualification",use.question,use.scope,
             :unqualified,:qualified,admitted)
     elseif learn && !haskey(index.owners,use.scope) && evidence.status==:refuted
@@ -424,7 +443,7 @@ function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=
         owner=(kind=:control_qualification,grant=nothing,withdrawal=rejection)
         isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases)))
         register_consumer!(index,use.scope,owner;reads=[ref;training])
-    elseif learn && !isnothing(live) && evidence.status==:refuted
+    elseif learn && !isnothing(live) && evidence.status==:refuted && isnothing(index.owners[use.scope].origin.withdrawal)
         withdrawal=withdraw_control_use!(index,use.scope,use.question,live,evidence;changes,aliases)
     end
     return (;evidence...,use.grant,admitted,rejection,withdrawal)
@@ -433,9 +452,9 @@ end
 function settle_control_use!(index,use,before,after,event,prior_sequence,confirmation_groups;
                              learning_changes=nothing,learn=true,options...)
     isnothing(use) && return nothing
-    use.grant==active_control_grant(index,use.scope) || error("Control qualification changed after dispatch")
-    evidence=evaluate_control_use(use,before,after,event,prior_sequence,confirmation_groups;options...)
-    return apply_control_evidence!(index,use,evidence,event;changes=learning_changes,learn)
+    primary=merge(use,(participation=:dispatch,))
+    return settle_control_uses!(index,[primary],before,after,event,prior_sequence,confirmation_groups;
+        learning_changes,learn,options...)[use.question]
 end
 
 # A role or phase reader is part of the frozen purpose. Recover its identity
@@ -487,20 +506,79 @@ function control_object_path(index,use,event,stability)
     return [r.version,id]
 end
 
-function control_source_outside(groups,ref,training,grant,aliases,stability)
-    outside_confirmation_sources(groups,ref,training) || return false
+"""A complete source proof covers every alias under a single isolation rule."""
+function control_source_paths(groups,ref,ordinary,replicas,boundaries,bases=ordinary)
+    length(ordinary)==length(replicas)==length(boundaries)==length(bases)>0 ||
+        throw(ArgumentError("Control proof has an incomplete audience"))
+    candidates=NamedTuple[]
+    for (mode,sources) in ((:ordinary,ordinary),(:replication,replicas))
+        if mode==:replication
+            all(k->!isnothing(k) && isnothing(confirmation_group(groups,k)),boundaries) || continue
+            all(i->!isnothing(replicas[i]) && issubset(ordinary[i],bases[i]) &&
+                sort([boundaries[i];replicas[i]])==bases[i],
+                eachindex(ordinary)) || continue
+        end
+        all(s->!isnothing(s) && !isempty(s) && outside_confirmation_sources(groups,ref,s),sources) || continue
+        push!(candidates,(;mode,sources))
+    end
+    return candidates
+end
+
+"""Build complete, independently checkable supports, never a union of partial proofs.
+
+All aliases must pass the same source test before any can witness the use.
+Only aliases with identical object obligations can replace one another.
+A spatial RESET remains a dependency of the prefix, never a motion sample.
+"""
+function control_proof_paths(index,rows,event,groups,stability)
+    ref=event["event_id"]
+    use=first(rows).use
+    grant=use.grant
+    result=NamedTuple[]
+    objects=[control_object_path(index,r.use,event,stability) for r in rows]
+    any(isnothing,objects) && return result
+    common=String[ref,use.before_ref,event["response_blob"]]
+    for p in use.definition.ports
+        push!(common,p.kind==:effect ? p.definition_version : p.version)
+    end
     if !isnothing(grant)
         confirmation_group(groups,grant.event)==grant.group &&
-            outside_confirmation_sources(groups,ref,(grant.event,)) || return false
+            outside_confirmation_sources(groups,ref,(grant.event,)) || return result
+        append!(common,(grant.event,grant.id))
     end
-    isnothing(stability) && return true
-    for row in stability.rows
-        row.question in aliases || continue
-        row.event==ref && row.group==confirmation_group(groups,ref) ||
-            error("Stale action-object evidence for control")
-        row.source_outside && row.result=="supported" || return false
+    if !isnothing(stability)
+        for row in stability.rows
+            any(r->r.use.question==row.question,rows) || continue
+            row.event==ref && row.group==confirmation_group(groups,ref) ||
+                error("Stale action-object evidence for control")
+            row.source_outside && row.result=="supported" && isempty(row.missing) || return result
+        end
     end
-    return true
+    if any(r->get(r.use,:object_requirement,nothing)!=get(use,:object_requirement,nothing),rows)
+        append!(common,Iterators.flatten(objects))
+    end
+    ordinary=[r.use.training for r in rows]
+    bases=[get(r.use,:replication_basis,r.use.training) for r in rows]
+    replicas=[replicated_motion_sources(r.use) for r in rows]
+    boundaries=[isnothing(replicas[i]) ? nothing : r.use.replication.boundary for (i,r) in enumerate(rows)]
+    for (;mode,sources) in control_source_paths(groups,ref,ordinary,replicas,boundaries,bases)
+        for (i,r) in enumerate(rows)
+            u=r.use
+            replication=mode==:replication ? response_digest(u.replication) : nothing
+            # Keep the complete original prefix even when only ordinary pairs
+            # contribute to source independence. Confirmations have one origin.
+            training=mode==:ordinary ? ordinary[i] : bases[i]
+            reads=String[common;training;objects[i];confirmation_group(groups,ref)]
+            append!(reads,(confirmation_group(groups,k) for k in sources[i]))
+            isnothing(replication) || push!(reads,replication)
+            sort!(unique!(reads))
+            # Revocation after dispatch must not rewrite a frozen adoption.
+            # Replaying the issuing event also must not re-grant it.
+            isnothing(grant) && !r.replay && !isdisjoint(reads,index.invalid) && continue
+            push!(result,(;mode,u.question,sources=sort!(collect(String,sources[i])),replication,reads))
+        end
+    end
+    return result
 end
 
 function settle_control_uses!(index,uses,before,after,event,prior_sequence,groups;
@@ -513,7 +591,11 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
         previous=isnothing(owner) ? nothing : owner.origin
         ref=event["event_id"]
         replay=!isnothing(previous) && any(r->!isnothing(r) && r.event==ref,(previous.grant,previous.withdrawal))
-        (replay || use.grant==active_control_grant(index,use.scope)) || error("Control qualification changed after dispatch")
+        # A late withdrawal blocks future dispatches. It cannot change what
+        # was frozen for an already issued command.
+        issued=!isnothing(previous) && previous.grant==use.grant && !isnothing(use.grant)
+        (replay || issued || use.grant==active_control_grant(index,use.scope)) ||
+            error("Control qualification changed after dispatch")
         evidence=evaluate_control_use(use,before,after,event,prior_sequence,groups;options...)
         if hasproperty(use,:replication)
             evidence=merge(evidence,(replication_proof=isnothing(use.replication) ? nothing : response_digest(use.replication),))
@@ -527,22 +609,12 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
         primary=rows[something(selected,1)]
         aliases=[r.use.question for r in rows]
         training=sort!(unique([ref for r in rows for ref in r.use.training]))
-        outside=control_source_outside(groups,event["event_id"],training,primary.use.grant,aliases,stability)
-        if !outside && all(r->!isnothing(get(r.use,:replication,nothing)),rows)
-            # Keep the original plan as a dependency. The fallback must reproduce
-            # the entire frozen target for every alias from ordinary pairs alone.
-            outside=all(rows) do r
-                sources=replicated_motion_sources(r.use)
-                isnothing(confirmation_group(groups,r.use.replication.boundary)) &&
-                    control_source_outside(groups,event["event_id"],sources,r.use.grant,aliases,stability)
-            end
-        end
-        object_paths=[control_object_path(index,r.use,event,stability) for r in rows]
-        outside &= all(!isnothing,object_paths)
-        alternatives=[union(r.use.training,something(path,String[])) for (r,path) in zip(rows,object_paths)]
         compatible=all(r->r.use.definition==primary.use.definition && r.use.ports==primary.use.ports &&
-            r.evidence.result==primary.evidence.result && r.evidence.ports==primary.evidence.ports,rows)
-        evidence=merge(primary.evidence,(;source_outside=outside))
+            r.use.grant==primary.use.grant && r.evidence.result==primary.evidence.result &&
+            r.evidence.ports==primary.evidence.ports,rows)
+        proof_paths=compatible ? control_proof_paths(index,rows,event,groups,stability) : NamedTuple[]
+        outside=!isempty(proof_paths)
+        evidence=merge(primary.evidence,(;source_outside=outside,proof_paths))
         change=if primary.replay
             previous=primary.previous
             previous.representative==primary.use.question && previous.aliases==aliases || error("Control aliases changed on recovery")
@@ -557,17 +629,18 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
                 withdrawal=isnothing(previous.grant) ? nothing : revoke)
         else
             apply_control_evidence!(index,primary.use,evidence,event;changes=learning_changes,
-                learn=learn && compatible,aliases,training,alternatives)
+                learn=learn && compatible,aliases,training)
         end
         changed=something(change.admitted,change.rejection,change.withdrawal,(;))
         change_ref=isempty(changed) ? nothing : response_digest(changed)
         for r in rows
             own=r.use.question==primary.use.question
-            reported=(;r.evidence...,r.use.grant,source_outside=outside,aliases,representative=primary.use.question,
+            measured=merge(r.evidence,(;source_outside=outside,proof_paths))
+            reported=(;measured...,r.use.grant,aliases,representative=primary.use.question,
                 r.use.participation,qualification_change_ref=change_ref,scope_conflict=!compatible,
                 admitted=own ? change.admitted : nothing,rejection=own ? change.rejection : nothing,
                 withdrawal=own ? change.withdrawal : nothing)
-            results[r.use.question]=merge(reported,(evidence_ref=response_digest(merge(r.evidence,(;source_outside=outside))),))
+            results[r.use.question]=merge(reported,(evidence_ref=response_digest(measured),))
         end
     end
     return results

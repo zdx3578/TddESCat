@@ -1,5 +1,23 @@
 abstract type ConceptTerm end
 
+"""A versioned reading signature. Bindings, observed values and permitted uses
+belong to a particular invocation, never to the reusable signature.
+"""
+struct DimensionDefinition
+    name::Symbol
+    role::Symbol
+    unit::String
+    version::Int
+    comparison::Symbol
+    function DimensionDefinition(name,role,unit;version=1,comparison=:none)
+        positive_integer(version) && !isempty(unit) || throw(ArgumentError("Invalid dimension signature"))
+        new(name,role,unit,version,comparison)
+    end
+end
+
+dimension_material(d::DimensionDefinition) = (name=String(d.name),role=String(d.role),unit=d.unit,
+    version=d.version,comparison=String(d.comparison))
+
 struct Literal <: ConceptTerm
     sort::String
     value::Union{Int,String}

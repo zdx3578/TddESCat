@@ -16,8 +16,23 @@ function track_reads!(index::DependencyIndex,consumer,reads)
     return consumer
 end
 
-function invalidate_dependents!(index::DependencyIndex,changed)
-    queue = collect(String,changed)
+"""Quarantine lost proofs and affected negative reads before their owners can retry.
+
+Withdrawn refs include superseded versions and narrowed scopes. A new tuple
+can contradict a negative range read without retiring the underlying table.
+Interest postings are for scheduling only and never revoke a proof.
+"""
+function revalidate_consumers!(index::DependencyIndex;withdrawn=(),updates=())
+    queue = collect(String,withdrawn)
+    pending = Set{String}()
+    preserved = Set{String}()
+    if !isempty(updates)
+        for hit in affected_by(index;updates)
+            any(c->c.kind==:range,hit.causes) || continue
+            push!(pending,hit.id)
+            push!(queue,hit.id)
+        end
+    end
     seen = Set{String}()
     while !isempty(queue)
         ref = pop!(queue)
@@ -29,16 +44,21 @@ function invalidate_dependents!(index::DependencyIndex,changed)
             paths=isnothing(owner) ? () : get(owner.origin,:proof_paths,())
             # Each path is a complete conjunction. A separate direct read
             # outside these paths remains mandatory for this consumer.
-            if any(path->ref in path,paths) &&
+            if !isempty(paths) && ref ∉ get(owner.origin,:required_reads,()) &&
+                    any(path->ref in path,paths) &&
                     any(path->isdisjoint(path,seen) && isdisjoint(path,index.invalid),paths)
+                push!(preserved,id)
                 continue
             end
             push!(queue,id)
         end
     end
     union!(index.invalid,seen)
-    return sort!(collect(seen))
+    setdiff!(preserved,index.invalid)
+    return (;isolated=sort!(collect(seen)),preserved=sort!(collect(preserved)),recheck=sort!(collect(pending)))
 end
+
+invalidate_dependents!(index::DependencyIndex,changed)=revalidate_consumers!(index;withdrawn=changed).isolated
 
 """A watch names its exact relation or typed interface and its bound columns."""
 function watch_keys(watch)
@@ -75,10 +95,19 @@ function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=Str
     paths=get(origin,:proof_paths,())
     if !isempty(paths)
         any(isempty,paths) && throw(ArgumentError("Empty alternative proof"))
-        reads=union(String[reads...],Iterators.flatten(paths))
+        required=sort!(unique(String[reads...;proofs...]))
+        origin=merge(origin,(required_reads=required,))
+        reads=union(required,Iterators.flatten(paths))
     end
     entry=(;origin,reads=sort!(unique(String[reads...])),watches=unique(collect(NamedTuple,watches)),
         proofs=sort!(unique(String[proofs...])))
+    # Re-registering an old owner is not fresh evidence. In particular,
+    # checkpoint recovery cannot resurrect an already withdrawn permission.
+    if !isempty(paths)
+        get(index.owners,id,nothing)==entry && return id
+        isdisjoint(origin.required_reads,index.invalid) && any(path->isdisjoint(path,index.invalid),paths) ||
+            throw(ArgumentError("No complete live proof for consumer"))
+    end
     delete!(index.invalid,id)
     get(index.owners,id,nothing)==entry && return id
     isnothing(receipt_columns) || (entry=freeze_effect_reader(entry,receipt_columns))
@@ -107,7 +136,9 @@ function dependency_proof_status(index,id,record,proof_live)
         votes=map(vote,record.proofs)
         return any(isequal(false),votes) ? :withdrawn : all(isequal(true),votes) ? :preserved : :recheck
     end
-    required=setdiff(union(record.reads,record.proofs),Iterators.flatten(paths))
+    required=get(record.origin,:required_reads) do
+        setdiff(union(record.reads,record.proofs),Iterators.flatten(paths))
+    end
     common=map(vote,required)
     any(isequal(false),common) && return :withdrawn
     pending=false

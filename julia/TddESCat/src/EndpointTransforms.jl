@@ -110,8 +110,10 @@ end
 
 function slot_variable(ports,destination,phase)
     p=ports[destination]
-    length(p.sources)==1 || return nothing
-    return ("slot",ports[only(p.sources)].box,p.box,phase<0 ? "final" : "indexed",phase)
+    length(p.sources)==1 && !isnothing(p.expected) || return nothing
+    # Explanations can read different sources and predict the same public
+    # variable. Keep the source on each operand, not in the comparison key.
+    return ("slot",p.box,phase<0 ? "final" : "indexed",phase)
 end
 
 pixel_variable(x,y,phase) = ("pixel_color",x,y,phase<0 ? "final" : "indexed",phase)
@@ -131,8 +133,7 @@ end
 
 function read_endpoint_variable(variable,before,after)
     if first(variable)=="slot"
-        _,source,target=variable
-        haskey(before.rectangles,source) || return nothing
+        target=variable[2]
         color=get(after.rectangles,target,nothing)
         return isnothing(color) ? nothing : Int(color)
     end
@@ -207,7 +208,9 @@ struct SlotTransfer <: EndpointTransform
     boxes::Vector{EndpointBox}
     source::Vector{Int}
     target::Vector{Int}
+    program::Union{Nothing,NamedTuple}
 end
+SlotTransfer(boxes,source,target)=SlotTransfer(boxes,source,target,nothing)
 
 function slot_rebindings(rule::SlotTransfer,view,origin)
     isempty(rule.boxes) && return NamedTuple[]
@@ -222,20 +225,25 @@ function slot_rebindings(rule::SlotTransfer,view,origin)
         offset = (bound[1]-reference[1],bound[2]-reference[2])
         boxes = [offset_box(box,offset) for box in rule.boxes]
         all(box->haskey(view.rectangles,offset_box(box,origin)),boxes) || continue
-        transformed = SlotTransfer(boxes,rule.source,rule.target)
+        transformed = SlotTransfer(boxes,rule.source,rule.target,rule.program)
         push!(result,(rule=transformed,shift=0,binding=(boxes,rule.source,rule.target)))
     end
     return result
 end
 
 function endpoint_input(rule::SlotTransfer,view,origin)
-    return [get(view.rectangles,offset_box(relative,origin),nothing) for relative in rule.boxes]
+    input=[get(view.rectangles,offset_box(relative,origin),nothing) for relative in rule.boxes]
+    !isnothing(rule.program) && any(isnothing,input) && return nothing
+    return input
 end
 
 # Intersect source/destination color histories. A bijection exists exactly when
 # every class has equal multiplicity on the two sides. No assignment is guessed.
 function refine_endpoint(rule::SlotTransfer,input,output)
     (any(isnothing,input) || any(isnothing,output)) && return rule
+    if !isnothing(rule.program)
+        return input[rule.target]==output ? rule : nothing
+    end
     labels = Dict{Tuple{Int,UInt8},Int}()
     classify(classes,colors) = [get!(() -> length(labels)+1,labels,(k,c)) for (k,c) in zip(classes,colors)]
     source = classify(rule.source,input)
@@ -246,6 +254,11 @@ function refine_endpoint(rule::SlotTransfer,input,output)
 end
 
 function endpoint_expectation(rule::SlotTransfer,input,view,origin)
+    if !isnothing(rule.program)
+        mapping=landmark_sources(slot_neighbors(rule.boxes),rule.program)
+        mapping==rule.target && rule.source==collect(eachindex(input)) ||
+            error("Slot program lost its public landmark binding")
+    end
     ports = map(eachindex(rule.boxes)) do i
         sources = findall(==(rule.target[i]),rule.source)
         choices = unique(input[sources])
@@ -289,6 +302,13 @@ function slot_examples(before,after,origin)
         initial = ones(Int,length(boxes))
         rule = SlotTransfer(relative,initial,initial)
         push!(examples,(;rule,input,output,identity=("slots",relative)))
+        # Keep the open correspondence above even if the finite relation
+        # layer has a unique fit or ran out of work.
+        allunique(input) && continue
+        for candidate in synthesize_slot_programs(relative,input,output).rules
+            push!(examples,(;rule=candidate,input,output,
+                identity=("slot-program",relative,candidate.program)))
+        end
     end
     return examples
 end
@@ -323,6 +343,8 @@ function support_selector(kind;dx=0,dy=0,shape="")
     return (;kind,dx,dy,shape)
 end
 
+include("EffectSynthesis.jl")
+
 function support_role_selector(ref,role,template)
     if hasproperty(role,:members)
         return merge(support_selector("partition_member";shape=template),(;ref,role.members,role.witness))
@@ -341,7 +363,9 @@ function support_selection(rule,view,origin)
             continue
         end
         atom = Set{Pixel}()
-        if term.kind=="coordinate"
+        if term.kind=="relative_image"
+            atom = relative_support_image(view,rule,term)
+        elseif term.kind=="coordinate"
             x,y = origin .+ (term.dx,term.dy)
             checkbounds(Bool,view.frame,y+1,x+1) && view.frame[y+1,x+1]==rule.input_color &&
                 push!(atom,(x,y))
@@ -479,8 +503,7 @@ mutable struct SupportFrontier
     position::BigInt
 end
 
-function support_frontiers(before,after,trigger,phase,origin,event,previous,context;
-        language=nothing,reopening=false,residuals=(),edits=nothing)
+function support_changes(before,after,edits)
     changes = Dict{Tuple{Int,Int},Vector{Pixel}}()
     if isnothing(edits)
         for j in CartesianIndices(before.frame)
@@ -495,6 +518,11 @@ function support_frontiers(before,after,trigger,phase,origin,event,previous,cont
             push!(get!(Vector{Pixel},changes,(l,r)),(x,y))
         end
     end
+    return changes
+end
+
+function support_frontiers(before,after,trigger,phase,origin,event,previous,context;
+        language=nothing,reopening=false,residuals=(),edits=nothing,changes=support_changes(before,after,edits))
     result = SupportFrontier[]
     populations = Dict{Int,Int}()
     for g in before.groups

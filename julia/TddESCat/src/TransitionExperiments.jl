@@ -208,8 +208,18 @@ function queue_supports!(memory,before,after,trigger,phase,origin,event,previous
     for problem in residuals
         memory.residual_problems[problem.id]=problem
     end
-    batch = aligned && before.frame!=after.frame ? support_frontiers(before,after,trigger,phase,origin,event,previous,context;
-        language=memory.role_language,residuals,edits) : SupportFrontier[]
+    batch = if aligned && before.frame!=after.frame
+        changes=support_changes(before,after,edits)
+        layer=synthesize_effect_programs(before,after,changes;residuals)
+        # These are competing hypotheses, not proofs. Keep the full residual
+        # for the ordinary generator even when the source fit was exact.
+        isempty(layer.rules) || push!(memory.support_relations.pairs,
+            (;scope=(trigger,phase),images=layer.rules,source=event))
+        support_frontiers(before,after,trigger,phase,origin,event,previous,context;
+            language=memory.role_language,residuals,edits,changes)
+    else
+        SupportFrontier[]
+    end
     changed_forms = Set(a.shape for frontier in batch for a in frontier.atoms if a.kind=="shape")
     row = (;previous,context,origin,before=before.frame,after=after.frame,
         residuals=[p.id for p in residuals],condition_before,edits,aligned,changed_forms)
@@ -262,7 +272,13 @@ end
 
 function next_support_relation!(memory,ground)
     search=memory.support_relations
-    if !isempty(search.pairs) && hasproperty(first(search.pairs),:refinement)
+    if isempty(search.offers) && hasproperty(first(search.pairs),:images)
+        task=popfirst!(search.pairs)
+        trigger,phase=task.scope
+        for rule in task.images
+            push!(search.offers,(;rule,trigger,phase,task.source,proof=nothing))
+        end
+    elseif !isempty(search.pairs) && hasproperty(first(search.pairs),:refinement)
         task=popfirst!(search.pairs)
         trigger,phase=task.scope
         bank=memory.support_observations[task.scope]
@@ -374,7 +390,7 @@ function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
                 next=compile_support_offer(next,registry)
             end
             (;rule,trigger,source,proof)=next
-            phase=proof.phase
+            phase=isnothing(proof) ? next.phase : proof.phase
         elseif !isempty(memory.role_reopen) && (memory.role_turn || isempty(memory.support_queue) && isempty(memory.joint_frontier))
             pending=popfirst!(memory.role_reopen)
             scope,source=pending.scope,pending.source
@@ -913,7 +929,11 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
             candidate.supported && (!candidate.restricted && isnothing(transfer) ||
                 signature in candidate.checked && !isnothing(local_witness))
         end
-        supported_here=!support_question && joint_applicable && numeric_applicability==proven &&
+        # A landmark hypothesis predicts color, not object identity. The
+        # unrestricted slot learner retains sole authority to give a uniquely
+        # resolved correspondence to control.
+        hypothetical=rule isa SlotTransfer && !isnothing(rule.program)
+        supported_here=!hypothetical && !support_question && joint_applicable && numeric_applicability==proven &&
             (residual_covers_prediction || local_confirmation || general_support)
         trial=(;key,version,signature,expected,contrast,scope,reads,clauses,transfer,supported_here,numeric_applicability,
             edge=rule isa EdgeTransform ? rule.edge : 0)
@@ -922,6 +942,7 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
         isnothing(validation) || (trial=merge(trial,(support_validation=validation,)))
         isnothing(condition_proof) || (trial=merge(trial,(;condition_proof)))
         rule isa SlotTransfer && (trial=merge(trial,(;slots,joint_applicable)))
+        hypothetical && (trial=merge(trial,(slot_program=rule.program,)))
         if isempty(residual_origins)
             push!(trials,trial)
         else
@@ -1118,6 +1139,7 @@ end
 
 function endpoint_port_qualified(trial,port)
     port.independent && !isnothing(port.expected) || return false
+    hasproperty(trial,:slot_program) && return false
     slot=endpoint_slot(trial,port)
     evidence=isnothing(slot) ? nothing : slot.evidence
     return isnothing(evidence) ? trial.supported_here : evidence.status==:supported

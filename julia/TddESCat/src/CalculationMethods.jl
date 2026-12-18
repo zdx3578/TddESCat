@@ -42,6 +42,8 @@ function calculation_methods()
     catalog=compute_capabilities()
     register_capability!(catalog,:mixed_identity_schedule,:identity_schedule,(:shape,:prior,:required),
         mixed_identity_schedule,verify_identity_schedule;kind=:improvement_method)
+    register_capability!(catalog,:check_count_delivery,:identity_settlement,(:physical,:observed),
+        count_delivery,verify_count_delivery)
     register_capability!(catalog,:pair_by_independent_groups,:source_pair,(:left,:right),
         first_disjoint_pair,check_pair)
     register_capability!(catalog,:order_pending_checks,:check_order,(:pending,),priority_checks,

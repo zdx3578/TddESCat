@@ -1,0 +1,355 @@
+# First-instruction questions share one binding pass per concrete command.
+# The batch is private to one proposed dispatch. Only confirmed decisions
+# advance the agenda, so a withdrawn choice cannot consume a wake-up.
+function query_batch(before,obs,context,transfer)
+    return (;before,level=obs.levels_completed,context,transfer,
+        cache=Dict{PublicActionKey,NamedTuple}(),attempts=Dict{String,NamedTuple}(),
+        readers=Dict{String,NamedTuple}())
+end
+
+function query_relation_tests(agenda,context,obs,decision,action,meters)
+    batch=get(decision,:query_batch,nothing)
+    function bind()
+        rejected=NamedTuple[]
+        tests=prepare_relation_tests(agenda,context,obs,decision.groups,action;meters,
+            condition_view=get(decision,:condition_view,nothing),
+            rejections=isnothing(batch) ? nothing : rejected)
+        return (;tests,rejected)
+    end
+    isnothing(batch) && return bind()
+    batch.context==context || error("Binding outside current query context")
+    return get!(bind,batch.cache,action_key(action))
+end
+
+function query_route(reason)
+    reason=="ready" && return ("policy","binding_or_version_change")
+    reason=="missing_target_producer" && return ("effect_discovery","local_producer")
+    reason in ("competing_measurement_successors","unresolved_joint_output","competing_channels") &&
+        return ("measurement","new_reading_or_expression")
+    reason=="action_unavailable" && return ("frontier","menu_change")
+    reason in ("local_counterexample","observed_failure") && return ("revision","scope_change")
+    return ("role_binding","role_or_condition_change")
+end
+
+# A partial reader is a test of a public consequence only. It supplies
+# neither a joint prediction nor a qualification for the blocked policy.
+function query_readers!(batch,rule,result,action,frame)
+    readers=String[]
+    result.truth==disproven && return readers
+    for (i,f) in enumerate(result.fragments)
+        isnothing(f) && continue
+        probe=if f.family==:translation && !isnothing(f.expected) && f.expected!=(0,0) &&
+                !hasproperty(f,:entry_alternatives) && visible_support(frame,f.basis)
+            x,y=f.expected
+            target=[(a+x,b+y,c) for (a,b,c) in f.basis]
+            # Test the observable contrast between displacement and persistence.
+            # An already occupied or clipped target cannot separate them.
+            all(c->checkbounds(Bool,frame,c[2]+1,c[1]+1),target) && !visible_support(frame,target) || continue
+            (;kind="support",source=f.basis,target)
+        elseif f.family in (:measurement,:count) && hasproperty(f,:images)
+            alternatives=[(;definition=semantic_hash([f.instance,v.expression]),v.value)
+                for v in f.images if v.applicable==proven && !isnothing(v.value)]
+            length(unique(p.value for p in alternatives))>=2 || continue
+            (;kind="value",binding=numeric_read_contract(rule.effects[i],f;value_only=true),alternatives)
+        else
+            continue
+        end
+        id=response_digest((;batch.before,action,probe))
+        get!(batch.readers,id,(;id,action,probe))
+        push!(readers,id)
+    end
+    return unique!(readers)
+end
+
+function query_binding!(agenda,obs,decision,meters,action,sought)
+    batch=decision.query_batch
+    key=action_key(action)
+    if observed_failure(agenda,batch.context,key,agenda.previous)
+        return (;action,reason="observed_failure",producers=String[],reads=String[],rejections=(),readers=String[])
+    end
+    profile=if key[1]==6
+        support=point_component(decision.groups,key[2:3])
+        isnothing(support) ? nothing : click_profile(support,key[2:3])
+    else
+        primitive_profile(first(key))
+    end
+    producers=sort!([id for id in get(agenda.by_action,profile,String[])
+        if isempty(sought) || agenda.producers[id].relations==sought])
+    reads=String[]
+    for id in producers
+        p=agenda.producers[id]
+        for i in Iterators.flatten((p.support,p.refuted))
+            append!(reads,relation_refs(agenda.samples[i]))
+        end
+    end
+    readers=String[]
+    rejections=NamedTuple[]
+    reason="missing_target_producer"
+    if !isempty(producers)
+        bound=query_relation_tests(agenda,batch.context,obs,decision,action,meters)
+        for r in bound.rejected
+            r.key in producers || continue
+            evidence=if !isnothing(r.result)
+                e=joint_dimension_evidence(r.rule,r.result,action;before_ref=batch.before)
+                append!(reads,e.reads)
+                if r.reason in ("competing_measurement_successors","unresolved_joint_output")
+                    append!(readers,query_readers!(batch,r.rule,r.result,action,last(obs.frames)))
+                end
+                e
+            end
+            isnothing(r.condition) || append!(reads,r.condition.reads)
+            push!(rejections,(;r.key,scope=string(r.scope),r.reason,r.condition,evidence))
+        end
+        relevant=filter(t->t.key in producers,bound.tests)
+        for t in relevant
+            append!(reads,t.reads)
+        end
+        reason=if isempty(relevant)
+            isempty(rejections) ? "unbound_producer" : first(rejections).reason
+        elseif !allequal(t.expected for t in bound.tests)
+            "competing_channels"
+        elseif all(t->t.scope==:unverified,relevant)
+            "unverified_binding"
+        else
+            "ready"
+        end
+    end
+    return (;action,reason,producers,reads=sort!(unique!(reads)),rejections,readers=sort!(unique!(readers)))
+end
+
+function register_blocked_query!(agenda,batch,request,consumer,bindings,reason)
+    id=semantic_hash(request)
+    current=get(batch.attempts,id,nothing)
+    if !isnothing(current)
+        consumer in current.consumers || push!(current.consumers,consumer)
+        return current
+    end
+    prior=get(agenda.query_heads,id,nothing)
+    owner,wake=query_route(reason)
+    version=response_digest((;batch.context,bindings,reason))
+    attempt=isnothing(prior) ? 1 : prior.attempt+1
+    previous=isnothing(prior) ? nothing : prior.before
+    change=isnothing(prior) ? "first" : prior.reason!=reason ? "blocker_changed" :
+        prior.version!=version ? "inputs_changed" : "unchanged"
+    # Carry one outstanding opportunity across competing duties. A new
+    # command is eligible only after a missing producer has actually appeared.
+    pending_since=if reason!="ready"
+        previous_gap=isnothing(prior) ? nothing : prior.pending_since
+        isnothing(previous_gap) && reason=="missing_target_producer" ? batch.before : previous_gap
+    end
+    row=(;id,request,batch.before,attempt,previous,change,version,reason,owner,wake,pending_since,bindings,
+        consumers=NamedTuple[consumer])
+    batch.attempts[id]=row
+    return row
+end
+
+function waiting_policy_scopes(agenda,level)
+    return Set(c.scope for head in values(agenda.query_heads)
+        if head.level==level && head.reason!="ready" for c in head.consumers if hasproperty(c,:scope))
+end
+
+function register_first_guard!(agenda,batch,policy,status)
+    request=(;use="first_guard",batch.level,policy.definition,window="final")
+    consumer=(;policy.definition,policy.publication,scope=policy.body["scope"])
+    reason=status in (:task,:stopped) ? "ready" : string(status)
+    if reason!="ready" || haskey(agenda.query_heads,semantic_hash(request))
+        register_blocked_query!(agenda,batch,request,consumer,NamedTuple[],reason)
+    end
+end
+
+function register_first_instruction!(agenda,obs,decision,meters,next,proposal)
+    batch=decision.query_batch
+    instruction=next.instruction
+    layout=instruction.node["layout"]
+    policy=next.cursor.policy
+    consumer=(;policy.definition,policy.publication,scope=policy.body["scope"])
+    # Training-dependent preconditions and lookback can turn the same
+    # low-level binding into different policy eligibility decisions.
+    qualification=semantic_hash((;policy.training,next.cursor.max_lookback))
+    request=(;use="first_instruction",batch.level,layout,instruction.shared,qualification,
+        outputs=get(instruction,:required_outputs,()),preparations=get(instruction,:preparations,()),window="final")
+    existing=get(batch.attempts,semantic_hash(request),nothing)
+    if !isnothing(existing)
+        consumer in existing.consumers || push!(existing.consumers,consumer)
+        return
+    end
+    id=layout["id"]
+    bindings=NamedTuple[]
+    if id in obs.available_actions && !get(layout,"wait",false) && !isempty(get(layout,"relations",()))
+        for row in decision.ranked
+            row.action["id"]==id || continue
+            if id==6
+                point=action_key(row.action)[2:3]
+                support=point_component(decision.groups,point)
+                !isnothing(support) && click_profile(support,point)==layout["role"] || continue
+            end
+            push!(bindings,query_binding!(agenda,obs,decision,meters,row.action,layout["relations"]))
+        end
+    end
+    reason=!isnothing(proposal) ? "ready" : id ∉ obs.available_actions ? "action_unavailable" :
+        isempty(bindings) ? "unbound_first_task" : any(b->b.reason=="ready",bindings) ?
+        "policy_constraints" : first(bindings).reason
+    register_blocked_query!(agenda,batch,request,consumer,bindings,reason)
+end
+
+# Detect a repeated test by what it would measure. A new prefix alone
+# does not change the alternatives, but a new producer or projection does.
+function query_trial_key(context,binding,readers)
+    probes=sort!([response_digest(readers[id].probe) for id in binding.readers])
+    return semantic_hash((;context,binding.action,binding.producers,binding.reason,probes))
+end
+
+function query_experiments!(agenda,obs,decision,meters)
+    batch=decision.query_batch
+    # Before the first policy publication, ask for an independently readable
+    # local producer for each primitive. A click needs its concrete role above.
+    if !batch.transfer
+        for row in decision.ranked
+            id=row.action["id"]
+            1<=id<=5 && id in obs.available_actions || continue
+            binding=query_binding!(agenda,obs,decision,meters,row.action,())
+            request=(;use="local_effect",batch.level,action=row.action,window="final")
+            register_blocked_query!(agenda,batch,request,(owner="relation",),[binding],binding.reason)
+        end
+    end
+    # Collapse multiple requests into a single vote per command.
+    plans=Dict{PublicActionKey,NamedTuple}()
+    for id in sort!(collect(keys(batch.attempts)))
+        row=batch.attempts[id]
+        row.reason=="ready" && continue
+        for b in row.bindings
+            command=action_key(b.action)
+            command[1] in (0,7) && continue
+            discovery=b.reason=="missing_target_producer" && row.request.use=="first_instruction"
+            discovery || !isempty(b.readers) || continue
+            prior=get(agenda.query_heads,id,nothing)
+            !isnothing(prior) && query_trial_key(batch.context,b,batch.readers) in prior.tested && continue
+            plan=get!(plans,command,(;b.action,requests=String[],readers=String[],reads=String[],reopened=String[]))
+            !isempty(b.readers) && !isnothing(row.pending_since) && push!(plan.reopened,id)
+            push!(plan.requests,id)
+            union!(plan.readers,b.readers)
+            union!(plan.reads,b.reads)
+        end
+    end
+    return [(;p.action,intent=:probe_blocked_query,tests=NamedTuple[],reads=sort!(p.reads),
+        obligation=(;scope=semantic_hash(p.requests),p.requests,p.reopened,readers=sort!(p.readers),before=batch.before))
+        for p in (plans[k] for k in sort!(collect(keys(plans))))]
+end
+
+function freeze_query_batch(batch,arbitration)
+    attempts=[batch.attempts[id] for id in sort!(collect(keys(batch.attempts)))]
+    proposals=NamedTuple[]
+    for p in arbitration.candidates
+        p.source==:relation && p.reason=="probe_blocked_query" || continue
+        p.control && error("A blocked instruction cannot grant control")
+        o=last(p.subject)
+        served=p.question in arbitration.served && p.action==arbitration.choice.action
+        push!(proposals,(;p.question,p.action,o.requests,o.readers,served,selected=p.question==arbitration.choice.question))
+    end
+    without=arbitration.without_query
+    return (;batch.before,batch.context,batch.transfer,attempts,proposals,
+        readers=[batch.readers[k] for k in sort!(collect(keys(batch.readers)))],
+        without=(;without.action,without.question),changed=arbitration.choice.action!=without.action)
+end
+
+function read_query_probe(probe,before,after,groups,after_groups,boundary)
+    boundary.history==:continuous || return (;status="interrupted",value=nothing,excluded=String[])
+    if probe.kind=="support"
+        visible_support(before,probe.source) && !visible_support(before,probe.target) ||
+            error("Changed public support probe")
+        original=visible_support(after,probe.source)
+        moved=visible_support(after,probe.target)
+        # Both or neither is evidence against the binary forecast. Do not
+        # guess which object has moved or score either as a success.
+        value=(;original,moved)
+        excluded=String[]
+        original && !moved || push!(excluded,"persistence")
+        moved && !original || push!(excluded,"displacement")
+        return (;status=original==moved ? "neither" : "separated",value,excluded)
+    end
+    probe.kind=="value" || error("Unknown blocked-query reader")
+    b=probe.binding
+    prior=frozen_numeric_value(b,before,groups)
+    value=prior==b.before ? frozen_numeric_value(b,after,after_groups) : nothing
+    isnothing(value) && return (;status="unread",value,excluded=String[])
+    excluded=sort!(unique(p.definition for p in probe.alternatives if p.value!=value))
+    hit=any(p->p.value==value,probe.alternatives)
+    return (;status=hit ? "separated" : "neither",value,excluded)
+end
+
+function query_observation_status(observations,acquired)
+    any(r->r.status=="separated",observations) && return :separated
+    any(r->r.status=="neither",observations) && return :neither
+    return isempty(observations) && acquired ? :producer_observed : :unresolved
+end
+
+function query_request_outcome(row,action,observations,producer)
+    b=only(b for b in row.bindings if b.action==action)
+    local_reads=filter(r->r.id in b.readers,observations)
+    required=get(get(row.request,:layout,Dict()),"relations",())
+    matching=!isnothing(producer) && any(p->isempty(required) || p.relations==required,
+        (producer,producer.domains...))
+    status=query_observation_status(local_reads,matching)
+    return (;row.id,readers=b.readers,status)
+end
+
+function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,after_groups,boundary,feedback)
+    frozen.before==event["before_ref"] && event["completion"]=="confirmed" &&
+        frozen.context==relation_context(before) || error("Stale query prefix")
+    ref=event["event_id"]
+    answers=Dict{String,NamedTuple}()
+    results=NamedTuple[]
+    readers=Dict(r.id=>r for r in frozen.readers)
+    attempts=Dict(row.id=>row for row in frozen.attempts)
+    served=Dict{String,NamedTuple}()
+    for p in frozen.proposals
+        p.served || continue
+        c=only(c for c in contracts if c.question==p.question)
+        c.action==p.action==event["action"] && c.reason=="probe_blocked_query" &&
+            last(c.subject).requests==p.requests && last(c.subject).readers==p.readers ||
+            error("Blocked-query observation changed after dispatch")
+        observations=map(p.readers) do id
+            reader=readers[id]
+            reader.action==p.action && response_digest((;frozen.before,p.action,reader.probe))==id ||
+                error("Stale probe binding")
+            result=read_query_probe(reader.probe,last(before.frames),last(after.frames),groups,after_groups,boundary)
+            (;id,result...)
+        end
+        producer=boundary.history==:continuous && !isnothing(feedback) ? feedback.producer : nothing
+        outcomes=[query_request_outcome(attempts[id],p.action,observations,producer) for id in p.requests]
+        for outcome in outcomes
+            haskey(served,outcome.id) && error("One query consumed twice")
+            served[outcome.id]=outcome
+        end
+        status=query_observation_status(observations,any(o->o.status==:producer_observed,outcomes))
+        answer=(;p.question,p.requests,observations,outcomes,status,event=ref)
+        push!(results,answer)
+        answers[p.question]=answer
+    end
+    for c in contracts
+        c.reason=="probe_blocked_query" && !haskey(answers,c.question) && error("Missing blocked-query answer")
+    end
+    for row in frozen.attempts
+        prior=get(agenda.query_heads,row.id,nothing)
+        if !isnothing(prior) && prior.event==ref
+            prior.before==row.before && prior.version==row.version || error("Conflicting repeated query")
+            continue
+        end
+        row.before==frozen.before && semantic_hash(row.request)==row.id &&
+            (isnothing(prior) ? row.attempt==1 && isnothing(row.previous) :
+                prior.before==row.previous && prior.attempt+1==row.attempt) ||
+            error("Lost blocked-query predecessor")
+        outcome=get(served,row.id,nothing)
+        answered=!isnothing(outcome) && outcome.status in (:separated,:neither)
+        tested=isnothing(prior) ? Set{String}() : prior.tested
+        if !isnothing(outcome) && boundary.history==:continuous
+            binding=only(b for b in row.bindings if b.action==event["action"])
+            push!(tested,query_trial_key(frozen.context,binding,readers))
+        end
+        pending_since=answered ? nothing : row.pending_since
+        agenda.query_heads[row.id]=(;row.before,row.attempt,row.version,row.reason,event=ref,
+            row.consumers,level=row.request.level,pending_since,tested)
+    end
+    boundary.history==:continuous || empty!(agenda.query_heads)
+    return (;answers,results)
+end

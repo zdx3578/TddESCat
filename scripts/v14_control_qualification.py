@@ -1113,7 +1113,14 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
     outcome=dict(event=ref,scope=scope,question=c["question"],result=result,ports=ports,
                  status=status,group=group,source_outside=outside)
     from scripts.v19_spatial_replication import checked_replication
-    outcome.update(checked_replication(use, decision.get("spatial_replication_version", 0), receipt))
+    replication_use=use
+    if decision.get("unified_cognition_version") == 1 and d["owner"] == "spatial":
+        from scripts.v21_control_paths import spatial_replication_basis
+        basis=spatial_replication_basis(use,receipt)
+        if basis!=use.get("replication_basis") or not set(basis)<=set(prediction["event_reads"]):
+            raise ValueError("Spatial replication lost an original pre-action predecessor")
+        replication_use=dict(use,training=basis)
+    outcome.update(checked_replication(replication_use, decision.get("spatial_replication_version", 0), receipt))
     verified=prior_verified and independently_read and ports_verified
     if evaluation is not None:
         if "successor" in t and use["participation"]=="dispatch":
@@ -1248,30 +1255,39 @@ def checked_control_uses(decision, check, prediction, event, prior, response, fa
     for scope, rows in scopes.items():
         use, evaluated, _ = next((r for r in rows if r[0]["participation"]=="dispatch"),rows[0])
         aliases=[r[0]["question"] for r in rows]
-        training=sorted({source for r in rows for source in r[0]["training"]})
-        outside=outside_confirmation_sources(groups,ref,training)
-        if isinstance(groups, ConfirmationGroups):
-            if not outside and all(u.get("replication") for u, _, _ in rows):
-                outside = all(groups.get(u["replication"]["boundary"]) is None
-                              and outside_confirmation_sources(groups, ref, u["replication"]["reads"])
-                              for u, _, _ in rows)
-            issued = use["grant"]
-            if issued is not None:
-                outside = (outside and groups.get(issued["event"]) == issued["group"]
-                           and outside_confirmation_sources(groups, ref, [issued["event"]]))
-            for reading in check["action_object_unit"]["stability"]["rows"]:
-                if reading["question"] in aliases:
-                    if reading["event"] != ref or reading["group"] != groups[ref]:
-                        raise ValueError("Stale action-object evidence for control")
-                    outside = outside and reading["source_outside"] and reading["result"] == "supported"
+        compatible=all(u["definition"]==use["definition"] and u["ports"]==use["ports"] and
+                       e["outcome"]["result"]==evaluated["outcome"]["result"] and
+                       e["outcome"]["ports"]==evaluated["outcome"]["ports"] for u,e,_row in rows)
         paths = []
         if decision.get("control_object_proof_version") == 1:
             paths = [object_control_path(contracts[q], check, event) for q in aliases]
-            outside = outside and None not in paths
-        evidence=dict(evaluated["outcome"],source_outside=outside)
-        compatible=all(u["definition"]==use["definition"] and u["ports"]==use["ports"] and
-                       e["outcome"]["result"]==evidence["result"] and e["outcome"]["ports"]==evidence["ports"]
-                       for u,e,_row in rows)
+        if decision.get("unified_cognition_version") == 1:
+            from scripts.v21_control_paths import control_proof_paths
+            proofs = control_proof_paths([u for u, _, _ in rows], paths, event, groups,
+                check["action_object_unit"]["stability"]["rows"]) if compatible else []
+            verdict = dict(source_outside=bool(proofs), proof_paths=proofs)
+            paths = [p["reads"] for p in proofs]
+        else:
+            # Reconstruct historical archives with their original source rule.
+            training=sorted({source for r in rows for source in r[0]["training"]})
+            outside=outside_confirmation_sources(groups,ref,training)
+            if isinstance(groups, ConfirmationGroups):
+                if not outside and all(u.get("replication") for u, _, _ in rows):
+                    outside = all(groups.get(u["replication"]["boundary"]) is None
+                                  and outside_confirmation_sources(groups, ref, u["replication"]["reads"])
+                                  for u, _, _ in rows)
+                issued = use["grant"]
+                if issued is not None:
+                    outside = (outside and groups.get(issued["event"]) == issued["group"]
+                               and outside_confirmation_sources(groups, ref, [issued["event"]]))
+                for reading in check["action_object_unit"]["stability"]["rows"]:
+                    if reading["question"] in aliases:
+                        if reading["event"] != ref or reading["group"] != groups[ref]:
+                            raise ValueError("Stale action-object evidence for control")
+                        outside = outside and reading["source_outside"] and reading["result"] == "supported"
+            verdict = dict(source_outside=outside and None not in paths)
+        evidence=dict(evaluated["outcome"],**verdict)
+        outside=verdict["source_outside"]
         old, grant=registry.get(scope),use["grant"]
         admitted=rejection=withdrawal=None
         verified=compatible and all(e["verified"] for _u,e,_row in rows)
@@ -1292,7 +1308,7 @@ def checked_control_uses(decision, check, prediction, event, prior, response, fa
         change=admitted or rejection or withdrawal
         for frozen_use, answer, actual in rows:
             representative=frozen_use["question"]==use["question"]
-            outcome=dict(answer["outcome"],source_outside=outside)
+            outcome=dict(answer["outcome"],**verdict)
             expected=dict(outcome, grant=grant, aliases=aliases, representative=use["question"],
                           participation=frozen_use["participation"], evidence_ref=digest(outcome),
                           qualification_change_ref=digest(change) if change else None, scope_conflict=not compatible,

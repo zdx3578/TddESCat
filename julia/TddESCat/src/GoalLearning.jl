@@ -39,7 +39,57 @@ end
 
 function learned_goal_record(goal)
     return (;relation=goal.relation, model=goal.model, scope=goal.scope, before=goal.before,
-        examples=goal.fit.samples, rules=goal.fit.rules, reads=goal.reads)
+        examples=goal.fit.samples, rules=goal.fit.rules, induction=goal.fit.induction, reads=goal.reads)
+end
+
+"""Score a previously frozen judgment only on an untrained, comparable entry.
+
+An unseen outcome in the same trajectory is a later prefix. It supplies no
+independent intervention or control authority. Keep the alternative predictions
+even when the consensus abstained.
+"""
+function check_progress_holdout(forecast,training,event,observed;exclusion=nothing)
+    reason = event in training ? :overlap : !isnothing(exclusion) ? exclusion :
+        observed ∉ (:progress,:enter_only) ? :unobserved : nothing
+    score(prediction) = !isnothing(reason) ? reason : prediction == :unknown ? :unresolved :
+        prediction == observed ? :supported : :refuted
+    return (;event,prediction=forecast.judgment,observed,status=score(forecast.judgment),
+        alternatives=[(;prediction,status=score(prediction)) for prediction in forecast.predictions],
+        comparable=isnothing(reason),independent_intervention=false)
+end
+
+function settle_progress_prediction(plan,before,after,sample;domain=CONTACT_DOMAIN)
+    p = plan.progress
+    first_ref,event = before.event["event_id"],after.event["event_id"]
+    a,b = before.observation,after.observation
+    advanced = b.levels_completed > a.levels_completed
+    forecast = progress_forecast(p.rules,progress_inputs(p.facts,p.action))
+    exclusion = if plan.selected_at != first_ref || after.event["before_ref"] != first_ref ||
+            contact_session(a) != contact_session(b) || a.state != "NOT_FINISHED" ||
+            b.full_reset === true || b.levels_completed < a.levels_completed ||
+            p.action ∉ 1:5 || b.action["id"] != p.action
+        :outside_window
+    elseif p.judgment != forecast.judgment || p.facts.previous_action != a.action["id"] ||
+            p.facts.domain_version != domain
+        :changed_prediction
+    elseif isnothing(sample)
+        :unobserved
+    elseif sample.before != first_ref || sample.event != event || sample.session != contact_session(a) ||
+            sample.level != a.levels_completed || sample.action != p.action || sample.site != plan.site ||
+            sample.field != plan.field || sample.point != plan.point || sample.context != plan.context ||
+            sample.facts.remaining != p.facts.remaining || sample.facts.domain_version != p.facts.domain_version ||
+            sample.facts.previous_action != p.facts.previous_action || sample.facts.domain_reads != p.facts.domain_reads ||
+            (sample.point,sample.site) ∉ sample.facts.remaining
+        :changed_binding
+    elseif sample.outcome ∉ (:entered,:progress)
+        :not_entered
+    elseif advanced != (sample.outcome == :progress) || sample.public_state != b.state
+        :conflict
+    end
+    observed = isnothing(exclusion) ? (advanced ? :progress : :enter_only) : :unknown
+    result = check_progress_holdout(forecast,union(p.sample_events,p.reads),event,observed;exclusion)
+    return (;result...,before=first_ref,model=p.model,advanced,won=b.state=="WIN",terminal=b.state,
+        window=:this_receipt)
 end
 
 function observed_site_status(frame, site::VisualSite, point, role)

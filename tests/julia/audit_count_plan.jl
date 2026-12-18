@@ -58,7 +58,7 @@ function evaluate(row,mode,reader)
         answer=reader===:definition ? T.discrimination_definitions(((;claims),)) :
                reader===:identity ? T.restore_count_identities!(claims) :
                T.ranking_disagreement(((;claims),))
-        return (;claims,count_bases,initial,answer,demand=demand[])
+        return (;claims,count_bases,initial,answer,retired,demand=demand[])
     end
 end
 
@@ -76,8 +76,10 @@ function study(public,output,step,first_mode)
     first_mode in modes || error("Unknown trial order")
     modes=circshift(modes,1-findfirst(==(first_mode),modes))
     costs=NamedTuple[]
+    comparisons=NamedTuple[]
     for reader in (:value,:definition,:identity)
         oracle=evaluate(row,:direct,reader)
+        deliveries=Dict{Symbol,NamedTuple}()
         for trial in 1:7, mode in (isodd(trial) ? modes : reverse(modes))
             timing=@timed evaluate(row,mode,reader)
             result=timing.value
@@ -85,12 +87,26 @@ function study(public,output,step,first_mode)
             @assert pending==(mode!==:direct && reader!==:identity)
             @assert result.answer==oracle.answer
             @assert result.count_bases==expected.count_bases && collect(result.claims)==collect(expected.claims)
+            # Compare the original claims including qualification/withdrawal
+            # identities. Replay does not measure external maintenance costs.
+            deliveries[mode]=(;input=(row.manifest,row.event,trial),reader,
+                answers=reader===:identity ? collect(result.answer) : result.answer,
+                claims=collect(result.claims),sources=result.count_bases,withdrawals=result.retired,
+                elapsed_ns=round(Int,timing.time*1_000_000_000),maintenance_ns=nothing)
+            if length(deliveries)==length(modes)
+                for candidate in (:columns,:sparse)
+                    comparison=T.compare_count_deliveries(deliveries[:direct],deliveries[candidate])
+                    @assert comparison.equivalent
+                    push!(comparisons,(;trial,reader,candidate,comparison))
+                end
+                empty!(deliveries)
+            end
             push!(costs,(;trial,reader,mode,result.initial,timing.time,timing.bytes,timing.compile_time,timing.gctime))
         end
     end
     identity=T.read_json(joinpath(dirname(dirname(public)),"identity.json"))
     report=(;capture=identity["git_commit"],step,row.event,row.manifest,julia=string(VERSION),
-          script=T.content_hash_file(@__FILE__),count=length(expected.claims),costs,
+          script=T.content_hash_file(@__FILE__),count=length(expected.claims),costs,comparisons,
           source=Dict(f=>T.content_hash_file(joinpath(dirname(pathof(T)),f))
               for f in ("CountDemand.jl","CountPlan.jl","DeclarationProjection.jl","MechanismPrediction.jl")),
           load=(;load.time,load.bytes,load.compile_time))

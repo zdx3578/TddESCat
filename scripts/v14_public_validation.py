@@ -3007,7 +3007,7 @@ def check_slot_receipt(t, q, r, settlement, event, frozen, old_colors, raw, abso
     scope=semantic_digest([t["key"],t["signature"],q["context"],event["action"],op,source_box,expected,q["window"],q["phase"]])
     earlier=slot_history.get(scope)
     withdrawn=earlier is not None and earlier["status"]=="withdrawn"
-    qualified=(not withdrawn and (t["supported_here"] or earlier is not None))
+    qualified=(rule.get("program") is None and not withdrawn and (t["supported_here"] or earlier is not None))
     if (expected is None or semantic_digest(colors)!=t["signature"] or slot["source"]!=sources[0] or slot["box"]!=source_box or
             slot["expected"]!=expected or slot["scope_ref"]!=scope or slot["evidence"]!=earlier or
             slot["qualified"]!=qualified or q["expected"]!=(None if withdrawn else expected) or
@@ -3025,6 +3025,50 @@ def check_slot_receipt(t, q, r, settlement, event, frozen, old_colors, raw, abso
         slot_history[scope]=dict(status=next_state,before_ref=event["before_ref"],event=event["event_id"],query_ref=q["query_ref"])
 
 
+def check_slot_program(ticket, rule):
+    """Rebuild the two distance columns from the declared public geometry."""
+    program = rule.get("program")
+    if program != ticket.get("slot_program"):
+        raise ValueError("Slot prediction changed the landmark definition")
+    if program is None:
+        return
+    boxes = rule["boxes"]
+    points = [(left, top) for left, top, _, _ in boxes]
+    nodes = set(range(1, len(points)+1))
+    if (ticket["supported_here"] or len(nodes)<2 or len(set(points))!=len(points) or
+            len({(r-l, b-t) for l,t,r,b in boxes})!=1 or rule["source"]!=sorted(nodes) or
+            sorted(rule["target"])!=sorted(nodes)):
+        raise ValueError("Invalid or prematurely qualified landmark hypothesis")
+    distances = {(i, j): (x-u)**2+(y-v)**2 for i,(x,y) in enumerate(points,1)
+                 for j,(u,v) in enumerate(points,1) if i!=j}
+    minimum = min(distances.values())
+    edges = {p for p, distance in distances.items() if distance==minimum}
+    def depths(start):
+        seen, layer, result = set(), {start}, {}
+        for distance in range(len(nodes)):
+            result.update((k,distance) for k in layer)
+            seen.update(layer)
+            layer = {j for i,j in edges if i in layer} - seen
+            if not layer:
+                break
+        if seen!=nodes:
+            raise ValueError("Disconnected slot landmarks")
+        return result
+    def coordinates(pair):
+        if tuple(pair) not in edges:
+            raise ValueError("Slot landmarks are not adjacent")
+        a,b = map(depths, pair)
+        keys = {i:(a[i],b[i]) for i in nodes}
+        if len(set(keys.values()))!=len(keys):
+            raise ValueError("Nonunique slot coordinates")
+        return keys
+    source, target = coordinates(program["source"]), coordinates(program["target"])
+    image = dict(enumerate(rule["target"],1))
+    if (any(source[image[i]]!=target[i] for i in nodes) or
+            any((image[i],image[j]) not in edges for i,j in edges)):
+        raise ValueError("Slot output differs from its executable relation")
+
+
 def checked_slot_rebound(ticket, domain, level, colors, absolute):
     rebound = ticket["rebound"]
     origin, transfer = rebound["definition"], ticket["transfer"]
@@ -3039,6 +3083,7 @@ def checked_slot_rebound(ticket, domain, level, colors, absolute):
             rebound["level"] == level or origin["phase"] != domain["phase"] or
             not transfer["source_reads"] or not set(transfer["source_reads"]) <= set(ticket["reads"]) or
             transfer["binding"] != [boxes, source["source"], source["target"]] or
+            source.get("program") != bound.get("program") or bound.get("program") != current.get("program") or
             ticket["key"] != semantic_digest(["rebound-intension", rebound["source"], level, transfer["binding"]])):
         raise ValueError("Source slot permutation did not bind to the new public geometry")
     offset = tuple(boxes[0][i] - source["boxes"][0][i] for i in range(2))
@@ -3780,7 +3825,17 @@ def support_condition_ports(rule, frame, scene):
     for term in rule["selectors"]:
         kind = term["kind"]
         dx, dy = term["dx"], term["dy"]
-        if kind == "coordinate":
+        if kind == "relative_image":
+            if (rule["total"] or list(rule["operation"]) != ["copy", -dx, -dy]
+                    or len(rule["selectors"]) != 1):
+                raise ValueError("Relative support lost its inverse color read")
+            template_expected = json.loads(term["shape"])
+            image = {(x+dx, y+dy) for color, cells, _, template in forms
+                     if color == rule["query_color"] and [list(cell) for cell in template] == template_expected
+                     for x, y in cells}
+            if all(support_color(frame, x, y) == rule["input_color"] for x, y in image):
+                selected.update(image)
+        elif kind == "coordinate":
             point = (origin[0] + dx, origin[1] + dy)
             if any(point in cells for cells, _, _ in groups):
                 selected.add(point)
@@ -4459,6 +4514,8 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
         dx,dy=(action["x"],action["y"]) if action["id"]==6 else (0,0)
         def absolute(box):
             return tuple(v+(dx if j%2==0 else dy) for j,v in enumerate(box))
+        if domain["rule_type"]=="SlotTransfer":
+            check_slot_program(t,domain["rule"])
         slot_source = (checked_slot_rebound(t,domain,prior["levels_completed"],rectangles(-1)[1],absolute)
                        if domain["rule_type"] == "SlotTransfer" and t.get("rebound") else None)
         for r in feedback.get("queries",()):
@@ -7485,8 +7542,12 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               control_use=None, control_uses=None, frontier_preparations=None, projected_distinctions=None,
                               role_bindings=None, residual_omission_readings=None, typed_control_validations=None,
                               check_at=None, history_transfers=None, history_groups=None, ordered_controls=None,
-                              numeric_votes=None, effect_preparation=None):
+                              numeric_votes=None, effect_preparation=None, query_heads=None, query_local=None):
     """Only return question results that can be recomputed from the public evidence."""
+    query_answers = {}
+    if "query_batch" in decision:
+        from scripts.v21_queries import verify_batch
+        query_answers = verify_batch(decision, check, event, prior, response, query_heads, query_local)
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
     endpoints = {q["query"]: q for q in endpoint_windows}
@@ -7741,6 +7802,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                                              *ordered_controls,decision_at,check_at)
         elif (c.get("public_query") or {}).get("kind") == "ordered_control":
             raise ValueError("Unexpected ordered preparation in a different service or session")
+        elif source == "relation" and c["reason"] == "probe_blocked_query":
+            expected = query_answers[c["question"]]
         elif source == "relation" and c["reason"] == "test_joint_role_method":
             from scripts.v20_joint_role_methods import method_service
 
@@ -12539,12 +12602,17 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     ledger_events = {}
     unverified_questions = []
     expected_sources = {}
+    query_heads = {}
     source_semantics = Counter()
     tracked = tracks_source_semantics(public)
     closure_tracked = tracks_cognitive_closure(public)
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
     if closure_tracked and (public / "agent.toml").is_file():
-        runtime_options = tomllib.loads((public / "agent.toml").read_text()).get("execution", {})
+        agent_config = tomllib.loads((public / "agent.toml").read_text())
+        runtime_options = agent_config.get("execution", {})
+        if "unified_cognition_version" in agent_config.get("learning", {}):
+            from scripts.v21_queries import check_protocol
+            check_protocol(closure_session, configured=agent_config["learning"]["unified_cognition_version"])
         if "julia_opt_level" in runtime_options:
             configured = runtime_options["julia_opt_level"]
             seen_level = closure_session.get("julia_opt_level")
@@ -12888,6 +12956,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         if not action["id"] and frontier_coverage is not None:
             frontier_coverage.previous=None
         if not action["id"]:
+            query_heads.clear()
             selected_goal_graph = None
             if effect_preparations is not None:
                 effect_preparations.reset()
@@ -13170,6 +13239,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
             raw_dispatch="verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions",())
+            from scripts.v21_queries import check_protocol
+            check_protocol(closure_session, decision, raw_dispatch)
+            if raw_dispatch:
+                from scripts.v21_queries import continuous
+                if not continuous(event, prior, response):
+                    query_heads.clear()
             from scripts.v18_rebound_preparation import check_rebound_contract
             check_rebound_contract(decision, check, enabled=bool(
                 effect_preparations and effect_preparations.enabled and preparation_version >= 4 and not raw_dispatch),
@@ -13527,6 +13602,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                             for p in candidates):
                         raise ValueError("A pending open revision disappeared before the next arbitration")
                 verified_questions = checked_question_outcomes(decision,check,event,prior,response,windows,facts,
+                    query_heads=query_heads, query_local=earlier,
                     receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits,
                     prediction=prediction,question_effects=question_effects,circuit_answer=circuit_answer,
                     history_answer=history_answer,decision_at=decision_at,open_waiting=open_waiting,

@@ -620,9 +620,19 @@ def checked_family_control(row, arbitration, decision=None):
     successors, ranks, missing, interrupted = projection_guarantees(wire)
     if audited:
         from scripts.v19_family_audit import check_comparison
-        check_comparison(result, proof, successors, ranks, missing, interrupted)
+        version = decision.get("family_diagnosis_version", 0)
+        if type(version) is not int or version not in (0, 1):
+            raise ValueError("Unknown common-policy diagnosis version")
+        if version or "diagnosis" in result:
+            # The root-comparison graph also explores actions after the
+            # goal. A terminal policy makes no claim about those successors.
+            missing = (missing and ranks.get(root) != 0) or bool(proof.get("projected_inputs", {}).get("frontier"))
+        check_comparison(result, proof, successors, ranks, missing, interrupted, require_diagnosis=bool(version))
     if result["status"] != "solved":
-        if result["chosen"] or result["status"] not in ("no_policy_in_scope", "incomplete", "uncertified", "work_limit"):
+        allowed = ("no_policy_in_scope", "incomplete", "uncertified", "work_limit")
+        if audited:
+            allowed += ("depth_limit",)
+        if result["chosen"] or result["status"] not in allowed:
             raise ValueError("An unverified policy was adopted")
         return
     # The full projected inputs and all raw transitions are separately

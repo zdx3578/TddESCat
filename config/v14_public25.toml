@@ -20,6 +20,7 @@ memory_enforcement = "native_process"
 learning_memory_bytes = 6442450944
 
 [learning]
+unified_cognition_version = 1
 engine = "../target/release/tddesc-stitch"
 policy_file = "stitch.toml"
 batch_confirmed_events = 8
