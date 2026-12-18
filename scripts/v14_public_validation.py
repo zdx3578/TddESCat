@@ -3129,7 +3129,7 @@ def transition_condition_value(atom, frame, scene, history, receipt_history=()):
         _, box, color = atom
         box = absolute(box)
         return boxes.get(box) == color if visible(box) else None
-    if kind in ("object", "adjacent_color"):
+    if kind in ("object", "adjacent_color", "contact_count_at_least"):
         _, at, form, box, *args = atom
         box = absolute(box)
         if not visible(box):
@@ -3141,6 +3141,13 @@ def transition_condition_value(atom, frame, scene, history, receipt_history=()):
             return len(matches) == 1
         if len(matches) != 1:
             return None
+        if kind == "contact_count_at_least":
+            from scripts.v21_endpoint_contacts import contact_count
+            shift, ink, minimum = args
+            if type(minimum) is not int or minimum < 1:
+                raise ValueError("Invalid contact threshold")
+            count = contact_count(frame, matches[0], shift, ink)
+            return None if count is None else count >= minimum
         ink, = args
         return any(frame[yy][xx] == ink and (xx, yy) not in matches[0]
                    for x, y in matches[0] for xx, yy in ((x-1,y), (x+1,y), (x,y-1), (x,y+1))
@@ -3171,7 +3178,7 @@ def transition_condition_truth(terms, frame, scene, history, receipt_history=())
     return None if uncertain else True
 
 
-def transition_condition_language(observations):
+def transition_condition_language(observations, labels=None):
     """Rebuild the literal pool of the finite endpoint problem from the original scenes."""
     atoms = {}
     columns = []
@@ -3179,7 +3186,8 @@ def transition_condition_language(observations):
     def add(atom):
         atoms[semantic_digest(atom)] = atom
 
-    for frame, scene, actions, confirmations in observations:
+    contact_rows = []
+    for index, (frame, scene, actions, confirmations) in enumerate(observations):
         extent = (len(frame),len(frame[0]))
         offset, forms, rectangles = scene
         colors, members = Counter(),Counter()
@@ -3197,6 +3205,8 @@ def transition_condition_language(observations):
                          if 0 <= yy < extent[0] and 0 <= xx < extent[1] and frame[yy][xx] != color}
             for ink in neighbors:
                 add(("adjacent_color",relative[:2],template,relative,ink))
+            if labels is not None and len(neighbors) > 1:
+                contact_rows.append(((relative[:2], template, relative), neighbors, labels[index], frame, cells))
         domains[extent][0].update(colors)
         domains[extent][1].update(members)
         for template in members:
@@ -3205,6 +3215,10 @@ def transition_condition_language(observations):
             for i in range(len(history)):
                 add((kind,history[i:]))
         columns.append((extent,colors,members))
+    if contact_rows:
+        from scripts.v21_endpoint_contacts import contact_cuts
+        for atom in contact_cuts(contact_rows):
+            add(atom)
     for extent,colors,members in columns:
         for kind,labels,counts in zip(("color_count","member_count"),domains[extent],(colors,members),strict=True):
             for key in labels:
@@ -8886,7 +8900,11 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
                 raise ValueError("Endpoint condition receipt suffix is discontinuous")
             observed[eid] = (frame, scene, history, typed_history)
         require_distinction = decision.get("action_object_contract_version") == 6
-        language = (transition_condition_language(observed.values())
+        version = fit.get("contact_version", 0)
+        if type(version) is not int or version not in (0, 1):
+            raise ValueError("Invalid contact language version")
+        labels = [eid in anchors for eid in observed] if version else None
+        language = (transition_condition_language(observed.values(), labels)
                     if require_distinction or any("factors" in f or "clauses" in f for f in fit["frontiers"]) else ())
         for frontier in fit["frontiers"]:
             literals = frontier["literals"]

@@ -576,7 +576,9 @@ function fit_revised_endpoint!(memory,key,event,advance;optimize=run->run(),
     receipt_reads=Dict(row.event=>endpoint_receipt_reads(row.observation.history) for row in values(condition.rows)
         if haskey(reads,row.event) && !isempty(endpoint_receipt_keys(row.observation.history)))
     receipt=(;scope=key,version=get(witness,:ticket,witness.version),refutation=event,
-        anchors=matching,negatives,reads,receipt_reads)
+        anchors=matching,negatives,reads,receipt_reads,
+        contact_version=Int(all(r->hasproperty(r.observation,:contacts),
+            (r for r in values(condition.rows) if r.event in keys(reads)))))
     isempty(matching) && return (;receipt...,frontiers=NamedTuple[],status="awaiting_supporting_response",
         next_query=endpoint_support_request(witness))
     advance()

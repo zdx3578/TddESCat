@@ -50,8 +50,11 @@ function endpoint_history(agenda,context;before_ref=nothing)
     return endpoint_history_from(agenda,indices,scope.receipts ? scope.width : 0)
 end
 
+include("EndpointContactDimensions.jl")
+
 function transition_condition_observation(view,origin,history=EMPTY_ENDPOINT_HISTORY)
     objects=Dict{Tuple{Pixel,String,EndpointBox},Set{UInt8}}()
+    contacts=Dict{Tuple{Pixel,String,EndpointBox},Dict{Tuple{Pixel,UInt8},Int}}()
     colors=Dict{UInt8,Int}()
     members=Dict{String,Int}()
     for group in view.groups
@@ -62,17 +65,22 @@ function transition_condition_observation(view,origin,history=EMPTY_ENDPOINT_HIS
         y,v=extrema(c->c[2],group)
         box=offset_box((x,y,u,v),.-origin)
         neighbors=Set{UInt8}()
+        counts=Dict{Tuple{Pixel,UInt8},Int}()
         for (xx,yy,_) in group, (dx,dy) in FOUR_NEIGHBORS
             a,b=xx+dx+1,yy+dy+1
             checkbounds(Bool,view.frame,b,a) || continue
             ink=view.frame[b,a]
-            ink==color || push!(neighbors,ink)
+            ink==color && continue
+            push!(neighbors,ink)
+            edge=((dx,dy),ink)
+            counts[edge]=get(counts,edge,0)+1
         end
         objects[(at,template,box)]=neighbors
+        contacts[(at,template,box)]=counts
         colors[color]=get(colors,color,0)+1
         members[template]=get(members,template,0)+1
     end
-    return merge(rectangle_observation(view,origin),(;objects,colors,members,history,extent=size(view.frame)))
+    return merge(rectangle_observation(view,origin),(;objects,contacts,colors,members,history,extent=size(view.frame)))
 end
 
 # A signed literal is used by the common minimum-conjunction frontier. Its
@@ -90,6 +98,11 @@ function condition_value(atom,observation)
         _,box,ink=atom
         inside_box(domain,box[1],box[2]) && inside_box(domain,box[3],box[4]) || return unknown_truth
         return (box,ink) in observation.facts ? proven : disproven
+    elseif kind=="contact_count_at_least"
+        _,at,form,box,shift,ink,minimum=atom
+        shift in FOUR_NEIGHBORS && positive_integer(minimum) || error("Bad oriented count")
+        n=endpoint_contact_count(observation,(at,form,box),shift,ink)
+        return isnothing(n) ? unknown_truth : n>=minimum ? proven : disproven
     elseif kind in ("object","adjacent_color")
         _,at,form,box=atom
         inside_box(domain,box[1],box[2]) && inside_box(domain,box[3],box[4]) || return unknown_truth
@@ -156,6 +169,7 @@ function transition_condition_pool(rows)
         union!(atoms,(("color_count",extent,key,get(o.colors,key,0)) for key in colors[extent]))
         union!(atoms,(("member_count",extent,key,get(o.members,key,0)) for key in members[extent]))
     end
+    endpoint_contact_cuts!(atoms,rows)
     return MotionPredicate[TransitionConditionLiteral(atom,required) for atom in atoms for required in (true,false)]
 end
 
@@ -467,10 +481,26 @@ function applicable_condition(condition,observation)
     proofs = get(state,:factored,())
     isempty(state.solutions) && isempty(proofs) && return nothing
     rows=sort!(collect(values(condition.rows));by=r->r.event)
-    changed=!isequal(get(state,:inputs,nothing),transition_fit_inputs(rows))
-    # Factored families encode the original negative rows and literal pool.
-    # An explicit conjunction can be regraded, an obsolete family cannot.
-    changed && (proofs=())
+    inputs=transition_fit_inputs(rows)
+    previous=get(state,:inputs,nothing)
+    changed=!isequal(previous,inputs)
+    if changed && !isempty(proofs)
+        # A new unread example does not change the training language. Recheck
+        # the unresolved set and qualification on *all* rows below. Fresh
+        # negatives change the clauses, so reconstruct those before use.
+        # A replaced or withdrawn source requires the normal refit frontier.
+        original=isnothing(previous) ? Dict() : Dict(r.event=>r for r in previous)
+        retained=[r for r in inputs if haskey(original,r.event)]
+        added=[r for r in inputs if !haskey(original,r.event)]
+        compatible=!isempty(original) && isequal(retained,previous) &&
+            all(r->any(q->(q.definition,q.version,q.phase,q.window)==
+                (r.definition,r.version,r.phase,r.window),previous),added)
+        if !compatible || any(r->r.outcome.truth==:supported,added)
+            proofs=()
+        elseif any(r->r.outcome.truth==:refuted,added)
+            proofs=factored_transition_guards(condition,0;clause_families=true).proofs
+        end
+    end
     answers=NamedTuple[]
     for (id,saved) in state.solutions
         guard=changed ? grade_transition_guard(saved.terms,rows) : saved
