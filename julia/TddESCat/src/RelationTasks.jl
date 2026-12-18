@@ -1114,7 +1114,15 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
         first_comparison = isnothing(role_index) ? 1 : length(role_index.comparisons)+1
         conditions = NamedTuple[]
         if isempty(models)
-            eval = evaluate_joint_rule(rule,frame,groups,enclosure,action;meters,relative_transfer=true,role_index)
+            # Even an unconditioned rule can have a numeric output which reads
+            # the prior command. The receipt view owns the settled history.
+            source = isnothing(condition_view) ? nothing : get(condition_view,:source,nothing)
+            source isa GuardQueryFrame && source.frame !== frame && error("Stale relation query frame")
+            before_ref = source isa GuardQueryFrame ? source.event : source
+            history = isnothing(before_ref) ? nothing : get(condition_view,:history,nothing)
+            settled_commands(history,1) && last(history)==obs.action["id"] || (history=nothing)
+            eval = evaluate_joint_rule(rule,frame,groups,enclosure,action;meters,relative_transfer=true,role_index,
+                history=guard_input(history,action["id"]),before_ref)
             assessable_binding(eval) || reject(eval.reason;result=eval) || continue
         else
             matches = NamedTuple[]

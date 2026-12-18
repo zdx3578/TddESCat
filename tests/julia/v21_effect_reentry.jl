@@ -3,7 +3,7 @@ using Test, TddESCat
 @testset "受阻联合后继按用途结算，在新历史上只重入缺读" begin
     T=TddESCat
     action=Dict("id"=>1)
-    other=Dict("id"=>2)
+    reset=Dict("id"=>0)
     frame=zeros(UInt8,5,9)
     frame[2,2:6].=0x05
     frame[4,3]=0x03
@@ -20,9 +20,10 @@ using Test, TddESCat
         T.PublicObservation("g","s",frames,"NOT_FINISHED",0,1,a,[1,2],false)
     end
     groups(o)=T.public_components(last(o.frames))
-    function submit(before,obs)
+    function submit(before,obs;history=Int[])
         batch=T.query_batch(before,obs,T.relation_context(obs),false)
-        decision=(;groups=groups(obs),ranked=[(;action)],query_batch=batch)
+        condition_view=(;models=Dict(),history,source=T.GuardQueryFrame(before,last(obs.frames)))
+        decision=(;groups=groups(obs),ranked=[(;action)],query_batch=batch,condition_view)
         tasks=T.query_experiments!(agenda,obs,decision,[meter])
         row=only(values(batch.attempts))
         binding=only(row.bindings)
@@ -40,7 +41,7 @@ using Test, TddESCat
         candidate=only(p for p in selection.candidates if p.question==proposal.question)
         @test !candidate.control && candidate.reason=="probe_blocked_query"
         contract=(;candidate.question,action,candidate.reason,candidate.subject,source=:relation,queries=())
-        event=Dict("action"=>action,"event_id"=>ref,"before_ref"=>batch.before,"completion"=>"confirmed")
+        event=Dict("action"=>action,"event_id"=>ref,"before_ref"=>batch.before,"completion"=>"confirmed","sequence"=>length(cases)+2)
         settle()=T.settle_query_batch!(agenda,frozen,[contract],obs,after,event,groups(obs),groups(after),
             T.receipt_query_boundary(obs,after),nothing)
         response=settle()
@@ -56,7 +57,7 @@ using Test, TddESCat
         push!(cases,(;decision,check,event,prior=convert_obs(obs),response=convert_obs(after)))
         return (;outcome=only(only(response.results).outcomes),resolution)
     end
-    before=scene(other,[frame])
+    before=scene(reset,[frame])
     order=submit("e1",before)
     @test length(order.binding.readers)==2 && length(order.binding.duties)==5
     @test length(order.tasks)==1 && all(t->t.status==:due,order.binding.duties)
@@ -80,7 +81,14 @@ using Test, TddESCat
     asleep=submit("e2",before)
     @test isempty(asleep.tasks) && isempty(asleep.binding.readers)
     @test getproperty.(asleep.binding.duties,:status)==[:resolved,:resolved,:resolved,:resolved,:waiting]
-    wake=submit("e2",new_history)
+    history=Int[]
+    T.append_command_history!(history,(observation=before,),(observation=new_history,))
+    wake=submit("e2",new_history;history)
+    features(order)=last(only(order.binding.rejections).evidence.effects).contract["state"]["features"]
+    @test !haskey(features(order),"previous-public-action")
+    @test features(wake)["previous-public-action"]==1
+    @test !haskey(features(submit("e2",new_history;history=[7])),"previous-public-action")
+    @test !haskey(features(submit("e2",new_history;history=[2])),"previous-public-action")
     @test getproperty.(wake.binding.duties,:status)==[:resolved,:resolved,:resolved,:resolved,:due]
     @test length(wake.binding.readers)==1 && only(wake.tasks).obligation.reopened==[order.row.id]
     @test all(t->t.rechecked.event=="e2",wake.binding.duties[1:4])
@@ -89,9 +97,9 @@ using Test, TddESCat
     saved=agenda.query_heads[order.row.id].effect_answers
     k=first(wake.binding.duties).key
     original=pop!(saved,k)
-    @test first(submit("e2",new_history).binding.duties).status==:due
+    @test first(submit("e2",new_history;history).binding.duties).status==:due
     saved[k]=merge(original,(value=true,))
-    @test_throws ErrorException submit("e2",new_history)
+    @test_throws ErrorException submit("e2",new_history;history)
     saved[k]=original
     paid=service(wake,new_history,scene(action,[closed,unread]),"e3")
     @test paid.resolution==(:resolved,:observed) && paid.outcome.complete
@@ -101,6 +109,8 @@ using Test, TddESCat
     @test isnothing(agenda.query_heads[order.row.id].pending_since)
     @test isempty(submit("e3",before).tasks)
     if haskey(ENV,"TDDE_EFFECT_CASES")
+        initial=Dict("event_id"=>"e1","sequence"=>1,"action"=>reset,"before_ref"=>nothing,"completion"=>"confirmed")
+        cases[1]=merge(first(cases),(;initial))
         write(ENV["TDDE_EFFECT_CASES"],T.JSON.json(cases))
     end
 end

@@ -66,6 +66,30 @@ class EffectReaders(unittest.TestCase):
         self.assertEqual(read_effect(dict(kind="selection"), {}, dict(frame=[enclosed]))["value"], [1, 1])
 
 
+def effect_prefix(rows):
+    """Expose only the confirmed prefix of a Julia integration case to the numerical verifier."""
+    initial = rows[0].get("initial")
+    if initial is None:  # Legacy cases have neither a seed receipt nor the numeric history protocol.
+        yield from rows
+        return
+    if (initial["action"] != rows[0]["prior"]["action_input"] or initial["action"]["id"] != 0
+            or initial["before_ref"] is not None or initial["completion"] != "confirmed"):
+        raise ValueError("Unverified effect fixture seed")
+    previous = initial
+    seen = {previous["event_id"]: (previous, rows[0]["prior"])}
+    for item in rows:
+        row = dict(item)
+        row.pop("initial", None)
+        event = row["event"]
+        if (event["before_ref"] != previous["event_id"] or previous["sequence"] >= event["sequence"]
+                or row["prior"] != seen[previous["event_id"]][1] or event["event_id"] in seen
+                or event["action"] != row["response"]["action_input"]):
+            raise ValueError("Broken effect fixture history")
+        yield dict(row, receipt=seen.__getitem__)
+        seen[event["event_id"]] = event, row["response"]
+        previous = event
+
+
 @unittest.skipUnless(os.environ.get("TDDE_EFFECT_CASES"), "Julia integration output not requested")
 class IntegratedEffectReaders(unittest.TestCase):
     def setUp(self):
@@ -73,11 +97,24 @@ class IntegratedEffectReaders(unittest.TestCase):
 
     def replay(self):
         heads = {}
-        return [list(verify_batch(**r, heads=heads).values()) for r in self.rows]
+        return [list(verify_batch(**r, heads=heads).values()) for r in effect_prefix(self.rows)]
 
     def test_public_prefix(self):
         self.assertEqual(self.rows[0]["response"], self.rows[1]["prior"])
         self.assertEqual(self.replay(), [[("pending", "partial")], [("resolved", "observed")]])
+
+    def test_numeric_history_requires_the_previous_receipt(self):
+        if "initial" not in self.rows[0]:
+            return
+        batch = self.rows[1]["decision"]["query_batch"]
+        row, = batch["attempts"]
+        binding, = row["bindings"]
+        effect = binding["rejections"][0]["evidence"]["effects"][-1]
+        features = effect["contract"]["state"]["features"]
+        self.assertEqual(features.pop("previous-public-action"), self.rows[0]["event"]["action"]["id"])
+        row["version"] = wire_hash(dict(context=batch["context"], bindings=row["bindings"], reason=row["reason"]))
+        with self.assertRaisesRegex(ValueError, "settled predecessor"):
+            self.replay()
 
     def test_projection_and_history(self):
         for mutate in ("threshold", "coverage", "omit", "previous", "attempt", "reader", "phase"):

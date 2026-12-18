@@ -8,6 +8,7 @@ import unittest
 from scripts.v21_queries import verify_batch
 from scripts.v21_query_lineage import QueryLineage, dimensions, reuse
 from scripts.v21_receipt_dimensions import ReceiptAudit
+from tests.python.test_v21_effect_readers import effect_prefix
 
 
 def packet(step):
@@ -147,7 +148,8 @@ class LineageTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("TDDE_EFFECT_CASES"), "Julia production reader fixture")
     def test_julia_reentry_distinguishes_archived_status_and_rechecked_value(self):
         history, heads = QueryLineage(), {}
-        for i, row in enumerate(json.loads(Path(os.environ["TDDE_EFFECT_CASES"]).read_bytes()), 1):
+        rows = json.loads(Path(os.environ["TDDE_EFFECT_CASES"]).read_bytes())
+        for i, row in enumerate(effect_prefix(rows), 1):
             verify_batch(**row, heads=heads)
             e = row["event"]
             item = dict(step=i, event=e["event_id"], before=e["before_ref"], menu=row["prior"]["available_actions"],
