@@ -1,0 +1,499 @@
+{
+  "audit_commit": "22f9eb4968e7f842efcdc0b57e4b361ddc83b8be",
+  "reports": [
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "bp35-0a0ad940",
+      "commit": "436bdea7ffa81d797329355a400806daa8183ec6",
+      "capture_state": "FAILED",
+      "ordinary": 72,
+      "compared": 2,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": [
+        {
+          "step": 2,
+          "event": "e-c84d212083e94f6a-c000000004",
+          "decision_sha256": "8979eabad8a563617234d6e6639598499ed50f8a59b5c0ef484df5859f0b68b0",
+          "added": [
+            "f8f9d49a681323cf32ad6b4ef79dd436496a9faaaea97128272256215c836687"
+          ],
+          "actual": {
+            "question": "270685599abb3e7d9a53e53bfb3e9b1adaf07af886c06a740f7d3c70d97b7106",
+            "action": {
+              "id": 4
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "hypothetical": {
+            "question": "270685599abb3e7d9a53e53bfb3e9b1adaf07af886c06a740f7d3c70d97b7106",
+            "action": {
+              "id": 4
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "changed": false,
+          "selected_added": false
+        },
+        {
+          "step": 3,
+          "event": "e-c84d212083e94f6a-c000000005",
+          "decision_sha256": "a7ed164be5f5d930e603404478cdb1c85157577d38753bdc70cf633ad37cbfc4",
+          "added": [
+            "cf2d159d01f897703d8607f2970a16db89fafd3c12b3b1b02224f67b30a63196"
+          ],
+          "actual": {
+            "question": "a32a98122b747732e27363db30211b963d7cd3c11f5a127a5419b1dc991ca203",
+            "action": {
+              "id": 7
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "hypothetical": {
+            "question": "a32a98122b747732e27363db30211b963d7cd3c11f5a127a5419b1dc991ca203",
+            "action": {
+              "id": 7
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "changed": false,
+          "selected_added": false
+        }
+      ]
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "ft09-0d8bbf25",
+      "commit": "436bdea7ffa81d797329355a400806daa8183ec6",
+      "capture_state": "FINISHED",
+      "ordinary": 12,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "lp85-305b61c3",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 12,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "ls20-9607627b",
+      "commit": "436bdea7ffa81d797329355a400806daa8183ec6",
+      "capture_state": "FINISHED",
+      "ordinary": 12,
+      "compared": 3,
+      "changed": 1,
+      "selected_added": 1,
+      "hypothetical_outcome": null,
+      "comparisons": [
+        {
+          "step": 3,
+          "event": "e-409c2e492e3c7c1e-c000000005",
+          "decision_sha256": "2ec7fbf315bb767d0397718de5dd0f01ac5f8b8ad34c9759854ac2232c464282",
+          "added": [
+            "121a10698f262e364f2bf71d0af03da45c81a53040fd0d80342596ba76faf116"
+          ],
+          "actual": {
+            "question": "0f97d344f312de09c878320218c3a2070a095911710243cd37cd1c01776471b9",
+            "action": {
+              "id": 3
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "hypothetical": {
+            "question": "0f97d344f312de09c878320218c3a2070a095911710243cd37cd1c01776471b9",
+            "action": {
+              "id": 3
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "changed": false,
+          "selected_added": false
+        },
+        {
+          "step": 4,
+          "event": "e-409c2e492e3c7c1e-c000000006",
+          "decision_sha256": "b54f246d5d4f1b951e24fab01ba5fc0e5a6d3fe79ff33879cbbbaf78a18e355a",
+          "added": [
+            "121a10698f262e364f2bf71d0af03da45c81a53040fd0d80342596ba76faf116",
+            "f8f9d49a681323cf32ad6b4ef79dd436496a9faaaea97128272256215c836687"
+          ],
+          "actual": {
+            "question": "05b28513ccb2aa68a10e63c0192eba0f5adfa0de84af15ab89198c50c56c03e9",
+            "action": {
+              "id": 4
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "hypothetical": {
+            "question": "05b28513ccb2aa68a10e63c0192eba0f5adfa0de84af15ab89198c50c56c03e9",
+            "action": {
+              "id": 4
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "changed": false,
+          "selected_added": false
+        },
+        {
+          "step": 5,
+          "event": "e-409c2e492e3c7c1e-c000000007",
+          "decision_sha256": "b9753cc4ee6f86f6ff7e6803fe8b823a2e0349fbfa5d33489076c364fe58d384",
+          "added": [
+            "121a10698f262e364f2bf71d0af03da45c81a53040fd0d80342596ba76faf116",
+            "cf2d159d01f897703d8607f2970a16db89fafd3c12b3b1b02224f67b30a63196",
+            "f8f9d49a681323cf32ad6b4ef79dd436496a9faaaea97128272256215c836687"
+          ],
+          "actual": {
+            "question": "0eee9bdc236cf0f2a9513eed04153fa009dadcb44c4051edde54101902a9bd32",
+            "action": {
+              "id": 1
+            },
+            "reason": "probe_blocked_query"
+          },
+          "hypothetical": {
+            "question": "cf2d159d01f897703d8607f2970a16db89fafd3c12b3b1b02224f67b30a63196",
+            "action": {
+              "id": 4
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        }
+      ]
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "re86-4e57566e",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 12,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "sb26-7fbdac44",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 12,
+      "compared": 11,
+      "changed": 6,
+      "selected_added": 6,
+      "hypothetical_outcome": null,
+      "comparisons": [
+        {
+          "step": 2,
+          "event": "e-913a749e6e6f2649-c000000004",
+          "decision_sha256": "20d03d3c2a9fa6b67090db7c43f1061e0fceecfb2f9ba9ce9521e20e2def9307",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "c859a2e15fba69586e96630c59178bf2b2357935848544a12c63e3eb364e5c8b",
+            "action": {
+              "id": 6,
+              "x": 0,
+              "y": 0
+            },
+            "reason": "distinguish_uncovered_coordinate"
+          },
+          "hypothetical": {
+            "question": "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc",
+            "action": {
+              "id": 5
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        },
+        {
+          "step": 3,
+          "event": "e-913a749e6e6f2649-c000000005",
+          "decision_sha256": "f82da3f3f9a8e072170f7828062afd6d08cf7f41acf3b3f121ac329957c7bd04",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "0f9464cb156ef222cbed838e23de711e466c27b51e1c16549cd56ab1f67f7517",
+            "action": {
+              "id": 6,
+              "x": 17,
+              "y": 25
+            },
+            "reason": "probe_visible_object"
+          },
+          "hypothetical": {
+            "question": "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc",
+            "action": {
+              "id": 5
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        },
+        {
+          "step": 4,
+          "event": "e-913a749e6e6f2649-c000000006",
+          "decision_sha256": "f3878a3a14974dad1bcc9b90776faee242d11f5f1b39f971840f929053a5e597",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "77b2098f5c25eb1b7ead8cd657f5161e53e6c41b346f7d6b55690b3c443db03f",
+            "action": {
+              "id": 6,
+              "x": 17,
+              "y": 34
+            },
+            "reason": "probe_visible_object"
+          },
+          "hypothetical": {
+            "question": "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc",
+            "action": {
+              "id": 5
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        },
+        {
+          "step": 5,
+          "event": "e-913a749e6e6f2649-c000000007",
+          "decision_sha256": "2ae03ed2ba2fd76e6590ce7049beeaefdde01eadc7e17e76b3f01647884d0f94",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "d1762850c63f01ba6221173ef01e52559ad6b004d7217ed2f85478ed4b1bef31",
+            "action": {
+              "id": 6,
+              "x": 18,
+              "y": 3
+            },
+            "reason": "probe_visible_object"
+          },
+          "hypothetical": {
+            "question": "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc",
+            "action": {
+              "id": 5
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        },
+        {
+          "step": 6,
+          "event": "e-913a749e6e6f2649-c000000008",
+          "decision_sha256": "549621efa5a56c1c3ea07702bbb71b63f181d358df198e829ee4920f8b54d737",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "68ea5e2273a9e3d06ce94934f10ed99c5f1e3556ddc47d96959e6c3fae655ec5",
+            "action": {
+              "id": 6,
+              "x": 0,
+              "y": 0
+            },
+            "reason": "test_history_response"
+          },
+          "hypothetical": {
+            "question": "68ea5e2273a9e3d06ce94934f10ed99c5f1e3556ddc47d96959e6c3fae655ec5",
+            "action": {
+              "id": 6,
+              "x": 0,
+              "y": 0
+            },
+            "reason": "test_history_response"
+          },
+          "changed": false,
+          "selected_added": false
+        },
+        {
+          "step": 7,
+          "event": "e-913a749e6e6f2649-c000000009",
+          "decision_sha256": "3be0504072eb8d4cf0e685a18d0569503314e80b20344fdb6568f90173a7055c",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "68ea5e2273a9e3d06ce94934f10ed99c5f1e3556ddc47d96959e6c3fae655ec5",
+            "action": {
+              "id": 6,
+              "x": 17,
+              "y": 25
+            },
+            "reason": "test_history_response"
+          },
+          "hypothetical": {
+            "question": "68ea5e2273a9e3d06ce94934f10ed99c5f1e3556ddc47d96959e6c3fae655ec5",
+            "action": {
+              "id": 6,
+              "x": 17,
+              "y": 25
+            },
+            "reason": "test_history_response"
+          },
+          "changed": false,
+          "selected_added": false
+        },
+        {
+          "step": 8,
+          "event": "e-913a749e6e6f2649-c000000010",
+          "decision_sha256": "16cc7785f40cb518f4f780427fd4ccce642dda26540e45611d25c088f09cc461",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "1780e61b6e378c04adb0d037fefc3433035e9c924d8af1381d3c1189dc3b0c25",
+            "action": {
+              "id": 6,
+              "x": 25,
+              "y": 3
+            },
+            "reason": "probe_visible_object"
+          },
+          "hypothetical": {
+            "question": "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc",
+            "action": {
+              "id": 5
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        },
+        {
+          "step": 9,
+          "event": "e-913a749e6e6f2649-c000000011",
+          "decision_sha256": "8b6371c8280ff0ba70d5cc3ddbc1d5173e96e327955e3526f9577e6df3092c74",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "417ca333af6dafaa2601dd46eed1cb2b80a34e44d5b648417f4487835df16dcb",
+            "action": {
+              "id": 6,
+              "x": 31,
+              "y": 3
+            },
+            "reason": "probe_visible_object"
+          },
+          "hypothetical": {
+            "question": "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc",
+            "action": {
+              "id": 5
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        },
+        {
+          "step": 10,
+          "event": "e-913a749e6e6f2649-c000000012",
+          "decision_sha256": "7b9cfeac09184b690b43e8bfb99e30d04a9da50a6140c77054ddf3f03243cc56",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "0b6fed41d18e0609a8d68413cf70c833838cfda8afa9fc5dc796a4f31a9494d7",
+            "action": {
+              "id": 6,
+              "x": 18,
+              "y": 3
+            },
+            "reason": "test_history_response"
+          },
+          "hypothetical": {
+            "question": "0b6fed41d18e0609a8d68413cf70c833838cfda8afa9fc5dc796a4f31a9494d7",
+            "action": {
+              "id": 6,
+              "x": 18,
+              "y": 3
+            },
+            "reason": "test_history_response"
+          },
+          "changed": false,
+          "selected_added": false
+        },
+        {
+          "step": 11,
+          "event": "e-913a749e6e6f2649-c000000013",
+          "decision_sha256": "b0bbdad95b7be9114aaf528e989dc6dd740ee0f1f57337c3f74639b8408c6f9d",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "0b6fed41d18e0609a8d68413cf70c833838cfda8afa9fc5dc796a4f31a9494d7",
+            "action": {
+              "id": 6,
+              "x": 0,
+              "y": 0
+            },
+            "reason": "test_history_response"
+          },
+          "hypothetical": {
+            "question": "0b6fed41d18e0609a8d68413cf70c833838cfda8afa9fc5dc796a4f31a9494d7",
+            "action": {
+              "id": 6,
+              "x": 0,
+              "y": 0
+            },
+            "reason": "test_history_response"
+          },
+          "changed": false,
+          "selected_added": false
+        },
+        {
+          "step": 12,
+          "event": "e-913a749e6e6f2649-c000000014",
+          "decision_sha256": "3a9ef13b211c22b511664a39f5c8016576a51b7d5e4987f82177689a3cbef694",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "82eb3fcd879506e0291fde67ba6dc2cfdca6c978f8868b85723223c0071b06f5",
+            "action": {
+              "id": 6,
+              "x": 17,
+              "y": 25
+            },
+            "reason": "test_history_response"
+          },
+          "hypothetical": {
+            "question": "82eb3fcd879506e0291fde67ba6dc2cfdca6c978f8868b85723223c0071b06f5",
+            "action": {
+              "id": 6,
+              "x": 17,
+              "y": 25
+            },
+            "reason": "test_history_response"
+          },
+          "changed": false,
+          "selected_added": false
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1265 @@
+{
+  "reports": [
+    {
+      "scope": "fresh_official_single_step_interventions_only",
+      "source": {
+        "environment": "official_offline_http",
+        "game_id": "lf52-271a04aa",
+        "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+        "game_source_sha256": "a6b01973a0905a447f6b92d77745719ebb001f9f94ff5bb0076200ef16839030",
+        "metadata_sha256": "f52d3f297ff4bac1a294cb11e967c0edb6ec8a80789a0fc6680dc38de7876d51",
+        "toolkit": "0.9.10",
+        "engine": "0.9.3"
+      },
+      "capture_commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "event_chain_sha256": "cbb7e906d17175843400990775941860a4a4b748f1864244ea96849f63587da0",
+      "runner_sources": {
+        "scripts/v21_round_outcomes.py": "38da69534996d9f9cf19e4da0aea9c6b7b19095524189c4d6a547ab092e05a75",
+        "scripts/v21_round_probe.py": "dceb4b8099328623af8bcb0810a78c41c325f091e744fe9e38c4c3f109afdaa0",
+        "tests/bench/v19_spatial_probe.py": "7d7697a6f0c5a39ed784975c3d5d08ddd526695302ada71a2f10b0dbd51375c4"
+      },
+      "replayed_arms": 2,
+      "ordinary_including_replays": 4,
+      "comparisons": [
+        {
+          "event": "e-615f78093e779a10-c000000004",
+          "step": 2,
+          "matched_prefix_actions": 1,
+          "actual": {
+            "command": {
+              "id": 2
+            },
+            "decision_sha256": "889f5884f184c2468644be0ca4b44717a6112992ac512bd76d41e5144bcf4b2c",
+            "requests_sha256": "2e9dac29302e5e4409c6be96e1900db52babd3099ac8157f050c7ab22f609b5b",
+            "response_sha256": "4762e880be9ced080546be46ccf66754193888b229683523de734f12022cf903",
+            "frames": 2,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "6c030f04f770fb2e47b1887dc5b2680d42e06cff57f24b492a65a310f822db09",
+            "pixels_from_previous": 1,
+            "pixels_from_reset": 2,
+            "levels": 0,
+            "gain": 0,
+            "visual": "final_changed"
+          },
+          "alternative": {
+            "command": {
+              "id": 1
+            },
+            "decision_sha256": "6143aaa928d494c891c192a49664d6e13b43cd4a0fb8ee8a6fd395493990b812",
+            "requests_sha256": "e4d9a3f1572c73db7f96b6fb2baea35e363020244ee4648570f06218befd6fef",
+            "response_sha256": "05ca6ba3beeb4f717f106627c260c87c6aae4872f0b278556ace152117826af0",
+            "frames": 2,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "6c030f04f770fb2e47b1887dc5b2680d42e06cff57f24b492a65a310f822db09",
+            "pixels_from_previous": 1,
+            "pixels_from_reset": 2,
+            "levels": 0,
+            "gain": 0,
+            "visual": "final_changed"
+          },
+          "same_frames": true,
+          "same_final": true,
+          "same_menu": true,
+          "same_state": true,
+          "level_difference": 0
+        }
+      ],
+      "independent_repeat": {
+        "verified_sessions": 2,
+        "report_sha256": "ce94904284712c619402028700cc9ff6a19bd1abb49f9a0ed3f1b1f6bd133554",
+        "matching_public_outputs_except_guid": true
+      }
+    },
+    {
+      "scope": "fresh_official_single_step_interventions_only",
+      "source": {
+        "environment": "official_offline_http",
+        "game_id": "ls20-9607627b",
+        "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+        "game_source_sha256": "298c810da2850d557c95d92a2cbd846df29a45d7134e20888617bedf5dafcd92",
+        "metadata_sha256": "311c6ae235ec0c52127a3197800e36793092d6f5ca404f873ed04ea7a48819b5",
+        "toolkit": "0.9.10",
+        "engine": "0.9.3"
+      },
+      "capture_commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "event_chain_sha256": "b88c675ab7154b6bc10ff5367934f3ca894fb08fbe4053e81cf507026e2e1341",
+      "runner_sources": {
+        "scripts/v21_round_outcomes.py": "38da69534996d9f9cf19e4da0aea9c6b7b19095524189c4d6a547ab092e05a75",
+        "scripts/v21_round_probe.py": "dceb4b8099328623af8bcb0810a78c41c325f091e744fe9e38c4c3f109afdaa0",
+        "tests/bench/v19_spatial_probe.py": "7d7697a6f0c5a39ed784975c3d5d08ddd526695302ada71a2f10b0dbd51375c4"
+      },
+      "replayed_arms": 2,
+      "ordinary_including_replays": 10,
+      "comparisons": [
+        {
+          "event": "e-3896107950a51863-c000000007",
+          "step": 5,
+          "matched_prefix_actions": 4,
+          "actual": {
+            "command": {
+              "id": 1
+            },
+            "decision_sha256": "f69d3d93f3b12323697d274a3dbba3c4b3a272d30b1713f9df0e69cf22cb7984",
+            "requests_sha256": "dcb9e79d8b3d3f38effd224754f6d5af134717ddd3bd4ad01146486ee95d832d",
+            "response_sha256": "d233e2c7b84f72f98b70e430c5b7815e9278f339a6103b0ac49d8dc14afbb0dc",
+            "frames": 1,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "2d111014e58760a6cd6c3f2989a230268bf16666576f483fe440a1e8c7866f6f",
+            "pixels_from_previous": 52,
+            "pixels_from_reset": 60,
+            "levels": 0,
+            "gain": 0,
+            "visual": "final_changed"
+          },
+          "alternative": {
+            "command": {
+              "id": 4
+            },
+            "decision_sha256": "94074d9219a546cb5fe33a86d079458c04e8e975bac2b6bcc9f31020f1ec8e78",
+            "requests_sha256": "e5ed2692962b6cc6703ac63a9e1afdc3703310eec3bc48d1a97b2073493ec6f5",
+            "response_sha256": "b9f0a925bd446dbe3c30846a12f834b288854d2b504563f49d5ab54437fd6dae",
+            "frames": 1,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "a1f9ffa6208487567c8f144f7dda16b0efe5de13a20d23e5cbaa1d2c5ae30af1",
+            "pixels_from_previous": 52,
+            "pixels_from_reset": 60,
+            "levels": 0,
+            "gain": 0,
+            "visual": "final_changed"
+          },
+          "same_frames": false,
+          "same_final": false,
+          "same_menu": true,
+          "same_state": true,
+          "level_difference": 0
+        }
+      ],
+      "independent_repeat": {
+        "verified_sessions": 2,
+        "report_sha256": "9136dbf04f3dbd91bcb086bf41a04f536e5fa9307a09955cb00072b5736fdd5b",
+        "matching_public_outputs_except_guid": true
+      }
+    },
+    {
+      "scope": "fresh_official_single_step_interventions_only",
+      "source": {
+        "environment": "official_offline_http",
+        "game_id": "sb26-7fbdac44",
+        "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+        "game_source_sha256": "dbb4877853a8d30f84e28d26f4a3d6ad7d2d1018602e82ccb5a62284043984f3",
+        "metadata_sha256": "69c8bb8ee9a40b2c473322825b78bf65e7f2122764ed5f1fcb3bc1671e0a939f",
+        "toolkit": "0.9.10",
+        "engine": "0.9.3"
+      },
+      "capture_commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "event_chain_sha256": "747f3fa80dc3baa9c43a522229984089be6d851b9a017904eb3325b17e35e290",
+      "runner_sources": {
+        "scripts/v21_round_outcomes.py": "38da69534996d9f9cf19e4da0aea9c6b7b19095524189c4d6a547ab092e05a75",
+        "scripts/v21_round_probe.py": "dceb4b8099328623af8bcb0810a78c41c325f091e744fe9e38c4c3f109afdaa0",
+        "tests/bench/v19_spatial_probe.py": "7d7697a6f0c5a39ed784975c3d5d08ddd526695302ada71a2f10b0dbd51375c4"
+      },
+      "replayed_arms": 8,
+      "ordinary_including_replays": 28,
+      "comparisons": [
+        {
+          "event": "e-d7d44345968f3c4d-c000000004",
+          "step": 2,
+          "matched_prefix_actions": 1,
+          "actual": {
+            "command": {
+              "id": 6,
+              "x": 0,
+              "y": 0
+            },
+            "decision_sha256": "013c1b635e64dd7bb20ef910ba80011807bfa1ca7912785ed200f1d60be6972a",
+            "requests_sha256": "39e7fe510449fd1920e80dd4fb71de865a79f54e57b7e4ee1a48bf81d0e7bbb9",
+            "response_sha256": "643024a4dc7f83faf16605f4a09565e22a2ba08135f97758aab54b8d0735b18d",
+            "frames": 1,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "7d3a0a740606454208c18d46af2194d38101ed00e3a65667998fa6d0adc3afc8",
+            "pixels_from_previous": 0,
+            "pixels_from_reset": 1,
+            "levels": 0,
+            "gain": 0,
+            "visual": "unchanged"
+          },
+          "alternative": {
+            "command": {
+              "id": 5
+            },
+            "decision_sha256": "6e2445db067cbad91845ad7b28fe6b84cf1b11f879f10b8526f710c510e33b1d",
+            "requests_sha256": "f5e64635bb67bbfb018d7841504dfe41c0c3f3b0a3a307be4bb27328fdc053ac",
+            "response_sha256": "8e4bde003bf2c40085fc815ee7a025a3634b1a5700743fec311a5c5051ecde76",
+            "frames": 42,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "bb79bae25645f8ce69190a66e81330c02bfd04f406ebeb4aeab925b6b4de2b63",
+            "pixels_from_previous": 1,
+            "pixels_from_reset": 2,
+            "levels": 0,
+            "gain": 0,
+            "visual": "final_changed"
+          },
+          "same_frames": false,
+          "same_final": false,
+          "same_menu": true,
+          "same_state": true,
+          "level_difference": 0
+        },
+        {
+          "event": "e-d7d44345968f3c4d-c000000005",
+          "step": 3,
+          "matched_prefix_actions": 2,
+          "actual": {
+            "command": {
+              "id": 6,
+              "x": 17,
+              "y": 25
+            },
+            "decision_sha256": "b98a3a0c86527a69e750851a8fa208ea66924d5583c75ea8a14c7247ba966257",
+            "requests_sha256": "7fbb995bc7c07b5ab6a7dc83a454b2aa584daade1a3501e7f39f8bdea0961580",
+            "response_sha256": "52f17ea407723bfe6b6c417ad083c187b378a835236888e8060968d0194f8fd2",
+            "frames": 1,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "7d3a0a740606454208c18d46af2194d38101ed00e3a65667998fa6d0adc3afc8",
+            "pixels_from_previous": 0,
+            "pixels_from_reset": 1,
+            "levels": 0,
+            "gain": 0,
+            "visual": "unchanged"
+          },
+          "alternative": {
+            "command": {
+              "id": 5
+            },
+            "decision_sha256": "680df4221f1fe7cba8f186a789799ef76793614cf78ba91baf3a19c8c74b4128",
+            "requests_sha256": "ffaf94ceddac05488c3552686a9738308731637b8688b680c34a8a9cc0a1e235",
+            "response_sha256": "72b3a18e398807a3744ade9de0ee6eb4783a52e1d2bf0c04f1929953cdf310a1",
+            "frames": 42,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "bb79bae25645f8ce69190a66e81330c02bfd04f406ebeb4aeab925b6b4de2b63",
+            "pixels_from_previous": 1,
+            "pixels_from_reset": 2,
+            "levels": 0,
+            "gain": 0,
+            "visual": "final_changed"
+          },
+          "same_frames": false,
+          "same_final": false,
+          "same_menu": true,
+          "same_state": true,
+          "level_difference": 0
+        },
+        {
+          "event": "e-d7d44345968f3c4d-c000000006",
+          "step": 4,
+          "matched_prefix_actions": 3,
+          "actual": {
+            "command": {
+              "id": 6,
+              "x": 17,
+              "y": 34
+            },
+            "decision_sha256": "4edecdee87495f785a25b1a85bc56f2a24b8eece2b2b4df46098e32c1ccb9dfc",
+            "requests_sha256": "081b643899a786f393d9a43d639cf12b17b71dcfea0a34148998aa675b7eb255",
+            "response_sha256": "f1e17300e7d29cecd0a68cc914d9ca16ca2d6b24b3add138d66cfd746dbd7385",
+            "frames": 1,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "7d3a0a740606454208c18d46af2194d38101ed00e3a65667998fa6d0adc3afc8",
+            "pixels_from_previous": 0,
+            "pixels_from_reset": 1,
+            "levels": 0,
+            "gain": 0,
+            "visual": "unchanged"
+          },
+          "alternative": {
+            "command": {
+              "id": 5
+            },
+            "decision_sha256": "57963f2d4bd304e4753af3d8d0cbb58d2a52620a5feaab17b3f287fb3b2eb8b9",
+            "requests_sha256": "829e8f752b76369a22768995b3b823bc8ec929ad775b74aa04cc9e127bf39c1d",
+            "response_sha256": "4352e4318de13b1b6c8d9285068767c3eea6dadf9bca935afe3f0d683aa92dbb",
+            "frames": 42,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "bb79bae25645f8ce69190a66e81330c02bfd04f406ebeb4aeab925b6b4de2b63",
+            "pixels_from_previous": 1,
+            "pixels_from_reset": 2,
+            "levels": 0,
+            "gain": 0,
+            "visual": "final_changed"
+          },
+          "same_frames": false,
+          "same_final": false,
+          "same_menu": true,
+          "same_state": true,
+          "level_difference": 0
+        },
+        {
+          "event": "e-d7d44345968f3c4d-c000000007",
+          "step": 5,
+          "matched_prefix_actions": 4,
+          "actual": {
+            "command": {
+              "id": 6,
+              "x": 18,
+              "y": 3
+            },
+            "decision_sha256": "57df6c193b12401628589a3cb140e01f05f27491789247fa49cb16fa8957bf2c",
+            "requests_sha256": "6918f78cf4326cb1a278c3e2ca6e98780f2740f1e4be53edb3537652302305d8",
+            "response_sha256": "2c5f7d534d9be33442e5736f127441e445082ad42a6629eb4d9680b19daa5982",
+            "frames": 1,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "7d3a0a740606454208c18d46af2194d38101ed00e3a65667998fa6d0adc3afc8",
+            "pixels_from_previous": 0,
+            "pixels_from_reset": 1,
+            "levels": 0,
+            "gain": 0,
+            "visual": "unchanged"
+          },
+          "alternative": {
+            "command": {
+              "id": 5
+            },
+            "decision_sha256": "a29ec9a2f31d1261bd463cd7e19c7c529a83dadb4a8422cdd3177a7c8ecf302e",
+            "requests_sha256": "ca292bfe9d6a6f2f6f2cb3da07780ea8d35067ae19088050e44f4ea4f577e91d",
+            "response_sha256": "5af6ffed413748171f503ae4f2417340235bb2af790aafa9b8f16d238fe48b74",
+            "frames": 42,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "bb79bae25645f8ce69190a66e81330c02bfd04f406ebeb4aeab925b6b4de2b63",
+            "pixels_from_previous": 1,
+            "pixels_from_reset": 2,
+            "levels": 0,
+            "gain": 0,
+            "visual": "final_changed"
+          },
+          "same_frames": false,
+          "same_final": false,
+          "same_menu": true,
+          "same_state": true,
+          "level_difference": 0
+        }
+      ],
+      "independent_repeat": {
+        "verified_sessions": 8,
+        "report_sha256": "c57a18d02826d5cade80aeb21b321d633caa6f8bc4e7e0bb737532fc065823ad",
+        "matching_public_outputs_except_guid": true
+      }
+    },
+    {
+      "scope": "fresh_official_single_step_interventions_only",
+      "source": {
+        "environment": "official_offline_http",
+        "game_id": "sc25-f9b21a2f",
+        "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+        "game_source_sha256": "52fbcd9dfc6a2526cd31a845e39b5f6beea2154998f3aaa4bb5ef47f0bead131",
+        "metadata_sha256": "bef79682a4da5be3ef2759fcacedf6887fde1f19ea084e7e321436d3986b77bf",
+        "toolkit": "0.9.10",
+        "engine": "0.9.3"
+      },
+      "capture_commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "event_chain_sha256": "14b217ba76d111c386d66ba9db572a2bdc11079fe13b30574dd7bb691607f847",
+      "runner_sources": {
+        "scripts/v21_round_outcomes.py": "38da69534996d9f9cf19e4da0aea9c6b7b19095524189c4d6a547ab092e05a75",
+        "scripts/v21_round_probe.py": "dceb4b8099328623af8bcb0810a78c41c325f091e744fe9e38c4c3f109afdaa0",
+        "tests/bench/v19_spatial_probe.py": "7d7697a6f0c5a39ed784975c3d5d08ddd526695302ada71a2f10b0dbd51375c4"
+      },
+      "replayed_arms": 2,
+      "ordinary_including_replays": 8,
+      "comparisons": [
+        {
+          "event": "e-5282b5f3a6304d29-c000000006",
+          "step": 4,
+          "matched_prefix_actions": 3,
+          "actual": {
+            "command": {
+              "id": 4
+            },
+            "decision_sha256": "3f6d0506b8ee5eb5bdd6d36e4159cf8e48ba1af5c31e47bbb3eb0b57bfd3d63d",
+            "requests_sha256": "cbcb89a431ca83d873577560796507bb31827c2be1606d1d6ba86e8cf7d1187c",
+            "response_sha256": "146eef9cc83fc16485450831a8a97a28282a39d90288c2bfc7a6c61d661be380",
+            "frames": 1,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "a9e105f1cec02c37e2ffc3ca27ba4be387dc7e1af90bc6e5908c6e46e7da4718",
+            "pixels_from_previous": 32,
+            "pixels_from_reset": 20,
+            "levels": 0,
+            "gain": 0,
+            "visual": "final_changed"
+          },
+          "alternative": {
+            "command": {
+              "id": 3
+            },
+            "decision_sha256": "b1c8a7890fab57d4e9e707b61270b49f14c432a6d6241f28884e43b09f994509",
+            "requests_sha256": "c0a131acfcd8dd020cbd020fbfffd62d4ae742fc5ee9d45917e8df3c51454a8b",
+            "response_sha256": "64c8855a3ffb0eaf4deb036d59d315ab9807a703e4be4f6f072b3eb3fbf8afa2",
+            "frames": 1,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "85c6080e8766993fe49f9e696369d22f607853e0bc995beae46c83701808e0f2",
+            "pixels_from_previous": 32,
+            "pixels_from_reset": 36,
+            "levels": 0,
+            "gain": 0,
+            "visual": "final_changed"
+          },
+          "same_frames": false,
+          "same_final": false,
+          "same_menu": true,
+          "same_state": true,
+          "level_difference": 0
+        }
+      ],
+      "independent_repeat": {
+        "verified_sessions": 2,
+        "report_sha256": "f73b9b624e6fab9cad371ba19021a12a13e27bf7fabea9acf1f5f02735e4a7f1",
+        "matching_public_outputs_except_guid": true
+      }
+    },
+    {
+      "scope": "fresh_official_single_step_interventions_only",
+      "source": {
+        "environment": "official_offline_http",
+        "game_id": "sk48-41055498",
+        "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+        "game_source_sha256": "cebfbdf395c13812ec22938c2019a1d52fed66e9aa72a304f62c5d307ea452d3",
+        "metadata_sha256": "be16694317d11920c7d77e8d7dde84d48bbf49427525cd9c3cc035602d5a7d37",
+        "toolkit": "0.9.10",
+        "engine": "0.9.3"
+      },
+      "capture_commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "event_chain_sha256": "29e79676abaf4799b46d5b95eabc7c865bf05e2abe6880c07ca837bff538b57e",
+      "runner_sources": {
+        "scripts/v21_round_outcomes.py": "38da69534996d9f9cf19e4da0aea9c6b7b19095524189c4d6a547ab092e05a75",
+        "scripts/v21_round_probe.py": "dceb4b8099328623af8bcb0810a78c41c325f091e744fe9e38c4c3f109afdaa0",
+        "tests/bench/v19_spatial_probe.py": "7d7697a6f0c5a39ed784975c3d5d08ddd526695302ada71a2f10b0dbd51375c4"
+      },
+      "replayed_arms": 4,
+      "ordinary_including_replays": 18,
+      "comparisons": [
+        {
+          "event": "e-ec94bcc20018acde-c000000006",
+          "step": 4,
+          "matched_prefix_actions": 3,
+          "actual": {
+            "command": {
+              "id": 4
+            },
+            "decision_sha256": "bcf358402c8c82eb65b813d66f5345b666724b3933457e04fa6441fba918d4dd",
+            "requests_sha256": "4844fdb74b558889fdad16abc7a49cb0effd78fd86d951d1db0f27887d1c8f1b",
+            "response_sha256": "5623472ab0b825d086ddf906d3e8fb79a3448e04658aae3dc1537111ce18e645",
+            "frames": 2,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "11d20ed09d45f904048de966de7852e55be17980d6650769ae53f6b3fcfe65de",
+            "pixels_from_previous": 13,
+            "pixels_from_reset": 1,
+            "levels": 0,
+            "gain": 0,
+            "visual": "final_changed"
+          },
+          "alternative": {
+            "command": {
+              "id": 3
+            },
+            "decision_sha256": "26b6b2164e669b1050cdc7b452757b6ce89ea214a9c1bcc931f090d6d39ec52c",
+            "requests_sha256": "b0b49bbc76c1f9f156dfbaa79df445517f0e787d363ebf4c83837596fbbdd48f",
+            "response_sha256": "18774f2c269e17884d578619e9ee175ca51da6618f4b9af6f9cf2040929e9a99",
+            "frames": 1,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "e876ccc3253b36730db6d1be97c7d961c5e14c86a7c231e650ae4d7b2ab389a1",
+            "pixels_from_previous": 1,
+            "pixels_from_reset": 13,
+            "levels": 0,
+            "gain": 0,
+            "visual": "final_changed"
+          },
+          "same_frames": false,
+          "same_final": false,
+          "same_menu": true,
+          "same_state": true,
+          "level_difference": 0
+        },
+        {
+          "event": "e-ec94bcc20018acde-c000000007",
+          "step": 5,
+          "matched_prefix_actions": 4,
+          "actual": {
+            "command": {
+              "id": 6,
+              "x": 0,
+              "y": 0
+            },
+            "decision_sha256": "0e98fa34b672de80c3f9333367f3fec15d8c86a03fb5e96159e98be13ff6f358",
+            "requests_sha256": "60adb658be1a708c6a0363b7e154cefc0d596ba9d41828beeaf8917f78516dca",
+            "response_sha256": "733ce07cc2d5ec8c1bd9ab087f6a7997c5b336b9b87f2eb8568fecebbafa4cf5",
+            "frames": 1,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "3ea8a3c21fa181d9bf5392e3991a4f2b29c72fd53caf2038c09abfda309c8836",
+            "pixels_from_previous": 0,
+            "pixels_from_reset": 1,
+            "levels": 0,
+            "gain": 0,
+            "visual": "unchanged"
+          },
+          "alternative": {
+            "command": {
+              "id": 4
+            },
+            "decision_sha256": "dfc034c9e98549dfb6b4e1cbf46dcb301405dbd4e20567604e51ce2ea4f4b07f",
+            "requests_sha256": "0d7fc8962cbeacdf370bf0f364dd1e690771c6078b15d483b24bb3daa2df6ad2",
+            "response_sha256": "7efcffe066cd95ffd4c942d71d4e56aabe18eafc02b15c4940fc047a134d5884",
+            "frames": 2,
+            "state": "NOT_FINISHED",
+            "frames_sha256": "2582f03a2b6d184c2b3c0bf31011c22a74e787ac9d7a1386d223e01a21a4283f",
+            "pixels_from_previous": 12,
+            "pixels_from_reset": 13,
+            "levels": 0,
+            "gain": 0,
+            "visual": "final_changed"
+          },
+          "same_frames": false,
+          "same_final": false,
+          "same_menu": true,
+          "same_state": true,
+          "level_difference": 0
+        }
+      ],
+      "independent_repeat": {
+        "verified_sessions": 4,
+        "report_sha256": "6b255cd867f863a55502c5b1cea895d16ced67d38ecca48b4651e53ef10a3e00",
+        "matching_public_outputs_except_guid": true
+      }
+    }
+  ],
+  "rounds": [
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "ar25-e3c63847",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "bp35-0a0ad940",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 2,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": [
+        {
+          "step": 2,
+          "event": "e-11f7e6958c255cef-c000000004",
+          "decision_sha256": "cad5dbca77ad2b9fa1265045df403b778de3976623999588d0cfdcc98a712c87",
+          "added": [
+            "f8f9d49a681323cf32ad6b4ef79dd436496a9faaaea97128272256215c836687"
+          ],
+          "actual": {
+            "question": "270685599abb3e7d9a53e53bfb3e9b1adaf07af886c06a740f7d3c70d97b7106",
+            "action": {
+              "id": 4
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "hypothetical": {
+            "question": "270685599abb3e7d9a53e53bfb3e9b1adaf07af886c06a740f7d3c70d97b7106",
+            "action": {
+              "id": 4
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "changed": false,
+          "selected_added": false
+        },
+        {
+          "step": 3,
+          "event": "e-11f7e6958c255cef-c000000005",
+          "decision_sha256": "bc0bc8330ca4b76c73f66008faf5ef482fef50a5c1b1e26d039bdb5c7e2acfd0",
+          "added": [
+            "cf2d159d01f897703d8607f2970a16db89fafd3c12b3b1b02224f67b30a63196"
+          ],
+          "actual": {
+            "question": "a32a98122b747732e27363db30211b963d7cd3c11f5a127a5419b1dc991ca203",
+            "action": {
+              "id": 7
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "hypothetical": {
+            "question": "a32a98122b747732e27363db30211b963d7cd3c11f5a127a5419b1dc991ca203",
+            "action": {
+              "id": 7
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "changed": false,
+          "selected_added": false
+        }
+      ]
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "cd82-fb555c5d",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "cn04-65d47d14",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "dc22-4c9bff3e",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "ft09-0d8bbf25",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "g50t-5849a774",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "ka59-9f096b4a",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "lf52-271a04aa",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 1,
+      "changed": 1,
+      "selected_added": 1,
+      "hypothetical_outcome": null,
+      "comparisons": [
+        {
+          "step": 2,
+          "event": "e-615f78093e779a10-c000000004",
+          "decision_sha256": "889f5884f184c2468644be0ca4b44717a6112992ac512bd76d41e5144bcf4b2c",
+          "added": [
+            "0eee9bdc236cf0f2a9513eed04153fa009dadcb44c4051edde54101902a9bd32"
+          ],
+          "actual": {
+            "question": "fc5c040fbd902f1c0c31c828b30620004982c14c58ca759ff5f48d8785f23ed1",
+            "action": {
+              "id": 2
+            },
+            "reason": "sample_action_alternative"
+          },
+          "hypothetical": {
+            "question": "0eee9bdc236cf0f2a9513eed04153fa009dadcb44c4051edde54101902a9bd32",
+            "action": {
+              "id": 1
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        }
+      ]
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "lp85-305b61c3",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "ls20-9607627b",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 3,
+      "changed": 1,
+      "selected_added": 1,
+      "hypothetical_outcome": null,
+      "comparisons": [
+        {
+          "step": 3,
+          "event": "e-3896107950a51863-c000000005",
+          "decision_sha256": "9f119ab7a074013f686f35f28b1d09e3dad846e661c99e12c931c66420420075",
+          "added": [
+            "121a10698f262e364f2bf71d0af03da45c81a53040fd0d80342596ba76faf116"
+          ],
+          "actual": {
+            "question": "0f97d344f312de09c878320218c3a2070a095911710243cd37cd1c01776471b9",
+            "action": {
+              "id": 3
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "hypothetical": {
+            "question": "0f97d344f312de09c878320218c3a2070a095911710243cd37cd1c01776471b9",
+            "action": {
+              "id": 3
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "changed": false,
+          "selected_added": false
+        },
+        {
+          "step": 4,
+          "event": "e-3896107950a51863-c000000006",
+          "decision_sha256": "e2b062a3ce9b52b03f3ab5b4eb3a511a483a9edd21485ba7b9b3aa51f1c217cb",
+          "added": [
+            "121a10698f262e364f2bf71d0af03da45c81a53040fd0d80342596ba76faf116",
+            "f8f9d49a681323cf32ad6b4ef79dd436496a9faaaea97128272256215c836687"
+          ],
+          "actual": {
+            "question": "05b28513ccb2aa68a10e63c0192eba0f5adfa0de84af15ab89198c50c56c03e9",
+            "action": {
+              "id": 4
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "hypothetical": {
+            "question": "05b28513ccb2aa68a10e63c0192eba0f5adfa0de84af15ab89198c50c56c03e9",
+            "action": {
+              "id": 4
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "changed": false,
+          "selected_added": false
+        },
+        {
+          "step": 5,
+          "event": "e-3896107950a51863-c000000007",
+          "decision_sha256": "f69d3d93f3b12323697d274a3dbba3c4b3a272d30b1713f9df0e69cf22cb7984",
+          "added": [
+            "121a10698f262e364f2bf71d0af03da45c81a53040fd0d80342596ba76faf116",
+            "cf2d159d01f897703d8607f2970a16db89fafd3c12b3b1b02224f67b30a63196",
+            "f8f9d49a681323cf32ad6b4ef79dd436496a9faaaea97128272256215c836687"
+          ],
+          "actual": {
+            "question": "0eee9bdc236cf0f2a9513eed04153fa009dadcb44c4051edde54101902a9bd32",
+            "action": {
+              "id": 1
+            },
+            "reason": "probe_blocked_query"
+          },
+          "hypothetical": {
+            "question": "cf2d159d01f897703d8607f2970a16db89fafd3c12b3b1b02224f67b30a63196",
+            "action": {
+              "id": 4
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        }
+      ]
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "m0r0-dadda488",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "r11l-aa269680",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "re86-4e57566e",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "s5i5-a48e4b1d",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "sb26-7fbdac44",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 4,
+      "changed": 4,
+      "selected_added": 4,
+      "hypothetical_outcome": null,
+      "comparisons": [
+        {
+          "step": 2,
+          "event": "e-d7d44345968f3c4d-c000000004",
+          "decision_sha256": "013c1b635e64dd7bb20ef910ba80011807bfa1ca7912785ed200f1d60be6972a",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "c859a2e15fba69586e96630c59178bf2b2357935848544a12c63e3eb364e5c8b",
+            "action": {
+              "id": 6,
+              "x": 0,
+              "y": 0
+            },
+            "reason": "distinguish_uncovered_coordinate"
+          },
+          "hypothetical": {
+            "question": "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc",
+            "action": {
+              "id": 5
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        },
+        {
+          "step": 3,
+          "event": "e-d7d44345968f3c4d-c000000005",
+          "decision_sha256": "b98a3a0c86527a69e750851a8fa208ea66924d5583c75ea8a14c7247ba966257",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "0f9464cb156ef222cbed838e23de711e466c27b51e1c16549cd56ab1f67f7517",
+            "action": {
+              "id": 6,
+              "x": 17,
+              "y": 25
+            },
+            "reason": "probe_visible_object"
+          },
+          "hypothetical": {
+            "question": "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc",
+            "action": {
+              "id": 5
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        },
+        {
+          "step": 4,
+          "event": "e-d7d44345968f3c4d-c000000006",
+          "decision_sha256": "4edecdee87495f785a25b1a85bc56f2a24b8eece2b2b4df46098e32c1ccb9dfc",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "77b2098f5c25eb1b7ead8cd657f5161e53e6c41b346f7d6b55690b3c443db03f",
+            "action": {
+              "id": 6,
+              "x": 17,
+              "y": 34
+            },
+            "reason": "probe_visible_object"
+          },
+          "hypothetical": {
+            "question": "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc",
+            "action": {
+              "id": 5
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        },
+        {
+          "step": 5,
+          "event": "e-d7d44345968f3c4d-c000000007",
+          "decision_sha256": "57df6c193b12401628589a3cb140e01f05f27491789247fa49cb16fa8957bf2c",
+          "added": [
+            "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc"
+          ],
+          "actual": {
+            "question": "d1762850c63f01ba6221173ef01e52559ad6b004d7217ed2f85478ed4b1bef31",
+            "action": {
+              "id": 6,
+              "x": 18,
+              "y": 3
+            },
+            "reason": "probe_visible_object"
+          },
+          "hypothetical": {
+            "question": "0d94a1fa13bd1ccaf05aba230ab12e5c04ccff89eced999d6bb8baae0e5e52cc",
+            "action": {
+              "id": 5
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        }
+      ]
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "sc25-f9b21a2f",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 2,
+      "changed": 1,
+      "selected_added": 1,
+      "hypothetical_outcome": null,
+      "comparisons": [
+        {
+          "step": 4,
+          "event": "e-5282b5f3a6304d29-c000000006",
+          "decision_sha256": "3f6d0506b8ee5eb5bdd6d36e4159cf8e48ba1af5c31e47bbb3eb0b57bfd3d63d",
+          "added": [
+            "f8f9d49a681323cf32ad6b4ef79dd436496a9faaaea97128272256215c836687"
+          ],
+          "actual": {
+            "question": "f597b036e6e23a6bae4d8ee6044189deaeb3fcbf436d13bfbd3a6543e67f3275",
+            "action": {
+              "id": 4
+            },
+            "reason": "sample_action_alternative"
+          },
+          "hypothetical": {
+            "question": "f8f9d49a681323cf32ad6b4ef79dd436496a9faaaea97128272256215c836687",
+            "action": {
+              "id": 3
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        },
+        {
+          "step": 5,
+          "event": "e-5282b5f3a6304d29-c000000007",
+          "decision_sha256": "f38c6577d37fafa330ec7a38a547c0ef588dd9e646c07c34410ed9eaddb0b534",
+          "added": [
+            "cf2d159d01f897703d8607f2970a16db89fafd3c12b3b1b02224f67b30a63196",
+            "f8f9d49a681323cf32ad6b4ef79dd436496a9faaaea97128272256215c836687"
+          ],
+          "actual": {
+            "question": "7291aafaaaa965e8618d42c6ada27a940d097d0415a8d85bf170c8e9fa25f686",
+            "action": {
+              "id": 1
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "hypothetical": {
+            "question": "7291aafaaaa965e8618d42c6ada27a940d097d0415a8d85bf170c8e9fa25f686",
+            "action": {
+              "id": 1
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "changed": false,
+          "selected_added": false
+        }
+      ]
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "sk48-41055498",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 2,
+      "changed": 2,
+      "selected_added": 2,
+      "hypothetical_outcome": null,
+      "comparisons": [
+        {
+          "step": 4,
+          "event": "e-ec94bcc20018acde-c000000006",
+          "decision_sha256": "bcf358402c8c82eb65b813d66f5345b666724b3933457e04fa6441fba918d4dd",
+          "added": [
+            "f8f9d49a681323cf32ad6b4ef79dd436496a9faaaea97128272256215c836687"
+          ],
+          "actual": {
+            "question": "f597b036e6e23a6bae4d8ee6044189deaeb3fcbf436d13bfbd3a6543e67f3275",
+            "action": {
+              "id": 4
+            },
+            "reason": "sample_action_alternative"
+          },
+          "hypothetical": {
+            "question": "f8f9d49a681323cf32ad6b4ef79dd436496a9faaaea97128272256215c836687",
+            "action": {
+              "id": 3
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        },
+        {
+          "step": 5,
+          "event": "e-ec94bcc20018acde-c000000007",
+          "decision_sha256": "0e98fa34b672de80c3f9333367f3fec15d8c86a03fb5e96159e98be13ff6f358",
+          "added": [
+            "cf2d159d01f897703d8607f2970a16db89fafd3c12b3b1b02224f67b30a63196"
+          ],
+          "actual": {
+            "question": "cf6191b3e8f2162abc59642b6b17572f21c59b0f95542dc7ca42ec48ee5b52ef",
+            "action": {
+              "id": 6,
+              "x": 0,
+              "y": 0
+            },
+            "reason": "distinguish_uncovered_coordinate"
+          },
+          "hypothetical": {
+            "question": "cf2d159d01f897703d8607f2970a16db89fafd3c12b3b1b02224f67b30a63196",
+            "action": {
+              "id": 4
+            },
+            "reason": "probe_blocked_query"
+          },
+          "changed": true,
+          "selected_added": true
+        }
+      ]
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "sp80-0ee2d095",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 1,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": [
+        {
+          "step": 2,
+          "event": "e-1b2773ff22bb0d82-c000000004",
+          "decision_sha256": "28fbbdaaf0696ecb9040f98c9664f263eeb6d03a6c06b8a0daea287f21e8ebdf",
+          "added": [
+            "0eee9bdc236cf0f2a9513eed04153fa009dadcb44c4051edde54101902a9bd32"
+          ],
+          "actual": {
+            "question": "8557ebd002e6ac3cbd6edc57ffc32b83639ed5eda4d8b2b162d478e6e12be5d0",
+            "action": {
+              "id": 2
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "hypothetical": {
+            "question": "8557ebd002e6ac3cbd6edc57ffc32b83639ed5eda4d8b2b162d478e6e12be5d0",
+            "action": {
+              "id": 2
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "changed": false,
+          "selected_added": false
+        }
+      ]
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "su15-4c352900",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "tn36-ab4f63cc",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "tr87-cd924810",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "tu93-2b534c15",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "vc33-9851e02b",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 0,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": []
+    },
+    {
+      "scope": "offline_reopened_round_only",
+      "game": "wa30-ee6fef47",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "capture_state": "FINISHED",
+      "ordinary": 5,
+      "compared": 2,
+      "changed": 0,
+      "selected_added": 0,
+      "hypothetical_outcome": null,
+      "comparisons": [
+        {
+          "step": 4,
+          "event": "e-f4c610c041f4c103-c000000006",
+          "decision_sha256": "4aee2d929713d7cd03f7e56f65b7cb33ee8f731ef2654cf9ee3da99a9149b691",
+          "added": [
+            "f8f9d49a681323cf32ad6b4ef79dd436496a9faaaea97128272256215c836687"
+          ],
+          "actual": {
+            "question": "9c6d0e6459db84d96dff033bb7ff6fd4e360fee8ec23f79a7afeefcdb3df4fe5",
+            "action": {
+              "id": 4
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "hypothetical": {
+            "question": "9c6d0e6459db84d96dff033bb7ff6fd4e360fee8ec23f79a7afeefcdb3df4fe5",
+            "action": {
+              "id": 4
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "changed": false,
+          "selected_added": false
+        },
+        {
+          "step": 5,
+          "event": "e-f4c610c041f4c103-c000000007",
+          "decision_sha256": "302134740e568ab8ad0cb1e27b7d0808bb190da549fbcb2d9c06afef4afa661d",
+          "added": [
+            "f8f9d49a681323cf32ad6b4ef79dd436496a9faaaea97128272256215c836687"
+          ],
+          "actual": {
+            "question": "07db5c94d855d502ca87e051f520ced28e195ceb58c51a3608594b9f3d599774",
+            "action": {
+              "id": 5
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "hypothetical": {
+            "question": "07db5c94d855d502ca87e051f520ced28e195ceb58c51a3608594b9f3d599774",
+            "action": {
+              "id": 5
+            },
+            "reason": "test_unbound_spatial_action"
+          },
+          "changed": false,
+          "selected_added": false
+        }
+      ]
+    }
+  ],
+  "runner_commit": "c04cd7a48b4eb88061a85a26563056c3e70a9ea7"
+}

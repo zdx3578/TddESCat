@@ -1,0 +1,140 @@
+{
+  "snapshot": "2026-12-18T16:36+08:00",
+  "auditor": "c04cd7a48b4eb88061a85a26563056c3e70a9ea7",
+  "scope": "public25_prefix_only",
+  "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+  "manifest_sha256": "07634f1921e654c23298fdddab62c1312711ba407779773153846402600d7c4e",
+  "report_sha256": "cff5ef4a7aedefe7627f43f850e1c2dfbec58af607842572bdddb666c5c6bdfc",
+  "launch": {
+    "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+    "agent_sha256": "c26eac5d5f63c6eb7767ccc85c81f6ca03ee96d71aeb553caeabd1e09e238105",
+    "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+    "command_budget": "unlimited",
+    "ordinary_action_budget": "unlimited",
+    "wall_clock_budget_seconds": null,
+    "workers": 2,
+    "execution_mode": "native_host"
+  },
+  "required_games": 25,
+  "audited_games": 2,
+  "reached_300": 0,
+  "errors": [],
+  "games": {
+    "ar25-e3c63847": {
+      "launch_state": "RUNNING",
+      "through": {
+        "event": "e-ff3dd39b6eace367-c000000010",
+        "manifest": "e37681cafb4b8ebe1f7a8c8d0e7fd7ec4faf57b6decb3c89bb0bcd95f4e2fd0a",
+        "sequence": 10
+      },
+      "confirmed": 8,
+      "reviewed": 8,
+      "pending": 0,
+      "control": {
+        "grants": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0
+      },
+      "first_300": {
+        "actions": 8,
+        "patterns": {
+          "initial": 2,
+          "new_input": 5,
+          "isolated": 1
+        },
+        "proposals": 0,
+        "selected": 0,
+        "served": 0,
+        "offered_actions": {},
+        "candidate_ready": 0,
+        "in_round": 0,
+        "reopened": 0,
+        "reopened_in_round": 0,
+        "dispatched_actions": {
+          "1": 1,
+          "2": 1,
+          "3": 1,
+          "4": 1,
+          "5": 2,
+          "7": 1,
+          "6": 1
+        },
+        "primary_when_unserved": {},
+        "game_over_steps": [],
+        "changes": {
+          "first": 10,
+          "inputs_changed": 22,
+          "blocker_changed": 8
+        },
+        "changed": 0,
+        "blockers": {
+          "missing_target_producer": 22,
+          "learned_condition_unknown": 9,
+          "joint_role_placement": 8,
+          "unverified_binding": 1
+        },
+        "answers": {},
+        "peak_levels": 0
+      }
+    },
+    "bp35-0a0ad940": {
+      "launch_state": "RUNNING",
+      "through": {
+        "event": "e-5930c4120e399e57-c000000010",
+        "manifest": "9b6d092910735466a991aa24bd9998f27bd0952edabd9e200278dbb707f4b9ad",
+        "sequence": 10
+      },
+      "confirmed": 8,
+      "reviewed": 8,
+      "pending": 0,
+      "control": {
+        "grants": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0
+      },
+      "first_300": {
+        "actions": 8,
+        "patterns": {
+          "initial": 2,
+          "new_input": 5,
+          "isolated": 1
+        },
+        "proposals": 7,
+        "selected": 0,
+        "served": 0,
+        "offered_actions": {
+          "3": 1,
+          "4": 6
+        },
+        "candidate_ready": 7,
+        "in_round": 0,
+        "reopened": 2,
+        "reopened_in_round": 0,
+        "dispatched_actions": {
+          "3": 1,
+          "4": 1,
+          "7": 1,
+          "6": 5
+        },
+        "primary_when_unserved": {
+          "test_unbound_spatial_action": 2,
+          "probe_visible_object": 5
+        },
+        "game_over_steps": [],
+        "changes": {
+          "first": 4,
+          "blocker_changed": 3,
+          "inputs_changed": 9
+        },
+        "changed": 0,
+        "blockers": {
+          "missing_target_producer": 3,
+          "competing_measurement_successors": 7,
+          "incomplete_effect_binding": 6
+        },
+        "answers": {},
+        "peak_levels": 0
+      }
+    }
+  }
+}

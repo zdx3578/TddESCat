@@ -1,0 +1,2993 @@
+{
+  "scope": "native_bounded_diagnostics_only",
+  "audit_commit": "405009bcdde9ce5fc41a629eebea4ca3dfbb4594",
+  "baseline": {
+    "commit": "da02f649a1c0f851a63a1c1292ad9848a0a53de5",
+    "received": 125,
+    "verified_games": 24,
+    "verified_actions": 120,
+    "errors": {
+      "re86-4e57566e": "ValueError: Unfrozen context prediction"
+    },
+    "summary_sha256": "75e65c6f966a436b7b948198dfe1be1c003515303a5ce08fe69616b10817737a"
+  },
+  "same_paid_commands": {
+    "ar25-e3c63847": true,
+    "bp35-0a0ad940": true,
+    "cd82-fb555c5d": true,
+    "cn04-65d47d14": true,
+    "dc22-4c9bff3e": true,
+    "ft09-0d8bbf25": true,
+    "g50t-5849a774": true,
+    "ka59-9f096b4a": true,
+    "lf52-271a04aa": true,
+    "lp85-305b61c3": true,
+    "ls20-9607627b": true,
+    "m0r0-dadda488": true,
+    "r11l-aa269680": true,
+    "re86-4e57566e": true,
+    "s5i5-a48e4b1d": true,
+    "sb26-7fbdac44": true,
+    "sc25-f9b21a2f": true,
+    "sk48-41055498": true,
+    "sp80-0ee2d095": true,
+    "su15-4c352900": true,
+    "tn36-ab4f63cc": true,
+    "tr87-cd924810": true,
+    "tu93-2b534c15": true,
+    "vc33-9851e02b": true,
+    "wa30-ee6fef47": true
+  },
+  "summary_sha256": "a0bfdf657ef88854fee6b2f6fc217a92cda037f997b68fe423a4ba20a73d01b9",
+  "service": {
+    "ready": 31,
+    "reopened": 29,
+    "in_round": 8,
+    "selected": 1,
+    "served": 1
+  },
+  "totals": {
+    "scope": "bounded_diagnostics",
+    "required": 25,
+    "verified": 25,
+    "missing": [],
+    "unsealed": [],
+    "errors": {},
+    "complete": true,
+    "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+    "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+    "launch_build": "5f4b7cd2ab5883e13d40dd9f974c9aa58cee9e2d408803d740e8bea6c000eedd",
+    "template": "c26eac5d5f63c6eb7767ccc85c81f6ca03ee96d71aeb553caeabd1e09e238105",
+    "overrides": {
+      "julia_opt_level": 0
+    },
+    "budget": 5,
+    "actions": 125,
+    "windows": 25,
+    "retry_games": 0,
+    "earlier_charges": 0,
+    "charged_actions": 125,
+    "resets": 25,
+    "peak_levels": 0,
+    "wins": 0,
+    "producers": 59,
+    "patterns": {
+      "initial": 26,
+      "new_input": 97,
+      "isolated": 1,
+      "repeated": 1
+    },
+    "visual": {
+      "final_changed": 104,
+      "isolated": 1,
+      "unchanged": 14,
+      "transient_only": 6
+    },
+    "contrasts": {
+      "first_view": 107,
+      "excluded": 1,
+      "new_command_different_result": 8,
+      "new_command_identical": 8,
+      "repeat_identical": 1
+    },
+    "residuals": {
+      "unexplained_pixel_changes": 69,
+      "competing_support_correspondences": 23,
+      "intermediate_frames_require_separate_interpretation": 25,
+      "possible_delayed_effect": 14,
+      "ambiguous_selection_binding": 6,
+      "shared_scene_transform_or_joint_motion": 2
+    },
+    "effects": {
+      "unknown": 408,
+      "inapplicable": 18,
+      "refuted": 280,
+      "supported": 156
+    },
+    "bindings": {
+      "unresolved": 79,
+      "isolated_command": 1,
+      "click_object": 32,
+      "click_ambiguous": 11,
+      "spatial_forecast": 1,
+      "click_background": 1
+    },
+    "blockers": {
+      "missing_target_producer": 280,
+      "learned_condition_unknown": 18,
+      "joint_role_placement": 5,
+      "competing_measurement_successors": 33,
+      "incomplete_effect_binding": 29,
+      "unverified_binding": 7,
+      "entry_colors_out_of_scope": 1,
+      "unobserved_destination": 2
+    },
+    "changes": {
+      "first": 77,
+      "inputs_changed": 226,
+      "blocker_changed": 54,
+      "unchanged": 18
+    },
+    "requests": {
+      "local_effect": 375
+    },
+    "action_counts": {
+      "1": 23,
+      "2": 17,
+      "3": 17,
+      "4": 16,
+      "5": 7,
+      "7": 1,
+      "6": 44
+    },
+    "menu_opportunities": {
+      "1": 80,
+      "2": 80,
+      "3": 85,
+      "4": 85,
+      "5": 45,
+      "6": 95,
+      "7": 30
+    },
+    "control": {
+      "admitted": 0,
+      "reencounter": 0,
+      "selected_adoptions": 0,
+      "independently_supported": 0,
+      "total_withdrawals": 0
+    },
+    "queries": {
+      "actions": 125,
+      "proposals": 31,
+      "selected": 1,
+      "changed": 0
+    },
+    "parameter_coverage": {
+      "1": {
+        "menus": 80,
+        "parameter_opportunities": 80,
+        "offered_menus": 80,
+        "ready_menus": 80,
+        "paid": 23,
+        "distinct_commands": 16,
+        "isolation_violations": 0
+      },
+      "2": {
+        "menus": 80,
+        "parameter_opportunities": 80,
+        "offered_menus": 74,
+        "ready_menus": 74,
+        "paid": 17,
+        "distinct_commands": 16,
+        "isolation_violations": 0
+      },
+      "3": {
+        "menus": 85,
+        "parameter_opportunities": 85,
+        "offered_menus": 73,
+        "ready_menus": 73,
+        "paid": 17,
+        "distinct_commands": 17,
+        "isolation_violations": 0
+      },
+      "4": {
+        "menus": 85,
+        "parameter_opportunities": 85,
+        "offered_menus": 67,
+        "ready_menus": 67,
+        "paid": 16,
+        "distinct_commands": 16,
+        "isolation_violations": 0
+      },
+      "5": {
+        "menus": 45,
+        "parameter_opportunities": 45,
+        "offered_menus": 33,
+        "ready_menus": 33,
+        "paid": 7,
+        "distinct_commands": 7,
+        "isolation_violations": 0
+      },
+      "6": {
+        "menus": 95,
+        "parameter_opportunities": 389120,
+        "offered_menus": 95,
+        "ready_menus": 95,
+        "paid": 44,
+        "distinct_commands": 43,
+        "isolation_violations": 0
+      },
+      "7": {
+        "menus": 30,
+        "parameter_opportunities": 30,
+        "offered_menus": 30,
+        "ready_menus": 30,
+        "paid": 1,
+        "distinct_commands": 1,
+        "isolation_violations": 0
+      }
+    }
+  },
+  "games": [
+    {
+      "game": "ar25-e3c63847",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "e9d1983efbe570dba86e8ea8eb6f2200ec7805b6592b365aa7b955ad97009c9a",
+      "event_chain_sha256": "4466151bab10cc6a64781f91e115776a3f015ef6ce713d36fd482387d99035f6",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 5,
+        "competing_support_correspondences": 4
+      },
+      "blockers": {
+        "missing_target_producer": 19,
+        "learned_condition_unknown": 3,
+        "joint_role_placement": 3
+      },
+      "changes": {
+        "first": 5,
+        "inputs_changed": 14,
+        "blocker_changed": 6
+      },
+      "requests": {
+        "local_effect": 25
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 5
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "19060bce4f37ee60651920d3dcb2045a477449e6e74fdbe3d849888713b4f579",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "78443798e3b61eabc70c2b9e5cbd5ba76ed89f52fe5d9845a6c38249dca393f4",
+      "commands": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "bp35-0a0ad940",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "367994c6d7d7cd6b412ab78f94d8d0c375e6e141767be76b53f1666997c1533f",
+      "event_chain_sha256": "72f3b27d591f9a986edcbc1530360f68f3b56dc6c9a9f02292c9c4f6aac1f554",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 2,
+        "new_input": 2,
+        "isolated": 1
+      },
+      "visual": {
+        "final_changed": 4,
+        "isolated": 1
+      },
+      "contrasts": {
+        "first_view": 4,
+        "excluded": 1
+      },
+      "residuals": {
+        "intermediate_frames_require_separate_interpretation": 2,
+        "unexplained_pixel_changes": 5
+      },
+      "blockers": {
+        "missing_target_producer": 3,
+        "competing_measurement_successors": 4,
+        "incomplete_effect_binding": 3
+      },
+      "changes": {
+        "first": 4,
+        "blocker_changed": 3,
+        "inputs_changed": 3
+      },
+      "requests": {
+        "local_effect": 10
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 2,
+        "isolated_command": 1,
+        "click_object": 2
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 4,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "859d44b168b1ed8c8db8b7e598eaf8511e8590c00198a6a6937f21e514662967",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "4628b49624910b324e4ee9e6c48b99a95fbb774fb9433d125b1473c9b04517b3",
+      "commands": [
+        "3",
+        "4",
+        "7",
+        "6(1,4)",
+        "6(1,10)"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 4,
+        "reopened": 2,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "cd82-fb555c5d",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "ce2a6b8450794386f18bc1337b39bc168986626e2369b454d9ea472bbc19a227",
+      "event_chain_sha256": "c0997cf4f9a128db25e8d6b1b02cb66482e044136b227f6234c766d4dc5b5f58",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 4,
+        "unchanged": 1
+      },
+      "contrasts": {
+        "first_view": 4,
+        "new_command_different_result": 1
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 3,
+        "possible_delayed_effect": 1,
+        "intermediate_frames_require_separate_interpretation": 1
+      },
+      "blockers": {
+        "missing_target_producer": 25
+      },
+      "changes": {
+        "first": 5,
+        "inputs_changed": 15,
+        "unchanged": 5
+      },
+      "requests": {
+        "local_effect": 25
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 5
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "8555454ab4575db5da2a208cbc1aefc213304f6b274f685ddcb2cf900b86eda4",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "b0b1632ac8d3dcdc4867f47d46f7d29cd7ebdc05a8f8243eb4102f7b482f4694",
+      "commands": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "cn04-65d47d14",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "557d70a36374dd3039cd1bba733cc668e1ca74925abe998836ea5db79088e280",
+      "event_chain_sha256": "5c89396802b2973720064c1d84c146d3b5d20169fd4b11e5dcfeae3b347f7433",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 4,
+        "new_command_different_result": 1
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 5,
+        "competing_support_correspondences": 5
+      },
+      "blockers": {
+        "missing_target_producer": 18,
+        "learned_condition_unknown": 7
+      },
+      "changes": {
+        "first": 5,
+        "inputs_changed": 18,
+        "blocker_changed": 2
+      },
+      "requests": {
+        "local_effect": 25
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 5
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "6407f7ca374cba9b165ca409f005c5acdb75632c064505a7317a7ef40dfbd4a9",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "1b5c4f9befc8833e7deebafc0495b3e524e9fa982e751516f2b5157e17c49afb",
+      "commands": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "dc22-4c9bff3e",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "6619b6d3d87527ccc18029d498a4c1b2639fe4be5d60395fdeaf3fcaeb23773d",
+      "event_chain_sha256": "c2e708eb27d8207446123e8ba115f0d8ce6f7bce3b88a1520299d4c419877711",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 3,
+        "ambiguous_selection_binding": 1
+      },
+      "blockers": {
+        "missing_target_producer": 10,
+        "unverified_binding": 7,
+        "incomplete_effect_binding": 3
+      },
+      "changes": {
+        "first": 4,
+        "inputs_changed": 8,
+        "blocker_changed": 8
+      },
+      "requests": {
+        "local_effect": 20
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 4,
+        "click_ambiguous": 1
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "2da616187b15bcfe31c03b462ae16c73714232aadaa3b7dcbd94e88c33460c70",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "782e188a7ddc4bdf29eac22aba6e434d9c80886e0b9b96297471cc0bd743f551",
+      "commands": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "6(0,0)"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "ft09-0d8bbf25",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "b74a759e561d8b7e1a382113c4f3572277824ca8c77c3fac9a5a38303469d15e",
+      "event_chain_sha256": "ca5364feac5920394c1cba3bb75b33835ae4015927b1f1a5d192e77e6388eafd",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "transient_only": 5
+      },
+      "contrasts": {
+        "first_view": 1,
+        "new_command_identical": 3,
+        "repeat_identical": 1
+      },
+      "residuals": {
+        "intermediate_frames_require_separate_interpretation": 5
+      },
+      "blockers": {},
+      "changes": {},
+      "requests": {},
+      "effects": {},
+      "bindings": {
+        "click_object": 4,
+        "click_ambiguous": 1
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "9f7a3a423187ca4b7f1d6666f9c2331300cdba606c197099bac2ef1e29d9b8aa",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "195945c303ced15d2659cdd5fe86f3adfc3edd8c775710b47867e9d491cf92ec",
+      "commands": [
+        "6(12,10)",
+        "6(0,0)",
+        "6(6,4)",
+        "6(6,12)",
+        "6(12,10)"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "g50t-5849a774",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "3b622513b393c86940bb7d52c90a167b5b5805892c1511e366299dbe4eb57223",
+      "event_chain_sha256": "9c4c83ffbc6fea565b9ab94d2ccde3bf10ebba9d602c3df0cfc32825ef893b5e",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "unchanged": 2,
+        "final_changed": 3
+      },
+      "contrasts": {
+        "first_view": 3,
+        "new_command_different_result": 2
+      },
+      "residuals": {
+        "possible_delayed_effect": 2,
+        "intermediate_frames_require_separate_interpretation": 3,
+        "unexplained_pixel_changes": 1
+      },
+      "blockers": {
+        "missing_target_producer": 21,
+        "competing_measurement_successors": 2,
+        "incomplete_effect_binding": 1,
+        "entry_colors_out_of_scope": 1
+      },
+      "changes": {
+        "first": 5,
+        "unchanged": 9,
+        "blocker_changed": 3,
+        "inputs_changed": 8
+      },
+      "requests": {
+        "local_effect": 25
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 5
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 2,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "694d556799df36f1838787b73d943ddb6ebd71d226b880b0cae7791d36742d9c",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "6a1b02a0de2a374a522208ad22d011b9a861b5afcfda1ae25f9358978218a4ee",
+      "commands": [
+        "1",
+        "2",
+        "3",
+        "1",
+        "4"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 2,
+        "reopened": 2,
+        "in_round": 2,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "ka59-9f096b4a",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "bc4797619b1790fac367591b0415fcd5ae2cb287871dc7f0573364f89bf0332c",
+      "event_chain_sha256": "706a1ef1fb384b46b0edde1710a6e69bba8cb83a935b6c7f86a3f4de520b3160",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 2
+      },
+      "blockers": {
+        "missing_target_producer": 12,
+        "incomplete_effect_binding": 8
+      },
+      "changes": {
+        "first": 4,
+        "inputs_changed": 13,
+        "blocker_changed": 3
+      },
+      "requests": {
+        "local_effect": 20
+      },
+      "effects": {
+        "unknown": 166,
+        "inapplicable": 4
+      },
+      "bindings": {
+        "unresolved": 5
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "458937e11fa7469a9e8dfee2f75282a5c7bf4c6f0fc5886b492d764541ca78e8",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "290a7f69b601ae399bcd413d09e5a5499cdd4c3553d53be88aa22b0caa80fca3",
+      "commands": [
+        "1",
+        "2",
+        "1",
+        "3",
+        "4"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "lf52-271a04aa",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "2bc6c7623a53e5d03b83b5ae4451631f61427700d01b568bac4b196b1b4a3836",
+      "event_chain_sha256": "cbb7e906d17175843400990775941860a4a4b748f1864244ea96849f63587da0",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 4,
+        "intermediate_frames_require_separate_interpretation": 1,
+        "competing_support_correspondences": 1
+      },
+      "blockers": {
+        "missing_target_producer": 16,
+        "competing_measurement_successors": 1,
+        "incomplete_effect_binding": 3
+      },
+      "changes": {
+        "first": 4,
+        "inputs_changed": 14,
+        "blocker_changed": 2
+      },
+      "requests": {
+        "local_effect": 20
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 4,
+        "click_object": 1
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 1,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "2d3069d186007656d8ef85e881a4540a4b8ee56b89bde3d2df971c45ad98ce52",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "4dc9a5fdf861b85ef412d694331e3e85d8ef4fb90c47c4e31be0d0e99dd4162c",
+      "commands": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "6(18,19)"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 1,
+        "reopened": 1,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "lp85-305b61c3",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "f2239da1dac7825a017e96d3c036a070111184ccb8e2caefed73cf4a253fa0a8",
+      "event_chain_sha256": "283d93eff9bcf20df059f9c698ba1c871e413f19fa30e0bb1408d8169cf75c94",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "unchanged": 4,
+        "final_changed": 1
+      },
+      "contrasts": {
+        "first_view": 2,
+        "new_command_identical": 2,
+        "new_command_different_result": 1
+      },
+      "residuals": {
+        "possible_delayed_effect": 4,
+        "competing_support_correspondences": 1
+      },
+      "blockers": {},
+      "changes": {},
+      "requests": {},
+      "effects": {},
+      "bindings": {
+        "click_object": 3,
+        "click_ambiguous": 2
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "57e98d7757c2597e629791154dd91d9c9559b889a0259c4aaad4a97750d6037e",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "b44b5104acf09fd024a0a4b92271d5357bbbdf34342ded69efce76c5b243345b",
+      "commands": [
+        "6(11,1)",
+        "6(0,0)",
+        "6(0,31)",
+        "6(4,32)",
+        "6(10,17)"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "ls20-9607627b",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "1be0eec5444535855ba2cda39c275efdab52d7f594ac4f59d86051de40de59ea",
+      "event_chain_sha256": "b88c675ab7154b6bc10ff5367934f3ca894fb08fbe4053e81cf507026e2e1341",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {},
+      "blockers": {
+        "missing_target_producer": 10,
+        "competing_measurement_successors": 10
+      },
+      "changes": {
+        "first": 4,
+        "inputs_changed": 12,
+        "blocker_changed": 4
+      },
+      "requests": {
+        "local_effect": 20
+      },
+      "effects": {
+        "refuted": 280,
+        "unknown": 102,
+        "inapplicable": 14,
+        "supported": 156
+      },
+      "bindings": {
+        "unresolved": 4,
+        "spatial_forecast": 1
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 3,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 10,
+        "selected": 1,
+        "changed": 0,
+        "results": {
+          "separated": 1
+        }
+      },
+      "control": {
+        "settled": 1,
+        "admitted": 0,
+        "reencounter": 0,
+        "withdrawn": 0,
+        "supported_outside": 0,
+        "scopes": 1,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "68efb2e9cf218a1c0673738221f6d2b0eea6ac6049bcbf9766398f294619e4c1",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "2c035de4823f8bc0f87769bf3ca6d40b420aea23181e3a30b5b0a414ff9d4751",
+      "commands": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "1"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 10,
+        "reopened": 10,
+        "in_round": 4,
+        "selected": 1,
+        "served": 1
+      },
+      "changed": []
+    },
+    {
+      "game": "m0r0-dadda488",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "0160a6909f6b47b37c7f935128d07efed5c189fd206cdbb2c76a5898670e0a15",
+      "event_chain_sha256": "943cb347ad4d3f90ad075bde504599368f146119e8d5aaf24fffd347b181c9d1",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 4,
+        "unchanged": 1
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 4,
+        "competing_support_correspondences": 4,
+        "possible_delayed_effect": 1
+      },
+      "blockers": {
+        "missing_target_producer": 25
+      },
+      "changes": {
+        "first": 5,
+        "inputs_changed": 20
+      },
+      "requests": {
+        "local_effect": 25
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 5
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "763659d7082877a19be8b84978884faf19276863e7a55e806d435525786d5f71",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "727a2f6431faa3c9f0b6f970ee90668c42f3e0f883e137d91992919330582ac1",
+      "commands": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "r11l-aa269680",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "b53322e1cdd250cda3e28f9b4e4a7e0f42965c16bb5574679771ff002904ea88",
+      "event_chain_sha256": "37ef78831a66634d35b4ddb45d884a020ed5cc224766ccf975b8afaa3f5e3945",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 4,
+        "intermediate_frames_require_separate_interpretation": 1,
+        "competing_support_correspondences": 1
+      },
+      "blockers": {},
+      "changes": {},
+      "requests": {},
+      "effects": {},
+      "bindings": {
+        "click_object": 4,
+        "click_ambiguous": 1
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "773dfc07cf250be424cd3c276fd7df52afe35a9819ea3cbc88cca6176978d071",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "2c5af1d9e672c0201dab9b3e6317d19a1ac787e6834cf71369d97d1170bdd5a5",
+      "commands": [
+        "6(7,36)",
+        "6(2,59)",
+        "6(6,36)",
+        "6(9,38)",
+        "6(10,39)"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "re86-4e57566e",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "2c47197ffd2cb398db87b9eb7b36db5ae69664de110d1ec262ee731ed28c41b6",
+      "event_chain_sha256": "86715884dada3fc594f2cf89c7e3c0663d4f26f3ff6b367b8289cff10eefa2c4",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 3,
+        "repeated": 1
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 5,
+        "competing_support_correspondences": 5
+      },
+      "blockers": {
+        "missing_target_producer": 25
+      },
+      "changes": {
+        "first": 5,
+        "inputs_changed": 20
+      },
+      "requests": {
+        "local_effect": 25
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 5
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "f0cd8a73edd6c3f57bbbd1b3d3aca0c32eb5f348193221e85862f1ac2956c2be",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "07daf23e5137f354fb93466380023123a7bd23a025480bbe748db095a254fba2",
+      "commands": [
+        "1",
+        "2",
+        "1",
+        "3",
+        "2"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "s5i5-a48e4b1d",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "42879236f782a9e5b77d2b91c2b0b713290800aba0b1e733deb43dc38870e29e",
+      "event_chain_sha256": "5a1331aa3330c8348c8a7b48ac4d7cdcbce81b7c95a279bb6a8c4642cc92f4ae",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {
+        "ambiguous_selection_binding": 5,
+        "unexplained_pixel_changes": 4
+      },
+      "blockers": {},
+      "changes": {},
+      "requests": {},
+      "effects": {},
+      "bindings": {
+        "click_object": 4,
+        "click_ambiguous": 1
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "24ef26b4c01f320bb03f822fd17ec1ae22b68f0e342530024c3e48cb05face3e",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "7875458f40d92fcc71aed4f686aab49e165e0623c37c9af5900a7796c96eb430",
+      "commands": [
+        "6(9,52)",
+        "6(0,0)",
+        "6(10,31)",
+        "6(10,27)",
+        "6(10,51)"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "sb26-7fbdac44",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "01ebc689be3d6ab87b78432b4e770640f56419e1f9ba645117eb00b33eb4295e",
+      "event_chain_sha256": "747f3fa80dc3baa9c43a522229984089be6d851b9a017904eb3325b17e35e290",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 1,
+        "unchanged": 4
+      },
+      "contrasts": {
+        "first_view": 2,
+        "new_command_identical": 3
+      },
+      "residuals": {
+        "intermediate_frames_require_separate_interpretation": 1,
+        "possible_delayed_effect": 4
+      },
+      "blockers": {
+        "missing_target_producer": 1,
+        "competing_measurement_successors": 4
+      },
+      "changes": {
+        "first": 1,
+        "blocker_changed": 1,
+        "inputs_changed": 3
+      },
+      "requests": {
+        "local_effect": 5
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 1,
+        "click_ambiguous": 1,
+        "click_object": 3
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 4,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "73609a576061025d2c6f7752678a29644e6821121170bb64777975746b3c3f39",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "82bba14a57b176df2ac5f4f11723245934a7c4818895625b8bc02331a2e618b1",
+      "commands": [
+        "5",
+        "6(0,0)",
+        "6(17,25)",
+        "6(17,34)",
+        "6(18,3)"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 4,
+        "reopened": 4,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "sc25-f9b21a2f",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "1327562802ca0cc0e5e34712d0c3a2c5d43c7036ee3ad59170b22cd6c2db82bb",
+      "event_chain_sha256": "14b217ba76d111c386d66ba9db572a2bdc11079fe13b30574dd7bb691607f847",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "transient_only": 1,
+        "final_changed": 4
+      },
+      "contrasts": {
+        "first_view": 4,
+        "new_command_different_result": 1
+      },
+      "residuals": {
+        "intermediate_frames_require_separate_interpretation": 1,
+        "unexplained_pixel_changes": 2
+      },
+      "blockers": {
+        "missing_target_producer": 17,
+        "competing_measurement_successors": 3
+      },
+      "changes": {
+        "first": 4,
+        "unchanged": 4,
+        "inputs_changed": 10,
+        "blocker_changed": 2
+      },
+      "requests": {
+        "local_effect": 20
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 5
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 3,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "a289ab4dc89542a957021615777f060827c34a0fcc79b3869ea4e4a9f87d0b66",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "203ec49762e61f61943f3e22c5bbbe53ec5e267506393ae8f07709802ed105c3",
+      "commands": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "1"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 3,
+        "reopened": 3,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "sk48-41055498",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "4c4ad10d7c3b27a9d90d66d835ea6c38dccd50c3ffb848004e788cdb9f910188",
+      "event_chain_sha256": "29e79676abaf4799b46d5b95eabc7c865bf05e2abe6880c07ca837bff538b57e",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 4,
+        "unchanged": 1
+      },
+      "contrasts": {
+        "first_view": 4,
+        "new_command_different_result": 1
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 2,
+        "intermediate_frames_require_separate_interpretation": 4,
+        "shared_scene_transform_or_joint_motion": 2,
+        "competing_support_correspondences": 2,
+        "possible_delayed_effect": 1
+      },
+      "blockers": {
+        "missing_target_producer": 17,
+        "competing_measurement_successors": 2,
+        "learned_condition_unknown": 1
+      },
+      "changes": {
+        "first": 4,
+        "inputs_changed": 13,
+        "blocker_changed": 3
+      },
+      "requests": {
+        "local_effect": 20
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 4,
+        "click_ambiguous": 1
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 2,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "97c3b22ea143b896a5bbaf939e5a56251e4efff2ca8b33125fae72bcba26cc6d",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "12fade229ce4de2c36116032a45c19497c2f1720d2696d0adb3b6492200713b1",
+      "commands": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "6(0,0)"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 2,
+        "reopened": 2,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "sp80-0ee2d095",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "3a74b8ed7ac435ae74c85efa51db15beef23845aaf3d9d9825d62a94db22758d",
+      "event_chain_sha256": "9c6ff8eab7092bbc3d544f61942244d29651ccac86f5aee0da1bc380bdabc466",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 4,
+        "intermediate_frames_require_separate_interpretation": 1
+      },
+      "blockers": {
+        "missing_target_producer": 15,
+        "competing_measurement_successors": 1,
+        "learned_condition_unknown": 6,
+        "incomplete_effect_binding": 3
+      },
+      "changes": {
+        "first": 5,
+        "inputs_changed": 15,
+        "blocker_changed": 5
+      },
+      "requests": {
+        "local_effect": 25
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 5
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 1,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "2b6bb985bbfa0545d97cd0d343139de697227b0a0158f3352ed7f09a96e45762",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "bcac4229f1999069ce69ea24efe11e47dba1c82b4df03cc368ba9ca5532a67d2",
+      "commands": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 1,
+        "reopened": 1,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "su15-4c352900",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "9da339f0c2c81122c4c498420dc280da9323a03ad8b27c2904774e1e1540f4a1",
+      "event_chain_sha256": "c002cf3f5831f5a2ea941589a071608e440b484eda371be9a2a2048ab802233a",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 4,
+        "unchanged": 1
+      },
+      "contrasts": {
+        "first_view": 4,
+        "new_command_different_result": 1
+      },
+      "residuals": {
+        "intermediate_frames_require_separate_interpretation": 4,
+        "unexplained_pixel_changes": 4,
+        "possible_delayed_effect": 1
+      },
+      "blockers": {},
+      "changes": {},
+      "requests": {},
+      "effects": {},
+      "bindings": {
+        "click_object": 4,
+        "click_ambiguous": 1
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "8ed09ce53019de03585292e253c2b285a5ade2b9b2efbabc0857e9e06dc99ac2",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "ddeb58b67d56f9569aaff79c0ae24dcdb49733cd108c9645bb382687e4279921",
+      "commands": [
+        "6(6,57)",
+        "6(0,0)",
+        "6(8,55)",
+        "6(12,51)",
+        "6(14,49)"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "tn36-ab4f63cc",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "4ed753a03e719cdb0cb1764bbe3ea2f0ded06d54d00e6296d95ce1e8358228c6",
+      "event_chain_sha256": "d41526776d64586801805de3134c5f23117bef41909e183899defa6836b39d00",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {},
+      "blockers": {},
+      "changes": {},
+      "requests": {},
+      "effects": {},
+      "bindings": {
+        "click_object": 4,
+        "click_background": 1
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "9dbca23d3af6ab7cba5d8cb530bbbe7f3e08921524b32002d9ff13e119b705ed",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "a995644494e6bfee00095a8a474404ea5228ce707dc576c2140b20b2d01f6b24",
+      "commands": [
+        "6(31,16)",
+        "6(0,0)",
+        "6(15,10)",
+        "6(15,14)",
+        "6(15,18)"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "tr87-cd924810",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "0e02d1f18652cee0ce3d1cccf7b40c90ec039effd5feef007aefc940491e3bb2",
+      "event_chain_sha256": "3cd41c4c1befdd2fa2a6c7195e94cd63e8c0d09b9f28e1065b75f0e7106c673e",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 3
+      },
+      "blockers": {
+        "missing_target_producer": 15,
+        "competing_measurement_successors": 2,
+        "unobserved_destination": 2,
+        "incomplete_effect_binding": 1
+      },
+      "changes": {
+        "first": 4,
+        "inputs_changed": 13,
+        "blocker_changed": 3
+      },
+      "requests": {
+        "local_effect": 20
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 5
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "b58341ddd7bba360e57dcb08e306b500bf18ab2d5eac6ba218717e15bc5cedcf",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "8656c1555e65919a617165b6b11fe37a89eaaf1c9509fa27c74fb79fdb18cbcb",
+      "commands": [
+        "1",
+        "2",
+        "3",
+        "1",
+        "4"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "tu93-2b534c15",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "528789650948ede5ade2a7eca23c1b593e32a4ef38f1a96e008f689c8437eabe",
+      "event_chain_sha256": "fb449e056fee1b12aaf209601e8905cbac22a04b9f7d996aa03f13017aeb7d19",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 4,
+        "intermediate_frames_require_separate_interpretation": 1
+      },
+      "blockers": {
+        "missing_target_producer": 16,
+        "competing_measurement_successors": 1,
+        "incomplete_effect_binding": 3
+      },
+      "changes": {
+        "first": 4,
+        "inputs_changed": 14,
+        "blocker_changed": 2
+      },
+      "requests": {
+        "local_effect": 20
+      },
+      "effects": {
+        "unknown": 140
+      },
+      "bindings": {
+        "unresolved": 5
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 1,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "885d8b34f0721fb555e4d5c2fa505380512d8052e178017545cbcd0d82048954",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "a79feedfc3ef6833dc6e4f73a0e5e376b2022478d8417fb2140c05f3ba84fc54",
+      "commands": [
+        "1",
+        "2",
+        "3",
+        "1",
+        "4"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 1,
+        "reopened": 1,
+        "in_round": 1,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "vc33-9851e02b",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "ba683afb29e5655a8456180aa8746274757a47829e7955da2107a9f87c1e2546",
+      "event_chain_sha256": "37c31a980834579bd3054ee8927fba99152d6f6f509954811b18e3edbf5312ed",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 4
+      },
+      "blockers": {},
+      "changes": {},
+      "requests": {},
+      "effects": {},
+      "bindings": {
+        "click_object": 3,
+        "click_ambiguous": 2
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 0,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "6c8a446e26affb7d804f8031b323f41243d9f4073093f15ca3aba5ede447b4b0",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "366a82f73658c230a0631a440578ddfdf371281d5673337f9c5f3a8ed597b212",
+      "commands": [
+        "6(38,29)",
+        "6(25,32)",
+        "6(28,29)",
+        "6(47,14)",
+        "6(50,46)"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 0,
+        "reopened": 0,
+        "in_round": 0,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    },
+    {
+      "game": "wa30-ee6fef47",
+      "commit": "4d498f43b093311646c5480eb132ba2accea705c",
+      "build": "a23d6fb73fb9ceb0b70150e9e8c1fa8c540fbd7a6c54166e32d74a452cd5d9c8",
+      "config": "921c84e32f7ab0b1ac1a43f2037b3f6c28df1b5322c79589bb352525f1839329",
+      "event_chain_sha256": "53616768aae44931e330246e7012d9e92e2272fdabd3e5ba52145cd11a540e11",
+      "events": 6,
+      "actions": 5,
+      "resets": 1,
+      "peak": 0,
+      "state": "NOT_FINISHED",
+      "win": false,
+      "replay": true,
+      "patterns": {
+        "initial": 1,
+        "new_input": 4
+      },
+      "visual": {
+        "final_changed": 5
+      },
+      "contrasts": {
+        "first_view": 5
+      },
+      "residuals": {
+        "unexplained_pixel_changes": 1
+      },
+      "blockers": {
+        "missing_target_producer": 15,
+        "learned_condition_unknown": 1,
+        "competing_measurement_successors": 3,
+        "joint_role_placement": 2,
+        "incomplete_effect_binding": 4
+      },
+      "changes": {
+        "first": 5,
+        "inputs_changed": 13,
+        "blocker_changed": 7
+      },
+      "requests": {
+        "local_effect": 25
+      },
+      "effects": {},
+      "bindings": {
+        "unresolved": 5
+      },
+      "count_plan": {
+        "actions": 5,
+        "ports": 0,
+        "forecasts": 0,
+        "deviations": {}
+      },
+      "queried": {
+        "actions": 5,
+        "proposals": 3,
+        "selected": 0,
+        "changed": 0,
+        "results": {}
+      },
+      "control": {
+        "scopes": 0,
+        "selected_adoptions": 0,
+        "independently_supported": 0,
+        "total_withdrawals": 0
+      },
+      "diagnostic": {
+        "status": "verified_bounded_launch",
+        "receipt_chain_sha256": "d8fe8d39a3c859a33df4b5e32ae0022d9b71c9ad996a7d8b9176a08181fe4761",
+        "budget": 5,
+        "attempt": "initial",
+        "earlier_charges": 0,
+        "remaining_budget": 5,
+        "unverified_questions": 0
+      },
+      "report_sha256": "d721cb36c769ec926ca029f4732a52b995a89fb9c9a292b226cecd10ca1c1b67",
+      "commands": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "windows": [
+        [
+          1,
+          5
+        ]
+      ],
+      "service": {
+        "ready": 3,
+        "reopened": 3,
+        "in_round": 1,
+        "selected": 0,
+        "served": 0
+      },
+      "changed": []
+    }
+  ],
+  "denominators": {
+    "totals": {
+      "request_ids": 75,
+      "chains": 77,
+      "always_missing": 38,
+      "changing": 37,
+      "steps_evaluated": 90,
+      "same_action": 80,
+      "steps_with_offers": 24,
+      "steps_with_residual": 97,
+      "steps_with_effects": 3,
+      "before_step_5": {
+        "learned_condition_unknown": 8,
+        "missing_target_producer": 38,
+        "joint_role_placement": 2,
+        "incomplete_effect_binding": 13,
+        "competing_measurement_successors": 10,
+        "unverified_binding": 2,
+        "entry_colors_out_of_scope": 1,
+        "unobserved_destination": 1
+      },
+      "games_evaluated": 18,
+      "games_with_offers": 10
+    },
+    "by_game": [
+      {
+        "game": "ar25-e3c63847",
+        "request_ids": 5,
+        "chains": 5,
+        "always_missing": 2,
+        "changing": 3,
+        "steps_evaluated": 5,
+        "same_action": 5,
+        "steps_with_offers": 0,
+        "steps_with_residual": 5,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "learned_condition_unknown": 2,
+          "missing_target_producer": 2,
+          "joint_role_placement": 1
+        }
+      },
+      {
+        "game": "bp35-0a0ad940",
+        "request_ids": 2,
+        "chains": 4,
+        "always_missing": 0,
+        "changing": 2,
+        "steps_evaluated": 5,
+        "same_action": 2,
+        "steps_with_offers": 4,
+        "steps_with_residual": 5,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "incomplete_effect_binding": 1,
+          "competing_measurement_successors": 1
+        }
+      },
+      {
+        "game": "cd82-fb555c5d",
+        "request_ids": 5,
+        "chains": 5,
+        "always_missing": 5,
+        "changing": 0,
+        "steps_evaluated": 5,
+        "same_action": 5,
+        "steps_with_offers": 0,
+        "steps_with_residual": 5,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "missing_target_producer": 5
+        }
+      },
+      {
+        "game": "cn04-65d47d14",
+        "request_ids": 5,
+        "chains": 5,
+        "always_missing": 3,
+        "changing": 2,
+        "steps_evaluated": 5,
+        "same_action": 5,
+        "steps_with_offers": 0,
+        "steps_with_residual": 5,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "learned_condition_unknown": 2,
+          "missing_target_producer": 3
+        }
+      },
+      {
+        "game": "dc22-4c9bff3e",
+        "request_ids": 4,
+        "chains": 4,
+        "always_missing": 0,
+        "changing": 4,
+        "steps_evaluated": 5,
+        "same_action": 4,
+        "steps_with_offers": 0,
+        "steps_with_residual": 3,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "unverified_binding": 2,
+          "incomplete_effect_binding": 2
+        }
+      },
+      {
+        "game": "ft09-0d8bbf25",
+        "request_ids": 0,
+        "chains": 0,
+        "always_missing": 0,
+        "changing": 0,
+        "steps_evaluated": 0,
+        "same_action": 0,
+        "steps_with_offers": 0,
+        "steps_with_residual": 5,
+        "steps_with_effects": 0,
+        "before_step_5": {}
+      },
+      {
+        "game": "g50t-5849a774",
+        "request_ids": 5,
+        "chains": 5,
+        "always_missing": 3,
+        "changing": 2,
+        "steps_evaluated": 5,
+        "same_action": 5,
+        "steps_with_offers": 2,
+        "steps_with_residual": 5,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "incomplete_effect_binding": 1,
+          "missing_target_producer": 3,
+          "entry_colors_out_of_scope": 1
+        }
+      },
+      {
+        "game": "ka59-9f096b4a",
+        "request_ids": 4,
+        "chains": 4,
+        "always_missing": 1,
+        "changing": 3,
+        "steps_evaluated": 5,
+        "same_action": 5,
+        "steps_with_offers": 0,
+        "steps_with_residual": 2,
+        "steps_with_effects": 1,
+        "before_step_5": {
+          "incomplete_effect_binding": 3,
+          "missing_target_producer": 1
+        }
+      },
+      {
+        "game": "lf52-271a04aa",
+        "request_ids": 4,
+        "chains": 4,
+        "always_missing": 3,
+        "changing": 1,
+        "steps_evaluated": 5,
+        "same_action": 4,
+        "steps_with_offers": 1,
+        "steps_with_residual": 4,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "missing_target_producer": 3,
+          "incomplete_effect_binding": 1
+        }
+      },
+      {
+        "game": "lp85-305b61c3",
+        "request_ids": 0,
+        "chains": 0,
+        "always_missing": 0,
+        "changing": 0,
+        "steps_evaluated": 0,
+        "same_action": 0,
+        "steps_with_offers": 0,
+        "steps_with_residual": 5,
+        "steps_with_effects": 0,
+        "before_step_5": {}
+      },
+      {
+        "game": "ls20-9607627b",
+        "request_ids": 4,
+        "chains": 4,
+        "always_missing": 0,
+        "changing": 4,
+        "steps_evaluated": 5,
+        "same_action": 5,
+        "steps_with_offers": 4,
+        "steps_with_residual": 0,
+        "steps_with_effects": 1,
+        "before_step_5": {
+          "competing_measurement_successors": 4
+        }
+      },
+      {
+        "game": "m0r0-dadda488",
+        "request_ids": 5,
+        "chains": 5,
+        "always_missing": 5,
+        "changing": 0,
+        "steps_evaluated": 5,
+        "same_action": 5,
+        "steps_with_offers": 0,
+        "steps_with_residual": 5,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "missing_target_producer": 5
+        }
+      },
+      {
+        "game": "r11l-aa269680",
+        "request_ids": 0,
+        "chains": 0,
+        "always_missing": 0,
+        "changing": 0,
+        "steps_evaluated": 0,
+        "same_action": 0,
+        "steps_with_offers": 0,
+        "steps_with_residual": 4,
+        "steps_with_effects": 0,
+        "before_step_5": {}
+      },
+      {
+        "game": "re86-4e57566e",
+        "request_ids": 5,
+        "chains": 5,
+        "always_missing": 5,
+        "changing": 0,
+        "steps_evaluated": 5,
+        "same_action": 5,
+        "steps_with_offers": 0,
+        "steps_with_residual": 5,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "missing_target_producer": 5
+        }
+      },
+      {
+        "game": "s5i5-a48e4b1d",
+        "request_ids": 0,
+        "chains": 0,
+        "always_missing": 0,
+        "changing": 0,
+        "steps_evaluated": 0,
+        "same_action": 0,
+        "steps_with_offers": 0,
+        "steps_with_residual": 5,
+        "steps_with_effects": 0,
+        "before_step_5": {}
+      },
+      {
+        "game": "sb26-7fbdac44",
+        "request_ids": 1,
+        "chains": 1,
+        "always_missing": 0,
+        "changing": 1,
+        "steps_evaluated": 5,
+        "same_action": 1,
+        "steps_with_offers": 4,
+        "steps_with_residual": 5,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "competing_measurement_successors": 1
+        }
+      },
+      {
+        "game": "sc25-f9b21a2f",
+        "request_ids": 4,
+        "chains": 4,
+        "always_missing": 2,
+        "changing": 2,
+        "steps_evaluated": 5,
+        "same_action": 5,
+        "steps_with_offers": 2,
+        "steps_with_residual": 3,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "missing_target_producer": 2,
+          "competing_measurement_successors": 2
+        }
+      },
+      {
+        "game": "sk48-41055498",
+        "request_ids": 4,
+        "chains": 4,
+        "always_missing": 2,
+        "changing": 2,
+        "steps_evaluated": 5,
+        "same_action": 4,
+        "steps_with_offers": 2,
+        "steps_with_residual": 5,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "missing_target_producer": 2,
+          "learned_condition_unknown": 1,
+          "competing_measurement_successors": 1
+        }
+      },
+      {
+        "game": "sp80-0ee2d095",
+        "request_ids": 5,
+        "chains": 5,
+        "always_missing": 1,
+        "changing": 4,
+        "steps_evaluated": 5,
+        "same_action": 5,
+        "steps_with_offers": 1,
+        "steps_with_residual": 4,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "learned_condition_unknown": 3,
+          "missing_target_producer": 1,
+          "incomplete_effect_binding": 1
+        }
+      },
+      {
+        "game": "su15-4c352900",
+        "request_ids": 0,
+        "chains": 0,
+        "always_missing": 0,
+        "changing": 0,
+        "steps_evaluated": 0,
+        "same_action": 0,
+        "steps_with_offers": 0,
+        "steps_with_residual": 5,
+        "steps_with_effects": 0,
+        "before_step_5": {}
+      },
+      {
+        "game": "tn36-ab4f63cc",
+        "request_ids": 0,
+        "chains": 0,
+        "always_missing": 0,
+        "changing": 0,
+        "steps_evaluated": 0,
+        "same_action": 0,
+        "steps_with_offers": 0,
+        "steps_with_residual": 0,
+        "steps_with_effects": 0,
+        "before_step_5": {}
+      },
+      {
+        "game": "tr87-cd924810",
+        "request_ids": 4,
+        "chains": 4,
+        "always_missing": 2,
+        "changing": 2,
+        "steps_evaluated": 5,
+        "same_action": 5,
+        "steps_with_offers": 0,
+        "steps_with_residual": 3,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "incomplete_effect_binding": 1,
+          "unobserved_destination": 1,
+          "missing_target_producer": 2
+        }
+      },
+      {
+        "game": "tu93-2b534c15",
+        "request_ids": 4,
+        "chains": 4,
+        "always_missing": 3,
+        "changing": 1,
+        "steps_evaluated": 5,
+        "same_action": 5,
+        "steps_with_offers": 1,
+        "steps_with_residual": 4,
+        "steps_with_effects": 1,
+        "before_step_5": {
+          "missing_target_producer": 3,
+          "incomplete_effect_binding": 1
+        }
+      },
+      {
+        "game": "vc33-9851e02b",
+        "request_ids": 0,
+        "chains": 0,
+        "always_missing": 0,
+        "changing": 0,
+        "steps_evaluated": 0,
+        "same_action": 0,
+        "steps_with_offers": 0,
+        "steps_with_residual": 4,
+        "steps_with_effects": 0,
+        "before_step_5": {}
+      },
+      {
+        "game": "wa30-ee6fef47",
+        "request_ids": 5,
+        "chains": 5,
+        "always_missing": 1,
+        "changing": 4,
+        "steps_evaluated": 5,
+        "same_action": 5,
+        "steps_with_offers": 3,
+        "steps_with_residual": 1,
+        "steps_with_effects": 0,
+        "before_step_5": {
+          "incomplete_effect_binding": 2,
+          "missing_target_producer": 1,
+          "competing_measurement_successors": 1,
+          "joint_role_placement": 1
+        }
+      }
+    ]
+  }
+}
