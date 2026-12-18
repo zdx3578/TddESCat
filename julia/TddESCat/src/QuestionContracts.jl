@@ -627,6 +627,11 @@ function question_result(contract,checks,observations;event=nothing)
         for r in rows
             channel = get(r,:channel,get(r,:operand,nothing))
             isnothing(channel) && continue
+            # An endpoint operand can change during one response. Compare only
+            # predictions for the same frozen window and frame ordinal.
+            if source == :endpoint
+                channel = (r.window,r.phase,channel)
+            end
             status = verdict(r)
             if status == :supported
                 channel in refuted && return (:resolved,:distinguished_predictions)
