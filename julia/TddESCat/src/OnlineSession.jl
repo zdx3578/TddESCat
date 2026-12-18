@@ -1945,6 +1945,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     plan_version=get(session_contract,"count_plan_version",0)
     plan_version===0 || (plan_version===1 && partition_version===1) || error("Unsupported count plan protocol")
     definition_memo=EffectDefinitionMemo(;plan_version)
+    role_memo=!frozen && get(session_contract,"recursive_discovery_version",0)>=6 ? RoleCoverMemory() : nothing
     return Base.ScopedValues.with(OPERATION_RECEIPTS=>capture,REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head,
                                   NUMERIC_GUARD_COVER=>(numeric_guard_version==1),
                                   COUNT_EXPRESSION_READS=>(count_version==1),
@@ -1958,6 +1959,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                                   GUARD_REPAIR_COVER=>(repair_cover_version==1),
                                   GUARD_ATTRIBUTION=>(guard_attribution_version==1),
                                   JOINT_COUNT_READS_VERSION=>joint_count_reads_version,
+                                  ROLE_COVER_MEMORY=>role_memo,
                                   EFFECT_DEFINITION_MEMO=>definition_memo) do
         with_library_writer(rec.store) do
             run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)

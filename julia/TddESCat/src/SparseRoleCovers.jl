@@ -1,0 +1,271 @@
+# Only the owning task can reuse this memory. It retains a single learned
+# reader and at most the finite set of two-column deletion patterns.
+const ReceiptRank=Tuple{Int,String,String}
+struct ReceiptDirectory
+    owners::Dict{String,NamedTuple}
+    left::Vector{ReceiptRank}
+    right::Vector{ReceiptRank}
+end
+struct RoleCountTemplate
+    status::Symbol
+    selected::Vector{Int}
+    columns::Vector{Vector{Int}}
+    deletion::Vector{Tuple{Int,Int}}
+end
+mutable struct RoleCoverMemory
+    owner::Task
+    last::Union{Nothing,NamedTuple}
+    pairing::Union{Nothing,NamedTuple}
+    directory::Union{Nothing,ReceiptDirectory}
+    templates::Dict{NTuple{3,UInt8},RoleCountTemplate}
+end
+RoleCoverMemory()=RoleCoverMemory(current_task(),nothing,nothing,nothing,Dict())
+const ROLE_COVER_MEMORY=Base.ScopedValues.ScopedValue{Union{Nothing,RoleCoverMemory}}(nothing)
+function role_memory()
+    memo=ROLE_COVER_MEMORY[]
+    return isnothing(memo) || memo.owner!==current_task() ? nothing : memo
+end
+
+# Cache the pure capability path, never a pair or authorization. Its
+# producer and verifier still run over today's live, ordered candidates.
+function role_pairing_plan()
+    memory=role_memory()
+    !isnothing(memory) && !isnothing(memory.pairing) && return memory.pairing
+    plan=resolve_capability(calculation_methods(),:source_pair,(:left,:right))
+    isnothing(memory) || (memory.pairing=plan)
+    return plan
+end
+
+# Two physical coordinates are the only features of a receipt row.
+struct ReceiptPoint
+    x::Int
+    y::Int
+end
+Base.haskey(p::ReceiptPoint,k)=k=="x" || k=="y"
+Base.getindex(p::ReceiptPoint,k)=k=="x" ? p.x : k=="y" ? p.y : throw(KeyError(k))
+
+# Serialize the fixed, integer-only receipt schema directly in compute_wire
+# order, preserving exactly response_digest's JSON tuple and symbol rules.
+struct FrozenRoleCall
+    wire::String
+end
+function freeze_role_call(call)
+    io=IOBuffer()
+    compute_wire(io,call)
+    return FrozenRoleCall(String(take!(io)))
+end
+role_wire(io,v::FrozenRoleCall)=write(io,v.wire)
+role_wire(io,v)=compute_wire(io,v)
+function role_wire(io,v::AbstractDict)
+    write(io,'{')
+    for k in sort!(collect(keys(v)))
+        role_wire(io,k)
+        role_wire(io,v[k])
+    end
+    write(io,'}')
+end
+function role_decimal(io,n)
+    if n>=10
+        q,n=divrem(n,10)
+        role_decimal(io,q)
+    end
+    write(io,UInt8('0')+UInt8(n))
+end
+function role_wire(io,v::Int)
+    write(io,'i')
+    v>=0 ? role_decimal(io,v) : print(io,v)
+    write(io,';')
+end
+function role_wire(io,v::String)
+    write(io,'s')
+    role_decimal(io,ncodeunits(v))
+    write(io,':',v)
+end
+role_wire(io,s::Symbol)=role_wire(io,String(s))
+function role_wire(io,v::Union{Tuple,AbstractVector})
+    write(io,'[')
+    for x in v
+        role_wire(io,x)
+    end
+    write(io,']')
+end
+@generated function role_wire(io,v::NamedTuple{names}) where names
+    fields=[:(begin
+        write(io,$("s"*string(ncodeunits(String(k)))*":"*String(k)))
+        role_wire(io,getproperty(v,$(QuoteNode(k))))
+    end) for k in sort!(collect(names);by=string)]
+    return quote
+        write(io,'{')
+        $(fields...)
+        write(io,'}')
+    end
+end
+function role_digest(v)
+    io=IOBuffer()
+    role_wire(io,v)
+    return native_content_hash(take!(io))
+end
+
+# A phase can expose at most two candidate columns. A first counterexample
+# forces a nonempty key. A second can rule out the chosen singleton. If
+# the first clause was flexible, a third can rule out the other singleton.
+# Never reuse sampled values, row indexes, or the previous phase's witnesses.
+function role_count_template(memory,code)
+    function create()
+        rows=[findall(k->!iszero(mask & (1<<(k-1))),1:2) for mask in code if !iszero(mask)]
+        proof=minimal_distinction_cover(rows)
+        return RoleCountTemplate(proof.status,proof.selected,[r.columns for r in proof.requirements],
+            [(d.column,d.source) for d in proof.deletion])
+    end
+    return isnothing(memory) ? create() : get!(create,memory.templates,code)
+end
+
+function sparse_count_cover(rows,rule,memory)
+    seen=Dict{NTuple{4,Int},Int}()
+    origins=Tuple{Int,Int}[]
+    masks=(0x00,0x00,0x00)
+    work=0
+    while true
+        template=role_count_template(memory,masks)
+        columns=template.selected
+        collision=nothing
+        empty!(seen)
+        for (j,r) in pairs(rows)
+            work+=1
+            key=(r[3],r[4],1 in columns ? r[1] : 0,2 in columns ? r[2] : 0)
+            i=get!(seen,key,j)
+            if rows[i][1:2]!=r[1:2]
+                collision=(i,j)
+                break
+            end
+        end
+        if isnothing(collision)
+            requirements=[(;source=origins[i],columns=copy(v)) for (i,v) in pairs(template.columns)]
+            deletion=[(;column,source=origins[i]) for (column,i) in template.deletion]
+            proof=(;template.status,selected=copy(columns),requirements,deletion,unresolved=Tuple{Int,Int}[])
+            return (;proof,work)
+        end
+        i,j=collision
+        mask=0x00
+        for k in 1:2
+            compare_ports(rule.op,rows[i][k],rows[j][k]) && (mask |= 0x01<<(k-1))
+        end
+        !iszero(mask) && length(origins)<3 || error("Unexpected count-key collision")
+        push!(origins,collision)
+        masks=Base.setindex(masks,mask,length(origins))
+        work+=2
+    end
+end
+
+# Lower only the verified representative-to-current-row projection. The
+# finite proof and its digest are identical to the generic interpreter.
+function receipt_role_projection(source,rows,groups,event,before)
+    (;call,rule)=source
+    (;proof,work)=sparse_count_cover(rows,rule,role_memory())
+    refs=sort!(unique([event,before]))
+    origins=[groups[r] for r in refs]
+    input=role_digest([(;event,before,context=(a,b),inputs=(;x,y),answer=(x,y)) for (x,y,a,b) in rows])
+    material=(;method=source.definition,call,paths=[["x"],["y"]],cover=proof,reads=refs,
+        groups=sort!(unique(origins)),origins,input)
+    return (;proof,definition=role_digest(material),work)
+end
+
+# A directory stores ranks, never eligibility or material. Rebuild on a
+# different graph (including restore), update on publication. A forgotten
+# or re-registered owner at an older rank is ignored on every read.
+function add_role_source!(directory,id,origin)
+    material=origin.material
+    hasproperty(material,:receipt) && !hasproperty(material.receipt,:role_cover) || return
+    pool=material.family=="numeric_guard" ? directory.left : directory.right
+    key=(get(origin,:published,0),origin.definition,id)
+    i=searchsortedfirst(pool,key)
+    (i>length(pool) || pool[i]!=key) && insert!(pool,i,key)
+    return
+end
+
+function remember_role_source!(index,id,origin)
+    memory=role_memory()
+    isnothing(memory) && return
+    directory=memory.directory
+    !isnothing(directory) && directory.owners===index.owners && add_role_source!(directory,id,origin)
+    return
+end
+
+function role_directory(index)
+    memory=role_memory()
+    if !isnothing(memory) && !isnothing(memory.directory) && memory.directory.owners===index.owners
+        return memory.directory
+    end
+    directory=ReceiptDirectory(index.owners,ReceiptRank[],ReceiptRank[])
+    for (id,row) in index.owners
+        get(row.origin,:kind,nothing)==:discovery_source && add_role_source!(directory,id,row.origin)
+    end
+    isnothing(memory) || (memory.directory=directory)
+    return directory
+end
+
+struct ReceiptSourceKey
+    id::String
+    used::Set{String}
+end
+
+function receipt_source_key(rank,row,invalid,groups,g1,g2)
+    (published,definition,id)=rank
+    origin=row.origin
+    get(origin,:kind,nothing)==:discovery_source && get(origin,:published,0)==published &&
+        origin.definition==definition && isdisjoint(row.reads,invalid) || return nothing
+    used=Set{String}()
+    for r in get(origin,:ancestry,row.reads)
+        g=confirmation_group(groups,r)
+        (isnothing(g) || g==g1 || g==g2) && return nothing
+        push!(used,g)
+    end
+    return ReceiptSourceKey(id,used)
+end
+
+function first_role_keys(pool,index,groups,g1,g2,left=nothing)
+    keys=ReceiptSourceKey[]
+    for rank in pool
+        id=last(rank)
+        id in index.invalid && continue
+        row=get(index.owners,id,nothing)
+        isnothing(row) && continue
+        key=receipt_source_key(rank,row,index.invalid,groups,g1,g2)
+        isnothing(key) && continue
+        push!(keys,key)
+        isnothing(left) && break
+        isdisjoint(key.used,left.used) && break
+    end
+    return keys
+end
+
+function receipt_source_entries(index,groups,event,before)
+    g1,g2=confirmation_group(groups,event),confirmation_group(groups,before)
+    (isnothing(g1) || isnothing(g2)) && return nothing
+    directory=role_directory(index)
+    (isempty(directory.left) || isempty(directory.right)) && return nothing
+    left=first_role_keys(directory.left,index,groups,g1,g2)
+    isempty(left) && return nothing
+    right=first_role_keys(directory.right,index,groups,g1,g2,first(left))
+    isempty(right) && return nothing
+    # If even the last right item overlaps the first left, the complete
+    # right pool was inspected. Later lefts can then supply the first pair.
+    if !isdisjoint(last(right).used,first(left).used)
+        for rank in directory.left
+            id=last(rank)
+            (id==first(left).id || id in index.invalid) && continue
+            row=get(index.owners,id,nothing)
+            isnothing(row) && continue
+            key=receipt_source_key(rank,row,index.invalid,groups,g1,g2)
+            isnothing(key) || push!(left,key)
+        end
+    end
+    pair=execute_capability(role_pairing_plan(),(;left,right))
+    isnothing(pair) && return nothing
+    function original(row)
+        (;material,definition)=row.origin
+        role_digest(material)==definition || error("Discovery source changed after publication")
+        return (;material,definition)
+    end
+    return original(index.owners[left[first(pair)].id]),original(index.owners[right[last(pair)].id])
+end

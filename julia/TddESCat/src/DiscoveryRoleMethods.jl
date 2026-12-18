@@ -80,8 +80,8 @@ function derive_role_cover(traces,groups;withdrawn=())
         for (b,call) in zip(bindings,calls)) || return (;status=:unproved)
     sort!(unique!(reads))
     method=(;version=1,unified.body,unified.parameters,bindings,calls,
-        sources=response_digest.(traces),reads,origins=[groups[r] for r in reads],groups=sort!(collect(used)))
-    return (;status=:generated,method,definition=response_digest(method))
+        sources=getproperty.(learned.lower,:source),reads,origins=[groups[r] for r in reads],groups=sort!(collect(used)))
+    return (;status=:generated,method,definition=role_digest(method))
 end
 
 function bind_role_cover(method)

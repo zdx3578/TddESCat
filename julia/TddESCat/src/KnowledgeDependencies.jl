@@ -193,6 +193,7 @@ function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=Str
         end
     end
     index.owners[id]=entry
+    get(origin,:kind,nothing)===:discovery_source && remember_role_source!(index,id,origin)
     index.generation+=1
     return id
 end

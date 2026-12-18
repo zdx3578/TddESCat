@@ -16,6 +16,10 @@ content_hash(text::AbstractString) = content_hash(codeunits(String(text)))
 function content_hash(bytes::Union{Vector{UInt8},Base.CodeUnits{UInt8,String}})
     # Larger evidence buffers use the same host SHA-256 implementation as file seals.
     length(bytes)<1024 && return bytes2hex(sha256(sha_input(bytes)))
+    return native_content_hash(bytes)
+end
+
+function native_content_hash(bytes::Union{Vector{UInt8},Base.CodeUnits{UInt8,String}})
     digest=Vector{UInt8}(undef,32)
     result=GC.@preserve bytes digest ccall((:SHA256,libcrypto),Ptr{UInt8},
         (Ptr{UInt8},Csize_t,Ptr{UInt8}),pointer(bytes),length(bytes),pointer(digest))

@@ -1,19 +1,51 @@
+include("SparseRoleCovers.jl")
+
 # At a confirmed receipt only, try the live construction method for the
 # existing count-key reader. The current input cannot be a training source.
 function receipt_role_method(index,groups,event,before)
-    sources=available_discovery_sources(index,[event,before];groups,role_inputs=true)
-    length(sources)==2 || return nothing
-    learned=derive_role_cover(sources,groups;withdrawn=index.invalid)
-    learned.status==:generated || return nothing
-    parents=[method_owner(t.family,id) for (t,id) in zip(sources,learned.method.sources)]
-    owner="role-cover/"*learned.definition
-    scope=[parents;learned.method.reads;learned.method.sources;learned.definition]
-    owner ∉ index.invalid && isdisjoint(scope,index.invalid) || return nothing
-    if !haskey(index.owners,owner)
-        register_consumer!(index,owner,(;kind=:role_cover,learned.definition);reads=scope)
+    entries=receipt_source_entries(index,groups,event,before)
+    memo=role_memory()
+    previous=isnothing(memo) ? nothing : memo.last
+    isnothing(memo) || (memo.last=nothing)
+    isnothing(entries) && return nothing
+    ids=(entries[1].definition,entries[2].definition)
+    if !isnothing(previous) && previous.ids==ids &&
+            all(confirmation_group(groups,r)==g for (r,g) in zip(previous.reads,previous.origins))
+        source=previous
+    else
+        sources=[entry.material for entry in entries]
+        learned=derive_role_cover(sources,groups;withdrawn=index.invalid)
+        learned.status==:generated || return nothing
+        call=bind_role_cover(learned.method)
+        rule=role_comparison(call)
+        !isnothing(rule) && rule.left==:representative && rule.right==:right || return nothing
+        parents=[method_owner(t.family,id) for (t,id) in zip(sources,ids)]
+        owner="role-cover/"*learned.definition
+        scope=Tuple(sort!(unique([parents;learned.method.reads;learned.method.sources;learned.definition])))
+        # Only immutable wire data survives. No evidence object or mutable
+        # call tree is shared with future deliveries.
+        source=(;learned.definition,ids,owner,scope,call=freeze_role_call(call),rule,
+            reads=Tuple(learned.method.reads),origins=Tuple(learned.method.origins),
+            inputs=Tuple((;t.event,definition=id) for (t,id) in zip(sources,ids)))
     end
-    return (;learned,owner,scope,
-        inputs=[(;t.event,definition=id) for (t,id) in zip(sources,learned.method.sources)])
+    role_source_live(source,index,groups,event,before) || return nothing
+    if !haskey(index.owners,source.owner)
+        register_consumer!(index,source.owner,(;kind=:role_cover,source.definition);reads=source.scope)
+    end
+    isnothing(memo) || (memo.last=source)
+    return source
+end
+
+function role_source_live(source,index,groups,event,before)
+    source.owner ∉ index.invalid && isdisjoint(source.scope,index.invalid) &&
+        isdisjoint(source.origins,index.invalid) &&
+        all(confirmation_group(groups,r)==g for (r,g) in zip(source.reads,source.origins)) || return false
+    for r in (event,before)
+        g=confirmation_group(groups,r)
+        g isa String && !isempty(g) && g ∉ source.origins && g ∉ index.invalid &&
+            r ∉ source.reads && r ∉ index.invalid || return false
+    end
+    return true
 end
 
 # The consumer verifies the original obligation, not the transformed key.
@@ -31,10 +63,10 @@ function verified_count_projection(rows,proof)
     end
     all(d->any(r->d.source==r.source && intersect(cols,r.columns)==[d.column],proof.requirements),
         proof.deletion) || return false
-    seen=Dict{Tuple,NTuple{2,Int}}()
+    seen=Dict{NTuple{4,Int},NTuple{2,Int}}()
     for (x,y,a,b) in rows
         point=(x,y)
-        key=(a,b,Tuple(point[k] for k in cols))
+        key=(a,b,1 in cols ? x : 0,2 in cols ? y : 0)
         get!(seen,key,point)==point || return false
     end
     return true
@@ -47,15 +79,12 @@ function receipt_count_plan!(request,phase,rows)
             request.producer[]=receipt_role_method(index,groups,event,before)
         end
         source=request.producer[]
-        if !isnothing(source) && source.owner ∉ index.invalid && isdisjoint(source.scope,index.invalid)
-            cases=[(;event,before,context=(a,b),inputs=(;x,y),answer=(x,y)) for (x,y,a,b) in rows]
-            solved=generate_role_cover(source.learned,cases,groups;withdrawn=index.invalid)
-            if solved.status in (:covered,:no_conflict)
-                proof=solved.material.cover
-                if verified_count_projection(rows,proof) && source.owner ∉ index.invalid
-                    push!(request.deliveries,(;phase,solved.definition,solved.work,proof.selected))
-                    return (;proof,selected=Tuple(proof.selected.-1))
-                end
+        if !isnothing(source) && role_source_live(source,index,groups,event,before)
+            solved=receipt_role_projection(source,rows,groups,event,before)
+            proof=solved.proof
+            if verified_count_projection(rows,proof) && source.owner ∉ index.invalid
+                push!(request.deliveries,(;phase,solved.definition,solved.work,proof.selected))
+                return (;proof,selected=Tuple(proof.selected.-1))
             end
         end
     end
@@ -69,10 +98,10 @@ function ingest_discovery_receipt!(check,traces,pattern,index,groups,event,befor
     parent=nothing
     if !isnothing(request) && !isempty(request.deliveries)
         source=request.producer[]
-        check["role_cover"]=(;version=1,reader="count_decoder",source.inputs,
-            method=source.learned.definition,request.deliveries)
+        check["role_cover"]=(;version=1,reader="count_decoder",inputs=collect(source.inputs),
+            method=source.definition,request.deliveries)
         if length(last(request.deliveries).selected)>1
-            parent=(;source.owner,reads=source.learned.method.reads)
+            parent=(;source.owner,reads=collect(source.reads))
         end
     end
     sources=publish_discovery_traces!(index,traces,event;before,role_parent=parent)

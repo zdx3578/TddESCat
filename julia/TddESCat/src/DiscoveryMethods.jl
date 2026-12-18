@@ -12,7 +12,8 @@ function receipt_cover_traces!(traces,pattern;request=nothing)
     for (phase,w) in pairs(pattern.windows)
         w.alignment==:aligned && w.before_size==w.after_size || return
         2<=length(w.edits)÷4<=64 || continue
-        rows=[Tuple(Int.(w.edits[i:i+3])) for i in 1:4:length(w.edits)]
+        edits=w.edits
+        rows=NTuple{4,Int}[(edits[i],edits[i+1],edits[i+2],edits[i+3]) for i in 1:4:length(edits)]
         if !haskey(traces,:count_decoder)
             # Can the distinct position count in *each* transition group
             # be reconstructed using fewer coordinates?
@@ -30,31 +31,37 @@ function receipt_cover_traces!(traces,pattern;request=nothing)
             end
         end
         if !haskey(traces,:numeric_guard)
-            features(r)=Dict("x"=>r[1],"y"=>r[2])
+            features(r)=ReceiptPoint(r[1],r[2])
             for (anchor,r) in pairs(rows)
                 negative=findall(p->p[3]==r[3] && p[4]!=r[4],rows)
                 isempty(negative) && continue
                 guards=Base.ScopedValues.with(DISCOVERY_TRACES=>nothing) do
-                    numeric_guard_distinctions(features(r),features.(rows[negative]),negative)
+                    numeric_guard_distinctions(Dict("x"=>r[1],"y"=>r[2]),
+                        [features(rows[j]) for j in negative],negative)
                 end
                 isempty(guards) && continue
-                g=first(guards)
-                fields=first.(g.literals)
-                values=[[(v,features(rows[j])[k]) for (k,v) in g.literals] for j in negative]
-                proof=merge(g.cover,(;status=:covered))
-                # Reconstruct the original implication over the entire
-                # changed-cell domain, not just the negative examples.
-                all(p->p[3]!=r[3] || p[4]==r[4] || any(i->begin
-                    k,v=g.literals[i]
-                    features(p)[k]!=v
-                end,proof.selected),rows) || error("Invalid receipt guard")
-                traces[:numeric_guard]=(;family="numeric_guard",pairs=values,proof,reads,
-                    receipt=(;phase,anchor,fields))
+                receipt_guard_trace!(traces,rows,anchor,r,negative,first(guards),reads,phase)
                 break
             end
         end
         haskey(traces,:numeric_guard) && haskey(traces,:count_decoder) && break
     end
+end
+
+function receipt_guard_trace!(traces,rows,anchor,r,negative,g,reads,phase)
+    features(r)=ReceiptPoint(r[1],r[2])
+    fields=first.(g.literals)
+    values=[[(v,features(rows[j])[k]) for (k,v) in g.literals] for j in negative]
+    proof=merge(g.cover,(;status=:covered))
+    # Reconstruct the original implication over the entire
+    # changed-cell domain, not just the negative examples.
+    all(p->p[3]!=r[3] || p[4]==r[4] || any(i->begin
+        k,v=g.literals[i]
+        features(p)[k]!=v
+    end,proof.selected),rows) || error("Invalid receipt guard")
+    traces[:numeric_guard]=(;family="numeric_guard",pairs=values,proof,reads,
+        receipt=(;phase,anchor,fields))
+    return
 end
 
 function capture_cover_trace!(build,family,proof;reads=())
@@ -72,27 +79,31 @@ method_owner(family,definition)="discovery-source/"*string(family)*"/"*definitio
 function publish_discovery_traces!(index,traces,event;before=nothing,role_parent=nothing)
     sources=NamedTuple[]
     for family in sort!(collect(keys(traces)))
-        trace=traces[family]
-        if !isnothing(before)
-            trace=merge(trace,(;reads=sort!(unique([before;trace.reads]))))
-        end
-        material=(;event,trace...)
-        definition=response_digest(material)
-        id=method_owner(family,definition)
-        haskey(index.owners,id) && continue
-        reads=[event;trace.reads]
-        isdisjoint(reads,index.invalid) || continue
-        origin=(;kind=:discovery_source,definition,material,published=index.generation+1)
-        if family==:count_decoder && !isnothing(role_parent)
-            ancestry=sort!(unique([reads;role_parent.reads]))
-            origin=merge(origin,(;ancestry))
-            reads=[ancestry;role_parent.owner]
-            isdisjoint(reads,index.invalid) || continue
-        end
-        register_consumer!(index,id,origin;reads)
-        push!(sources,(;definition,material))
+        publish_discovery_trace!(sources,index,family,traces[family],event,before,role_parent)
     end
     return sources
+end
+
+function publish_discovery_trace!(sources,index,family,trace,event,before,role_parent)
+    if !isnothing(before)
+        trace=merge(trace,(;reads=sort!(unique([before;trace.reads]))))
+    end
+    material=(;event,trace...)
+    definition=hasproperty(trace,:receipt) ? role_digest(material) : response_digest(material)
+    id=method_owner(family,definition)
+    haskey(index.owners,id) && return
+    reads=[event;trace.reads]
+    isdisjoint(reads,index.invalid) || return
+    origin=(;kind=:discovery_source,definition,material,published=index.generation+1)
+    if family==:count_decoder && !isnothing(role_parent)
+        ancestry=sort!(unique([reads;role_parent.reads]))
+        origin=merge(origin,(;ancestry))
+        reads=[ancestry;role_parent.owner]
+        isdisjoint(reads,index.invalid) || return
+    end
+    register_consumer!(index,id,origin;reads)
+    push!(sources,(;definition,material))
+    return
 end
 
 function available_discovery_sources(index,excluded;groups=nothing,role_inputs=false)
@@ -230,7 +241,7 @@ function discover_cover_method(traces)
     end
     # These inputs are frozen for this invocation only. Keep the original
     # order for template provenance, even though the method sorts its sources.
-    identities=response_digest.(traces)
+    identities=[hasproperty(t,:receipt) ? role_digest(t) : response_digest(t) for t in traces]
     sources=sort!(unique(identities))
     grammar=[(;op,outer,inner) for op in (:equal,:different) for outer in (:any,:all) for inner in (:all,:any)]
     evidence=cover_evidence.(traces)
