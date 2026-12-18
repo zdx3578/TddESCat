@@ -30,7 +30,7 @@ function synthesize_effect_programs(before::EndpointView,after::EndpointView,
         changes=support_changes(before,after,nothing);residuals=())
     rules=SupportTransform[]
     pending=Set{Pixel}(p for points in values(changes) for p in points)
-    size(before.frame)==size(after.frame) || return (;rules,uncovered=pending,aligned=false)
+    size(before.frame)==size(after.frame) || return (;rules,compositions=JointSupportTransform[],uncovered=pending,aligned=false)
     # The factor index contains only before-state roles. A source with a
     # repeated form denotes the whole group, never a guessed correspondence.
     wanted=Dict{Int,Int}()
@@ -79,7 +79,8 @@ function synthesize_effect_programs(before::EndpointView,after::EndpointView,
         solve!(old,new,points)
     end
     unique!(support_syntax,rules)
-    return (;rules,uncovered=pending,aligned=true)
+    compositions=synthesize_partition_images(before,after,changes,pending)
+    return (;rules,compositions,uncovered=pending,aligned=true)
 end
 
 # An additional hypothesis on a public point set: preserve its shortest

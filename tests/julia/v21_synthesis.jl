@@ -56,6 +56,10 @@ function record_synthesis(path)
             @test !isnothing(input)
             setdiff!(changes,((x,y) for (x,y,_,_) in input))
         end
+        for rule in layer.compositions, input in T.endpoint_input(rule,before,(0,0))
+            @test !isnothing(input)
+            setdiff!(changes,((x,y) for (x,y,_,_) in input))
+        end
         @test changes==layer.uncovered
         T.expand_support_transitions!(memory,6)
         for (key,candidate) in memory.candidates

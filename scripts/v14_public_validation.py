@@ -3825,7 +3825,7 @@ def support_condition_ports(rule, frame, scene):
     for term in rule["selectors"]:
         kind = term["kind"]
         dx, dy = term["dx"], term["dy"]
-        if kind == "relative_image":
+        if kind in ("relative_image", "relative_partition"):
             if (rule["total"] or list(rule["operation"]) != ["copy", -dx, -dy]
                     or len(rule["selectors"]) != 1):
                 raise ValueError("Relative support lost its inverse color read")
@@ -3833,7 +3833,10 @@ def support_condition_ports(rule, frame, scene):
             image = {(x+dx, y+dy) for color, cells, _, template in forms
                      if color == rule["query_color"] and [list(cell) for cell in template] == template_expected
                      for x, y in cells}
-            if all(support_color(frame, x, y) == rule["input_color"] for x, y in image):
+            if kind == "relative_partition":
+                from scripts.v21_partition_image import partition_image
+                selected.update(partition_image(term, frame, rule["input_color"], rule["query_color"], image))
+            elif all(support_color(frame, x, y) == rule["input_color"] for x, y in image):
                 selected.update(image)
         elif kind == "coordinate":
             point = (origin[0] + dx, origin[1] + dy)
@@ -3866,6 +3869,10 @@ def independent_support_condition_ports(domain, frame, scene, signature=None):
     joint = domain["rule_type"] == "JointSupportTransform"
     rule = domain["rule"]
     parts = rule["parts"] if joint else [rule]
+    if any(term["kind"] == "relative_partition" for part in parts for term in part["selectors"]):
+        from scripts.v21_partition_image import verify_partition_syntax
+        verify_partition_syntax([[part[k] for k in ("input_color", "query_color", "selectors", "operation", "total")]
+                                 for part in parts])
     ports = [list(support_condition_ports(part, frame, scene)) for part in parts]
     if signature is not None:
         dx, dy = scene[0]

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from scripts.check_v13_process import check_command_binding, public_response
 from scripts.v14_public_validation import partition_member_points, semantic_digest as digest, support_operation_reads, support_output_color
+from scripts.v21_partition_image import partition_image, verify_partition_syntax
 from tests.bench.program_audit import frame_sha
 from tests.bench.v14_program_process import components, read, verify
 
@@ -17,6 +18,11 @@ def frames(public, event):
 
 
 def rows(frame,action,syntax,profile):
+    if syntax[0]=="joint":
+        verify_partition_syntax(syntax[1])
+        bindings=[rows(frame,action,part,profile) for part in syntax[1]]
+        verify(all(bindings),"Residual partition has an unbound predecessor")
+        return bindings
     old,new,selectors,op,total=syntax
     verify(not total and op[0] in ("constant","copy","lookup","joint_lookup"),"Residual rule is not a local executable support")
     x0,y0=(action.get("x",0),action.get("y",0))
@@ -52,14 +58,16 @@ def rows(frame,action,syntax,profile):
     selected=set()
     for term in selectors:
         kind=term["kind"]
-        if kind=="relative_image":
+        if kind in ("relative_image","relative_partition"):
             dx,dy=term["dx"],term["dy"]
             verify(list(op)==["copy",-dx,-dy] and len(selectors)==1,
                    "Relative support lost its inverse color read")
             template=json.loads(term["shape"])
             image={(x+dx,y+dy) for g in all_groups.values() if geom(g)==template
                    for x,y in g if frame[y][x]==new}
-            if all(inside(x,y) and frame[y][x]==old for x,y in image):
+            if kind=="relative_partition":
+                selected.update(partition_image(term,frame,old,new,image))
+            elif all(inside(x,y) and frame[y][x]==old for x,y in image):
                 selected.update(image)
         elif kind=="coordinate":
             x=x0+term["dx"]; y=y0+term["dy"]
@@ -123,18 +131,26 @@ def verify_outcome(public,problem,trial,declared,event,*,source_residual):
            trial["candidate"]==digest([trigger,phase+1,"support-expression",syntax]),"Frozen executable support digest differs")
     x0=source["action"].get("x",0);y0=source["action"].get("y",0)
     source_cells=rows(before,source["action"],syntax,trigger[2])
+    joint=syntax[0]=="joint"
+    if joint:
+        source_cells=[row for part in source_cells for row in part]
     verify(source_cells and all(v is not None and after[y+y0][x+x0]==v for x,y,_,v in source_cells) and
            {(x+x0,y+y0) for x,y,_,v in source_cells if before[y+y0][x+x0]==old and v==new}==points,
            "Proposed relation does not reproduce the original residual")
     targets=rows(current,event["action"],syntax,trigger[2])
+    bindings=[row for part in targets for row in part] if joint else targets
     verify(digest(targets)==trial["signature"] and
-           points<={(x+x0,y+y0) for x,y,_,v in targets if v==new and current[y+y0][x+x0]==old},"Independent support binding changed")
+           points<={(x+x0,y+y0) for x,y,_,v in bindings if v==new and current[y+y0][x+x0]==old},"Independent support binding changed")
     refs=set(trial["queries"])
     actual={q["query_ref"]:q for q in declared if q["query_ref"] in refs}
     verify(len(points)==len(refs)==len(actual),"Residual query set lost or duplicated a pixel")
     want={}
     for x,y in points:
-        operand=["pixel",x,y,1,syntax[1]]
+        if joint:
+            (index,)=tuple(i for i,p in enumerate(syntax[1],1) if p[:2]==[old,new])
+            operand=["part",index,["pixel",x,y,1,new]]
+        else:
+            operand=["pixel",x,y,1,syntax[1]]
         key=digest(dict(definition_version=trial["version"],obligation=[trial["candidate"],operand,new],
                         binding=[trial["signature"],operand],before_ref=event["before_ref"],action=event["action"],
                         context=trial["context"],window=window,phase=phase))

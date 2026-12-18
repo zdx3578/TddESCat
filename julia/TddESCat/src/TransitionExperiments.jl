@@ -213,8 +213,10 @@ function queue_supports!(memory,before,after,trigger,phase,origin,event,previous
         layer=synthesize_effect_programs(before,after,changes;residuals)
         # These are competing hypotheses, not proofs. Keep the full residual
         # for the ordinary generator even when the source fit was exact.
-        isempty(layer.rules) || push!(memory.support_relations.pairs,
-            (;scope=(trigger,phase),images=layer.rules,source=event))
+        for images in (layer.rules,layer.compositions)
+            isempty(images) || push!(memory.support_relations.pairs,
+                (;scope=(trigger,phase),images,source=event))
+        end
         support_frontiers(before,after,trigger,phase,origin,event,previous,context;
             language=memory.role_language,residuals,edits,changes)
     else
@@ -353,11 +355,12 @@ end
 
 """Attach each phase's original unanswered pixel set to the actual bound output image."""
 function bind_residual_image!(memory,key,rule,row,before,expected)
-    rule isa SupportTransform && !rule.total && !isnothing(expected) && isempty(expected.missing) || return
     ids=get(row,:residuals,())
     isempty(ids) && return
+    cells=residual_image_cells(rule,expected)
+    isnothing(cells) && return
     by_color=Dict{Tuple{Int,Int},Set{Pixel}}()
-    for (x,y,positive,new) in expected.cells
+    for (x,y,positive,new) in cells
         positive==1 || continue
         old=Int(before.frame[y+1,x+1])
         old==new && continue
@@ -885,9 +888,10 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
         residual_origins=String[]
         residual_qualified=String[]
         residual_covers_prediction=false
-        if haskey(memory.residual_claims,key) && hasproperty(obs,:game_id) && rule isa SupportTransform && !rule.total
+        cells=haskey(memory.residual_claims,key) ? residual_image_cells(rule,expected) : nothing
+        if !isnothing(cells) && hasproperty(obs,:game_id)
             available=sort(obs.available_actions)
-            claimed=Dict((x,y)=>color for (x,y,pos,color) in expected.cells if pos==1)
+            claimed=Dict((x,y)=>color for (x,y,pos,color) in cells if pos==1)
             qualified=Set{Pixel}()
             for id in sort!(collect(get(memory.residual_claims,key,())))
                 r=memory.residual_problems[id]
@@ -911,7 +915,7 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
                     contrast=true
                 end
             end
-            residual_covers_prediction=!isempty(qualified) && !partial && length(qualified)==length(expected.cells)
+            residual_covers_prediction=!isempty(qualified) && !partial && length(qualified)==length(cells)
         end
         # Variation in the proof or guard belongs to the frozen interpretation.
         material=isnothing(condition_proof) ? clauses : (clauses,condition_proof.id)
@@ -1202,8 +1206,12 @@ function freeze_endpoint_trial(memory,trial,context,before_ref,action)
     for id in trial.residual_origins
         p=memory.residual_problems[id]
         coords=Set(p.points)
-        queries=[q.query_ref for q in declarations if string(q.window)==p.window && q.phase==p.phase && first(q.operand)=="pixel" &&
-            q.operand[4]==1 && q.expected==p.new && (q.operand[2],q.operand[3]) in coords]
+        queries=String[]
+        for q in declarations
+            string(q.window)==p.window && q.phase==p.phase && q.independent && q.expected==p.new || continue
+            op=first(q.operand)=="part" ? q.operand[3] : q.operand
+            first(op)=="pixel" && op[4]==1 && (op[2],op[3]) in coords && push!(queries,q.query_ref)
+        end
         length(queries)==length(coords) && !isnothing(before_ref) || continue
         push!(contracts,(;problem=id,event=p.event,source_before=p.before_ref,p.points,p.old,p.new,queries,
             candidate=trial.key,version=trial.version,definition=trial.residual_definition,before_ref,context,trial.signature))
