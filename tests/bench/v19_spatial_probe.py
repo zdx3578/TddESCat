@@ -91,12 +91,21 @@ def episode(runtime, games, case, game):
             reset = post("/api/cmd/RESET", dict(game_id=game, card_id=card))
             guid = json.loads(reset)["guid"]
 
-            def execute(action, decision_hash):
+            def execute(action, decision_hash, *, coordinates=None):
+                # The spatial ablation still rejects clicks in next_action.
+                # Other public replay callers may need the exact recorded point.
+                check((action == 6 and isinstance(coordinates, dict) and set(coordinates) == {"x", "y"}
+                       and all(type(v) is int and 0 <= v < 64 for v in coordinates.values()))
+                      or (action != 6 and coordinates is None), "Invalid coordinates")
                 raw = (post("/api/cmd/RESET", dict(game_id=game, guid=guid, card_id=card), decision_hash)
-                       if action == 0 else post(f"/api/cmd/ACTION{action}", dict(game_id=game, guid=guid), decision_hash))
+                       if action == 0 else post(f"/api/cmd/ACTION{action}",
+                                               dict(game_id=game, guid=guid, **(coordinates or {})), decision_hash))
                 obs = json.loads(raw)
                 check(obs["action_input"]["id"] == action and obs["guid"] == guid and obs["game_id"] == game,
                       "Command and receipt disagree")
+                if coordinates:
+                    check(all(obs["action_input"]["data"].get(k) == v for k, v in coordinates.items()),
+                          "Click and receipt disagree")
                 return raw
 
             yield reset, execute
