@@ -115,3 +115,18 @@ end
     @test T.projection_contrasts(ix.orders,without,id(current)).selected==[5]
     @test isempty(T.projection_contrasts(ix.orders,id.([current,same]),id(current)).selected)
 end
+
+@testset "同一查询的投影复用保留联合成员、负坐标和列删除见证" begin
+    T=TddESCat
+    make(x,y,c)=T.canonical_bytes(("selected","contains",x,y,c))
+    a=[make(-3,0,0),make(1,2,15),make(-3,0,0)]
+    b=[make(-3,2,15),make(1,0,0)]
+    for columns in ((5,),(4,),(3,),(4,5),(3,5),(3,4),(3,4,5))
+        compare(rows)=T.contrast_members(T.incidence_coordinates.(rows),columns)
+        reference(rows)=T.project_incidence(rows,columns)
+        @test issubset(compare(a),compare(b))==issubset(reference(a),reference(b))
+        @test length(compare(a))==length(reference(a))
+    end
+    @test_throws ArgumentError T.incidence_coordinates(make(1,true,7))
+    @test_throws ArgumentError T.incidence_coordinates(make(1,2,16))
+end

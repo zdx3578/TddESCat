@@ -17,14 +17,19 @@ function incidence_columns(d)
     return code["columns"]
 end
 
+function incidence_row(member)
+    row=parse_json(member)
+    row isa AbstractVector && length(row)==5 && row[1:2]==["selected","contains"] &&
+        all(strict_integer,row[3:5]) && 0<=row[5]<=15 ||
+        throw(ArgumentError("Invalid object incidence"))
+    return row
+end
+
 function project_incidence(members,columns)
     isnothing(members) && return nothing
     projected=String[]
     for member in members
-        row=parse_json(member)
-        row isa AbstractVector && length(row)==5 && row[1:2]==["selected","contains"] &&
-            all(strict_integer,row[3:5]) && 0<=row[5]<=15 ||
-            throw(ArgumentError("Invalid object incidence"))
+        row=incidence_row(member)
         push!(projected,canonical_bytes([row[i] for i in columns]))
     end
     return sort!(unique!(projected))
@@ -51,6 +56,17 @@ function evaluate_dimension(d::DimensionDefinition,input::OrderValue;use=:recall
     closed=order_finite(value)
     return (;truth=closed ? proven : unknown_truth,reason=closed ? :projection : :open_bounds,
         value,bindings=deepcopy(bindings),reads=copy(reads))
+end
+
+# Only columns 3:5 vary in the search. Preserve the entire tuple until the
+# comparison, so that two different pairings never collapse to marginals.
+function incidence_coordinates(member)
+    row=incidence_row(member)
+    return (row[3]::Integer,row[4]::Integer,row[5]::Integer)
+end
+
+function contrast_members(rows,columns)
+    return Set(map(i->row[i-2],columns) for row in rows)
 end
 
 # A non-containment test is monotone under adding columns. A rival which
@@ -89,13 +105,19 @@ function projection_contrasts(orders,ids,ref)
     # Search by increasing cost. The two incidence tags are constants. A
     # failed deletion has a concrete surviving rival, so an already proven
     # subset prunes every larger superset. Keep all incomparable minima.
+    # Decode on first comparison only. This table belongs to this call:
+    # revisions or withdrawals cannot leave projections alive in the index.
+    source=incidence_coordinates.(object.known)
+    decoded=Dict{String,Vector}()
     failed=Dict{Tuple,String}(()=>first(eligible))
     for columns in ((5,),(4,),(3,),(4,5),(3,5),(3,4),(3,4,5))
         any(a->issubset(a.columns,columns),alternatives) && continue
-        target=project_incidence(object.known,columns)
+        target=contrast_members(source,columns)
         witness=findfirst(eligible) do id
-            members=orders.records[id*"/object"].value.known
-            issubset(target,project_incidence(members,columns))
+            members=get!(decoded,id) do
+                incidence_coordinates.(orders.records[id*"/object"].value.known)
+            end
+            issubset(target,contrast_members(members,columns))
         end
         if !isnothing(witness)
             failed[columns]=eligible[witness]
