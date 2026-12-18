@@ -1358,11 +1358,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         check_record["generation_withdrawals"]=path_changes
     end
     if !isnothing(DISCOVERY_TRACES[])
-        get(decision_record,"recursive_discovery_version",0)>=4 &&
-            receipt_cover_traces!(DISCOVERY_TRACES[],after_regions.pattern)
-        sources=publish_discovery_traces!(knowledge.dependencies,DISCOVERY_TRACES[],event["event_id"];
-            before=event["before_ref"])
-        isempty(sources) || (check_record["discovery_sources"]=sources)
+        ingest_discovery_receipt!(check_record,DISCOVERY_TRACES[],after_regions.pattern,knowledge.dependencies,
+            confirmations.seen,event["event_id"],event["before_ref"],get(decision_record,"recursive_discovery_version",0))
     end
     reuse_capture=INGESTION_JOIN_REUSE[]
     if !isnothing(reuse_capture)

@@ -13718,6 +13718,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             discovery_step = checked_discovery_step(decision, check, event, verified_questions, discovery_version,
                                                     context_bindings, receipt, context_registry, samples=contact_receipts,
                                                     site_domain=site_domain)
+            if "role_cover" in check or any("role_cover" in r["material"].get("receipt", {})
+                                            for r in check.get("discovery_sources", ())):
+                from scripts.v21_role_cover_audit import checked_paid_role
+                if discovery_version != 6 or closure_session["frozen"] or discovery_step is None:
+                    raise ValueError("Role construction outside confirmed discovery")
+                discovery_step["role_cover"] = checked_paid_role(check, event, receipt, effect_check_at, control_groups)
             if decision.get("family_audit_version") == 1:
                 from scripts.v19_family_audit import link_reuse
                 link_reuse(discovery_steps, decision, event)

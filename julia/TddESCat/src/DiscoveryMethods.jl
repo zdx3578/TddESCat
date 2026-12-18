@@ -6,7 +6,7 @@ const DISCOVERY_TRACES=Base.ScopedValues.ScopedValue{Union{Nothing,Dict{Symbol,N
 # Two additional lower tasks on a confirmed, ordered edit relation. The
 # guard is conditional on membership in the changed pixels of this phase.
 # Neither it nor an injective count key predicts which pixels will change.
-function receipt_cover_traces!(traces,pattern)
+function receipt_cover_traces!(traces,pattern;request=nothing)
     (isnothing(pattern) || pattern.boundary!=:continuous || isnothing(pattern.before)) && return
     reads=[pattern.before]
     for (phase,w) in pairs(pattern.windows)
@@ -17,12 +17,16 @@ function receipt_cover_traces!(traces,pattern)
             # Can the distinct position count in *each* transition group
             # be reconstructed using fewer coordinates?
             result=Base.ScopedValues.with(DISCOVERY_TRACES=>nothing) do
-                count_key_cover(rows,(2,3),(0,1),(0,1))
+                receipt_count_plan!(request,phase,rows)
             end
             if !isnothing(result) && length(result.proof.selected)>1
                 proof=result.proof
                 values=[[(rows[a][j],rows[b][j]) for j in 1:2] for r in proof.requirements for (a,b) in (r.source,)]
-                traces[:count_decoder]=(;family="count_decoder",pairs=values,proof,reads,receipt=(;phase))
+                receipt=(;phase)
+                if !isnothing(request) && !isempty(request.deliveries) && last(request.deliveries).phase==phase
+                    receipt=merge(receipt,(;role_cover=last(request.deliveries).definition))
+                end
+                traces[:count_decoder]=(;family="count_decoder",pairs=values,proof,reads,receipt)
             end
         end
         if !haskey(traces,:numeric_guard)
@@ -65,7 +69,7 @@ end
 
 method_owner(family,definition)="discovery-source/"*string(family)*"/"*definition
 
-function publish_discovery_traces!(index,traces,event;before=nothing)
+function publish_discovery_traces!(index,traces,event;before=nothing,role_parent=nothing)
     sources=NamedTuple[]
     for family in sort!(collect(keys(traces)))
         trace=traces[family]
@@ -79,13 +83,19 @@ function publish_discovery_traces!(index,traces,event;before=nothing)
         reads=[event;trace.reads]
         isdisjoint(reads,index.invalid) || continue
         origin=(;kind=:discovery_source,definition,material,published=index.generation+1)
+        if family==:count_decoder && !isnothing(role_parent)
+            ancestry=sort!(unique([reads;role_parent.reads]))
+            origin=merge(origin,(;ancestry))
+            reads=[ancestry;role_parent.owner]
+            isdisjoint(reads,index.invalid) || continue
+        end
         register_consumer!(index,id,origin;reads)
         push!(sources,(;definition,material))
     end
     return sources
 end
 
-function available_discovery_sources(index,excluded;groups=nothing)
+function available_discovery_sources(index,excluded;groups=nothing,role_inputs=false)
     # Choose a pair only after excluding the held-out window and grouping
     # repeated confirmations. A locally oldest source need not admit a mate.
     families=Dict("numeric_guard"=>NamedTuple[],"count_decoder"=>NamedTuple[])
@@ -95,7 +105,11 @@ function available_discovery_sources(index,excluded;groups=nothing)
     for (id,row) in index.owners
         get(row.origin,:kind,nothing)==:discovery_source || continue
         (id in index.invalid || !isdisjoint(row.reads,index.invalid)) && continue
-        used=footprint(row.reads)
+        if role_inputs
+            material=row.origin.material
+            hasproperty(material,:receipt) && !hasproperty(material.receipt,:role_cover) || continue
+        end
+        used=footprint(get(row.origin,:ancestry,row.reads))
         (nothing in used || !isdisjoint(used,blocked)) && continue
         push!(families[row.origin.material.family],(;row.origin,used))
     end
@@ -430,3 +444,5 @@ function discover_preservation(learned,needs,strategies;previous=nothing,cohort=
     problem==response_digest((;needs,strategies)) || error("Preservation input changed during search")
     return (;result,audit)
 end
+
+include("OnlineRoleCovers.jl")

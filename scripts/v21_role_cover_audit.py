@@ -13,7 +13,7 @@ def role_call(head):
     return call("all", call("any", call("different", call(head), call("right"))))
 
 
-def verify_method(sources, source_digests, groups, learned):
+def expected_method(sources, source_digests, groups):
     """Source digests must have been pinned by public receipt replay first."""
     require(checked_discovery_sources(sources, []) == sorted(source_digests) and len(sources) == 2,
             "Unverified role source")
@@ -47,7 +47,11 @@ def verify_method(sources, source_digests, groups, learned):
     method = dict(version=1, body=role_call(1), parameters=[dict(inputs=[], output="record")],
                   bindings=[[h] for h in heads], calls=[role_call(h) for h in heads],
                   sources=list(map(digest, sources)), reads=reads, origins=[groups[r] for r in reads], groups=sorted(used))
-    expected = dict(status="generated", method=method, definition=digest(method))
+    return dict(status="generated", method=method, definition=digest(method))
+
+
+def verify_method(sources, source_digests, groups, learned):
+    expected = expected_method(sources, source_digests, groups)
     require(digest(learned) == digest(expected), "Changed role program or substitutions")
     return expected
 
@@ -69,7 +73,7 @@ def read(value, path):
     return value
 
 
-def verify_projection(learned, cases, groups, result):
+def expected_projection(learned, cases, groups):
     """Replay every collision and check the final projection over all rows."""
     method = learned["method"]
     require(digest(method) == learned["definition"] and method["origins"] == [groups.get(r) for r in method["reads"]],
@@ -101,9 +105,14 @@ def verify_projection(learned, cases, groups, result):
             break
     material = dict(method=learned["definition"], call=role_call("representative"), paths=list(map(list, ports)),
                     cover=cover, reads=reads, groups=sorted(set(origins)), origins=origins, input=digest(cases))
-    expected = dict(status=cover["status"], material=material, definition=digest(material), work=work)
+    return dict(status=cover["status"], material=material, definition=digest(material), work=work)
+
+
+def verify_projection(learned, cases, groups, result):
+    expected = expected_projection(learned, cases, groups)
     require(digest(result) == digest(expected), "Changed projection, origin, deletion or work")
-    return [ports[k-1] for k in cover["selected"]]
+    material = expected["material"]
+    return [tuple(material["paths"][k-1]) for k in material["cover"]["selected"]]
 
 
 def verify_reads(learned, cases, groups, result, held_out, answers):
@@ -123,3 +132,58 @@ def verify_reads(learned, cases, groups, result, held_out, answers):
         if status == "refuted":
             live = False
     return paths
+
+
+def checked_paid_role(check, event, receipt, check_at, groups):
+    """Rebuild the two source calls and every delivered count proof from
+    public frames. No output matrix or eligibility claim is trusted."""
+    from scripts.v14_public_prefix import receipt_boundary
+    from scripts.v19_discovery import checked_receipt_source
+
+    report = check.get("role_cover")
+    require(isinstance(report, dict) and isinstance(report.get("inputs"), list)
+            and len(report["inputs"]) == 2, "Missing paid role producer")
+    sources = []
+    for ref in report["inputs"]:
+        source_event, _ = receipt(ref["event"])
+        require(source_event["sequence"] < event["sequence"] and source_event["event_id"] == ref["event"],
+                "Future role source")
+        matches = [r["material"] for r in check_at(ref["event"]).get("discovery_sources", ())
+                   if r["definition"] == ref["definition"]]
+        require(len(matches) == 1 and digest(matches[0]) == ref["definition"]
+                and matches[0]["event"] == ref["event"] and "receipt" in matches[0]
+                and "role_cover" not in matches[0]["receipt"], "Lost original role source")
+        checked_receipt_source(matches[0], source_event, receipt)
+        sources.append(matches[0])
+    require([s["family"] for s in sources] == ["numeric_guard", "count_decoder"], "Altered role families")
+    learned = expected_method(sources, list(map(digest, sources)), groups)
+    before, ref = event["before_ref"], event["event_id"]
+    _, prior = receipt(before)
+    _, after = receipt(ref)
+    require(receipt_boundary(event, prior, after) == "continuous", "Unaligned count projection")
+    old = prior["frame"][-1]
+    deliveries = []
+    published = []
+    for phase, new in enumerate(after["frame"], 1):
+        rows = sorted((x, y, a, b) for y, (r, s) in enumerate(zip(old, new, strict=True))
+                      for x, (a, b) in enumerate(zip(r, s, strict=True)) if a != b)
+        old = new
+        if not 2 <= len(rows) <= 64:
+            continue
+        cases = [dict(event=ref, before=before, context=[a, b], inputs=dict(x=x, y=y), answer=[x, y])
+                 for x, y, a, b in rows]
+        result = expected_projection(learned, cases, groups)
+        proof = result["material"]["cover"]
+        deliveries.append(dict(phase=phase, definition=result["definition"], work=result["work"],
+                               selected=proof["selected"]))
+        if len(proof["selected"]) > 1:
+            published.append(dict(receipt=dict(phase=phase, role_cover=result["definition"]), proof=proof))
+            break
+    expected = dict(version=1, reader="count_decoder",
+                    inputs=[dict(event=s["event"], definition=digest(s)) for s in sources],
+                    method=learned["definition"], deliveries=deliveries)
+    outputs = [dict(receipt=r["material"].get("receipt"), proof=r["material"]["proof"])
+               for r in check.get("discovery_sources", ()) if r["material"]["family"] == "count_decoder"]
+    require(deliveries and digest(expected) == digest(report) and digest(published) == digest(outputs),
+            "Changed role deliveries or published count proof")
+    return expected
