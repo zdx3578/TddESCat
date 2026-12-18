@@ -1987,6 +1987,74 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     end
 end
 
+"""Verify a checkpointed pre-action cell against its sealed decision and raw suffix."""
+function recovered_sequence_history(store,sources,index,cell)
+    event=sources[index].event
+    # recover_run checked this dispatch against the command before recovery.
+    # An undeclared or unreadable history can be absent. A declared and
+    # qualified read cannot disappear even if its checkpoint value is null.
+    seal=get(event,"dispatch",nothing)
+    isnothing(seal) && isnothing(cell) && return nothing
+    !isnothing(seal) || error("No sealed decision for sequence history")
+    raw=read(store_path(store,"decisions",event["command_ref"]*".json"))
+    content_hash(raw)==seal["decision_sha256"] || error("Sequence history decision changed")
+    text=String(raw)
+    # The public writer uses literal field names. Avoid materializing all
+    # unrelated decision branches when no history was declared.
+    isnothing(cell) && !occursin("\"state_definition\"",text) && return nothing
+    declared=get(parse_json(text),"state_definition",nothing)
+    if isnothing(cell)
+        isnothing(declared) || get(declared,"qualification",nothing)=="unknown_update" ||
+            error("Sequence checkpoint dropped a declared history")
+        return nothing
+    end
+    index>1 && event["action"]["id"]!=0 && cell.qualification==:observed_public_prefix &&
+        cell.at==event["before_ref"]==sources[index-1].event["event_id"] ||
+        error("Sequence history lost its original public predecessor")
+    scope=cell.scope
+    scope isa RelationHistoryScope && scope.width>0 || error("Invalid sequence history scope")
+    context=relation_context(sources[index-1].observation)
+    definition=content_hash(JSON.json(("public_pre_action_suffix",context,scope.width,scope.receipts)))
+    reads=String[]
+    values=Tuple[]
+    for position in index-1:-1:max(2,index-scope.width)
+        entry=sources[position]
+        obs=entry.observation
+        receipt_query_boundary(sources[position-1].observation,obs).history==:continuous || break
+        action=action_key(obs.action)
+        push!(reads,entry.event["event_id"])
+        push!(values,scope.receipts ? (action,relation_receipt(obs,relation_context(obs))) : action)
+    end
+    expected=(;definition,value=Tuple(reverse!(values)),reads=reverse!(reads),scope,
+        at=event["before_ref"],qualification=:observed_public_prefix)
+    isequal(expected,cell) || error("Sequence history differs from its confirmed command suffix")
+    canonical_bytes(declared)==canonical_bytes(parse_json(JSON.json(expected))) ||
+        error("Sequence history changed its pre-dispatch declaration")
+    return expected
+end
+
+function recovered_sequence_records(store,sources,restored;enabled)
+    rows=Dict{String,NamedTuple}(s.event["event_id"]=>s for s in sources)
+    (isnothing(restored) || !enabled) && return rows
+    saved=restored.state.sequence_events
+    length(saved)==length(sources)==length(rows) && !isempty(saved) &&
+        restored.report.watermark==last(sources).event["event_id"] ||
+        error("Sequence checkpoint lost its confirmed source prefix")
+    for (i,(entry,source)) in enumerate(zip(saved,sources))
+        entry.event==source.event && all(k->isequal(getfield(entry.observation,k),getfield(source.observation,k)),
+            fieldnames(PublicObservation)) || error("Sequence checkpoint substituted a public receipt")
+        ref=source.event["event_id"]
+        if source.observation.action["id"]==0
+            isnothing(get(entry,:pre_history,nothing)) || error("Reset acquired sequence history")
+            continue
+        end
+        hasproperty(entry,:pre_history) || error("Checkpoint omitted sequence pre-action inputs")
+        cell=recovered_sequence_history(store,sources,i,entry.pre_history)
+        rows[ref]=merge(source,(pre_history=cell,))
+    end
+    return rows
+end
+
 function recover_learning!(store, config, repo_root)
     config.learning === nothing && error("The run does not have a learning policy")
     session = read_json(store_path(store,"learning","session.json"))
@@ -2036,7 +2104,8 @@ function recover_learning!(store, config, repo_root)
     end
     jobs = learning_jobs(store)
     knowledge.learning_jobs = isempty(jobs) ? 0 : parse(Int,split(basename(last(jobs)),'-')[2])
-    records = Dict(item.event["event_id"]=>item for item in sources)
+    records = recovered_sequence_records(store,sources,restored;
+        enabled=!session["frozen"] && get(config.learning,"sequences",false))
     for (before,after) in prior.pairs
         records[before.event["event_id"]] = before
         records[after.event["event_id"]] = after
