@@ -12933,7 +12933,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if type(frontier_preparation_version) is not int or frontier_preparation_version not in (0,1,2):
         raise ValueError("Unsupported frontier preparation version")
     projected_distinction_version=closure_session.get("projected_distinction_version",0)
-    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1,2,3,4,5,6,7):
+    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1,2,3,4,5,6,7,8):
         raise ValueError("Unsupported projected distinction version")
     resume_projected_distinctions=projected_distinction_version>=3 and not closure_session["frozen"]
     review_projected_successors=projected_distinction_version>=4
@@ -13261,7 +13261,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 (p.get("projected_distinction") or {}).get("previous") is not None
                 for p in (decision.get("task_arbitration") or {}).get("candidates", ()))
             projected_review=review_projected_successors and (
-                decision.get("projected_successor_reviews") or projected_refutations and decision.get("projection"))
+                decision.get("projected_successor_reviews") or projected_refutations and (decision.get("projection")
+                    or projected_distinction_version>=8 and any(p.get("preparation_probe")
+                        for p in (decision.get("task_arbitration") or {}).get("candidates", ()))))
             route_arb = decision.get("task_arbitration") or {}
             route_dispatch = "effect_route_rejections" in route_arb
             route_claim = ("effect_route" in (decision.get("policy") or {}) or "effect_route" in (check.get("policy") or {})
@@ -13689,7 +13691,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             reviews=()
             if review_projected_successors:
                 reviews=checked_projected_successor_reviews(decision,prediction,event,prior,receipt,
-                    projected_refutations,preparation_before)
+                    projected_refutations,preparation_before,review_preimages=projected_distinction_version>=8)
                 projected_successor_reviews.extend(dict(event=ref,review=row) for row in reviews)
             projected_distinctions=checked_projected_distinction(decision,check,prediction,event,prior,response,receipt,
                 prepared_experiments,before_version=preparation_before,

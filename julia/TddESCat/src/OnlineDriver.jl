@@ -1065,6 +1065,13 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         for review in reviews
             union!(plan_reads,projection_review_reads(review))
         end
+        # Even an unserved preimage can affect arbitration. Keep its actual
+        # support and exclusions with the dispatch that compared it.
+        for p in arbitration.candidates
+            hasproperty(p,:preparation_probe) || continue
+            witness=p.preparation_probe.preimage
+            hasproperty(witness.preimage,:successor_review) && union!(plan_reads,witness.reads)
+        end
         if !isnothing(goal_cursor) && qualify_projected_effects
             for ref in keys(goal_cursor.node.dependencies)
                 event=something(projected_refutation_event(ref),ref)

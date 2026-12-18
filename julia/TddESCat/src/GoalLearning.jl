@@ -809,37 +809,88 @@ function joint_effect_contract(choice,action,gate,reads)
 end
 
 function preparation_preimage(goal,item,projections,history;observation=nothing,history_agenda=nothing,
-                             contracts=(),open=String[],weights=nothing,threshold=nothing)
+                             contracts=(),open=String[],weights=nothing,threshold=nothing,review=nothing)
     typed=goal.condition.kind==:joint_effect_values
     readings=typed ? [joint_output_membership(goal.condition.rows,c.rows) for c in contracts] :
         [preparation_observation(goal,item,p,history;observation,history_agenda) for p in projections]
     reads=unique(vcat(String[],[r for c in contracts for r in c.reads],
         [r for p in projections if !isnothing(p) for r in [p.training;p.reads;p.coverage.reads]]))
+    if !isnothing(review)
+        union!(reads,projection_review_reads(review))
+        for row in review.outcomes
+            union!(reads,row.reads)
+        end
+    end
     scope=SuccessorScope(Set(eachindex(readings)),proven,isempty(open),Set{String}(reads);weights)
     answer=effect_preimage(scope,findall(==(proven),readings);unread=findall(==(unknown_truth),readings),threshold)
     return (;answer,open,contracts,readings,reads,weights=isnothing(answer.mass) ? nothing : [weights[i] for i in eachindex(readings)],
         projections=typed ? [c.version for c in contracts] : [isnothing(p) ? nothing : p.version for p in projections])
 end
 
-function projected_preparation(goal::PublicPreparation,item,history;observation=nothing,history_agenda=nothing,memory=nothing)
+# A local effect can stay qualified after its predicted frame or menu failed.
+# Only whole, fully readable successors can be excluded. Keep a partial
+# projection in the census, even when it has the same mechanism as a failure.
+function preparation_successors(memory,item,history,observation,sources,review)
+    frame=last(observation.frames)
+    projections=[projected_contract(memory,s,frame,history;action=item.action,public_input=observation) for s in sources]
+    isnothing(review) && (review=get(item,:review_successors,true) && !isempty(memory.abstraction_trials) &&
+        action_key(item.action) in projection_refutation_actions(memory,observation))
+    review || return (;sources,projections,review=nothing)
+    command=action_key(item.action)
+    state=ProjectedState(frame,sort(observation.available_actions),collect(history))
+    state_history=get(item,:state_history,nothing)
+    outcomes=map(eachindex(sources)) do i
+        source,p=sources[i],projections[i]
+        rule=source.model.rule.id
+        mechanism=active_id(source.model)
+        projection=isnothing(p) ? nothing : p.version
+        successor=event=nothing
+        reads=String[]
+        if projection_allowed(p;require_actions=true)
+            successor=observable_successor(p.frame,p.coverage.next_actions)
+            reads=sort!(unique(p.coverage.reads))
+            event=disproved_projection(memory,observation,state,command,rule,mechanism,p.frame;
+                next_actions=successor.actions,state_history,verified=true)
+        end
+        return (;rule,mechanism,projection,successor,event,reads)
+    end
+    kept=findall(r->isnothing(r.event),outcomes)
+    history_version=planning_history_version(qualified_history_read(state_history))
+    return (sources=[sources[i] for i in kept],projections=projections[kept],review=(;state.history,history_version,outcomes))
+end
+
+function projected_preparation(goal::PublicPreparation,item,history;observation=nothing,history_agenda=nothing,
+                               memory=nothing,prepared=nothing)
     c=goal.condition
     sources=get(item,:effect_sources,())
     contracts=NamedTuple[]
     open=String[]
+    review=nothing
     projections=if !isnothing(memory) && !isempty(sources) && !isnothing(observation)
+        # Forecast coverage concerns the independently qualified local ports,
+        # including those whose whole successor is no longer usable.
+        qualified=Set(s.model.rule.id for s in sources)
+        if c.kind!=:joint_effect_values
+            isnothing(prepared) && (prepared=preparation_successors(memory,item,history,observation,sources,nothing))
+            sources,review=prepared.sources,prepared.review
+            isempty(sources) && return nothing
+            chosen=get(item,:chosen,nothing)
+            if !isnothing(review) && !isnothing(chosen)
+                any(s->s.model.rule.id==chosen.model.rule.id && active_id(s.model)==active_id(chosen.model),sources) ||
+                    return nothing
+            end
+        end
         for s in sources
             refs=unique([r for proof in values(s.proofs) for r in proof.reads])
             push!(contracts,joint_effect_contract(s,item.action,proven,refs))
         end
-        qualified=Set(c.rule for c in contracts)
         for f in get(item,:forecasts,())
             # The open-model census depends on answer states, not proof identities.
             covered=f.choice.model.id in qualified
             any(q->q.guard!="disproven" && (!covered || isnothing(q.holds)),comparison_bodies(f.claims)) &&
                 push!(open,f.choice.model.id)
         end
-        c.kind==:joint_effect_values ? fill(nothing,length(sources)) :
-            [projected_contract(memory,s,last(observation.frames),history;action=item.action,public_input=observation) for s in sources]
+        c.kind==:joint_effect_values ? fill(nothing,length(sources)) : prepared.projections
     else
         p=get(item,:projection_contract,nothing)
         isnothing(p) && return nothing
@@ -847,7 +898,8 @@ function projected_preparation(goal::PublicPreparation,item,history;observation=
         [p]
     end
     preimage=preparation_preimage(goal,item,projections,history;observation,history_agenda,contracts,open=unique(open),
-        threshold=get(c,:threshold,nothing))
+        threshold=get(c,:threshold,nothing),review)
+    isnothing(review) || (preimage=merge(preimage,(;successor_review=review,)))
     quantifier=get(c,:quantifier,:guaranteed)
     quantifier in (:possible,:guaranteed,:probability) || throw(ArgumentError("Unknown preparation quantifier"))
     admissible=getproperty(preimage.answer,quantifier)==proven

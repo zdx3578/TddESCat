@@ -94,6 +94,8 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
                         w=projected_preparation(goal,item,after.history;observation=after,
                             history_agenda,memory=knowledge.projections)
                         (isnothing(w) || !w.control) && continue
+                        hasproperty(w.preimage,:successor_review) &&
+                            !any(c->c.rule==need.rule && c.version==active_id(active),w.preimage.contracts) && continue
                         producer=(rule=need.rule,action=need.action,conditions=need.conditions,establishes=need.establishes,
                             reads=unique([need.reads;w.reads]),preimage=w.preimage)
                         break
@@ -483,6 +485,10 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
     offers = NamedTuple[]
     width = goal_history_width(knowledge)
     can_plan=nothing
+    # One frozen decision, one set of public inputs. Reuse the per-command
+    # census only within this call. New receipts must rebuild every exclusion.
+    reviewed=nothing
+    inputs=Dict{ConcreteAction,NamedTuple}()
     for goal in goals
         first_offer=length(offers)+1
         state_history=get(decision,:state_history,nothing)
@@ -518,7 +524,19 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         # Contact requires a full boundary proof even for a one-command
         # preparation. A partial preimage cannot replace the live cursor.
         for it in (contact ? () : decision.ranked)
-            witness=projected_preparation(goal,it,history;observation=obs,history_agenda=agenda,memory=knowledge.projections)
+            sources=get(it,:effect_sources,())
+            prepared=if goal.condition.kind!=:joint_effect_values && !isempty(sources)
+                command=action_key(it.action)
+                get!(inputs,command) do
+                    if isnothing(reviewed) && get(it,:review_successors,true)
+                        reviewed=projection_refutation_actions(knowledge.projections,obs)
+                    end
+                    inspect=get(it,:review_successors,true) && command in reviewed
+                    preparation_successors(knowledge.projections,it,history,obs,sources,inspect)
+                end
+            end
+            witness=projected_preparation(goal,it,history;observation=obs,history_agenda=agenda,
+                memory=knowledge.projections,prepared)
             isnothing(witness) && continue
             direct |= witness.control
             operation=witness.control ? "regress_public_goal" : "observe_goal_preimage"

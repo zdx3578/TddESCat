@@ -444,8 +444,112 @@ def checked_projected_receipt_learning(decision,check,event,distinctions,refutat
     return gains
 
 
-def checked_projected_successor_reviews(decision,prediction,event,prior,receipt,refutations,before_version):
+def checked_preimage_successors(decision,prediction,event,prior,receipt,refutations,before_version):
+    """Replay the direct goal inverse against the original, unfiltered command alternatives."""
     from scripts.v14_public_validation import transition_condition_continuous
+    from tests.bench.v14_computation_process import action_key
+    from tests.bench.v14_preimage_evidence import check_preimage
+
+    public=observable_successor(prior)
+    commands={tuple(action_key(fact["action"])) for fact in refutations.values()
+              if fact["game"]==prior["game_id"] and fact["level"]==prior["levels_completed"]
+              and any(s["frame"]==public["frame"] for s in fact["scopes"])}
+    ranked=None
+    arbitration=decision.get("task_arbitration") or {}
+    proposals=[*arbitration.get("candidates",()),arbitration.get("choice") or {},
+               *decision.get("question_contracts",())]
+    for candidate in proposals:
+        probe=candidate.get("preparation_probe")
+        if not probe:
+            continue
+        action=candidate["action"]
+        key=tuple(action_key(action))
+        witness=probe["preimage"]
+        preimage=witness["preimage"]
+        review=preimage.get("successor_review")
+        target=probe["goal"]["preparation"]
+        if key not in commands or target["kind"]=="joint_effect_values":
+            if review is not None:
+                raise ValueError("A preimage borrowed a different successor review")
+            continue
+        if not review or not projected_command_legal(public,key):
+            raise ValueError("Goal preimage omitted a required successor review")
+        history=review["history"]
+        if (review["history_version"] not in (None,before_version)
+                or history!=projected_public_history(event["before_ref"],len(history),receipt)):
+            raise ValueError("Goal preimage changed the public prefix")
+        if ranked is None:
+            ranked={tuple(action_key(r["action"])):r["projected_sources"] for r in decision["candidates"]}
+        original=ranked.get(key)
+        if not original or len(original)!=len(review["outcomes"]):
+            raise ValueError("Goal preimage changed the original successor census")
+        check_preimage(witness,probe["goal"],action,{})
+        scope=dict(public,action=action,game=prior["game_id"],level=prior["levels_completed"],
+                   history=history,history_version=review["history_version"])
+        retained=[]
+        reads=set()
+        for binding,row in zip(original,review["outcomes"],strict=True):
+            if (row["rule"],row["mechanism"])!=(binding["rule"],binding["mechanism"]):
+                raise ValueError("Goal preimage switched an original rule or version")
+            successor=row["successor"]
+            excluded=None
+            if successor is not None:
+                excluded=next((ref for ref,fact in sorted(refutations.items()) if refutes_projected_scope(
+                    fact,scope,row["rule"],row["mechanism"],successor)),None)
+                refs=set(row["reads"])
+                witnessed=False
+                for ref in refs:
+                    sample,after=receipt(ref)
+                    if sample["sequence"]>=event["sequence"]:
+                        raise ValueError("Goal preimage read a future successor")
+                    before=sample["before_ref"]
+                    if before not in refs or sample["action"]!=action:
+                        continue
+                    _,source=receipt(before)
+                    if (sample["completion"]=="confirmed" and source["game_id"]==scope["game"]
+                            and source["levels_completed"]==scope["level"] and observable_successor(source)==public
+                            and transition_condition_continuous(sample,source,after) and after["state"]=="NOT_FINISHED"
+                            and observable_successor(after)==successor):
+                        witnessed=True
+                if not witnessed or not row["projection"]:
+                    raise ValueError("Goal preimage lacks support for its public successor")
+                reads.update(refs)
+            elif row["reads"] or witness["full_frame"] and witness["next_action_known"]:
+                raise ValueError("Goal preimage hid a readable successor")
+            if excluded!=row["event"]:
+                raise ValueError("Goal preimage retained or wrongly excluded a successor")
+            if excluded is None:
+                retained.append((row,binding))
+            else:
+                reads.add(excluded)
+        if (not retained or len(retained)!=len(preimage["contracts"]) or len(retained)!=len(preimage["readings"])
+                or not reads<=set(witness["reads"])<=set(prediction["event_reads"])
+                or witness["reads"]!=preimage["reads"] or set(witness["reads"])!=set(preimage["answer"]["reads"])):
+            raise ValueError("Goal preimage lost a surviving binding or its dependencies")
+        for i,(row,binding) in enumerate(retained):
+            contract=preimage["contracts"][i]
+            if (contract["rule"]!=row["rule"] or contract["version"]!=row["mechanism"]
+                    or contract["action"]!=action or contract["outputs"]!=binding["expected"]
+                    or preimage["projections"][i]!=row["projection"]):
+                raise ValueError("Goal preimage substituted an excluded mechanism")
+            if target["kind"]=="observed_context":
+                successor=row["successor"]
+                answer="unknown_truth"
+                if successor is not None:
+                    context=semantic_digest([scope["level"],successor["shape"],successor["frame"],successor["actions"]])
+                    answer="proven" if context==target["context"] else "disproven"
+                if preimage["readings"][i]!=answer:
+                    raise ValueError("Goal preimage changed a complete public context")
+        hits=preimage["answer"]["hits"]
+        if not hits or witness["projection"]!=preimage["projections"][min(hits)-1]:
+            raise ValueError("Goal preimage selected an excluded projection")
+
+
+def checked_projected_successor_reviews(decision,prediction,event,prior,receipt,refutations,before_version,
+                                        *,review_preimages=False):
+    from scripts.v14_public_validation import transition_condition_continuous
+    if review_preimages:
+        checked_preimage_successors(decision,prediction,event,prior,receipt,refutations,before_version)
     public = observable_successor(prior)
     def disproved(action,history,history_version,outcome):
         scope=dict(public,action=action,game=prior["game_id"],level=prior["levels_completed"],

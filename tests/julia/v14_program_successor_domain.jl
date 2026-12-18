@@ -67,6 +67,7 @@ end
 @testset "A learned public goal settles and resumes its own preparation steps" begin
     records=Dict{String,Any}()
     sequence=Ref(0)
+    confirmations=T.EffectConfirmationState()
     function observed(x,id,previous=nothing;menu=[1,2],level=0)
         sequence[]+=1
         frame=zeros(UInt8,6,9)
@@ -81,9 +82,17 @@ end
             observation.win_levels,observation.available_actions,observation.full_reset,action_input=action,
             frame=[[collect(row) for row in eachrow(frame)]])
         records[ref]=(;event,response)
-        return (;event,observation)
+        entry=(;event,observation)
+        if !isnothing(previous)
+            isnothing(confirmations.pending) || T.interrupt_effect_confirmation!(confirmations,"intervening_public_event")
+            T.observe_effect_confirmation!(confirmations,previous,entry,action)
+        end
+        return entry
     end
-    first_sample=observed(2,0)
+    # A RESET has no independent effect origin. Enter the witnessed scene
+    # through an ordinary movement, including at each later revisit.
+    start_scene(previous=nothing)=observed(2,1,observed(1,0,previous))
+    first_sample=start_scene()
     next_sample=observed(3,1,first_sample)
     final_sample=observed(4,1,next_sample)
     advancement=observed(4,2,final_sample;level=1)
@@ -186,7 +195,7 @@ end
         boundary=T.receipt_query_boundary(current,after.observation)
         queries=T.settle_effect_queries!(knowledge,live.item.forecasts,last_frame,effects,T.public_components(last_frame);
             boundary,learn=false)
-        result=T.settle_control_use!(scope_index,use,current,after.observation,after.event,before.event["sequence"],Dict();
+        result=T.settle_control_use!(scope_index,use,current,after.observation,after.event,before.event["sequence"],confirmations.seen;
             effects=queries)
         matched=T.confirmed_control_outputs(Dict("control_qualification"=>result),adopted,choice,())
         frozen_note=copy(note)
@@ -208,7 +217,7 @@ end
         push!(packets,(;event=after.event,decision,check,prediction,matched))
         return (;after,result,choice,note,continuation,matched)
     end
-    start=observed(2,0)
+    start=start_scene(advancement)
     first_step=dispatch(start,3)
     @test first_step.result.result.preparation==T.disproven
     @test first_step.result.status==:supported && !isnothing(first_step.result.admitted)
@@ -223,9 +232,9 @@ end
     @test final.choice.action==learned.outcome_action
     alternative=final.result.admitted
 
-    repeated=dispatch(observed(2,0),3)
+    repeated=dispatch(start_scene(final.after),3)
     @test repeated.result.grant==first_step.result.admitted && !isempty(repeated.matched)
-    contrary=dispatch(observed(2,0),3;menu=[1,2,3])
+    contrary=dispatch(start_scene(repeated.after),3;menu=[1,2,3])
     @test contrary.result.status==:refuted && !isnothing(contrary.result.withdrawal)
     @test all(p->p.status==:supported,contrary.result.ports) && isempty(contrary.matched)
     @test contrary.note["feedback"]=="withdrawn_public_goal_step" && isnothing(contrary.continuation.cursor)

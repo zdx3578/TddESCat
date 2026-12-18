@@ -12,7 +12,7 @@ function v21_suites(paths)
             "driver_bindings","receipt_dimensions","guard_history","spatial_crossing","time_coverage",
             "slot_continuation","separate_motion","openings",
             "prefix_isolation","port_conditions","revision_evidence","contact_control",
-            "projected_dimensions","cover_rebinding","planning_mechanisms","endpoint_contact",
+            "projected_dimensions","preimage_refutation","cover_rebinding","planning_mechanisms","endpoint_contact",
             "effect_reentry","effect_replay","dependency_reproof","contrast_dimensions",
             "local_refinements","effect_readers","role_bindings","optional_meters",
             "sparse_role_cover","policy_projection","online_role_cover","control_service",

@@ -53,6 +53,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different click question protocol")
         get(session,"effect_query_version",nothing)===2 ||
             error("Cannot resume missing per-effect measurements")
+        get(session,"projected_distinction_version",nothing)===8 ||
+            error("Cannot resume a different preimage successor protocol")
         events = recover_run(store)
         current = TddESCat.resume_recorder(store,config,events)
         rec = current.rec
@@ -143,7 +145,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "numeric_guard_cover_version"=>1,"count_expression_reads_version"=>1,"numeric_relevance_version"=>1,
                 "numeric_role_demand_version"=>1,"count_branch_demand_version"=>fitted_counts,"count_guard_plan_version"=>fitted_counts,"count_partition_version"=>fitted_counts,"scalar_work_version"=>2,"meter_activation_version"=>3,
                 "sequence_phase_dependency_version"=>1,"visual_preparation_version"=>2,"spatial_start_version"=>4,
-                "open_query_rechecks_version"=>2,"frontier_preparation_version"=>2,"projected_distinction_version"=>7,
+                "open_query_rechecks_version"=>2,"frontier_preparation_version"=>2,"projected_distinction_version"=>8,
                 "action_comparison_version"=>3,"control_use_collection_version"=>2,"history_protocol_learning_version"=>2,
                 "coverage_predecessor_version"=>1,"action_domain_coverage_version"=>1,"coverage_service_version"=>1,"survey_history_version"=>1,
                 "self_diagnosis_version"=>3,"window_history_routing_version"=>2,"construction_use_audit_version"=>1,
