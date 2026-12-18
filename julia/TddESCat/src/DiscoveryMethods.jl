@@ -119,32 +119,46 @@ end
 reduce_answers(mode,answers)=mode==:all ? all(answers) : any(answers)
 compare_ports(op,x,y)=op==:different ? !isequal(x,y) : isequal(x,y)
 
-# Learn quantifier order, polarity and port sharing from successful calls
-# AND their deletion counterexamples. Never infer a negative from an absent row.
-function explains_cover(program,trace)
+# A witnessed pair and its membership in the corresponding clause determine
+# the only possible polarity. Check the entire matrix once before sharing it
+# across quantifiers. Never use a missing row to infer a negative.
+function cover_evidence(trace)
     (;proof,pairs)=trace
     proof.status==:covered && (length(proof.selected)>1 ||
-        (trace.family=="numeric_guard" && hasproperty(trace,:receipt) && length(proof.selected)==1)) || return false
-    length(proof.requirements)==length(pairs)>0 || return false
+        (trace.family=="numeric_guard" && hasproperty(trace,:receipt) && length(proof.selected)==1)) || return nothing
+    length(proof.requirements)==length(pairs)>0 || return nothing
     width=length(first(pairs))
-    all(r->length(r)==width,pairs) || return false
-    rows=[findall(p->compare_ports(program.op,p...),row) for row in pairs]
-    rows==[r.columns for r in proof.requirements] || return false
-    check(columns)=reduce_answers(program.outer,
-        (reduce_answers(program.inner,(j in row for j in columns)) for row in rows))
-    all(j->1<=j<=width,proof.selected) && check(proof.selected) || return false
-    sort(getproperty.(proof.deletion,:column))==sort(proof.selected) || return false
-    return all(proof.deletion) do d
-        !check(filter(!=(d.column),proof.selected)) &&
-            any(r->r.source==d.source && intersect(r.columns,proof.selected)==[d.column],proof.requirements)
+    width>0 && all(j->1<=j<=width,proof.selected) || return nothing
+    first_hit=1 in first(proof.requirements).columns
+    op=isequal(first(first(pairs))...)==first_hit ? :equal : :different
+    for (row,requirement) in zip(pairs,proof.requirements)
+        length(row)==width || return nothing
+        findall(p->compare_ports(op,p...),row)==requirement.columns || return nothing
     end
+    sort(getproperty.(proof.deletion,:column))==sort(proof.selected) || return nothing
+    deletion=cover_deletion_rows(proof)
+    any(d->isnothing(d.row),deletion) && return nothing
+    return (;op,proof,deletion)
 end
 
-function solver_template(t)
-    requirements=t.proof.requirements
-    return (;source=response_digest(t),clauses=[r.columns for r in requirements],t.proof.selected,
-        deletion=[(;d.column,row=findfirst(r->r.source==d.source &&
-            intersect(r.columns,t.proof.selected)==[d.column],requirements)) for d in t.proof.deletion])
+function cover_deletion_rows(proof)
+    return [(;d.column,row=findfirst(r->r.source==d.source &&
+        intersect(r.columns,proof.selected)==[d.column],proof.requirements)) for d in proof.deletion]
+end
+
+function explains_prepared_cover(program,evidence)
+    !isnothing(evidence) && evidence.op==program.op || return false
+    proof=evidence.proof
+    check(omit)=reduce_answers(program.outer,
+        (reduce_answers(program.inner,(j in r.columns for j in proof.selected if j != omit))
+         for r in proof.requirements))
+    return check(0) && all(d->!check(d.column),proof.deletion)
+end
+
+explains_cover(program,trace)=explains_prepared_cover(program,cover_evidence(trace))
+
+function solver_template(t,source=response_digest(t),deletion=cover_deletion_rows(t.proof))
+    return (;source,clauses=[r.columns for r in t.proof.requirements],t.proof.selected,deletion)
 end
 
 # The row map preserves the full multiset, including repeated obligations.
@@ -200,9 +214,13 @@ function discover_cover_method(traces)
         isdisjoint(seen,reads) || return missing
         union!(seen,reads)
     end
-    sources=sort!(unique(response_digest.(traces)))
+    # These inputs are frozen for this invocation only. Keep the original
+    # order for template provenance, even though the method sorts its sources.
+    identities=response_digest.(traces)
+    sources=sort!(unique(identities))
     grammar=[(;op,outer,inner) for op in (:equal,:different) for outer in (:any,:all) for inner in (:all,:any)]
-    local_answers=[filter(p->explains_cover(p,t),grammar) for t in traces]
+    evidence=cover_evidence.(traces)
+    local_answers=[filter(p->explains_prepared_cover(p,e),grammar) for e in evidence]
     programs=reduce(intersect,local_answers)
     # Each trace can have more than one explanation. Require a *shared*
     # interpretation at the new task, under the fixed solver interface.
@@ -212,7 +230,7 @@ function discover_cover_method(traces)
     transport.status==:extended || return (;status=:no_verified_lowering,programs,sources,transport)
     method=(;version=1,programs=intersect(programs,lowerable),sources)
     return (;status=:generated,programs,method,definition=response_digest(method),
-        lower=solver_template.(traces),transport)
+        lower=[solver_template(t,id,e.deletion) for (t,id,e) in zip(traces,identities,evidence)],transport)
 end
 
 # Discover candidate port paths from the supplied raw values, including
