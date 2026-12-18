@@ -2,7 +2,11 @@ struct VisualTransition
     before::VisualValue
     after::VisualValue
     event::String
+    clock_reads::Tuple
 end
+
+VisualTransition(before,after,event) = VisualTransition(before,after,event,())
+visual_transition_reads(rows) = unique(r for row in rows for r in (row.event,row.clock_reads...))
 
 struct VisualContact
     point::Pixel
@@ -611,13 +615,14 @@ function learned_visual_transitions(control, clock, spatial)
     result = Dict(k=>copy(v) for (k,v) in control.changes)
     plain = Tuple(fill(visual_floor(spatial),length(spatial.role)))
     for contact in control.contacts
-        patch = timed_patch(clock,contact.patch,contact.point,contact.phase,plain;action_phase=contact.action_phase).patch
+        timed = timed_patch(clock,contact.patch,contact.point,contact.phase,plain;action_phase=contact.action_phase)
+        patch = timed.patch
         isempty(patch) && continue
         row = contact.transition
-        if patch in keys(clock.moving) && isnothing(clock.moving[patch])
-            continue
-        end
         allequal(patch) && row.before != row.after && continue
+        if !isempty(timed.reads)
+            row = VisualTransition(row.before,row.after,row.event,Tuple(timed.reads))
+        end
         rows = get!(Vector{VisualTransition},result,patch)
         any(r->r.event == row.event && r.before == row.before && r.after == row.after,rows) || push!(rows,row)
     end
@@ -629,7 +634,7 @@ function visual_prediction(transitions, patch, value)
     exact = [row for row in samples if row.before == value]
     if !isempty(exact)
         allequal(row.after for row in exact) || return nothing
-        return (value=first(exact).after,reads=unique(row.event for row in exact))
+        return (value=first(exact).after,reads=visual_transition_reads(exact))
     end
     isempty(samples) && return nothing
     transforms = filter(RECTANGLE_TRANSFORMS) do op
@@ -637,7 +642,7 @@ function visual_prediction(transitions, patch, value)
     end
     if !isempty(transforms)
         choices = unique(visual_transform(value,op) for op in transforms)
-        length(choices) == 1 && return (value=only(choices),reads=unique(r.event for r in samples))
+        length(choices) == 1 && return (value=only(choices),reads=visual_transition_reads(samples))
     end
     if all(r->r.before.mask == r.after.mask && r.before.width == r.after.width &&
             r.before.height == r.after.height,samples)
@@ -645,7 +650,7 @@ function visual_prediction(transitions, patch, value)
         pigments = unique(row.after.pigment for row in by_color)
         if length(pigments) == 1
             return (value=VisualValue(value.width,value.height,value.mask,only(pigments)),
-                reads=[row.event for row in by_color])
+                reads=visual_transition_reads(by_color))
         end
     end
     if all(row->row.before.pigment == row.after.pigment,samples)
@@ -659,6 +664,7 @@ function visual_prediction(transitions, patch, value)
             b = visual_transform(row.after,op)
             push!(matches,VisualValue(b.width,b.height,b.mask,value.pigment))
             push!(reads,row.event)
+            append!(reads,row.clock_reads)
         end
         !isempty(matches) && allequal(matches) && return (value=first(matches),reads=unique(reads))
     end
@@ -675,7 +681,11 @@ struct VisualRouteState
     signal::VisualValue
     charge::Tuple
     spent::Tuple
-    phase::Int
+    phase::Tuple{Int,Int}
+end
+
+function visual_phase(clock,phase,moved)
+    return (mod(phase[1]+moved,clock.movement_period),mod(phase[2]+1,clock.action_period))
 end
 
 struct VisualRouteLink
@@ -762,9 +772,32 @@ function revalidate_visual_step!(control, spatial, frame, here, signal, charge, 
         if !isnothing(motion) && motion.point == step.to
             tile = scene_tile(control.scene,spatial,frame,step.to,here)
             plain = Tuple(fill(floor,length(spatial.role)))
-            timed = timed_patch(clock,tile.patch,step.to,control.scene.tick+1,plain)
+            timed = timed_patch(clock,tile.patch,step.to,control.scene.tick+(step.to!=here),plain;
+                action_phase=control.scene.confirmed_actions+1)
+            if timed.status != :resolved
+                control.continuation = nothing
+                return nothing
+            end
             patch = timed.patch
             reads = [control.reads;motion.reads;tile.reads;timed.reads]
+            if !isempty(clock.moving)
+                # The first step may still be safe when a later clock
+                # collision has invalidated the reason to take it.
+                movement = control.scene.tick + (step.to!=here)
+                for i in 2:length(control.continuation.steps)
+                    later = control.continuation.steps[i]
+                    movement += later.to != later.from
+                    site = scene_tile(control.scene,spatial,frame,later.to,here)
+                    future = timed_patch(clock,site.patch,later.to,movement,plain;
+                        action_phase=control.scene.confirmed_actions+i)
+                    if future.status != :resolved
+                        control.continuation = nothing
+                        return nothing
+                    end
+                    append!(reads,site.reads)
+                    append!(reads,future.reads)
+                end
+            end
             get(meter_model,:experimental,false) && append!(reads,only(meter_model.scopes).reads)
             if step.to in targets && !isnothing(step.contact)
                 site = control.targets[step.to]
@@ -895,7 +928,7 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
         floor,targets,clock,transitions,fitted,progress,facts,level,event,meter_model,contact_session(obs))
     isnothing(continued) || return continued
     initial = VisualRouteState(here,signal,charge,Tuple(sort!(collect(control.spent))),
-        mod(control.scene.tick,clock.period))
+        (mod(control.scene.tick,clock.movement_period),mod(control.scene.confirmed_actions,clock.action_period)))
     cache = Dict{Pixel,NamedTuple}()
     edges = Dict{Tuple{Pixel,Int,Bool},Union{Nothing,NamedTuple}}()
     predictions = Dict{Tuple{Tuple,VisualValue},Union{Nothing,NamedTuple}}()
@@ -932,8 +965,8 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
             tile = get!(cache,destination) do
                 scene_tile(control.scene,spatial,frame,destination,here)
             end
-            phase = mod(s.phase+1,clock.period)
-            timed = timed_patch(clock,tile.patch,destination,phase,plain)
+            phase = visual_phase(clock,s.phase,destination!=s.point)
+            timed = timed_patch(clock,tile.patch,destination,phase[1],plain;action_phase=phase[2])
             patch = timed.patch
             isempty(patch) && continue
             reads = [first(sources);tile.reads;timed.reads;edge.reads]
@@ -996,7 +1029,7 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
                 score = (gain,-row.depth,resource_rank(s.charge))
                 if isnothing(best_score) || score > best_score
                     best_score = score
-                    witnesses = [sample.event for sample in get(transitions,patch,VisualTransition[])]
+                    witnesses = visual_transition_reads(get(transitions,patch,VisualTransition[]))
                     experiment = (index=index,action=id,point=destination,
                         reads=unique([reads;witnesses;fitted.reads]),gain)
                 end

@@ -2289,7 +2289,7 @@ function observe_abstraction_trial!(memory, note, command, event, before, after,
             evidence["scene_query"]=scene_query_feedback(memory,note["scene_distinction"],after,matched)
         end
         if haskey(note,"scene_method")
-            evidence["scene_method"]=scene_method_feedback(note["scene_method"],after,matched)
+            evidence["scene_method"]=scene_method_feedback(note["scene_method"],before,after,matched)
         end
         haskey(note,"policy_conflict_probe") && (evidence["policy_conflict_probe"]=note["policy_conflict_probe"])
         evidence

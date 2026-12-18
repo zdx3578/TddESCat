@@ -209,6 +209,10 @@ function settle_effect_duties(row,b,observations)
         verdict=effect_trial_verdict(q,a.value,reading.value)
         if verdict!=:unread && q.kind==:exact && q.reason!="support_contrast"
             exact[q.port]=reading.value
+        elseif verdict!=:unread && q.reason=="distinguish_goal_rows"
+            # The old exact duty may already be retired. Match against the
+            # strip actually sampled here, never its boolean or a prior value.
+            exact[q.port]=last(obs.value)
         end
         verdict==:unread && push!(remaining,i)
         check=(;duty=i,reading...,verdict)

@@ -783,6 +783,8 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 RelationConstructionBank((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
             elseif T===VisualContinuation && length(fields)==fieldcount(T)-1
                 VisualContinuation((unpack(v) for v in fields)...)
+            elseif T===VisualTransition && length(fields)==3
+                VisualTransition((unpack(v) for v in fields)...)
             elseif T===FrontierRoute && length(fields)==5
                 FrontierRoute((unpack(v) for v in fields)...)
             elseif T===GoalProjection && length(fields)==9

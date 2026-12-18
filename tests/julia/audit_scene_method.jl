@@ -54,7 +54,7 @@ function audit_scene_method(spec,output)
                 @test packet.definition.program["subject"]!=first_fit.calibration.code["subject"]
                 @test packet.definition.program["reference"]!=first_fit.calibration.code["reference"]
                 @test packet.definition.program["threshold"]!=first_fit.calibration.code["threshold"]
-                actual=T.scene_method_feedback(packet,current.observation,true)
+                actual=T.scene_method_feedback(packet,before.observation,current.observation,true)
                 push!(outcomes,(;packet,event=current.event["event_id"],actual))
                 @test actual.status==required
                 @test isnothing(T.goal_control_use(T.DependencyIndex(),

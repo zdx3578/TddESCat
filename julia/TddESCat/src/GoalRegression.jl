@@ -54,7 +54,17 @@ function append_meter_goal_uses!(requests,reads,goals,evidence)
         kind=isnothing(bounds.upper) ? :threshold : :interval
         query=effect_requirement(e.port,kind;reason="goal_public_rows",bounds...)
         projected=project_effect_readers(evidence,(query,))
-        projected.joint_complete && only(projected.answers).guarantee===true || continue
+        projected.joint_complete || continue
+        answer=only(projected.answers)
+        if answer.value===nothing && answer.gap==:different_answers
+            # Preserve original row numbers, including repeated values on
+            # this port. A split asks for an observation, never a guarantee.
+            satisfying=setdiff(collect(eachindex(evidence.joint.rows)),answer.failing)
+            isempty(satisfying) && continue
+            query=merge(query,(;reason="distinguish_goal_rows",satisfying))
+        elseif answer.guarantee!==true
+            continue
+        end
         isnothing(joint) && (joint=response_digest(evidence.joint))
         push!(requests,(;query...,goal=goal.definition,joint))
         append!(reads,goal.reads)

@@ -54,6 +54,25 @@ class SourceFit(unittest.TestCase):
         event, current = receipt("v5")
         self.assertEqual(checked_method_feedback(note, event, current, receipt, True),
                          dict(value=-2, status="supported", answer=True))
+        for axis in ("width", "height"):
+            changed = deepcopy(current)
+            frame = changed["frame"][-1]
+            if axis == "width":
+                for row in frame:
+                    row.append(0)
+            else:
+                frame.append([0]*len(frame[0]))
+            self.assertEqual(checked_method_feedback(note, event, changed, receipt, True),
+                             dict(value=None, status="unread", answer=None))
+            changed["frame"].extend(current["frame"])
+            self.assertEqual(checked_method_feedback(note, event, changed, receipt, True)["status"], "unread")
+            with self.assertRaisesRegex(ValueError, "changed command, scene"):
+                run(["v3", "v4", "v5"], lambda ref: (event, changed) if ref == "v5" else receipt(ref))
+        prior = receipt("v4")[1]
+        prior["available_actions"].append(3)
+        with self.assertRaisesRegex(ValueError, "menu change"):
+            checked_method_feedback(note, event, current, receipt, True)
+        prior["available_actions"].pop()
         for change in (lambda p: p["method"].update(version=1),
                        lambda p: p["method"].update(use="control"),
                        lambda p: p["method"].update(axis=2),
@@ -95,8 +114,9 @@ class Transfer(unittest.TestCase):
                 self.assertEqual(packet["sources"], self.data["discovery"]["sources"])
                 self.assertEqual(event["before_ref"], packet["targets"][-1])
                 self.assertEqual(action_key(event["action"]), packet["command"])
-                self.assertEqual(method_feedback(packet, actual, True), case["actual"])
-                self.assertEqual(method_feedback(packet, actual, False)["status"], "unread")
+                before = self.rows[event["before_ref"]][1]
+                self.assertEqual(method_feedback(packet, event, before, actual, True), case["actual"])
+                self.assertEqual(method_feedback(packet, event, before, actual, False)["status"], "unread")
                 self.assertEqual(case["actual"]["status"], "supported" if key == "support" else "refuted")
                 self.assertEqual(self.data[key]["active"], key == "support")
 

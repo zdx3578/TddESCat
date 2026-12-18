@@ -1,9 +1,9 @@
 using Test, TddESCat
 
-@testset "公开进展行反求量表范围，独立唤醒准备实验" begin
+function meter_goal_fixture(required)
     T=TddESCat
     # Synthetic receipts. The failed control action at length 2, a meter
-    # change to 3 and then progress are all observed before the new level.
+    # change and then progress are all observed before the new level.
     function scene(i,id,level,n)
         action=Dict("id"=>id)
         frame=zeros(UInt8,5,9)
@@ -14,7 +14,7 @@ using Test, TddESCat
         observation=T.PublicObservation("g","s",[frame],"NOT_FINISHED",level,2,action,[1,2,3],false)
         return (;event,observation)
     end
-    samples=[scene(i,p...) for (i,p) in enumerate([(0,0,6),(3,0,2),(2,0,2),(3,0,3),(2,1,6),
+    samples=[scene(i,p...) for (i,p) in enumerate([(0,0,6),(3,0,2),(2,0,2),(3,0,required),(2,1,6),
         (3,1,3),(1,1,4),(3,1,2)])]
     agenda=T.RelationAgenda()
     meters=T.MeterContext()
@@ -27,7 +27,7 @@ using Test, TddESCat
     goals=T.public_preparations(agenda,obs,nothing,nothing)
     goal=only(g for g in goals if g.condition.kind==:joint_public_rows)
     @test goal.source_level==0 && goal.level==1 && goal.reads==["e-4","e-5","e-3"]
-    @test goal.condition.rows==[(i,1,0x05) for i in 1:3]
+    @test goal.condition.rows==[(i,1,0x05) for i in 1:required]
     @test T.pending_meter_goals(goals,obs)==[goal]
     @test isempty(T.pending_meter_goals(goals,samples[7].observation))
     meter=only(values(meters.bindings))
@@ -64,8 +64,17 @@ using Test, TddESCat
     @test Set(only(r.values) for r in rejected.evidence.joint.rows)==Set([3,4,5])
     @test isnothing(first(answers).value) && rejected.evidence.truth=="unknown_truth"
     answer=last(answers)
-    @test answer.complete && answer.guarantee && answer.value
-    @test answer.requirement.goal==goal.definition && answer.requirement.lower==3 &&
+    @test answer.complete
+    lengths=[only(r.values) for r in rejected.evidence.joint.rows]
+    if required==3
+        @test answer.guarantee && answer.value && answer.requirement.reason=="goal_public_rows"
+    else
+        @test answer.guarantee===false && isnothing(answer.value) && answer.gap==:different_answers
+        @test answer.requirement.reason=="distinguish_goal_rows"
+        @test answer.requirement.satisfying==findall(>=(required),lengths)
+        @test answer.failing==findall(<(required),lengths)
+    end
+    @test answer.requirement.goal==goal.definition && answer.requirement.lower==required &&
         answer.requirement.kind==:threshold && isnothing(answer.requirement.upper)
     function inverse(rows,e=rejected.evidence)
         uses=NamedTuple[]
@@ -74,7 +83,9 @@ using Test, TddESCat
         return uses
     end
     @test only(inverse([(3,1,5),(6,1,2)])).upper==5
-    @test isempty(inverse([(4,1,5)])) && isempty(inverse([(3,1,5),(5,1,2)]))
+    @test only(inverse([(4,1,5)])).satisfying==findall(>=(4),lengths)
+    @test only(inverse([(3,1,5),(5,1,2)])).satisfying==findall(<=(4),lengths)
+    @test isempty(inverse([(6,1,5)]))
     @test isempty(inverse([(3,1,5),(0,1,0)])) && isempty(inverse([(3,1,0)]))
     @test isempty(inverse(goal.condition.rows,merge(rejected.evidence,(before_ref=nothing,))))
     unlinked=(complete=false,gap="unlinked_successors",rows=NamedTuple[])
@@ -92,6 +103,7 @@ using Test, TddESCat
         selection=T.task_arbitration((;action,reason="coverage"),nothing,nothing,order.tasks,nothing;
             program=false,continuing_contact=false,conditional=false,object_probes=false)
         frozen=T.freeze_query_batch(order.batch,selection)
+        @test frozen.meter_goal_version==2
         proposal=only(frozen.proposals)
         @test proposal.served && proposal.action==action
         candidate=only(p for p in selection.candidates if p.question==proposal.question)
@@ -123,14 +135,39 @@ using Test, TddESCat
     @test count(d->d.status==:due,wake.b.duties)==1
     @test count(d->d.status==:resolved,wake.b.duties)==length(plain.b.duties)
     @test all(d->d.status==:due || d.rechecked.event=="e-9",wake.b.duties)
-    # An actual shortfall refutes the conditional preparation, even when
-    # the earlier generic observation was 4. It earns no control grant.
-    denied=serve(wake,scene(11,1,1,2),goals)
-    @test denied.complete && only(denied.checks).verdict==:refuted && !only(denied.checks).value
+    if required==3
+        denied=serve(wake,scene(11,1,1,2),goals)
+        @test denied.complete && only(denied.checks).verdict==:refuted && !only(denied.checks).value
+    else
+        # Only the new discrimination is due. A missing sample cannot
+        # inherit the old length 4, and length 2 fits no original branch.
+        function settle(value,status)
+            reading=(;id=only(wake.b.readers),value=[value],status,excluded=String[])
+            return T.settle_effect_duties(wake.row,wake.b,[reading])
+        end
+        missing_read=settle(nothing,"unread")
+        @test !missing_read.information && !missing_read.complete && length(missing_read.remaining)==1
+        @test only(missing_read.joint).verdict==:unknown && isempty(only(missing_read.joint).known)
+        unmatched=settle(2,"neither")
+        @test only(unmatched.joint).verdict==:incompatible && isempty(only(unmatched.joint).matching)
+        met=settle(5,"separated")
+        @test only(met.checks).value && only(met.checks).verdict==:observed
+        @test only(met.joint).matching==findall(==(5),lengths)
+        missed=serve(wake,scene(11,1,1,3),goals)
+        @test missed.complete && only(missed.checks).verdict==:observed && !only(missed.checks).value
+        @test only(missed.joint).known==[1] && only(missed.joint).verdict==:compatible
+        @test only(missed.joint).matching==findall(==(3),lengths)
+    end
     @test isempty(submit(12,goals).tasks)
     @test isempty(submit(12,()).tasks)
+    prefix=[(;r.event,response=response(r.observation)) for r in [samples;paid;scene(10,3,1,2)]]
+    return (;prefix,cases)
+end
+
+@testset "公开进展行反求量表范围，独立唤醒准备与分歧实验" begin
+    base=meter_goal_fixture(3)
+    mixed=meter_goal_fixture(4)
     if haskey(ENV,"TDDE_METER_GOAL_CASES")
-        prefix=[(;r.event,response=response(r.observation)) for r in [samples;paid;scene(10,3,1,2)]]
-        write(ENV["TDDE_METER_GOAL_CASES"],T.JSON.json((;prefix,cases)))
+        write(ENV["TDDE_METER_GOAL_CASES"],TddESCat.JSON.json((;base...,mixed)))
     end
 end

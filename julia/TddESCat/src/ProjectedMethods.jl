@@ -3,6 +3,7 @@
 function scene_method_sample(sample,action,pattern)
     isnothing(pattern) && return nothing
     pattern.boundary==:continuous && pattern.event==sample.event_id && pattern.before==sample.before_id &&
+        !isempty(pattern.windows) && all(w->w.alignment==:aligned,pattern.windows) &&
         !isnothing(pattern.public_before) && pattern.public_before.state==pattern.public_after.state=="NOT_FINISHED" &&
         pattern.public_before.levels_completed==pattern.public_after.levels_completed &&
         size(sample.before)==size(sample.after) && sample.action==action["id"] && sample.action in 1:6 &&
@@ -154,10 +155,12 @@ function transfer_scene_method(source,target;invalid=())
     return merge(bound,(;learned.sources))
 end
 
-function scene_method_feedback(marker,after,matched)
+function scene_method_feedback(marker,before,after,matched)
     definition=response_field(marker,:definition)
     code=response_field(definition,:program)
-    value=if matched && after.state=="NOT_FINISHED"
+    # A role may still be visible at the same offset on a resized board.
+    # Require the same public frame domain as the calibration and binding.
+    value=if matched && receipt_query_boundary(before,after).history==:continuous
         scene_method_offset(code,projected_roles(last(after.frames)).roles)
     end
     status=isnothing(value) ? "unread" : value==response_field(marker,:expected) ? "supported" : "refuted"

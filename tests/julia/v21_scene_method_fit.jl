@@ -53,7 +53,16 @@ using Test, TddESCat
     bound=T.transfer_scene_method(prefix,local_run)
     @test bound.method==fit.method && bound.definition.program["axis"]==1 && bound.intercept==3
     @test bound.expected==-2 && bound.definition.program["threshold"]==-7
-    @test T.scene_method_feedback(bound,last(rows).observation,true).status=="supported"
+    @test T.scene_method_feedback(bound,rows[5].observation,last(rows).observation,true).status=="supported"
+    for enlarged in (vcat(scene(11,4),zeros(UInt8,1,16)),hcat(scene(10,4),zeros(UInt8,12,1)))
+        changed=receipt(5,enlarged)
+        @test T.scene_method_feedback(bound,rows[5].observation,changed.observation,true)==
+            (value=nothing,answer=nothing,status="unread")
+        @test isnothing(only(samples([rows[5],changed])))
+        push!(changed.observation.frames,scene(11,4))
+        @test T.scene_method_feedback(bound,rows[5].observation,changed.observation,true).status=="unread"
+        @test isnothing(only(samples([rows[5],changed])))
+    end
     @test isnothing(T.rebind_scene_method(Base.structdiff(fit.method,(version=nothing,)),local_run))
     @test isnothing(T.rebind_scene_method(merge(fit.method,(version=true,)),local_run))
     @test isnothing(T.rebind_scene_method(merge(fit.method,(version=3,)),local_run))

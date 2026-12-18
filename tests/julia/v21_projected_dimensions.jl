@@ -130,6 +130,10 @@ using Test, TddESCat
             method=T.observe_abstraction_trial!(deepcopy(memory),bound.note,act,"r6",obs(1,2),obs(2,2),[2])
             @test method["scene_method"].status=="supported"
             @test method["scene_method"].answer==bound.note["scene_method"].answer
+            resized=obs(2,2)
+            resized.frames[1]=vcat(first(resized.frames),zeros(UInt8,1,10))
+            changed=T.observe_abstraction_trial!(deepcopy(memory),bound.note,act,"r6",obs(1,2),resized,[2])
+            @test changed["scene_method"]==(value=nothing,answer=nothing,status="unread")
             for (slope,offset) in ((1,3),(-1,4),(0,5)), lower in (true,false)
                 pre=T.scene_method_preimage(slope,offset,2,lower)
                 @test all(-8:8) do x

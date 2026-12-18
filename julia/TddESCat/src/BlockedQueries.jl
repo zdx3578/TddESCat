@@ -1,4 +1,4 @@
-const METER_GOAL_VERSION=1
+const METER_GOAL_VERSION=2
 
 # First-instruction questions share one binding pass per concrete command.
 # The batch is private to one proposed dispatch. Only confirmed decisions

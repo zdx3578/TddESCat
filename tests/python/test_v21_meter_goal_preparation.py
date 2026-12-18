@@ -22,14 +22,21 @@ class MeterGoalProtocol(unittest.TestCase):
         check_protocol(current, decision)
         with self.assertRaises(ValueError):
             check_protocol(session, decision)
-        for invalid in (None, False, True, 0, 1.0, "1", 2):
+        with self.assertRaisesRegex(ValueError, "Meter preparation protocol changed"):
+            check_protocol(dict(current, meter_goal_version=2), decision)
+        batch["meter_goal_version"] = 2
+        with self.assertRaisesRegex(ValueError, "Meter preparation protocol changed"):
+            check_protocol(current, decision)
+        current["meter_goal_version"] = 2
+        check_protocol(current, decision)
+        for invalid in (None, False, True, 0, 1.0, 2.0, "1", 3):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 check_protocol(dict(current, meter_goal_version=invalid), decision)
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 check_protocol(current, dict(decision, query_batch=dict(batch, meter_goal_version=invalid)))
 
     def test_no_meter_does_not_create_a_preparation(self):
-        batch = dict(meter_goal_version=1, effect_query_version=2, transfer=False, attempts=[])
+        batch = dict(meter_goal_version=2, effect_query_version=2, transfer=False, attempts=[])
         decision = dict(goal_producers=dict(goals=[dict(goal_action=dict(id=1),
                         preparation=dict(kind="joint_public_rows", rows=[[0, 0, 5]]))]))
         self.assertFalse(pending_meter_goals(batch, decision, {}, dict(frame=[[[0]]]), None))
@@ -41,14 +48,21 @@ class MeterGoalProtocol(unittest.TestCase):
         joint = dict(complete=True, gap=None, rows=[dict(values=[3]), dict(values=[5])])
         e = dict(reason="competing_measurement_successors", joint=joint, effects=[port])
 
-        def uses(*rows):
+        def uses(*rows, version=2):
             goals = [dict(definition="g", preparation=dict(rows=rows))]
-            return list(meter_goal_requirements(e, goals))
+            return list(meter_goal_requirements(e, goals, meter_version=version))
 
         use, = uses((2, 4, 5), (2, 1, 2))
         self.assertEqual((use["kind"], use["lower"], use["upper"]), ("interval", 3, 5))
-        self.assertFalse(uses((2, 3, 5)))
-        self.assertFalse(uses((2, 4, 5), (2, 2, 2)))
+        self.assertEqual(uses((2, 4, 5), (2, 1, 2), version=1), [use])
+        self.assertFalse(uses((2, 3, 5), version=1))
+        split, = uses((2, 3, 5))
+        self.assertEqual((split["reason"], split["satisfying"]), ("distinguish_goal_rows", [2]))
+        joint["rows"].append(dict(values=[3]))
+        split, = uses((2, 4, 5), (2, 2, 2))
+        self.assertEqual(split["satisfying"], [1, 3])
+        self.assertFalse(uses((2, 1, 5)))
+        self.assertFalse(uses((2, 3, 5), (2, 2, 2)))  # 4 lies inside the envelope but not in the set.
         self.assertFalse(uses((2, 4, 5), (0, 1, 2)))
         joint["complete"] = False
         self.assertFalse(uses((2, 4, 5)))
@@ -78,6 +92,51 @@ class MeterGoalReceipts(unittest.TestCase):
         check, = case["check"]["query_results"][0]["outcomes"][0]["checks"]
         self.assertFalse(check["value"])
         self.assertEqual(check["verdict"], "refuted")
+
+    def test_split_uses_current_sample_and_rejects_tampering(self):
+        if self.fixture["cases"][0]["decision"]["query_batch"]["meter_goal_version"] == 1:
+            self.skipTest("Legacy fixture predates split queries")
+        self.fixture = original = self.fixture["mixed"]
+        self.assertEqual(self.replay(), [("resolved", "separated"), ("resolved", "separated")])
+        for change in ("erase", "rows", "failures", "guarantee", "old_length", "verdict"):
+            with self.subTest(change=change):
+                self.fixture = deepcopy(original)
+                case = self.fixture["cases"][-1]
+                batch = case["decision"]["query_batch"]
+                row, = batch["attempts"]
+                binding, = row["bindings"]
+                due, = (d for d in binding["duties"] if d["status"] == "due")
+                rejected = binding["rejections"][due["rejection"] - 1]
+                answers = rejected["plan"]["projection"]["answers"]
+                answer = answers[due["use"] - 1]
+                query = answer["requirement"]
+                self.assertEqual(query["reason"], "distinguish_goal_rows")
+                self.assertIsNone(answer["value"])
+                self.assertIs(answer["guarantee"], False)
+                outcome, = case["check"]["query_results"][0]["outcomes"]
+                check, = outcome["checks"]
+                joint, = outcome["joint"]
+                self.assertIs(check["value"], False)
+                self.assertEqual(check["verdict"], "observed")
+                self.assertEqual(joint["matching"], answer["failing"])
+                if change == "erase":
+                    answers.pop()
+                    binding["duties"].remove(due)
+                    binding["readers"] = []
+                elif change == "rows":
+                    query["satisfying"] = answer["failing"]
+                elif change == "failures":
+                    answer["failing"] = []
+                elif change == "guarantee":
+                    answer["guarantee"] = True
+                elif change == "old_length":
+                    rows = rejected["evidence"]["joint"]["rows"]
+                    joint["matching"] = [i for i, r in enumerate(rows, 1) if r["values"] == [4]]
+                else:
+                    check["verdict"] = "supported"
+                row["version"] = wire_hash(dict(context=batch["context"], bindings=row["bindings"], reason=row["reason"]))
+                with self.assertRaises(ValueError):
+                    self.replay()
 
     def test_stale_goal_or_erased_obligation_detected_after_rehash(self):
         original = self.fixture

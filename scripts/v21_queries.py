@@ -42,7 +42,7 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
     numeric_version = history_version(session)
     meter_key = "meter_goal_version"
     if meter_key in session:
-        require(type(session[meter_key]) is int and session[meter_key] == 1
+        require(type(session[meter_key]) is int and session[meter_key] in (1, 2)
                 and session.get("effect_query_version") == 2, "Unsupported meter preparation protocol")
     if key in session or configured is not None:
         require(type(current) is int and current == 1 and

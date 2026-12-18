@@ -119,17 +119,20 @@ end
 function scene_clock(scene, spatial)
     strides = spatial_grid(spatial)
     moving = Dict{Tuple,Any}()
+    movement_period = action_period = 1
     for (patch,samples) in scene.action_sightings
         different = length(Set(s.point for s in values(samples))) > 1
         different || (:movement,patch) in scene.clock_conflicts || continue
         by_move = (:movement,patch) in scene.clock_conflicts ? nothing :
             infer_landmark_period(scene.sightings[patch],strides)
         by_action = (:action,patch) in scene.clock_conflicts ? nothing : infer_landmark_period(samples,strides)
+        isnothing(by_move) || (movement_period=lcm(movement_period,length(by_move.positions)))
+        isnothing(by_action) || (action_period=lcm(action_period,length(by_action.positions)))
         if !isnothing(by_move) && !isnothing(by_action)
-            a,b = by_move.positions,by_action.positions
-            agree = all(a[mod(scene.tick+i,length(a))+1] ==
-                b[mod(scene.confirmed_actions+i,length(b))+1] for i in 0:lcm(length(a),length(b))-1)
-            moving[patch] = agree ? merge(by_move,(basis=:movement,)) : nothing
+            # A stationary action can separate clocks that agreed on every
+            # observed move. Check agreement only on the requested cell.
+            moving[patch] = (basis=:dual,movement=by_move,action=by_action,
+                reads=sort!(unique!([by_move.reads;by_action.reads])))
         elseif !isnothing(by_move)
             moving[patch] = merge(by_move,(basis=:movement,))
         elseif !isnothing(by_action)
@@ -138,8 +141,8 @@ function scene_clock(scene, spatial)
             moving[patch] = nothing
         end
     end
-    period = foldl(lcm,(length(path.positions) for path in values(moving) if !isnothing(path));init=1)
-    return (;moving,period,action_offset=scene.confirmed_actions-scene.tick)
+    period = lcm(movement_period,action_period)
+    return (;moving,period,movement_period,action_period,action_offset=scene.confirmed_actions-scene.tick)
 end
 
 function scene_tile(scene, spatial, frame, target, here)
@@ -156,15 +159,40 @@ function scene_tile(scene, spatial, frame, target, here)
 end
 
 function timed_patch(clock,patch,point,phase,plain;action_phase=phase+clock.action_offset)
+    isempty(clock.moving) && return (;patch,reads=String[],matches=(),status=:resolved)
+    matches = Tuple[]
+    reads = String[]
+    disputed = false
+    at(path,tick) = path.positions[mod(tick,length(path.positions))+1] == point
     for (symbol,path) in clock.moving
-        isnothing(path) && continue
-        tick = path.basis == :action ? action_phase : phase
-        if path.positions[mod(tick,length(path.positions))+1] == point
-            return (patch=symbol,reads=path.reads)
+        if isnothing(path)
+            disputed |= symbol == patch
+            continue
+        end
+        if path.basis == :dual
+            moved = at(path.movement,phase)
+            acted = at(path.action,action_phase)
+            disputed |= moved != acted
+            present = moved || acted
+        else
+            present = at(path,path.basis == :action ? action_phase : phase)
+        end
+        if present
+            push!(matches,symbol)
+        end
+        if present || symbol == patch
+            append!(reads,path.reads)
         end
     end
-    patch in keys(clock.moving) && !isnothing(clock.moving[patch]) && return (patch=plain,reads=String[])
-    return (;patch,reads=String[])
+    # No occlusion order is known. Keep the alternatives and their original
+    # clocks rather than deriving a transition from iteration order.
+    sort!(unique!(reads))
+    sort!(unique!(matches))
+    if disputed || length(matches)>1
+        return (;patch=(),reads,matches,status=disputed ? :clock_unresolved : :collision)
+    end
+    value = !isempty(matches) ? only(matches) : haskey(clock.moving,patch) ? plain : patch
+    return (;patch=value,reads,matches,status=:resolved)
 end
 
 function boundary_pigments(frame, p, (width,height), floor)

@@ -52,6 +52,11 @@ def anchor(a, b, c=None):
     return program, values, 1 if selected == preferred else 2
 
 
+def same_extent(before, after):
+    origin = before["frame"][-1]
+    return all(len(frame) == len(origin) and len(frame[0]) == len(origin[0]) for frame in after["frame"])
+
+
 def run(refs, receipt, *, source=False):
     from scripts.v14_public_validation import transition_condition_continuous
     require(not source or len(refs) == 4, "method needs two calibration steps and a held-out receipt")
@@ -70,8 +75,7 @@ def run(refs, receipt, *, source=False):
             require(e["before_ref"] == prior["event_id"] and e["sequence"] > prior["sequence"] and e["event_id"] == ref
                     and transition_condition_continuous(e, before, after) and after["state"] == "NOT_FINISHED"
                     and action_key(e["action"]) == command and menu == sorted(before["available_actions"])
-                    and len(before["frame"][-1]) == len(after["frame"][-1])
-                    and len(before["frame"][-1][0]) == len(after["frame"][-1][0]),
+                    and same_extent(before, after),
                     "method changed command, scene or public ordering")
             yield after
             prior, before = e, after
@@ -120,9 +124,13 @@ def checked_method(packet, receipt, *, archived=False):
     return expected
 
 
-def method_feedback(packet, response, matched):
+def method_feedback(packet, event, before, response, matched):
+    from scripts.v14_public_validation import transition_condition_continuous
     program = packet["definition"]["program"]
-    result = offset(program, response) if matched and response["state"] == "NOT_FINISHED" else None
+    readable = (matched and transition_condition_continuous(event, before, response)
+                and 1 <= event["action"]["id"] <= 6 and response["state"] == "NOT_FINISHED"
+                and same_extent(before, response))
+    result = offset(program, response) if readable else None
     answer = None if result is None else (result <= program["threshold"]) == program["lower"]
     status = "unread" if result is None else "supported" if result == packet["expected"] else "refuted"
     return dict(value=result, answer=answer, status=status)
@@ -135,4 +143,7 @@ def checked_method_feedback(note, event, response, receipt, matched):
             and note["phase"] == "intervention" and note["status"] == "experimental"
             and set(packet["sources"]+packet["targets"]) <= set(note["event_reads"]),
             "method changed prefix or used an undeclared event")
-    return method_feedback(packet, response, matched)
+    before = receipt(event["before_ref"])[1]
+    require(sorted(before["available_actions"]) == sorted(receipt(packet["targets"][0])[1]["available_actions"]),
+            "method crossed a menu change before dispatch")
+    return method_feedback(packet, event, before, response, matched)
