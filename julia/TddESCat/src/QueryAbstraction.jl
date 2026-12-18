@@ -666,6 +666,8 @@ function induce_control_abstraction(model::PlanningModel{S,A,O},queries;max_work
     end
 end
 
+include("PlanningMechanisms.jl")
+
 const CONTROL_PARTITION = DimensionDefinition(:control_partition,:state,"equivalence-class";
     comparison=:refines,frame=:task,uses=(:plan,))
 
@@ -754,7 +756,13 @@ function control_parent_paths(model,fine,parents,queries)
             end
             projected=[Dict(f=>q[s] for (s,f) in fine.alpha) for q in queries]
             square=verify_control_map(fine.quotient,parent.quotient,alpha,rho,labels,projected)
-            return merge(square,(;reads,alpha,rho))
+            square.truth==proven || return merge(square,(;reads,alpha,rho))
+            source=semantic_hash((;domain,parent=id,versions=[(k,get(model.versions,k,nothing))
+                for k in sort!(collect(union(reads,parent.reads)))]))
+            mechanism=planning_mechanism_order(fine.quotient,parent.quotient,alpha,rho,labels;source)
+            union!(reads,mechanism.reads)
+            witness=mechanism.truth==proven ? square.witness : (;reason=:mechanism_order,detail=mechanism.reason)
+            return merge(square,(;reads,alpha,rho,mechanism,truth=mechanism.truth,witness,work=square.work+mechanism.work))
         end
         result=check()
         push!(certificates,(;parent=id,result,partition_order=order))
