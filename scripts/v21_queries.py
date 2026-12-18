@@ -17,6 +17,7 @@ from scripts.v14_public_prefix import (
 )
 from scripts.v20_target_audit import context, load, require
 from scripts.v21_numeric_history import check_numeric_history, history_version
+from scripts.v21_query_endpoints import check_same_command, checked_reentry, evidence_version
 from tests.bench.v14_computation_process import digest as wire_hash
 from tests.bench.v14_numeric_process import components, digest, integer_program, read_state, scoped_read
 
@@ -93,6 +94,8 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
                                     "Changed blocked numeric history protocol")
         require(decision["query_batch"]["transfer"] is (session.get("frozen_relation_version") == 1),
                 "Changed target-local query scope")
+        require(evidence_version(session) == evidence_version(decision["query_batch"]),
+                "Same-command endpoint protocol changed")
         if "effect_query_version" in session:
             require(type(session["effect_query_version"]) is int and session["effect_query_version"] == 2
                     and decision["query_batch"].get("effect_query_version") == 2, "Effect recheck protocol changed")
@@ -603,6 +606,8 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
         before=before, action=r["action"], probe=r["probe"])) for k, r in readers.items()), "Reader digest changed")
     for row in attempts.values():
         for b in row["bindings"]:
+            original = checked_reentry(row, b, batch, readers, prior_heads.get(row["id"], {}),
+                                        decision.get("task_arbitration", {}).get("candidates", ()))
             if version:
                 from scripts.v21_effect_readers import verify_binding
                 verify_binding(b, batch, prior, readers, prior_heads.get(row["id"], {}))
@@ -618,7 +623,7 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
                 reader = readers[key]
                 if "frontier" in reader["probe"]:
                     from scripts.v21_role_scale import verify_frontier
-                    verify_frontier(row, b, reader, prior, local, receipt, digest)
+                    verify_frontier(row, original, reader, prior, local, receipt, digest)
                     continue
                 if reader["probe"]["kind"] == "slot_route":
                     from scripts.v21_slot_routes import verify_route
@@ -626,7 +631,7 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
                     continue
                 if reader["probe"]["kind"] == "endpoint":
                     from scripts.v21_query_endpoints import verify_source
-                    verify_source(row, b, reader, batch, decision.get("task_arbitration", {}).get("candidates", ()))
+                    verify_source(row, original, reader, batch, decision.get("task_arbitration", {}).get("candidates", ()))
                     continue
                 require(reader["action"] == b["action"] and any(
                     matches_effect(reader["probe"], f) for f in effects), "Reader not derived from its rejected port")
@@ -728,6 +733,8 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
         statuses[question] = ("pending" if status in ("unresolved", "partial") else "resolved", status)
     require(statuses.keys() == contracts.keys() and wire_hash(expected) == wire_hash(check["query_results"]),
             "Query settlement differs from original public observations")
+    check_same_command(decision, check, event, prior, response, continuous(event, prior, response),
+                       attempts, readers, heads)
     # Remove just the contradicted proof, even if this receipt also
     # clears the short-lived blocked-query predecessor table.
     if slot_sources:

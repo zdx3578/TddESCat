@@ -89,6 +89,56 @@ using Test, TddESCat
         @test_throws ErrorException result([merge(q,changed) for q in readings(0)])
     end
     feedback=(producer=nothing,feedback=(transition_checks=[(queries=readings(0),)],))
+    @testset "同命令未服务端点复用原回执，缺失和跨界不补写" begin
+        chosen=merge(p,(served=false,selected=false))
+        unpaid=merge(frozen,(proposals=[chosen],))
+        current=merge(event("e3","e2"),Dict("intervention_group"=>"group"))
+        function side!(store;at=unpaid,packet=current,boundary=continuous,rows=readings(0))
+            evidence=(producer=nothing,feedback=(transition_checks=[(queries=rows,)],))
+            T.settle_query_batch!(store,at,(),obs,obs,packet,groups,groups,boundary,evidence)
+        end
+        snap=deepcopy(agenda)
+        observed=side!(snap)
+        saved=only(observed.endpoint_evidence)
+        @test isempty(observed.answers) && isempty(observed.results)
+        @test !chosen.served && !chosen.selected && saved.intervention_group=="group"
+        @test saved.event=="e3" && saved.request==request.id && saved.reader==reader.id
+        @test saved.status=="separated" && saved.value==0 && saved.excluded==["d2"]
+        snap.query_heads=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(snap.query_heads))))
+        old=snap.query_heads[request.id]
+        @test old.endpoint_answer==saved && old.pending_since=="e1" && isempty(old.tested)
+        @test isempty(snap.producers)
+        @test isempty(side!(deepcopy(agenda);rows=readings(nothing)).endpoint_evidence)
+        @test isempty(side!(deepcopy(agenda);rows=readings(0)[1:1]).endpoint_evidence)
+        @test isempty(side!(deepcopy(agenda);packet=merge(current,Dict("action"=>other))).endpoint_evidence)
+        @test isempty(side!(deepcopy(agenda);boundary=(history=:level_boundary,)).endpoint_evidence)
+        @test_throws ErrorException side!(deepcopy(agenda);rows=[readings(0);readings(1)])
+        @test_throws ErrorException side!(deepcopy(agenda);rows=[merge(q,(event="future",)) for q in readings(0)])
+        again=make("e3")
+        replay(d,offers)=T.query_experiments!(snap,obs,d,();endpoint=offers,service)
+        @test isempty(replay(again,[offer(before="e3")]))
+        rebound=only(only(values(again.query_batch.attempts)).bindings)
+        @test isempty(rebound.readers) && rebound.endpoint_recheck.answer==saved
+        @test rebound.reads==["e1","e3"] && rebound.endpoint_recheck.reader!=reader.id
+        # A second live interpretation remains a distinct question.
+        second=make("e3")
+        @test length(replay(second,[offer(before="e3"),offer(before="e3",values=(0,1))]))==1
+        distinct=only(only(values(second.query_batch.attempts)).bindings)
+        @test distinct.endpoint_recheck.reader ∉ distinct.readers && length(distinct.readers)==1
+        for changed in (offer(before="e3",source="e2"),offer(before="e3",values=(0,1)))
+            @test length(replay(make("e3"),[changed]))==1
+        end
+        @test length(replay(make("e4"),[offer(before="e4")]))==1
+        snap.query_heads[request.id]=merge(old,(endpoint_answer=merge(saved,(value=1,)),))
+        @test_throws ErrorException replay(make("e3"),[offer(before="e3")])
+        snap.query_heads[request.id]=old
+        # A later command must not revive this answer on the same pixels.
+        batch=again.query_batch
+        next=(;batch.before,batch.context,attempts=collect(values(batch.attempts)),proposals=(),readers=())
+        T.settle_query_batch!(snap,next,(),obs,obs,event("e4","e3"),groups,groups,continuous,nothing)
+        @test !hasproperty(snap.query_heads[request.id],:endpoint_answer)
+        @test length(replay(make("e4"),[offer(before="e4")]))==1
+    end
     receipt=T.settle_query_batch!(agenda,frozen,[contract],obs,obs,event("e3","e2"),groups,groups,continuous,feedback)
     @test only(only(receipt.results).outcomes).status==:separated && isempty(agenda.producers)
     head=agenda.query_heads[request.id]

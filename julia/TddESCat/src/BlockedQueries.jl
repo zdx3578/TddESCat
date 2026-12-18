@@ -33,6 +33,7 @@ function query_route(reason)
 end
 
 include("BlockedEffectReaders.jl")
+include("QueryEndpointEvidence.jl")
 
 function query_binding!(agenda,obs,decision,meters,action,sought)
     batch=decision.query_batch
@@ -188,10 +189,11 @@ end
 # A witnessed terminal port can be queried even when another output
 # prevents forming a joint producer. Reuse a frozen, serviceable endpoint
 # comparison only for its own command, never for a policy's required layout.
-function query_endpoint_source!(batch,binding,prior,endpoint,service)
+function query_endpoint_source!(batch,binding,prior,endpoint,service;request=nothing)
     binding.reason=="missing_target_producer" && !isnothing(prior) &&
         prior.reason==binding.reason && !isnothing(prior.pending_since) || return binding
     action=binding.action
+    saved=get(prior,:endpoint_answer,nothing)
     for offer in endpoint
         offer.action==action && get(offer,:endpoint_ready,false) || continue
         observation=get(offer,:endpoint_observation,nothing)
@@ -210,8 +212,14 @@ function query_endpoint_source!(batch,binding,prior,endpoint,service)
             waiting.observation.attempt==observation.attempt && continue
         probe=(;kind="endpoint",question,observation)
         id=response_digest((;batch.before,action,probe))
-        proposed=merge(binding,(readers=[id],reads=sort!(unique(observation.reads))))
         reader=(;id,action,probe)
+        recheck=recheck_query_endpoint(saved,request,reader,batch.before)
+        if !isnothing(recheck)
+            batch.readers[id]=reader
+            binding=merge(binding,(;endpoint_recheck=recheck,reads=sort!(union(observation.reads,[saved.event]))))
+            continue
+        end
+        proposed=merge(binding,(readers=[id],reads=sort!(union(binding.reads,observation.reads))))
         !isempty(prior.tested) && query_trial_key(batch.context,proposed,Dict(id=>reader)) in prior.tested && continue
         # One already-ordered contrast per command. Other endpoints retain
         # their own questions and cannot add votes for this blocked request.
@@ -246,8 +254,9 @@ function query_experiments!(agenda,obs,decision,meters;endpoint=(),service=nothi
             binding=query_binding!(agenda,obs,decision,meters,row.action,())
             request=(;use="local_effect",batch.level,action=row.action,window="final")
             if binding.reason=="missing_target_producer"
-                prior=get(agenda.query_heads,semantic_hash(request),nothing)
-                binding=query_endpoint_source!(batch,binding,prior,endpoint,service)
+                request_id=semantic_hash(request)
+                prior=get(agenda.query_heads,request_id,nothing)
+                binding=query_endpoint_source!(batch,binding,prior,endpoint,service;request=request_id)
                 if isempty(binding.readers) && !isnothing(prior) && !isnothing(prior.pending_since)
                     binding=frontier_observation!(batch,binding,prior,agenda.transitions,obs,decision.groups)
                 end
@@ -292,7 +301,7 @@ function freeze_query_batch(batch,arbitration)
         push!(proposals,(;p.question,p.action,o.requests,o.readers,served,selected=p.question==arbitration.choice.question))
     end
     without=arbitration.without_query
-    return (;effect_query_version=2,batch.before,batch.context,batch.transfer,attempts,proposals,
+    return (;effect_query_version=2,endpoint_evidence_version=ENDPOINT_EVIDENCE_VERSION,batch.before,batch.context,batch.transfer,attempts,proposals,
         readers=[batch.readers[k] for k in sort!(collect(keys(batch.readers)))],
         without=(;without.action,without.question),changed=arbitration.choice.action!=without.action)
 end
@@ -366,6 +375,8 @@ function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,a
     readers=Dict(r.id=>r for r in frozen.readers)
     attempts=Dict(row.id=>row for row in frozen.attempts)
     served=Dict{String,NamedTuple}()
+    endpoint_evidence=same_command_endpoints(frozen,attempts,readers,event,boundary,feedback)
+    side=Dict(e.request=>e for e in endpoint_evidence)
     slot_failures=Set{String}()
     sample_groups=Dict{Int,Any}()
     for p in frozen.proposals
@@ -448,9 +459,16 @@ function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,a
         end
         slot_refuted=!isnothing(outcome) && any(id->id in slot_failures,outcome.readers)
         slot_refuted && retire_slot_route!(agenda,row.request.proof,ref)
-        agenda.query_heads[row.id]=(;row.before,row.attempt,row.version,row.reason,event=ref,
+        head=(;row.before,row.attempt,row.version,row.reason,event=ref,
             row.consumers,level=row.request.level,pending_since,tested,slot_refuted,resolved,tried,effect_answers)
+        # The missing producer remains open. Retain only this receipt's
+        # measurement, never an older answer after another intervention.
+        if haskey(side,row.id)
+            isnothing(outcome) || error("Endpoint observation double counted as service")
+            head=merge(head,(endpoint_answer=side[row.id],))
+        end
+        agenda.query_heads[row.id]=head
     end
     boundary.history==:continuous || empty!(agenda.query_heads)
-    return (;answers,results)
+    return (;answers,results,endpoint_evidence)
 end

@@ -66,16 +66,21 @@ def _project(variable, frozen, trial):
     return op[3] == 1 and expected == variable[3]
 
 
-def read_endpoint(probe, decision, check, event, prior, response):
+def read_endpoint(probe, decision, check, event, prior, response, *, optional=False):
     obs = probe["observation"]
     task = decision.get("public_relation_task") or {}
-    require(task.get("action") == event["action"], "Endpoint probe has no original transition task")
     wanted = {p["query_ref"] for p in obs["predictions"]}
+    feedback = (check.get("public_relation_feedback") or {}).get("feedback") or {}
+    checks = [q for trial in feedback.get("transition_checks", ()) for q in trial.get("queries", ())
+              if q.get("query_ref") in wanted]
+    results = {q["query_ref"]: q for q in checks}
+    if optional:
+        require(len(checks) == len(results), "Duplicate same-command endpoint")
+        if results.keys() != wanted:
+            return None
+    require(task.get("action") == event["action"], "Endpoint probe has no original transition task")
     ports = {q["query_ref"]: (t, q) for t in task["transitions"] for q in t["query_refs"]
              if q["query_ref"] in wanted}
-    feedback = (check.get("public_relation_feedback") or {}).get("feedback") or {}
-    results = {q["query_ref"]: q for t in feedback.get("transition_checks", ()) for q in t["queries"]
-               if q.get("query_ref") in wanted}
     require(ports.keys() == results.keys() == wanted, "Missing original blocked-query endpoint")
     before, after = prior["frame"][-1], response["frame"][-1]
     variable = obs["variable"]
@@ -103,6 +108,10 @@ def read_endpoint(probe, decision, check, event, prior, response):
             require(raw == result["raw_value"] and result["observable"] is (raw is not None)
                     and (variable[0] != "edge" or result["observed_value"] == measured),
                     "Endpoint probe disagrees with the confirmed frame")
+        if optional and variable[0] == "edge" and result["applicability"] == "applicable" and measured is not None:
+            require(type(result["observed_value"]) is int and result.get("agreement") ==
+                    ("established" if measured == prediction["value"] else "refuted"),
+                    "Changed same-command endpoint verdict")
         value = (None if raw is None else raw == variable[3]) if variable[0] == "support" else measured
         observed.add(value if result["applicability"] == "applicable" else None)
     require(reads == set(obs["reads"]) and len(observed - {None}) <= 1, "Inconsistent endpoint readings or sources")
@@ -111,3 +120,102 @@ def read_endpoint(probe, decision, check, event, prior, response):
     value, = observed
     excluded = sorted(p["definition"] for p in obs["predictions"] if p["value"] != value)
     return dict(status="neither" if len(excluded) == len(wanted) else "separated", value=value, excluded=excluded)
+
+
+def evidence_version(record):
+    if "endpoint_evidence_version" not in record:
+        return 0
+    version = record["endpoint_evidence_version"]
+    require(type(version) is int and version == 1, "Unsupported endpoint evidence protocol")
+    return version
+
+
+def endpoint_scope(request, reader):
+    from tests.bench.v14_computation_process import digest as wire_hash
+
+    probe = reader["probe"]
+    obs = probe["observation"]
+    models = [{k: p[k] for k in ("definition", "version", "value")} for p in obs["predictions"]]
+    return wire_hash(dict(request=request, action=reader["action"], question=probe["question"],
+                          context=obs["context"], variable=obs["variable"], predicate=obs["predicate"],
+                          attempt=obs["attempt"], models=models, reads=sorted(set(obs["reads"]))))
+
+
+def checked_reentry(row, binding, batch, readers, previous, candidates):
+    """Retire exactly the same comparison, while allowing a different live port."""
+    from tests.bench.v14_computation_process import digest as wire_hash
+
+    earlier = previous.get("endpoint_answer")
+    if "endpoint_recheck" not in binding:
+        if earlier and earlier["event"] == batch["before"]:
+            require(not any(readers[key]["probe"]["kind"] == "endpoint" and
+                            earlier["scope"] == endpoint_scope(row["id"], readers[key])
+                            for key in binding["readers"]), "Repeated an already measured endpoint")
+        return binding
+    saved = binding["endpoint_recheck"]
+    require(evidence_version(batch) and earlier and set(saved) == {"reader", "answer"} and
+            wire_hash(saved["answer"]) == wire_hash(earlier) and earlier["event"] == batch["before"]
+            and earlier["request"] == row["id"]
+            and wire_hash({k: v for k, v in earlier.items() if k != "seal"}) == earlier["seal"]
+            and saved["reader"] in readers and saved["reader"] not in binding["readers"],
+            "Reopened endpoint lacks its original measurement")
+    reader = readers[saved["reader"]]
+    require(reader["probe"]["kind"] == "endpoint" and
+            endpoint_scope(row["id"], reader) == earlier["scope"], "Changed the measured endpoint scope")
+    original_reads = sorted(set(reader["probe"]["observation"]["reads"]))
+    verify_source(row, dict(binding, readers=[reader["id"]], reads=original_reads), reader, batch, candidates)
+    predictions = reader["probe"]["observation"]["predictions"]
+    excluded = sorted(p["definition"] for p in predictions if p["value"] != earlier["value"])
+    require(earlier["value"] is not None and earlier["excluded"] == excluded and earlier["status"] ==
+            ("neither" if len(excluded) == len(predictions) else "separated"), "Recheck changed excluded models")
+    active = binding["readers"]
+    extra = []
+    if active:
+        require(len(active) == 1 and active[0] in readers, "Rechecked endpoint mixed unrelated readers")
+        probe = readers[active[0]]["probe"]
+        if probe["kind"] == "endpoint":
+            require(earlier["scope"] != endpoint_scope(row["id"], readers[active[0]]),
+                    "Retired comparison was reactivated")
+            extra = sorted(set(probe["observation"]["reads"]))
+        else:
+            require(probe["kind"] == "support" and "frontier" in probe, "Unrelated recheck fallback")
+            extra = sorted(probe["frontier"][k] for k in ("priorevent", "source_event"))
+    require(binding["reads"] == sorted({earlier["event"], *original_reads, *extra}),
+            "Recheck changed its source dependencies")
+    return dict(binding, reads=extra)
+
+
+def check_same_command(decision, check, event, prior, response, continuous, attempts, readers, heads):
+    """An answer needs the original, independently checked receipt even when no service was paid."""
+    from tests.bench.v14_computation_process import digest as wire_hash
+
+    batch = decision["query_batch"]
+    answers = []
+    if evidence_version(batch) and continuous and not batch["transfer"]:
+        for proposal in batch["proposals"]:
+            if proposal["served"] or proposal["action"] != event["action"]:
+                continue
+            require(not proposal["selected"], "Unserved endpoint claimed selection")
+            for request in proposal["requests"]:
+                row = attempts[request]
+                if row["request"]["use"] != "local_effect" or row["reason"] != "missing_target_producer":
+                    continue
+                binding, = (b for b in row["bindings"] if b["action"] == event["action"])
+                if len(binding["readers"]) != 1:
+                    continue
+                reader = readers[binding["readers"][0]]
+                if reader["probe"]["kind"] != "endpoint":
+                    continue
+                result = read_endpoint(reader["probe"], decision, check, event, prior, response, optional=True)
+                if result is None or result["value"] is None:
+                    continue
+                item = dict(request=request, scope=endpoint_scope(request, reader), reader=reader["id"],
+                            event=event["event_id"], intervention_group=event.get("intervention_group"), **result)
+                answers.append(dict(item, seal=wire_hash(item)))
+    field = "query_endpoint_evidence"
+    require((field in check) == bool(answers) and wire_hash(check.get(field, [])) == wire_hash(answers)
+            and len({r["request"] for r in answers}) == len(answers),
+            "Same-command endpoint evidence omitted, duplicated or changed")
+    if heads is not None:
+        for item in answers:
+            heads[item["request"]]["endpoint_answer"] = item

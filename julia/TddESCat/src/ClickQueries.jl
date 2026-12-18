@@ -19,7 +19,7 @@ function register_click_query!(agenda,obs,decision,meters,action,view;endpoint=(
         binding=query_binding!(agenda,obs,decision,meters,action,())
         if !selected && binding.reason=="missing_target_producer"
             prior=get(agenda.query_heads,id,nothing)
-            binding=query_endpoint_source!(batch,binding,prior,endpoint,service)
+            binding=query_endpoint_source!(batch,binding,prior,endpoint,service;request=id)
         end
     end
     return register_blocked_query!(agenda,batch,request,(owner="relation",),[binding],binding.reason)

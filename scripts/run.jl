@@ -51,6 +51,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different receipt dimension protocol")
         get(session,"click_query_version",nothing)===1 ||
             error("Cannot resume a different click question protocol")
+        get(session,"endpoint_evidence_version",nothing)===TddESCat.ENDPOINT_EVIDENCE_VERSION ||
+            error("Cannot resume a different endpoint evidence protocol")
         get(session,"effect_query_version",nothing)===2 ||
             error("Cannot resume missing per-effect measurements")
         get(session,"projected_distinction_version",nothing)===8 ||
@@ -121,6 +123,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "prefix_history_version"=>TddESCat.PREFIX_HISTORY_VERSION,
                 "endpoint_history_version"=>TddESCat.ENDPOINT_HISTORY_VERSION,
                 "receipt_dimensions_version"=>TddESCat.RECEIPT_DIMENSIONS_VERSION,"click_query_version"=>1,
+                "endpoint_evidence_version"=>TddESCat.ENDPOINT_EVIDENCE_VERSION,
                 "effect_query_version"=>2,
                 "frozen"=>frozen,"frozen_relation_version"=>Int(transfer),"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,"online_startup_version"=>1,
                 "prior_relation_policies_only"=>only_policies,"julia_opt_level"=>Int(Base.JLOptions().opt_level),

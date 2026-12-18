@@ -3,7 +3,8 @@ from copy import deepcopy
 import unittest
 
 from scripts.v21_queries import read_probe
-from scripts.v21_query_endpoints import digest, verify_source
+from scripts.v21_query_endpoints import check_same_command, checked_reentry, digest, endpoint_scope, verify_source
+from tests.bench.v14_computation_process import digest as wire_hash
 
 
 class QueryEndpoints(unittest.TestCase):
@@ -106,3 +107,90 @@ class QueryEndpoints(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.read()
                 obj[field] = old
+
+    def same_command(self):
+        request = digest(self.row["request"])
+        self.row.update(id=request, bindings=[self.binding])
+        self.event["intervention_group"] = "native"
+        self.batch.update(endpoint_evidence_version=1, proposals=[
+            dict(action=self.event["action"], served=False, selected=False, requests=[request], readers=["reader"])])
+        self.decision["query_batch"] = self.batch
+        self.trials = self.check["public_relation_feedback"]["feedback"]["transition_checks"]
+        for trial in self.trials:
+            q, = trial["queries"]
+            if "predicted_value" in q:
+                q["agreement"] = "established" if q["predicted_value"] == q["observed_value"] else "refuted"
+        item = dict(request=request, scope=endpoint_scope(request, self.reader), reader="reader",
+                    event="e3", intervention_group="native", **self.read())
+        saved = dict(item, seal=wire_hash(item))
+        self.check["query_endpoint_evidence"] = [saved]
+        return saved
+
+    def observe(self, continuous=True):
+        key = self.row["id"]
+        heads = {key: {}}
+        check_same_command(self.decision, self.check, self.event, self.prior, self.response, continuous,
+                           {key: self.row}, {"reader": self.reader}, heads)
+        return heads[key].get("endpoint_answer")
+
+    def test_unserved_side_measurement_checks_provenance_and_pixels(self):
+        saved = self.same_command()
+        self.assertEqual(self.observe(), saved)
+        for field in saved:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.check["query_endpoint_evidence"] = [dict(saved, **{field: "changed"})]
+                self.observe()
+        for cases in ([], [saved, saved]):
+            with self.assertRaises(ValueError):
+                self.check["query_endpoint_evidence"] = cases
+                self.observe()
+        self.check["query_endpoint_evidence"] = [saved]
+        q = self.trials[0]["queries"][0]
+        proposal, = self.batch["proposals"]
+        for obj, key, value in ((self.event, "intervention_group", "new"), (self.event, "action", {"id": 2}),
+                                (self.batch, "endpoint_evidence_version", True), (self.batch, "transfer", True),
+                                (q, "agreement", "refuted"), (q, "observed_value", False),
+                                (proposal, "served", True), (proposal, "selected", True)):
+            with self.subTest(key=key):
+                old, obj[key] = obj[key], value
+                with self.assertRaises(ValueError):
+                    self.observe()
+                obj[key] = old
+        with self.assertRaises(ValueError):
+            self.observe(continuous=False)
+        self.trials.append(self.trials[0])
+        with self.assertRaises(ValueError):
+            self.observe()
+        self.trials[:] = self.trials[:1]
+        del self.check["query_endpoint_evidence"]
+        self.assertIsNone(self.observe())
+        del self.batch["endpoint_evidence_version"]
+        self.assertIsNone(self.observe())
+
+    def test_recheck_scope_sources_and_counterexamples(self):
+        self.build(self.event["action"], support=True)
+        saved = self.same_command()
+        self.assertIs(self.observe()["value"], False)
+        batch = dict(self.batch, before="e3")
+        readers = {"new": dict(self.reader, id="new")}
+        previous = {"endpoint_answer": saved}
+        binding = dict(self.binding, readers=[], reads=["e1", "e3"], endpoint_recheck=dict(reader="new", answer=saved))
+
+        def check(b=binding):
+            return checked_reentry(self.row, b, batch, readers, previous, [self.offer])
+
+        self.assertEqual(check()["reads"], [])
+        with self.assertRaises(ValueError):
+            check(dict(self.binding, readers=["new"]))
+        for obj, key, value in ((batch, "before", "e4"), (binding, "reads", ["e1"]),
+                                (binding, "readers", ["new"]), (saved, "excluded", []),
+                                (saved, "event", "future"), (self.offer, "ready", False),
+                                (self.reader["probe"]["observation"], "context", "new")):
+            with self.subTest(key=key):
+                old, obj[key] = obj[key], value
+                with self.assertRaises(ValueError):
+                    check()
+                obj[key] = old
+        del previous["endpoint_answer"]
+        with self.assertRaises(ValueError):
+            check()

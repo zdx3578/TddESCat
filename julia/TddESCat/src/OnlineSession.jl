@@ -1359,7 +1359,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_transitions"=>site_transitions,
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
-    isnothing(query_feedback) || (check_record["query_results"]=query_feedback.results)
+    if !isnothing(query_feedback)
+        check_record["query_results"]=query_feedback.results
+        isempty(query_feedback.endpoint_evidence) ||
+            (check_record["query_endpoint_evidence"]=query_feedback.endpoint_evidence)
+    end
     if haskey(decision_record,"receipt_dimensions")
         check_record["receipt_dimensions"]=settle_receipt_dimensions(decision_record["receipt_dimensions"],
             after_regions.pattern,item.action;endpoint_view)

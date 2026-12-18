@@ -141,6 +141,11 @@ class QueryLineage:
                        effect_query_version=batch.get("effect_query_version"),
                        continuous=continuous, receipt=receipt, services=[], revisions=revisions(check, event),
                        retired_routes=[], attempts=[], changed=batch["changed"], without=batch["without"])
+        if "endpoint_evidence_version" in batch:
+            current["endpoint_evidence"] = check.get("query_endpoint_evidence", [])
+            current["endpoint_rechecks"] = [dict(request=a["id"], **b["endpoint_recheck"])
+                                             for a in batch["attempts"] for b in a["bindings"]
+                                             if "endpoint_recheck" in b]
         offers = indexed(batch["proposals"], "question")
         results = indexed(check["query_results"], "question")
         require(set(results) == {key for key, p in offers.items() if p["served"]}, "Lost a paid probe")
@@ -228,7 +233,11 @@ def counts(rows):
     dimensions = [r["receipt"] for r in rows if r["receipt"]]
     typed = all(r["effect_query_version"] in (1, 2) for r in rows)
     paid = [r for r in rows if r["services"]]
-    return dict(effect_protocol="per_duty" if typed else "request_only", request_ids=len({a["id"] for a in attempts}), attempts=len(attempts),
+    additional = {}
+    if any("endpoint_evidence" in r for r in rows):
+        additional = dict(endpoint_evidence=sum(len(r.get("endpoint_evidence", ())) for r in rows),
+                          endpoint_rechecks=sum(len(r.get("endpoint_rechecks", ())) for r in rows))
+    return dict(**additional, effect_protocol="per_duty" if typed else "request_only", request_ids=len({a["id"] for a in attempts}), attempts=len(attempts),
                 lineages=len({(a["id"], a["first"]) for a in attempts}),
                 uses=Counter(d["status"] for d in services),
                 service_events=len(paid), request_services=len(services),

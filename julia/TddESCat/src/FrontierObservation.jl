@@ -43,7 +43,7 @@ function frontier_observation!(batch,binding,prior,memory,obs,groups)
         probe=(;kind="support",reading.source,reading.target,frontier=proof)
         ref=response_digest((;batch.before,binding.action,probe))
         reader=(;id=ref,binding.action,probe)
-        proposed=merge(binding,(readers=[ref],reads=sort!([priorevent,source_event])))
+        proposed=merge(binding,(readers=[ref],reads=sort!(union(binding.reads,[priorevent,source_event]))))
         query_trial_key(batch.context,proposed,Dict(ref=>reader)) in prior.tested && continue
         batch.readers[ref]=reader
         return proposed
