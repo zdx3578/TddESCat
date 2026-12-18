@@ -13,7 +13,7 @@ using Test, TddESCat
         return f
     end
     obs(x,id=1)=T.PublicObservation("dimension","one",[scene(x)],"NOT_FINISHED",0,2,Dict("id"=>id),[1,2],false)
-    input(x)=T.ProjectedState(scene(x),[1,2],[1])
+    input(x)=T.ProjectedState(scene(x),[1,2],[2])
     memory=T.ProjectionMemory()
     function trial(event)
         function comparison(before,after)
@@ -84,7 +84,7 @@ using Test, TddESCat
                 sequences=Dict("source"=>1,"now"=>1),excluded)
             T.solve_policy(model,projection.roots,projection.goals;queries=learned.queries,query_reads=learned.reads,
                 observation=o->roles[o].observation,on_revision=w->T.record_projection_abstraction_gap!(projection,roles,w))
-            return T.abstraction_experiment(projection,decision,goal;obs=obs(1),observable_successors=true)
+            return T.abstraction_experiment(projection,decision,goal;obs=obs(1,2),observable_successors=true)
         end
         legacy=contrast((T.semantic_hash(T.dimension_material(d)),))
         directed=contrast(())
@@ -93,13 +93,65 @@ using Test, TddESCat
             @test T.action_key(legacy.item.action)==other && T.action_key(directed.item.action)==action
             @test !haskey(legacy.note,"scene_distinction") && haskey(directed.note,"scene_distinction")
             @test legacy.note["question"]!=directed.note["question"]
-            feedback(x)=T.observe_abstraction_trial!(memory,directed.note,act,"outcome$x",obs(1),obs(x,2),[1])
+            # The production proposer can attach an additional forecast,
+            # never a command or a qualification. Verify it against a fresh
+            # receipt, and revoke only its own sources.
+            k=T.OnlineKnowledge()
+            k.projections=memory
+            function receipt(i,x,id)
+                event=Dict("event_id"=>"r$i","before_ref"=>"r$(i-1)")
+                return (;event,observation=obs(x,id))
+            end
+            function record!(before,current)
+                sample=T.motion_example(before,current)
+                push!(k.trials,T.PublicTrial(sample,current.observation.action,T.observed_effects(before,current)))
+            end
+            samples=[receipt(i,x,i<=4 ? 1 : 2) for (i,x) in enumerate([3,2,1,0,1])]
+            for i in 2:5
+                record!(samples[i-1],samples[i])
+            end
+            sequences=Dict("r$i"=>i for i in 1:5)
+            function proposal()
+                live=merge(decision,(;family_before="r5",projected_effect_evidence=(;sequence_by_event=sequences)))
+                T.abstraction_experiment(projection,live,goal;knowledge=k,obs=obs(1,2),observable_successors=true)
+            end
+            bound=proposal()
+            @test haskey(bound.note,"scene_method") && bound.item==directed.item
+            @test bound.note["scene_method"].method.operator==:translate
+            @test bound.note["scene_method"].intercept==1
+            @test issubset(keys(sequences),bound.note["event_reads"])
+            @test isnothing(T.goal_control_use(k.dependencies,bound,obs(1)))
+            push!(k.dependencies.invalid,"r2")
+            @test !haskey(proposal().note,"scene_method")
+            empty!(k.dependencies.invalid)
+            sequences["r2"]=6
+            @test !haskey(proposal().note,"scene_method")
+            sequences["r2"]=2
+            method=T.observe_abstraction_trial!(deepcopy(memory),bound.note,act,"r6",obs(1,2),obs(2,2),[2])
+            @test method["scene_method"].status=="supported"
+            @test method["scene_method"].answer==bound.note["scene_method"].answer
+            for (slope,offset) in ((1,3),(-1,4),(0,5)), lower in (true,false)
+                pre=T.scene_method_preimage(slope,offset,2,lower)
+                @test all(-8:8) do x
+                    y=pre.kind=="constant" ? pre.value : (x<=pre.threshold)==pre.lower
+                    y==((slope*x+offset<=2)==lower)
+                end
+            end
+            feedback(x)=T.observe_abstraction_trial!(memory,directed.note,act,"outcome$x",obs(1,2),obs(x,2),[2])
             support,refutation=feedback(2),feedback(3)
             @test support["scene_query"].status=="supported"
             @test refutation["scene_query"].status=="refuted"
             if haskey(ENV,"TD_TEST_SCENE_CHOICE")
+                records=Dict{String,Any}()
+                for (i,entry) in enumerate([samples;receipt(6,2,2)])
+                    raw=entry.observation
+                    event=merge(entry.event,Dict("sequence"=>i,"action"=>raw.action))
+                    response=(;raw.game_id,raw.guid,raw.levels_completed,raw.state,raw.available_actions,
+                        raw.full_reset,frame=[collect(eachrow(last(raw.frames)))])
+                    records[event["event_id"]]=(;event,response)
+                end
                 T.atomic_json(ENV["TD_TEST_SCENE_CHOICE"],(;source=row,legacy=legacy.note,directed=directed.note,
-                    support,refutation,frames=[collect(eachrow(scene(x))) for x in (1,2,3)]))
+                    records,frozen=bound.note,method,support,refutation,frames=[collect(eachrow(scene(x))) for x in (1,2,3)]))
             end
         end
     end

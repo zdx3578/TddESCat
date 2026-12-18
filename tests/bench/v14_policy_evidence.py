@@ -648,6 +648,9 @@ def checked_observable_distinction(note, found, event, prior, response, receipt,
     if "scene_distinction" in note:
         from scripts.v21_scene_dimensions import scene_feedback
         expected["scene_query"] = scene_feedback(note["scene_distinction"], response, matched)
+    if "scene_method" in note:
+        from tests.bench.v21_scene_method import checked_method_feedback
+        expected["scene_method"] = checked_method_feedback(note, event, response, receipt, matched)
     if found != expected:
         raise ValueError("Distinction verdict disagrees with the public successor and legal actions")
     return resolved, matched
@@ -902,6 +905,9 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
                 or not projected_command_legal({"actions": prior["available_actions"]}, command)):
             raise ValueError("Invalid direct distinction dispatch")
         refs = checked_abstraction_comparisons(note, event, prior, receipt, refutations)
+        if "scene_method" in note:
+            packet = note["scene_method"]
+            refs = refs.union(packet["sources"], packet["targets"])
         if not refs <= set((prediction or {}).get("event_reads", ())):
             raise ValueError("Direct distinction lost its original event reads")
         resolved = checked_observable()

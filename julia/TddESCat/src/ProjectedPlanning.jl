@@ -835,6 +835,7 @@ function projected_roles(frame)
 end
 
 include("ProjectedDimensions.jl")
+include("ProjectedMethods.jl")
 
 function record_projection_abstraction_gap!(projection,role_maps,witness)
     source=witness.source
@@ -1846,8 +1847,10 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         if conflict
             note["policy_conflict_probe"]=witness
         end
-        return abstraction_experiment_offer(projection,decision,target,note,reachability;remaining,receipt_census,game,
+        offer=abstraction_experiment_offer(projection,decision,target,note,reachability;remaining,receipt_census,game,
             comparison=prepared ? witness : nothing,delayed)
+        isnothing(offer) || attach_scene_method!(offer.note,knowledge,decision,obs)
+        return offer
     end
     for witness in witnesses
         offer=propose(witness)
@@ -2284,6 +2287,9 @@ function observe_abstraction_trial!(memory, note, command, event, before, after,
         modern && (evidence["successor"]=successor)
         if haskey(note,"scene_distinction")
             evidence["scene_query"]=scene_query_feedback(memory,note["scene_distinction"],after,matched)
+        end
+        if haskey(note,"scene_method")
+            evidence["scene_method"]=scene_method_feedback(note["scene_method"],after,matched)
         end
         haskey(note,"policy_conflict_probe") && (evidence["policy_conflict_probe"]=note["policy_conflict_probe"])
         evidence
