@@ -53,7 +53,7 @@ class QueryEndpoints(unittest.TestCase):
                    reads=["e1"], attempt=digest(["context", models]))
         obligation = dict(endpoint_variable=variable, predicate="distinguish", models=models, context="context")
         ids = [m["definition"] for m in models]
-        domain = ["test_endpoint_transform", [1, -1, -1], variable, "distinguish", ids]
+        domain = ["test_endpoint_transform", [action["id"], action.get("x", -1), action.get("y", -1)], variable, "distinguish", ids]
         question = digest(["endpoint", domain])
         self.offer = dict(source="endpoint", action=action, reason=domain[0], ready=True, endpoint_ready=True,
                           subject=[*domain[:2], ids, [], obligation], question=question)

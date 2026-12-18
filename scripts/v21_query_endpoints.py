@@ -10,9 +10,18 @@ def verify_source(row, binding, reader, batch, candidates):
     probe = reader["probe"]
     obs = probe["observation"]
     action = reader["action"]
-    require(not batch["transfer"] and row["request"] == dict(
+    expected = dict(
         use="local_effect", level=row["request"]["level"], action=action, window="final")
-        and binding["action"] == action and action == {"id": action["id"]} and 1 <= action["id"] <= 5
+    if action["id"] == 6:
+        site = row["request"].get("site")
+        require(batch.get("click_query_version") == 1 and site and site["kind"] == "object"
+                and set(action) == {"id", "x", "y"} and site["point"] == [action["x"], action["y"]]
+                and all(type(v) is int and 0 <= v < 64 for v in site["point"]), "Unproved click endpoint")
+        expected["site"] = site
+    else:
+        require(action == {"id": action["id"]} and 1 <= action["id"] <= 5, "Invalid endpoint command")
+    require(not batch["transfer"] and row["request"] == expected
+        and binding["action"] == action
         and row["reason"] == binding["reason"] == "missing_target_producer" and not binding["producers"]
         and not binding["rejections"] and binding["readers"] == [reader["id"]]
         and row["attempt"] > 1 and row["previous"] and row["pending_since"]
@@ -21,7 +30,7 @@ def verify_source(row, binding, reader, batch, candidates):
     models = [dict(definition=p["definition"], version=p["version"], value=p["value"])
               for p in obs["predictions"]]
     ids = [m["definition"] for m in models]
-    domain = ["test_endpoint_transform", [action["id"], -1, -1], variable, "distinguish", ids]
+    domain = ["test_endpoint_transform", [action["id"], action.get("x", -1), action.get("y", -1)], variable, "distinguish", ids]
     require(len(variable) == 6 and variable[0] in ("edge", "support") and variable[-2:] == ["final", -1]
             and obs["predicate"] == "distinguish" and obs["context"] == batch["context"]
             and obs["attempt"] == digest([batch["context"], models])

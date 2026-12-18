@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: PREFIX_HISTORY_VERSION, freeze_receipt_dimensions, slot_source_seal, slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
+using ..TddESCat: PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, slot_source_seal, slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,
@@ -800,7 +800,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;service,before_ref=rec.before_ref) : NamedTuple[]
         if (relation_tasks || transfer) && isnothing(relations.restart)
             isnothing(relation_offers) && (relation_offers=NamedTuple[])
-            append!(relation_offers,query_experiments!(relations,obs,decision,meters;endpoint,service,slot_sources))
+            append!(relation_offers,query_experiments!(relations,obs,decision,meters;endpoint,service,slot_sources,
+                click_sites,click_offers=relation_offers))
         end
         policy_yield = !isnothing(policy_experiment_after) && !isnothing(relation_policy) &&
             isnothing(relation_policy_cursor)
@@ -1750,7 +1751,13 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         decision_record["unified_cognition_version"]=1
         decision_record["prefix_history_version"]=PREFIX_HISTORY_VERSION
         if relation_tasks || transfer
+            if !transfer && !isnothing(click_sites)
+                register_click_query!(relations,obs,decision,meters,item.action,click_sites;selected=true)
+            end
             decision_record["query_batch"]=freeze_query_batch(batch,arbitration)
+            if !transfer && !isnothing(click_sites)
+                decision_record["query_batch"]=merge(decision_record["query_batch"],(click_query_version=1,))
+            end
             if !transfer
                 decision_record["receipt_dimensions"]=freeze_receipt_dimensions(relations,rec.before_ref,batch.context,item.action)
             end

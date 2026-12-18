@@ -231,8 +231,10 @@ function query_requires_endpoint(batch,arbitration)
 end
 
 include("FrontierObservation.jl")
+include("ClickQueries.jl")
 
-function query_experiments!(agenda,obs,decision,meters;endpoint=(),service=nothing,slot_sources=())
+function query_experiments!(agenda,obs,decision,meters;endpoint=(),service=nothing,slot_sources=(),
+                            click_sites=nothing,click_offers=())
     batch=decision.query_batch
     register_slot_routes!(agenda,batch,obs,slot_sources;groups=get(decision,:groups,nothing))
     # Before the first policy publication, ask for an independently readable
@@ -253,6 +255,7 @@ function query_experiments!(agenda,obs,decision,meters;endpoint=(),service=nothi
             register_blocked_query!(agenda,batch,request,(owner="relation",),[binding],binding.reason)
         end
     end
+    offer_click_queries!(agenda,obs,decision,meters,click_sites,endpoint,service,click_offers)
     # Collapse multiple requests into a single vote per command.
     plans=Dict{PublicActionKey,NamedTuple}()
     for id in sort!(collect(keys(batch.attempts)))

@@ -67,6 +67,11 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
     if expected:
         require(decision["query_batch"]["transfer"] is (session.get("frozen_relation_version") == 1),
                 "Changed target-local query scope")
+        key = "click_query_version"
+        if key in session:
+            require(type(session[key]) is int and session[key] == 1, "Unknown click question protocol")
+        active = key in session and not decision["query_batch"]["transfer"] and decision.get("click_binding_domain") is not None
+        require((key in decision["query_batch"]) == active, "Lost or invented the click question protocol")
 
 
 def historical(data):
@@ -519,6 +524,8 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
             and batch["changed"] is (batch["without"]["action"] != action), "Changed query prefix or command")
     frame = prior["frame"][-1]
     groups = None
+    from scripts.v21_click_queries import check_click_queries
+    check_click_queries(batch, action, frame)
     attempts = {a["id"]: a for a in batch["attempts"]}
     require(len(attempts) == len(batch["attempts"]), "Repeated evaluation")
     for key, row in attempts.items():

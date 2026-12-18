@@ -43,6 +43,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different experiment history protocol")
         get(session,"receipt_dimensions_version",nothing)===TddESCat.RECEIPT_DIMENSIONS_VERSION ||
             error("Cannot resume a different receipt dimension protocol")
+        get(session,"click_query_version",nothing)===1 ||
+            error("Cannot resume a different click question protocol")
         events = recover_run(store)
         current = TddESCat.resume_recorder(store,config,events)
         rec = current.rec
@@ -106,7 +108,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "slot_progress_sources"=>slot_sources,
                 "unified_cognition_version"=>config.learning["unified_cognition_version"],
                 "prefix_history_version"=>TddESCat.PREFIX_HISTORY_VERSION,
-                "receipt_dimensions_version"=>TddESCat.RECEIPT_DIMENSIONS_VERSION,
+                "receipt_dimensions_version"=>TddESCat.RECEIPT_DIMENSIONS_VERSION,"click_query_version"=>1,
                 "frozen"=>frozen,"frozen_relation_version"=>Int(transfer),"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,"online_startup_version"=>1,
                 "prior_relation_policies_only"=>only_policies,"julia_opt_level"=>Int(Base.JLOptions().opt_level),
                 "julia_trace_compile"=>(Base.JLOptions().trace_compile != C_NULL && Base.JLOptions().trace_compile_timing==1),
