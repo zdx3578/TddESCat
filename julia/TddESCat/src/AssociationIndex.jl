@@ -7,6 +7,8 @@ const ASSOCIATION_VIEWS = (
     mechanism=DimensionDefinition(:mechanism,:endpoint,"witnessed-transition";version=2,comparison=:transition_subset),
     time=DimensionDefinition(:time,:history,"command";comparison=:prefix))
 const ASSOCIATION_AXES = keys(ASSOCIATION_VIEWS)
+const MEMBER_ATTRIBUTE = DimensionDefinition(:attribute,:member,"relative-component-color";
+    comparison=:extension,version=2)
 
 """A finite lower/upper approximation with an explicit semantic universe.
 
@@ -289,14 +291,14 @@ end
 function summarize_order_matches(index,matches,groups;finished,rules=Tuple[])
     function factors(which)
         return [(ref=string(i),complete=true,rows=[index.records[id].bindings for (id,t) in sort!(collect(m);by=first)
-            if which==:possible || t==string(proven)]) for (i,m) in pairs(matches)]
+            if which==:possible || t==string(proven) && bound_row(index.records[id].bindings)]) for (i,m) in pairs(matches)]
     end
     function join_scope(factors)
         isempty(rules) || return order_join(factors,rules)
         first_row=findfirst(f->!isempty(f.rows),factors)
         isnothing(first_row) && return (;rows=Dict{String,Any}[],failed=1)
         schema = keys(first(factors[first_row].rows))
-        if all(keys(row)==schema && all(x->x isa Union{String,Nothing},values(row)) for f in factors for row in f.rows)
+        if all(keys(row)==schema && all(x->x isa String,values(row)) for f in factors for row in f.rows)
             common = Set(first(factors).rows)
             isempty(common) && return (;rows=collect(common),failed=1)
             for i in 2:length(factors)
@@ -559,7 +561,8 @@ function support_features(frame, subject; connectivity=4,domain=nothing,members=
     neighbors = [(role(a),role(b)) for (a,b) in adjacency]
     if separate_members
         members_by_role = [findfirst(==(member),groups) for member in members]
-        if any(isnothing,members_by_role) || !allunique(members_by_role)
+        if any(isnothing,members_by_role) || !allunique(members_by_role) ||
+                sort!(reduce(vcat,members;init=ColorCell[]))!=sort(subject)
             return (;subject=nothing,composite=false,hints,locations,neighbor=neighbors,colors,
                 membership=Tuple{String,String}[])
         end
@@ -601,8 +604,18 @@ function observed_orders(example,support)
     template = isempty(shape) ? ColorCell[] : shape_template(shape)
     pixels = [(x,y) for (x,y,_) in template]
     subject = support.subject
-    colors = Set(c for (role,c) in support.colors if role==subject)
-    extent = Set(support.locations[role] for (role,c) in support.colors if c in colors)
+    attribute = if example.binding isa CountRelationBinding
+        # One witnessed, relative location per component. Equal pigments on
+        # different members remain distinct. Empty and unbound differ.
+        members=Set(v for (u,v) in support.membership if u==subject)
+        extent=[(support.locations[v]...,c) for (v,c) in support.colors if v in members]
+        order_value(MEMBER_ATTRIBUTE,domain(:attribute),extent;
+            possible=isnothing(subject) ? nothing : extent)
+    else
+        colors=Set(c for (role,c) in support.colors if role==subject)
+        extent=Set(support.locations[role] for (role,c) in support.colors if c in colors)
+        cmp(:attribute,extent;complete=!isnothing(subject))
+    end
     adjacent = Set(v for (u,v) in support.neighbor if u==subject)
     admitted = Set(c for (v,c) in support.colors if v in adjacent)
     incidence = [("selected","contains",x,y,c) for (x,y,c) in template]
@@ -611,7 +624,7 @@ function observed_orders(example,support)
     # support of this intervention. Its subgraph order makes no claim outside
     # these witnessed inputs. A changed observation scope remains open.
     images = comparable ? [(sample.action,c,sample.after[y+1,x+1]) for (x,y,c) in shape] : []
-    return (set=cmp(:set,pixels),attribute=cmp(:attribute,extent;complete=!isnothing(subject)),
+    return (set=cmp(:set,pixels),attribute=attribute,
         condition=cmp(:condition,admitted;complete=!isnothing(subject)),object=cmp(:object,incidence),
         mechanism=cmp(:mechanism,images;complete=comparable),time=cmp(:time,sample.previous_actions))
 end
@@ -746,7 +759,7 @@ function recall_associations(index,current)
                 push!(postings,(;axis=String(request.axis),request.domain,atom,digest,
                     records=sort!(collect(posting_ids))))
             end
-            (;order_schema=2,input=checkpoint,postings,requests=[order_material(v) for v in views],known=all_axes.rows,
+            (;order_schema=3,role_semantics="present-or-unbound",input=checkpoint,postings,requests=[order_material(v) for v in views],known=all_axes.rows,
                 unknown=all_axes.unknown,missing=all_axes.missing,shared_conflict=all_axes.conflict,
                 reads=sort!(all_axes.reads),
                 ranked=ids,eligible=Dict(id=>index.entries[id].sample.event_id for id in ids),

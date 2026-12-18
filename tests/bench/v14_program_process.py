@@ -1726,7 +1726,7 @@ _PROGRAM_FIELDS = {"program", "clock", "frame", "phase", "uses"}
 
 def _builtin_order(axis, schema):
     role, unit, comparison = _ORDER_VIEWS[axis]
-    version = schema if axis == "mechanism" else 1
+    version = min(schema, 2) if axis == "mechanism" else 1
     if axis == "mechanism" and schema == 1:
         comparison = "simulates"
     return dict(name=axis, role=role, unit=unit, version=version, comparison=comparison)
@@ -1940,12 +1940,52 @@ def _projection_columns(definition):
     return [column - 1 for column in program["columns"]]
 
 
-def _public_order_atom(atom, axis, action):
+_MEMBER_ATTRIBUTE = dict(name="attribute", role="member", unit="relative-component-color",
+                         version=2, comparison="extension")
+
+
+def _check_member_extent(values, subject):
+    """Reconstruct the least (x,y) of each four-connected same-colour component."""
+    attribute = values["attribute"]
+    if attribute["definition"] != _MEMBER_ATTRIBUTE:
+        verify(not (subject or "").startswith("count-domain-"), "Missing count member attribute")
+        return
+    if subject is None:
+        verify(not attribute["known"] and attribute["possible"] is None, "Unbound members were closed")
+        return
+    verify(subject.startswith("count-domain-"), "Count member reading without its domain")
+    objects = values["object"]
+    verify(objects["known"] == objects["possible"], "Partial member support")
+    pixels = {}
+    for atom in objects["known"]:
+        _, _, x, y, color = json.loads(atom)
+        verify((x, y) not in pixels, "Duplicate position in member support")
+        pixels[x, y] = color
+    extent = []
+    for origin in sorted(pixels):
+        if origin not in pixels:
+            continue
+        color = pixels.pop(origin)
+        extent.append(key([*origin, color]))
+        stack = [origin]
+        while stack:
+            x, y = stack.pop()
+            for point in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                if pixels.get(point) == color:
+                    del pixels[point]
+                    stack.append(point)
+    verify(attribute["known"] == attribute["possible"] == sorted(extent), "Incorrect member color or location")
+
+
+def _public_order_atom(atom, axis, action, member=False):
     row = json.loads(atom)
     verify(key(row) == atom, "Noncanonical order atom")
     if axis in ("time", "condition"):
         verify(type(row) is int and 0 <= row <= (7 if axis == "time" else 15),
                "Invalid public command or color")
+    elif member:
+        verify(isinstance(row, list) and len(row) == 3 and all(type(x) is int for x in row)
+               and 0 <= row[2] <= 15, "Invalid member attribute")
     elif axis in ("set", "attribute"):
         verify(isinstance(row, list) and len(row) == 2 and all(type(x) is int for x in row),
                "Invalid public location")
@@ -1965,9 +2005,10 @@ def _checked_order_value(value, schema, signed):
     d = _order_definition(value)
     axis = value["axis"]
     if axis in _ORDER_VIEWS:
-        verify(d == _builtin_order(axis, schema), "Wrong public association definition")
+        verify(d == _builtin_order(axis, schema) or schema == 3 and d == _MEMBER_ATTRIBUTE,
+               "Wrong public association definition")
     else:
-        verify(schema == 2 and d is not None, "Unrecognized public association axis")
+        verify(schema >= 2 and d is not None, "Unrecognized public association axis")
         _projection_columns(d)
     domain = value["domain"]
     verify(re.fullmatch(r"public-association/v1/[1-7]/" + re.escape(axis), domain),
@@ -1980,7 +2021,7 @@ def _checked_order_value(value, schema, signed):
         verify(isinstance(bound, list) and all(isinstance(atom, str) for atom in bound)
                and (axis == "time" or sorted(set(bound)) == bound), "Unordered or repeated association members")
         for atom in bound:
-            _public_order_atom(atom, axis, action)
+            _public_order_atom(atom, axis, action, d == _MEMBER_ATTRIBUTE)
     verify(value["possible"] is None or _order_within(value["known"], value["possible"], d["comparison"]),
            "Association witness escaped its possible bound")
     return axis, domain
@@ -2012,7 +2053,7 @@ def _checked_order_index(info, sequence, cutoff, schema):
     verify(packet["stamp"] == semantic_digest(checkpoint), "Order checkpoint lost its canonical material")
     verify(isinstance(requests, list) and requests and info["consumer"] == "recall_associations",
            "Missing association request or consumer")
-    signed = schema == 2 or "definition" in requests[0]
+    signed = schema >= 2 or "definition" in requests[0]
     groups = [_checked_order_value(r, schema, signed) for r in requests]
     axes = [axis for axis, domain in groups]
     verify(axes[:len(_ORDER_VIEWS)] == list(_ORDER_VIEWS) and len(set(axes)) == len(axes),
@@ -2060,7 +2101,10 @@ def _checked_order_index(info, sequence, cutoff, schema):
                     bucket[identity].append(atom)
     for rows in by_instance.values():
         verify(_ORDER_VIEWS.keys() <= rows.keys(), "An association instance lost a primitive dimension")
-        _check_projections({axis: row["value"] for axis, row in rows.items()})
+        values = {axis: row["value"] for axis, row in rows.items()}
+        _check_projections(values)
+        if schema == 3:
+            _check_member_extent(values, rows["attribute"]["bindings"]["subject"])
     for instance, source in eligible.items():
         rows = by_instance.get(instance, {})
         verify(all(axis in rows and rows[axis]["bindings"]["event"] == source
@@ -2104,11 +2148,13 @@ def order_read(info, state, ref, sequence, cutoff):
 
 def _replay_order(info, state, ref, sequence, cutoff):
     schema = info.get("order_schema", 1)
-    verify(type(schema) is int and schema in (1, 2), "Unknown order receipt schema")
+    verify(type(schema) is int and schema in (1, 2, 3), "Unknown order receipt schema")
+    verify(info.get("role_semantics") == ("present-or-unbound" if schema == 3 else None),
+           "Missing or incompatible role semantics")
     checkpoint, groups, closed, by_group, postings = _checked_order_index(
         info, sequence, cutoff, schema)
     hits, collisions = (0, [])
-    if schema == 2 or "postings" in info:
+    if schema >= 2 or "postings" in info:
         hits, collisions = _order_posting_hits(info, postings)
     known, possible, reads = [], [], set()
     for request, group in zip(info["requests"], groups):
@@ -2118,7 +2164,10 @@ def _replay_order(info, state, ref, sequence, cutoff):
             if truth is not False:
                 reads.update(row["reads"])
                 maybe.append(row["bindings"])
-                if truth is True:
+                # Public receipt rows share an immutable event/instance key.
+                # The index check above requires identical bindings on every
+                # axis, so their possible join needs no wildcard expansion.
+                if truth is True and (schema < 3 or row["bindings"]["subject"] is not None):
                     yes.append(row["bindings"])
         known.append(yes)
         possible.append(maybe)
@@ -2128,7 +2177,7 @@ def _replay_order(info, state, ref, sequence, cutoff):
            and sorted(reads) == info["reads"], "Association recall lost an unknown, shared binding or source")
     missing = [[axis, domain] for axis, domain in groups if (axis, domain) not in closed]
     verify(info["missing"] == missing, "Indexed range falsely claims completeness")
-    if schema == 2 or "shared_conflict" in info:
+    if schema >= 2 or "shared_conflict" in info:
         conflict = None
         if not maybe and not missing:
             failed = next(i for i in range(1, len(groups) + 1) if not natural_join(possible[:i]))

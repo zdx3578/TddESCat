@@ -7,7 +7,7 @@ function v21_suites(paths)
             error("Use existing public captures and a fresh output path")
     end
     try
-        for file in ("optional_meters","sparse_role_cover","policy_projection","online_role_cover","control_service","slot_routes","role_scale","role_cover","group_translation","composed_support","contact_obligations","phase_occupation","discovery_evidence","endpoint_repetition","endpoint_outcomes","order_invalidation","order_relations","order_domains","order_programs","planning_partitions",
+        for file in ("role_bindings","optional_meters","sparse_role_cover","policy_projection","online_role_cover","control_service","slot_routes","role_scale","role_cover","group_translation","composed_support","contact_obligations","phase_occupation","discovery_evidence","endpoint_repetition","endpoint_outcomes","order_invalidation","order_relations","order_domains","order_programs","planning_partitions",
                      "dimensions","count_settlement","count_recovery","common_policy","slot_progress","progress","progress_archive",
                      "control","queries","query_endpoints","synthesis")
             empty!(ARGS)

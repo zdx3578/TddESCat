@@ -212,6 +212,34 @@ class PublicRecall(unittest.TestCase):
         historical = receipt(1)["requests"][4]
         self.assertIsNone(order_truth(historical, historical))
 
+    def test_unbound_subject_and_count_members(self):
+        info = dict(receipt(), order_schema=3, role_semantics="present-or-unbound")
+        rows = info["input"]["contents"]["rows"]
+        for row in rows:
+            row["bindings"]["subject"] = None
+        info["known"][0]["subject"] = None
+        self.rejected(info)
+        info["unknown"], info["known"] = info["known"], []
+        self.replay(info)
+        for row in rows:
+            row["bindings"]["subject"] = "count-domain-token"
+        info["unknown"][0]["subject"] = "count-domain-token"
+        info["known"], info["unknown"] = info["unknown"], []
+        self.rejected(info)
+        attr = next(r["value"] for r in rows if r["value"]["axis"] == "attribute")
+        attr["definition"].update(role="member", version=2, unit="relative-component-color")
+        post = next(r for r in info["postings"] if r["axis"] == "attribute")
+        for pigment in (7, 8):
+            atom = key([0, 0, pigment])
+            post.update(atom=atom, digest=sha256(atom.encode()).hexdigest())
+            attr.update(known=[atom], possible=[atom])
+            info["requests"][1] = deepcopy(attr)
+            sign(info)
+            if pigment == 7:
+                self.replay(info)
+            else:
+                self.rejected(info)
+
     def test_schema_and_material_must_agree(self):
         for schema in (True, 0, 1, 3):
             self.rejected(dict(receipt(), order_schema=schema))

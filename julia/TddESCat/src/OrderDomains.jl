@@ -16,6 +16,17 @@ end
 order_binding_key(x)=canonical_bytes(x)
 order_binding_equal(a,b)=order_binding_key(a)==order_binding_key(b)
 
+# A missing column imposes no constraint. A null in a declared column denotes
+# a present role with unknown identity. Structural absence is an explicit value.
+absent_role()=Dict("role_state"=>"absent")
+is_absent_role(x)=x isa AbstractDict && x==absent_role()
+bound_row(r)=all(!isnothing,values(r))
+function compatible_binding(a,b)
+    isnothing(a) && return !is_absent_role(b)
+    isnothing(b) && return !is_absent_role(a)
+    return order_binding_equal(a,b)
+end
+
 function constraint_truth(row,rule)
     op=first(rule)
     names=Base.tail(rule)
@@ -65,7 +76,10 @@ function order_join(factors,rules)
             intersect!(previous,keys(r))
             isempty(previous) && break
         end
-        shared=sort!(collect(previous))
+        # Index only fully bound columns. Nulls can match a known identity
+        # in the possible join but can never enter the definite join.
+        shared=sort!([k for k in previous if all(r->!isnothing(r[k]),frontier) &&
+            all(r->!isnothing(r[k]),factor.rows)])
         key(r)=Tuple(order_binding_key(r[k]) for k in shared)
         by_key=Dict{Tuple,Vector{Int}}()
         for (n,r) in pairs(factor.rows)
@@ -75,8 +89,8 @@ function order_join(factors,rules)
         for left in frontier, n in get(by_key,key(left),())
             right=factor.rows[n]
             work+=1
-            all(!haskey(left,k) || order_binding_equal(left[k],v) for (k,v) in right) || continue
-            row=merge(left,right)
+            all(!haskey(left,k) || compatible_binding(left[k],v) for (k,v) in right) || continue
+            row=mergewith((a,b)->isnothing(a) ? b : a,left,right)
             assignment_truth(row,rules)==disproven || push!(joined,row)
         end
         isempty(joined) && return (;rows=joined,failed=i,work)
