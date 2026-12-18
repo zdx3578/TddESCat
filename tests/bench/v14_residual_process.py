@@ -204,7 +204,13 @@ def verify_published_source(public,source_event,gap,*,records=None):
         if q["query_ref"] not in measured:
             continue
         r=measured[q["query_ref"]]
-        _,x,y,_,new=q["operand"]
+        op=q["operand"]
+        verify(r["operand"]==op and r["expected"]==q["expected"],"Measured residual binding changed")
+        if op[0]=="part":
+            verify(len(op)==3 and gap["definition"]["syntax"][0]=="joint","Unexpected joint residual")
+            op=op[2]
+        verify(op[0]=="pixel" and len(op)==5 and op[3]==1,"Unexpected residual pixel")
+        _,x,y,_,new=op
         if r["observable"]:
             verify(current is not None and r["raw_value"]==current[y][x] and
                    r["agreement"]==("established" if current[y][x]==new else "refuted") and r["independent"],
@@ -225,7 +231,9 @@ def inspect_action(public,state,event,decision,check,pred):
             status=verify_published_source(public,event,gap,records=(pred,decision,check))
             # A local pixel reproduction alone establishes the measured query.
             # The P25 language gate additionally needs a reusable bound role.
-            if status=="supported" and any(term["kind"]!="coordinate" for term in gap["definition"]["syntax"][2]):
+            syntax=gap["definition"]["syntax"]
+            parts=syntax[1] if syntax[0]=="joint" else [syntax]
+            if status=="supported" and all(any(term["kind"]!="coordinate" for term in p[2]) for p in parts):
                 state.record("P25","residual",dict(source=gap["event"],event=event["event_id"],problem=gap["problem"],
                     candidate=gap["candidate"],version=gap["version"],queries=gap["queries"],application="endpoint"))
 

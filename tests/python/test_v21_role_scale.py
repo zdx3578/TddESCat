@@ -61,3 +61,45 @@ class TestScale(unittest.TestCase):
                         dict(transfer=dict(transfer, layout={})), dict(rebound=dict(rebound, domain_ref="altered"))):
             with self.assertRaises(ValueError):
                 verify_scaled_trial(dict(ticket, **invalid), *args)
+
+    def test_new_background_is_only_a_contrast(self):
+        from scripts.v21_role_scale import verify_frontier
+
+        def source_frame(y):
+            f = [[4] * 14 for _ in range(14)]
+            for i in range(1, 5):
+                f[y+i][6] = f[y-i][6] = f[y][6-i] = 2
+            f[y][6] = 7
+            return f
+
+        action = {"id": 1}
+        prior = dict(levels_completed=0, state="NOT_FINISHED", available_actions=[1], guid="g")
+        records = {
+            "a": (dict(event_id="a"), dict(prior, frame=[source_frame(7)])),
+            "b": (dict(event_id="b", before_ref="a", action=action, completion="confirmed"),
+                  dict(prior, frame=[source_frame(6)])),
+        }
+        self.frame[2][6] = 8
+        scene = transition_condition_scene(self.frame, action)
+        self.assertIsNone(scaled_syntax(original(), scene, self.frame, digest))
+        source, target, contact = scaled_syntax(original(), scene, self.frame, digest, contact=True)
+        self.assertEqual(contact, [[6, 2, 8]])
+        trigger = [0, 1, "1"]
+        syntax = ["joint", original()]
+        proof = dict(trigger=trigger, syntax=syntax, contact=contact, priorevent="a", source_event="b",
+                     key=digest([trigger, 0, "support-expression", syntax]))
+        reader = dict(id="id", action=action, probe=dict(kind="support", source=source, target=target, frontier=proof))
+        row = dict(reason="missing_target_producer", request=dict(use="local_effect", action=action, level=0,
+                                                                 window="final"))
+        binding = dict(reason=row["reason"], readers=["id"], action=action, producers=[], reads=["a", "b"])
+        args = (row, binding, reader, dict(prior, frame=[self.frame]), {"a", "b"}, records.__getitem__, digest)
+        verify_frontier(*args)
+        for field, wrong in (("contact", []), ("key", "wrong"), ("source_event", "a")):
+            old = proof[field]
+            proof[field] = wrong
+            with self.assertRaises(ValueError):
+                verify_frontier(*args)
+            proof[field] = old
+        records["b"][1]["frame"][0][6][6] = 8
+        with self.assertRaises(ValueError):
+            verify_frontier(*args)

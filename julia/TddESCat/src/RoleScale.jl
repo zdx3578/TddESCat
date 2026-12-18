@@ -26,7 +26,7 @@ function radial_layout(term)
     return (;core=core.color,directions=sort!(directions),width,color)
 end
 
-function translated_role_candidate(rule,view)
+function role_geometry(rule,view)
     rule isa JointSupportTransform && !isempty(rule.parts) || return nothing
     first_part=first(rule.parts)
     length(first_part.selectors)==1 || return nothing
@@ -52,10 +52,17 @@ function translated_role_candidate(rule,view)
         g=first(set)
         (;template=id,area=length(g),color=Int(first(g)[3]),offsets=sort!([anchor(k).-origin for k in set]))
     end
-    roles==source.roles && return nothing
     target=radial_layout((;roles))
     !isnothing(target) && target.core==layout.core && target.directions==layout.directions &&
         target.color!=source.fill_color || return nothing
+    return (;source,layout,target,roles,table)
+end
+
+function translated_role_candidate(rule,view)
+    geometry=role_geometry(rule,view)
+    isnothing(geometry) && return nothing
+    (;source,layout,target,roles,table)=geometry
+    roles==source.roles && return nothing
     delta=(source.dx,source.dy)
     result=translation_masks(view,translation_pixels(roles,table),delta)
     !isnothing(result) && result.fill_color==source.fill_color || return nothing

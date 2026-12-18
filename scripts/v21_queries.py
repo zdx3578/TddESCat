@@ -467,7 +467,7 @@ def matches_effect(probe, effect):
     return False
 
 
-def verify_batch(decision, check, event, prior, response, heads=None, local=None, *, service=None, slot_sources=None):
+def verify_batch(decision, check, event, prior, response, heads=None, local=None, *, service=None, slot_sources=None, receipt=None):
     batch = decision["query_batch"]
     before, action = event["before_ref"], event["action"]
     require(decision["unified_cognition_version"] == 1 and event["completion"] == "confirmed"
@@ -521,6 +521,10 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
                        for f in r["evidence"]["effects"]]
             for key in b["readers"]:
                 reader = readers[key]
+                if "frontier" in reader["probe"]:
+                    from scripts.v21_role_scale import verify_frontier
+                    verify_frontier(row, b, reader, prior, local, receipt, digest)
+                    continue
                 if reader["probe"]["kind"] == "slot_route":
                     from scripts.v21_slot_routes import verify_route
                     verify_route(row, b, reader, batch, prior, slot_sources, local)
@@ -678,7 +682,7 @@ def audit(public, *, prefix=None):
             check_protocol(session, decision)
             service = [] if prefix is not None else None
             statuses = verify_batch(decision, check, event, prior, response, heads, local, service=service,
-                                    slot_sources=slot_sources)
+                                    slot_sources=slot_sources, receipt=receipt)
             outcome = (check.get("public_relation_feedback") or {}).get("public_outcome")
             if outcome:
                 observe_outcome(slot_sources, outcome, event, receipt)

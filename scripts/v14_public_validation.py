@@ -7605,7 +7605,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
     if "query_batch" in decision:
         from scripts.v21_queries import verify_batch
         query_answers = verify_batch(decision, check, event, prior, response, query_heads, query_local,
-                                     slot_sources=slot_sources)
+                                     slot_sources=slot_sources, receipt=receipt)
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
     endpoints = {q["query"]: q for q in endpoint_windows}

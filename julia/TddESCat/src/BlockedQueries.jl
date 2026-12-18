@@ -248,6 +248,8 @@ function query_requires_endpoint(batch,arbitration)
         any(k->batch.readers[k].probe.kind=="endpoint",last(p.subject).readers),arbitration.candidates)
 end
 
+include("FrontierObservation.jl")
+
 function query_experiments!(agenda,obs,decision,meters;endpoint=(),service=nothing,slot_sources=())
     batch=decision.query_batch
     register_slot_routes!(agenda,batch,obs,slot_sources)
@@ -259,9 +261,12 @@ function query_experiments!(agenda,obs,decision,meters;endpoint=(),service=nothi
             1<=id<=5 && id in obs.available_actions || continue
             binding=query_binding!(agenda,obs,decision,meters,row.action,())
             request=(;use="local_effect",batch.level,action=row.action,window="final")
-            if !isempty(endpoint) && binding.reason=="missing_target_producer"
+            if binding.reason=="missing_target_producer"
                 prior=get(agenda.query_heads,semantic_hash(request),nothing)
                 binding=query_endpoint_source!(batch,binding,prior,endpoint,service)
+                if isempty(binding.readers) && !isnothing(prior) && !isnothing(prior.pending_since)
+                    binding=frontier_observation!(batch,binding,prior,agenda.transitions,obs,decision.groups)
+                end
             end
             register_blocked_query!(agenda,batch,request,(owner="relation",),[binding],binding.reason)
         end

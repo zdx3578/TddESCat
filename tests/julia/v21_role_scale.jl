@@ -3,7 +3,7 @@ using Test,TddESCat
 @testset "按枢点和方向重绑成员，颜色与尺度改变后只产生新实验" begin
     T=TddESCat
     function viewof(x,y,n,c;extra=false,missing=false)
-        f=fill(UInt8(4),24,24)
+        local f=fill(UInt8(4),24,24)
         for (dx,dy) in ((0,1),(0,-1),(-1,0))
             for i in 1:n
                 f[y+i*dy,x+i*dx]=c
@@ -27,11 +27,31 @@ using Test,TddESCat
     f=copy(c.frame)
     f[13,15]=2
     @test isnothing(T.translated_role_candidate(rule,T.EndpointView(f,T.public_components(f))))
+    frontier=T.EndpointView(f,T.public_components(f))
+    @test isnothing(T.frontier_observation(rule,c))
+    @test isnothing(T.frontier_observation(rule,viewof(15,17,3,9;missing=true)))
+    r=T.frontier_observation(rule,frontier)
+    @test r.contact==[(14,12,2)]
+    @test length(r.source)==length(r.target)==10
+    p=(;kind="support",r.source,r.target)
+    outcome(g)=T.read_query_probe(p,f,g,(),(),(history=:continuous,))
+    @test outcome(d.frame).excluded==["persistence"]
+    @test outcome(f).excluded==["displacement"]
+    @test outcome(zeros(UInt8,24,24)).status=="neither"
+    @test T.read_query_probe(p,f,d.frame,(),(),(history=:boundary,)).status=="interrupted"
     mem=T.TransitionMemory()
     act=Dict("id"=>1)
     obs=(;levels_completed=0,available_actions=[1])
     T.queue_supports!(mem,a,b,(0,1,"1"),0,(0,0),"e2","e1","c1")
     T.expand_support_transitions!(mem,6)
+    b1=T.query_batch("e3",obs,"context",false)
+    b2=T.query_batch("e4",obs,"context",false)
+    b=(;action=act,readers=String[],producers=String[],reason="missing_target_producer")
+    probe=T.frontier_observation!(b1,b,(tested=Set{String}(),),mem,(;frames=[f]),frontier.groups)
+    @test probe.reads==["e1","e2"] && isempty(probe.producers)
+    @test only(values(b1.readers)).probe.frontier.contact==r.contact
+    prior=(tested=Set([T.query_trial_key(b1.context,probe,b1.readers)]),)
+    @test isempty(T.frontier_observation!(b2,b,prior,mem,(;frames=[f]),frontier.groups).readers)
     trials=T.transition_trials(mem,obs,act,c,"c2";before_ref="e3")
     transfer=only(t for t in trials if !isnothing(t.transfer) && hasproperty(t.transfer,:layout))
     @test !transfer.supported_here && transfer.contrast && Set(transfer.reads)==Set(["e1","e2"])
