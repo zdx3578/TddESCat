@@ -17,14 +17,18 @@ def contrast_program(atom):
             or not all(type(x) is int for x in (dx, dy, member, width, minimum))
             or type(code["positive"]) is not bool or min(width, minimum) < 1):
         raise ValueError("Noncanonical contrast parameter")
+    placement = op in ("landing_offsets", "corridor_offsets")
     if temporal:
         valid = dx == dy == 0 and 1 <= member <= 6 and minimum <= width
+    elif placement:
+        valid = abs(dx) + abs(dy) == 1 and 0 <= member <= 15 and (op == "landing_offsets" or width > 1)
     else:
         valid = (0 <= member <= 15 and (dx or dy)
                  and ((op == "entry_count" and width == 1)
                       or (op == "first_contact" and minimum == 1 and gcd(dx, dy) == 1)))
     expected = dict(name="contrast_" + semantic_digest(code), role="history" if temporal else "support",
-                    unit="command" if temporal else "pixel", version=1, comparison="implies",
+                    unit="command" if temporal else "placement" if placement else "pixel",
+                    version=1, comparison="implies",
                     program=code, clock="command", frame="episode" if temporal else "subject",
                     phase="before", uses=["experiment", "plan", "predict", "verify"])
     if not valid or type(definition["version"]) is not int or definition != expected:
@@ -48,6 +52,24 @@ def read_contrast(atom, frame, support, history):
         if len(cells) != len(support):
             raise ValueError("Unbound or repeated public support")
         dx, dy = code["shift"]
+        if code["op"] in ("landing_offsets", "corridor_offsets"):
+            transverse = [p[1 if dx else 0] for p in cells]
+            radius = max(transverse) - min(transverse)
+            if not radius or width > max(len(frame), len(frame[0])):
+                return None
+            offsets = set(range(-radius, radius + 1))
+            allowed = offsets.copy()
+            steps = [width] if code["op"] == "landing_offsets" else range(1, width + 1)
+            for step in steps:
+                for t in offsets:
+                    target = {(x + dx * step + (0 if dx else t), y + dy * step + (t if dx else 0))
+                              for x, y in cells} - cells
+                    if any(not (0 <= y < len(frame) and 0 <= x < len(frame[y])
+                               and 0 <= frame[y][x] <= 15) for x, y in target):
+                        return None
+                    if any(frame[y][x] == member for x, y in target):
+                        allowed.discard(t)
+            return (len(allowed) >= code["minimum"]) == code["positive"]
         for step in range(1, width + 1):
             entered = {(x + dx * step, y + dy * step) for x, y in cells} - cells
             if any(not (0 <= y < len(frame) and 0 <= x < len(frame[y])) for x, y in entered):

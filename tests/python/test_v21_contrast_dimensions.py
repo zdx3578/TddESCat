@@ -9,7 +9,8 @@ def guard(op="entry_count", shift=(1, 0), member=4, width=1, minimum=1, positive
     code = dict(op=op, shift=list(shift), width=width, minimum=minimum, positive=positive, member=member)
     temporal = op == "command_count"
     definition = dict(name="contrast_" + semantic_digest(code), role="history" if temporal else "support",
-                      unit="command" if temporal else "pixel", version=1, comparison="implies",
+                      unit="command" if temporal else "placement" if op.endswith("_offsets") else "pixel",
+                      version=1, comparison="implies",
                       program=code, clock="command", frame="episode" if temporal else "subject",
                       phase="before", uses=["experiment", "plan", "predict", "verify"])
     return dict(kind="contrast_dimension", definition=definition)
@@ -44,6 +45,24 @@ class Contrast(unittest.TestCase):
                      guard("command_count", shift=(0, 0), member=7), guard(width=False)):
             with self.assertRaises(ValueError):
                 read_contrast(atom, None, None, [])
+
+    def test_placement_across_sections(self):
+        frame = [[0] * 16 for _ in range(10)]
+        frame[4][3] = frame[5][3] = 3
+        frame[4][4] = frame[5][5] = 7
+        support = [(3, 4, 3), (3, 5, 3)]
+
+        def read(op, width, shift=(1, 0)):
+            return read_contrast(guard(op, width=width, member=7, shift=shift), frame, support, [])
+
+        self.assertIs(read("landing_offsets", 1), True)
+        self.assertIs(read("landing_offsets", 2), True)
+        self.assertIs(read("corridor_offsets", 2), False)
+        frame[5][5], frame[4][5] = 0, 7
+        self.assertIs(read("corridor_offsets", 2), True)
+        self.assertIsNone(read("corridor_offsets", 4, (-1, 0)))
+        with self.assertRaises(ValueError):
+            read("landing_offsets", 2, (1, 1))
 
     def test_history_must_end_at_the_frozen_predecessor(self):
         atom = guard("command_count", shift=(0, 0), member=2, width=2)

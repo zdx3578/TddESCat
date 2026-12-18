@@ -1,6 +1,8 @@
 # Programs read a bound pre-intervention support or a settled command suffix.
 # A hypothetical displacement is a spatial parameter, never a claim that a
 # moving object traversed an intermediate cell or that a colour blocks it.
+include("SupportOpenings.jl")
+
 struct ContrastGuard <: MotionPredicate
     op::Symbol
     shift::Pixel
@@ -10,12 +12,15 @@ struct ContrastGuard <: MotionPredicate
     positive::Bool
     function ContrastGuard(op,shift,width,member,minimum,positive)
         temporal=op==:command_count
-        spatial=op in (:entry_count,:first_contact)
+        spatial=op in (:entry_count,:first_contact,:landing_offsets,:corridor_offsets)
         temporal || spatial || throw(ArgumentError("Unknown contrast operation"))
         shift isa Pixel && positive_integer(width) && strict_integer(member) &&
             positive_integer(minimum) && positive isa Bool || throw(ArgumentError("Bad contrast parameters"))
         if temporal
             shift==(0,0) && 1<=member<=6 && minimum<=width || throw(ArgumentError("Bad command suffix"))
+        elseif op in (:landing_offsets,:corridor_offsets)
+            abs(shift[1])+abs(shift[2])==1 && 0<=member<=15 && (op==:landing_offsets || width>1) ||
+                throw(ArgumentError("Bad transverse placement"))
         else
             shift!=(0,0) && 0<=member<=15 && (op==:entry_count ? width==1 :
                 gcd(shift...)==1 && minimum==1) || throw(ArgumentError("Bad spatial probe"))
@@ -27,8 +32,9 @@ end
 function contrast_definition(p::ContrastGuard)
     temporal=p.op==:command_count
     code=(op=String(p.op),shift=p.shift,width=p.width,member=p.member,minimum=p.minimum,positive=p.positive)
+    unit=temporal ? "command" : p.op in (:landing_offsets,:corridor_offsets) ? "placement" : "pixel"
     return DimensionDefinition(Symbol("contrast_"*semantic_hash(code)),temporal ? :history : :support,
-        temporal ? "command" : "pixel";comparison=:implies,program=code,
+        unit;comparison=:implies,program=code,
         frame=temporal ? :episode : :subject,uses=(:predict,:plan,:verify,:experiment))
 end
 predicate_record(p::ContrastGuard)=Dict("kind"=>"contrast_dimension",
@@ -77,6 +83,11 @@ function contrast_measure(p,frame,binding,history)
     end
     cells=contrast_support(frame,binding)
     isnothing(cells) && return nothing
+    if p.op in (:landing_offsets,:corridor_offsets)
+        profile=opening_counts(frame,cells,p.shift,p.width)
+        isnothing(profile) && return nothing
+        return (p.op==:landing_offsets ? profile.landing : profile.corridor)[p.member+1]
+    end
     for k in 1:p.width
         profile=entry_profile(frame,cells,p.shift .* k)
         isnothing(profile) && return nothing
@@ -137,6 +148,7 @@ function discover_contrasts!(emit,rule,rows,chosen,actions,slot,limits)
         reads=sort!(unique([ids;getproperty.(samples,:before_id)]))
         scope=(;rule=rule.id,slot,command=actions[first(group)],phase="before")
         count_work!("contrast_groups")
+        partition=ones(Int,length(samples))
         function accept(p,counts,answers)
             # Restrict the local proof to the actual read domain. Never turn
             # an unobserved cell into an additional label or a negative example.
@@ -148,6 +160,12 @@ function discover_contrasts!(emit,rule,rows,chosen,actions,slot,limits)
             local_order_proof(diagram,"measure","cut").truth==proven &&
                 local_order_proof(diagram,"subject","cut").truth==disproven || return
             proof=local_order_proof(diagram,"cut","outcome")
+            if length(known)==length(samples) && p.op in (:entry_count,:first_contact)
+                classes=Dict{Tuple{Int,Bool},Int}()
+                for i in eachindex(partition)
+                    partition[i]=get!(classes,(partition[i],answers[i]),length(classes)+1)
+                end
+            end
             count_work!("contrast_cuts")
             emit(p,(;scope,ids,reads,known,positive,counts,answers,diagram,proof))
         end
@@ -199,6 +217,7 @@ function discover_contrasts!(emit,rule,rows,chosen,actions,slot,limits)
                 end
             end
         end
+        opening_contrasts!(accept,samples,cells,positive,partition,direction,distance)
         # Never borrow across RESET or ACTION7. Only complete windows are
         # compared. The lag counts preserve multiplicity, unlike suffix sets.
         for width in get(limits,:history_lengths,(1,2,4))
