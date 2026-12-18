@@ -11,7 +11,7 @@ if __name__ == "__main__":
 
 from scripts.check_v13_process import check_command_binding
 from scripts.v14_public_prefix import (
-    check_event_names, expand_effect_question_lists, public_blob, read_public_check, receipt_boundary,
+    check_event_names, expand_effect_question_lists, ordered_event_paths, public_blob, read_public_check, receipt_boundary,
 )
 from scripts.v20_target_audit import context, load, require
 from tests.bench.v14_computation_process import digest as wire_hash
@@ -332,12 +332,27 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
     return statuses
 
 
-def audit(public):
+def prefix_events(public, prefix):
+    """Pin the audit to a previously verified ledger while a live solver keeps appending."""
+    paths = ordered_event_paths(public)[:len(prefix)]
+    require(len(paths) == len(prefix), "Incomplete public prefix")
+    events = []
+    for path, row in zip(paths, prefix, strict=True):
+        event = load(path)
+        require(path.stem == event["event_id"] == row["event"] and event["sequence"] == row["sequence"]
+                and event["response_blob"] == row["response"] and event["command_ref"] == row["command"],
+                "Query audit and window audit disagree on the receipt prefix")
+        events.append(event)
+    return events
+
+
+def audit(public, *, prefix=None):
     session = load(public / "learning/session.json")
     check_protocol(session, configured=1)
-    heads, local, trace = {}, set(), []
+    heads, local, trace, isolated = {}, set(), [], {}
     prior = previous = previous_event = None
-    events = sorted((load(p) for p in (public / "events").glob("*.json")), key=lambda e: e["sequence"])
+    events = (sorted((load(p) for p in (public / "events").glob("*.json")), key=lambda e: e["sequence"])
+              if prefix is None else prefix_events(public, prefix))
     for event in events:
         check_event_names(event)
         ref = event["event_id"]
@@ -359,9 +374,11 @@ def audit(public):
             decision = expand_effect_question_lists(public, decision)
             check = read_public_check(public, name)
             if "query_batch" not in decision:
-                prediction = load(public / "predictions" / name)
+                prediction = load(public / "predictions" / name, event["dispatch"]["prediction_sha256"])
                 raw = "verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions", ())
                 check_protocol(session, decision, raw)
+                if raw:
+                    isolated[ref] = action
                 if not continuous(event, prior, response):
                     heads.clear()
                 local.add(ref)
@@ -384,7 +401,8 @@ def audit(public):
         local.add(ref)
         previous, prior = ref, response
     require(events, "No confirmed events")
-    return dict(actions=len(trace), proposals=sum(r["proposals"] for r in trace),
+    return dict(**({"isolated_dispatches": isolated} if prefix is not None else {}),
+                actions=len(trace), proposals=sum(r["proposals"] for r in trace),
                 selected=sum(r["selected"] for r in trace), changed=sum(r["changed"] for r in trace),
                 results=Counter(q["status"] for r in trace for q in r["answers"]), trace=trace)
 
