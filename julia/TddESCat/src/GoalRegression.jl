@@ -357,7 +357,9 @@ function settle_public_goal_plan!(cursor,note,goal,use,answer,observation;state_
         next_action==continuation || error("Confirmed goal branch changed its continuation command")
     end
     link=(;answer.event,cursor.root_command,cursor.state,goal=goal.definition,answer.scope,answer.status,feedback,next_action)
-    return (;link,cursor=next,preparation=goal)
+    result=(;link,cursor=next,preparation=goal)
+    b=cursor.projection.obligations
+    return isnothing(b) ? result : merge(result,(contact_boundary=semantic_hash(parse_json(JSON.json(b.scope))),))
 end
 
 """Bind exact witnessed commands before any autonomous goal projection.
@@ -409,12 +411,13 @@ function current_public_goal_facts(goal,knowledge,obs,history,state_history,befo
 end
 
 function resume_public_goal(pending,agenda,knowledge,obs,history,decision,coordinates,meters,remaining;
-                            before_ref,observable_successors,explain=false)
+                            before_ref,observable_successors,explain=false,current_goals=())
     hasproperty(pending,:link) || return (offer=nothing,reason=nothing)
     pending.link.event==before_ref || error("Public goal continuation lost its confirming receipt")
     pending.link.status==:supported || return (offer=nothing,reason=string(pending.link.status))
     pending.link.feedback in ("supported","achieved") || return (offer=nothing,reason=pending.link.feedback)
-    goal=pending.preparation
+    goal=current_contact_boundary(pending,current_goals,obs,history,before_ref)
+    isnothing(goal) && return (offer=nothing,reason="goal_action_unavailable")
     if isnothing(pending.cursor)
         pending.link.feedback=="achieved" && pending.link.next_action==goal.outcome_action ||
             return (offer=nothing,reason="goal_action_unavailable")

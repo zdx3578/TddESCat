@@ -252,15 +252,26 @@ function restore_family_policy(model::PlanningModel{S,A,O},solution,roots,goal) 
     return root
 end
 
+function obligation_certificate(node,obligations)
+    isnothing(obligations) && return true
+    rows=obligations.rows
+    all(s->rows[s].maintain===true,node.belief) || return false
+    isnothing(node.action) && return all(s->rows[s].settled===true,node.belief)
+    return all(child->obligation_certificate(child,obligations),values(node.branches))
+end
+
 """Jointly plan across the original projected roots. Measure the need for
 the first observation by solving again with its answers pooled, keeping
 the physical command fixed. Only the unmasked, recertified tree can run."""
-function family_control(model,roots,goal;max_work=10000,deadline=nothing,frontier=())
-    tasks=[(;model,roots=(s,),goal) for s in sort!(collect(roots);by=repr)]
+function family_control(model,roots,goal;max_work=10000,deadline=nothing,frontier=(),obligations=nothing)
+    requirements=isnothing(obligations) ? (;) :
+        (;maintain=s->obligations.rows[s].maintain,settled=s->obligations.rows[s].settled)
+    tasks=[(;model,roots=(s,),goal,requirements...) for s in sort!(collect(roots);by=repr)]
     plan=solve_common_policy(tasks;purpose=:control,mask=_ -> :unobserved,max_work,deadline,frontier)
     plan.status==:solved || return plan
     policy=restore_family_policy(model,plan,roots,goal)
-    isnothing(policy) && return (;status=:uncertified,plan.work,policy,plan.diagnosis)
+    (isnothing(policy) || !obligation_certificate(policy,obligations)) &&
+        return (;status=:uncertified,plan.work,policy=nothing,plan.diagnosis)
     return (;status=:solved,plan.rank,plan.work,plan.complete,plan.front,policy,plan.diagnosis)
 end
 
@@ -281,11 +292,11 @@ end
 
 # Retain the certified incumbent on an equal rank if calibrated weights
 # are available. An incomplete search can never exclude an old solution.
-function joint_goal_policy(model,roots,goal,incumbent;max_work=10000,deadline=nothing,frontier=())
+function joint_goal_policy(model,roots,goal,incumbent;max_work=10000,deadline=nothing,frontier=(),obligations=nothing)
     start=time_ns()
-    joint=family_control(model,roots,goal;max_work,deadline,frontier)
+    joint=family_control(model,roots,goal;max_work,deadline,frontier,obligations)
     old=incumbent.policy
-    valid=!isnothing(old) && finite_policy_certificate(model,old,roots,goal)
+    valid=!isnothing(old) && finite_policy_certificate(model,old,roots,goal) && obligation_certificate(old,obligations)
     rank=isnothing(old) ? nothing : projected_rank(old)
     valid=valid && (isnothing(deadline) || rank<=deadline)
     weighted=any(!isnothing(t.weights) for t in values(model.effects))
@@ -302,6 +313,9 @@ function joint_goal_policy(model,roots,goal,incumbent;max_work=10000,deadline=no
             certified_tree=family_tree(joint.policy)))
     end
     evidence=merge(outcome,(;chosen,elapsed_ns=Int(time_ns()-start)))
+    if !isnothing(obligations)
+        evidence=merge(evidence,(contact_boundary=semantic_hash(parse_json(JSON.json(obligations.scope))),))
+    end
     result=chosen ? merge(incumbent,(;status=joint.rank==0 ? "achieved" : "policy",joint.policy,joint.rank)) :
         valid || isnothing(old) ? incumbent : merge(incumbent,(status="incomplete",policy=nothing,rank=nothing))
     return merge(result,(;work=incumbent.work+joint.work,family=evidence))
@@ -325,6 +339,7 @@ function freeze_family_searches!(record,decision,arb,policy)
     record["family_searches"]=decision.family_searches
     isempty(decision.family_searches) && return
     record["family_diagnosis_version"]=1
+    get(decision,:contact_boundary_version,0)==1 && (record["contact_boundary_version"]=1)
     extra=Dict(k=>v for (k,v) in decision.family_proofs if !haskey(arb.planning_proofs,k))
     isempty(extra) || (record["family_proofs"]=extra)
     for (i,row) in pairs(decision.discovery_obligations)

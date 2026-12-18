@@ -300,6 +300,8 @@ struct ProjectedState
     history::Vector{Int}
 end
 
+include("ContactObligations.jl")
+
 struct ProjectedEdge
     target::Int
     rule::String
@@ -320,7 +322,11 @@ struct GoalProjection
     gaps::Vector{NamedTuple}
     work::Int
     level::Int
+    obligations::Union{Nothing,NamedTuple}
 end
+
+GoalProjection(model,states,edges,roots,census,goals,gaps,work,level) =
+    GoalProjection(model,states,edges,roots,census,goals,gaps,work,level,nothing)
 
 function GoalProjection(model,states,edges,goals,gaps,work,level)
     grouped=Dict(k=>v isa ProjectedEdge ? ProjectedEdge[v] : v for (k,v) in edges)
@@ -616,6 +622,12 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
             goal.condition.kind==:joint_effect_values && get(goal.condition,:phase,nothing)==:final
         parse_json(JSON.json(goal_query_record(goal)))
     end
+    obligations=if goal isa PublicPreparation && goal.condition.kind==:admissible_contact &&
+            !isnothing(root_decision) && hasproperty(root_decision,:family_before) &&
+            get(root_decision,:contact_boundary_version,0)==1 &&
+            get(root_decision,:recursive_discovery_version,0)>=4
+        (;scope=contact_boundary_scope(goal),before=root_decision.family_before,rows=NamedTuple[])
+    end
     initial = ProjectedState(last(obs.frames),sort(obs.available_actions),copy(history))
     states = [initial]
     # States are enqueued once, after exact content and history matching.
@@ -637,8 +649,23 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
         state = states[index]
         current_history=histories[index]
         version=planning_history_version(current_history)
-        facts = projected_goal_relations(goal,(;state.frame,state.history,available_actions=state.actions,state_history=current_history))
-        achieved=index in goals || all(==(proven),facts) && (!require_goal_action || goal.outcome_action["id"] in state.actions)
+        achieved=if isnothing(obligations)
+            facts = projected_goal_relations(goal,(;state.frame,state.history,available_actions=state.actions,state_history=current_history))
+            index in goals || all(==(proven),facts) && (!require_goal_action || goal.outcome_action["id"] in state.actions)
+        else
+            row=contact_boundary_row(goal,obligations.scope,state,obligations.before)
+            push!(obligations.rows,row)
+            if row.maintain!==true
+                # A contradicted premise rules this state out. Missing evidence
+                # is an open frontier and never removes the incoming branch.
+                enabled[index]=Set{ConcreteAction}()
+                row.maintain===false && depths[index]!=prefix_depth && push!(expanded,index)
+                index+=1
+                continue
+            end
+            isnothing(row.settled) && push!(gaps,(state=index,action=nothing,reason="unread_contact_consumer"))
+            row.settled===true
+        end
         if !isnothing(version) && (!achieved || goal_reads_history(goal))
             model_versions[planning_history_dependency(index)]=version
         end
@@ -740,6 +767,11 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
     # Internal role, history and mechanism identities are not observations.
     # Only publicly distinguishable frames and legal menus split a branch.
     roots=projected_roots!(states,enabled,effects,edges,census,model_versions)
+    if !isnothing(obligations)
+        while length(obligations.rows)<length(states)
+            push!(obligations.rows,first(obligations.rows))
+        end
+    end
     observations=Dict(i=>Set([semantic_hash(observable_successor(s.frame,s.actions))]) for (i,s) in pairs(states))
     model = PlanningModel(Set(1:length(states)),enabled,effects,observations,model_versions)
     for state in setdiff(model.states,union(expanded,goals,setdiff(roots,[1])))
@@ -749,12 +781,12 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
         end
         push!(gaps,gap)
     end
-    return GoalProjection(model,states,edges,roots,census,goals,gaps,work,obs.levels_completed)
+    return GoalProjection(model,states,edges,roots,census,goals,gaps,work,obs.levels_completed,obligations)
 end
 
 function projection_frontier(projection)
     return sort!(unique([g.state for g in projection.gaps if g.reason in
-        ("unexpanded_task_frontier","unmodeled_click_domain","unproved_public_history_successor")]))
+        ("unexpanded_task_frontier","unmodeled_click_domain","unproved_public_history_successor","unread_contact_consumer")]))
 end
 
 function projection_inputs(projection;effect_route=false,prefix_depth=nothing)
@@ -776,6 +808,9 @@ function projection_inputs(projection;effect_route=false,prefix_depth=nothing)
         push!(bindings,(;state,action,read...,edges))
     end
     inputs=isnothing(joint_goal) ? (;frontier,views,bindings) : (;frontier,views,bindings,joint_goal)
+    if !isnothing(projection.obligations)
+        inputs=merge(inputs,(contact_boundary=contact_boundary_inputs(projection),))
+    end
     isnothing(prefix_depth) && return inputs
     boundary=sort!([g.state for g in projection.gaps if get(g,:prefix_depth,nothing)==prefix_depth])
     # Subsequent contrast probes target intermediate beliefs of this same
@@ -837,14 +872,15 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
         on_revision=w->record_projection_abstraction_gap!(projection,role_maps,w),
         observation=o->role_maps[o].observation,queries=learned.queries,query_reads=learned.reads)
     if !isnothing(root_decision) && get(root_decision,:recursive_discovery_version,0)>=4 &&
-            (length(projection.roots)>1 || any(t->length(t.states)>1,values(projection.model.effects)))
+            (!isnothing(projection.obligations) || length(projection.roots)>1 || any(t->length(t.states)>1,values(projection.model.effects)))
         solved=joint_goal_policy(projection.model,projection.roots,projection.goals,solved;
-            deadline=prefix_depth,frontier=projection_frontier(projection))
+            deadline=prefix_depth,frontier=projection_frontier(projection),obligations=projection.obligations)
         if hasproperty(root_decision,:family_searches)
             target=hasproperty(goal,:definition) ? goal.definition : semantic_hash(goal_query_record(goal))
             wire=planning_wire(projection.model,projection.roots,projection.goals,
                 projection.work+length(root_decision.ranked)+1)
-            proof=merge(wire,(;projected_inputs=projection_inputs(projection;prefix_depth)))
+            inputs=projection_inputs(projection;prefix_depth)
+            proof=merge(wire,(;projected_inputs=inputs))
             family_task=register_family_search!(root_decision,target,proof,solved.family)
         end
     end
@@ -861,7 +897,7 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
         cursor = GoalCursor(projection,solved.policy,command,minimum(projection.roots),index,sort!(collect(refs)))
     end
     unresolved=any(g->g.reason in ("unexpanded_task_frontier","unmodeled_click_domain",
-        "unproved_public_history_successor","unproved_sequential_interface"),projection.gaps)
+        "unproved_public_history_successor","unread_contact_consumer","unproved_sequential_interface"),projection.gaps)
     status = !certified || isnothing(solved.policy) && unresolved ? "incomplete" : solved.status
     if status=="no_policy_in_scope" && (length(projection.roots)>1 ||
             any(t->length(t.states)>1,values(projection.model.effects)))
@@ -899,7 +935,7 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
     if open_contrasts && status=="incomplete" && certified && isnothing(solved.policy) &&
             any(t->length(t.states)>1,values(projection.model.effects))
         frontier=any(g->g.reason in ("unexpanded_task_frontier","unmodeled_click_domain",
-            "unproved_public_history_successor"),projection.gaps)
+            "unproved_public_history_successor","unread_contact_consumer"),projection.gaps)
         probes=pending_policy_contrasts(projection.model,projection.roots,projection.goals;frontier)
         if !isempty(probes.probes) || !isempty(probes.prepared)
             proof=merge(planning_wire(projection.model,projection.roots,projection.goals,nothing),
@@ -989,6 +1025,10 @@ end
 function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_successor=false,explain=false)
     p = cursor.projection
     node=cursor.node
+    if !isnothing(p.obligations)
+        obligation_certificate(node,p.obligations) && contact_boundary_maintain(p.obligations.scope,last(obs.frames))===true ||
+            return (reason="invalidated_suffix",item=nothing)
+    end
     revalidate_policy(p.model,node,node.belief)=="ready" || return (reason="invalidated_suffix",item=nothing)
     for id in node.belief
         state=p.states[id]
@@ -1091,6 +1131,11 @@ function confirm_goal_step(cursor::GoalCursor, obs, assessment;state_history=not
     invalid(status,kind)=(;status,next=nothing,invalidation=goal_invalidation!(cursor,kind))
     unread=(status="suspended_unobserved_query",next=nothing,invalidation=nothing)
     obs.state=="GAME_OVER" && return invalid("withdrawn_public_transition","condition")
+    if !isnothing(p.obligations)
+        guard=contact_boundary_maintain(p.obligations.scope,last(obs.frames))
+        isnothing(guard) && return unread
+        guard || return invalid("withdrawn_public_transition","condition")
+    end
     rows=collect(projected_rows(p,node))
     frames=filter(r->p.states[r.edge.target].frame==last(obs.frames),rows)
     isempty(frames) && return invalid("withdrawn_after_feedback","relation")

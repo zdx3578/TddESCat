@@ -7,6 +7,7 @@ def replay_tree(nodes, proof, successors):
     if not nodes:
         return None, False
     states, goals = set(proof["states"]), set(proof["goal"])
+    boundary = proof.get("projected_inputs", {}).get("contact_boundary")
     seen, ranks, valid = set(), {}, {}
     for i, node in enumerate(nodes, 1):
         belief, command = frozenset(node["belief"]), node["action"]
@@ -19,6 +20,10 @@ def replay_tree(nodes, proof, successors):
         reads = node["dependencies"]
         ok = all(proof["versions"].get(k) == v for k, v in reads.items())
         ranks[i] = 0 if not edges else 1 + max(ranks[k] for k in edges.values())
+        if boundary is not None:
+            for state in belief:
+                row = boundary["rows"][state - 1]
+                ok &= row["maintain"] is True and (command is not None or row["settled"] is True)
         if command is None:
             valid[i] = ok and belief <= goals
             continue
@@ -116,6 +121,12 @@ def family_ledger(decision, check, event, rows):
             or not {p["family_task"] for p in candidates} <= set(scheduled)
             or direct is not None and direct not in scheduled):
         raise ValueError("Family searches lost a trigger, candidate or projection")
+    if "contact_boundary_version" in decision or any("contact_boundary" in r["family"] for r in rows):
+        contacts = {g["definition"] for g in (decision.get("goal_producers") or {}).get("goals", ())
+                    if g["preparation"]["kind"] == "admissible_contact"}
+        if (type(decision.get("contact_boundary_version")) is not int or decision["contact_boundary_version"] != 1
+                or any(("contact_boundary" in r["family"]) != (r["goal"] in contacts) for r in rows)):
+            raise ValueError("A contact search lost its command-boundary obligations")
     outcomes = []
     for i, row in enumerate(rows, 1):
         task, result = row["task"], row["family"]

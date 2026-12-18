@@ -597,7 +597,7 @@ def discovery_window_report(body, *, checked_answers=None):
     return result
 
 
-def checked_family_control(row, arbitration, decision=None):
+def checked_family_control(row, arbitration, decision=None, *, event=None, receipt=None, samples=None, site_domain=None):
     """Recompute minimax ranks without the runtime's world-tagged graph."""
     from tests.bench.check_real_public import projection_guarantees
 
@@ -614,6 +614,14 @@ def checked_family_control(row, arbitration, decision=None):
     if (result["scope"] != "declared_model" or not 0 <= result["work"] <= 10000
             or type(result["chosen"]) is not bool or result["elapsed_ns"] < 0):
         raise ValueError("Invalid joint planning audit")
+    guarded = "contact_boundary" in proof.get("projected_inputs", {})
+    if guarded != ("contact_boundary" in result):
+        raise ValueError("Changed the contact obligation or its verification scope")
+    if guarded:
+        from scripts.v21_contact_boundary import checked_contact_boundary
+        if not audited or event is None or receipt is None or samples is None:
+            raise ValueError("Unbound contact preparation evidence")
+        checked_contact_boundary(proof, row, event, receipt, samples, site_domain)
     wire = {k: v for k, v in proof.items() if k != "projected_inputs"}
     wire["max_work"] = 10000
     root = frozenset(proof["belief"])
@@ -668,7 +676,7 @@ def checked_family_control(row, arbitration, decision=None):
         raise ValueError("Family policy changed the common command or its masked continuation")
 
 
-def checked_discovery_step(decision, check, event, verified, version, bindings=None, receipt=None, registry=None):
+def checked_discovery_step(decision, check, event, verified, version, bindings=None, receipt=None, registry=None, *, samples=None, site_domain=None):
     """Attribute an opportunity, the chosen command and the paid result separately."""
     from tests.bench.v14_computation_process import digest
 
@@ -731,7 +739,7 @@ def checked_discovery_step(decision, check, event, verified, version, bindings=N
         if role.get("kind") == "family_control":
             if version not in (4, 5, 6):
                 raise ValueError("Unregistered family policy")
-            checked_family_control(role, arb, decision)
+            checked_family_control(role, arb, decision, event=event, receipt=receipt, samples=samples, site_domain=site_domain)
             policies.append(role)
             continue
         if role.get("kind") == "context_gap":

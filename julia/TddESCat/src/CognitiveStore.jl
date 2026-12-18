@@ -778,6 +778,9 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 VisualContinuation((unpack(v) for v in fields)...)
             elseif T===FrontierRoute && length(fields)==5
                 FrontierRoute((unpack(v) for v in fields)...)
+            elseif T===GoalProjection && length(fields)==9
+                # Old snapshots did not carry command-boundary evidence.
+                GoalProjection((unpack(v) for v in fields)...,nothing)
             elseif T===ProjectedEdge && length(fields) in (3,4)
                 ProjectedEdge((unpack(v) for v in fields)...)
             elseif T===OnlineKnowledge && fieldcount(T)-4<=length(fields)<fieldcount(T)

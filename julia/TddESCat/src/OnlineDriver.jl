@@ -445,7 +445,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             decision=merge(decision,(discovery_obligations=NamedTuple[],role_binding_version=role_version))
             if get(session_contract,"family_audit_version",0)==1
                 decision=merge(decision,(family_searches=String[],family_proofs=Dict{String,NamedTuple}(),
-                    family_before=rec.before_ref))
+                    family_before=rec.before_ref,contact_boundary_version=spatial_start_version==4 ? 1 : 0))
             end
         end
         click_sites=click_evidence && 6 in obs.available_actions ?
@@ -525,7 +525,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         effect_offers=effect_preparation_offers(capabilities,goal_pending,decision,obs,rec.before_ref,remaining;
             routes=effect_routes)
         resumed_goal=resume_public_goal(goal_pending,relations,knowledge,obs,history,decision,coordinates,meters,remaining;
-            before_ref=rec.before_ref,observable_successors,explain=bind_public_goals)
+            before_ref=rec.before_ref,observable_successors,explain=bind_public_goals,current_goals=shared_goals)
         query_obligations=NamedTuple[]
         # An empty public goal set cannot supply an offer. Pending and effect
         # offers are appended independently below, including on the first action.

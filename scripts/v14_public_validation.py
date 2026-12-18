@@ -12797,7 +12797,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if action_object_version == 6 and closure_session.get("cognitive_closure_version", 0) < 28:
         raise ValueError("Separated learning evidence requires signed change ledgers")
     spatial_start_version=closure_session.get("spatial_start_version",0)
+    from scripts.v21_contact_boundary import ContactSurveyHistory
     contact_receipts = {}
+    contact_history = ContactSurveyHistory()
     if type(spatial_start_version) is not int or spatial_start_version not in (0,1,2,3,4):
         raise ValueError("Unsupported spatial experiment start protocol")
     visual_preparation_version=closure_session.get("visual_preparation_version",0)
@@ -13000,6 +13002,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         if not action["id"] and frontier_coverage is not None:
             frontier_coverage.previous=None
         if not action["id"]:
+            contact_history.reset()
             query_heads.clear()
             selected_goal_graph = None
             if effect_preparations is not None:
@@ -13683,8 +13686,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             categorizing = discovery_version >= 5 and action_object_version and not closure_session["frozen"]
             if bool(categorizing) != ("action_category" in check):
                 raise ValueError("Action category does not cover exactly the paid learning actions")
+            site_domain = None
+            if spatial_start_version == 4 and not closure_session["frozen"]:
+                site_domain = contact_history.before(event, decision, check, receipt, contact_receipts)
             discovery_step = checked_discovery_step(decision, check, event, verified_questions, discovery_version,
-                                                    context_bindings, receipt, context_registry)
+                                                    context_bindings, receipt, context_registry, samples=contact_receipts,
+                                                    site_domain=site_domain)
             if decision.get("family_audit_version") == 1:
                 from scripts.v19_family_audit import link_reuse
                 link_reuse(discovery_steps, decision, event)
