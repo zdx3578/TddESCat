@@ -53,6 +53,57 @@ end
     @test_throws ArgumentError paths(complete,pairs,["start"])
 end
 
+@testset "V21 撤证后按事件恢复原授权和撤证，不重复入账" begin
+    T=TddESCat
+    action=Dict("id"=>2)
+    function observation(x)
+        frame=zeros(UInt8,3,6)
+        frame[2,x+1]=1
+        T.PublicObservation("g","s",[frame],"NOT_FINISHED",0,1,action,[1,2],false)
+    end
+    before,matched=observation(1),observation(2)
+    role=T.ColorCell[(0,0,0x01)]
+    binding=T.spatial_binding(last(before.frames),role,())
+    target=(;role,orientations=(),binding,destination=(2,1),orientation=nothing,signal=nothing)
+    definition=(;owner=:spatial,context=T.control_use_context(before),action,target,ports=())
+    index=T.DependencyIndex()
+    event(id,prefix,n)=Dict{String,Any}("event_id"=>id,"before_ref"=>prefix,"action"=>action,
+        "completion"=>"confirmed","sequence"=>n,"response_blob"=>"blob-$n")
+    valid=event("validation","prefix",5)
+    counter=event("counterexample","revisit",8)
+    function freeze(row,question,participation=:dispatch)
+        use=T.proposed_control_use(index,definition,["training"])
+        return (;use...,question,participation,before_ref=row["before_ref"],cutoff=row["sequence"]-1,ports=NamedTuple[])
+    end
+    changes=NamedTuple[]
+    groups=Dict("training"=>"A","validation"=>"B","counterexample"=>"C")
+    settle(uses,after,row)=T.settle_control_uses!(index,uses,before,after,row,row["sequence"]-1,groups;
+        learning_changes=changes)
+    validation=[freeze(valid,"main"),freeze(valid,"alias",:accompanying_validation)]
+    issued=settle(validation,matched,valid)
+    grant=issued["main"].admitted
+    @test !isnothing(grant)
+    use=freeze(counter,"later")
+    @test use.grant==grant
+    T.track_reads!(index,"pending",[grant.scope])
+    revoked=settle([use],before,counter)
+    @test revoked["later"].withdrawal.grant==grant.id
+    @test length(changes)==2
+    index=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(index))))
+    generation=index.generation
+    @test settle(reverse(validation),matched,valid)==issued
+    @test settle([use],before,counter)==revoked
+    @test_throws ErrorException settle(validation[1:1],matched,valid)
+    @test_throws ErrorException settle(validation,before,valid)
+    @test_throws ErrorException settle(validation,matched,merge(valid,Dict("response_blob"=>"altered")))
+    @test_throws ErrorException settle([merge(use,(;question="main"))],before,counter)
+    @test_throws ErrorException settle([merge(use,(;grant=merge(grant,(;proof="forged"))))],before,counter)
+    @test_throws ErrorException settle([merge(use,(;grant=nothing))],before,counter)
+    @test index.generation==generation && length(changes)==2
+    @test issubset([grant.scope,grant.id,"pending"],index.invalid)
+    @test isnothing(T.active_control_grant(index,grant.scope))
+end
+
 # Optional offline check. Read only archived public inputs. No new actions,
 # independent votes or synthetic confirmations are produced by this test.
 function archived_spatial_control(T,raw,prior)

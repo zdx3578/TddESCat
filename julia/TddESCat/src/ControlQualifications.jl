@@ -377,7 +377,10 @@ function withdraw_control_use!(index,scope,question,grant,evidence;changes,alias
     # Keep the original authorization for audit. No path may continue to
     # support an explicitly refuted use or any pending plans that depend on it.
     owner=merge(Base.structdiff(entry.origin,(proof_paths=nothing,required_reads=nothing,)),(;grant,withdrawal))
-    isnothing(aliases) || (owner=merge(owner,(;representative=question,aliases)))
+    # A later use may have a different representative and different aliases.
+    # Keep the original audience for replay of the issuing receipt.
+    audience=(;representative=question,aliases=isnothing(aliases) ? nothing : copy(aliases))
+    owner=merge(owner,(;withdrawal_audience=audience))
     register_consumer!(index,scope,owner;
         reads=[entry.reads;evidence.event],watches=entry.watches)
     revalidate_consumers!(index;withdrawn=(scope,grant.id))
@@ -421,6 +424,12 @@ function evaluate_control_use(use,before,after,event,prior_sequence,confirmation
     return (;event=ref,use.scope,use.question,result,ports,status,group=origin,source_outside)
 end
 
+function control_grant_record(use,evidence,event)
+    material=(;scope=use.scope,event=evidence.event,before=use.before_ref,sequence=event["sequence"],group=evidence.group,
+        response=event["response_blob"],proof=response_digest(evidence))
+    return (;material...,id=response_digest(material))
+end
+
 function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=nothing,training=use.training)
     ref=evidence.event
     live=use.grant
@@ -428,20 +437,18 @@ function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=
     admitted=rejection=withdrawal=nothing
     if learn && isnothing(live) && !haskey(index.owners,use.scope) && use.scope ∉ index.invalid &&
             evidence.status==:supported && evidence.source_outside && !isempty(evidence.proof_paths)
-        material=(;scope=use.scope,event=ref,before=use.before_ref,sequence=event["sequence"],group=evidence.group,
-            response=event["response_blob"],proof=response_digest(evidence))
-        admitted=(;material...,id=response_digest(material))
+        admitted=control_grant_record(use,evidence,event)
         owner=(kind=:control_qualification,grant=admitted,withdrawal=nothing,authorization=deepcopy(evidence),
             proof_paths=[copy(p.reads) for p in evidence.proof_paths],
             scene=get(get(d,:context,(;)),:scene,nothing))
-        isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases)))
+        isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases=copy(aliases))))
         register_consumer!(index,use.scope,owner;watches=recheck_watches(d))
         record_learning_change!(changes,ref,"control_qualification",use.question,use.scope,
             :unqualified,:qualified,admitted)
     elseif learn && !haskey(index.owners,use.scope) && evidence.status==:refuted
         rejection=(;event=ref,evidence=response_digest(evidence))
         owner=(kind=:control_qualification,grant=nothing,withdrawal=rejection)
-        isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases)))
+        isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases=copy(aliases))))
         register_consumer!(index,use.scope,owner;reads=[ref;training])
     elseif learn && !isnothing(live) && evidence.status==:refuted && isnothing(index.owners[use.scope].origin.withdrawal)
         withdrawal=withdraw_control_use!(index,use.scope,use.question,live,evidence;changes,aliases)
@@ -591,6 +598,10 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
         previous=isnothing(owner) ? nothing : owner.origin
         ref=event["event_id"]
         replay=!isnothing(previous) && any(r->!isnothing(r) && r.event==ref,(previous.grant,previous.withdrawal))
+        if replay
+            expected=(!isnothing(previous.grant) && previous.grant.event==ref) ? nothing : previous.grant
+            use.grant==expected || error("Control replay changed its original qualification")
+        end
         # A late withdrawal blocks future dispatches. It cannot change what
         # was frozen for an already issued command.
         issued=!isnothing(previous) && previous.grant==use.grant && !isnothing(use.grant)
@@ -617,13 +628,17 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
         evidence=merge(primary.evidence,(;source_outside=outside,proof_paths))
         change=if primary.replay
             previous=primary.previous
-            previous.representative==primary.use.question && previous.aliases==aliases || error("Control aliases changed on recovery")
-            revoke=previous.withdrawal
-            admitted=isnothing(revoke) ? previous.grant : nothing
+            # Reconstruct only the change made by this event. A subsequent
+            # withdrawal stays in force even when replaying the original grant.
+            admitted=!isnothing(previous.grant) && previous.grant.event==evidence.event ? previous.grant : nothing
+            revoke=isnothing(admitted) ? previous.withdrawal : nothing
+            audience=!isnothing(revoke) && !isnothing(previous.grant) ? previous.withdrawal_audience : previous
+            audience.representative==primary.use.question && audience.aliases==aliases ||
+                error("Control aliases changed on recovery")
             if isnothing(admitted)
                 revoke.evidence==response_digest(evidence) || error("Control refutation changed on recovery")
             else
-                admitted.proof==response_digest(evidence) || error("Control grant changed on recovery")
+                admitted==control_grant_record(primary.use,evidence,event) || error("Control grant changed on recovery")
             end
             (;admitted,rejection=isnothing(previous.grant) ? revoke : nothing,
                 withdrawal=isnothing(previous.grant) ? nothing : revoke)
