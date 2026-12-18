@@ -1068,6 +1068,16 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 hasproperty(selected,:receipt_goal) && (policy_note["receipt_goal"]=selected.receipt_goal)
             end
         end
+        # Ranking may defer a confirmed consumer. Its recheck still read
+        # the live survey, motion and progress sources on this dispatch.
+        contact_review=get(resumed_goal,:contact_current,nothing)
+        change=get(resumed_goal,:change,nothing)
+        if hasproperty(change,:contact_boundary)
+            contact_review=change.current
+        end
+        if !isnothing(contact_review)
+            union!(plan_reads,contact_review.scope.sources,contact_review.row.reads)
+        end
         isnothing(live_history) || append!(plan_reads,live_history.reads)
         experiment_sources=get(output_distinctions.sources,action_key(item.action),())
         for source in experiment_sources

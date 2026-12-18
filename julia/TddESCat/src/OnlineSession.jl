@@ -871,8 +871,14 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             confirmed_history_read(relations,resulting.observation,sample.event_id;context) : nothing
     end
     typed_observations=[c.typed_observation for c in query_checks if hasproperty(c,:typed_observation)]
+    contact_binding=if !isnothing(learned_preparation) && learned_preparation.condition.kind==:admissible_contact
+        chosen=get(ticket,:goal_ticket_question,nothing)
+        use=only(c.control_use for c in contracts if hasproperty(c,:control_use) &&
+            (isnothing(chosen) || c.question==chosen))
+        get(use,:contact_binding,nothing)
+    end
     settle_public_goal!(policy_note,item.action,obs,resulting.observation,sample.event_id;
-        state_history=resulting_history,typed_observations,relations)
+        state_history=resulting_history,typed_observations,relations,contact_binding)
     if !isnothing(policy_note) && haskey(policy_note,"effect_route")
         if policy_note["public_goal_feedback"].query_status in (:effect_routed,:effect_prepared)
             goal_pending=next_effect_route(policy_note,ticket.effect_cursor,sample.event_id,resulting.observation)

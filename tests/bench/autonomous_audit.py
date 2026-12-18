@@ -255,6 +255,53 @@ def audit_progress_settlement(plan, settlement, votes, sample, before, result, p
     require(settlement == expected, "progress_holdout_settlement")
 
 
+def recompute_progress_rules(entries, inputs, domain_version, induction):
+    """Derive all minimal progress projections independently of the selected action."""
+    observed = {row["outcome"] == "progress" for row in entries}
+    candidates = []
+    votes = []
+    chosen = []
+    if observed == {False, True}:
+        widths = range(1, len(inputs)+1) if induction else (
+            (1, 2) if domain_version == OBSERVED_CONTACT_DOMAIN else (1,)
+        )
+        for width in widths:
+            for variables in combinations(inputs, width):
+                if any(set(group) <= set(variables) for group in chosen):
+                    continue
+                outcomes = {}
+                for entry in entries:
+                    row = progress_variables(entry["facts"], entry["action"])
+                    instant = tuple(row[key] for key in variables)
+                    outcome = entry["outcome"] == "progress"
+                    if outcomes.setdefault(instant, outcome) != outcome:
+                        break
+                else:
+                    rows = [
+                        [key[0] if width == 1 else list(key), flag]
+                        for key, flag in sorted(outcomes.items())
+                    ]
+                    variable = variables[0] if width == 1 else list(variables)
+                    candidates.append({"variable": variable, "rows": rows})
+                    chosen.append(variables)
+                    votes.append(outcomes.get(tuple(inputs[key] for key in variables)))
+            if candidates and not induction:
+                break
+    body = [[row["variable"], row["rows"]] for row in candidates]
+    if body and domain_version in (
+        CONTACT_DOMAIN,
+        OBSERVED_CONTACT_DOMAIN,
+    ):
+        body = [domain_version, body]
+    model = None
+    if body:
+        model = (
+            "progress-"
+            + sha256(json.dumps(body, separators=(",", ":")).encode()).hexdigest()
+        )
+    return candidates, chosen, votes, model
+
+
 def audit_progress_plan(
     plan,
     samples,
@@ -321,54 +368,13 @@ def audit_progress_plan(
         sources.update(entry["facts"].get("domain_reads", ()))
     require(sources == set(progress["reads"]) <= reads, "progress_reads")
 
-    observed = {row["outcome"] == "progress" for row in entries}
-    candidates = []
     inputs = progress_variables(facts, progress["action"])
-    votes = []
-    chosen = []
-    if observed == {False, True}:
-        widths = range(1, len(inputs)+1) if induction else (
-            (1, 2) if facts.get("domain_version") == OBSERVED_CONTACT_DOMAIN else (1,)
-        )
-        for width in widths:
-            for variables in combinations(inputs, width):
-                if any(set(group) <= set(variables) for group in chosen):
-                    continue
-                outcomes = {}
-                for entry in entries:
-                    row = progress_variables(entry["facts"], entry["action"])
-                    instant = tuple(row[key] for key in variables)
-                    outcome = entry["outcome"] == "progress"
-                    if outcomes.setdefault(instant, outcome) != outcome:
-                        break
-                else:
-                    rows = [
-                        [key[0] if width == 1 else list(key), flag]
-                        for key, flag in sorted(outcomes.items())
-                    ]
-                    variable = variables[0] if width == 1 else list(variables)
-                    candidates.append({"variable": variable, "rows": rows})
-                    chosen.append(variables)
-                    votes.append(outcomes.get(tuple(inputs[key] for key in variables)))
-            if candidates and not induction:
-                break
+    candidates, chosen, votes, model = recompute_progress_rules(entries, inputs, facts.get("domain_version"), induction)
     if induction:
         cases = [dict(event=r["event"], inputs=progress_variables(r["facts"], r["action"]),
                       answer=r["outcome"] == "progress") for r in entries]
         require(progress["induction"] == progress_induction(cases, inputs, chosen), "progress_induction")
     require(progress["rules"] == candidates, "progress_rules")
-    body = [[row["variable"], row["rows"]] for row in candidates]
-    if body and facts.get("domain_version") in (
-        CONTACT_DOMAIN,
-        OBSERVED_CONTACT_DOMAIN,
-    ):
-        body = [facts["domain_version"], body]
-    model = None
-    if body:
-        model = (
-            "progress-"
-            + sha256(json.dumps(body, separators=(",", ":")).encode()).hexdigest()
-        )
     require(progress["model"] == model, "progress_model_identity")
     verdict = "unknown"
     if votes and len(set(votes)) == 1 and votes[0] is not None:

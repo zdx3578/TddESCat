@@ -1029,7 +1029,8 @@ function public_preparation_truth(query,obs;state_history=nothing,typed_observat
     return unknown_truth
 end
 
-function settle_public_goal!(note,action,previous,next,event;state_history=nothing,typed_observations=(),relations=nothing)
+function settle_public_goal!(note,action,previous,next,event;state_history=nothing,typed_observations=(),relations=nothing,
+                             contact_binding=nothing)
     isnothing(note) && return
     goal = get(note,"goal",nothing)
     if goal isa AbstractDict && get(goal,"relation",nothing)=="experimental_effect"
@@ -1080,7 +1081,13 @@ function settle_public_goal!(note,action,previous,next,event;state_history=nothi
             truth=local_window.readable ? public_preparation_truth(query,next;state_history,typed_observations) : unknown_truth
             truth==proven ? :preparation_observed : truth==disproven ? :preparation_absent : :preparation_unknown
         else
-            local_window.readable ? :requires_contact_rebinding : :preparation_unknown
+            if query.kind==:admissible_contact && !isnothing(contact_binding) &&
+                    contact_binding.scope.goal==goal && executed=="regress_public_goal"
+                truth=local_window.readable ? contact_receipt_truth(contact_binding,next) : unknown_truth
+                truth==proven ? :preparation_observed : truth==disproven ? :preparation_absent : :preparation_unknown
+            else
+                local_window.readable ? :requires_contact_rebinding : :preparation_unknown
+            end
         end
     else
         return

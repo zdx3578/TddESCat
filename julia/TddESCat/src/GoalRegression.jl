@@ -231,7 +231,7 @@ function contact_goal_domain(control,spatial,obs)
     floor = visual_floor(spatial)
     isnothing(floor) && return nothing
     progress = fit_progress_relations(control.contact_samples)
-    actions = filter(id->haskey(spatial.offsets,id),obs.available_actions)
+    actions = filter(id->id in 1:5 && haskey(spatial.offsets,id),obs.available_actions)
     return (;control,spatial,actions,facts,fitted,progress,floor)
 end
 
@@ -359,7 +359,7 @@ function settle_public_goal_plan!(cursor,note,goal,use,answer,observation;state_
     link=(;answer.event,cursor.root_command,cursor.state,goal=goal.definition,answer.scope,answer.status,feedback,next_action)
     result=(;link,cursor=next,preparation=goal)
     b=cursor.projection.obligations
-    return isnothing(b) ? result : merge(result,(contact_boundary=semantic_hash(parse_json(JSON.json(b.scope))),))
+    return isnothing(b) ? result : merge(result,(contact_boundary=contact_scope_version(b.scope),))
 end
 
 """Bind exact witnessed commands before any autonomous goal projection.
@@ -417,7 +417,15 @@ function resume_public_goal(pending,agenda,knowledge,obs,history,decision,coordi
     pending.link.status==:supported || return (offer=nothing,reason=string(pending.link.status))
     pending.link.feedback in ("supported","achieved") || return (offer=nothing,reason=pending.link.feedback)
     goal=current_contact_boundary(pending,current_goals,obs,history,before_ref)
-    isnothing(goal) && return (offer=nothing,reason="goal_action_unavailable")
+    if isnothing(goal)
+        rejection=(offer=nothing,reason="goal_action_unavailable")
+        if explain && hasproperty(pending,:contact_boundary)
+            i=findfirst(g->g.definition==pending.preparation.definition,current_goals)
+            current=isnothing(i) ? nothing : contact_input(current_goals[i],obs,before_ref)
+            return merge(rejection,(change=(;event=before_ref,contact_boundary=pending.contact_boundary,current),))
+        end
+        return rejection
+    end
     if isnothing(pending.cursor)
         pending.link.feedback=="achieved" && pending.link.next_action==goal.outcome_action ||
             return (offer=nothing,reason="goal_action_unavailable")
@@ -434,7 +442,11 @@ function resume_public_goal(pending,agenda,knowledge,obs,history,decision,coordi
         offer=offers[selected]
         offer.note["prepared_goal"]=(;pending.link.root_command,previous=before_ref)
         offer.note["event_reads"]=unique([offer.note["event_reads"];before_ref])
-        return (;offer,reason="offer_goal_action")
+        resumed=(;offer,reason="offer_goal_action")
+        if explain && hasproperty(pending,:contact_boundary)
+            return merge(resumed,(contact_current=contact_input(goal,obs,before_ref),))
+        end
+        return resumed
     end
     pending.link.feedback=="supported" && pending.link.next_action==concrete_action(pending.cursor.node.action) ||
         return (offer=nothing,reason="goal_suffix_unavailable")
@@ -458,6 +470,7 @@ function public_goal_recheck(pending,reason,choice,before_ref;review=nothing)
     pending.link.event==before_ref || error("Public goal recheck changed its input receipt")
     record=(;pending.link,reason,selected=(;choice.source,choice.question,choice.action,choice.control,
         qualification=get(choice,:control_use,nothing)))
+    hasproperty(review,:contact_current) && return merge(record,(;review.contact_current))
     hasproperty(review,:change) && return merge(record,(;review.change))
     hasproperty(review,:live) && return merge(record,(;review.live))
     return record
@@ -473,7 +486,17 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
     for goal in goals
         first_offer=length(offers)+1
         state_history=get(decision,:state_history,nothing)
-        facts=current_public_goal_facts(goal,knowledge,obs,history,state_history,before_ref)
+        contact=goal.condition.kind==:admissible_contact && get(decision,:contact_boundary_version,0)==1 &&
+            get(decision,:recursive_discovery_version,0)>=4
+        facts=if contact
+            current=contact_input(goal,obs,before_ref)
+            # A missing read must remain open to a distinguishing experiment.
+            value=isnothing(current) || current.row.maintain!==true || isnothing(current.row.settled) ?
+                unknown_truth : current.row.settled ? proven : disproven
+            (preparation=value,)
+        else
+            current_public_goal_facts(goal,knowledge,obs,history,state_history,before_ref)
+        end
         if all(==(proven),facts)
             index = findfirst(it->it.action == goal.outcome_action,decision.ranked)
             isnothing(index) && continue
@@ -485,13 +508,16 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
             goal.condition.kind==:joint_effect_values && !isnothing(before_ref) && push!(reads,before_ref)
             note = Dict("operation"=>"apply_public_goal_producer","status"=>isempty(counter) && goal.source_level == goal.level ? "ready" : "experimental",
                 "goal"=>goal_query_record(goal),"event_reads"=>reads,"counterexamples"=>relation_ref.(agenda.samples[counter]))
-            push!(offers,(item=merge(decision.ranked[index],(reason="apply_public_goal_producer",)),note=note,cursor=nothing))
+            offer=(item=merge(decision.ranked[index],(reason="apply_public_goal_producer",)),note=note,cursor=nothing)
+            push!(offers,contact ? merge(offer,(preparation=goal,contact_before=before_ref)) : offer)
             continue
         end
         append!(offers,endpoint_preparation_offers(goal,agenda,obs,decision,history))
         remaining>1 || continue
         direct=false
-        for it in decision.ranked
+        # Contact requires a full boundary proof even for a one-command
+        # preparation. A partial preimage cannot replace the live cursor.
+        for it in (contact ? () : decision.ranked)
             witness=projected_preparation(goal,it,history;observation=obs,history_agenda=agenda,memory=knowledge.projections)
             isnothing(witness) && continue
             direct |= witness.control

@@ -13352,6 +13352,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if (spatial_start_version == 4 and not raw_dispatch and not closure_session["frozen"]
                     and check.get("contact_feedback")):
                 checked_contact_receipt(contact_receipts, event, prior, response, check["contact_feedback"], receipt)
+            site_domain = None
+            if spatial_start_version == 4 and not closure_session["frozen"]:
+                site_domain = contact_history.before(event, decision, check, receipt, contact_receipts)
+            contact_evidence = contact_receipts, site_domain
             if visual_preparation_version and not closure_session.get("frozen",False):
                 frontier_experiments=visual_preparation_version>=2
                 continued=checked_visual_continuations(decision,event,previous[0],prior,previous_visual_preparation,
@@ -13433,7 +13437,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
 
                 selected_goal_graph = checked_public_goal_bindings(
                     decision, prediction, event, prior, prior_decision.get("policy") or {}, goal_recheck, selected_goal_graph,
-                    evidence=route_evidence, coverage=frontier_coverage, scope=history_scope, outputs=joint_outputs)
+                    evidence=route_evidence, coverage=frontier_coverage, scope=history_scope, outputs=joint_outputs,
+                    contact_evidence=contact_evidence)
                 verified_goal_bindings = decision["public_goal_bindings"]
             elif ("public_goal_bindings" in decision
                   or any(k in (goal_recheck or {}) for k in ("live", "change"))):
@@ -13618,7 +13623,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if scoped_control_ranking:
                 from scripts.v14_control_qualification import checked_control_ranking
                 ranked_control=checked_control_ranking(decision,check,prediction,event,prior,
-                    receipt=receipt,registry=control_grants,before_typed=before_control_outputs)
+                    receipt=receipt,registry=control_grants,before_typed=before_control_outputs,contact_evidence=contact_evidence)
             if resume_projected_distinctions:
                 projected_continuations.extend(checked_projected_continuations(decision,event,prior,receipt,
                     prepared_experiments,preparation_before,receipt_census=preparation_census))
@@ -13668,6 +13673,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                                      verified_effects.get(row["query_ref"])==row["status"]]
                     params=dict(receipt=receipt,registry=control_grants,groups=control_groups,
                                 before_typed=prior_control_outputs,typed=control_outputs,role_bindings=role_bindings,
+                                contact_evidence=contact_evidence,
                                 frozen=closure_session.get("frozen",False))
                     if arbitration.get("control_use_collection_version",0)>=1:
                         scoped_controls=checked_control_uses(decision,check,prediction,event,prior,response,facts,windows,**params)
@@ -13730,9 +13736,6 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             categorizing = discovery_version >= 5 and action_object_version and not closure_session["frozen"]
             if bool(categorizing) != ("action_category" in check):
                 raise ValueError("Action category does not cover exactly the paid learning actions")
-            site_domain = None
-            if spatial_start_version == 4 and not closure_session["frozen"]:
-                site_domain = contact_history.before(event, decision, check, receipt, contact_receipts)
             discovery_step = checked_discovery_step(decision, check, event, verified_questions, discovery_version,
                                                     context_bindings, receipt, context_registry, samples=contact_receipts,
                                                     site_domain=site_domain)

@@ -91,7 +91,8 @@ def preparation_value(query, raw, action, *, history=None, typed=()):
     return UNKNOWN
 
 
-def goal_result(target,event,prior,response,*,history=None,typed=(),successor_history=None,receipt=None):
+def goal_result(target,event,prior,response,*,history=None,typed=(),successor_history=None,receipt=None,
+                contact_binding=None):
     from scripts.v14_public_validation import receipt_boundary, semantic_digest
     from tests.bench.v14_computation_process import frame_identity
 
@@ -103,6 +104,9 @@ def goal_result(target,event,prior,response,*,history=None,typed=(),successor_hi
     extent=list(map(len,response["frame"][-1]))==list(map(len,prior["frame"][-1]))
     value=preparation_value(target["preparation"],response,event["action"],history=history,typed=typed
                             ) if boundary=="continuous" and extent else UNKNOWN
+    if contact_binding is not None and boundary == "continuous" and extent:
+        from scripts.v21_contact_boundary import contact_receipt_value
+        value = contact_receipt_value(contact_binding, response)
     if step := target.get("successor"):
         if "branches" in step:
             shape, frame = frame_identity(response["frame"][-1])
@@ -115,7 +119,7 @@ def goal_result(target,event,prior,response,*,history=None,typed=(),successor_hi
                 return dict(status=status, preparation=value, successor=None, indices=[], next_action=None, prepares=False)
             selected = matches[0]["successor"]
             result = goal_result(dict(target, successor=selected), event, prior, response, history=history,
-                                 typed=typed, successor_history=successor_history, receipt=receipt)
+                                 typed=typed, successor_history=successor_history, receipt=receipt, contact_binding=contact_binding)
             return dict(result, indices=sorted({i for b in matches for i in b["indices"]}),
                         next_action=selected["next_action"], prepares=selected["prepares"])
         if boundary not in ("continuous", "level_boundary"):
@@ -132,6 +136,9 @@ def goal_result(target,event,prior,response,*,history=None,typed=(),successor_hi
         refuted = (not matches or expected_history is not None and read is not None and version!=expected_history
                    or step["prepares"] and value==REFUTED)
         unread = (expected_history is not None and read is None or step["prepares"] and value!=PROVEN)
+        if "contact_boundary" in target:
+            unread |= value == UNKNOWN
+            refuted |= not step["prepares"] and value == PROVEN
         return dict(status="refuted" if refuted else "unread" if unread else "supported",preparation=value,successor=measured)
     return dict(status={PROVEN:"supported",REFUTED:"refuted",UNKNOWN:"unread"}[value],preparation=value)
 
@@ -696,7 +703,7 @@ def checked_bound_suffix(row, steps, proof, remaining, decision, event, predicti
 
 
 def checked_public_goal_bindings(decision, prediction, event, prior, parent, row, graph,
-                                 *, evidence, coverage, scope, outputs):
+                                 *, evidence, coverage, scope, outputs, contact_evidence=None):
     """Retain only the original graph of the selected preparation until its last live consumer."""
     from tests.bench.v14_policy_evidence import observable_successor
 
@@ -717,6 +724,24 @@ def checked_public_goal_bindings(decision, prediction, event, prior, parent, row
                 raise ValueError("Non-confirmation incorrectly activated a public goal binding")
         elif not graph:
             raise ValueError("Confirmed public goal lost its original projection")
+        elif "contact_boundary" in (row.get("change") or {}):
+            from scripts.v21_contact_boundary import canonical, checked_contact_input
+            change = row["change"]
+            original = graph["projected_inputs"]["contact_boundary"]["scope"]
+            if (row["reason"] != "goal_action_unavailable" or change["event"] != link["event"]
+                    or link["goal"] != original["goal"]["definition"] or change["contact_boundary"] != canonical(original)):
+                raise ValueError("Rejected a contact continuation for another purpose")
+            current = change["current"]
+            if current is None:
+                if link["goal"] in goals:
+                    raise ValueError("Silently dropped the live contact goal")
+            else:
+                ready, _ = checked_contact_input(current, goals[link["goal"]], event, receipt, contact_evidence)
+                if not set(current["scope"]["sources"] + current["row"]["reads"]) <= set(prediction["event_reads"]):
+                    raise ValueError("Rejected a contact without its current reading")
+                if (current["scope"] == original and current["row"]["maintain"] is True
+                        and (link["feedback"] != "achieved" or ready is True)):
+                    raise ValueError("Silently dropped a proven contact continuation")
         elif link["feedback"] == "achieved":
             # The current input is read from all actual output values. This
             # differs from qualifying a future joint terminal, which also
@@ -724,6 +749,15 @@ def checked_public_goal_bindings(decision, prediction, event, prior, parent, row
             typed = [observation for observation, _, _ in outputs.get(link["event"], ())]
             preparation = preparation_value(parent["goal"]["preparation"], prior,
                                             receipt(link["event"])[0]["action"], typed=typed)
+            if parent["goal"]["preparation"]["kind"] == "admissible_contact":
+                from scripts.v21_contact_boundary import checked_contact_input
+                current = row.get("contact_current")
+                ready, _ = checked_contact_input(current, parent["goal"], event, receipt, contact_evidence)
+                if (current["scope"] != graph["projected_inputs"]["contact_boundary"]["scope"]
+                        or not set(current["scope"]["sources"] + current["row"]["reads"]) <= set(prediction["event_reads"])
+                        or ready is not True or current["row"]["maintain"] is not True):
+                    raise ValueError("Changed the preparation at contact consumption")
+                preparation = PROVEN
             failed = goal_counterexamples(event, prior, link["next_action"], coverage, scope, receipt)
             rejected = [r for r in arb["goal_rejections"] if r["continuation"]["previous"] is not None]
             checked_goal_terminal(row, preparation, failed, rejected)
@@ -855,7 +889,8 @@ def control_context(definition, decision, event, previous, prior, receipt):
                 previous=action_key(previous["action"]),history=history)
 
 
-def checked_control_ranking(decision, check, prediction, event, prior, *, receipt, registry, before_typed=()):
+def checked_control_ranking(decision, check, prediction, event, prior, *, receipt, registry, before_typed=(),
+                            contact_evidence=None):
     from scripts.v14_public_validation import spatial_role_binding
     from tests.bench.check_real_public import frozen_history_priority
     from tests.bench.v14_program_process import select_frozen_offer
@@ -887,6 +922,11 @@ def checked_control_ranking(decision, check, prediction, event, prior, *, receip
             identity = [identity,scope]
             state = preparation_value(target["preparation"],prior,previous["action"],
                                       history=context["history"],typed=before_typed)
+            if "contact_boundary" in target:
+                from scripts.v21_contact_boundary import checked_contact_control
+                ready = checked_contact_control(offer.get("contact_binding"), target, offer["action"], event,
+                                                receipt, contact_evidence, reads)
+                state = PROVEN if ready else REFUTED
             expected = PROVEN if target["operation"]=="apply_public_goal_producer" else REFUTED
             if state not in (expected,UNKNOWN):
                 raise ValueError("Public goal candidate changed its required preparation")
@@ -991,7 +1031,7 @@ def checked_control_ranking(decision, check, prediction, event, prior, *, receip
 
 def checked_control_use(decision, check, prediction, event, prior, response, facts, windows, *, receipt,
                         registry, groups, before_typed, typed, role_bindings=None, frozen=False, required=False,
-                        evaluation=None):
+                        evaluation=None, contact_evidence=None):
     from scripts.v14_public_validation import checked_spatial_templates, outside_confirmation_sources
 
     arb=decision.get("task_arbitration") or {}
@@ -1078,6 +1118,15 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
             if not set(reads)<=set(training):
                 raise ValueError("Scoped goal omitted its public successor sources")
             successor_history=((reported or {}).get("result", {}).get("successor") or {}).get("history")
+        contact = use.get("contact_binding")
+        if g["preparation"]["kind"] == "admissible_contact":
+            from scripts.v21_contact_boundary import checked_contact_control
+            ready = checked_contact_control(contact, t, event["action"], event, receipt, contact_evidence, training, g)
+            expected["contact_boundary"] = contact["version"]
+            if grant and choice.get("contact_binding") != contact:
+                raise ValueError("Dispatch changed the ranked contact reading")
+        elif contact is not None:
+            raise ValueError("Contact evidence on a different public goal")
         if (t!=expected
                 or not set(note["event_reads"])<=set(training) or note.get("counterexamples")):
             raise ValueError("Public goal qualification changed its original purpose or sources")
@@ -1085,6 +1134,8 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
         if apply and (t["goal_action"]!=event["action"] or d["ports"]):
             raise ValueError("Public advancement changed its goal action")
         before_value=preparation_value(t["preparation"],prior,previous["action"],history=history,typed=before_typed)
+        if contact is not None:
+            before_value = PROVEN if ready else REFUTED
         if before_value!=(PROVEN if apply else REFUTED):
             if before_value!=UNKNOWN:
                 raise ValueError("Public goal qualification changed its original preparation state")
@@ -1092,7 +1143,13 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
         after_history=history_evidence((check.get("policy") or {}).get("public_goal_feedback",{}).get("history"),
                                        response,ref,receipt)
         result=goal_result(t,event,prior,response,history=after_history,typed=typed,
-                           successor_history=successor_history,receipt=receipt)
+                           successor_history=successor_history,receipt=receipt,contact_binding=contact)
+        if contact is not None and not apply and (evaluation is None or use["participation"] == "dispatch"):
+            answer = (check.get("policy") or {}).get("public_goal_feedback") or {}
+            status = {PROVEN: "preparation_observed", REFUTED: "preparation_absent", UNKNOWN: "preparation_unknown"}
+            if (answer.get("scope") != t["goal"] or answer.get("event") != ref
+                    or answer.get("action") != event["action"] or answer.get("query_status") != status[result["preparation"]]):
+                raise ValueError("Changed the observed contact preparation")
     elif d["owner"]=="relation":
         role=(role_bindings or {}).get(c["question"])
         if role is None or role["scope"]!=t["binding"] or d["ports"]:
@@ -1249,7 +1306,7 @@ def retire_object_controls(registry, unit):
 
 
 def checked_control_uses(decision, check, prediction, event, prior, response, facts, windows, *, receipt,
-                         registry, groups, before_typed, typed, role_bindings=None, frozen=False):
+                         registry, groups, before_typed, typed, role_bindings=None, frozen=False, contact_evidence=None):
     from scripts.v14_effect_alternatives import ConfirmationGroups, outside_confirmation_sources
 
     arbitration=decision["task_arbitration"]
@@ -1270,7 +1327,7 @@ def checked_control_uses(decision, check, prediction, event, prior, response, fa
         use=c["control_use"]
         evaluated=checked_control_use(decision,check,prediction,event,prior,response,facts,windows,receipt=receipt,
             registry=registry,groups=groups,before_typed=before_typed,typed=typed,role_bindings=role_bindings,
-            frozen=frozen,evaluation=(c,row))
+            frozen=frozen,evaluation=(c,row),contact_evidence=contact_evidence)
         scopes.setdefault(use["scope"],[]).append((use,evaluated,row))
     pending, results={},{}
     ref=event["event_id"]

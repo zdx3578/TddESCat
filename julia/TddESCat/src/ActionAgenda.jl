@@ -851,6 +851,12 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         root=get(g,:root_consequence,nothing)
         add(:public_goal,g.item.action,g.item.reason,use;identity,
             control,contrast=validation || g.note["status"] == "experimental",measure=isnothing(root) ? nothing : root.domain)
+        if hasproperty(scoped,:contact_binding) && (!isnothing(scoped.grant) || !isnothing(refutation))
+            # Ranking can rely on an old grant even when another action wins.
+            # Preserve the current contact reading for independent replay.
+            union!(control_rank_reads,scoped.contact_binding.reads)
+            proposals[end]=merge(last(proposals),(;scoped.contact_binding))
+        end
         bind_control_use(scoped,refutation;item=g.item,origin=g.note)
         hasproperty(g,:family_task) && (proposals[end]=merge(last(proposals),(;g.family_task,)))
         hasproperty(g,:capability) && (proposals[end]=merge(last(proposals),(;g.capability)))

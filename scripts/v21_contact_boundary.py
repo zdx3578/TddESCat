@@ -4,7 +4,7 @@ from hashlib import sha256
 
 from tests.bench.autonomous_audit import (
     OBSERVED_CONTACT_DOMAIN, SiteDomain, audit_contact_plan, audit_progress_plan, audit_progress_sample,
-    audit_site_facts, decode_value,
+    audit_site_facts, decode_value, progress_variables, recompute_progress_rules,
 )
 from tests.bench.v14_computation_process import canonical
 
@@ -29,6 +29,11 @@ class ContactSurveyHistory:
         self.pending.append((event["before_ref"], decision.get("site_surveys", ())))
         requested = any(isinstance(r.get("family"), dict) and "contact_boundary" in r["family"]
                         for r in decision.get("discovery_obligations") or ())
+        review = decision.get("public_goal_recheck") or {}
+        requested |= ("contact_current" in review or "contact_boundary" in (review.get("change") or {})
+                      or any("contact_binding" in (c.get("control_use") or {})
+                             for c in decision.get("question_contracts", ()))
+                      or any("contact_binding" in c for c in (decision.get("task_arbitration") or {}).get("candidates", ())))
         if requested:
             for entry in self.pending:
                 if entry is None:
@@ -164,23 +169,18 @@ def boundary_settlement(scope, view, frame, row, before, training, receipts):
     return expected
 
 
-def checked_contact_boundary(proof, search, event, receipt, samples, site_domain):
+def contact_sources(scope, before, receipt, samples, site_domain):
     from scripts.v14_public_validation import checked_spatial_templates
 
-    inputs = proof["projected_inputs"]
-    evidence = inputs["contact_boundary"]
-    before = evidence["before"]
-    scope = evidence["scope"]
     goal = scope["goal"]
-    require(before == event["before_ref"] and search["family"]["contact_boundary"] == canonical(scope)
-            and scope["phase"] == "command_boundary" and type(scope["version"]) is int and scope["version"] == 1
+    require(scope["phase"] == "command_boundary" and type(scope["version"]) is int and scope["version"] == 1
             and scope["domain"] == OBSERVED_CONTACT_DOMAIN and goal["preparation"]["kind"] == "admissible_contact",
             "wrong purpose, phase or proof")
     previous, prior = receipt(before)
     expected = canonical([goal["level"], goal["source_level"], sorted(prior["available_actions"]),
                           goal["goal_action"], goal["preparation"], sorted(goal["reads"])])
     require(goal["relation"] == "public_advancement" and goal["outcome_query"] == "level_increased_or_win"
-            and expected == goal["definition"] == search["goal"] and goal["level"] == prior["levels_completed"]
+            and expected == goal["definition"] and goal["level"] == prior["levels_completed"]
             and goal["source_level"] == goal["level"] and goal["goal_action"]["id"] in prior["available_actions"]
             and goal["preparation"]["targets"] == [p for p, _ in scope["sites"]], "changed learned goal")
     sources = {ref: receipt(ref) for ref in scope["sources"]}
@@ -200,6 +200,17 @@ def checked_contact_boundary(proof, search, event, receipt, samples, site_domain
     audit_site_facts(dict(remaining=scope["sites"], domain_version=scope["domain"], domain_reads=scope["domain_reads"]),
                      receipts, goal["level"], role=scope["role"], domain=site_domain.remaining(),
                      domain_reads=site_domain.reads(), domain_version=site_domain.version)
+    return previous, prior, training, receipts
+
+
+def checked_contact_boundary(proof, search, event, receipt, samples, site_domain):
+    inputs = proof["projected_inputs"]
+    evidence = inputs["contact_boundary"]
+    before = evidence["before"]
+    scope = evidence["scope"]
+    require(before == event["before_ref"] and search["family"]["contact_boundary"] == canonical(scope)
+            and scope["goal"]["definition"] == search["goal"], "wrong purpose, phase or proof")
+    previous, prior, training, receipts = contact_sources(scope, before, receipt, samples, site_domain)
     rows = evidence["rows"]
     views = inputs["views"]
     enabled = {r["state"]: r["actions"] for r in proof["enabled"]}
@@ -223,3 +234,97 @@ def checked_contact_boundary(proof, search, event, receipt, samples, site_domain
         if row["maintain"] is None or done is None:
             require(view["id"] in inputs["frontier"], "closed a missing maintenance read")
     require(sorted(proof["goal"]) == goals, "terminal set omitted or invented a consumer")
+
+
+def checked_contact_input(binding, goal, event, receipt, evidence):
+    """Read the pre-command prefix, excluding the response and any later survey."""
+    require(binding and evidence and binding["before"] == event["before_ref"]
+            and binding["scope"]["goal"] == goal, "lost the current preparation")
+    before, scope = binding["before"], binding["scope"]
+    previous, prior, training, receipts = contact_sources(scope, before, receipt, *evidence)
+
+    # A nonterminal preparation can have no candidate plan yet. Derive the
+    # rule from the full prefix even then, before trusting a model identity.
+    entries = [s for s in training.values() if s["outcome"] in ("entered", "progress")
+               and [s["point"], s["site"]] in s["facts"]["remaining"]
+               and s["facts"]["domain_version"] == scope["domain"] and s["action"] in range(1, 6)]
+    sources = set(scope["domain_reads"])
+    for sample in entries:
+        sources.update((sample["before"], sample["event"]))
+        sources.update(sample["facts"]["domain_reads"])
+        sources.update(site["event"] for _, site in sample["facts"]["remaining"])
+    action = goal["goal_action"]["id"]
+    facts = dict(previous_action=previous["action"]["id"], remaining=scope["sites"],
+                 domain_version=scope["domain"], domain_reads=scope["domain_reads"])
+    inputs = progress_variables(facts, action)
+    _, _, _, model = recompute_progress_rules(entries, inputs, scope["domain"], True)
+    require(model and model == scope["model"] == goal["preparation"]["model"] and action in range(1, 6)
+            and sources == set(goal["reads"]), "unproved progress rule or training evidence")
+
+    def settle(view, frame, row):
+        for ref in row["reads"]:
+            source, raw = receipt(ref)
+            require(source["sequence"] <= previous["sequence"], "consumer read a later receipt")
+            receipts[ref] = raw
+        value = boundary_settlement(scope, view, frame, row, before, training, receipts)
+        require(row["settled"] is value, "changed settlement")
+        return value
+
+    root = dict(actions=sorted(prior["available_actions"]), history=[previous["action"]["id"]])
+    ready = settle(root, prior["frame"][-1], binding["row"])
+    return ready, settle
+
+
+def checked_contact_control(binding, target, action, event, receipt, evidence, reads, goal=None):
+    """Recompute even unchosen branches before crediting a qualification."""
+    require(binding is not None and target.get("contact_boundary") == binding["version"] == canonical(binding["scope"]),
+            "changed consumer definition")
+    goal = binding["scope"]["goal"] if goal is None else goal
+    require(goal["definition"] == target["goal"] and goal["preparation"] == target["preparation"]
+            and goal["goal_action"] == target["goal_action"], "different consumer")
+    ready, settle = checked_contact_input(binding, goal, event, receipt, evidence)
+    apply = target["operation"] == "apply_public_goal_producer"
+    require(binding["row"]["maintain"] is True and ready is apply and
+            (action == target["goal_action"] and "successor" not in target if apply else
+             target["operation"] == "regress_public_goal" and "successor" in target),
+            "unproved current preparation")
+    expected = {}
+    if not apply:
+        first = target["successor"]
+        branches = [r["successor"] for r in first["branches"]] if "branches" in first else [first]
+        require(branches, "empty projected command")
+        for step in branches:
+            key = step["frame"], tuple(step["shape"]), tuple(step["actions"]), step["level"]
+            require(expected.setdefault(key, step) == step and
+                    (not step["prepares"] or step["next_action"] == goal["goal_action"]),
+                    "changed projected consumer")
+    sources = set(binding["scope"]["sources"] + binding["row"]["reads"])
+    require({k[0] for k in expected} == binding["pixels"].keys(), "unexpected projected frames")
+    for view in binding["rows"]:
+        key = view["frame"], tuple(view["shape"]), tuple(view["actions"]), view["level"]
+        require(key in expected and view["level"] == goal["level"], "unknown or duplicate successor")
+        step = expected.pop(key)
+        frame = read_frame(view, binding["pixels"])
+        row = view["row"]
+        sources.update(row["reads"])
+        result = settle(dict(view, history=[action["id"]]), frame, row)
+        require(row["maintain"] is True and type(result) is bool and result is step["prepares"],
+                "unbound projected consumer")
+    require(not expected and sorted(sources) == binding["reads"] and sources <= set(reads),
+            "missing consumer branch or source")
+    return ready
+
+
+def contact_receipt_value(binding, response):
+    """Read only the view whose exact pixels and public command menu were observed."""
+    from tests.bench.v14_computation_process import frame_identity
+    from tests.bench.v14_preimage_evidence import PROVEN, REFUTED, UNKNOWN
+
+    frame = response["frame"][-1]
+    shape, key = frame_identity(frame)
+    rows = [v["row"] for v in binding["rows"] if v["shape"] == shape and v["frame"] == key
+            and v["actions"] == sorted(response["available_actions"]) and v["level"] == response["levels_completed"]]
+    if (len(rows) != 1 or response["state"] != "NOT_FINISHED" or
+            boundary_maintenance(binding["scope"], frame) is not True):
+        return UNKNOWN
+    return PROVEN if rows[0]["settled"] is True else REFUTED if rows[0]["settled"] is False else UNKNOWN

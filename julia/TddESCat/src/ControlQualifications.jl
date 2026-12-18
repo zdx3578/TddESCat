@@ -127,9 +127,24 @@ function goal_control_use(index,offer,obs;state_history=nothing,typed_observatio
     action["id"] in obs.available_actions || return nothing
     preparation=g["preparation"]
     read_preparation()=public_preparation_truth(preparation,obs;state_history,typed_observations)
-    ready=isnothing(preparations) ? read_preparation() : get!(read_preparation,preparations,response_digest(preparation))
+    binding=preparation.kind==:admissible_contact ? contact_control_binding(offer,obs) : nothing
+    ready=if preparation.kind==:admissible_contact
+        (isnothing(binding) || !isdisjoint(binding.reads,index.invalid)) && return nothing
+        binding.row.settled ? proven : disproven
+    else
+        isnothing(preparations) ? read_preparation() : get!(read_preparation,preparations,response_digest(preparation))
+    end
     training=String[note["event_reads"]...]
     target=(;goal=g["definition"],operation=op,preparation,goal_action=g["goal_action"])
+    if !isnothing(binding)
+        target=merge(target,(contact_boundary=binding.version,))
+        append!(training,binding.reads)
+    end
+    function qualify(definition)
+        use=proposed_control_use(index,definition,training)
+        (isnothing(binding) || isnothing(use)) && return use
+        return merge(use,(contact_binding=binding,))
+    end
     # A common plan declares the disjunction of its visible branches.
     # Bind every required port now, but only judge those for the public
     # successor actually observed. Other outcomes are not counterexamples.
@@ -164,7 +179,7 @@ function goal_control_use(index,offer,obs;state_history=nothing,typed_observatio
         isempty(branches) && return nothing
         target=merge(target,(;successor=(;branches)))
         definition=(owner=:public_goal,context=isnothing(context) ? control_use_context(obs,state_history) : context,action,target,ports)
-        return proposed_control_use(index,definition,training)
+        return qualify(definition)
     end
     ports=if op=="apply_public_goal_producer"
         ready==proven && action==g["goal_action"] || return nothing
@@ -206,7 +221,7 @@ function goal_control_use(index,offer,obs;state_history=nothing,typed_observatio
         target=merge(target,(;successor))
     end
     definition=(owner=:public_goal,context=isnothing(context) ? control_use_context(obs,state_history) : context,action,target,ports)
-    return proposed_control_use(index,definition,training)
+    return qualify(definition)
 end
 
 function control_use_summary(use)
@@ -220,6 +235,10 @@ function freeze_control_use(use,choice,item,before_ref,cutoff,relation_task;stri
     definition.owner==choice.source && definition.action==choice.action==item.action &&
         use.scope==response_digest(definition) && choice.control==!isnothing(use.grant) ||
         error("Control qualification changed its original use")
+    if !contact_control_current(use,before_ref)
+        strict && error("Contact control changed its original boundary")
+        return nothing
+    end
     if hasproperty(definition.target,:successor) && !projected_goal_use_matches(item,definition.target.successor)
         strict && error("Goal control changed the frozen public successor")
         return nothing
@@ -292,7 +311,7 @@ function control_spatial_result(target,before,after)
     return (;status,final,signal)
 end
 
-function control_goal_result(target,before,after;state_history,typed_observations)
+function control_goal_result(target,before,after;state_history,typed_observations,contact_binding=nothing)
     boundary=receipt_query_boundary(before,after)
     if target.operation=="apply_public_goal_producer"
         readable=boundary.reason in (:continuous,:level_boundary)
@@ -300,7 +319,13 @@ function control_goal_result(target,before,after;state_history,typed_observation
         return (;status=isnothing(outcome) ? :unread : outcome ? :supported : :refuted,advanced=outcome)
     end
     access=query_window(boundary,:final,-1;global_extent=true)
-    truth=access.readable ? public_preparation_truth(target.preparation,after;state_history,typed_observations) : unknown_truth
+    truth=if !access.readable
+        unknown_truth
+    elseif hasproperty(target,:contact_boundary)
+        contact_receipt_truth(contact_binding,after)
+    else
+        public_preparation_truth(target.preparation,after;state_history,typed_observations)
+    end
     if hasproperty(target,:successor)
         expected=target.successor
         if hasproperty(expected,:branches)
@@ -317,7 +342,7 @@ function control_goal_result(target,before,after;state_history,typed_observation
             length(goals)==1 || return (;status=:unread,preparation=truth,successor=nothing,
                 indices=Int[],next_action=nothing,prepares=false)
             step=only(goals)
-            result=control_goal_result(merge(target,(;successor=step)),before,after;state_history,typed_observations)
+            result=control_goal_result(merge(target,(;successor=step)),before,after;state_history,typed_observations,contact_binding)
             return merge(result,(;indices=sort!(unique!([i for b in selected for i in b.indices])),step.next_action,step.prepares))
         end
         boundary.reason in (:continuous,:level_boundary) ||
@@ -333,6 +358,10 @@ function control_goal_result(target,before,after;state_history,typed_observation
         refuted=!matched || needs_history && !isnothing(history) && planning_history_version(cell)!=expected.history_version ||
             expected.prepares && truth==disproven
         unread=needs_history && isnothing(history) || expected.prepares && truth!=proven
+        if hasproperty(target,:contact_boundary)
+            unread |= truth==unknown_truth
+            refuted |= !expected.prepares && truth==proven
+        end
         return (;status=refuted ? :refuted : unread ? :unread : :supported,preparation=truth,successor=measured)
     end
     return (;status=truth==proven ? :supported : truth==disproven ? :refuted : :unread,preparation=truth)
@@ -405,7 +434,7 @@ function evaluate_control_use(use,before,after,event,prior_sequence,confirmation
     d=use.definition
     ref=event["event_id"]
     use.before_ref==event["before_ref"] && use.cutoff==prior_sequence<event["sequence"] &&
-        d.action==event["action"]==after.action && use.scope==response_digest(d) &&
+        d.action==event["action"]==after.action && use.scope==response_digest(d) && contact_control_current(use,use.before_ref) &&
         d.context==control_use_context(before,isnothing(d.context.history) ? nothing : before_history) &&
         event["completion"]=="confirmed" || error("Control qualification requires the original confirmed dispatch")
     result=if d.owner==:spatial
@@ -415,7 +444,8 @@ function evaluate_control_use(use,before,after,event,prior_sequence,confirmation
         answer.event==ref || error("Role control received a different intervention")
         role_control_result(d.target,answer)
     else
-        control_goal_result(d.target,before,after;state_history,typed_observations)
+        control_goal_result(d.target,before,after;state_history,typed_observations,
+            contact_binding=get(use,:contact_binding,nothing))
     end
     ports=if hasproperty(get(d.target,:successor,nothing),:branches)
         readings=NamedTuple[]
