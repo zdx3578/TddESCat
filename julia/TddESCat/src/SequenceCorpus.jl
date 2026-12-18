@@ -689,7 +689,7 @@ function sequence_evidence(before,after,result;prior=nothing)
 end
 
 function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffects}(),
-        close_revisits=false, include_open=true)
+        close_revisits=false, include_open=true, context_records=nothing)
     partitions = []
     obligations = Dict{String,Any}[]
     boundaries = Dict{String,Any}[]
@@ -703,7 +703,11 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
         append!(boundaries,chained.boundaries)
         residual_sources = Dict{Pixel,Set{String}}()
         phase_sources = Dict{Pixel,Set{Tuple{String,Int}}}()
-        previous = prior = nothing
+        previous = nothing
+        # A cohort can start mid-episode. Preserve the first interface's
+        # temporal context without adding an extra effect to the training set.
+        prior = isnothing(context_records) || isempty(events) ? nothing :
+            get(context_records,first(events).event["before_ref"],nothing)
         for segment in chained.segments
             ready = []
             for (before,after) in segment
@@ -759,12 +763,14 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
                     push!(values,value)
                 end
                 if !isempty(ready)
-                    prior = last(ready).result
-                    if isnothing(shared_sequence_ports(prior,result,command))
+                    # The last accepted effect owns ports. Timing always reads
+                    # the previous public receipt, even across a partition.
+                    prior_effect = last(ready).result
+                    if isnothing(shared_sequence_ports(prior_effect,result,command))
                         push!(partitions,ready)
                         ready = []
                         push!(obligations,merge(raw,Dict("reason"=>"ambiguous_shared_role",
-                            "dependency_event"=>prior.event_id,"dependency_events"=>[prior.event_id])))
+                            "dependency_event"=>prior_effect.event_id,"dependency_events"=>[prior_effect.event_id])))
                     end
                 end
                 push!(ready,(; before,after,result,raw,command))

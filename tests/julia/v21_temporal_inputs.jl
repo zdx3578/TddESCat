@@ -1,5 +1,32 @@
 using Test, TddESCat
 
+@testset "三个以上连续可组合的效果仍从公开回执读取前一动作" begin
+    T=TddESCat
+    records=map(0:4) do i
+        frame=zeros(UInt8,12,20)
+        frame[4:5,3+2i:4+2i].=0x03
+        action=Dict("id"=>(0,1,2,3,1)[i+1])
+        observation=T.PublicObservation("temporal","guid",[frame],"NOT_FINISHED",0,2,action,[1,2,3],false)
+        event=Dict("event_id"=>"e$i","before_ref"=>i==0 ? nothing : "e$(i-1)","action"=>action,
+            "response_blob"=>"blob-$i","sequence"=>i+1)
+        (;event,observation)
+    end
+    corpus=T.compile_sequence_corpus([records];close_revisits=true)
+    steps=only(corpus.scopes)["steps"]
+    @test [s["event_ref"] for s in steps]==["e1","e2","e3","e4"]
+    @test [s["interface_observation"]["previous_action"] for s in steps]==Any[nothing,1,2,3]
+    @test [s["interface_reads"] for s in steps]==[["e0"],["e1"],["e2"],["e3"]]
+    # A sliced training cohort and a replay of that cohort from full
+    # receipts must agree, without expanding the interval to include e2.
+    context_records=Dict(r.event["event_id"]=>r for r in records)
+    cropped=T.compile_sequence_corpus([records[3:end]];context_records)
+    @test cropped.confirmed_program_actions==2
+    @test only(cropped.scopes)["steps"]==steps[3:4]
+    context_records["e1"]=records[1]
+    wrong=T.compile_sequence_corpus([records[3:end]];context_records)
+    @test isnothing(only(wrong.scopes)["steps"][1]["interface_observation"]["previous_action"])
+end
+
 @testset "程序接口与响应电路只读同段前驱，覆盖记录与因果条件分开" begin
     T=TddESCat
     frame=zeros(UInt8,5,5)

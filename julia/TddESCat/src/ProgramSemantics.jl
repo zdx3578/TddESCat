@@ -363,7 +363,7 @@ function next_program_corpus(complete,events,observations,submitted,learned)
             rows = complete.scopes[index]["steps"][lo:hi]
             push!(episodes,[by_ref[first(rows)["before_ref"]];[by_ref[row["event_ref"]] for row in rows]])
         end
-        corpus = compile_sequence_corpus(episodes;observations)
+        corpus = compile_sequence_corpus(episodes;observations,context_records=by_ref)
         isempty(corpus.programs) && continue
         program_corpus_key(corpus) in submitted && continue
         return merge(corpus,(cohort=key,))
