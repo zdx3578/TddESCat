@@ -16,6 +16,36 @@ def scope(comparison, members, *, name="axis", **definition):
 
 
 class DirectedOrder(unittest.TestCase):
+    def test_only_the_continuous_command_suffix_is_an_association_input(self):
+        from tests.bench.v14_program_process import _checked_order_value
+
+        def history(action, previous, version=2, schema=5):
+            value = scope("prefix", previous, name="time", role="history", unit="command", version=version)
+            value["domain"] = f"public-association/v1/{action}/time"
+            return _checked_order_value(value, schema, True)
+
+        self.assertEqual(history(1, [3, 3])[0], "time")
+        self.assertEqual(history(7, [])[0], "time")
+        self.assertEqual(history(2, [0, 1, 7], version=1, schema=4)[0], "time")
+        for action, previous in ((1, [1, 7, 2]), (2, [0, 1]), (7, [3])):
+            with self.assertRaisesRegex(ValueError, "isolated"):
+                history(action, previous)
+        with self.assertRaisesRegex(ValueError, "definition"):
+            history(1, [2], version=1)
+
+    def test_original_history_excludes_plausible_but_unobserved_commands(self):
+        from tests.bench.v21_order_replay import check_prefixes
+
+        timeline = {"e": (2, ["1", "3"])}
+        value = dict(axis="time", domain="public-association/v1/2/time", known=["1", "3"], possible=["1", "3"])
+        row = dict(bindings=dict(event="e"), value=value)
+        info = dict(order_schema=5, input=dict(contents=dict(rows=[row])))
+        self.assertEqual(check_prefixes(info, timeline), {"e"})
+        for changed in (["3", "1"], ["2", "1", "3"], ["3"]):
+            value.update(known=changed, possible=changed)
+            with self.assertRaisesRegex(ValueError, "suffix"):
+                check_prefixes(info, timeline)
+
     def test_definition_and_domain_are_part_of_the_comparison(self):
         left = scope("subset", [0])
         right = scope("subset", [0, 1])

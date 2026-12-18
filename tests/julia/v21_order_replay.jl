@@ -14,6 +14,10 @@ function main_orders(public,out)
     chosen=T.AssociationExample[]
     for i in 2:length(entries)
         entry,prev=entries[i],entries[i-1]
+        if entry.observation.action["id"]==0
+            T.append_command_history!(history,prev,entry)
+            continue
+        end
         sample=T.motion_example(prev,entry;history)
         effects=T.observed_effects(prev,entry)
         supports=unique([e.before for e in effects.effects if !isempty(e.before)])
@@ -27,7 +31,7 @@ function main_orders(public,out)
             T.index_association!(idx,ex)
             push!(chosen,ex)
         end
-        push!(history,sample.action)
+        T.append_command_history!(history,prev,entry)
     end
     for g in keys(idx.orders.domains)
         T.close_order_domain!(idx.orders,g...)

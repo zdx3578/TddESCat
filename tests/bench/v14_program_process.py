@@ -1727,6 +1727,8 @@ _PROGRAM_FIELDS = {"program", "clock", "frame", "phase", "uses"}
 def _builtin_order(axis, schema):
     role, unit, comparison = _ORDER_VIEWS[axis]
     version = min(schema, 2) if axis == "mechanism" else 1
+    if axis == "time" and schema >= 5:
+        version = 2
     if axis == "mechanism" and schema == 1:
         comparison = "simulates"
     return dict(name=axis, role=role, unit=unit, version=version, comparison=comparison)
@@ -2022,6 +2024,9 @@ def _checked_order_value(value, schema, signed):
                and (axis == "time" or sorted(set(bound)) == bound), "Unordered or repeated association members")
         for atom in bound:
             _public_order_atom(atom, axis, action, d == _MEMBER_ATTRIBUTE)
+        if schema >= 5 and axis == "time":
+            verify((action != 7 or not bound) and all(atom in ("1", "2", "3", "4", "5", "6") for atom in bound),
+                   "Association history crossed an isolated action or reset")
     verify(value["possible"] is None or _order_within(value["known"], value["possible"], d["comparison"]),
            "Association witness escaped its possible bound")
     return axis, domain
@@ -2167,8 +2172,8 @@ def _checked_order_index(info, sequence, cutoff, schema):
                "Eligible association changed instance, domain or selected dimensions")
     verify(any(source == event and all(by_instance[instance][r["axis"]]["value"] == r for r in requests)
                for instance, source in eligible.items()), "Order requests do not identify a single query instance")
-    verify(("contrasts" in info) == (schema == 4), "Mismatched projection receipt version")
-    if schema == 4:
+    verify(("contrasts" in info) == (schema >= 4), "Mismatched projection receipt version")
+    if schema >= 4:
         _check_projection_cover(info, by_instance)
     return checkpoint, groups, closed, by_group, postings
 
@@ -2206,7 +2211,7 @@ def order_read(info, state, ref, sequence, cutoff):
 
 def _replay_order(info, state, ref, sequence, cutoff):
     schema = info.get("order_schema", 1)
-    verify(type(schema) is int and schema in (1, 2, 3, 4), "Unknown order receipt schema")
+    verify(type(schema) is int and schema in (1, 2, 3, 4, 5), "Unknown order receipt schema")
     verify(info.get("role_semantics") == ("present-or-unbound" if schema >= 3 else None),
            "Missing or incompatible role semantics")
     checkpoint, groups, closed, by_group, postings = _checked_order_index(

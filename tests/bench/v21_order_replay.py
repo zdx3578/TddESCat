@@ -1,11 +1,48 @@
 """Re-evaluate every captured order operation from tests/julia/v21_order_replay.jl."""
+import argparse
 import json
-import sys
 from collections import Counter
 from hashlib import sha256
 from pathlib import Path
 
+from scripts.v14_public_prefix import continuous_history, public_blob, read_public_file
 from tests.bench.v14_program_process import Evidence, order_read, verify
+
+
+def original_prefixes(public, sample):
+    """Reconstruct causal inputs from the ordered receipts, ignoring the operation's own history."""
+    previous = prior = None
+    history = []
+    result = {}
+    for index, (ref, position) in enumerate(sorted(sample["seq"].items(), key=lambda p: p[1]), 1):
+        event = json.loads(read_public_file(public, Path("events") / (ref + ".json"))[0])
+        response = json.loads(public_blob(public, event["response_blob"]))
+        action = event["action"]["id"]
+        verify(index == position and ref == event["event_id"] and event["before_ref"] == previous
+               and event["completion"] == "confirmed" and response["game_id"] == sample["game"]
+               and response["action_input"]["id"] == action, "Incorrect original order prefix")
+        result[ref] = (action, list(history) if 1 <= action <= 6 else [])
+        if prior is not None and continuous_history(event, prior, response):
+            history.append(str(action))
+        else:
+            history.clear()
+        previous, prior = ref, response
+    return result
+
+
+def check_prefixes(info, originals):
+    verify(info["order_schema"] == 5, "Legacy order does not certify a continuous prefix")
+    verified = set()
+    for row in info["input"]["contents"]["rows"]:
+        value = row["value"]
+        if value["axis"] != "time":
+            continue
+        ref = row["bindings"]["event"]
+        action, prefix = originals[ref]
+        verify(value["domain"] == f"public-association/v1/{action}/time"
+               and value["known"] == value["possible"] == prefix, "Changed ordinary action suffix")
+        verified.add(ref)
+    return verified
 
 
 def compare_selection(counts, info):
@@ -35,12 +72,15 @@ def compare_selection(counts, info):
     counts.update(old_missed=before, new_missed=after, improved_queries=before > after)
 
 
-def audit(root):
+def audit(root, originals=None):
     counts = Counter()
     evidence = Evidence()
     for path in sorted(root.glob("*/audit.json")):
         sample = json.loads(path.read_bytes())
         verify(sample["game"] == path.parent.name, "Different public game")
+        if originals:
+            prefixes = original_prefixes(originals / sample["game"] / sample["game"] / "public", sample)
+            seen = set()
         checked = dynamic = 0
         for receipt in sorted((path.parent / "learning" / "operations").glob("*.json")):
             raw = receipt.read_bytes()
@@ -49,15 +89,23 @@ def audit(root):
                    and sha256(raw).hexdigest() == receipt.stem, "Changed or omitted order operation")
             info = entry["body"]
             order_read(info, evidence, {}, sample["seq"], entry["cutoff"])
-            if info.get("order_schema") == 4:
+            if originals:
+                seen.update(check_prefixes(info, prefixes))
+            if info.get("order_schema") in (4, 5):
                 compare_selection(counts, info)
             checked += 1
             dynamic += int(len(info["requests"]) > 6)
         verify(checked == sample["calls"] and dynamic == sample["dynamic"], "Incomplete replay")
         counts.update(games=1, checked=checked, dynamic=dynamic, reported_reorders=sample["changed"])
+        if originals:
+            counts.update(verified_history_events=len(seen))
     verify(counts["games"] and counts["checked"], "No order operations")
     return counts
 
 
 if __name__ == "__main__":
-    print(json.dumps(audit(Path(sys.argv[1])), sort_keys=True))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("--originals", type=Path, help="Original bounded native diagnostic root")
+    args = parser.parse_args()
+    print(json.dumps(audit(args.root, args.originals), sort_keys=True))

@@ -30,7 +30,14 @@ struct MotionExample
     previous_actions::Vector{Int}
     previous_transients::Union{Nothing,Set{UInt8}}
     function MotionExample(event,before_id,action,before,after,history,transients)
-        inputs=guard_command(action) ? history : Int[]
+        # Preserve the raw command ledger, but never let an association
+        # prefix or a contrast signature join across a reset or ACTION7.
+        inputs=if guard_command(action)
+            boundary=findlast(!guard_command,history)
+            isnothing(boundary) ? history : history[boundary+1:end]
+        else
+            Int[]
+        end
         new(event,before_id,action,before,after,inputs,
             settled_commands(inputs,1) ? transients : nothing)
     end

@@ -5,7 +5,7 @@ const ASSOCIATION_VIEWS = (
     condition=DimensionDefinition(:condition,:satisfier,"public-color";comparison=:implies),
     object=DimensionDefinition(:object,:member,"incidence";comparison=:submap),
     mechanism=DimensionDefinition(:mechanism,:endpoint,"witnessed-transition";version=2,comparison=:transition_subset),
-    time=DimensionDefinition(:time,:history,"command";comparison=:prefix))
+    time=DimensionDefinition(:time,:history,"command";version=2,comparison=:prefix))
 const ASSOCIATION_AXES = keys(ASSOCIATION_VIEWS)
 const MEMBER_ATTRIBUTE = DimensionDefinition(:attribute,:member,"relative-component-color";
     comparison=:extension,version=2)
@@ -761,7 +761,7 @@ function recall_associations(index,current)
                 push!(postings,(;axis=String(request.axis),request.domain,atom,digest,
                     records=sort!(collect(posting_ids))))
             end
-            (;order_schema=4,role_semantics="present-or-unbound",contrasts=contrasts[],input=checkpoint,postings,requests=[order_material(v) for v in views],known=all_axes.rows,
+            (;order_schema=5,role_semantics="present-or-unbound",contrasts=contrasts[],input=checkpoint,postings,requests=[order_material(v) for v in views],known=all_axes.rows,
                 unknown=all_axes.unknown,missing=all_axes.missing,shared_conflict=all_axes.conflict,
                 reads=sort!(all_axes.reads),
                 ranked=ids,eligible=Dict(id=>index.entries[id].sample.event_id for id in ids),
