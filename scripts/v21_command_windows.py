@@ -7,13 +7,14 @@ import json
 from pathlib import Path
 import tomllib
 
-from scripts.v14_public_prefix import public_blob, read_public_check
+from scripts.v14_public_prefix import continuous_history, public_blob, read_public_check
 from scripts.v14_public_validation import audit_game, checked_capture
 from scripts.v14_public_windows import verify_capture_windows
 from scripts.v19_action_coverage import ACTIONS, action_domains, legal_key
 from scripts.v20_target_audit import load, require
 from scripts.v21_click_readers import audit_capture
 from scripts.v21_public25 import SUITE
+from scripts.v21_query_lineage import QueryLineage, counts as lineage_counts
 from tddesc_tools.window_observer import WINDOW_SIZE
 from tests.bench.check_effect_confirmation import projected_response
 
@@ -256,7 +257,7 @@ def split_windows(rows, windows, control):
     return full, output
 
 
-def audit_session(directory):
+def audit_session(directory, *, lineage=False):
     """The verified diagnostic selects the actual attempt, including a transport retry if any."""
     capture = checked_capture(directory)
     public, summary = capture["public"], capture["summary"]
@@ -279,6 +280,7 @@ def audit_session(directory):
         require(event["event_id"] == ref and event["completion"] == "confirmed", "Wrong public receipt")
         return json.loads(public_blob(public, event["response_blob"]))
 
+    history = QueryLineage() if lineage else None
     rows = recorded["trace"]
     earlier = {}
     join = ("step", "event", "before", "command", "action", "key", "menu", "offered", "ready", "question",
@@ -302,6 +304,8 @@ def audit_session(directory):
                                        earlier, receipt)
         row["before_level"] = receipt(row["before"])["levels_completed"]
         row["after_level"] = receipt(row["event"])["levels_completed"]
+        if history is not None:
+            history.observe(row, decision, check, continuous_history(row, receipt(row["before"]), receipt(row["event"])))
         earlier[row["event"]] = row
     control = verified["scoped_control"]
     link_controls(rows, control)
@@ -311,7 +315,12 @@ def audit_session(directory):
         require(all(result[k] == v for k, v in base.items()), "Domain counts differ from independent coverage")
     resets = [r for r, (command, _) in zip(capture["receipts"], capture["trace"], strict=True) if not command["id"]]
     require(len(resets) == recorded["resets"], "Reset inventory mismatch")
-    return dict(game=game, source=recorded["source"], origin=origin, through=recorded["through"],
+    extra = {}
+    if history is not None:
+        extra["query_lineage"] = history.report()
+        for w in windows:
+            w["lineage_counts"] = lineage_counts([history.events[ref] for ref in w["events"]])
+    return dict(**extra, game=game, source=recorded["source"], origin=origin, through=recorded["through"],
                 chain=recorded["event_chain"], manifest=recorded["cognitive_manifest"],
                 state=verified["state"], win=verified["win"], resets=resets, ordinary=len(rows),
                 budget=summary["build"]["ordinary_action_budget"],
@@ -340,6 +349,7 @@ def main():
     parser.add_argument("root", type=Path, help="Root with one verified diagnostic directory per game")
     parser.add_argument("--games", nargs="+", help="Full public game IDs, defaults to all 25")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--lineage", action="store_true", help="Trace prior blocked duties and actual later uses")
     args = parser.parse_args()
     suite = tomllib.loads(SUITE.read_text())["game_ids"]
     games = args.games or suite
@@ -348,7 +358,7 @@ def main():
     require(not args.output.resolve().is_relative_to(args.root.resolve()), "Write only outside the source archive")
     reports = []
     for game in games:
-        report = audit_session(args.root / game)
+        report = audit_session(args.root / game, lineage=args.lineage)
         reports.append(report)
         print(game, report["origin"]["commit"][:10], report["ordinary"], len(report["windows"]), flush=True)
     ledger = batch(reports, games)
