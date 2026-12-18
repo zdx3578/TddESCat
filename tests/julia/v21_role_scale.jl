@@ -46,10 +46,15 @@ using Test,TddESCat
     T.expand_support_transitions!(mem,6)
     b1=T.query_batch("e3",obs,"context",false)
     b2=T.query_batch("e4",obs,"context",false)
-    b=(;action=act,readers=String[],producers=String[],reason="missing_target_producer")
+    b=(;action=act,reads=String[],readers=String[],producers=String[],reason="missing_target_producer")
     probe=T.frontier_observation!(b1,b,(tested=Set{String}(),),mem,(;frames=[f]),frontier.groups)
     @test probe.reads==["e1","e2"] && isempty(probe.producers)
     @test only(values(b1.readers)).probe.frontier.contact==r.contact
+    other=T.query_batch("e5",obs,"context",false)
+    linked=T.frontier_observation!(other,merge(b,(;reads=["e2","earlier"])),(tested=Set{String}(),),mem,
+        (;frames=[f]),frontier.groups)
+    @test linked.reads==["e1","e2","earlier"] && linked.readers!=probe.readers
+    @test isempty(b.reads)
     prior=(tested=Set([T.query_trial_key(b1.context,probe,b1.readers)]),)
     @test isempty(T.frontier_observation!(b2,b,prior,mem,(;frames=[f]),frontier.groups).readers)
     trials=T.transition_trials(mem,obs,act,c,"c2";before_ref="e3")
