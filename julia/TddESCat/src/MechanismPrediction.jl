@@ -744,7 +744,10 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
     parts, rule = selected.fragments, active.rule
     joint=selected.reason=="competing_joint_outputs"
     (active.condition.feasible || joint) && length(parts)==length(rule.effects) || return NamedTuple[]
-    partial = selected.reason in ("incomplete_effect_binding","unresolved_joint_output")
+    separate = selected.reason=="joint_role_placement"
+    local_ports=separate ? separated_motion_ports(rule,parts,frame,origin,action) : nothing
+    separate && !any(local_ports) && return NamedTuple[]
+    partial = separate || selected.reason in ("incomplete_effect_binding","unresolved_joint_output")
     joint || partial || (!any(isnothing,parts) && selected.reason in ("published_joint_effects","learned_condition_false",
         "learned_condition_unknown","competing_measurement_successors","measurement_interaction_unproved")) || return NamedTuple[]
     default = default_effect_port(rule.effects)
@@ -865,6 +868,9 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         end
     end
     for (index,terms) in enumerate(guards)
+        # A guard that depends on a joint role binding cannot be transferred
+        # to a different spacing. Re-read only the same local role below.
+        separate && any(t->inner_predicate(t) isa Union{RelationPredicate,RoleBoundary},terms) && continue
         !isnothing(evaluated) && index>1 && !isempty(demand[].deferred) && continue
         witnesses_for_guard=guard_witnesses(active.condition,terms)
         reads_by_port=[unique([rule.training_event;witnesses_for_guard;active.condition.excluded;p.reads;p.slice_reads])
@@ -876,6 +882,15 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
             relation_reads=get(branch,:relations,())
             method_reads=String[ref for r in relation_reads for ref in get(r,:method_reads,())]
             for p in ports
+                if separate
+                    local_ports[p.slot] && p.scoped || continue
+                    any(terms) do t
+                        t isa EffectPortPredicate && return t.port!=p.slot
+                        spatial=t isa Union{RelativeComponentColor,DestinationColor} ||
+                            t isa ContrastGuard && t.op!=:command_count
+                        spatial && default!=p.slot
+                    end && continue
+                end
                 reads=isempty(method_reads) ? reads_by_port[p.slot] : union(reads_by_port[p.slot],method_reads)
                 if p.direct
                     # One frozen base per predicate. Never subtract sibling

@@ -96,6 +96,34 @@ function independent_effect_slice(rule,slot,record,source_frame)
         entry,reads=String[get(effect.context,:reads,String[])...])
 end
 
+# A changed relative placement invalidates the joint mechanism. An individual
+# displacement can still be tested if both its original write and its new
+# input/output footprint are independent of every other role. Re-check role
+# uniqueness without using the failed spacing constraint as a selector.
+function separated_motion_ports(rule,parts,frame,origin,action)
+    n=length(parts)
+    allowed=falses(n)
+    !isnothing(origin) && !isnothing(action) && action_key(action)==action_key(origin.action) &&
+        n>1 && n==length(rule.effects) && all(m->m.family==:translation && isnothing(m.output_relation),rule.effects) &&
+        all(p->!isnothing(p) && p.family==:translation && !isnothing(p.expected),parts) || return allowed
+    groups=public_components(frame)
+    enclosed=[p.target for p in enclosure_pairs(groups)]
+    occupied=Dict{Pixel,Int}()
+    for (slot,(part,model)) in enumerate(zip(parts,rule.effects))
+        candidates=model_candidates(model,groups,enclosed,nothing)
+        allowed[slot]=length(candidates)==1 && only(candidates)==part.basis
+        for (x,y,_) in part.basis
+            for cell in ((x,y),(x,y).+part.expected)
+                other=get!(occupied,cell,slot)
+                if other!=slot
+                    allowed[slot]=allowed[other]=false
+                end
+            end
+        end
+    end
+    return allowed
+end
+
 function partial_effect_witness(part,model,frame,slice)
     (isnothing(part) || isnothing(slice)) && return nothing
     if part.family in (:translation,:pigment,:selection)

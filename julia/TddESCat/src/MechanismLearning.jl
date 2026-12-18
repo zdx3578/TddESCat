@@ -707,6 +707,10 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
         end
         incomplete=any(==("unknown"),values(assessments))
         joint=any(==("refuted"),values(assessments)) ? :refuted : incomplete ? :unresolved : :established
+        if get(group,:qualification,nothing)=="joint_role_placement"
+            all(independent_effect_port,group.claims) || error("Unwitnessed placement experiment")
+            joint=:unresolved
+        end
         composed=any(e->!isnothing(typed_joint_proof(e)),group.choice.model.effects)
         observation=compiled_joint_observation(group.choice.fragments,receipt_actual)
         alternatives=!isnothing(observation) && joint_alternatives(observation.prediction)
