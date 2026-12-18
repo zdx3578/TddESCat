@@ -26,7 +26,7 @@ def check_census(row):
     require(row["win"] is (row["state"] == "WIN")
             and (not row["win"] or row["scorecard_sha256"] and row["levels"] == row["target_levels"]),
             "Inconsistent victory evidence")
-    require(actions == sum(row["patterns"].values()) == sum(row["action_counts"].values())
+    require(actions == sum(row["patterns"].values()) == sum(row["action_counts"].values()) == sum(row["contrasts"].values())
             and (actions == remaining or row["win"]), "Incomplete action census")
 
 
@@ -76,7 +76,7 @@ def aggregate(games, reports, missing, errors, unsealed=()):
                    earlier_charges=earlier, charged_actions=actions + earlier, resets=sum(r["resets"] for r in rows),
                    peak_levels=sum(r["peak"] for r in rows), wins=sum(r["win"] for r in rows),
                    producers=sum(r["producers"] for r in rows),
-                   **{key: totals(rows, key) for key in ("patterns", "visual", "residuals", "effects",
+                   **{key: totals(rows, key) for key in ("patterns", "visual", "contrasts", "residuals", "effects",
                                                        "bindings", "blockers", "changes",
                                                        "requests", "action_counts", "menu_opportunities")})
     summary["control"] = {key: sum(r["control"].get(key, 0) for r in rows)
@@ -92,7 +92,7 @@ def aggregate(games, reports, missing, errors, unsealed=()):
     summary["games"] = {
         game: {k: r[k] for k in ("actions", "resets", "state", "levels", "target_levels", "peak", "win",
                                 "scorecard_sha256", "diagnostic", "config", "patterns", "classes",
-                                "visual", "residuals", "effects", "producers",
+                                "visual", "contrasts", "residuals", "effects", "producers",
                                 "bindings", "action_counts", "unique_clicks", "blockers", "requests",
                                 "changes", "queried", "control", "control_offers", "windows")}
         for game, r in reports.items()}

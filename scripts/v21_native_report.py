@@ -7,7 +7,7 @@ from pathlib import Path
 
 from scripts.check_v13_process import replay_matches
 from scripts.v14_click_binding import checked_click_binding
-from scripts.v14_public_prefix import ordered_event_paths, public_blob, read_public_check, receipt_boundary
+from scripts.v14_public_prefix import continuous_history, ordered_event_paths, public_blob, read_public_check, receipt_boundary
 from scripts.v14_public_windows import original_launch_identity
 from scripts.v19_count_demand_audit import audit as count_audit
 from scripts.v20_target_audit import audit as target_audit, load, require
@@ -36,8 +36,52 @@ def visual_response(event, prior, response):
     return "transient_only" if any(f != before for f in frames[:-1]) else "unchanged"
 
 
+def frame_digest(frame):
+    return sha256(json.dumps(frame, separators=(",", ":")).encode()).digest()
+
+
+def visible_state(response, digest):
+    return (response["game_id"], response["guid"], response["levels_completed"], response["state"],
+            tuple(sorted(response["available_actions"])), digest)
+
+
+class VisibleContrasts:
+    """Compare each continuous receipt once, using only earlier public observations.
+
+    A new command is compared to the first command from this view. Repeats
+    are compared to the first occurrence of that exact command from this view.
+    Equality of observations makes no claim about latent state or causality.
+    """
+
+    def __init__(self):
+        self.views = {}
+
+    def observe(self, event, prior, response):
+        if not continuous_history(event, prior, response):
+            self.views.clear()
+            return dict(kind="excluded", reference=None)
+        view = visible_state(prior, frame_digest(prior["frame"][-1]))
+        commands = self.views.setdefault(view, {})
+        command = json.dumps(event["action"], sort_keys=True, separators=(",", ":"))
+        frames = tuple(map(frame_digest, response["frame"]))
+        result = visible_state(response, frames[-1])
+        first = commands.get(command)
+        mode = "repeat"
+        if first is None:
+            first = next(iter(commands.values()), None)
+            commands[command] = (event["event_id"], result, frames)
+            mode = "new_command"
+        if first is None:
+            return dict(kind="first_view", reference=None)
+        ref, previous_result, previous_frames = first
+        difference = ("different_result" if result != previous_result else
+                      "different_process" if frames != previous_frames else "identical")
+        return dict(kind=f"{mode}_{difference}", reference=ref)
+
+
 def observations(rows):
-    return dict(visual=Counter(r["visual"] for r in rows), residuals=totals(rows, "residuals"),
+    return dict(visual=Counter(r["visual"] for r in rows), contrasts=Counter(r["contrast"]["kind"] for r in rows),
+                residuals=totals(rows, "residuals"),
                 effects=totals(rows, "effects"), producers=sum(r["producer"] for r in rows))
 
 
@@ -119,6 +163,7 @@ def summarize(public, *, diagnostic=None):
     peak = 0
     prior = None
     chain = sha256()
+    contrasts = VisibleContrasts()
     for path in ordered_event_paths(public):
         event = load(path)
         key = event["event_id"]
@@ -128,6 +173,7 @@ def summarize(public, *, diagnostic=None):
         response = json.loads(public_blob(public, event["response_blob"]))
         peak = max(peak, response["levels_completed"])
         action = event["action"]
+        contrast = contrasts.observe(event, prior, response)
         if not action["id"]:
             prior = response
             continue
@@ -161,7 +207,7 @@ def summarize(public, *, diagnostic=None):
                     "Relation feedback belongs to another intervention")
         details = dict(event=key, action=action, primary=primary["reason"], control=primary["control"],
                        before=event["before_ref"], boundary=receipt_boundary(event, prior, response),
-                       visual=visual_response(event, prior, response),
+                       visual=visual_response(event, prior, response), contrast=contrast,
                        residuals=Counter(set(feedback.get("unresolved", ()))),
                        producer=feedback.get("producer") is not None,
                        effects=Counter(q["status"] for q in check.get("effect_query_checks", ())),

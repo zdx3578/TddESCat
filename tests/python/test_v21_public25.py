@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.v14_public_prefix import ordered_event_paths
-from scripts.v21_native_report import attach_windows, checked_terminal, visual_response
+from scripts.v21_native_report import VisibleContrasts, attach_windows, checked_terminal, visual_response
 from scripts.v21_public25 import aggregate, batch, inspect_case
 
 
@@ -21,7 +21,7 @@ def sample():
                action_counts={2: 1}, control={"admitted": 1, "settled": 1},
                queried=dict(actions=1, proposals=1, selected=1, changed=0), windows=[dict(first=1, last=1)],
                trace=[dict(event="e", action={"id": 2}, boundary="continuous", levels=0, previous_level=0,
-                           visual="transient_only", producer=False,
+                           visual="transient_only", contrast={"kind": "first_view", "reference": None}, producer=False,
                            blockers={"unverified_binding": 2}, requests={"local_effect": 2}, changes={"first": 2})])
     domains = {str(i): dict(menus=int(i in (2, 6)), paid=int(i == 2), ready_menus=int(i == 2),
                             offered_menus=int(i == 2), distinct_commands=int(i == 2),
@@ -39,6 +39,39 @@ def sample():
 
 
 class NativeBatch(unittest.TestCase):
+    def test_contrast_uses_first_reference_for_each_command_and_view(self):
+        index = VisibleContrasts()
+        prior = dict(frame=[[[1]]], game_id="g", guid="s", state="NOT_FINISHED",
+                     levels_completed=0, available_actions=[6, 1])
+
+        def observe(name, x, frames, *, before=prior, **changes):
+            event = dict(event_id=name, action=dict(id=6, x=x, y=0))
+            after = dict(before, frame=[[[value]] for value in frames], **changes)
+            result = index.observe(event, before, after)
+            return result["kind"], result["reference"]
+
+        self.assertEqual(observe("a", 0, [2, 3, 1]), ("first_view", None))
+        self.assertEqual(observe("b", 1, [3, 2, 1]), ("new_command_different_process", "a"))
+        self.assertEqual(observe("c", 1, [3, 2, 1]), ("repeat_identical", "b"))
+        self.assertEqual(observe("d", 1, [3, 1]), ("repeat_different_process", "b"))
+        self.assertEqual(observe("e", 2, [2, 3, 1]), ("new_command_identical", "a"))
+        self.assertEqual(observe("f", 0, [2, 3, 4]), ("repeat_different_result", "a"))
+        self.assertEqual(observe("g", 3, [2, 3, 1], available_actions=[6]), ("new_command_different_result", "a"))
+        self.assertEqual(observe("h", 0, [2, 3, 1], before=dict(prior, available_actions=[6])), ("first_view", None))
+        self.assertEqual(observe("i", 0, [2, 3, 1], before=dict(prior, available_actions=[1, 6])),
+                         ("repeat_identical", "a"))
+
+    def test_contrast_does_not_bridge_isolated_or_discontinuous_receipts(self):
+        index = VisibleContrasts()
+        prior = dict(frame=[[[1]]], game_id="g", guid="s", state="NOT_FINISHED",
+                     levels_completed=0, available_actions=[1, 7])
+        for command, change in [(0, {}), (7, {}), (1, dict(guid="other")), (1, dict(levels_completed=1)),
+                                (1, dict(state="GAME_OVER")), (1, dict(frame=[[[1, 2]]]))]:
+            event = dict(event_id="a", action=dict(id=1))
+            self.assertEqual(index.observe(event, prior, prior)["kind"], "first_view")
+            boundary = dict(event_id="b", action=dict(id=command))
+            self.assertEqual(index.observe(boundary, prior, dict(prior, **change))["kind"], "excluded")
+
     @patch("scripts.v21_native_report.public_scorecard_win")
     def test_terminal_claims_need_receipt_and_scorecard(self, score):
         final = dict(game_id="a", state="NOT_FINISHED", levels_completed=0, win_levels=2)
@@ -84,6 +117,8 @@ class NativeBatch(unittest.TestCase):
         self.assertEqual((summary["actions"], summary["earlier_charges"], summary["charged_actions"]), (1, 4, 5))
         self.assertEqual(summary["retry_games"], 1)
         self.assertEqual(summary["patterns"], {"work_limit": 1})
+        self.assertEqual(summary["contrasts"], {"first_view": 1})
+        self.assertEqual(summary["games"]["a"]["windows"][0]["contrasts"], summary["contrasts"])
         self.assertEqual(summary["wins"], 0)
         for changed in (dict(attempt="initial"), dict(earlier_charges=5), dict(remaining_budget=2),
                         dict(earlier_charges=3, remaining_budget=2)):
