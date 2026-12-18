@@ -9,9 +9,19 @@ end
 DependencyIndex(readers,invalid) = DependencyIndex(readers,invalid,Dict(),Dict(),0)
 DependencyIndex() = DependencyIndex(Dict(),Set())
 
+function post_reads!(index::DependencyIndex,consumer,reads)
+    for ref in reads
+        push!(get!(Set{String},index.readers,ref),consumer)
+    end
+    return consumer
+end
+
+# Anonymous plan edges are mandatory. A late subscriber cannot use a
+# premise which was already withdrawn before its very first read.
 function track_reads!(index::DependencyIndex,consumer,reads)
     for ref in reads
         push!(get!(Set{String},index.readers,ref),consumer)
+        ref in index.invalid && consumer ∉ index.invalid && invalidate_dependents!(index,(consumer,))
     end
     return consumer
 end
@@ -19,11 +29,15 @@ end
 # Affected consumers start without support. An outside live path can seed
 # the slice. A cycle cannot seed itself. Count each local edge once, including
 # ownerless plan dependencies installed by track_reads!.
-function grounded_consumers(index,affected,forced)
+function grounded_consumers(index,affected,forced;roots=())
     incoming=Dict{String,Vector{String}}()
     for ref in affected, id in get(index.readers,ref,())
         (id in forced || id in index.invalid) && continue
         push!(get!(Vector{String},incoming,id),ref)
+    end
+    for id in roots
+        (id in forced || id in index.invalid) && continue
+        get!(Vector{String},incoming,id)
     end
     waits=Dict{String,Vector{Tuple{String,Int}}}()
     missing=Dict{String,Int}()
@@ -142,57 +156,117 @@ end
 
 watch_postings(watches)=unique([key for w in watches for key in ((w.kind,w.space,:all),watch_keys(w))])
 
-function restore_dependency_index(readers,invalid,owners,generation)
-    watches = Dict{Tuple,Set{String}}()
-    for (id,owner) in owners, key in watch_postings(owner.watches)
-        push!(get!(Set{String},watches,key),id)
+# Updating a proof can remove its last outside justification without
+# withdrawing a root explicitly. Check only the affected downstream slice.
+function check_proof_roots!(index,roots)
+    isempty(roots) && return
+    affected=Set{String}(roots)
+    queue=collect(affected)
+    while !isempty(queue)
+        for id in get(index.readers,pop!(queue),())
+            (id in affected || id in index.invalid) && continue
+            push!(affected,id)
+            push!(queue,id)
+        end
     end
-    return DependencyIndex(readers,invalid,owners,watches,generation)
+    supported=grounded_consumers(index,affected,();roots)
+    union!(index.invalid,setdiff!(affected,supported))
+    return
 end
 
-function forget_consumer!(index,id)
+function restore_dependency_index(readers,invalid,owners,generation,watches=Dict{Tuple,Set{String}}())
+    empty!(watches)
+    index=DependencyIndex(readers,invalid,owners,watches,generation)
+    alternatives=String[]
+    for (id,owner) in owners
+        for key in watch_postings(owner.watches)
+            push!(get!(Set{String},watches,key),id)
+        end
+        # The former flat schema did not post its separate proof vector.
+        # A missing declared read is damage, not permission to invent an edge.
+        all(r->id in get(readers,r,()),owner.reads) || push!(invalid,id)
+        isempty(owner.proofs) || post_reads!(index,id,owner.proofs)
+        paths=get(owner.origin,:proof_paths,())
+        if !isempty(paths)
+            push!(alternatives,id)
+            required=mandatory_proof_reads(owner,paths)
+            (any(isempty,paths) || !issubset(required,owner.reads) ||
+                !all(p->issubset(p,owner.reads),paths)) && push!(invalid,id)
+        end
+    end
+    isempty(invalid) || revalidate_consumers!(index;withdrawn=invalid)
+    check_proof_roots!(index,alternatives)
+    return index
+end
+
+function detach_consumer!(index,id)
     owner=pop!(index.owners,id,nothing)
     isnothing(owner) && return
-    for (table,keys) in ((index.readers,owner.reads),(index.watches,watch_postings(owner.watches)))
+    for (table,keys) in ((index.readers,owner.reads),(index.readers,owner.proofs),
+                         (index.watches,watch_postings(owner.watches)))
         for key in keys
-            group=table[key]
+            group=get(table,key,nothing)
+            isnothing(group) && continue
             delete!(group,id)
             isempty(group) && delete!(table,key)
         end
     end
-    delete!(index.invalid,id)
     index.generation+=1
+end
+
+function forget_consumer!(index,id)
+    haskey(index.owners,id) || return
+    # Retiring a source also retires its consumers. The id remains a
+    # tombstone while any such reader can still refer to the lost source.
+    haskey(index.readers,id) && invalidate_dependents!(index,(id,))
+    detach_consumer!(index,id)
+    return
 end
 
 function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=String[],receipt_columns=nothing)
     paths=get(origin,:proof_paths,())
     if !isempty(paths)
         any(isempty,paths) && throw(ArgumentError("Empty alternative proof"))
+        paths=[collect(String,path) for path in paths]
         required=sort!(unique(String[reads...;proofs...]))
-        origin=merge(origin,(required_reads=required,))
+        origin=merge(origin,(proof_paths=paths,required_reads=required))
         reads=union(required,Iterators.flatten(paths))
     end
     entry=(;origin,reads=sort!(unique(String[reads...])),watches=unique(collect(NamedTuple,watches)),
         proofs=sort!(unique(String[proofs...])))
-    # Re-registering an old owner is not fresh evidence. In particular,
-    # checkpoint recovery cannot resurrect an already withdrawn permission.
+    previous=get(index.owners,id,nothing)
+    previous==entry && return id
+    all(w->w.kind in (:range,:interest),entry.watches) || error("Unknown knowledge watch")
     if !isempty(paths)
-        get(index.owners,id,nothing)==entry && return id
         isdisjoint(origin.required_reads,index.invalid) && any(path->isdisjoint(path,index.invalid),paths) ||
             throw(ArgumentError("No complete live proof for consumer"))
     end
-    delete!(index.invalid,id)
-    get(index.owners,id,nothing)==entry && return id
+    # Repeating a claim or changing only its audience or watches does not
+    # provide fresh evidence. Every replacement still needs live inputs.
+    stale=id in index.invalid && (isnothing(previous) ||
+        (issubset(entry.reads,previous.reads) && issubset(entry.proofs,previous.proofs)))
+    lost=isempty(paths) && (!isdisjoint(entry.reads,index.invalid) || !isdisjoint(entry.proofs,index.invalid))
     isnothing(receipt_columns) || (entry=freeze_effect_reader(entry,receipt_columns))
-    forget_consumer!(index,id)
-    track_reads!(index,id,entry.reads)
+    detach_consumer!(index,id)
+    # A newly registered flat owner can close a loop through an earlier
+    # alternative. No revisit is necessary for a leaf with no subscribers.
+    revisit=haskey(index.readers,id) && (!isempty(paths) || any(r->haskey(index.owners,r),entry.reads))
+    post_reads!(index,id,entry.reads)
+    isempty(paths) && !isempty(entry.proofs) && post_reads!(index,id,entry.proofs)
     for w in entry.watches
-        w.kind in (:range,:interest) || error("Unknown knowledge watch")
         for key in ((w.kind,w.space,:all),watch_keys(w))
             push!(get!(Set{String},index.watches,key),id)
         end
     end
     index.owners[id]=entry
+    if stale || lost
+        invalidate_dependents!(index,(id,))
+    else
+        delete!(index.invalid,id)
+        if revisit || (!isempty(paths) && id in entry.reads)
+            check_proof_roots!(index,(id,))
+        end
+    end
     get(origin,:kind,nothing)===:discovery_source && remember_role_source!(index,id,origin)
     index.generation+=1
     return id
@@ -202,8 +276,11 @@ end
 # are alternatives. An unknown path cannot keep an authorization live.
 function dependency_proof_status(index,id,record,proof_live)
     id in index.invalid && return :withdrawn
-    isnothing(proof_live) && return :recheck
     paths=get(record.origin,:proof_paths,())
+    if isempty(paths)
+        isdisjoint(record.reads,index.invalid) && isdisjoint(record.proofs,index.invalid) || return :withdrawn
+    end
+    isnothing(proof_live) && return :recheck
     vote(ref)=ref in index.invalid ? false : proof_live(ref)
     if isempty(paths)
         isempty(record.proofs) && return :recheck

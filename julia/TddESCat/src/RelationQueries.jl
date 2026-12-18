@@ -256,11 +256,19 @@ function apply_relation_impacts!(evaluation;changed=(),updates=(),support=nothin
     inputs=relation_support_inputs(evaluation,support)
     live=id->haskey(evaluation.witnesses,id) ? relation_support(evaluation,id;inputs...).valid : nothing
     hits=affected_by(evaluation.dependencies;changed,updates,proof_live=live)
+    revoked=String[]
     for h in hits
-        h.origin.kind in (:relation_expression,:relation_query) && h.origin.scope==scope_identity(evaluation.scope) || continue
+        get(h.origin,:kind,nothing) in (:relation_expression,:relation_query) && h.origin.scope==scope_identity(evaluation.scope) || continue
         h.status==:preserved && all(cause->cause.kind==:read,h.causes) && continue
-        push!(evaluation.dependencies.invalid,h.id)
-        if h.origin.kind==:relation_expression
+        push!(revoked,h.id)
+    end
+    # The witness DAG has already interpreted OR/distinct and completion.
+    # Propagate only failed conclusions, never all their raw premises.
+    isempty(revoked) && return hits
+    for id in invalidate_dependents!(evaluation.dependencies,revoked)
+        h=get(evaluation.dependencies.owners,id,nothing)
+        isnothing(h) && continue
+        if get(h.origin,:kind,nothing)==:relation_expression && h.origin.scope==scope_identity(evaluation.scope)
             ledger=COMPRESSION_RUN[]
             if !isnothing(ledger) && haskey(evaluation.expressions,h.origin.key)
                 sample=@timed delete!(evaluation.expressions,h.origin.key)
@@ -628,6 +636,25 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
     return result
 end
 
+# Wire arrays and tuples have the same identity. Compare a retained
+# proof to the exact current pair, including the unprojected values.
+function join_field_matches(a,b)
+    a===b && return true
+    if b isa Union{Tuple,AbstractVector}
+        return a isa Union{Tuple,AbstractVector} && length(a)==length(b) &&
+            all(join_field_matches(x,y) for (x,y) in zip(a,b))
+    end
+    return typeof(a)===typeof(b) && isequal(a,b)
+end
+
+function check_join_node(node,scope,parents,detail)
+    kind=isnothing(detail) ? "or" : "and"
+    node isa AbstractDict && length(node)==5 && get(node,"kind",nothing)==kind &&
+        get(node,"scope",nothing)==scope && get(node,"parents",nothing)==parents &&
+        node["event_reads"] isa AbstractVector && isempty(node["event_reads"]) &&
+        join_field_matches(node["detail"],detail) || error("Relation witness digest collision")
+end
+
 # Only the exact backend decides which rows match. Reuse the proof DAG by
 # full row pair, never by its (possibly many-to-one) projected output.
 function maintain_join_proofs(evaluation,left,right,layout,header,left_rows,right_rows,pairs,previous)
@@ -638,6 +665,7 @@ function maintain_join_proofs(evaluation,left,right,layout,header,left_rows,righ
     inserted=removed=replaced=carried=retained_outputs=0
     old=isnothing(previous) ? nothing : previous.pairs
     reuse=INGESTION_JOIN_REUSE[]
+    scope=isnothing(previous) ? nothing : scope_identity(evaluation.scope)
     for (l,r) in pairs
         lrow,lref=left_rows[l]
         rrow,rref=right_rows[r]
@@ -651,6 +679,8 @@ function maintain_join_proofs(evaluation,left,right,layout,header,left_rows,righ
         if same
             carried+=1
             id=prior.id
+            parents=lref==rref ? [lref] : lref<rref ? [lref,rref] : [rref,lref]
+            check_join_node(evaluation.witnesses[id],scope,parents,(shared,output,distinct,row))
             # A restored array and a freshly constructed tuple have the same
             # content identity. Keep the ingestion comparison observable.
             if !isnothing(reuse) && isnothing(reuse[])
@@ -683,7 +713,13 @@ function maintain_join_proofs(evaluation,left,right,layout,header,left_rows,righ
             unique!(parents)
             rows[group]=length(parents)==1 ? only(parents) : relation_witness!(evaluation,"or",parents)
         else
-            rows[group]=previous.rows[group]
+            id=previous.rows[group]
+            if length(parents)==1
+                id==only(parents) || error("Relation witness digest collision")
+            else
+                check_join_node(evaluation.witnesses[id],scope,sort!(unique!(parents)),nothing)
+            end
+            rows[group]=id
             retained_outputs+=1
         end
     end

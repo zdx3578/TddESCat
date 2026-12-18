@@ -447,6 +447,7 @@ function apply_effect_read_impacts!(knowledge,changes,event;receipt_reads=(),tra
     reports=NamedTuple[]
     group_survivors=Dict{String,Union{Nothing,NamedTuple}}()
     settled_groups=Set{String}()
+    revoked=String[]
     for source in sort!(collect(subscribers))
         origin=index.owners[source].origin
         group=get(origin,:support_id,nothing)
@@ -470,8 +471,11 @@ function apply_effect_read_impacts!(knowledge,changes,event;receipt_reads=(),tra
             end
         end
         isnothing(group) || push!(settled_groups,group)
+        # A surviving alternative cannot discharge an independent lost
+        # input. The shared watch group schedules the individual recheck.
+        any(r->r!=group && r in index.invalid,index.owners[source].reads) && (survivor=nothing)
         status=if isnothing(survivor)
-            push!(index.invalid,source)
+            push!(revoked,source)
             :recheck
         else
             delete!(index.invalid,source)
@@ -487,9 +491,12 @@ function apply_effect_read_impacts!(knowledge,changes,event;receipt_reads=(),tra
             any(b->b.joint,get(origin,:control_bases,()))
         split && (read=merge(read,(;joint_recheck=true)))
         watches=counterexample || split ? (effect_choice_watch(origin.scope.context),) : ()
-        register_consumer!(index,id,read;reads=[source,origin.event,origin.version,ref],watches)
+        # The immutable report cites the original reader via read.source.
+        # It witnesses a loss, so it cannot require that reader to stay live.
+        register_consumer!(index,id,read;reads=[origin.event,ref],watches)
         push!(reports,(;id,read...))
     end
+    isempty(revoked) || invalidate_dependents!(index,revoked)
     for group in settled_groups
         if any(in(index.invalid),get(index.readers,group,()))
             push!(index.invalid,group)
