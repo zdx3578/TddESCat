@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
+using ..TddESCat: slot_source_seal, slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,

@@ -95,12 +95,12 @@ using Test,TddESCat
     for o in [scenes;completed;scene([2,2,3,1,1])]
         @test isequal(T.slot_route(proof,o,source.menu,"prior";distances),route(o))
     end
-    @test isnothing(T.slot_source_seal(Dict(),nothing))
+    @test isnothing(T.OnlineDriver.slot_source_seal(Dict(),nothing))
     session=Dict("slot_progress_sources"=>[Dict("proof"=>proof.id)])
     seal=T.slot_source_seal(session,nothing)
     saved=(state=(;slot_seal=seal),)
-    @test T.slot_source_seal(deepcopy(session),saved)==seal
-    @test_throws ErrorException T.slot_source_seal(Dict(),saved)
+    @test T.OnlineDriver.slot_source_seal(deepcopy(session),saved)==seal
+    @test_throws ErrorException T.OnlineDriver.slot_source_seal(Dict(),saved)
     @test_throws ErrorException T.slot_source_seal(session,(state=(;),))
     extended=map(scenes) do o
         f=zeros(UInt8,4,11)
