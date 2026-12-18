@@ -1,5 +1,5 @@
 # Only the owning task can reuse this memory. It retains a single learned
-# reader and at most the finite set of two-column deletion patterns.
+# reader, a source directory and bounded finite deletion templates.
 const ReceiptRank=Tuple{Int,String,String}
 struct ReceiptDirectory
     owners::Dict{String,NamedTuple}
@@ -18,8 +18,10 @@ mutable struct RoleCoverMemory
     pairing::Union{Nothing,NamedTuple}
     directory::Union{Nothing,ReceiptDirectory}
     templates::Dict{NTuple{3,UInt8},RoleCountTemplate}
+    covers::Dict{UInt128,RoleCountTemplate}
+    rebound::Int
 end
-RoleCoverMemory()=RoleCoverMemory(current_task(),nothing,nothing,nothing,Dict())
+RoleCoverMemory()=RoleCoverMemory(current_task(),nothing,nothing,nothing,Dict(),Dict(),0)
 const ROLE_COVER_MEMORY=Base.ScopedValues.ScopedValue{Union{Nothing,RoleCoverMemory}}(nothing)
 function role_memory()
     memo=ROLE_COVER_MEMORY[]
@@ -106,6 +108,73 @@ function role_digest(v)
     return native_content_hash(take!(io))
 end
 
+# A distinction proof is a function of the ordered clauses alone. Their
+# elements are logical port numbers. Values of different ports never need
+# to be compared. Repeated rows matter because a deletion cites one of them.
+function role_template(proof)
+    return RoleCountTemplate(proof.status,proof.selected,[r.columns for r in proof.requirements],
+        [(d.column,d.source) for d in proof.deletion])
+end
+
+# A lookup may need several rounds of refinement. Keep the next choice
+# available, but reify the current requirements only at the reader boundary.
+bind_role_template(proof::NamedTuple,sources)=proof
+function bind_role_template(template::RoleCountTemplate,sources)
+    length(template.columns)==length(sources) || throw(DimensionMismatch("One source per clause"))
+    requirements=[(;source=sources[i],columns=copy(v)) for (i,v) in pairs(template.columns)]
+    deletion=[(;column,source=sources[i]) for (column,i) in template.deletion]
+    return (;template.status,selected=copy(template.selected),requirements,deletion,unresolved=Tuple{Int,Int}[])
+end
+
+# Only the finite all-of-any inequality calculation can cross sorts.
+# A cache key encodes the exact matrix, never a hash of the sample. An
+# unresolved row, wider request or full directory falls back to the
+# original solver. Neither a method nor a fact is inferred from reuse.
+function solve_distinction_cover(memory,clauses,sources)
+    if isnothing(memory) || length(clauses)>8
+        return minimal_distinction_cover(clauses;sources)
+    end
+    matrix=zero(UInt128)
+    for (i,row) in pairs(clauses)
+        mask=zero(UInt16)
+        for k in row
+            1<=k<=16 || return minimal_distinction_cover(clauses;sources)
+            mask |= UInt16(1)<<(k-1)
+        end
+        iszero(mask) && return minimal_distinction_cover(clauses;sources)
+        matrix |= UInt128(mask)<<(16*(i-1))
+    end
+    if length(clauses)<=3 && iszero(matrix & ~UInt128(0x000300030003))
+        code=ntuple(i->UInt8((matrix>>(16*(i-1))) & 3),3)
+        template=get(memory.templates,code,nothing)
+        if isnothing(template)
+            template=role_template(minimal_distinction_cover(clauses))
+            memory.templates[code]=template
+        elseif !isempty(clauses)
+            memory.rebound+=1
+        end
+    else
+        template=get(memory.covers,matrix,nothing)
+        if isnothing(template)
+            length(memory.covers)<64 || return minimal_distinction_cover(clauses;sources)
+            template=role_template(minimal_distinction_cover(clauses))
+            memory.covers[matrix]=template
+        else
+            memory.rebound+=1
+        end
+    end
+    return template
+end
+
+# A policy solver may run in a child task. It gets a private cache for
+# the duration of this search, without access to the parent's live owners.
+function with_policy_covers(f)
+    if !isnothing(ROLE_COVER_MEMORY[]) && isnothing(role_memory())
+        return Base.ScopedValues.with(f,ROLE_COVER_MEMORY=>RoleCoverMemory())
+    end
+    return f()
+end
+
 # A phase can expose at most two candidate columns. A first counterexample
 # forces a nonempty key. A second can rule out the chosen singleton. If
 # the first clause was flexible, a third can rule out the other singleton.
@@ -113,9 +182,7 @@ end
 function role_count_template(memory,code)
     function create()
         rows=[findall(k->!iszero(mask & (1<<(k-1))),1:2) for mask in code if !iszero(mask)]
-        proof=minimal_distinction_cover(rows)
-        return RoleCountTemplate(proof.status,proof.selected,[r.columns for r in proof.requirements],
-            [(d.column,d.source) for d in proof.deletion])
+        return role_template(minimal_distinction_cover(rows))
     end
     return isnothing(memory) ? create() : get!(create,memory.templates,code)
 end
@@ -140,10 +207,7 @@ function sparse_count_cover(rows,rule,memory)
             end
         end
         if isnothing(collision)
-            requirements=[(;source=origins[i],columns=copy(v)) for (i,v) in pairs(template.columns)]
-            deletion=[(;column,source=origins[i]) for (column,i) in template.deletion]
-            proof=(;template.status,selected=copy(columns),requirements,deletion,unresolved=Tuple{Int,Int}[])
-            return (;proof,work)
+            return (;proof=bind_role_template(template,origins),work)
         end
         i,j=collision
         mask=0x00

@@ -1151,27 +1151,35 @@ function count_support_certificate(bound)
     end
 end
 
+# The projection always uses the current physical columns, including
+# fixed context and the complete target. Only the logical distinction
+# calculation is reusable across layouts or scalar sorts.
+function count_key_collision(rows,key,target)
+    seen=Dict{Tuple,Int}()
+    for (i,row) in pairs(rows)
+        j=get!(seen,map(k->row[k+1],key),i)
+        i==j && continue
+        all(k->rows[j][k+1]==row[k+1],target) && continue
+        return (j,i)
+    end
+    return nothing
+end
+
 """Separate colliding rows of a concrete relation using only readable columns.
 For a decoder, pairs need separation only when the omitted values disagree.
 Each new clause is an actual failed lookup under the previous cover."""
 function count_key_cover(rows,fixed,available,target)
     clauses=BitSet[]
     sources=Tuple{Int,Int}[]
+    memory=role_memory()
     while true
-        proof=minimal_distinction_cover(clauses;sources)
-        proof.status==:unseparated && return nothing
-        selected=Tuple(available[i] for i in proof.selected)
+        choice=solve_distinction_cover(memory,clauses,sources)
+        choice.status==:unseparated && return nothing
+        selected=Tuple(available[i] for i in choice.selected)
         key=(fixed...,selected...)
-        seen=Dict{Tuple,Int}()
-        collision=nothing
-        for (i,row) in pairs(rows)
-            j=get!(seen,count_projection(row,key),i)
-            i==j && continue
-            count_projection(rows[j],target)==count_projection(row,target) && continue
-            collision=(j,i)
-            break
-        end
+        collision=count_key_collision(rows,key,target)
         if isnothing(collision)
+            proof=bind_role_template(choice,sources)
             capture_cover_trace!(:count_decoder,proof) do
                 length(available)>64 ? nothing :
                     [[(rows[a][c+1],rows[b][c+1]) for c in available] for (a,b) in sources]
@@ -1181,7 +1189,17 @@ function count_key_cover(rows,fixed,available,target)
         length(clauses)<64 || return nothing
         a,b=collision
         push!(sources,collision)
-        push!(clauses,BitSet(i for (i,c) in pairs(available) if rows[a][c+1]!=rows[b][c+1]))
+        cut=BitSet()
+        for (i,c) in pairs(available)
+            x,y=rows[a][c+1],rows[b][c+1]
+            # Permit rebinding only after the current logical ports have
+            # concrete, identical equality sorts at the separating pair.
+            if !(x isa Union{Bool,Int,UInt8,String} && typeof(x)===typeof(y))
+                memory=nothing
+            end
+            x!=y && push!(cut,i)
+        end
+        push!(clauses,cut)
     end
 end
 

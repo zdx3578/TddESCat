@@ -490,7 +490,9 @@ function policy_episodes(agenda,entries;solver=nothing,snapshot="trajectory")
 end
 
 function policy_corpus(agenda::RelationAgenda,entries;published=Set{String}(),solver=nothing,snapshot="trajectory")
-    episodes = policy_episodes(agenda,entries;solver,snapshot)
+    episodes = with_policy_covers() do
+        policy_episodes(agenda,entries;solver,snapshot)
+    end
     filter!(episode->semantic_hash(episode.body) ∉ published,episodes)
     isempty(episodes) && return nothing
     signature = typed_motion_signature(Pixel[])
