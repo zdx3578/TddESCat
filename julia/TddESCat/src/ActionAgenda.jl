@@ -391,6 +391,13 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
                 fresh_visual && (priority=service_ready)
                 admissible=reopened
                 scopes=sort!(unique(p.comparison_scope for p in reopened))
+            elseif isempty(get(comparison_inputs,:branches,())) && isempty(get(comparison_inputs,:history,()))
+                tests=filter(p->hasproperty(p,:endpoint_repetition),eligible_round)
+                if !isempty(tests)
+                    fresh_visual && (priority=service_ready)
+                    admissible=tests
+                    scopes=sort!(unique(p.comparison_scope for p in tests))
+                end
             end
         end
     end
@@ -1017,6 +1024,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         bind_control_use(scoped;origin=role_binding)
         isnothing(preparation) || (proposals[end]=merge(last(proposals),(frontier_preparation=preparation,)))
         isnothing(role_binding) || (proposals[end]=merge(last(proposals),(role_binding_probe=role_binding,)))
+        if source==:endpoint && ready && hasproperty(task,:endpoint_repetition)
+            proposals[end]=merge(last(proposals),(;task.endpoint_repetition))
+        end
         hasproperty(task,:endpoint_ready) && (proposals[end]=merge(last(proposals),(;task.endpoint_ready)))
         hasproperty(task,:action_object_read) && (proposals[end]=merge(last(proposals),(;task.action_object_read)))
         # The frozen role question reads the receipt alongside the ordinary relation task.
@@ -1158,6 +1168,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             push!(branch_continuations,p.question)
             push!(round_ready,p.question)
         end
+    end
+    # The input to a newly testable permutation may disappear on the next
+    # command. It still competes under the existing control and deadline rules.
+    if !committed_control && isempty(history_continuations) && isempty(branch_continuations)
+        union!(round_ready,(p.question for p in available if hasproperty(p,:endpoint_repetition)))
     end
     history_starts=isempty(history_continuations) && !committed_control ?
         Set(p.question for p in available if starts_history(p)) : Set{String}()

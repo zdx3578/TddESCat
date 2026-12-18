@@ -1038,6 +1038,13 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                 if fresh_visual:
                     selection = ready
                 admissible = reopened
+            elif not ((arbitration or {}).get("branch_continuations")
+                      or (arbitration or {}).get("history_continuations")):
+                tests = [p for p in eligible_round if "endpoint_repetition" in p]
+                if tests:
+                    if fresh_visual:
+                        selection = ready
+                    admissible = tests
     scopes = sorted(coverage or {p["comparison_scope"] for p in admissible if p["question"] in selection})
     if not scopes:
         raise ValueError("No available comparison domain")

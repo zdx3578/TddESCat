@@ -4449,7 +4449,11 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
     rows, changes = [], []
     before, frames = prior["frame"][-1], response["frame"]
     adopted_support = support_preparation_ports(decision,before,task.get("transitions",()),uses)
-    chosen = (decision.get("task_arbitration") or {}).get("choice",{}).get("question")
+    choice = (decision.get("task_arbitration") or {}).get("choice", {})
+    if "endpoint_repetition" in choice:
+        from scripts.v21_endpoint_repetition import check_frozen_repetition
+        check_frozen_repetition(choice, task.get("transitions", ()))
+    chosen = choice.get("question")
     requested = {ref for c in decision.get("question_contracts",()) if c["question"]==chosen and c["source"]=="endpoint"
                  for ref in c["queries"]}
     for t in task.get("transitions",()):
@@ -8136,6 +8140,9 @@ def checked_service_votes(arbitration, event, prior, *, required=False):
             or not set(ranked) <= {p["question"] for p in offers}):
         raise ValueError("Serviceable question votes changed the ready ranking set")
     for p in candidates:
+        if "endpoint_repetition" in p:
+            from scripts.v21_endpoint_repetition import check_repetition
+            check_repetition(p, event, prior)
         service = p.get("planning_service")
         if service is None:
             if p["ready"] and p != baseline and p["source"] in ("program", "public_goal"):

@@ -1019,6 +1019,8 @@ transition_separation(trials) = maximum((r.separation for r in endpoint_comparis
 # repeated definitions, without specializing hashing and lookup on that count.
 endpoint_offer_identity(predicate,models)=(predicate,String[p.definition for p in models])
 
+include("EndpointRepetition.jl")
+
 function transition_experiments(agenda,obs,decision,context;service=nothing,before_ref=nothing)
     memory=agenda.transitions
     actions=get(memory.actions,obs.levels_completed,Set{PublicActionKey}())
@@ -1045,6 +1047,7 @@ function transition_experiments(agenda,obs,decision,context;service=nothing,befo
         measurements=isnothing(item) ? () : get(item,:meter_predictions,())
         comparisons=endpoint_comparisons(trials,measurements)
         unresolved=any(m->hasproperty(m,:obligations) && !isempty(m.obligations.indistinguishable),measurements)
+        repetitions=action_key(obs.action)==key ? endpoint_repetitions(memory,trials,before_ref) : Dict{Tuple,NamedTuple}()
         contrasting=Set(t.key for t in trials if t.contrast)
         support_checks=Set((p.definition,p.version) for c in comparisons if first(c.scope)=="support" && c.separation>0
             for p in c.options if !isnothing(p.value))
@@ -1086,12 +1089,16 @@ function transition_experiments(agenda,obs,decision,context;service=nothing,befo
                     observation=endpoint_observation(obligation,frozen_claims[],measurements,before_ref,action)
                     offer=merge(offer,(endpoint_ready=!isnothing(observation),))
                 end
+                if get(offer,:endpoint_ready,false)
+                    probe=repetition_offer(repetitions,models,comparison.scope)
+                    isnothing(probe) || (offer=merge(offer,(endpoint_repetition=probe,)))
+                end
                 push!(offers,offer)
                 offered=true
             end
             support=first(comparison.scope)=="support"
             needs_check=any(p->p.definition in contrasting && (!support || (p.definition,p.version) ∉ support_checks),known)
-            if comparison.separation>0 || needs_check
+            if comparison.separation>0 || needs_check || !isnothing(repetition_offer(repetitions,known,comparison.scope))
                 predicate=comparison.separation>0 ? :distinguish : :check_prediction
                 offer_observation(known,predicate,comparison.separation,comparison)
                 # One scoped check serves each remaining contrast. Complete
