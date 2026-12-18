@@ -111,3 +111,86 @@ if haskey(ENV,"TDDE_AR25_PREFIX")
         end
     end
 end
+
+@testset "第七指令仅保留发前覆盖，端点重释不会丢失此前的普通命令" begin
+    T=TddESCat
+    @test T.OnlineDriver.ENDPOINT_HISTORY_VERSION===T.ENDPOINT_HISTORY_VERSION===1
+    function scene(n,id,x)
+        frame=zeros(UInt8,8,10)
+        frame[3:4,3:x].=3
+        action=Dict("id"=>id)
+        observation=T.PublicObservation("game","episode",[frame],"NOT_FINISHED",0,1,action,[1,3,7],false)
+        event=Dict("sequence"=>n+1,"event_id"=>"e$n","before_ref"=>n==0 ? nothing : "e$(n-1)",
+            "response_blob"=>"r$n","completion"=>"confirmed","action"=>action,"command_ref"=>T.command_id(n+1))
+        return (;event,observation)
+    end
+    agenda=T.RelationAgenda()
+    frontier=T.PublicFrontier()
+    before=scene(0,0,4)
+    for (n,(id,x)) in enumerate(((1,4),(7,5),(3,4),(1,4),(7,6)))
+        after=scene(n,id,x)
+        effects=T.observed_effects(before,after)
+        feedback=T.observe_relations!(agenda,before,after,effects,nothing,NamedTuple[],nothing)
+        if id==7
+            @test isnothing(feedback.prior) && feedback.coverage_prior=="e$(n-1)"
+            rows=[c.condition.rows["e$n"] for c in values(agenda.transitions.candidates)
+                if !isnothing(c.condition.rows) && haskey(c.condition.rows,"e$n")]
+            @test !isempty(rows) && all(r->r.observation.history==T.EMPTY_ENDPOINT_HISTORY,rows)
+            @test any(r->r.outcome.truth==:supported,rows)
+            @test all(t->first(t.atom) ∉ ("public_action_suffix","public_receipt_suffix"),T.transition_condition_pool(rows))
+            @test agenda.transitions.support_observations[((0,7,"7"),0)]["e$n"].condition_before.history==T.EMPTY_ENDPOINT_HISTORY
+        end
+        refined=T.frontier_observe!(frontier,agenda;dynamic_interpretations=true,minimal_history=true,project_history=true)
+        if n==5
+            @test refined.status=="refined" && refined.evidence==["e2","e5"]
+            @test isempty(T.reinterpret_endpoint_history!(agenda,refined))
+            restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(agenda))))
+            @test isempty(T.reinterpret_endpoint_history!(restored,refined))
+        end
+        before=after
+    end
+end
+
+@testset "共同原点缓存不会把普通后缀借给第七指令" begin
+    T=TddESCat
+    frame=zeros(UInt8,8,10)
+    frame[3:4,3:4].=3
+    obs=T.PublicObservation("game","episode",[frame],"NOT_FINISHED",0,1,Dict("id"=>1),[1,7],false)
+    view=T.EndpointView(frame,T.public_components(frame))
+    memory=T.TransitionMemory()
+    rule=T.EdgeDisplacement(0x03,3,(2,2,0,3),1)
+    prior=(actions=(1,),reads=("before",),receipt_keys=(((1,-1,-1),"image"),))
+    # Exercise an existing conditional model at the cache boundary. A live
+    # isolated command must not be inferred from the ordinary command's view.
+    for id in (1,7)
+        key="key$id"
+        c=T.TransitionCandidate(rule,T.TransitionCondition(),0,key,["source"],
+            Dict(),Dict(),Dict(),Set(),true,Set(),false)
+        memory.candidates[key]=c
+        T.index_transition!(memory,(0,id,string(id)),key)
+        for (n,positive) in enumerate((true,true,false))
+            img=copy(frame)
+            n==2 && (img[7,8]=4)
+            scene=T.EndpointView(img,T.public_components(img))
+            history=(actions=(positive ? 1 : 3,),reads=("b$n",))
+            snapshot=T.transition_condition_observation(scene,(0,0),history)
+            status=positive ? :established : :refuted
+            result=T.condition_outcome(status,[(observable=true,raw_effect=positive)])
+            T.observe_condition!(c.condition,snapshot,result,T.frame_key(img),("b$n","r$n"),key,key,0)
+        end
+        for _ in 1:8
+            T.advance_transition_condition!(c.condition,100).complete && break
+        end
+    end
+    for order in ((1,7),(7,1))
+        cache=Dict{T.Pixel,NamedTuple}()
+        for id in order
+            trials=T.transition_trials(memory,obs,Dict("id"=>id),view,T.relation_context(obs);
+                history=prior,condition_views=cache)
+            inferred=any(t->t.scope==:inferred_context && hasproperty(t,:condition_proof),trials)
+            @test inferred==(id==1)
+            @test id!=7 || all(t->!t.supported_here,trials)
+        end
+        @test cache[(0,0)].history==prior
+    end
+end

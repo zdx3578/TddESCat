@@ -22,7 +22,12 @@ function rectangle_observation(view,origin)
     return (;facts,domain=offset_box(bounds,.-origin))
 end
 
+const ENDPOINT_HISTORY_VERSION = 1
 const EMPTY_ENDPOINT_HISTORY = (actions=(),reads=())
+
+# Coverage remembers what led to an isolated command. Its endpoint
+# condition, like the sample's preceding link, starts at that command.
+endpoint_input_history(action,history) = guard_command(action["id"]) ? history : EMPTY_ENDPOINT_HISTORY
 
 endpoint_receipt_keys(history) = get(history,:receipt_keys,())
 endpoint_history_binding(history) = (history.actions,endpoint_receipt_keys(history))

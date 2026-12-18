@@ -3227,7 +3227,11 @@ def transition_condition_language(observations, labels=None):
             for atom in atoms.values() for required in (True,False)]
 
 
-def transition_condition_history(before_ref, width, receipt, allowed, *, receipts=False):
+def transition_condition_history(before_ref, width, receipt, allowed, *, receipts=False, command=None):
+    # Legacy records have no per-command endpoint history protocol. Keep
+    # their original reading for audits, without applying it to new fits.
+    if command is not None and not 1 <= command <= 6:
+        return []
     if receipts:
         from tests.bench.v14_computation_process import action_key, frame_identity, response_context
 
@@ -3237,7 +3241,8 @@ def transition_condition_history(before_ref, width, receipt, allowed, *, receipt
         if row["action"]["id"] == 0 or not row["before_ref"]:
             break
         _, prior = receipt(row["before_ref"])
-        if not transition_condition_continuous(row, prior, actual):
+        continuous = transition_condition_continuous if command is None else continuous_history
+        if not continuous(row, prior, actual):
             break
         if receipts:
             tag = semantic_digest([response_context(actual), [frame_identity(f) for f in actual["frame"][:-1]]])
@@ -4407,7 +4412,8 @@ def transition_condition_effect(definition, event, prior, actual, scene):
     raise ValueError(f"Unknown support condition effect {kind}")
 
 
-def check_transition_condition(trial, frozen, event, prior, earlier, receipt, *, require_distinction=False):
+def check_transition_condition(trial, frozen, event, prior, earlier, receipt, *, require_distinction=False,
+                               isolated_history=False):
     proof = trial.get("condition_proof")
     if proof is None:
         if trial["scope"] == "inferred_context" and not trial.get("clauses"):
@@ -4429,8 +4435,10 @@ def check_transition_condition(trial, frozen, event, prior, earlier, receipt, *,
 
     def read_guard(ref, source, action):
         frame = source["frame"][-1]
-        history = transition_condition_history(ref,widths["public_action_suffix"],receipt,reads)
-        receipt_history = transition_condition_history(ref,widths["public_receipt_suffix"],receipt,reads,receipts=True)
+        command = action["id"] if isolated_history else None
+        history = transition_condition_history(ref,widths["public_action_suffix"],receipt,reads,command=command)
+        receipt_history = transition_condition_history(ref,widths["public_receipt_suffix"],receipt,reads,
+                                                       receipts=True,command=command)
         scene = transition_condition_scene(frame,action)
         return transition_condition_truth(terms,frame,scene,history,receipt_history), (frame,scene,history,receipt_history)
 
@@ -4489,7 +4497,8 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
             scene = transition_condition_scene(before, event["action"])
             verify_scaled_trial(t, prior, event, scene, semantic_digest)
         check_transition_condition(t,frozen,event,prior,earlier,receipt,
-                                   require_distinction=decision.get("action_object_contract_version")==6)
+                                   require_distinction=decision.get("action_object_contract_version")==6,
+                                   isolated_history=decision.get("endpoint_history_version")==1)
     if (prior["levels_completed"]!=response["levels_completed"] or response.get("full_reset") or
             prior["guid"]!=response["guid"] or prior["state"]!="NOT_FINISHED"):
         return rows,changes
@@ -8906,11 +8915,15 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
                 raise ValueError("Endpoint repair used an unobserved or mismatched effect")
             original_reads = fit["reads"][eid]
             reads = set(original_reads)
-            history = transition_condition_history(row["before_ref"], len(reads), receipt, reads)
+            command = row["action"]["id"] if decision.get("endpoint_history_version")==1 else None
+            history = transition_condition_history(row["before_ref"], len(reads), receipt, reads, command=command)
+            if command is not None and len(history) != len(original_reads):
+                raise ValueError("Endpoint repair history crossed a boundary or isolated command")
             typed_reads = receipt_reads.get(eid, [])
             if typed_reads and (len(set(typed_reads)) != len(typed_reads) or original_reads[-len(typed_reads):] != typed_reads):
                 raise ValueError("Endpoint condition read a receipt outside the qualified suffix")
-            typed_history = transition_condition_history(row["before_ref"], len(typed_reads), receipt, set(typed_reads), receipts=True)
+            typed_history = transition_condition_history(row["before_ref"], len(typed_reads), receipt,
+                                                         set(typed_reads), receipts=True, command=command)
             if len(typed_history) != len(typed_reads):
                 raise ValueError("Endpoint condition receipt suffix is discontinuous")
             observed[eid] = (frame, scene, history, typed_history)
@@ -11610,7 +11623,7 @@ def audit_receipt_semantics(event, response, previous, source):
     return counts
 
 
-def checked_endpoint_history_reinterpretations(event, relation, receipt):
+def checked_endpoint_history_reinterpretations(event, relation, receipt, *, isolated_history=False):
     rows=relation.get("history_reinterpretations", ())
     if not rows:
         return 0
@@ -11623,6 +11636,8 @@ def checked_endpoint_history_reinterpretations(event, relation, receipt):
     used=set()
     for row in rows:
         target, response=receipt(row["event"])
+        if isolated_history and target["action"]["id"] == 7:
+            raise ValueError("Isolated endpoint cannot acquire a predecessor")
         old,new=row["previous"],row["history"]
         old_keys,new_keys=old.get("receipt_keys",[]),new.get("receipt_keys",[])
         scope,reads=row["scope"],row["reads"]
@@ -11648,7 +11663,8 @@ def checked_endpoint_history_reinterpretations(event, relation, receipt):
         for ref, action in reversed(list(zip(new["reads"],new["actions"],strict=True))):
             r, measured=receipt(ref)
             _, prior=receipt(r["before_ref"])
-            if (ref!=source or r["action"]["id"]!=action or not transition_condition_continuous(r,prior,measured)
+            continuous = continuous_history if isolated_history else transition_condition_continuous
+            if (ref!=source or r["action"]["id"]!=action or not continuous(r,prior,measured)
                     or measured["guid"]!=response["guid"]):
                 raise ValueError("Reinterpreted history crossed its original contiguous public prefix")
             source=r["before_ref"]
@@ -13312,7 +13328,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                         training.update(suffix_refs)
                         training.add(receipt(sample)[0]["before_ref"])
                     history_bases[raw_context]=(basis,tuple(sorted(training)))
-            history_reinterpretations+=checked_endpoint_history_reinterpretations(event,relation,receipt)
+            history_reinterpretations+=checked_endpoint_history_reinterpretations(
+                event,relation,receipt,isolated_history=closure_session.get("endpoint_history_version")==1)
             coverage = check.get("coverage") or {}
             support,co_visible=None,[]
             binding=relation.get("binding")

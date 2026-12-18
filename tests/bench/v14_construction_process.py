@@ -665,6 +665,8 @@ def guard_reader(public,events,*,source=None):
     from tests.bench.v21_contrast_dimensions import episode_commands, ground_contrast
 
     source=source or public
+    session = Path(source) / "learning/session.json" if source is not None else None
+    isolated = session is not None and session.is_file() and load(session).get("endpoint_history_version") == 1
     @lru_cache(maxsize=160)
     def raw(eid):
         return public_response(source,events[eid])
@@ -683,16 +685,17 @@ def guard_reader(public,events,*,source=None):
             if operand["before"]!=before or "atom" not in atom or "required" not in atom:
                 raise ValueError("Support condition literal lost its original predecessor")
             syntax=atom["atom"]
+            command=events[eid]["action"]["id"] if isolated else None
             history, receipt_history = [], []
             if syntax[0] == "public_action_suffix":
                 history=transition_condition_history(before,len(syntax[1]),lambda ref:(events[ref],raw(ref)),
-                    set(operand["history_reads"]))
+                    set(operand["history_reads"]),command=command)
             elif syntax[0] == "public_receipt_suffix":
                 reads = operand.get("receipt_reads", [])
                 if reads and reads != operand["history_reads"][-len(reads):]:
                     raise ValueError("Support condition changed the qualified receipt suffix")
                 receipt_history=transition_condition_history(before,len(syntax[1]),lambda ref:(events[ref],raw(ref)),
-                    set(reads),receipts=True)
+                    set(reads),receipts=True,command=command)
             return transition_condition_truth([atom],raw(before)["frame"][-1],endpoint_scene(eid),history,receipt_history)
         if atom["kind"]=="competing_guards":
             branches=[[ground(q,eid,operand,port) for q in terms] for terms in atom["alternatives"]]

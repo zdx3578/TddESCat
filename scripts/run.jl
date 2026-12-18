@@ -41,6 +41,8 @@ function resume_session(config,public_dir)
         get(session,"unified_cognition_version",nothing)===1 || error("Cannot resume a different cognition protocol")
         get(session,"prefix_history_version",nothing)===TddESCat.PREFIX_HISTORY_VERSION ||
             error("Cannot resume a different experiment history protocol")
+        get(session,"endpoint_history_version",nothing)===TddESCat.ENDPOINT_HISTORY_VERSION ||
+            error("Cannot resume a different endpoint history protocol")
         get(session,"receipt_dimensions_version",nothing)===TddESCat.RECEIPT_DIMENSIONS_VERSION ||
             error("Cannot resume a different receipt dimension protocol")
         get(session,"click_query_version",nothing)===1 ||
@@ -108,6 +110,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "slot_progress_sources"=>slot_sources,
                 "unified_cognition_version"=>config.learning["unified_cognition_version"],
                 "prefix_history_version"=>TddESCat.PREFIX_HISTORY_VERSION,
+                "endpoint_history_version"=>TddESCat.ENDPOINT_HISTORY_VERSION,
                 "receipt_dimensions_version"=>TddESCat.RECEIPT_DIMENSIONS_VERSION,"click_query_version"=>1,
                 "frozen"=>frozen,"frozen_relation_version"=>Int(transfer),"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,"online_startup_version"=>1,
                 "prior_relation_policies_only"=>only_policies,"julia_opt_level"=>Int(Base.JLOptions().opt_level),

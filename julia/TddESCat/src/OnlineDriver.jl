@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, slot_source_seal, slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
+using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, slot_source_seal, slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,
@@ -114,6 +114,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         error("The current solver requires a V21 session with bound query evidence")
     get(session_contract,"prefix_history_version",nothing)===PREFIX_HISTORY_VERSION ||
         error("The current solver requires isolated experiment histories")
+    get(session_contract,"endpoint_history_version",nothing)===ENDPOINT_HISTORY_VERSION ||
+        error("The current solver requires isolated endpoint histories")
     relations = RelationAgenda()
     transfer_version=get(session_contract,"frozen_relation_version",0)
     transfer_version===0 || (transfer_version===1 && frozen) || error("Invalid frozen relation protocol")
@@ -125,6 +127,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             error("Cannot resume without V21 blocked-query evidence")
         get(restored.state,:prefix_history_version,nothing)===PREFIX_HISTORY_VERSION ||
             error("Cannot resume with a different experiment history protocol")
+        get(restored.state,:endpoint_history_version,nothing)===ENDPOINT_HISTORY_VERSION ||
+            error("Cannot resume with a different endpoint history protocol")
         get(restored.state,:transfer_version,0)===transfer_version || error("Target protocol changed on resume")
     end
     target_withdrawals=isnothing(restored) ? Set{String}() : get(restored.state,:target_withdrawals,Set{String}())
@@ -299,7 +303,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     frozen_version = frozen ? frozen_knowledge_digest(knowledge) : nothing
     frozen_publication = frozen ? read_published_stitch(store_path(rec.store,"publication")) : nothing
     build = cognitive_build(rec.store,config)
-    current_state() = (;knowledge,relations,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
+    current_state() = (;knowledge,relations,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
         confirmations,effect_comparisons,exploration_frontier,intervention_closure,count,continuation,goal_pending,
         contact_pending,program_cursor,program_attempts,program_frontier,program_refutations,sequence_events,
         measurement,policy_needs_review,policy_refutations,pending_policy,policy_counterexample,
@@ -1750,6 +1754,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         meter_activation==3 && (decision_record["scalar_supplement"]=scalar_supplement)
         decision_record["unified_cognition_version"]=1
         decision_record["prefix_history_version"]=PREFIX_HISTORY_VERSION
+        decision_record["endpoint_history_version"]=ENDPOINT_HISTORY_VERSION
         if relation_tasks || transfer
             if !transfer && !isnothing(click_sites)
                 register_click_query!(relations,obs,decision,meters,item.action,click_sites;selected=true)

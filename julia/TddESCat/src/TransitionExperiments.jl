@@ -927,6 +927,10 @@ end
 function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT_HISTORY,condition_views=Dict{Pixel,NamedTuple}(),before_ref=nothing)
     binding = transition_binding(action,view.groups)
     isnothing(binding) && return NamedTuple[]
+    history=endpoint_input_history(action,history)
+    # Primitive commands and a click at (0,0) share an origin. An isolated
+    # condition must neither use nor populate their cached observation.
+    guard_command(action["id"]) || (condition_views=Dict{Pixel,NamedTuple}())
     trigger = (obs.levels_completed,action["id"],binding.profile)
     trials = NamedTuple[]
     for option in transition_options(memory,obs.levels_completed,action,binding,view)
@@ -1497,6 +1501,7 @@ end
 function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,after_groups;
         context=relation_context(prev),after_regions=nothing,pattern=nothing,residuals=(),history=EMPTY_ENDPOINT_HISTORY,
         endpoint_view=nothing,slot_work=SLOT_PROGRAM_WORK)
+    history=endpoint_input_history(next.action,history)
     trials = isnothing(proposal) ? () : get(proposal,:transitions,())
     checks,learned,witnessed = NamedTuple[],NamedTuple[],String[]
     left,right = last(prev.frames),last(next.frames)

@@ -38,6 +38,11 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
         require(type(current) is int and current == 1 and
                 (configured is None or type(configured) is int and configured == current),
                 "Invalid session cognition version")
+    endpoint = "endpoint_history_version"
+    for record in (session,) if decision is None else (session, decision):
+        require((endpoint in record) == (endpoint in session) and
+                (endpoint not in record or type(record[endpoint]) is int and record[endpoint] == 1),
+                "Unsupported or changed endpoint history version")
     if decision is None:
         prefix_protocol(session)
         return

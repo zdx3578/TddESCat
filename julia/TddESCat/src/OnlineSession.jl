@@ -1809,6 +1809,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
     record["unified_cognition_version"]=1
     record["prefix_history_version"]=PREFIX_HISTORY_VERSION
+    record["endpoint_history_version"]=ENDPOINT_HISTORY_VERSION
     action_domain_version==1 && (record["action_domain_coverage_version"]=1)
     history_input_carrier_version==2 && (record["history_input_carrier_version"]=2)
     history_projection_version>=1 && (record["history_projection_version"]=history_projection_version)
