@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: query_batch, query_experiments!, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
+using ..TddESCat: query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,
@@ -790,9 +790,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 relations,obs,decision;meters,relation=relation_offers,
                 revalidate=transfer,withdrawn=target_withdrawals)
         end
+        endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;service,before_ref=rec.before_ref) : NamedTuple[]
         if (relation_tasks || transfer) && isnothing(relations.restart)
             isnothing(relation_offers) && (relation_offers=NamedTuple[])
-            append!(relation_offers,query_experiments!(relations,obs,decision,meters))
+            append!(relation_offers,query_experiments!(relations,obs,decision,meters;endpoint,service))
         end
         policy_yield = !isnothing(policy_experiment_after) && !isnothing(relation_policy) &&
             isnothing(relation_policy_cursor)
@@ -802,7 +803,6 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         comparison = isnothing(effect_comparisons) ? nothing :
             next_effect_comparison(effect_comparisons,obs,decision.groups;context=comparison_context,confirmation,
                 distinction=contrast_reader,compact=compact_distinction,condition_change=()->certified_condition_change(rec.store,entry))
-        endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;service,before_ref=rec.before_ref) : NamedTuple[]
         declared_proofs=dispatch_proofs(backends,obs,rec.before_ref,factor_role_memo)
         contrast_rows = filter(row->row.separation>0,decision.ranked)
         residual_observations=residual_omission_experiments ? knowledge.constructions.residual_omission_observations : nothing
@@ -999,7 +999,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         required_endpoint=selected.source==:public_goal && endpoint_preparation_note(policy_note)
         if relation_tasks
             relation_proposal = bind_transition_trials(relations,relation_proposal,obs,item.action,decision.groups;
-                context,before_ref=rec.before_ref,required_endpoint=required_endpoint || :endpoint in arbitration.sources)
+                context,before_ref=rec.before_ref,required_endpoint=required_endpoint || :endpoint in arbitration.sources ||
+                    query_requires_endpoint(batch,arbitration))
         end
         relation_proposal = bind_relation_reads(relations,relation_proposal,obs,item.action)
         frontier_preparation_proposal=!receipt_frontier_routes && hasproperty(arbitration.frontier_task,:route) &&

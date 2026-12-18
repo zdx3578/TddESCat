@@ -195,11 +195,59 @@ end
 # Detect a repeated test by what it would measure. A new prefix alone
 # does not change the alternatives, but a new producer or projection does.
 function query_trial_key(context,binding,readers)
-    probes=sort!([response_digest(readers[id].probe) for id in binding.readers])
+    # The endpoint's query_ref includes before_ref. Only a changed model,
+    # variable, version or prediction constitutes a new discrimination.
+    signature(p)=p.kind=="endpoint" ? semantic_hash([p.question,p.observation.attempt]) : response_digest(p)
+    probes=sort!([signature(readers[id].probe) for id in binding.readers])
     return semantic_hash((;context,binding.action,binding.producers,binding.reason,probes))
 end
 
-function query_experiments!(agenda,obs,decision,meters)
+# A witnessed terminal port can be queried even when another output
+# prevents forming a joint producer. Reuse a frozen, serviceable endpoint
+# comparison only for its own command, never for a policy's required layout.
+function query_endpoint_source!(batch,binding,prior,endpoint,service)
+    binding.reason=="missing_target_producer" && !isnothing(prior) &&
+        prior.reason==binding.reason && !isnothing(prior.pending_since) || return binding
+    action=binding.action
+    for offer in endpoint
+        offer.action==action && get(offer,:endpoint_ready,false) || continue
+        observation=get(offer,:endpoint_observation,nothing)
+        isnothing(observation) && continue
+        variable=observation.variable
+        first(variable) in ("edge","support") && variable[end-1:end]==("final",-1) &&
+            observation.predicate==:distinguish && observation.context==batch.context &&
+            !isempty(observation.reads) || continue
+        models=offer.obligation.models
+        length(unique(m.value for m in models if !isnothing(m.value)))>=2 || continue
+        ids=[m.definition for m in models]
+        all(t->t.key ∉ ids || isnothing(t.transfer),offer.transitions) || continue
+        question=service_question_key(:endpoint,(offer.intent,action_key(action),variable,observation.predicate,ids))
+        waiting=isnothing(service) ? nothing : get(service.pending,question,nothing)
+        hasproperty(waiting,:observation) && !isnothing(waiting.observation) &&
+            waiting.observation.attempt==observation.attempt && continue
+        probe=(;kind="endpoint",question,observation)
+        id=response_digest((;batch.before,action,probe))
+        proposed=merge(binding,(readers=[id],reads=sort!(unique(observation.reads))))
+        reader=(;id,action,probe)
+        !isempty(prior.tested) && query_trial_key(batch.context,proposed,Dict(id=>reader)) in prior.tested && continue
+        # One already-ordered contrast per command. Other endpoints retain
+        # their own questions and cannot add votes for this blocked request.
+        batch.readers[id]=reader
+        return proposed
+    end
+    return binding
+end
+
+# The original endpoint question can be outside this service round. In that
+# case preserve the exact transition trials for the served query itself.
+function query_requires_endpoint(batch,arbitration)
+    isempty(batch.readers) && return false
+    return any(p->p.source==:relation && p.reason=="probe_blocked_query" &&
+        p.question in arbitration.served && p.action==arbitration.choice.action &&
+        any(k->batch.readers[k].probe.kind=="endpoint",last(p.subject).readers),arbitration.candidates)
+end
+
+function query_experiments!(agenda,obs,decision,meters;endpoint=(),service=nothing)
     batch=decision.query_batch
     # Before the first policy publication, ask for an independently readable
     # local producer for each primitive. A click needs its concrete role above.
@@ -209,6 +257,10 @@ function query_experiments!(agenda,obs,decision,meters)
             1<=id<=5 && id in obs.available_actions || continue
             binding=query_binding!(agenda,obs,decision,meters,row.action,())
             request=(;use="local_effect",batch.level,action=row.action,window="final")
+            if !isempty(endpoint) && binding.reason=="missing_target_producer"
+                prior=get(agenda.query_heads,semantic_hash(request),nothing)
+                binding=query_endpoint_source!(batch,binding,prior,endpoint,service)
+            end
             register_blocked_query!(agenda,batch,request,(owner="relation",),[binding],binding.reason)
         end
     end
@@ -277,6 +329,23 @@ function read_query_probe(probe,before,after,groups,after_groups,boundary)
     return (;status=hit ? "separated" : "neither",value,excluded)
 end
 
+function read_query_endpoint(probe,checks,before,ref,boundary)
+    boundary.history==:continuous || return (;status="interrupted",value=nothing,excluded=String[])
+    o=probe.observation
+    readable=true
+    for p in o.predictions
+        q=get(checks,p.query_ref,nothing)
+        !isnothing(q) && q.independent && q.window==:final && q.phase==-1 &&
+            q.before_ref==before && q.context==o.context || error("Missing original blocked-query endpoint")
+        readable &= q.applicability==:applicable && q.observable
+    end
+    value=endpoint_question_feedback(o,checks,ref).observed_value
+    readable && !isnothing(value) || return (;status="unread",value=nothing,excluded=String[])
+    excluded=sort!(unique(p.definition for p in o.predictions if p.value!=value))
+    hit=any(p->p.value==value,o.predictions)
+    return (;status=hit ? "separated" : "neither",value,excluded)
+end
+
 function query_observation_status(observations,acquired)
     any(r->r.status=="separated",observations) && return :separated
     any(r->r.status=="neither",observations) && return :neither
@@ -312,7 +381,13 @@ function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,a
             reader=readers[id]
             reader.action==p.action && response_digest((;frozen.before,p.action,reader.probe))==id ||
                 error("Stale probe binding")
-            result=read_query_probe(reader.probe,last(before.frames),last(after.frames),groups,after_groups,boundary)
+            result=if reader.probe.kind=="endpoint"
+                trials=get(something(get(something(feedback,(;)),:feedback,nothing),(;)),:transition_checks,())
+                checks=Dict(q.query_ref=>q for t in trials for q in get(t,:queries,()) if hasproperty(q,:query_ref))
+                read_query_endpoint(reader.probe,checks,frozen.before,ref,boundary)
+            else
+                read_query_probe(reader.probe,last(before.frames),last(after.frames),groups,after_groups,boundary)
+            end
             (;id,result...)
         end
         producer=boundary.history==:continuous && !isnothing(feedback) ? feedback.producer : nothing

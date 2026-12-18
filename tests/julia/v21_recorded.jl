@@ -9,7 +9,7 @@ function v21_suites(paths)
     try
         for file in ("discovery_evidence","endpoint_repetition","endpoint_outcomes","order_invalidation","order_relations","order_domains","order_programs","planning_partitions",
                      "dimensions","count_settlement","common_policy","progress","progress_archive",
-                     "control","queries","synthesis")
+                     "control","queries","query_endpoints","synthesis")
             empty!(ARGS)
             if !isempty(paths)
                 file=="control" && append!(ARGS,paths[2:3])

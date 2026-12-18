@@ -93,9 +93,12 @@ def continuous(event, prior, response):
                 len(f) == len(frame) and all(len(r) == len(frame[0]) for r in f) for f in response["frame"]))
 
 
-def read_probe(probe, event, prior, response):
+def read_probe(probe, event, prior, response, *, decision=None, check=None):
     if not continuous(event, prior, response):
         return dict(status="interrupted", value=None, excluded=[])
+    if probe["kind"] == "endpoint":
+        from scripts.v21_query_endpoints import read_endpoint
+        return read_endpoint(probe, decision, check, event, prior, response)
     before, after = prior["frame"][-1], response["frame"][-1]
     if probe["kind"] == "support":
         def visible(frame, support):
@@ -514,6 +517,10 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
                        for f in r["evidence"]["effects"]]
             for key in b["readers"]:
                 reader = readers[key]
+                if reader["probe"]["kind"] == "endpoint":
+                    from scripts.v21_query_endpoints import verify_source
+                    verify_source(row, b, reader, batch, decision.get("task_arbitration", {}).get("candidates", ()))
+                    continue
                 require(reader["action"] == b["action"] and any(
                     matches_effect(reader["probe"], f) for f in effects), "Reader not derived from its rejected port")
     contracts = {c["question"]: c for c in decision["question_contracts"] if c["reason"] == "probe_blocked_query"}
@@ -580,7 +587,8 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
         for key in p["readers"]:
             require(readers[key]["action"] == action and any(key in b["readers"] for q in p["requests"]
                     for b in attempts[q]["bindings"] if b["action"] == action), "Unbound reader")
-            observations.append(dict(id=key, **read_probe(readers[key]["probe"], event, prior, response)))
+            observations.append(dict(id=key, **read_probe(
+                readers[key]["probe"], event, prior, response, decision=decision, check=check)))
         producer = (check["public_relation_feedback"] or {}).get("producer") if continuous(event, prior, response) else None
         outcomes = [request_outcome(attempts[k], action, observations, producer) for k in p["requests"]]
         status = outcome_status(observations, any(o["status"] == "producer_observed" for o in outcomes))

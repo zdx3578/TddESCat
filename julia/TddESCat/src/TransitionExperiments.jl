@@ -1087,7 +1087,7 @@ function transition_experiments(agenda,obs,decision,context;service=nothing,befo
                         frozen_claims[]=endpoint_observation_index(frozen,before_ref,supports)
                     end
                     observation=endpoint_observation(obligation,frozen_claims[],measurements,before_ref,action)
-                    offer=merge(offer,(endpoint_ready=!isnothing(observation),))
+                    offer=merge(offer,(endpoint_ready=!isnothing(observation),endpoint_observation=observation))
                 end
                 if get(offer,:endpoint_ready,false)
                     probe=repetition_offer(repetitions,models,comparison.scope)
