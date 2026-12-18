@@ -158,3 +158,5 @@ function joint_dimension_evidence(rule,result,action;before_ref=nothing)
     return (;rule=rule.id,rule.references,before_ref,command,window="final",use="exact",
         result.reason,truth=string(result.truth),effects,joint,gaps,reads=sort!(unique!(reads)))
 end
+
+include("EffectReaders.jl")

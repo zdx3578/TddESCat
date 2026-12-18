@@ -1199,10 +1199,20 @@ const METER_DIMENSION = DimensionDefinition(:measurement,:display,METER_UNIT)
 describes all successors only if every guard and value is known. Any threshold
 proof is scoped to this projection and never discharges an exact obligation.
 """
-function evaluate_dimension(definition::DimensionDefinition,images;threshold=nothing)
+function evaluate_dimension(definition::DimensionDefinition,images;threshold=nothing,interval=nothing)
     definition in (COUNT_DIMENSION,METER_DIMENSION) || throw(ArgumentError("Not a quantity dimension"))
     isnothing(threshold) || strict_integer(threshold) || throw(ArgumentError("Expected integral threshold"))
-    return quantity_projection(images,threshold)
+    projection=quantity_projection(images,threshold)
+    isnothing(interval) && return projection
+    length(interval)==2 || throw(ArgumentError("Expected a closed interval"))
+    q=effect_requirement(1,:interval;lower=first(interval),upper=last(interval),reason="quantity_interval")
+    inside=if projection.complete
+        # An interval can exclude both possible values despite intersecting
+        # their enclosing range. Scan actual alternatives in that case.
+        result=quantity_range_answer(q,projection.known_bounds...)
+        isnothing(result) && all(x->x.applicable!=proven || !effect_predicate(q,x.value),images) ? false : result
+    end
+    return merge(projection,(;interval,inside))
 end
 
 function quantity_projection(images,threshold)
