@@ -1,15 +1,16 @@
 # A repeated command with non-advancing controls supplies a local comparison
 # for the first public advancement. The advancing reply labels the last input.
 # No pixel of that reply becomes an input or a permutation example.
-function progress_slot_view(obs,action)
+function progress_slot_view(obs,action;view=nothing)
     frame=last(obs.frames)
-    groups=public_components(frame)
+    isnothing(view) && (view=EndpointView(frame,public_components(frame)))
+    groups=view.groups
     role=if action["id"]==6
         support=point_component(groups,action_key(action)[2:3])
         isnothing(support) && return nothing
         semantic_hash(sort!(collect(support)))
     end
-    return (;role,shape=size(frame),rectangles=EndpointView(frame,groups).rectangles)
+    return (;role,shape=size(frame),view.rectangles)
 end
 
 # Historical source colours must match every comparison. Repeated colours

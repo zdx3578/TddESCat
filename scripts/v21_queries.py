@@ -615,6 +615,11 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
         statuses[question] = ("pending" if status == "unresolved" else "resolved", status)
     require(statuses.keys() == contracts.keys() and expected == check["query_results"],
             "Query settlement differs from original public observations")
+    # Remove just the contradicted proof, even if this receipt also
+    # clears the short-lived blocked-query predecessor table.
+    if slot_sources:
+        from scripts.v21_slot_routes import retire_routes
+        retire_routes(slot_sources, readers, expected)
     if heads is not None and not continuous(event, prior, response):
         heads.clear()
     return statuses

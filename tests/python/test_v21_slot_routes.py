@@ -116,3 +116,43 @@ class SlotRoutes(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 verify()
             obj[key] = old
+
+    def test_additional_equal_slot_excludes_old_assignment(self):
+        fields = deepcopy(self.proof)
+        fields["shape"] = [4, 11]
+        scene = deepcopy(self.scenes[0])
+        frame = scene["frame"][-1]
+        frame[:] = [r+[0, 0] for r in frame] + [[0]*11, [0]*11]
+        self.assertIsNotNone(slot_route(fields, "prior", self.source[2], scene))
+        frame[3][10] = 4
+        self.assertIsNone(slot_route(fields, "prior", self.source[2], scene))
+
+    def test_local_source_cutoff_and_scoped_counterexample(self):
+        from scripts.v21_slot_routes import retire_routes
+        sources = {}
+        observe_outcome(sources, dict(slot_progress=self.proof, slot_preparation=self.anchor),
+                        self.events[-1], self.rows.__getitem__)
+        probe = slot_route(*sources[self.proof["id"]], self.scenes[0])
+        request = dict(use="slot_route", level=0, action=self.action, window="final", proof=self.proof["id"])
+        reader = dict(action=self.action, id="r", probe=probe)
+        refs = self.proof["refs"]
+
+        def verify(before):
+            binding = dict(action=self.action, producers=[], rejections=[], reason="unverified_slot_route",
+                           readers=["r"], reads=sorted(set(refs) | {before}))
+            row = dict(request=request, consumers=[dict(owner="progress")], pending_since=None, bindings=[binding],
+                       reason="unverified_slot_route", owner="measurement", wake="slot_or_outcome_reading")
+            verify_route(row, binding, reader, dict(before=before, transfer=False), self.scenes[0],
+                         sources, set(refs) | {before})
+
+        for before in [*refs, refs[0][:-9] + "000000000"]:
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                verify(before)
+        verify(refs[0][:-9] + "000000005")
+        sources["other"] = object()
+        retire_routes(sources, {"r": reader}, [dict(observations=[dict(id="r", excluded=["persistence"])])])
+        self.assertEqual(len(sources), 2)
+        retire_routes(sources, {"r": reader}, [dict(observations=[dict(id="r", excluded=["route"])])])
+        self.assertEqual(set(sources), {"other"})
+        with self.assertRaises(ValueError):
+            verify(refs[0][:-9] + "000000006")

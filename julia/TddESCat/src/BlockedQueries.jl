@@ -252,7 +252,7 @@ include("FrontierObservation.jl")
 
 function query_experiments!(agenda,obs,decision,meters;endpoint=(),service=nothing,slot_sources=())
     batch=decision.query_batch
-    register_slot_routes!(agenda,batch,obs,slot_sources)
+    register_slot_routes!(agenda,batch,obs,slot_sources;groups=get(decision,:groups,nothing))
     # Before the first policy publication, ask for an independently readable
     # local producer for each primitive. A click needs its concrete role above.
     if !batch.transfer
@@ -434,6 +434,7 @@ function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,a
         end
         pending_since=answered ? nothing : row.pending_since
         slot_refuted=!isnothing(outcome) && any(id->id in slot_failures,outcome.readers)
+        slot_refuted && retire_slot_route!(agenda,row.request.proof,ref)
         agenda.query_heads[row.id]=(;row.before,row.attempt,row.version,row.reason,event=ref,
             row.consumers,level=row.request.level,pending_since,tested,slot_refuted)
     end

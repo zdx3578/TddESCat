@@ -42,7 +42,7 @@ using Test,TddESCat
     agenda=T.RelationAgenda()
     @test isempty(offer(agenda,scene([1,1,2,2,3];guid="s"),"r1").offers)
     @test isempty(offer(agenda,scenes[1],"r1";sources=[]).offers)
-    function issue(agenda,obs,after,i)
+    function issue(agenda,obs,after,i;record=false)
         ref="r$i"
         (;offers,batch)=offer(agenda,obs,ref)
         task=only(offers)
@@ -59,6 +59,12 @@ using Test,TddESCat
         scoped=only(c for c in selection.candidates if c.question==p.question)
         @test !scoped.control
         event=Dict("action"=>action,"event_id"=>"r$(i+1)","before_ref"=>ref,"completion"=>"confirmed")
+        if record
+            before=(;observation=obs,event=Dict("event_id"=>ref,"before_ref"=>nothing))
+            resulting=(;observation=after,event=merge(event,Dict("sequence"=>i+1,"response_blob"=>"r")))
+            effects=T.observed_effects(before,resulting)
+            T.observe_relations!(agenda,before,resulting,effects,nothing,NamedTuple[],nothing)
+        end
         function settle()
             T.settle_query_batch!(agenda,frozen,[scoped],obs,after,event,groups(obs),groups(after),
                 T.receipt_query_boundary(obs,after),nothing)
@@ -73,10 +79,38 @@ using Test,TddESCat
         @test isempty(agenda.producers)
         return only(only(answer.results).observations)
     end
-    stayed=issue(agenda,scenes[1],scenes[1],1)
+    stayed=issue(agenda,scenes[1],scenes[1],1;record=true)
     @test stayed.excluded==["route"]
     @test isempty(offer(agenda,scenes[2],"r2").offers)
     @test isempty(offer(agenda,scenes[3],"r3").offers)
+    @test agenda.advancement_counterexamples[T.slot_scope(proof.id)]==1
+    empty!(agenda.query_heads)
+    agenda.advancement_counterexamples=T.unpack_cognition(T.parse_json(T.JSON.json(
+        T.pack_cognition(agenda.advancement_counterexamples))))
+    @test isempty(offer(agenda,scenes[1],"after_reset").offers)
+    @test_throws ErrorException T.retire_slot_route!(agenda,proof.id,"unrelated")
+    entries=Dict("s$i"=>(;observation=o) for (i,o) in pairs([scenes;completed]))
+    distances=T.slot_distances(proof,entries)
+    @test length(distances)==3
+    for o in [scenes;completed;scene([2,2,3,1,1])]
+        @test isequal(T.slot_route(proof,o,source.menu,"prior";distances),route(o))
+    end
+    @test isnothing(T.slot_source_seal(Dict(),nothing))
+    session=Dict("slot_progress_sources"=>[Dict("proof"=>proof.id)])
+    seal=T.slot_source_seal(session,nothing)
+    saved=(state=(;slot_seal=seal),)
+    @test T.slot_source_seal(deepcopy(session),saved)==seal
+    @test_throws ErrorException T.slot_source_seal(Dict(),saved)
+    @test_throws ErrorException T.slot_source_seal(session,(state=(;),))
+    extended=map(scenes) do o
+        f=zeros(UInt8,4,11)
+        f[1:2,1:9]=last(o.frames)
+        T.PublicObservation("g","t",[f],"NOT_FINISHED",0,2,action,[1],false)
+    end
+    stable=train(extended)
+    @test !isnothing(T.slot_route(stable,first(extended),[1],"local"))
+    last(first(extended).frames)[4,11]=4
+    @test isnothing(T.slot_route(stable,first(extended),[1],"local"))
     agenda=T.RelationAgenda()
     for i in 1:2
         answer=issue(agenda,scenes[i],scenes[i+1],i)

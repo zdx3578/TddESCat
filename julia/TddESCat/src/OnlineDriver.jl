@@ -116,6 +116,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     transfer_version=get(session_contract,"frozen_relation_version",0)
     transfer_version===0 || (transfer_version===1 && frozen) || error("Invalid frozen relation protocol")
     transfer=transfer_version==1
+    slot_seal=slot_source_seal(session_contract,restored)
     slot_sources=slot_route_sources(rec.store,session_contract)
     if !isnothing(restored)
         get(restored.state,:unified_cognition_version,nothing)===1 ||
@@ -294,7 +295,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     frozen_version = frozen ? frozen_knowledge_digest(knowledge) : nothing
     frozen_publication = frozen ? read_published_stitch(store_path(rec.store,"publication")) : nothing
     build = cognitive_build(rec.store,config)
-    current_state() = (;knowledge,relations,unified_cognition_version=1,transfer_version,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
+    current_state() = (;knowledge,relations,unified_cognition_version=1,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
         confirmations,effect_comparisons,exploration_frontier,intervention_closure,count,continuation,goal_pending,
         contact_pending,program_cursor,program_attempts,program_frontier,program_refutations,sequence_events,
         measurement,policy_needs_review,policy_refutations,pending_policy,policy_counterexample,

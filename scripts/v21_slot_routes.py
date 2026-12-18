@@ -92,6 +92,9 @@ def slot_route(proof, origin, source, scene):
     boxes = [f["box"] for f in proof["fields"]]
     if role != proof["role"] or any(tuple(b) not in view for b in boxes):
         return None
+    shapes = {(r-left, b-t) for left, t, r, b in boxes}
+    if sum((r-left, b-t) in shapes for left, t, r, b in view) != len(boxes):
+        return None
     values = [view[tuple(b)] for b in boxes]
     target = [f["color"] for f in proof["fields"]]
     indices = [f["sources"][0]-1 for f in proof["fields"]]
@@ -116,7 +119,11 @@ def verify_route(row, binding, reader, batch, scene, sources, local):
     request = dict(use="slot_route", level=proof["level"], action=proof["action"], window="final", proof=proof["id"])
     reads = {batch["before"]}
     if origin == "local":
-        require(not batch["transfer"] and local is not None and set(proof["refs"]) <= local,
+        event = proof["refs"][-1]
+        prefix = event[:-9]
+        require(not batch["transfer"] and local is not None and set(proof["refs"]) <= local
+                and batch["before"] not in proof["refs"]
+                and (not prefix.endswith("-c") or not batch["before"].startswith(prefix) or batch["before"] > event),
                 "Future or unverified progress reads")
         reads.update(proof["refs"])
     require(probe == slot_route(proof, origin, source, scene) and row["request"] == request
@@ -145,3 +152,11 @@ def read_route(probe, event, prior, response):
     excluded = [name for name, colors in [("persistence", probe["values"]), ("route", probe["expected"])]
                 if value != colors]
     return dict(status="separated" if len(excluded) == 1 else "neither", value=value, excluded=excluded)
+
+
+def retire_routes(sources, readers, verified):
+    for result in verified:
+        for reading in result["observations"]:
+            probe = readers[reading["id"]]["probe"]
+            if probe["kind"] == "slot_route" and "route" in reading["excluded"]:
+                sources.pop(probe["proof"])

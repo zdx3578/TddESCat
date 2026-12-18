@@ -32,6 +32,27 @@ function seal_slot_sources!(store,config,prior)
     return result
 end
 
+function slot_source_seal(session,restored)
+    sealed=get(session,"slot_progress_sources",())
+    digest=isempty(sealed) ? nothing : response_digest(sealed)
+    isnothing(restored) || digest==get(restored.state,:slot_seal,nothing) ||
+        error("Slot source set changed on resume")
+    return digest
+end
+
+# An already verified assignment needs a single byte per colour to look
+# up its remaining distance. Store only digests, never the source frames.
+function slot_distances(proof,entries)
+    distances=Dict{String,Int}()
+    for i in 1:length(proof.refs)-1
+        frame=last(entries[proof.refs[i]].observation.frames)
+        # Each input rectangle was checked by witnessed_slot_progress.
+        values=UInt8[frame[f.box[2]+1,f.box[1]+1] for f in proof.fields]
+        distances[content_hash(values)]=length(proof.refs)-1-i
+    end
+    return distances
+end
+
 function slot_route_sources(store,session)
     sealed=get(session,"slot_progress_sources",())
     isempty(sealed) && return NamedTuple[]
@@ -62,7 +83,8 @@ function slot_route_sources(store,session)
         !isnothing(proof) && !isnothing(slot_preparation(proof)) && response_digest(proof)==response_digest(item["proof"]) &&
             proof.id ∉ seen || error("Changed or repeated slot source")
         push!(seen,proof.id)
-        push!(result,(;proof,guid=before.observation.guid,menu=before.observation.available_actions))
+        push!(result,(;proof,guid=before.observation.guid,menu=before.observation.available_actions,
+            distances=slot_distances(proof,entries)))
     end
     return result
 end
