@@ -25,7 +25,8 @@ function goal_producer_needs(knowledge,goal,observation,history,coordinates,mete
         for id in access_ids(access,"producer",(mechanism=[("action",action["id"])],))
             model=knowledge.active[access.producers[id]]
             isempty(model.condition.atoms) && continue
-            base = evaluate_joint_rule(model.rule,view.frame,view.groups,view.enclosure,action;meters)
+            base = evaluate_joint_rule(model.rule,view.frame,view.groups,view.enclosure,action;
+                meters,history=guard_input(history,action["id"]))
             base.truth == proven || continue
             gate = candidate_evaluation(model,view.frame,view.groups,view.enclosure,action,history;meters)
             gate.truth == proven && continue

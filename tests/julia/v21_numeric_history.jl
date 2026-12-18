@@ -61,3 +61,51 @@ end
     @test T.numeric_receipt_predecessor(5,next,Dict("b"=>(first_step,next)))==2
     @test isnothing(T.numeric_receipt_predecessor(5,next,Dict("b"=>(parent,next))))
 end
+
+@testset "倒推候选作用与门控使用同一已结算数值前件" begin
+    T=TddESCat
+    frame=zeros(UInt8,4,5)
+    frame[2,2]=3
+    groups=T.public_components(frame)
+    # The count succeeds only with a settled predecessor. The separate
+    # condition is false at this input, so its producer still needs preparation.
+    signature=T.compile_relation_effect(:count).signature
+    input=T.relation_atom!(signature,"before-count-value",[("Integer","before")])
+    prior=T.relation_atom!(signature,"before-public-action",[("Integer","before")])
+    yes=T.pure_scalar_operator!(signature,"true",String[])
+    add=T.pure_scalar_operator!(signature,"add",["Integer","Integer"])
+    head=T.wire_call(add,T.wire_parameter.([0,1]))
+    output=T.expected_rows_operator!(signature,[input,prior],T.output_columns(:count),[head],T.wire_call(yes,[]))
+    program=T.render_term(output.term)
+    definition=T.relation_definition(program,signature)
+    relation=(;family=:count,reads=["training"],image=(;program,signature),structure=(;row_program=program,definition))
+    effect=T.EffectModel(:count,T.shape_template(only(filter(g->length(g)==1,groups))),nothing,[2],T.ColorCell[],false,nothing,
+        T.CountDomain(),[],nothing,relation)
+    rule=T.JointMechanism("counter",1,[effect],[definition["stable_id"]],"training",[],[],[],nothing,nothing)
+    guard=T.GuardSearch(T.MotionPredicate[T.HistorySuffix([1,2])],["training"],String[],String[],true,true,1)
+    model=T.ActiveMechanism(rule,guard,String[],String[])
+    knowledge=T.OnlineKnowledge()
+    push!(knowledge.active,model)
+    action=Dict("id"=>1)
+    selected=T.candidate_evaluation(model,frame,groups,(),action,[3,2])
+    @test selected.truth==T.disproven && selected.reason=="learned_condition_false"
+    part=only(selected.fragments)
+    @test part.expected==part.basis+2
+    rows=[(;interface=T.typed_output_interface(effect),operand=T.program_input(part),value=part.expected)]
+    goal=T.PublicPreparation("goal",0,[1,2,3],Dict("id"=>2),(;kind=:joint_effect_values,rows),["training"],nothing)
+    function needs(history)
+        obs=T.PublicObservation("counter","s",[frame],"NOT_FINISHED",0,1,
+            Dict("id"=>(isempty(history) ? 0 : last(history))),[1,2,3],false)
+        return T.goal_producer_needs(knowledge,goal,obs,history,0,())
+    end
+    matched=needs([3,2])
+    @test length(matched)==1
+    if !isempty(matched)
+        need=only(matched)
+        @test need.truth==T.disproven && need.establishes==[:preparation]
+        @test only(need.contract.rows).value==part.expected && need.action==action
+    end
+    for history in (Int[],[0],[2,7],[3,1],[1,2])
+        @test isempty(needs(history))
+    end
+end
