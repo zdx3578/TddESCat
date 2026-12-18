@@ -13145,6 +13145,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 levels.append({"event": ref, "from": prior["levels_completed"], "to": response["levels_completed"]})
             evidence = check.get("evidence", {})
             relation = check.get("public_relation_feedback") or {}
+            if "slot_progress" in (relation.get("public_outcome") or {}):
+                from scripts.v21_slot_progress import verify_slot_progress
+                verify_slot_progress(relation["public_outcome"]["slot_progress"], event, receipt)
             raw_context = response_context(prior)
             click_trace=checked_click_binding(decision,check,event,prior,response,required=click_binding_version==1)
             if click_trace is not None:

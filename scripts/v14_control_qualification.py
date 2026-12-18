@@ -587,6 +587,9 @@ def checked_public_goal_sources(decision, event, prior, receipt):
                 or condition["kind"] == "observed_context" and (
                     reads != [trial["before_ref"], source] or response_context(before) != condition["context"])):
             raise ValueError("Goal command is not the original advancement intervention")
+        if "slot_progress" in condition:
+            from scripts.v21_slot_progress import verify_slot_goal
+            verify_slot_goal(goal, trial, prior, receipt)
     return goals
 
 

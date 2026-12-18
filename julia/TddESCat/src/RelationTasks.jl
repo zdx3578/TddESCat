@@ -195,7 +195,9 @@ end
 outcome_relation_chain(agenda,witness) =
     [(;event=relation_ref(agenda.samples[at]),producer) for (at,producer) in witness.steps]
 
-function record_public_outcome!(agenda,index,fact_flow)
+include("SlotProgress.jl")
+
+function record_public_outcome!(agenda,index,fact_flow;slot_progress=nothing)
     row = agenda.samples[index]
     result = row.state == "WIN" ? :win : row.state == "GAME_OVER" ? :failure :
         row.advanced ? :advancement : nothing
@@ -226,6 +228,7 @@ function record_public_outcome!(agenda,index,fact_flow)
             comparisons=relation_ref.(agenda.samples[witness.comparisons]),status=:hypothesis),
         local_effects_complete=row.effects.complete && isempty(row.effects.residual))
     isempty(withdrawals) || (outcome=merge(outcome,(withdrawn_preparations=withdrawals,)))
+    isnothing(slot_progress) || (outcome=merge(outcome,(;slot_progress)))
     push!(agenda.outcomes,outcome)
     return outcome
 end
@@ -483,7 +486,8 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
                             groups=nothing,after_groups=nothing,after_regions=nothing,
                             context_obligation=nothing,scientific=nothing,
                             confirmation_group::Union{Nothing,String}=nothing,
-                            role_binding_contracts=(),learning_changes=nothing,click_trace=nothing,endpoint_view=nothing)
+                            role_binding_contracts=(),learning_changes=nothing,click_trace=nothing,endpoint_view=nothing,
+                            progress_entry=nothing)
     prev,next = before.observation,after.observation
     advanced = next.levels_completed > prev.levels_completed
     nothing_visible = same_intervention_context(prev,next) && all(==(last(prev.frames)),next.frames)
@@ -628,7 +632,8 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     end
     contract = observed_producer!(agenda,sample,last(prev.frames),last(next.frames);groups)
     fact_flow = record_relation_use!(agenda,index,prev,next,proposal,contract,feedback,groups,after_groups,after_regions)
-    public_outcome = record_public_outcome!(agenda,index,fact_flow)
+    slot_progress = advanced || next.state=="WIN" ? witnessed_slot_progress(before,after,progress_entry) : nothing
+    public_outcome = record_public_outcome!(agenda,index,fact_flow;slot_progress)
     if !isnothing(contract) && !isnothing(prior) && prior.unchanged && next.state == "NOT_FINISHED" &&
             index ∉ agenda.uses.rebound_receipts && sample.preceding ∉ agenda.uses.rebound_receipts
         contrasted = any(get(agenda.visits,(sample.context,action),Int[])) do at

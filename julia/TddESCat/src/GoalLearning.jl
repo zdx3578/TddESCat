@@ -605,6 +605,15 @@ function public_preparations(agenda,obs,learned,domain;access=nothing,capabiliti
         if row.level == obs.levels_completed
             remember(action,(kind=:observed_context,context=row.context),[row.effects.before_id,source])
         end
+        if hasproperty(outcome,:slot_progress) && row.context!=relation_context(obs)
+            proof=outcome.slot_progress
+            chosen=progress_slot_choice(proof,obs)
+            if !isnothing(chosen)
+                f=proof.fields[chosen]
+                condition=(;kind=:solid_rectangle,f.box,f.color,slot_progress=(;proof.id,column=chosen))
+                remember(action,condition,proof.refs;source_level=row.level)
+            end
+        end
         for witness in agenda.outcome_relations
             witness.outcome == outcome.index || continue
             for (at,producer) in witness.steps

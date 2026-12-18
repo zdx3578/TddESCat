@@ -716,7 +716,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             relation_proposal;groups=decision.groups,after_groups,after_regions,context_obligation,scientific,
             confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin,
             role_binding_contracts=[c for c in arbitration.contracts if hasproperty(c,:role_binding_probe)],learning_changes,
-            click_trace,endpoint_view)
+            click_trace,endpoint_view,progress_entry=ref->experiment_entry(store,experiment_event(store,ref)))
         settlement_phase!("construction_consumers")
         construction_sources=register_construction_source!(knowledge,observation,entry,resulting,effects,contracts;endpoint_view)
         isempty(construction_sources) || (observation=merge(observation,(;construction_sources)))
