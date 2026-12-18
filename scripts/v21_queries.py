@@ -398,6 +398,11 @@ def audit(public, *, prefix=None):
                                         for a in batch["attempts"]],
                               proposals=len(batch["proposals"]), selected=sum(p["selected"] for p in batch["proposals"]),
                               answers=check["query_results"], levels=response["levels_completed"]))
+            if prefix is not None:
+                arbitration = decision["query_arbitration"] if batch["transfer"] else decision["task_arbitration"]
+                trace[-1].update(primary=arbitration["choice"]["reason"],
+                                 offered=[p["action"] for p in batch["proposals"]],
+                                 served=sum(p["served"] for p in batch["proposals"]))
         local.add(ref)
         previous, prior = ref, response
     require(events, "No confirmed events")

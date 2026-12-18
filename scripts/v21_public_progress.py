@@ -29,6 +29,12 @@ def check_manifest(manifest):
 def window_counts(rows):
     return dict(actions=len(rows), patterns=Counter(r["pattern"] for r in rows),
                 proposals=sum(r["proposals"] for r in rows), selected=sum(r["selected"] for r in rows),
+                served=sum(r["served"] for r in rows),
+                offered_actions=Counter(a["id"] for r in rows for a in r["offered"]),
+                dispatched_actions=Counter(r["action"]["id"] for r in rows),
+                primary_when_unserved=Counter(r["primary"] for r in rows if r["proposals"] and not r["served"]),
+                game_over_steps=[r["step"] for r in rows if r["state"] == "GAME_OVER"],
+                changes=Counter(change for r in rows for change in r["changes"]),
                 changed=sum(r["changed"] for r in rows),
                 blockers=Counter(reason for r in rows for reason in r["blockers"]),
                 answers=Counter(status for r in rows for status in r["answers"]),
@@ -44,6 +50,29 @@ def split_windows(rows):
                 reached_300=len(rows) >= OBSERVATION, windows=windows)
 
 
+def episodes(prefix, rows):
+    """Compare paid command prefixes across adjacent RESETs, including click coordinates."""
+    resets = [(i, e["event"]) for i, e in enumerate(prefix) if "step" not in e]
+    require(resets and resets[0][0] == 0 and len(prefix) == len(rows) + len(resets),
+            "Disconnected RESET and paid command history")
+    starts = [position-i for i, (position, _) in enumerate(resets)] + [len(rows)]
+    previous = []
+    result = []
+    for i, (_, reset) in enumerate(resets):
+        start, end = starts[i:i+2]
+        current = rows[start:end]
+        common = 0
+        for old, new in zip(previous, current):
+            if old["action"] != new["action"]:
+                break
+            common += 1
+        result.append(dict(reset=reset, first=start+1 if current else None, last=end if current else None,
+                           same_command_prefix=common if previous and current else None,
+                           **window_counts(current)))
+        previous = current
+    return result
+
+
 def intervention(row, queries, isolated):
     category = row["audit"]["recursive_discovery"]["category"]
     require(category["target"] == row["event"], "Category detached from confirmed command")
@@ -56,6 +85,9 @@ def intervention(row, queries, isolated):
     item = query or {}
     return dict(step=row["step"], event=row["event"], action=action, pattern=category["status"],
                 isolated_dispatch=raw is not None,
+                state=row["receipt"]["public"]["after"]["state"],
+                primary=item.get("primary"), offered=item.get("offered", []), served=item.get("served", 0),
+                changes=[a["change"] for a in item.get("attempts", ())],
                 proposals=item.get("proposals", 0), selected=item.get("selected", 0),
                 changed=item.get("changed", False), without=item.get("without"),
                 blockers=[a["reason"] for a in item.get("attempts", ()) if a["reason"] != "ready"],
@@ -103,7 +135,7 @@ def inspect(public, game, manifest):
                 through=head, confirmed=report["confirmed_ordinary"], reviewed=len(rows),
                 pending=report["confirmed_ordinary"]-len(rows), resets=len(report["confirmed_resets"]),
                 control={k: control[k] for k in ("grants", "selected_adoptions", "independently_supported")},
-                **split_windows(rows), trace=rows)
+                **split_windows(rows), episodes=episodes(prefix, rows), trace=rows)
 
 
 def progress(root):

@@ -5,7 +5,7 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
-from scripts.v21_public_progress import SUITE, check_manifest, intervention, progress, split_windows
+from scripts.v21_public_progress import SUITE, check_manifest, episodes, intervention, progress, split_windows
 from scripts.v21_queries import prefix_events
 
 
@@ -24,9 +24,10 @@ class PublicProgress(unittest.TestCase):
                 check_manifest(dict(manifest, **{field: value}))
 
     def test_frontier_does_not_close_the_tail_or_extend_a_short_game(self):
-        unit = dict(pattern="initial", blockers=[], answers=[], selected=0, changed=False, proposals=0, levels=0)
+        unit = dict(pattern="initial", blockers=[], answers=[], selected=0, changed=False, proposals=0, levels=0,
+                    served=0, offered=[], action=dict(id=1), changes=[], state="NOT_FINISHED")
         later = dict(unit, pattern="refined", blockers=["missing", "missing"], answers=["separated"],
-                     selected=1, changed=True, proposals=2, levels=1)
+                     selected=1, changed=True, proposals=2, levels=1, served=1, offered=[dict(id=1), dict(id=2)])
         short = split_windows([unit]*299)
         self.assertFalse(short["reached_300"])
         self.assertFalse(short["windows"][-1]["complete"])
@@ -39,6 +40,29 @@ class PublicProgress(unittest.TestCase):
         self.assertEqual(result["later"]["blockers"], {"missing": 2})
         self.assertEqual(result["windows"][-1]["first"], 301)
         self.assertEqual(result["windows"][-1]["last"], 301)
+
+    def test_reset_comparison_and_unserved_proposals(self):
+        def click(i, x):
+            return dict(step=i, pattern="new_input", blockers=[], answers=[], selected=0, changed=False,
+                        proposals=1, offered=[dict(id=2)], served=0, action=dict(id=6, x=x, y=3),
+                        primary="probe_visible_object", changes=["inputs_changed"], levels=0, state="NOT_FINISHED")
+
+        a = [click(1, 1), dict(click(2, 2), state="GAME_OVER")]
+        b = [click(3, 1), click(4, 3)]
+        ledger = [dict(event="initial"), *a, dict(event="restart"), *b, dict(event="tail")]
+        first, second, empty = episodes(ledger, a+b)
+        self.assertEqual(first["game_over_steps"], [2])
+        self.assertIsNone(first["same_command_prefix"])
+        self.assertEqual(second["same_command_prefix"], 1)
+        self.assertEqual((second["first"], second["last"]), (3, 4))
+        self.assertEqual(second["primary_when_unserved"], {"probe_visible_object": 2})
+        self.assertEqual(second["offered_actions"], {2: 2})
+        self.assertEqual(second["dispatched_actions"], {6: 2})
+        self.assertEqual(empty["actions"], 0)
+        self.assertIsNone(empty["first"])
+        self.assertIsNone(empty["same_command_prefix"])
+        with self.assertRaises(ValueError):
+            episodes(ledger[1:], a+b)
 
     def test_pinned_prefix_ignores_later_writes_and_rejects_swap(self):
         with TemporaryDirectory() as temp:
@@ -57,7 +81,7 @@ class PublicProgress(unittest.TestCase):
                 prefix_events(public, [row]*3)
 
     def test_isolated_command_is_not_a_missing_query(self):
-        row = dict(step=1, event="e", receipt=dict(action=dict(id=7), public=dict(after=dict(levels_completed=0))),
+        row = dict(step=1, event="e", receipt=dict(action=dict(id=7), public=dict(after=dict(levels_completed=0, state="NOT_FINISHED"))),
                    audit=dict(recursive_discovery=dict(category=dict(target="e", status="isolated"))))
         self.assertEqual(intervention(row, {}, {"e": {"id": 7}})["proposals"], 0)
         row["receipt"]["action"]["id"] = 2
