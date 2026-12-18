@@ -542,7 +542,10 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         if !isnothing(query_obligations)
             for gap in result.projection.gaps
                 gap.reason in ("query_disagreement","no_public_distinguishing_command","common_policy_conflict","open_policy_contrast") || continue
-                push!(query_obligations,(;before_ref,goal=goal.definition,gap,reads=result.learned))
+                scene=get(gap.query,:scene_dimension,nothing)
+                !isnothing(scene) && get(decision,:scene_queries,nothing)===query_obligations && continue
+                reads=isnothing(scene) ? result.learned : unique([result.learned;scene.event])
+                push!(query_obligations,(;before_ref,goal=goal.definition,gap,reads))
             end
         end
         witness = abstraction_experiment(result.projection,decision,goal;

@@ -132,6 +132,29 @@ function dynamic_state_partition(states,labels,query,transition;complete_domain=
     error("Finite refinement did not stabilize")
 end
 
+"""Find the first proved split of a prior class without pairing all states.
+An unread state is compatible with both cells, never an extra hidden answer.
+"""
+function possible_query_cells(states,query,classes)
+    positive,negative,unread=Int[],Int[],Int[]
+    representative=Dict{Any,Int}()
+    split=nothing
+    for state in states
+        value=get(query,state,nothing)
+        if unresolved_mapping_value(value)
+            push!(unread,state)
+            continue
+        end
+        value isa Bool || throw(ArgumentError("Planning predicate must be boolean or unread"))
+        push!(value ? positive : negative,state)
+        if isnothing(split)
+            other=get!(representative,classes[state],state)
+            query[other]==value || (split=(other,state))
+        end
+    end
+    return (;positive,negative,unread,split)
+end
+
 function factor_query(partition, query; max_work)
     positive_integer(max_work) || throw(ArgumentError("Invalid query budget"))
     representatives = Dict()

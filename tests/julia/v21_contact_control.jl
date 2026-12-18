@@ -4,7 +4,7 @@ using Test,TddESCat
     T=TddESCat
     records=Dict{String,Any}()
     sequence=Ref(0)
-    latest=Ref{Any}(nothing)
+    previous_entry=Ref{Any}(nothing)
     confirmations=T.EffectConfirmationState()
     spatial=T.SpatialLearning()
     visual=T.VisualControl()
@@ -15,7 +15,7 @@ using Test,TddESCat
     frame[1,7:12].=0x06; frame[6,7:12].=0x06
     frame[1:6,7].=0x06; frame[1:6,12].=0x06
     function observed(x,id,previous=nothing;menu=[1,2,3],level=0,y=2)
-        isnothing(previous) && (previous=latest[])
+        isnothing(previous) && (previous=previous_entry[])
         sequence[]+=1
         pixels=copy(frame)
         pixels[y+1:y+2,x+1:x+2].=0x0c
@@ -33,7 +33,7 @@ using Test,TddESCat
             isnothing(confirmations.pending) || T.interrupt_effect_confirmation!(confirmations,"intervening_public_event")
             T.observe_effect_confirmation!(confirmations,previous,entry,action)
         end
-        latest[]=entry
+        previous_entry[]=entry
         return entry
     end
     observed(1,0;y=7)
@@ -236,5 +236,73 @@ using Test,TddESCat
     @test T.active_control_grant(scope_index,second.use.scope)==second.result.admitted
     if haskey(ENV,"TD_TEST_CONTACT_CONTROL")
         T.atomic_json(ENV["TD_TEST_CONTACT_CONTROL"],(;records,packets,groups=confirmations.seen,samples=visual.contact_samples,survey=survey.event["event_id"]))
+    end
+    @testset "已结算的场景区分查询进入接触准备与具体策略" begin
+        # The rival state is a previously observed input. Only the executed
+        # arm is settled on this receipt. This nominates a query, never a grant.
+        action=(1,-1,-1)
+        competitor=observed(0,1;y=3)
+        other=observed(1,1,competitor;y=3)
+        origin=observed(3,1;y=3)
+        heldout=observed(4,1,origin;y=3)
+        views=[T.ProjectedState(last(e.observation.frames),[1,2,3],[1]) for e in (origin,competitor,heldout,other)]
+        labels=Dict(i=>Set([string(i)]) for i in eachindex(views))
+        enabled=Dict(i=>Set(i<=2 ? [action] : T.ConcreteAction[]) for i in eachindex(views))
+        edge(target)=T.SuccessorScope(Set([target]),T.proven,true,Set([source.event_id]))
+        effects=Dict((1,action)=>edge(3),(2,action)=>edge(4))
+        model=T.PlanningModel(Set(eachindex(views)),enabled,effects,labels,Dict(source.event_id=>source.event_id))
+        gap=(;state=1,other=2,action,reason="abstract_intervention_disagreement")
+        projection=T.GoalProjection(model,views,Dict(),Set([3,4]),NamedTuple[gap],1,0)
+        contrast=T.abstraction_experiment(projection,rank(origin),goal;knowledge,obs=origin.observation,observable_successors=true)
+        @test !isnothing(contrast)
+        witness=heldout.event["event_id"]
+        source_row=T.observe_abstraction_trial!(knowledge.projections,contrast.note,contrast.item.action,witness,
+            origin.observation,heldout.observation,[1])
+        @test source_row["status"]=="resolved"
+        now=observed(0,1)
+        ref=now.event["event_id"]
+        sequences=Dict(k=>r.event["sequence"] for (k,r) in records)
+        function preview(seqs;excluded=())
+            obligations=NamedTuple[]
+            current=merge(rank(now),(projected_effect_evidence=(sequence_by_event=seqs,),excluded_scene_dimensions=excluded,
+                scene_queries=obligations))
+            offers=T.public_goal_offers((goal,),agenda,knowledge,now.observation,[1],current,0,(),5;
+                before_ref=ref,observable_successors=true,plan_command=T.command_id(sequence[]+1),
+                query_obligations=obligations)
+            return (;offers,obligations)
+        end
+        latest=preview(sequences)
+        columns=filter(r->hasproperty(r.gap.query,:scene_dimension),latest.obligations)
+        @test !isempty(columns)
+        if !isempty(columns)
+            proof=only(columns).gap.query.scene_dimension
+            @test proof.event==witness && proof.command==action && proof.witness.kind==:preimage
+            @test proof.positive==[3] && proof.negative==[1,2]
+            @test any(o->haskey(o.note,"scene_distinction") && witness in o.note["event_reads"],latest.offers)
+            cursor=only(o for o in latest.offers if haskey(o.note,"goal_plan")).cursor
+            p=cursor.projection
+            @test T.finite_policy_certificate(p.model,cursor.node,p.roots,p.goals)
+            @test cursor.node.action==action && p.model.versions[witness]==T.semantic_hash(source_row)
+            without=preview(sequences;excluded=(T.semantic_hash(proof.definition),))
+            previous=only(o for o in without.offers if haskey(o.note,"goal_plan"))
+            @test previous.cursor.projection.model.versions[witness]==p.model.versions[witness]
+            @test previous.cursor.node.action==cursor.node.action
+            @test all(o->!haskey(o.note,"scene_distinction"),without.offers)
+            @test all(r->!hasproperty(r.gap.query,:scene_dimension),without.obligations)
+            proposals(result)=[(;operation=o.note["operation"],action=o.item.action,
+                question=get(o.note,"question",nothing)) for o in result.offers]
+            stale=preview(merge(sequences,Dict(witness=>sequences[ref]+1)))
+            @test all(r->!hasproperty(r.gap.query,:scene_dimension),stale.obligations)
+            @test all(o->!haskey(o.note,"scene_distinction"),stale.offers)
+            experiment=only(o for o in latest.offers if haskey(o.note,"scene_distinction"))
+            measured=observed(1,1,now)
+            feedback=T.observe_abstraction_trial!(knowledge.projections,experiment.note,experiment.item.action,
+                measured.event["event_id"],now.observation,measured.observation,[1])
+            @test feedback["scene_query"].source==witness && feedback["scene_query"].status=="supported"
+            if haskey(ENV,"TD_TEST_SCENE_DIMENSION")
+                T.atomic_json(ENV["TD_TEST_SCENE_DIMENSION"],(;source_row,columns,ref,records,feedback,
+                    note=experiment.note,with_query=proposals(latest),without_query=proposals(without)))
+            end
+        end
     end
 end

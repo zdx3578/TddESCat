@@ -645,6 +645,9 @@ def checked_observable_distinction(note, found, event, prior, response, receipt,
         separator=abstraction_separator(left, right) if resolved and verdicts[0] == "compatible" else None)
     if "policy_conflict_probe" in note:
         expected["policy_conflict_probe"] = note["policy_conflict_probe"]
+    if "scene_distinction" in note:
+        from scripts.v21_scene_dimensions import scene_feedback
+        expected["scene_query"] = scene_feedback(note["scene_distinction"], response, matched)
     if found != expected:
         raise ValueError("Distinction verdict disagrees with the public successor and legal actions")
     return resolved, matched

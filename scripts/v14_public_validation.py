@@ -13159,6 +13159,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 raise ValueError("An unresolved abstraction query claimed a dispatch or another prefix")
             for row in query_obligations or ():
                 checked_future_abstraction(row["gap"], prior)
+            if query_obligations or (decision.get("policy") or {}).get("scene_distinction"):
+                from scripts.v21_scene_dimensions import checked_scene_dimensions
+                checked_scene_dimensions(decision, prediction, event, prior, receipt, effect_check_at)
             if (closure_session.get("action_domain_coverage_version") == 1 and not closure_session["frozen"]
                     and decision.get("action_domain_coverage_version") != 1):
                 raise ValueError("Ordinary action omitted its frozen coverage contract")

@@ -447,8 +447,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             role_index=Ref{Union{Nothing,Dict{String,Vector{String}}}}(nothing))
         decision = merge(decision,(;condition_view,control_routing,program_binding_history,projected_effect_evidence,projected_prefix_version,
                                     future_distinction_version,recursive_discovery_version=frozen ? 0 : recursive_discovery_version))
+        query_obligations=NamedTuple[]
         if recursive_discovery_version>=1 && !frozen
-            decision=merge(decision,(discovery_obligations=NamedTuple[],role_binding_version=role_version))
+            decision=merge(decision,(discovery_obligations=NamedTuple[],role_binding_version=role_version,
+                scene_queries=query_obligations))
             if get(session_contract,"family_audit_version",0)==1
                 decision=merge(decision,(family_searches=String[],family_proofs=Dict{String,NamedTuple}(),
                     family_before=rec.before_ref,contact_boundary_version=spatial_start_version==4 ? 1 : 0))
@@ -532,7 +534,6 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             routes=effect_routes)
         resumed_goal=resume_public_goal(goal_pending,relations,knowledge,obs,history,decision,coordinates,meters,remaining;
             before_ref=rec.before_ref,observable_successors,explain=bind_public_goals,current_goals=shared_goals)
-        query_obligations=NamedTuple[]
         # An empty public goal set cannot supply an offer. Pending and effect
         # offers are appended independently below, including on the first action.
         goal_offers = isempty(shared_goals) ? NamedTuple[] : public_goal_offers(shared_goals,relations,knowledge,obs,history,decision,
@@ -1071,6 +1072,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 policy_note["projected_steps_sha256"]=semantic_hash(trace)
                 hasproperty(selected,:receipt_goal) && (policy_note["receipt_goal"]=selected.receipt_goal)
             end
+        end
+        for obligation in query_obligations
+            hasproperty(obligation.gap.query,:scene_dimension) && union!(plan_reads,obligation.reads)
         end
         # Ranking may defer a confirmed consumer. Its recheck still read
         # the live survey, motion and progress sources on this dispatch.

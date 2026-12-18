@@ -834,6 +834,8 @@ function projected_roles(frame)
     return (;roles,observation=semantic_hash([size(frame),sort!(measurements)]))
 end
 
+include("ProjectedDimensions.jl")
+
 function record_projection_abstraction_gap!(projection,role_maps,witness)
     source=witness.source
     peer=source==witness.left ? witness.right : witness.left
@@ -863,7 +865,21 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
             projected_roles(state.frame)
         end
     end
-    learned = abstraction_queries(knowledge.projections,obs,projection.states)
+    learned = abstraction_queries(knowledge.projections,obs,projection.states;projection,role_maps,
+        before_ref=get(something(root_decision,(;)),:family_before,nothing),
+        sequences=get(effect_evidence,:sequence_by_event,nothing),invalid=knowledge.dependencies.invalid,
+        excluded=get(something(root_decision,(;)),:excluded_scene_dimensions,()))
+    # Direct observations and repairs can search before the public-goal
+    # offer loop. Retain their actual scene reads on the same dispatch.
+    if !isempty(learned.dimensions) && hasproperty(root_decision,:scene_queries)
+        target=hasproperty(goal,:definition) ? goal.definition : semantic_hash(goal_query_record(goal))
+        for gap in projection.gaps
+            scene=get(something(get(gap,:query,nothing),(;)),:scene_dimension,nothing)
+            isnothing(scene) && continue
+            push!(root_decision.scene_queries,(before_ref=root_decision.family_before,goal=target,gap=gap,
+                reads=unique([learned.reads;scene.event])))
+        end
+    end
     for event in learned.reads
         projection.model.versions[event] = semantic_hash(knowledge.projections.abstraction_trials[event])
     end
@@ -945,7 +961,7 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
         end
     end
     return (;cursor,projection,status,search_work=solved.work,family_task,family=get(solved,:family,nothing),role_maps,learned=learned.reads,
-        abstraction=get(solved,:abstraction,nothing))
+        abstraction=get(solved,:abstraction,nothing),dimensions=learned.dimensions)
 end
 
 function projected_qualification_change(cursor::GoalCursor,feedback,sequences)
@@ -1063,7 +1079,13 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_suc
         end
         ref in evidence && (active[ref]=ref)
         fact = get(knowledge.projections.abstraction_trials,ref,nothing)
-        isnothing(fact) || (active[ref] = semantic_hash(fact))
+        if !isnothing(fact)
+            if ref in knowledge.dependencies.invalid || !scene_source_live(fact,knowledge.dependencies.invalid)
+                delete!(active,ref)
+            else
+                active[ref]=semantic_hash(fact)
+            end
+        end
     end
     for (source,version) in cursor.node.dependencies
         current=get(active,source,nothing)
@@ -1814,6 +1836,11 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
                 "definition_reads"=>reads,"question"=>question,
                 "witness_state"=>witness.state,"competing_state"=>witness.other,"command"=>witness.action,
                 "comparisons"=>comparisons)
+        source=get(something(get(witness,:query,nothing),(;)),:scene_source,nothing)
+        if !isnothing(source) && observable_successors
+            note["scene_distinction"]=(;source,witness.query.scene_definition,witness.query.definition,witness.query.expected)
+            union!(note["event_reads"],[source])
+        end
         observable_successors && (note["observable_successor_version"]=1)
         isnothing(delayed) || (note["delayed_distinction_version"]=1)
         if conflict
@@ -1831,7 +1858,10 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         isnothing(offer) || return offer
     end
     ordinary=filter(g->g.reason=="abstract_intervention_disagreement",projection.gaps)
-    for witness in sort!(ordinary;by=g->(g.state!=1,g.state,repr(g.action)))
+    # At equal reachability, prefer a verified split of a nominated role
+    # threshold over a difference of whole-frame digests alone.
+    directed(g)=observable_successors && hasproperty(get(g,:query,nothing),:scene_source)
+    for witness in sort!(ordinary;by=g->(g.state!=1,g.state,!directed(g),repr(g.action)))
         offer=propose(witness)
         isnothing(offer) || return offer
     end
@@ -1985,6 +2015,14 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
     get(record,"phase",nothing)=="preparation" && record["status"]=="confirmed" || return nothing
     record["game"]==obs.game_id && record["level"]==obs.levels_completed || return nothing
     original=record["note"]
+    if haskey(original,"scene_distinction")
+        marker=original["scene_distinction"]
+        event=response_field(marker,:source)
+        row=get(memory.abstraction_trials,event,nothing)
+        (isnothing(row) || !scene_source_live(row,knowledge.dependencies.invalid)) && return nothing
+        d=role_distance_dimension(row)
+        !isnothing(d) && semantic_hash(dimension_material(d))==response_field(marker,:scene_definition) || return nothing
+    end
     proof=declared_experiment_policy(memory,original)
     isnothing(proof) && return nothing
     index=record["result"]["next_node"]
@@ -2244,19 +2282,33 @@ function observe_abstraction_trial!(memory, note, command, event, before, after,
             "history"=>context,"comparisons"=>deepcopy(comparisons),"verdicts"=>verdicts,
             "status"=>resolved ? "resolved" : "open","separator"=>separator)
         modern && (evidence["successor"]=successor)
+        if haskey(note,"scene_distinction")
+            evidence["scene_query"]=scene_query_feedback(memory,note["scene_distinction"],after,matched)
+        end
         haskey(note,"policy_conflict_probe") && (evidence["policy_conflict_probe"]=note["policy_conflict_probe"])
         evidence
     end
     return record
 end
 
-function abstraction_queries(memory,obs,states)
+function abstraction_queries(memory,obs,states;projection=nothing,role_maps=nothing,before_ref=nothing,
+                             sequences=nothing,invalid=(),excluded=())
     queries,reads = Dict{Int,Bool}[],String[]
+    candidates=Tuple{String,Dict{String,Any}}[]
+    cutoff=isnothing(sequences) || isnothing(before_ref) ? nothing : get(sequences,before_ref,nothing)
     known = Set{String}()
     for (event,row) in sort!(collect(memory.abstraction_trials);by=first)
         row["game"]==obs.game_id && row["level"]==obs.levels_completed || continue
+        (event in invalid || !scene_source_live(row,invalid)) && continue
+        if !isnothing(cutoff)
+            0<=get(sequences,event,-1)<=cutoff || continue
+        end
         feature = row["separator"]
         isnothing(feature) && continue
+        if !isnothing(projection) && !isnothing(cutoff) && feature["kind"]=="role_anchors" &&
+                get(row,"event",nothing)==event
+            push!(candidates,(event,row))
+        end
         key = semantic_hash(feature)
         key in known && continue
         push!(known,key)
@@ -2268,14 +2320,17 @@ function abstraction_queries(memory,obs,states)
             elseif feature["kind"]=="legal_actions"
                 sort(state.actions)==feature["value"]
             else
-                anchors = get(projected_roles(state.frame).roles,feature["role"],Pixel[])
+                roles=isnothing(role_maps) ? projected_roles(state.frame).roles :
+                    role_maps[only(projection.model.observations[i])].roles
+                anchors = get(roles,feature["role"],Pixel[])
                 Tuple.(anchors) == Tuple.(feature["value"])
             end
         end
         push!(queries,query)
         push!(reads,event)
     end
-    return (;queries,reads)
+    dimensions=scene_planning_queries!(projection,role_maps,queries,reads,candidates,excluded)
+    return (;queries,reads,dimensions)
 end
 
 function direct_refutation_cases(row)
