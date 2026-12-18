@@ -64,6 +64,21 @@ function response_class(row)
 end
 
 response_action(row) = row.effects.action["id"]
+# Zero is the absence of a causal predecessor, never a command category.
+# Use the same eligibility for feature discovery, frozen fitting and dispatch.
+function response_previous(agenda,preceding,id)
+    guard_command(id) && preceding!=0 || return nothing
+    prior=agenda.samples[preceding]
+    previous=response_action(prior)
+    guard_command(previous) && !prior.advanced && prior.state=="NOT_FINISHED" || return nothing
+    return previous
+end
+
+function response_history_cell(agenda,context,preceding,id)
+    isnothing(response_previous(agenda,preceding,id)) && return nothing
+    return public_history_cell(agenda,context,preceding)
+end
+
 history_action(action) = join(action_key(action),":")
 history_response(row) = string(response_class(row),':',row.next_context)
 function history_step(agenda,index;scope=history_scope(agenda,agenda.samples[index].next_context))
@@ -97,16 +112,21 @@ end
 function response_history_task(agenda,level;counterexamples=(),protocols=Dict(),allow_single=false)
     starts = Dict{Tuple{Int,Int},Vector{NamedTuple}}()
     origins = Dict{Tuple{Int,Int},String}()
+    # A level within one attempt may contain several independent chains.
+    # Grouping by (attempt,level) alone concatenates both sides of ACTION7.
+    active=nothing
+    prior=0
     for (index,row) in enumerate(agenda.samples)
-        row.level == level || continue
-        key = (row.attempt,row.level)
-        get!(origins,key,row.context)
-        steps = get!(Vector{NamedTuple},starts,key)
-        push!(steps,history_step(agenda,index))
+        row.level == level && guard_command(response_action(row)) || continue
+        if isnothing(active) || active[1]!=row.attempt || row.preceding!=prior || index!=prior+1
+            active=(row.attempt,index)
+            origins[active]=row.context
+            starts[active]=NamedTuple[]
+        end
+        push!(starts[active],history_step(agenda,index))
+        prior=index
     end
-    isempty(starts) && return nothing
-    active = (last(agenda.samples).attempt,level)
-    haskey(origins,active) || return nothing
+    (isnothing(active) || first(active)!=last(agenda.samples).attempt) && return nothing
     scope = origins[active]
     episodes = [(;origin=scope,steps=starts[key]) for key in sort!(collect(keys(starts)))
         if origins[key] == scope]
@@ -191,7 +211,7 @@ response_variable(kind,id,domain;phase="before") = (;kind,id,domain,phase)
 function response_schema(memory,agenda)
     active = [row for row in agenda.samples if row.level == memory.level]
     schema = NamedTuple[response_variable("action","public-action",collect(1:7))]
-    memory.history_feature && push!(schema,response_variable("last_action","previous-public-action",collect(0:7)))
+    memory.history_feature && push!(schema,response_variable("last_action","previous-public-action",collect(1:6)))
     isempty(memory.roles) || push!(schema,response_variable("role","selected-component-profile",copy(memory.roles)))
     if memory.coordinates
         for axis in ("x","y")
@@ -200,7 +220,8 @@ function response_schema(memory,agenda)
     end
     for context in sort!(collect(keys(agenda.history_scopes)))
         refined_history(history_scope(agenda,context)) || continue
-        cells = [public_history_cell(agenda,context,row.preceding) for row in active if row.context == context]
+        cells = [cell for row in active if row.context == context
+            for cell in (response_history_cell(agenda,context,row.preceding,response_action(row)),) if !isnothing(cell)]
         isempty(cells) && continue
         push!(schema,response_variable("public_history",first(cells).definition,
             sort!(unique(response_digest(cell.value) for cell in cells))))
@@ -245,12 +266,17 @@ function observe_response!(memory,agenda;refinement=nothing,declarations=(),chec
         memory.spectral_ref = nothing
     end
     id = response_action(row)
-    histories = get!(Dict{Int,Set{Int}},memory.contrasts,(row.context,id))
-    previous = first(previous_key(agenda,row.preceding))
+    previous = response_previous(agenda,row.preceding,id)
     outcome = response_class(row)
-    push!(get!(Set{Int},histories,previous),outcome)
     had_history,had_coordinates = memory.history_feature,memory.coordinates
-    memory.history_feature |= length(unique(only(s) for s in values(histories) if length(s) == 1)) > 1
+    if !isnothing(previous)
+        histories = get!(Dict{Int,Set{Int}},memory.contrasts,(row.context,id))
+        push!(get!(Set{Int},histories,previous),outcome)
+        memory.history_feature |= length(unique(only(s) for s in values(histories) if length(s) == 1)) > 1
+    end
+    # Frontier coverage may refine the offered ACTION7 context, but the
+    # corresponding receipt cannot be a counterexample for history fitting.
+    guard_command(id) || (refinement=nothing)
     roles_changed = update_response_role_domain!(memory,agenda,row,outcome)
     # The command fixes every public parameter before a reply. Non-click rows
     # leave both coordinates unbound rather than using a background pixel.
@@ -259,7 +285,7 @@ function observe_response!(memory,agenda;refinement=nothing,declarations=(),chec
     novel_feature = any(!any(v->v.kind=="predicate" && v.id==id,old) for id in keys(observed.pre)) ||
         any(!isnothing(value) && !any(v->v.kind=="effect" && v.id==id && value in v.domain,old) for (id,value) in observed.post)
     scope = history_scope(agenda,row.context)
-    novel_history = if refined_history(scope)
+    novel_history = if refined_history(scope) && !isnothing(previous)
         cell = public_history_cell(agenda,row.context,row.preceding)
         !any(v->v.id==cell.definition && response_digest(cell.value) in v.domain,old)
     else
@@ -324,14 +350,14 @@ function response_conditions(schema,agenda,context,preceding,action,role,predica
         value = if v.kind == "action"
             id
         elseif v.kind == "last_action"
-            first(previous_key(agenda,preceding))
+            response_previous(agenda,preceding,id)
         elseif v.kind == "role"
             role
         elseif v.kind == "x" || v.kind == "y"
             id == 6 ? (v.kind == "x" ? x : y) : nothing
         elseif v.kind == "public_history"
-            cell = public_history_cell(agenda,context,preceding)
-            cell.definition == v.id ? response_digest(cell.value) : nothing
+            cell = response_history_cell(agenda,context,preceding,id)
+            !isnothing(cell) && cell.definition == v.id ? response_digest(cell.value) : nothing
         elseif v.kind == "predicate"
             get(predicates,v.id,nothing)
         end
@@ -352,7 +378,7 @@ function response_encoding(memory,agenda,row)
         isnothing(i) ? nothing : i-1
     end
     return (;event=relation_ref(row),values=[before;after],conditions=before,context=row.context,
-        previous=first(previous_key(agenda,row.preceding)),action=action_key(row.effects.action),role,reads=observed.reads)
+        previous=response_previous(agenda,row.preceding,response_action(row)),action=action_key(row.effects.action),role,reads=observed.reads)
 end
 
 circuit_leaf(i) = (;kind="category",variable=i-1)
@@ -1145,7 +1171,7 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
     schema_digest = response_digest(schema)
     posterior_contract = response_posterior_contract(schema)
     job = (;format="frozen-response-fit/v4",snapshot,batch,submitted=n,schema,schema_digest,dimensions,targets,baseline,posterior_contract,
-        output_selection_contract=1,
+        output_selection_contract=1,temporal_input_version=TEMPORAL_INPUT_VERSION,
         structures=copy(memory.catalogue),samples=[(;r.event,r.values) for r in rows],events_digest=response_digest(rows),
         construction_events,role_domain=copy(memory.roles),history_feature=memory.history_feature,
         history_definitions=[(;context,scope.width,scope.receipts) for (context,scope) in sort!(collect(agenda.history_scopes);by=first)],
@@ -2635,14 +2661,14 @@ function circuit_design_input(memory,agenda,context,item,groups,declarations)
     features = frozen_response_features("",get(item,:forecasts,declarations),())
     input = filter(v->v.phase=="before",memory.schema)
     conditions = response_conditions(input,agenda,context,agenda.previous,action,role,features.pre)
+    cell = response_history_cell(agenda,context,agenda.previous,id)
     outside = String[]
     for (i,v) in enumerate(input)
         !isnothing(conditions[i]) && continue
         value = if v.kind=="role"
             role
         elseif v.kind=="public_history"
-            cell = public_history_cell(agenda,context,agenda.previous)
-            cell.definition==v.id ? response_digest(cell.value) : nothing
+            !isnothing(cell) && cell.definition==v.id ? response_digest(cell.value) : nothing
         elseif v.kind=="predicate"
             get(features.pre,v.id,nothing)
         end
@@ -2659,9 +2685,10 @@ function circuit_design_input(memory,agenda,context,item,groups,declarations)
         end
     end
     sort!(random)
-    cell = public_history_cell(agenda,context,agenda.previous)
-    return (;action,context,conditions,random,role,outside,history_definition=cell.definition,
-        history_value=response_digest(cell.value),reads=sort!(unique([cell.reads;features.reads])))
+    history_definition=isnothing(cell) ? nothing : cell.definition
+    history_value=isnothing(cell) ? nothing : response_digest(cell.value)
+    reads=isnothing(cell) ? features.reads : sort!(unique([cell.reads;features.reads]))
+    return (;action,context,conditions,random,role,outside,history_definition,history_value,reads)
 end
 
 function response_stratum(scope,context,role,conditions,targets)
@@ -3889,7 +3916,7 @@ function recorded_history_prefix(agenda,context;scopes=nothing,previous=agenda.p
     index = previous
     while index != 0
         row = agenda.samples[index]
-        row.advanced && break
+        (row.advanced || !guard_command(response_action(row))) && break
         push!(prior,index)
         index = row.preceding
     end
@@ -4429,6 +4456,7 @@ end
 
 function freeze_history_prediction(memory,agenda,context,action,before_ref,command;
         provenance="live_decision",selected_ticket=nothing)
+    guard_command(action["id"]) || return nothing
     fit=memory.history
     isnothing(memory.history_ref) && isnothing(memory.spectral_ref) &&
         isempty(fit.future_tests) && isempty(fit.test_sources) && return nothing
@@ -4777,6 +4805,7 @@ function collect_history_model!(memory,store,agenda)
         spectral=merge(spectral,Dict("output_scopes"=>scopes,"output_scope_digest"=>response_digest(scopes)))
     end
     record = (;format="response-history/v3",result.snapshot,result.level,result.worker_pin,result.config_digest,
+        temporal_input_version=TEMPORAL_INPUT_VERSION,
         corpus_digest=response_digest(result.corpus),episodes=result.corpus.episodes,counterexamples=result.corpus.counterexamples,
         scopes=result.scopes,model,applicable,spectral,
         reply.execution_status,reply.semantic_status,reply.detail)
@@ -4925,7 +4954,8 @@ function recover_response_observations!(memory,store,agenda)
                 checks = get(record,"effect_query_checks",[])
             end
         end
-        prefix = (;samples=@view(agenda.samples[1:index]),previous=index,agenda.history_scopes)
+        previous = guard_command(response_action(row)) && !row.advanced && row.state=="NOT_FINISHED" ? index : 0
+        prefix = (;samples=@view(agenda.samples[1:index]),previous,agenda.history_scopes)
         observe_response!(memory,prefix;declarations,checks)
     end
 end

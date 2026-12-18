@@ -1808,6 +1808,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         "question_contracts"=>contracts,"pending_before"=>sort!(collect(keys(state.service.pending))),
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
     record["unified_cognition_version"]=1
+    record["temporal_input_version"]=TEMPORAL_INPUT_VERSION
     record["prefix_history_version"]=PREFIX_HISTORY_VERSION
     record["endpoint_history_version"]=ENDPOINT_HISTORY_VERSION
     action_domain_version==1 && (record["action_domain_coverage_version"]=1)

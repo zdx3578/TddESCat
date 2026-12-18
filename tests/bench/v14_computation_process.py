@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import tomllib
 
-from scripts.v14_public_prefix import read_public_decision, read_public_prediction
+from scripts.v14_public_prefix import continuous_history, read_public_decision, read_public_prediction, temporal_input_protocol
 from tddesc_tools.contracts import Contracts
 from tddesc_tools.public_run import retained_search_roots, search_obligation_handoff
 from tddesc_tools.run import julia_command, julia_environment, runtime_paths
@@ -150,6 +150,14 @@ def close(x, y):
     return x is not None and y is not None and math.isclose(x, y, rel_tol=2e-5, abs_tol=2e-6)
 
 
+class ReceiptLedger(dict):
+    """Keep the archived input protocol alongside immutable public events."""
+    def __init__(self, session):
+        super().__init__()
+        self.session = session
+        self.bounded = temporal_input_protocol(session)
+
+
 def authenticated(public):
     source = load(public / "arc-source.json")
     catalog = load(ROOT / "config/official-public25-sources.json")
@@ -165,7 +173,8 @@ def authenticated(public):
         insist(hashlib.sha256(data).hexdigest() == ref, "Public content identity changed")
         return json.loads(data)
 
-    ledger = {}
+    session = public / "learning/session.json"
+    ledger = ReceiptLedger(load(session) if session.is_file() else {})
     for event in sorted((load(p) for p in (public / "events").glob("*.json")), key=lambda x: x["sequence"]):
         eid, cid = event["event_id"], event["command_ref"]
         insist(re.fullmatch(r"c\d{9,}", cid) and eid not in ledger, "Invalid public command reference")
@@ -532,8 +541,54 @@ def checked_output_selection(job, ledger):
     return evidence
 
 
+def temporal_refs(ledger, before, width=None):
+    """Read only confirmed ordinary actions in a continuous causal suffix."""
+    refs = []
+    while before and (width is None or len(refs)<width):
+        event, raw = ledger[before]
+        prev = event["before_ref"]
+        if not prev or not 1<=event["action"]["id"]<=6:
+            break
+        prior, source = ledger[prev]
+        insist(event["sequence"]==prior["sequence"]+1, "Non-adjacent circuit history")
+        if not continuous_history(event, source, raw):
+            break
+        refs.append(before)
+        before = prev
+    return refs[::-1]
+
+
+def circuit_history_input(ledger, job, before, action, field):
+    if field["kind"]=="last_action":
+        insist(field["domain"]==list(range(1,7)) and field["id"]=="previous-public-action",
+               "Frozen last_action domain includes a boundary")
+        refs=temporal_refs(ledger,before,1) if 1<=action["id"]<=6 else []
+        return ledger[refs[0]][0]["action"]["id"] if refs else None
+    ctx=response_context(ledger[before][1])
+    scope=next((v for v in job["history_definitions"] if v["context"]==ctx),None)
+    if not scope or not 1<=action["id"]<=6:
+        return None
+    definition=canonical(["public_pre_action_suffix",ctx,scope["width"],scope["receipts"]])
+    if definition!=field["id"]:
+        return None
+    suffix=history_suffix(ledger,before,scope,bounded=True)
+    return digest(suffix) if suffix else None
+
+
+def check_circuit_history(ledger, job, design):
+    if not temporal_input_protocol(job):
+        return
+    fields=(v for v in job["schema"] if v["phase"]=="before")
+    for field, stored in zip(fields,design["conditions"],strict=True):
+        if field["kind"] in ("last_action","public_history"):
+            value=circuit_history_input(ledger,job,design["before_ref"],design["action"],field)
+            index=field["domain"].index(value) if value in field["domain"] else None
+            insist(index==stored and type(index) is type(stored), "Circuit design crossed a history boundary")
+
+
 def training(public, ledger, blob, report, values):
     job = report["job"]
+    bounded=temporal_input_protocol(getattr(ledger,"session",job),job)
     ids = [r["event"] for r in job["samples"]]
     unknowns, multiple = set(), False
     insist(report["id"] == digest(job) and job["schema_digest"] == digest(job["schema"])
@@ -561,7 +616,9 @@ def training(public, ledger, blob, report, values):
             if k not in ("response", "action", "x", "y", "last_action", "role", "public_history", "predicate", "effect"):
                 unknowns.add(k)
                 continue
-            if k=="role":
+            if bounded and k in ("last_action","public_history"):
+                observed=circuit_history_input(ledger,job,e["before_ref"],a,v)
+            elif k=="role":
                 observed=clicked_role(ledger[e["before_ref"]][1]["frame"][-1],a)
             elif k=="public_history":
                 before=ledger[e["before_ref"]][1]
@@ -574,7 +631,7 @@ def training(public, ledger, blob, report, values):
                 observed = {"response": raw_class(ledger, eid), "action": a["id"], "x": a.get("x"), "y": a.get("y"),
                             "last_action": prev["id"], "predicate": pre.get(vid), "effect": post.get(vid)}[k]
             idx = v["domain"].index(observed) if observed in v["domain"] else None
-            insist(idx == stored, f"Frozen {k} cell differs at {eid}")
+            insist(idx == stored and (not bounded or type(idx) is type(stored)), f"Frozen {k} cell differs at {eid}")
     revision=checked_output_revision(public,ledger,blob,job,values)
     dependence=checked_output_selection(job,ledger)
     synergy=[]
@@ -2936,6 +2993,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache, *
         checked_public_output_scope(p,report,ledger[event["before_ref"]][1])
     if report["id"] not in cache:
         cache[report["id"]] = training(public,ledger,blob,report,values)
+    check_circuit_history(ledger,job,p)
     fit_key=("fit_comparison",p["model_ref"])
     if fit_key not in cache:
         cache[fit_key] = checked_circuit_fit_comparison(ledger,blob,report,values)
@@ -3592,6 +3650,7 @@ def compared_output_distinction(alternative,preferred,prediction,blob,cache,valu
     targets=[i-1 for i in job["targets"]]
     inputs=[job["schema"][i] for i in phase["before"]]
     command=design["action"]
+    check_circuit_history(ledger,job,design)
     if prior is not None:
         insist(command["id"] in prior["available_actions"] and (command["id"]!=6 or
                0<=command["x"]<64 and 0<=command["y"]<64),"Output experiment offered an unavailable command")
@@ -3604,7 +3663,7 @@ def compared_output_distinction(alternative,preferred,prediction,blob,cache,valu
             value=command.get("id" if name=="action" else name)
             expected=field["domain"].index(value) if value is not None else None
             insist(design["conditions"][pos]==expected,"Output experiment changed its legal command encoding")
-        elif name in ("last_action","public_history"):
+        elif name in ("last_action","public_history") and not temporal_input_protocol(job):
             insist(design["conditions"][pos]==prediction["conditions"][pos],
                    "Actions on the same prefix used different pre-action histories")
         elif name=="role" and prior is not None:
@@ -4017,7 +4076,18 @@ def frontier_information_observation(event, refinement, receipt, visits, previou
     return result
 
 
-def history_suffix(ledger,eid,scope):
+def history_suffix(ledger,eid,scope,*,bounded=False,receipt=False):
+    if bounded:
+        refs=temporal_refs(ledger,ledger[eid][0]["before_ref"] if receipt else eid,scope["width"]-int(receipt))
+        if receipt:
+            refs.append(eid)
+        def value(ref):
+            event,raw=ledger[ref]
+            key=action_key(event["action"])
+            if not scope["receipts"]:
+                return key
+            return [key,canonical([response_context(raw),[frame_identity(f) for f in raw["frame"][:-1]]])]
+        return [value(ref) for ref in refs]
     event, raw = ledger[eid]
     suffix = []
     while event["action"]["id"] and len(suffix)<scope["width"]:
@@ -4035,7 +4105,8 @@ def historical_output(ledger,eid,scopes):
     if scope["width"]==1 and not scope["receipts"]:
         return plain
     identity=canonical(["public_pre_action_suffix",ctx,scope["width"],scope["receipts"]])
-    return digest({"response":plain,"definition":identity,"value":history_suffix(ledger,eid,scope)})
+    return digest({"response":plain,"definition":identity,
+                   "value":history_suffix(ledger,eid,scope,bounded=getattr(ledger,"bounded",False),receipt=True)})
 
 
 def history_matrix(model):
@@ -4984,8 +5055,11 @@ def checked_controlled_history_read(ledger, eid, ticket, feedback, model, qualif
     action = ":".join(map(str,action_key(record["action"])))
     refs = []
     predecessor = record["before_ref"]
+    bounded=temporal_input_protocol(model)
     while predecessor in ledger:
         row, current = ledger[predecessor]
+        if bounded and not temporal_refs(ledger,predecessor,1):
+            break
         if not row["action"]["id"] or current["levels_completed"] > ledger[row["before_ref"]][1]["levels_completed"]:
             break
         refs.append(predecessor)
@@ -5057,6 +5131,27 @@ def checked_controlled_history_read(ledger, eid, ticket, feedback, model, qualif
                 later_tickets=query["later_tickets"])
 
 
+def check_temporal_episodes(ledger,model):
+    seen=set()
+    for episode in model["episodes"]:
+        insist(episode["steps"], "Empty history training episode")
+        prior=None
+        for step in episode["steps"]:
+            eid=step["event"]
+            event,_=ledger[eid]
+            before=event["before_ref"]
+            source=ledger[before][1]
+            insist(eid not in seen and 1<=event["action"]["id"]<=6 and source["levels_completed"]==model["level"],
+                   "Repeated or isolated history training action")
+            if prior is None:
+                insist(episode["origin"]==response_context(source), "History episode changed its public origin")
+            else:
+                insist(before==prior and temporal_refs(ledger,before,1)==[prior],
+                       "History training episode crossed a causal boundary")
+            seen.add(eid)
+            prior=eid
+
+
 def history_checks(public, ledger, blob, values):
     artifacts, frozen, probes, contrasts, future = {}, [], [], defaultdict(list), []
     controlled_reads, qualified_models, withdrawn = [], {}, set()
@@ -5064,9 +5159,12 @@ def history_checks(public, ledger, blob, values):
         model=load(path)
         if model.get("format")!="response-history/v3":
             continue
+        bounded=temporal_input_protocol(getattr(ledger,"session",model),model)
         steps=[s for ep in model["episodes"] for s in ep["steps"]]
         if not steps or not all(s["event"] in ledger for s in steps):
             continue
+        if bounded:
+            check_temporal_episodes(ledger,model)
         scopes=model.get("scopes",{})
         spectral=model.get("spectral") or {}
         if "output_scopes" in spectral:
@@ -5129,6 +5227,9 @@ def history_checks(public, ledger, blob, values):
         fb=check.get("history_prediction_feedback")
         if not hist or not fb:
             continue
+        if getattr(ledger,"bounded",False):
+            insist(1<=e["action"]["id"]<=6 and hist["reads"]==temporal_refs(ledger,e["before_ref"]),
+                   "History forecast used an isolated action or crossed a causal boundary")
         insist(hist["digest"]==digest({k:v for k,v in hist.items() if k!="digest"})==fb["prediction"] and
                (hist["command"],hist["action"],hist["before_ref"])==(e["command_ref"],e["action"],e["before_ref"]),
                "History prediction does not bind to the current intervention")

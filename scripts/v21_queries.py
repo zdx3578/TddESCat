@@ -13,6 +13,7 @@ if __name__ == "__main__":
 from scripts.check_v13_process import check_command_binding
 from scripts.v14_public_prefix import (
     check_event_names, expand_effect_question_lists, ordered_event_paths, public_blob, read_public_check, receipt_boundary,
+    temporal_input_protocol,
 )
 from scripts.v20_target_audit import context, load, require
 from scripts.v21_numeric_history import check_numeric_history, history_version
@@ -46,8 +47,10 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
                 (endpoint not in record or type(record[endpoint]) is int and record[endpoint] == 1),
                 "Unsupported or changed endpoint history version")
     if decision is None:
+        temporal_input_protocol(session)
         prefix_protocol(session)
         return
+    temporal_input_protocol(session, decision)
     isolated = prefix_protocol(session, decision)
     award = decision.get("experiment_obligation") or {}
     duties = [d for d in award.get("duties", ()) if d.get("obligation") is not None]

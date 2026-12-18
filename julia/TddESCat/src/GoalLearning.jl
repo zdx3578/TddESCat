@@ -1016,7 +1016,7 @@ function public_preparation_truth(query,obs;state_history=nothing,typed_observat
         return public_row_membership(frame,query.rows)
     elseif query.kind == :interface_query
         return program_condition_value(query,program_interface_snapshot(frame;
-            previous_action=obs.action["id"],state_history=qualified_history_read(state_history)))
+            previous_action=program_previous_action(obs,state_history),state_history))
     elseif query.kind == :template_membership
         return template_holds(query,program_shape_facts(frame)) ? proven : disproven
     elseif query.kind == :solid_rectangle

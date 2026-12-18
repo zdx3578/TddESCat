@@ -173,7 +173,7 @@ end
     @test length(history.episodes) == 2
     @test only(unique(episode.origin for episode in history.episodes)) == first(agenda.samples).context
     @test [[step.event for step in episode.steps] for episode in history.episodes] ==
-        [["trial-1-1","trial-1-2","trial-1-3"],["trial-2-1","trial-2-2","trial-2-3"]]
+        [["trial-$i-$j" for j in 1:(command==7 ? 2 : 3)] for i in 1:2]
 end
 
 @testset "Failure revision can add a legal action absent from ranked rows" begin

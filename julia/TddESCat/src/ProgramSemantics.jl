@@ -539,7 +539,8 @@ function recover_program_jobs!(knowledge,config,store,repo_root,records,availabl
         for scope in corpus.scopes, step in scope["steps"]
             before = records[step["before_ref"]]
             after = records[step["event_ref"]]
-            interpreted = sequence_evidence(before,after,local_effect_slice(knowledge.observations[step["event_ref"]]))
+            prior = get(records,before.event["before_ref"],nothing)
+            interpreted = sequence_evidence(before,after,local_effect_slice(knowledge.observations[step["event_ref"]]);prior)
             canonical_bytes(parse_json(JSON.json(interpreted))) == canonical_bytes(step) ||
                 error("Recovered sequence differs from the confirmed raw receipts")
         end
@@ -1151,8 +1152,9 @@ function program_decision_snapshot(decision,item)
     obs=get(decision,:public_observation,nothing)
     isnothing(obs) && return nothing
     history=get(decision,:public_history,())
-    previous=hasproperty(obs,:action) ? obs.action["id"] : isempty(history) ? nothing : last(history)
-    state_history=qualified_history_read(get(item,:state_history,get(decision,:state_history,nothing)))
+    state_history=program_history_input(get(item,:state_history,get(decision,:state_history,nothing)))
+    current=get(item,:action,nothing)
+    previous=isnothing(current) || guard_command(current["id"]) ? program_previous_action(obs,state_history,history) : nothing
     return program_interface_snapshot(last(obs.frames);previous_action=previous,state_history)
 end
 
@@ -2184,7 +2186,8 @@ function reopen_program_interface!(cursor,obs,judgment,scope;
     haskey(step,"interface_inputs") || return nothing
     earlier=get(cursor.program.interfaces,stage_key,nothing)
     error_queries = [c.query for c in judgment.checks if c.result == "refuted"]
-    failure=program_interface_snapshot(last(obs.frames);previous_action=hasproperty(obs,:action) ? obs.action["id"] : nothing,state_history)
+    state_history=guard_command(step["action"]["id"]) ? program_history_input(state_history) : nothing
+    failure=program_interface_snapshot(last(obs.frames);previous_action=program_previous_action(obs,state_history),state_history)
     origin=(;publication=cursor.program.publication,definition=cursor.program.definition,event=judgment.event)
     available=isnothing(recovered_at) ? String[] : [recovered_at]
     isnothing(recovered_at) || (origin=merge(origin,(;recovered_at)))

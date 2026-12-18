@@ -103,7 +103,9 @@ def typed_observations(check, declarations, facts, question_effects):
     return worlds
 
 
-def checked_preparation(c, check, event, prior, response, declarations, facts, question_effects, receipt=None):
+def checked_preparation(c, check, event, prior, response, declarations, facts, question_effects, receipt=None, *,
+                        bounded=False):
+    from scripts.v14_public_prefix import continuous_history
     from scripts.v14_public_validation import program_guard_truth, receipt_boundary, semantic_digest
     from tests.bench.v14_construction_process import components
 
@@ -164,7 +166,8 @@ def checked_preparation(c, check, event, prior, response, declarations, facts, q
                     for _ in range(h["width"]):
                         entry, raw = receipt(ref)
                         prev = entry["before_ref"]
-                        if not prev or receipt_boundary(entry,receipt(prev)[1],raw) != "continuous":
+                        if not prev or (not continuous_history(entry,receipt(prev)[1],raw) if bounded else
+                                        receipt_boundary(entry,receipt(prev)[1],raw) != "continuous"):
                             break
                         value = action_key(entry["action"])
                         if h["receipts"]:
@@ -174,9 +177,11 @@ def checked_preparation(c, check, event, prior, response, declarations, facts, q
                         ref = prev
                     require(h["value"] == values[::-1] and h["reads"] == reads[::-1],
                             "Preparation history differs from the ordered original receipts")
-                    history = h
+                    if not bounded or values:
+                        history = h
+                previous=action["id"] if not bounded or continuous_history(event,prior,response) else None
                 result = program_guard_truth(target, dict(counts=Counter(names),adjacent=list(map(list,adjacent)),
-                                                          previous_action=action["id"],history=history))
+                                                          previous_action=previous,history=history))
 
         else:
             require(kind == "admissible_contact", "Unknown preparation query")

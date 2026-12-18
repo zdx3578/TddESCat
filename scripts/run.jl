@@ -41,6 +41,8 @@ function resume_session(config,public_dir)
         get(session,"numeric_history_version",nothing)===TddESCat.NUMERIC_HISTORY_VERSION ||
             error("Cannot resume a different numeric history protocol")
         get(session,"unified_cognition_version",nothing)===1 || error("Cannot resume a different cognition protocol")
+        get(session,"temporal_input_version",nothing)===TddESCat.TEMPORAL_INPUT_VERSION ||
+            error("Cannot resume a different program and circuit history protocol")
         get(session,"prefix_history_version",nothing)===TddESCat.PREFIX_HISTORY_VERSION ||
             error("Cannot resume a different experiment history protocol")
         get(session,"endpoint_history_version",nothing)===TddESCat.ENDPOINT_HISTORY_VERSION ||
@@ -113,6 +115,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
                 "slot_progress_sources"=>slot_sources,
                 "unified_cognition_version"=>config.learning["unified_cognition_version"],
+                "temporal_input_version"=>TddESCat.TEMPORAL_INPUT_VERSION,
                 "prefix_history_version"=>TddESCat.PREFIX_HISTORY_VERSION,
                 "endpoint_history_version"=>TddESCat.ENDPOINT_HISTORY_VERSION,
                 "receipt_dimensions_version"=>TddESCat.RECEIPT_DIMENSIONS_VERSION,"click_query_version"=>1,

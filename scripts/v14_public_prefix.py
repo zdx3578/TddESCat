@@ -671,6 +671,16 @@ def inspect_ledger_work(public, event, work, *, committed):
     return dict(dispatch=work["dispatch"], decision_sha256=decision)
 
 
+def temporal_input_protocol(first, *records):
+    """Old captures omit this marker. New history evidence stays on its session's protocol."""
+    key = "temporal_input_version"
+    current = key in first
+    for record in (first, *records):
+        if (key in record) != current or current and (type(record[key]) is not int or record[key] != 2):
+            raise ValueError("Unsupported or changed program and circuit history version")
+    return current
+
+
 def continuous_history(event, prior, response):
     """Causal suffix after this receipt. Its coverage uses the pre-dispatch suffix."""
     if (receipt_boundary(event, prior, response) != "continuous" or event["action"]["id"] == 7

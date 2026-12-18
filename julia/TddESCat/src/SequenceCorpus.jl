@@ -446,7 +446,35 @@ function program_template_counts(names)
     return counts
 end
 
+# A public receipt names the last command even when it ended a level. Only
+# the confirmed causal chain (or an explicitly supplied command suffix) can
+# license its use as a condition. A frontier cell is a variable-length suffix.
+const TEMPORAL_INPUT_VERSION = 2
+
+function program_history_input(cell)
+    known=qualified_history_read(cell)
+    (isnothing(known) || isnothing(known.value) || isempty(known.value)) && return nothing
+    all(v->guard_command(first(known.scope.receipts ? first(v) : v)),known.value) || return nothing
+    return known
+end
+
+function program_previous_action(obs,cell,history=())
+    known=program_history_input(cell)
+    previous=if !isnothing(known)
+        key=last(known.value)
+        first(known.scope.receipts ? first(key) : key)
+    elseif settled_commands(history,1)
+        last(history)
+    else
+        return nothing
+    end
+    hasproperty(obs,:action) && obs.action["id"]!=previous && return nothing
+    return previous
+end
+
 function program_interface_snapshot(frame;regions=frame_regions(frame),previous_action=nothing,state_history=nothing)
+    previous_action=guard_command(previous_action) ? previous_action : nothing
+    state_history=isnothing(previous_action) ? nothing : program_history_input(state_history)
     names=[semantic_hash(shape_template(g)) for g in regions.groups]
     counts=program_template_counts(names)
     pairs=Set{Tuple{String,String}}(minmax(names[a],names[b]) for (a,b) in keys(regions.boundaries))
@@ -469,7 +497,7 @@ function program_query_truth(snapshot,q)
         return h["value"]==q["value"] ? proven : disproven
     elseif q["kind"]=="previous_public_action"
         action=snapshot["previous_action"]
-        isnothing(action) && return unknown_truth
+        guard_command(action) && guard_command(q["action"]) || return unknown_truth
         return action==q["action"] ? proven : disproven
     end
     return unknown_truth
@@ -483,7 +511,7 @@ function program_conditions(snapshot)
     end
     append!(queries,[Dict("kind"=>"adjacent_4","left"=>a,"right"=>b) for (a,b) in snapshot["adjacent"]])
     a=snapshot["previous_action"]
-    isnothing(a) || push!(queries,Dict("kind"=>"previous_public_action","action"=>a))
+    guard_command(a) && push!(queries,Dict("kind"=>"previous_public_action","action"=>a))
     h=snapshot["history"]
     isnothing(h) || push!(queries,Dict("kind"=>"history_cell","definition"=>h["definition"],"value"=>h["value"]))
     return queries
@@ -624,18 +652,27 @@ function recorded_residual_sources(store,pairs)
     return proofs
 end
 
-function sequence_evidence(before,after,result)
+function sequence_previous_action(prior,before,after)
+    guard_command(after.observation.action["id"]) && !isnothing(prior) &&
+        before.event["before_ref"]==prior.event["event_id"] &&
+        before.event["sequence"]==prior.event["sequence"]+1 &&
+        receipt_query_boundary(prior.observation,before.observation).history==:continuous || return nothing
+    return before.observation.action["id"]
+end
+
+function sequence_evidence(before,after,result;prior=nothing)
     frame = last(before.observation.frames)
     regions=frame_regions(frame)
     groups=regions.groups
-    history=get(after,:pre_history,nothing)
+    previous_action=sequence_previous_action(prior,before,after)
+    history=isnothing(previous_action) ? nothing : program_history_input(get(after,:pre_history,nothing))
     row = Dict{String,Any}("before_ref"=>before.event["event_id"],"event_ref"=>after.event["event_id"],
         "response_blob"=>after.event["response_blob"],"action"=>after.observation.action,
         "frame_count"=>length(after.observation.frames),"read_cutoff"=>after.event["sequence"],
         "before_frame"=>result.frame_before,"after_frame"=>result.frame_after,
         "level"=>before.observation.levels_completed,"action_domain"=>before.observation.available_actions,
         "interface_inputs"=>program_shape_facts(frame;groups),
-        "interface_observation"=>program_interface_snapshot(frame;regions,previous_action=before.observation.action["id"],state_history=history),
+        "interface_observation"=>program_interface_snapshot(frame;regions,previous_action,state_history=history),
         "interface_reads"=>unique([before.event["event_id"];isnothing(history) ? String[] : history.reads]),
         "effects"=>sequence_effect_record.(result.effects),"unexplained"=>result.residual,
         "public_changes"=>result.public_delta,"alternatives"=>result.alternatives)
@@ -665,7 +702,7 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
         append!(boundaries,chained.boundaries)
         residual_sources = Dict{Pixel,Set{String}}()
         phase_sources = Dict{Pixel,Set{Tuple{String,Int}}}()
-        previous = nothing
+        previous = prior = nothing
         for segment in chained.segments
             ready = []
             for (before,after) in segment
@@ -681,7 +718,8 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
                     reason = pattern.boundary != :continuous ? pattern.boundary : :changed_frame_extent
                     sequence_dependency_boundary!(residual_sources,phase_sources,after,reason,dependency_boundaries)
                 end
-                raw = sequence_evidence(before,after,result)
+                raw = sequence_evidence(before,after,result;prior)
+                prior = before
                 slice = local_effect_slice(result)
                 if !isempty(slice.residual) || length(slice.effects) < length(result.effects)
                     push!(obligations,merge(raw,Dict("reason"=>"unresolved_outside_verified_outputs")))

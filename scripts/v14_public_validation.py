@@ -27,7 +27,7 @@ from scripts.check_v13_process import audit_case, check_profile, check_command_b
 from scripts.v14_public_prefix import (
     checked_source_epoch, coverage_triples, expand_effect_verdicts, read_public_check, expand_public_decision, joint_composition_path, live_cognitive_progress, public_blob,
     public_decision_matches, read_public_decision_and_prediction, read_public_file, read_public_prediction, tracks_cognitive_closure,
-    tracks_source_semantics, indexed_transient_questions, receipt_boundary, continuous_history,
+    tracks_source_semantics, indexed_transient_questions, receipt_boundary, continuous_history, temporal_input_protocol,
 )
 from scripts.v14_role_binding import checked_role_bindings, checked_shared_role_control, role_outcome
 from scripts.v18_object_stability import (
@@ -7714,7 +7714,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             if c.get("preparation_probe"):
                 from tests.bench.v14_preimage_evidence import checked_preparation
                 independently_verified &= checked_preparation(c,check,event,prior,response,declarations,facts,
-                                                               question_effects or {},receipt) is not None
+                                                               question_effects or {},receipt,
+                                                               bounded=temporal_input_protocol(decision)) is not None
             status=scoped["receipt"]["status"]
             original=("pending","control_use_unread") if status=="unread" else ("resolved","control_use_"+status)
             if (row["status"],row["reason"])!=original:
@@ -7854,7 +7855,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             expected = ("pending" if outcome == "effect_boundary" else "resolved", outcome)
         elif c.get("preparation_probe"):
             from tests.bench.v14_preimage_evidence import checked_preparation
-            expected = checked_preparation(c, check, event, prior, response, declarations, facts, question_effects or {}, receipt)
+            expected = checked_preparation(c, check, event, prior, response, declarations, facts, question_effects or {},
+                                           receipt, bounded=temporal_input_protocol(decision))
         elif (source == "public_goal" and (policy := decision.get("policy") or {}).get("support_preparation") and
               subject[0] == policy["goal"]["definition"]):
             from tests.bench.v14_numeric_process import components, shape
@@ -9561,13 +9563,24 @@ def read_public_program_input(public, ref):
 
     event=json.loads(read_public_file(public,Path("events")/(ref+".json"))[0])
     before=json.loads(read_public_file(public,Path("events")/(event["before_ref"]+".json"))[0])
-    frame=public_response(public,before)["frame"][-1]
+    raw=public_response(public,before)
+    frame=raw["frame"][-1]
+    previous=before["action"]["id"]
+    session=public/"learning/session.json"
+    if session.is_file() and temporal_input_protocol(json.loads(read_public_file(public,Path("learning/session.json"))[0])):
+        if not (1<=event["action"]["id"]<=6 and 1<=previous<=6 and before.get("before_ref")):
+            previous=None
+        else:
+            prior=json.loads(read_public_file(public,Path("events")/(before["before_ref"]+".json"))[0])
+            if (prior["sequence"]+1!=before["sequence"] or
+                    not continuous_history(before,public_response(public,prior),raw)):
+                previous=None
     owners,groups,_=components(frame,False)
     names=[semantic_digest(shape(color,cells)) for color,cells in groups]
     adjacent={tuple(sorted((names[i],names[j]))) for (x,y),i in owners.items()
               for cell in ((x+1,y),(x,y+1)) if (j:=owners.get(cell)) is not None and i!=j}
     return event,dict(counts=dict(Counter(names)),adjacent=sorted(map(list,adjacent)),
-                      previous_action=before["action"]["id"])
+                      previous_action=previous)
 
 
 def required_program_condition(public, event, decision, check, *, allow_readable_waiting=True):
@@ -9710,7 +9723,8 @@ def recorded_interface_inputs(public, event, decision):
     _,facts=read_public_program_input(public,event["event_id"])
     history=decision.get("state_definition") or {}
     facts["history"]=None
-    if history.get("qualification") in ("observed_public_prefix","witnessed_successor"):
+    if (history.get("qualification") in ("observed_public_prefix","witnessed_successor") and
+            (not temporal_input_protocol(decision) or facts["previous_action"] is not None and history.get("value"))):
         value=json.dumps(history["value"],ensure_ascii=False,separators=(",",":")).encode()
         facts["history"]=dict(definition=history["definition"],value=hashlib.sha256(value).hexdigest(),
                               reads=history["reads"])
@@ -10062,7 +10076,8 @@ def public_program_guards(inputs,positive,negative,legacy):
         forms.extend(dict(kind="component_count",domain="all-visible-components",template=t,count=n)
                      for t,n in facts["counts"].items())
         forms.extend(dict(kind="adjacent_4",left=a,right=b) for a,b in facts["adjacent"])
-        forms.append(dict(kind="previous_public_action",action=facts["previous_action"]))
+        if facts["previous_action"] is not None:
+            forms.append(dict(kind="previous_public_action",action=facts["previous_action"]))
         if h:=facts.get("history"):
             forms.append(dict(kind="history_cell",definition=h["definition"],value=h["value"]))
         queries.update({semantic_digest(q):q for q in forms})
@@ -10147,7 +10162,7 @@ def checked_program_revision(public,event,call,required,fit,*,refutation=None):
             raise ValueError("Program repair input differs from its original public frame")
         elif frozen.get("history"):
             h=frozen["history"]
-            if not set(h["reads"])<=set(revision["reads"]):
+            if actual["previous_action"] is None or not set(h["reads"])<=set(revision["reads"]):
                 raise ValueError("Program guard history lacks its original reads")
             actual["history"]=h
         source_inputs[source]=actual
