@@ -40,15 +40,24 @@ function group_audit(source,target,output)
         isnothing(binding) && continue
         for (key,model) in sort!(collect(frozen);by=first)
             model.trigger==(a.levels_completed,action["id"],binding.profile) || continue
-            inputs=T.endpoint_input(model.rule,left,binding.origin)
-            any(isnothing,inputs) && continue
-            expected=T.endpoint_expectation(model.rule,inputs,left,binding.origin)
+            rule=model.rule
+            inputs=T.endpoint_input(rule,left,binding.origin)
+            mapping=nothing
+            if any(isnothing,inputs)
+                action["id"] in 1:5 || continue
+                next=T.translated_role_candidate(rule,left)
+                isnothing(next) && continue
+                rule=next.rule
+                mapping=(;next.binding,syntax=T.support_syntax(rule))
+                inputs=T.endpoint_input(rule,left,binding.origin)
+            end
+            expected=T.endpoint_expectation(rule,inputs,left,binding.origin)
             signature=T.semantic_hash(inputs)
-            trial=(;key,signature,before=pre.event["event_id"],action,
+            trial=(;key,signature,mapping,before=pre.event["event_id"],action,
                 claim=[c.cells for c in expected.claims])
             # The target response enters only the settlement.
             b=post.observation
-            status=comparable(a,b) ? T.endpoint_agreement(model.rule,expected,left,viewof(b)).status : :unknown
+            status=comparable(a,b) ? T.endpoint_agreement(rule,expected,left,viewof(b)).status : :unknown
             push!(predictions,(;trial...,event=post.event["event_id"],status))
         end
     end

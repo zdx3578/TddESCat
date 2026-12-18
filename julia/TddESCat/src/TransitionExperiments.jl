@@ -752,7 +752,27 @@ function transition_options(memory,level,action,binding,view)
         for key in get(memory.triggers,(level,action["id"],profile),String[])
             key in seen && continue
             push!(seen,key)
-            push!(options,(;key,candidate=memory.candidates[key],transfer=get(memory.derivations,key,nothing)))
+            original=memory.candidates[key]
+            parent=get(memory.derivations,key,nothing)
+            if !isnothing(parent) && hasproperty(parent,:layout)
+                # A revoked source cannot silently issue fresh experiments.
+                haskey(memory.candidates,parent.source) && !memory.candidates[parent.source].restricted || continue
+                any(isnothing,endpoint_input(original.rule,view,binding.origin)) && continue
+            end
+            push!(options,(;key,candidate=original,transfer=parent))
+            isnothing(parent) && !original.restricted && original.phase==0 && action["id"] in 1:5 || continue
+            rebound=translated_role_candidate(original.rule,view)
+            isnothing(rebound) && continue
+            id=semantic_hash(["rebound-intension",key,level,rebound.binding])
+            id in seen && continue
+            push!(seen,id)
+            transfer=get(memory.derivations,id,nothing)
+            if isnothing(transfer)
+                transfer=(;source=key,source_level=level,trigger,source_reads=copy(original.witnesses),
+                    original.phase,rebound.rule,rebound.binding,guard=(),layout=first(rebound.binding))
+            end
+            candidate=transition_candidate(memory,(key=id,transfer=transfer))
+            push!(options,(key=id,candidate,transfer))
         end
         for (source_level,source) in get(memory.portable,(action["id"],profile),Tuple{Int,String}[])
             source_level==level && continue

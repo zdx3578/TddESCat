@@ -660,6 +660,7 @@ end
 
 include("ComposedSupport.jl")
 include("GroupTranslation.jl")
+include("RoleScale.jl")
 
 function endpoint_input(rule::JointSupportTransform,view,origin)
     inputs = [endpoint_input(p,view,origin) for p in rule.parts]

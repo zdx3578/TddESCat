@@ -8,6 +8,7 @@ from scripts.check_v13_process import check_command_binding, public_response
 from scripts.v14_public_validation import (
     independent_support_condition_ports, semantic_digest, transition_condition_scene,
 )
+from scripts.v21_role_scale import scaled_syntax
 from tests.bench.v14_residual_process import frames, read, rows, verify
 
 
@@ -96,6 +97,12 @@ def audit(source, target, capture):
                 if trigger != [before["levels_completed"], action["id"], profile]:
                     continue
                 evaluation = evaluate(syntax, before["frame"][-1], action, scene, profile)
+                mapping = None
+                if evaluation is None and action["id"] in range(1, 6):
+                    mapping = scaled_syntax(syntax[1], scene, before["frame"][-1], semantic_digest)
+                    if mapping:
+                        evaluation = evaluate(mapping["syntax"], before["frame"][-1], action, scene, profile)
+                        stats["rebound"] += 1
                 if evaluation is None:
                     stats["unbound"] += 1
                     continue
@@ -107,7 +114,7 @@ def audit(source, target, capture):
                 if (key, signature) not in trained:
                     stats["new_binding_" + status] += 1
                 expected.append(dict(key=key, signature=signature, before=previous, event=ref,
-                                     action=action, claim=claim, status=status))
+                                     action=action, mapping=mapping, claim=claim, status=status))
         previous = ref
     verify(capture["predictions"] == expected, "Missing, spurious or misclassified prediction")
     return dict(definitions=len(definitions), **stats)

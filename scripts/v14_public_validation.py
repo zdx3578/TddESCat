@@ -4470,6 +4470,10 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
     requested = {ref for c in decision.get("question_contracts",()) if c["question"]==chosen and c["source"]=="endpoint"
                  for ref in c["queries"]}
     for t in task.get("transitions",()):
+        if "layout" in (t.get("transfer") or {}):
+            from scripts.v21_role_scale import verify_scaled_trial
+            scene = transition_condition_scene(before, event["action"])
+            verify_scaled_trial(t, prior, event, scene, semantic_digest)
         check_transition_condition(t,frozen,event,prior,earlier,receipt,
                                    require_distinction=decision.get("action_object_contract_version")==6)
     if (prior["levels_completed"]!=response["levels_completed"] or response.get("full_reset") or
