@@ -158,10 +158,10 @@ function discover_contrasts!(emit,rule,rows,chosen,actions,slot,limits)
                 "measure"=>counts[known],"cut"=>answers[known],"outcome"=>positive[known])
             signature=contrast_definition(p)
             # An absent cut cannot shrink the residual opening search.
-            !isnothing(omitted) && String(signature.name) in omitted && return
+            !isnothing(omitted) && String(signature.name) in omitted && return false
             diagram=local_refinements(ids[known],columns;scope=(;scope...,definition=String(signature.name)),reads)
             local_order_proof(diagram,"measure","cut").truth==proven &&
-                local_order_proof(diagram,"subject","cut").truth==disproven || return
+                local_order_proof(diagram,"subject","cut").truth==disproven || return false
             proof=local_order_proof(diagram,"cut","outcome")
             if length(known)==length(samples)
                 classes=Dict{Tuple{Int,Bool},Int}()
@@ -171,6 +171,7 @@ function discover_contrasts!(emit,rule,rows,chosen,actions,slot,limits)
             end
             count_work!("contrast_cuts")
             emit(p,(;scope,ids,reads,known,positive,counts,answers,diagram,proof))
+            return true
         end
         cells=[contrast_support(row.before,role.binding) for (row,role) in zip(samples,roles)]
         shift=first(roles).delta

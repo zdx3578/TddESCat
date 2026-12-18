@@ -42,6 +42,11 @@ using Test,TddESCat
     end
     @test !fit([rows;trial("revoked",6,3,4,false)]).condition.feasible
     @test first(derived(fit(rows[1:2]))).op==:nearest
+    names=Set(String(T.contrast_definition(a).name) for a in derived(fit(rows[1:2])))
+    without=T.fit_joint_condition(rule,rows[1:2],merge(limits,(contrast_ablation=names,)))
+    @test only(derived(without)).op==:margin
+    without_all=T.fit_joint_condition(rule,rows,merge(limits,(contrast_ablation=:all,)))
+    @test isempty(derived(without_all))
     @test_throws ArgumentError T.GapGuard(:margin,2,2,0,true)
     @test_throws ArgumentError T.GapGuard(:nearest,2,3,0,true)
     if haskey(ENV,"TDDE_GAP_CASE")

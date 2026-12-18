@@ -104,7 +104,7 @@ function gap_contrasts!(accept,samples,cells,positive,partition)
                 counts=[isnothing(d) || !haskey(d,a) || (!isnothing(b) && !haskey(d,b)) ?
                     nothing : value(i) for (i,d) in pairs(profiles)]
                 answers=[isnothing(v) ? nothing : (v>=threshold)==sign for v in counts]
-                accept(p,counts,answers)
+                accept(p,counts,answers)===false && return false
                 push!(emitted,p)
             end
             return true
