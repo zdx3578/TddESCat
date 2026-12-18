@@ -12643,6 +12643,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     from scripts.v20_joint_role_methods import JointMethodAudit
     binding_methods = None
     joint_methods = JointMethodAudit()
+    from scripts.v21_receipt_dimensions import ReceiptAudit
+    receipt_dimensions = ReceiptAudit()
     context_registry = {}
     frontier_visits = defaultdict(list)
     frontier_scopes = {}
@@ -13338,6 +13340,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             raw_dispatch="verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions",())
             from scripts.v21_queries import check_protocol
             check_protocol(closure_session, decision, raw_dispatch)
+            receipt_dimensions.verify(closure_session, decision, check, event, prior, response)
             if raw_dispatch:
                 from scripts.v21_queries import continuous
                 if not continuous(event, prior, response):

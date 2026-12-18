@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: slot_source_seal, slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
+using ..TddESCat: freeze_receipt_dimensions, slot_source_seal, slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,
@@ -1751,6 +1751,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         decision_record["prefix_history_version"]=PREFIX_HISTORY_VERSION
         if relation_tasks || transfer
             decision_record["query_batch"]=freeze_query_batch(batch,arbitration)
+            if !transfer
+                decision_record["receipt_dimensions"]=freeze_receipt_dimensions(relations,rec.before_ref,batch.context,item.action)
+            end
         end
         if meter_activation==3 && get(session_contract,"count_plan_version",0)==1
             settle_computation_plan!(decision_record)

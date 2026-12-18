@@ -1357,6 +1357,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
     isnothing(query_feedback) || (check_record["query_results"]=query_feedback.results)
+    if haskey(decision_record,"receipt_dimensions")
+        check_record["receipt_dimensions"]=settle_receipt_dimensions(decision_record["receipt_dimensions"],
+            after_regions.pattern,item.action;endpoint_view)
+    end
     if !isnothing(spatial_choice) && get(spatial_choice,:executes_contact,false) &&
             !isnothing(get(spatial_choice,:contact,nothing))
         check_record["progress_settlement"]=settle_progress_prediction(spatial_choice.contact,entry,resulting,contact_feedback)
