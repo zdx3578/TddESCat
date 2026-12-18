@@ -82,3 +82,36 @@ end
     T.recall_associations(ix,q)
     @test length(ix.orders.records)==18
 end
+
+@testset "检索投影覆盖所有可区分异果，保留同主体冲突和删列反例" begin
+    T=TddESCat
+    function sample(id,h,c,out)
+        frame=zeros(UInt8,8,8)
+        after=copy(frame)
+        frame[3:2+h,3].=c
+        after[3:2+h,3].=out
+        s=T.point_component(T.public_components(frame),(2,2))
+        return T.AssociationExample(T.MotionExample(id,"pre-"*id,1,frame,after,[1]),
+            T.MotionBinding(s,T.anchor(s)),T.proven)
+    end
+    ix=T.AssociationIndex()
+    current=sample("current",2,3,7)
+    color=sample("color",2,4,8)
+    position=sample("position",1,3,8)
+    same=sample("same",2,3,8)
+    larger=sample("larger",3,3,8)
+    all=[current,color,position,same,larger]
+    foreach(x->T.index_association!(ix,x),all)
+    id(x)=T.association_instance(ix,x)
+    ids=id.(all)
+    plan=T.projection_contrasts(ix.orders,reverse(ids),id(current))
+    @test plan==T.projection_contrasts(ix.orders,ids,id(current))
+    @test plan.selected==[4,5]
+    @test Set(plan.eligible)==Set(id.([color,position]))
+    @test Dict(r.id=>r.reason for r in plan.unresolved)==Dict(id(same)=>"same_subject",id(larger)=>"contained_subject")
+    @test Dict(d.column=>d.rival for d in only(plan.alternatives).deletions)==Dict(4=>id(position),5=>id(color))
+    @test Set(id.(T.recall_associations(ix,current)))==Set(ids)
+    without=filter(!=(id(position)),ids)
+    @test T.projection_contrasts(ix.orders,without,id(current)).selected==[5]
+    @test isempty(T.projection_contrasts(ix.orders,id.([current,same]),id(current)).selected)
+end

@@ -345,5 +345,31 @@ class PublicRecall(unittest.TestCase):
         self.rejected(info, resign=False)
 
 
+
+class ProjectionCover(unittest.TestCase):
+    def test_all_rivals_and_deletion_witnesses(self):
+        from tests.bench.v14_program_process import _check_projection_cover
+
+        def case(height, color, outcome):
+            members = [["selected", "contains", 0, i, color] for i in range(height)]
+            return {"object": dict(value=scope("subset", members, name="object")),
+                    "mechanism": dict(value=scope("transition_subset", [[1, color, outcome]], name="mechanism"))}
+
+        rows = dict(q=case(2, 3, 7), position=case(1, 3, 8), color=case(2, 4, 8), same=case(2, 3, 8))
+        rows["q"]["p"] = dict(value=dict(axis="p", definition=dict(program=dict(columns=[4, 5]))))
+        cover = dict(ref="q", eligible=["color", "position"], unresolved=[dict(id="same", reason="same_subject")],
+                     selected=[4, 5], alternatives=[dict(columns=[4, 5], deletions=[
+                         dict(column=4, rival="position"), dict(column=5, rival="color")])])
+        info = dict(eligible={k: k for k in rows}, query_event="q", contrasts=cover,
+                    requests=[r["value"] for r in rows["q"].values()])
+        _check_projection_cover(info, rows)
+        for k, v in (("unresolved", []), ("eligible", ["position"]), ("selected", [5]), ("alternatives", [])):
+            with self.assertRaises(ValueError):
+                _check_projection_cover(dict(info, contrasts=dict(cover, **{k: v})), rows)
+        cover["alternatives"][0]["deletions"][0]["rival"] = "color"
+        with self.assertRaises(ValueError):
+            _check_projection_cover(info, rows)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2005,7 +2005,7 @@ def _checked_order_value(value, schema, signed):
     d = _order_definition(value)
     axis = value["axis"]
     if axis in _ORDER_VIEWS:
-        verify(d == _builtin_order(axis, schema) or schema == 3 and d == _MEMBER_ATTRIBUTE,
+        verify(d == _builtin_order(axis, schema) or schema >= 3 and d == _MEMBER_ATTRIBUTE,
                "Wrong public association definition")
     else:
         verify(schema >= 2 and d is not None, "Unrecognized public association axis")
@@ -2045,6 +2045,61 @@ def _check_projections(values):
         for bound in ("known", "possible"):
             verify(value[bound] == project(values["object"][bound], columns),
                    "Order projection disagrees with the bound object rows")
+
+
+def _check_projection_cover(info, by_instance):
+    """Recompute all minimal separators from unprojected public incidences."""
+    evidence = info["contrasts"]
+    ref = evidence["ref"]
+    verify(info["eligible"].get(ref) == info["query_event"]
+           and all(by_instance[ref][r["axis"]]["value"] == r for r in info["requests"]),
+           "Projection used another query binding")
+
+    def closed(instance, axis):
+        v = by_instance[instance][axis]["value"]
+        return v["known"] if v["known"] == v["possible"] else None
+
+    subject, outcome = closed(ref, "object"), closed(ref, "mechanism")
+    eligible, residual = [], []
+    for rival in sorted(info["eligible"].keys() - {ref}):
+        other, effect = closed(rival, "object"), closed(rival, "mechanism")
+        if outcome is None or effect is None:
+            reason = "open_outcome"
+        elif effect == outcome:
+            continue
+        elif not subject or not other:
+            reason = "unread_subject"
+        elif subject == other:
+            reason = "same_subject"
+        elif set(subject) <= set(other):
+            reason = "contained_subject"
+        else:
+            eligible.append(rival)
+            continue
+        residual.append(dict(id=rival, reason=reason))
+
+    alternatives = []
+    if eligible:
+        rows = {i: [json.loads(x) for x in closed(i, "object")] for i in [ref, *eligible]}
+
+        def values(i, columns):
+            return {tuple(x[j - 1] for j in columns) for x in rows[i]}
+
+        def survives(columns):
+            target = values(ref, columns)
+            return next((i for i in eligible if target <= values(i, columns)), None)
+
+        for columns in ([5], [4], [3], [4, 5], [3, 5], [3, 4], [3, 4, 5]):
+            if survives(columns) is not None:
+                continue
+            deletions = [dict(column=j, rival=survives(set(columns) - {j})) for j in columns]
+            if all(d["rival"] is not None for d in deletions):
+                alternatives.append(dict(columns=columns, deletions=deletions))
+    selected = alternatives[0]["columns"] if alternatives else []
+    expected = dict(ref=ref, eligible=eligible, unresolved=residual, alternatives=alternatives, selected=selected)
+    dynamic = [v["definition"]["program"]["columns"] for v in info["requests"] if v["axis"] not in _ORDER_VIEWS]
+    verify(key(evidence) == key(expected) and dynamic == ([selected] if selected else []),
+           "Projection ignored a rival, lost a residual or changed a deletion witness")
 
 
 def _checked_order_index(info, sequence, cutoff, schema):
@@ -2103,7 +2158,7 @@ def _checked_order_index(info, sequence, cutoff, schema):
         verify(_ORDER_VIEWS.keys() <= rows.keys(), "An association instance lost a primitive dimension")
         values = {axis: row["value"] for axis, row in rows.items()}
         _check_projections(values)
-        if schema == 3:
+        if schema >= 3:
             _check_member_extent(values, rows["attribute"]["bindings"]["subject"])
     for instance, source in eligible.items():
         rows = by_instance.get(instance, {})
@@ -2112,6 +2167,9 @@ def _checked_order_index(info, sequence, cutoff, schema):
                "Eligible association changed instance, domain or selected dimensions")
     verify(any(source == event and all(by_instance[instance][r["axis"]]["value"] == r for r in requests)
                for instance, source in eligible.items()), "Order requests do not identify a single query instance")
+    verify(("contrasts" in info) == (schema == 4), "Mismatched projection receipt version")
+    if schema == 4:
+        _check_projection_cover(info, by_instance)
     return checkpoint, groups, closed, by_group, postings
 
 
@@ -2148,8 +2206,8 @@ def order_read(info, state, ref, sequence, cutoff):
 
 def _replay_order(info, state, ref, sequence, cutoff):
     schema = info.get("order_schema", 1)
-    verify(type(schema) is int and schema in (1, 2, 3), "Unknown order receipt schema")
-    verify(info.get("role_semantics") == ("present-or-unbound" if schema == 3 else None),
+    verify(type(schema) is int and schema in (1, 2, 3, 4), "Unknown order receipt schema")
+    verify(info.get("role_semantics") == ("present-or-unbound" if schema >= 3 else None),
            "Missing or incompatible role semantics")
     checkpoint, groups, closed, by_group, postings = _checked_order_index(
         info, sequence, cutoff, schema)

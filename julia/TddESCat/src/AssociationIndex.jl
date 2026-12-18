@@ -738,7 +738,8 @@ function recall_associations(index,current)
         r = observed_orders(current,support)
         query(values) = query_orders(index.orders,[(value=v,) for v in values])
         ids=copy(get(index.ports,association_domain_port(current),String[]))
-        projection=refresh_projection!(index.orders,ids,association_instance(index,current))
+        contrasts=Ref{NamedTuple}()
+        projection=refresh_projection!(index.orders,ids,association_instance(index,current);report=contrasts)
         views=isnothing(projection) ? collect(r) : [values(r)...,projection]
         all_axes = query(views)
         exact = Set(row["instance"] for row in all_axes.rows)
@@ -760,7 +761,7 @@ function recall_associations(index,current)
                 push!(postings,(;axis=String(request.axis),request.domain,atom,digest,
                     records=sort!(collect(posting_ids))))
             end
-            (;order_schema=3,role_semantics="present-or-unbound",input=checkpoint,postings,requests=[order_material(v) for v in views],known=all_axes.rows,
+            (;order_schema=4,role_semantics="present-or-unbound",contrasts=contrasts[],input=checkpoint,postings,requests=[order_material(v) for v in views],known=all_axes.rows,
                 unknown=all_axes.unknown,missing=all_axes.missing,shared_conflict=all_axes.conflict,
                 reads=sort!(all_axes.reads),
                 ranked=ids,eligible=Dict(id=>index.entries[id].sample.event_id for id in ids),

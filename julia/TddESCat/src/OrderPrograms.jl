@@ -53,36 +53,66 @@ function evaluate_dimension(d::DimensionDefinition,input::OrderValue;use=:recall
         value,bindings=deepcopy(bindings),reads=copy(reads))
 end
 
-# Search the active action/role slice only. Test a wider combination only if
-# every cheaper projection failed to separate the observed effect endpoints.
-function distinguishing_projection(orders,ids,ref)
-    ref in ids && length(ids)>1 || return nothing
+# A non-containment test is monotone under adding columns. A rival which
+# contains the *entire* query incidence therefore cannot be separated by
+# any projection. Retain that conflict for role/history discovery.
+function projection_contrasts(orders,ids,ref)
+    eligible=String[]
+    unresolved=NamedTuple[]
+    alternatives=NamedTuple[]
+    function result()
+        selected=isempty(alternatives) ? Int[] : first(alternatives).columns
+        return (;ref,eligible,unresolved,alternatives,selected)
+    end
+    ref in ids && length(ids)>1 || return result()
     object=orders.records[ref*"/object"].value
     outcome=orders.records[ref*"/mechanism"].value
-    order_finite(object) && order_finite(outcome) && !isempty(object.known) || return nothing
-    rivals=String[]
-    for id in ids
+    for id in sort!(unique(ids))
+        id==ref && continue
         other=orders.records[id*"/mechanism"].value
         members=orders.records[id*"/object"].value
-        order_finite(other) && other.known!=outcome.known && order_finite(members) &&
-            !isempty(members.known) && members.known!=object.known && push!(rivals,id)
-    end
-    isempty(rivals) && return nothing
-    # The first two fields are literal incidence tags. Never enumerate their
-    # combinations or build the Cartesian product of positions and colours.
-    for columns in ((5,),(4,),(3,),(4,5),(3,5),(3,4))
-        target=project_incidence(object.known,columns)
-        for id in rivals
-            members=orders.records[id*"/object"].value.known
-            if !issubset(target,project_incidence(members,columns))
-                return incidence_projection(columns)
-            end
+        if !order_finite(outcome) || !order_finite(other)
+            push!(unresolved,(;id,reason="open_outcome"))
+        elseif other.known==outcome.known
+            continue
+        elseif !order_finite(object) || !order_finite(members) || isempty(object.known) || isempty(members.known)
+            push!(unresolved,(;id,reason="unread_subject"))
+        elseif object.known==members.known
+            push!(unresolved,(;id,reason="same_subject"))
+        elseif issubset(object.known,members.known)
+            push!(unresolved,(;id,reason="contained_subject"))
+        else
+            push!(eligible,id)
         end
     end
-    return nothing
+    isempty(eligible) && return result()
+    # Search by increasing cost. The two incidence tags are constants. A
+    # failed deletion has a concrete surviving rival, so an already proven
+    # subset prunes every larger superset. Keep all incomparable minima.
+    failed=Dict{Tuple,String}(()=>first(eligible))
+    for columns in ((5,),(4,),(3,),(4,5),(3,5),(3,4),(3,4,5))
+        any(a->issubset(a.columns,columns),alternatives) && continue
+        target=project_incidence(object.known,columns)
+        witness=findfirst(eligible) do id
+            members=orders.records[id*"/object"].value.known
+            issubset(target,project_incidence(members,columns))
+        end
+        if !isnothing(witness)
+            failed[columns]=eligible[witness]
+            continue
+        end
+        deletions=[(;column,rival=failed[filter(!=(column),columns)]) for column in columns]
+        push!(alternatives,(;columns=collect(columns),deletions))
+    end
+    return result()
 end
 
-function refresh_projection!(orders,ids,ref)
+function distinguishing_projection(orders,ids,ref)
+    columns=projection_contrasts(orders,ids,ref).selected
+    return isempty(columns) ? nothing : incidence_projection(columns)
+end
+
+function refresh_projection!(orders,ids,ref;report=nothing)
     capture=OPERATION_RECEIPTS[]
     if !isnothing(capture)
         recorder=capture.recorder
@@ -96,7 +126,9 @@ function refresh_projection!(orders,ids,ref)
                 throw(ArgumentError("Association source outside the frozen public prefix"))
         end
     end
-    d=distinguishing_projection(orders,ids,ref)
+    cases=projection_contrasts(orders,ids,ref)
+    isnothing(report) || (report[]=cases)
+    d=isempty(cases.selected) ? nothing : incidence_projection(cases.selected)
     # Drop unused views as a unit, keeping each authoritative input and its
     # counterexamples. A withdrawal changes the old domain epoch for readers.
     for id in ids

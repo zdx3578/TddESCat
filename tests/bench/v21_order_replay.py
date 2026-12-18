@@ -8,6 +8,33 @@ from pathlib import Path
 from tests.bench.v14_program_process import Evidence, order_read, verify
 
 
+def compare_selection(counts, info):
+    """Replay the old first separating projection on the same verified slice."""
+    study = info["contrasts"]
+    rivals = study["eligible"]
+    counts.update(row["reason"] for row in study["unresolved"])
+    counts.update(eligible_pairs=len(rivals), multiple_minima=len(study["alternatives"]) > 1)
+    if not rivals:
+        return
+    subjects = {row["bindings"]["instance"]: list(map(json.loads, row["value"]["known"]))
+                for row in info["input"]["contents"]["rows"] if row["value"]["axis"] == "object"}
+
+    def missed(columns):
+        def values(i):
+            return {tuple(v[c - 1] for c in columns) for v in subjects[i]}
+
+        target = values(study["ref"])
+        return sum(target <= values(i) for i in rivals)
+
+    before = len(rivals)
+    for columns in ([5], [4], [3], [4, 5], [3, 5], [3, 4]):
+        before = missed(columns)
+        if before < len(rivals):
+            break
+    after = missed(study["selected"])
+    counts.update(old_missed=before, new_missed=after, improved_queries=before > after)
+
+
 def audit(root):
     counts = Counter()
     evidence = Evidence()
@@ -22,6 +49,8 @@ def audit(root):
                    and sha256(raw).hexdigest() == receipt.stem, "Changed or omitted order operation")
             info = entry["body"]
             order_read(info, evidence, {}, sample["seq"], entry["cutoff"])
+            if info.get("order_schema") == 4:
+                compare_selection(counts, info)
             checked += 1
             dynamic += int(len(info["requests"]) > 6)
         verify(checked == sample["calls"] and dynamic == sample["dynamic"], "Incomplete replay")
