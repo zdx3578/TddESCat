@@ -133,36 +133,128 @@ function landmark_sources(edges,program,target=landmark_coordinates(edges,progra
     return mapping
 end
 
-"""Solve the layer of programs with two neighboring landmarks. Reject
-incompatible domains before evaluating a program. Failure to bind this
-layer leaves the unconstrained color correspondence open."""
-function synthesize_slot_programs(boxes,input,output;max_work=100000)
+const SLOT_PROGRAM_WORK=100000
+
+# Pay for each distance in the two triangular passes separately. Including
+# the diagonal in the first pass retains the original n² charge and lets
+# a slice smaller than the layout resume without restarting either pass.
+function advance_slot_neighbors(boxes,prior,budget)
     n=length(boxes)
-    rules=SlotTransfer[]
-    finish(status)=(;rules,status)
+    if isnothing(prior) && budget>=n*n
+        return (;edges=slot_neighbors(boxes),graph=nothing,used=n*n)
+    end
+    if isnothing(prior)
+        i,j,span,link=1,1,typemax(Int),false
+        edges=[Int[] for _ in boxes]
+    else
+        (;i,j,span,link)=prior
+        edges=copy.(prior.edges)
+    end
+    used=0
+    while i<=n
+        if used==budget
+            return (;graph=(;i,j,span,link,edges),edges=nothing,used)
+        end
+        d=sum(abs2,boxes[i][1:2].-boxes[j][1:2])
+        if link
+            if d==span
+                push!(edges[i],j)
+                push!(edges[j],i)
+            end
+        elseif i!=j
+            span=min(span,d)
+        end
+        used+=1
+        j+=1
+        if j>i-Int(link)
+            i+=1
+            j=1
+            if i>n && !link
+                link=true
+                i=2
+            end
+        end
+    end
+    return (;edges,graph=nothing,used)
+end
+
+# isequal alone treats 1 and true as equal, including in Any vectors.
+same_slot_input(a,b)=eltype(a)===eltype(b) && isequal(a,b) &&
+    (isconcretetype(eltype(a)) || all(typeof(x)===typeof(y) for (x,y) in zip(a,b)))
+
+"""Solve the two-neighbor landmark layer over this exact ordered input.
+
+An incomplete layer publishes no programs. A continuation keeps the original
+graph, the next pair and any provisional matches. Work is in the original
+logical units. A partially funded n-unit coordinate evaluation retains its
+reservation so repeated small slices still make progress.
+"""
+function synthesize_slot_programs(boxes,input,output;max_work=SLOT_PROGRAM_WORK,continuation=nothing)
+    strict_integer(max_work) && 0<=max_work<=typemax(Int) || throw(ArgumentError("Invalid slot synthesis work"))
+    n=length(boxes)
+    if isnothing(continuation)
+        graph=edges=target=nothing
+        arcs=Tuple{Int,Int}[]
+        cursor=1
+        reserved=spent=0
+        rules=SlotTransfer[]
+    else
+        c=continuation
+        c.version==1 && all(same_slot_input(a,b) for (a,b) in
+            ((boxes,c.boxes),(input,c.input),(output,c.output))) ||
+            throw(ArgumentError("Slot synthesis requires the original layout and both readings"))
+        (;graph,edges,target,arcs,cursor,reserved,spent)=c
+        rules=copy(c.rules)
+    end
+    budget=Int(max_work)
+    function finish(status)
+        work=Int(max_work)-budget
+        pending=status==:work_limit
+        next=if pending
+            (;version=1,boxes=copy(boxes),input=copy(input),output=copy(output),
+                graph,edges,target,arcs,cursor,reserved,spent=spent+work,rules)
+        end
+        return (;rules=pending ? SlotTransfer[] : rules,status,work,spent=spent+work,
+            provisional=pending ? length(rules) : 0,continuation=next)
+    end
     n==length(input)==length(output) && n>=2 && allunique(boxes) && allequal(box_size.(boxes)) &&
         !any(isnothing,input) && !any(isnothing,output) || return finish(:unbound)
-    n*n<=max_work || return finish(:work_limit)
-    edges=slot_neighbors(boxes)
-    budget=max_work-n*n
-    # Once a resolving target pair is found, *all* relation-preserving
-    # bijections appear among the possible source images of that one pair.
-    for i in eachindex(edges), j in edges[i]
-        budget-=n
-        budget>=0 || return finish(:work_limit)
-        target=landmark_coordinates(edges,(i,j))
-        isnothing(target) && continue
-        for u in eachindex(edges), v in edges[u]
-            (input[u],input[v])==(output[i],output[j]) || continue
-            budget-=n
-            budget>=0 || return finish(:work_limit)
-            program=(;target=(i,j),source=(u,v))
-            mapping=landmark_sources(edges,program,target)
+    if isnothing(edges)
+        step=advance_slot_neighbors(boxes,graph,budget)
+        budget-=step.used
+        graph,edges=step.graph,step.edges
+        isnothing(edges) && return finish(:work_limit)
+        arcs=[(i,j) for i in eachindex(edges) for j in edges[i]]
+    end
+    # A resolving target pair covers all automorphisms by considering
+    # every admissible image of that pair, in the original edge order.
+    while cursor<=length(arcs)
+        a,b=arcs[cursor]
+        if !isnothing(target)
+            i,j=target.pair
+            if (input[a],input[b])!=(output[i],output[j])
+                cursor+=1
+                continue
+            end
+        end
+        paid=min(budget,n-reserved)
+        budget-=paid
+        reserved+=paid
+        reserved==n || return finish(:work_limit)
+        reserved=0
+        cursor+=1
+        if isnothing(target)
+            coordinates=landmark_coordinates(edges,(a,b))
+            isnothing(coordinates) && continue
+            target=(;pair=(a,b),coordinates)
+            cursor=1
+        else
+            program=(;target=target.pair,source=(a,b))
+            mapping=landmark_sources(edges,program,target.coordinates)
             isnothing(mapping) && continue
             input[mapping]==output || continue
-            push!(rules,SlotTransfer(boxes,collect(1:n),mapping,program))
+            push!(rules,SlotTransfer(copy(boxes),collect(1:n),mapping,program))
         end
-        return finish(:layer_complete)
     end
-    return finish(:unresolved_coordinate)
+    return finish(isnothing(target) ? :unresolved_coordinate : :layer_complete)
 end

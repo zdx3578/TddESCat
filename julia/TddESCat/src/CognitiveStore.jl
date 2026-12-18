@@ -19,7 +19,7 @@ const COGNITIVE_TYPES = let
         EffectConfirmationState EffectSeries EffectComparisons ExperimentSchedule PublicFrontier BindingMethodState
         RelationHistoryScope FrontierRoute FrontierBranchRoute InterventionMemory RelationSample RelationAgenda RelationProducer
         OutcomeRelationWitness RelationUseIndex TransitionMemory TransitionCandidate EndpointTransform
-        EdgeTransform EdgeExpression SupportTransform JointSupportTransform SupportFrontier SupportRelationSearch EdgeDisplacement SlotTransfer TransitionCondition OutcomeIncidence
+        EdgeTransform EdgeExpression SupportTransform JointSupportTransform SupportFrontier SupportRelationSearch SlotSearch EdgeDisplacement SlotTransfer TransitionCondition OutcomeIncidence
         ScalarEffect ScalarProgram ScalarFrontier FrozenProofColumn FrozenReadColumn ServiceRound InterventionClosure SpatialLearning ObservedMove MotionContext
         VisualControl VisualTransition VisualContact VisualStep VisualContinuation SceneMemory VisualField
         VisualValue VisualSite VisualMeterUse GoalSample ContactSample ContactGuard ContactFacts TileObservation
@@ -756,10 +756,12 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             fields=entry[3]
             if T in (ActiveMechanism,JointTrialAssessment) && length(fields)==fieldcount(T)-1
                 T((unpack(v) for v in fields)...)
-            elseif T===TransitionMemory && length(fields) in (fieldcount(T)-1,fieldcount(T)-2)
+            elseif T===TransitionMemory && length(fields)==fieldcount(T)-1
+                TransitionMemory((unpack(v) for v in fields)...,SlotSearch())
+            elseif T===TransitionMemory && length(fields) in (fieldcount(T)-2,fieldcount(T)-3)
                 values=Any[unpack(v) for v in fields]
-                length(values)==fieldcount(T)-2 && push!(values,SupportRelationSearch())
-                restore_support_dependencies!(TransitionMemory(values...,DependencyIndex()))
+                length(values)==fieldcount(T)-3 && push!(values,SupportRelationSearch())
+                restore_support_dependencies!(TransitionMemory(values...,DependencyIndex(),SlotSearch()))
             elseif T===RelationPredicate && length(fields)==7
                 # Preserve pre-publication snapshots without assigning a later head.
                 RelationPredicate((unpack(v) for v in fields)...,nothing)

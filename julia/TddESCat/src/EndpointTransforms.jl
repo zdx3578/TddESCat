@@ -286,7 +286,7 @@ function endpoint_agreement(::SlotTransfer,claim,before,after;phase=-1,
     return (;status=endpoint_status(rows),actual=[r.raw_value for r in rows],queries=rows)
 end
 
-function slot_examples(before,after,origin)
+function slot_examples(before,after,origin;slot_work=SLOT_PROGRAM_WORK)
     layouts = Dict{Pixel,Vector{EndpointBox}}()
     for box in keys(before.rectangles)
         push!(get!(Vector{EndpointBox},layouts,box_size(box)),box)
@@ -301,11 +301,17 @@ function slot_examples(before,after,origin)
         relative = [offset_box(b,.-origin) for b in boxes]
         initial = ones(Int,length(boxes))
         rule = SlotTransfer(relative,initial,initial)
-        push!(examples,(;rule,input,output,identity=("slots",relative)))
-        # Keep the open correspondence above even if the finite relation
-        # layer has a unique fit or ran out of work.
-        allunique(input) && continue
-        for candidate in synthesize_slot_programs(relative,input,output).rules
+        # The open color correspondence is a separate hypothesis. The
+        # landmark layer may be incomplete even after finding a first fit.
+        example=(;rule,input,output,identity=("slots",relative))
+        if allunique(input)
+            push!(examples,example)
+            continue
+        end
+        layer=synthesize_slot_programs(relative,input,output;max_work=slot_work)
+        push!(examples,(;example...,layer))
+        layer.status==:layer_complete || continue
+        for candidate in layer.rules
             push!(examples,(;rule=candidate,input,output,
                 identity=("slot-program",relative,candidate.program)))
         end
@@ -324,8 +330,8 @@ open_correspondences(rule::SlotTransfer) = !allunique(rule.source)
 open_correspondences(::EdgeTransform) = false
 
 # Register observation families here. Each owns its role binding, forecast, refinement and measurement.
-endpoint_examples(before,after,origin) =
-    Iterators.flatten((edge_examples(before,after,origin),slot_examples(before,after,origin)))
+endpoint_examples(before,after,origin;slot_work=SLOT_PROGRAM_WORK) =
+    Iterators.flatten((edge_examples(before,after,origin),slot_examples(before,after,origin;slot_work)))
 
 """A scoped pixel relation whose input roles are an executable union of
 selectors. Painting or copying from another public coordinate maps that

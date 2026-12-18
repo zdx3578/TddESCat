@@ -31,6 +31,12 @@ mutable struct SupportRelationSearch
 end
 SupportRelationSearch() = SupportRelationSearch(Dict(),NamedTuple[],NamedTuple[],Dict(),true)
 
+mutable struct SlotSearch
+    queue::Vector{NamedTuple}
+    turn::Bool
+end
+SlotSearch()=SlotSearch(NamedTuple[],false)
+
 mutable struct TransitionMemory
     candidates::Dict{String,TransitionCandidate}
     triggers::Dict{Tuple{Int,Int,String},Vector{String}}
@@ -59,8 +65,9 @@ mutable struct TransitionMemory
     condition_turn::Bool
     support_relations::SupportRelationSearch
     dependencies::DependencyIndex
+    slot_search::SlotSearch
 end
-TransitionMemory() = TransitionMemory(Dict(),Dict(),Dict(),Dict(),Dict(),0,SupportFrontier[],Dict(),true,Dict(),Dict(),NamedTuple[],false,Dict(),Dict(),Dict(),Dict(),NamedTuple[],false,Dict(),Dict(),Dict(),String[],1,false,SupportRelationSearch(),DependencyIndex())
+TransitionMemory() = TransitionMemory(Dict(),Dict(),Dict(),Dict(),Dict(),0,SupportFrontier[],Dict(),true,Dict(),Dict(),NamedTuple[],false,Dict(),Dict(),Dict(),Dict(),NamedTuple[],false,Dict(),Dict(),Dict(),String[],1,false,SupportRelationSearch(),DependencyIndex(),SlotSearch())
 
 function transition_candidate(memory,trial;confirmed=false)
     stored=get(memory.candidates,trial.key,nothing)
@@ -648,14 +655,118 @@ function open_condition_cursor(memory,paused)
     return nothing
 end
 
-function expand_transition_frontier!(memory,work;paused=())
-    positive_integer(work) || throw(ArgumentError("Invalid synthesis work"))
+endpoint_example_key(trigger,phase,identity) = phase==0 ? semantic_hash([trigger,identity]) :
+    semantic_hash([trigger,identity,"indexed_public_frame",phase-1])
+
+function slot_progress(layer)
+    matches=layer.status==:layer_complete ? length(layer.rules) : nothing
+    return (;layer.status,layer.work,layer.spent,layer.provisional,matches)
+end
+
+function record_slot_layer!(memory,example,source)
+    layer=example.layer
+    signature=semantic_hash((;source,boxes=example.rule.boxes,example.input,example.output))
+    queue=memory.slot_search.queue
+    position=findfirst(r->r.signature==signature,queue)
+    if layer.status==:work_limit
+        job=(;source,signature,layer.continuation)
+        if isnothing(position)
+            push!(queue,job)
+        elseif queue[position].continuation.spent<layer.spent
+            queue[position]=job
+        end
+    elseif !isnothing(position)
+        deleteat!(queue,position)
+    end
+    return (;source,signature,slot_progress(layer)...)
+end
+
+# Bind a deferred publication back to the same ordered layout and both
+# original frames. A later observation is never its training witness.
+function slot_source_matches(row,job)
+    c=job.continuation
+    before=EndpointView(row.before,public_components(row.before))
+    after=EndpointView(row.after,public_components(row.after))
+    extent=box_size(first(c.boxes))
+    boxes=sort!([b for b in keys(before.rectangles) if box_size(b)==extent])
+    return length(boxes)==length(c.boxes) && all(eachindex(boxes)) do i
+        box=boxes[i]
+        offset_box(box,.-row.origin)==c.boxes[i] && before.rectangles[box]==c.input[i] &&
+            get(after.rectangles,box,nothing)==c.output[i]
+    end
+end
+
+function expand_slot_layer!(memory,slot_work)
+    search=memory.slot_search
+    job=first(search.queue)
+    (;source,signature,continuation)=job
+    (;trigger,phase,origin,context,event,before_ref)=source
+    (;boxes,input,output)=continuation
+    added=String[]
+    function finish(progress)
+        popfirst!(search.queue)
+        return (;source,signature,progress...,added,pending=length(search.queue))
+    end
+    function withdraw()
+        return finish((;status=:withdrawn,work=0,continuation.spent,
+            provisional=0,matches=nothing))
+    end
+    signature==semantic_hash((;source,boxes,input,output)) || return withdraw()
+    bank=get(memory.support_observations,(trigger,phase),nothing)
+    row=isnothing(bank) ? nothing : get(bank,event,nothing)
+    !isnothing(row) && row.aligned && row.previous==before_ref &&
+        row.context==context && row.origin==origin &&
+        isdisjoint((event,before_ref,signature),memory.dependencies.invalid) || return withdraw()
+    layer=synthesize_slot_programs(boxes,input,output;max_work=slot_work,continuation)
+    if layer.status==:work_limit
+        push!(search.queue,(;source,signature,layer.continuation))
+    elseif !slot_source_matches(row,job)
+        return finish((;status=:withdrawn,layer.work,layer.spent,provisional=0,matches=nothing))
+    elseif layer.status==:layer_complete
+        for rule in layer.rules
+            key=endpoint_example_key(trigger,phase,("slot-program",boxes,rule.program))
+            # A live candidate can already carry evidence from later
+            # receipts. Never re-label it from an earlier search.
+            haskey(memory.candidates,key) && continue
+            refs=[before_ref,event]
+            candidate=TransitionCandidate(rule,TransitionCondition(),phase,key,refs,
+                Dict(),Dict(),Dict(),Set(),false,Set(),false)
+            fit=register_transition!(candidate,key,trigger,origin,input,output,context,refs,NamedTuple[])
+            fit==:compatible || error("Deferred slot program lost its training fit")
+            memory.candidates[key]=candidate
+            index_transition!(memory,trigger,key)
+            push!(added,key)
+        end
+    end
+    return finish(slot_progress(layer))
+end
+
+# Share the existing scheduler. A unit funds at most one bounded landmark
+# slice. With only one unit, alternate it with the other synthesis families.
+function expand_transition_frontier!(memory,work;paused=(),slot_work=SLOT_PROGRAM_WORK)
+    positive_integer(work) && positive_integer(slot_work) || throw(ArgumentError("Invalid synthesis work"))
+    search=memory.slot_search
+    isempty(search.queue) && return expand_other_transitions!(memory,work;paused)
+    if work==1 && (other_transition_work(memory) || !isnothing(open_condition_cursor(memory,paused)))
+        search.turn=!search.turn
+        # A fruitless search consumed its unit just as a successful one did.
+        search.turn || return expand_other_transitions!(memory,work;paused)
+    end
+    slots=expand_slot_layer!(memory,slot_work)
+    other=work==1 ? nothing : expand_other_transitions!(memory,work-1;paused)
+    isnothing(other) && return (;scope="slots",frontier=nothing,added=slots.added,condition=nothing,
+        reinterpretations=NamedTuple[],slot_search=slots)
+    return merge(other,(added=[slots.added;other.added],slot_search=slots))
+end
+
+other_transition_work(memory) = !isempty(memory.frontiers) || !isempty(memory.support_queue) ||
+    !isempty(memory.joint_frontier) || !isempty(memory.role_reopen) || support_relation_pending(memory.support_relations)
+
+function expand_other_transitions!(memory,work;paused=())
     condition=nothing
     cursor=open_condition_cursor(memory,paused)
     if !isnothing(cursor)
-        other=!isempty(memory.frontiers) || !isempty(memory.support_queue) ||
-            !isempty(memory.joint_frontier) || !isempty(memory.role_reopen) || support_relation_pending(memory.support_relations)
-        units=other ? div(work,2)+Int(isodd(work) && memory.condition_turn) : work
+        units=other_transition_work(memory) ? div(work,2)+Int(isodd(work) && memory.condition_turn) : work
         memory.condition_turn=!memory.condition_turn
         units>0 && (condition=expand_condition_frontier!(memory,units;cursor))
         work-=units
@@ -1385,7 +1496,7 @@ end
 
 function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,after_groups;
         context=relation_context(prev),after_regions=nothing,pattern=nothing,residuals=(),history=EMPTY_ENDPOINT_HISTORY,
-        endpoint_view=nothing)
+        endpoint_view=nothing,slot_work=SLOT_PROGRAM_WORK)
     trials = isnothing(proposal) ? () : get(proposal,:transitions,())
     checks,learned,witnessed = NamedTuple[],NamedTuple[],String[]
     left,right = last(prev.frames),last(next.frames)
@@ -1608,6 +1719,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         end
         push!(checks,settled)
     end
+    slot_layers=NamedTuple[]
     endpoint_edits = if !isnothing(pattern)
         pattern.event==event && pattern.before==before_ref || error("Endpoint evidence changed its public source")
         receipt_endpoint_edits(pattern,endpoint_view)
@@ -1621,10 +1733,13 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             condition_before=condition_before(),edits,aligned)
         aligned && target.frame!=left || continue
         push!(get!(Set{PublicActionKey},memory.actions,prev.levels_completed),action_key(next.action))
-        for example in endpoint_examples(before,target,binding.origin)
+        for example in endpoint_examples(before,target,binding.origin;slot_work)
+            if hasproperty(example,:layer)
+                source=(;trigger,phase,origin=binding.origin,context,event,before_ref)
+                push!(slot_layers,record_slot_layer!(memory,example,source))
+            end
             key = example.rule isa EdgeExpression ? numeric_endpoint_key(trigger,phase,example.rule,()) :
-                phase == 0 ? semantic_hash([trigger,example.identity]) :
-                semantic_hash([trigger,example.identity,"indexed_public_frame",phase-1])
+                endpoint_example_key(trigger,phase,example.identity)
             if key in measured
                 memory.candidates[key].supported && push!(witnessed,key)
                 continue
@@ -1654,6 +1769,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
     for parent in refinements
         queue_support_refinement!(memory,trigger,parent.phase,event,parent)
     end
+    isempty(slot_layers) || return (;checks,learned,witnessed,slot_search=slot_layers)
     return (;checks,learned,witnessed)
 end
 

@@ -686,6 +686,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         reached=(;advanced,state=next.state),binding,contact=isnothing(contact) ? nothing : contact.event,
         site_transitions=[row.observed for row in site_changes],producer=contract,feedback,failure,unresolved,
         public_outcome,fact_flow,residual_questions,transition_observations=transitions.learned,witnessed_transitions=transitions.witnessed)
+    hasproperty(transitions,:slot_search) && (observation=merge(observation,(;transitions.slot_search)))
     phase_response = phase_response_summary(effects.pattern;endpoint_view)
     isnothing(phase_response) || (observation=merge(observation,(;phase_response)))
     isnothing(role_bindings) || (observation=merge(observation,(;role_bindings)))
