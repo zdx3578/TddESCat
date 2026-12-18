@@ -43,7 +43,7 @@ end
     checks=NamedTuple[row(prior,"q2"),row(other,"r"),row(prior,"old";event="earlier"),
         row(prior,"ok";status=:supported),row("unrelated","foreign"),row(prior,"q1"),
         (;status=:refuted,event="now",query_ref="unversioned"),row(other,"open";status=:unknown),
-        row(prior,"q2"),row(other,nothing)]
+        (;definition_version="foreign"),(;query_ref="no-verdict"),row(prior,"q2"),row(other,nothing)]
     unchanged=[(nothing,a),(b,b),(a,deepcopy(a))]
     changed=[(a,mechanism("a",2)),(b,mechanism("b",2)),(a,mechanism("a",3))]
     for new_scene in (false,true), event in ("now","absent")
@@ -69,6 +69,12 @@ end
     @test isempty(syntax.terms)
     @test T.mechanism_revisions!(syntax,changed,NamedTuple[],"now",false)==
         reference!(T.RevisionSyntax(),changed,NamedTuple[],"now",false)
+    # Malformed rows still fail when a revised parent addresses them.
+    for check in ((;definition_version=prior),(;definition_version=prior,status=:refuted))
+        for implementation in (reference!,T.mechanism_revisions!)
+            @test_throws FieldError implementation(T.RevisionSyntax(),changed,[check],"now",false)
+        end
+    end
 end
 
 end

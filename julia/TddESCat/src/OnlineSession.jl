@@ -432,6 +432,19 @@ function receipt_action_item(item;contracts=())
     return isempty(observations) ? compact : merge(compact,(output_observations=observations,))
 end
 
+# Specialize on the individual check layout. Skip non-refutations before
+# hashing the version. A missing status still fails for an addressed row.
+function dispatch_revision_refutation!(readers,q,event_id)
+    hasproperty(q,:status) && q.status!=:refuted && return
+    subscribers=get(readers,get(q,:definition_version,nothing),nothing)
+    isnothing(subscribers) && return
+    q.status==:refuted && q.event==event_id || return
+    for rejected in subscribers
+        push!(rejected,q.query_ref)
+    end
+    return nothing
+end
+
 # Active and observed mechanisms can share a prior version. Each revision
 # owns its own ordered list, including repeated reads of the same query.
 function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
@@ -456,12 +469,7 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
     end
     isempty(readers) && return revisions
     for q in checks
-        subscribers=get(readers,get(q,:definition_version,nothing),nothing)
-        isnothing(subscribers) && continue
-        q.status==:refuted && q.event==event_id || continue
-        for rejected in subscribers
-            push!(rejected,q.query_ref)
-        end
+        dispatch_revision_refutation!(readers,q,event_id)
     end
     return revisions
 end
