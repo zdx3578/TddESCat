@@ -50,7 +50,14 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
         temporal_input_protocol(session)
         prefix_protocol(session)
         return
-    temporal_input_protocol(session, decision)
+    bounded = temporal_input_protocol(session, decision)
+    if bounded:
+        for proposal in (decision.get("task_arbitration") or {}).get("candidates", ()):
+            if proposal.get("reason") in ("test_history_response", "prepare_history_response"):
+                require(proposal["action"]["id"] in range(1, 7), "Isolated command proposed as a history test")
+        history = decision.get("history_prediction")
+        if history:
+            require(history["action"]["id"] in range(1, 7), "History prediction for an isolated command")
     isolated = prefix_protocol(session, decision)
     award = decision.get("experiment_obligation") or {}
     duties = [d for d in award.get("duties", ()) if d.get("obligation") is not None]

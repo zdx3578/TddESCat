@@ -180,6 +180,8 @@ def checked_preparation(c, check, event, prior, response, declarations, facts, q
                     if not bounded or values:
                         history = h
                 previous=action["id"] if not bounded or continuous_history(event,prior,response) else None
+                if bounded and goal["goal_action"]["id"]==7:
+                    previous=history=None
                 result = program_guard_truth(target, dict(counts=Counter(names),adjacent=list(map(list,adjacent)),
                                                           previous_action=previous,history=history))
 

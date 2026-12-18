@@ -821,6 +821,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         circuit_ticket,circuit_feedback;changes=learning_changes)
     circuit_output_gain=get(ticket,:learn_circuit_output,false) ?
         circuit_output_projection_learning(responses,circuit_ticket,circuit_feedback,circuit_read;changes=learning_changes) : nothing
+    if relation_tasks && !frozen && event["action"]["id"]==7
+        close_history_protocols_at_boundary!(responses,store,event)
+    end
     history_feedback = relation_tasks && haskey(decision_record,"history_prediction") ?
         settle_history_prediction!(responses,store,decision_record["history_prediction"],relations;event) : nothing
     history_protocol_version=get(ticket,:history_protocol_learning,0)
@@ -1027,7 +1030,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
                 program_refutations[use_scope] = (;event=sample.event_id,queries)
                 if isempty(adopted)
                     gap = reopen_program_interface!(program_cursor,obs,settled,use_scope;
-                        programs=knowledge.programs,state_history=get(item,:state_history,nothing))
+                        programs=knowledge.programs,state_history=get(item,:state_history,nothing),history)
                     if !isnothing(gap)
                         program_note["interface_revision"] = gap
                         if gap.scope == use_scope
@@ -1614,7 +1617,7 @@ Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry
     event,obs = reset_entry.event,entry.observation
     ticket.before == entry.event["event_id"] == event["before_ref"] && event["action"]["id"] == 0 ||
         error("Reset settlement lost its public predecessor")
-    frozen || close_history_protocols_at_reset!(responses,store,event)
+    frozen || close_history_protocols_at_boundary!(responses,store,event)
     (;failed,retry) = ticket
     limits = mechanism_limits(config)
     sequence_enabled = !frozen && get(config.learning,"sequences",false)

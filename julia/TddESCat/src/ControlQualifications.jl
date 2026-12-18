@@ -117,7 +117,8 @@ function bound_goal_successors(head,bindings)
     return length(covered)==length(head) ? successors : nothing
 end
 
-function goal_control_use(index,offer,obs;state_history=nothing,typed_observations=(),context=nothing,preparations=nothing)
+function goal_control_use(index,offer,obs;state_history=nothing,typed_observations=(),context=nothing,preparations=nothing,
+        history=())
     note=offer.note
     op=note["operation"]
     g=get(note,"goal",nothing)
@@ -126,13 +127,14 @@ function goal_control_use(index,offer,obs;state_history=nothing,typed_observatio
     action=offer.item.action
     action["id"] in obs.available_actions || return nothing
     preparation=g["preparation"]
-    read_preparation()=public_preparation_truth(preparation,obs;state_history,typed_observations)
+    read_preparation()=public_preparation_truth(preparation,obs;state_history,typed_observations,history,outcome=g["goal_action"])
     binding=preparation.kind==:admissible_contact ? contact_control_binding(offer,obs) : nothing
     ready=if preparation.kind==:admissible_contact
         (isnothing(binding) || !isdisjoint(binding.reads,index.invalid)) && return nothing
         binding.row.settled ? proven : disproven
     else
-        isnothing(preparations) ? read_preparation() : get!(read_preparation,preparations,response_digest(preparation))
+        isnothing(preparations) ? read_preparation() : get!(read_preparation,preparations,
+            response_digest((preparation,guard_command(g["goal_action"]["id"]))))
     end
     training=String[note["event_reads"]...]
     target=(;goal=g["definition"],operation=op,preparation,goal_action=g["goal_action"])
@@ -324,7 +326,8 @@ function control_goal_result(target,before,after;state_history,typed_observation
     elseif hasproperty(target,:contact_boundary)
         contact_receipt_truth(contact_binding,after)
     else
-        public_preparation_truth(target.preparation,after;state_history,typed_observations)
+        public_preparation_truth(target.preparation,after;state_history,typed_observations,
+            history=boundary.history==:continuous ? (after.action["id"],) : (),outcome=target.goal_action)
     end
     if hasproperty(target,:successor)
         expected=target.successor

@@ -68,6 +68,17 @@ class TemporalInputTests(unittest.TestCase):
             self.assertEqual(public_program_guards(facts, [2], [8], False), [])
             self.assertIn(atom, public_program_guards(facts, [2], [6], False))
 
+    def test_unseen_and_preparation_never_offer_isolated_history(self):
+        for reason in ("test_history_response", "prepare_history_response"):
+            proposal = dict(reason=reason, action={"id": 7})
+            decision = dict(VERSION, task_arbitration={"candidates": [proposal]})
+            with self.assertRaisesRegex(ValueError, "Isolated command"):
+                check_protocol(VERSION, decision, True)
+            proposal["action"] = {"id": 6, "x": 9, "y": 3}
+            check_protocol(VERSION, decision, True)
+        with self.assertRaisesRegex(ValueError, "History prediction"):
+            check_protocol(VERSION, dict(VERSION, history_prediction={"action": {"id": 7}}), True)
+
     def test_frozen_circuit_and_live_alternatives_agree(self):
         ledger = fixture()
         ctx = response_context(ledger["0"][1])

@@ -117,3 +117,63 @@ for (name,session,indices,expected) in (
         end
     end
 end
+
+@testset "程序重开、控制和准备结算保留本关有效的单步前驱" begin
+    T=TddESCat
+    board=zeros(UInt8,5,5)
+    action(id)=Dict("id"=>id)
+    obs(id;level=0)=T.PublicObservation("temporal","guid",[board],"NOT_FINISHED",level,2,action(id),[1,2,7],false)
+    query=(;kind=:interface_query,query=Dict("kind"=>"previous_public_action","action"=>1),present=true)
+    active=obs(1)
+    @test T.public_preparation_truth(query,active;history=[1],outcome=action(2))==T.proven
+    @test T.public_preparation_truth(query,active;history=[1],outcome=action(7))==T.unknown_truth
+    @test T.public_preparation_truth(query,active;history=[7],outcome=action(2))==T.unknown_truth
+    @test T.public_preparation_truth(query,obs(7);history=[7],outcome=action(1))==T.unknown_truth
+    for (old,now,outcome,expected) in ((obs(2),active,2,:preparation_observed),(active,obs(2),2,:preparation_absent),
+            (active,obs(7),2,:preparation_unknown),(obs(2),active,7,:preparation_unknown),
+            (obs(2),obs(1;level=1),2,:preparation_unknown))
+        target=(;operation="regress_public_goal",preparation=query,goal_action=action(outcome))
+        result=T.control_goal_result(target,old,now;state_history=nothing,typed_observations=())
+        @test result.status==(expected==:preparation_observed ? :supported : expected==:preparation_absent ? :refuted : :unread)
+        note=Dict{String,Any}("operation"=>target.operation,"goal"=>Dict("relation"=>"public_advancement",
+            "definition"=>"goal","preparation"=>query,"goal_action"=>target.goal_action))
+        T.settle_public_goal!(note,now.action,old,now,"end")
+        @test note["public_goal_feedback"].query_status==expected
+    end
+    revision=(;alternatives=[[query]],conditions=[query],version="v",failures=String[])
+    cursor=(;program=(;interfaces=Dict("port"=>revision),sources=String[]))
+    item=(;action=action(2))
+    view=T.program_interface_view(cursor,(;interface="port"),(;public_observation=active,public_history=[1]),item)
+    @test view.ready && view.previous_action==1
+    decision=(;public_observation=active,public_history=(view.previous_action,))
+    @test T.program_interface_cell(revision,T.program_decision_snapshot(decision,item))==view.cell
+    @test isnothing(T.program_decision_snapshot(decision,(;action=action(7)))["previous_action"])
+end
+
+@testset "隔离回执只终止未完历史试验，不产生观测、反例或新试验" begin
+    T=TddESCat
+    for (id,reason) in ((0,"public_reset"),(7,"isolated_action"))
+        mktempdir() do path
+            store=T.RunStore(path)
+            memory=T.ResponseLearning()
+            fit=memory.history
+            steps=[["1:-1:-1","ignored"],["2:-1:-1","expected"]]
+            record=Dict{String,Any}("ticket"=>"a","status"=>"continuation","start"=>"origin",
+                "steps"=>steps,"receipts"=>[Dict("event"=>"e1")])
+            fit.protocols["a"]=(;record,ref="old")
+            fit.future_tests["a"]=fit.future_tests["passive"]=Dict()
+            event=Dict("event_id"=>"e2","before_ref"=>"e1","command_ref"=>"c2","action"=>Dict("id"=>id))
+            T.close_history_protocols_at_boundary!(memory,store,event)
+            settled=fit.protocols["a"]
+            @test settled.record["status"]=="terminated" && settled.record["reason"]==reason
+            final=last(settled.record["receipts"])
+            @test !final["applied"] && !final["selected"] && isnothing(final["output"]) && isnothing(final["prediction"])
+            @test isempty(fit.future_tests) && isempty(fit.counterexamples)
+            @test T.circuit_blob(store,settled.ref)==settled.record
+            @test T.read_json(joinpath(path,"learning","history-protocol-boundaries","e2.json"))["event"]=="e2"
+        end
+    end
+    stale=(;action="7:-1:-1",events=String[])
+    preparation=(;action=Dict("id"=>7))
+    @test isempty(T.history_test_proposals((;next_tests=[stale],preparations=[preparation]),nothing,[7]))
+end

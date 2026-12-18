@@ -873,7 +873,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             preparations=Dict{String,Truth}()
             goal_context=control_use_context(obs,live_history)
             goal_offers=map(goal_offers) do offer
-                use=goal_control_use(knowledge.dependencies,offer,obs;state_history=live_history,
+                use=goal_control_use(knowledge.dependencies,offer,obs;state_history=live_history,history,
                     typed_observations=before_outputs,context=goal_context,preparations)
                 return isnothing(use) ? offer : merge(offer,(control_use=use,))
             end

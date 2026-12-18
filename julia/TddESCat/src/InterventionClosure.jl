@@ -634,11 +634,20 @@ function finish_required_program_condition!(store,state,duty,work,limits;advance
         return program_interface_guards(positive,negative;search)
     end
     obs=source.observation
+    # Delayed repairs use the original pre-frame and its confirmed predecessor.
+    prior_ref=source.event["before_ref"]
+    previous=if !isnothing(prior_ref) && guard_command(obs.action["id"]) &&
+            isfile(store_path(store,"events",prior_ref*".json"))
+        prior=experiment_entry(store,experiment_event(store,prior_ref))
+        sequence_previous_action(prior,source,step["action"]["id"])
+    end
+    history=(previous,)
     gap=reopen_program_interface!(cursor,obs,judgment,root.use_scope;
-        programs=state.knowledge.programs,state_history,fit_guards=fit,recovered_at)
+        programs=state.knowledge.programs,state_history,history,fit_guards=fit,recovered_at)
     isnothing(gap) && error("A refuted adopted program port has no completed interface condition")
     length(branches)==1 || error("Required interface fitting lacks its finite source certificate")
-    comparison=program_interface_view(cursor,application,(;public_observation=obs),(;state_history))
+    comparison=program_interface_view(cursor,application,(;public_observation=obs,public_history=history),
+        (;state_history,action=step["action"]))
     !isnothing(comparison) && comparison.revision.version==gap.version && !comparison.ready && !comparison.qualified ||
         error("The ordinary program interface still licenses its measured counterexample")
     queries=sort!([q.query for q in judgment.checks if q.result=="refuted"])

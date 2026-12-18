@@ -4369,7 +4369,7 @@ function history_preparation_offers(agenda,live,context,level,before_ref,tests)
         target_step=0
         for (i,pos) in enumerate(path)
             row=agenda.samples[pos]
-            row.level==level && !row.advanced && row.state=="NOT_FINISHED" || break
+            row.level==level && guard_command(response_action(row)) && !row.advanced && row.state=="NOT_FINISHED" || break
             action=history_action(row.effects.action)
             output=history_test_output(agenda,pos,test.scopes)
             if i<=length_live
@@ -4584,7 +4584,7 @@ function advance_history_protocol(record,event,output,boundary,selected,predicti
     selected_here=!isnothing(selected) && selected["ticket"]==record["ticket"]
     selected_here && selected["question"]!=record["question"] && error("Prospective question changed during service")
     applied=selected_here && input==expected && !isnothing(output)
-    status,reason = if boundary=="public_reset"
+    status,reason = if boundary in ("public_reset","isolated_action")
         "terminated",boundary
     elseif !applied
         "deviated",input!=expected ? "outside_action_protocol" : "not_selected"
@@ -4608,23 +4608,25 @@ function stage_history_protocol!(updates,store,record,previous)
     return (;ticket,ref,status=record["status"],reason=record["reason"])
 end
 
-function close_history_protocols_at_reset!(memory,store,event)
+function close_history_protocols_at_boundary!(memory,store,event)
+    id=event["action"]["id"]
+    id in (0,7) || error("Ordinary commands require their own history settlement")
+    reason=id==0 ? "public_reset" : "isolated_action"
     fit=memory.history
     boundaries=NamedTuple[]
     updates=Dict{String,Any}()
     for (id,saved) in fit.protocols
         saved.record["status"]=="continuation" || continue
-        record=advance_history_protocol(saved.record,event,nothing,"public_reset",nothing,nothing)
+        record=advance_history_protocol(saved.record,event,nothing,reason,nothing,nothing)
         push!(boundaries,stage_history_protocol!(updates,store,record,saved))
     end
+    # Passive tests also expire. They have no selected protocol to settle.
+    empty!(fit.future_tests)
     isempty(boundaries) && return nothing
     atomic_json(store_path(store,"learning","history-protocol-boundaries",event["event_id"]*".json"),
         (;event=event["event_id"],protocols=boundaries))
     merge!(fit.protocols,updates)
     fit.needed=true
-    for id in keys(updates)
-        delete!(fit.future_tests,id)
-    end
     return nothing
 end
 
@@ -4736,7 +4738,7 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
         for r in tested
             delete!(memory.history.future_tests,r.ticket)
         end
-        merge!(memory.history.future_tests,continuing)
+        isnothing(history_protocol_boundary(row)) && merge!(memory.history.future_tests,continuing)
     end
     if verdict=="refuted" || spectral_status in ("outside_observed_outputs","zero_observed_mass")
         push!(memory.history.counterexamples,id)
@@ -4889,7 +4891,7 @@ function history_test_proposals(model,decision,available_actions)
         key=tryparse.(Int,split(t.action,':'))
         length(key)==3 && all(!isnothing,key) || continue
         id,x,y=key
-        id in available_actions && id!=0 || continue
+        id in available_actions && guard_command(id) || continue
         (id==6 ? 0<=x<64 && 0<=y<64 : x==y==-1) || continue
         action=concrete_action((id,x,y))
         history_action(action)==t.action || continue
@@ -4908,7 +4910,7 @@ function history_test_proposals(model,decision,available_actions)
             obligation=(;history,prefix=t.before_ref,baseline=first(decision.ranked).action)))
     end
     for task in get(model,:preparations,())
-        task.action["id"] in available_actions || continue
+        task.action["id"] in available_actions && guard_command(task.action["id"]) || continue
         push!(offers,task)
     end
     return offers
@@ -5114,9 +5116,10 @@ function restore_history_protocols!(fit,store,agenda,refs)
             event=read_json(store_path(store,"events",r["event"]*".json"))
             event["event_id"]==r["event"] && event["completion"]=="confirmed" && r["event"] ∉ inspected ||
                 error("Prospective history protocol lost an independent receipt")
-            if event["action"]["id"]==0
-                isnothing(rebuilt) && error("A reset cannot originate a prospective history protocol")
-                rebuilt=advance_history_protocol(rebuilt,event,nothing,"public_reset",nothing,nothing)
+            if event["action"]["id"] in (0,7)
+                isnothing(rebuilt) && error("An isolated receipt cannot originate a prospective history protocol")
+                reason=event["action"]["id"]==0 ? "public_reset" : "isolated_action"
+                rebuilt=advance_history_protocol(rebuilt,event,nothing,reason,nothing,nothing)
                 continue
             end
             decision=read_json(store_path(store,"decisions",event["command_ref"]*".json"))

@@ -733,7 +733,8 @@ function observed_goal_relations(goal::PublicPreparation,frame,history=Int[];ava
         public_row_membership(frame,c.rows)
     elseif c.kind == :interface_query
         known=qualified_history_read(state_history)
-        program_condition_value(c,program_interface_snapshot(frame;previous_action=isempty(history) ? nothing : last(history),state_history=known))
+        prior=guard_input(history,goal.outcome_action["id"])
+        program_condition_value(c,program_interface_snapshot(frame;previous_action=isempty(prior) ? nothing : last(prior),state_history=known))
     elseif c.kind == :template_membership
         template_holds(c,program_shape_facts(frame)) ? proven : disproven
     elseif c.kind == :role_output
@@ -1008,15 +1009,16 @@ function endpoint_preparation_offers(goal,agenda,obs,decision,history)
 end
 
 
-function public_preparation_truth(query,obs;state_history=nothing,typed_observations=())
+function public_preparation_truth(query,obs;state_history=nothing,typed_observations=(),history=(),outcome=nothing)
     frame=last(obs.frames)
     if query.kind == :joint_effect_values
         return confirmed_output_membership(query.rows,typed_observations)
     elseif query.kind == :joint_public_rows
         return public_row_membership(frame,query.rows)
     elseif query.kind == :interface_query
-        return program_condition_value(query,program_interface_snapshot(frame;
-            previous_action=program_previous_action(obs,state_history),state_history))
+        previous_action=isnothing(outcome) || guard_command(outcome["id"]) ?
+            program_previous_action(obs,state_history,history) : nothing
+        return program_condition_value(query,program_interface_snapshot(frame;previous_action,state_history))
     elseif query.kind == :template_membership
         return template_holds(query,program_shape_facts(frame)) ? proven : disproven
     elseif query.kind == :solid_rectangle
@@ -1072,13 +1074,16 @@ function settle_public_goal!(note,action,previous,next,event;state_history=nothi
     executed = get(note,"operation",nothing)
     query = goal["preparation"]
     advanced = next.state == "WIN" || next.levels_completed > previous.levels_completed
-    local_window=query_window(receipt_query_boundary(previous,next),:final,-1;global_extent=true)
+    boundary=receipt_query_boundary(previous,next)
+    local_window=query_window(boundary,:final,-1;global_extent=true)
     status = if executed == "apply_public_goal_producer" && action == goal["goal_action"]
         advanced ? :public_goal_observed : :no_immediate_advancement
     elseif executed in ("repair_program_interface","regress_public_endpoint","regress_public_goal","observe_goal_preimage")
         if query.kind in (:joint_effect_values,:joint_public_rows,:interface_query,:template_membership,
                 :solid_rectangle,:role_output,:observed_context)
-            truth=local_window.readable ? public_preparation_truth(query,next;state_history,typed_observations) : unknown_truth
+            history=boundary.history==:continuous ? (action["id"],) : ()
+            truth=local_window.readable ? public_preparation_truth(query,next;state_history,typed_observations,
+                history,outcome=goal["goal_action"]) : unknown_truth
             truth==proven ? :preparation_observed : truth==disproven ? :preparation_absent : :preparation_unknown
         else
             if query.kind==:admissible_contact && !isnothing(contact_binding) &&

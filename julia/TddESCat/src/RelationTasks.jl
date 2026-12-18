@@ -1542,7 +1542,8 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
     else
         ()
     end
-    unseen(row) = !isnothing(history_model) && !haskey(history_model.edges,history_action(row.action))
+    unseen(row) = !isnothing(history_model) && guard_command(row.action["id"]) &&
+        !haskey(history_model.edges,history_action(row.action))
     has_history_target = !isnothing(history_model) && any(unseen,rows)
     # A model with no unresolved input here cannot reserve the coverage slot.
     rebound = rebound_omission_experiment(agenda,obs,decision,context)

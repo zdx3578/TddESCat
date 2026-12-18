@@ -652,8 +652,9 @@ function recorded_residual_sources(store,pairs)
     return proofs
 end
 
-function sequence_previous_action(prior,before,after)
-    guard_command(after.observation.action["id"]) && !isnothing(prior) &&
+sequence_previous_action(prior,before,after)=sequence_previous_action(prior,before,after.observation.action["id"])
+function sequence_previous_action(prior,before,current::Integer)
+    guard_command(current) && !isnothing(prior) &&
         before.event["before_ref"]==prior.event["event_id"] &&
         before.event["sequence"]==prior.event["sequence"]+1 &&
         receipt_query_boundary(prior.observation,before.observation).history==:continuous || return nothing

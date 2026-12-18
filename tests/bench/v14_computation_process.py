@@ -3427,6 +3427,9 @@ def question_sources(public, receipt):
             return receipt(ref)
 
     ledger=ConfirmedReceipts()
+    session=public/"learning/session.json"
+    ledger.session=load(session) if session.is_file() else {}
+    ledger.bounded=temporal_input_protocol(ledger.session)
 
     @lru_cache(maxsize=32)
     def blob(ref):
@@ -3548,6 +3551,8 @@ def history_question_verifier(public, receipt):
                                          lambda k:values(k)[0]["history_prediction"])
 
     def answer(contract, decision, check, event):
+        if ledger.bounded:
+            insist(1<=event["action"]["id"]<=6, "Isolated action was used as a history experiment")
         if contract["reason"]=="prepare_history_response":
             return checked_history_preparation(ledger,blob,contract,decision,check,event)
         model=contract.get("model") or {}
@@ -3580,9 +3585,12 @@ def history_question_verifier(public, receipt):
     return answer
 
 
-def design_information(design, blob, cache):
+def design_information(design, blob, cache, *, ledger=None):
     report=blob(design["model_ref"])
     job=report["job"]
+    if ledger is not None:
+        temporal_input_protocol(getattr(ledger,"session",job),job)
+        check_circuit_history(ledger,job,design)
     phase=public_phase_contract(job["schema"])
     targets=[i-1 for i in job["targets"]]
     insist(not design["unresolved"] and design["metric"]=="structure_and_parameter_information"
@@ -3809,7 +3817,7 @@ def checked_output_distinction_answer(contract,decision,event,prediction,feedbac
     return ("pending","model_members_revised" if feedback["mass_status"]=="structural_zero" else "awaiting_output_distinction")
 
 
-def verified_information_order(decision,event,prediction,blob,cache):
+def verified_information_order(decision,event,prediction,blob,cache,*,ledger=None):
     from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking, scientific_vote
 
     trial=decision.get("circuit_experiment") or {}
@@ -3847,7 +3855,7 @@ def verified_information_order(decision,event,prediction,blob,cache):
                    and count==row["ready_questions"] and row["design"]["action"]==row["action"]
                    and row["design"]["comparison_domain"]==comparison["domain"]["target"]
                    and row["design"]["before_ref"]==event["before_ref"]
-                   and close(row["information"],design_information(row["design"],blob,cache)),
+                   and close(row["information"],design_information(row["design"],blob,cache,ledger=ledger)),
                    "Comparable action lost its frozen information or ready-question count")
         # All rows are in the chosen unit. Stable first ties inside an action
         # follow the order in which the dispatch received the proposals.
@@ -3864,8 +3872,10 @@ def verified_information_order(decision,event,prediction,blob,cache):
         domains={d["comparison_domain"] for d in secondary["designs"]}
         insist(len(domains)==1 and rows,"Secondary ranking mixed comparison domains")
         for row,design in zip(rows,secondary["designs"],strict=True):
+            if temporal_input_protocol(decision) and row["action"]["id"]==7:
+                insist(not row["unseen"],"Isolated action received history experiment priority")
             insist(row["action"]==design["action"] and design["before_ref"]==event["before_ref"]
-                   and close(row["information"],design_information(design,blob,cache)),
+                   and close(row["information"],design_information(design,blob,cache,ledger=ledger)),
                    "Secondary ranking used a different frozen design")
         base=min(rows,key=lambda r:(r["priority"],r["rank"]))
         circuit=min(rows,key=lambda r:(r["priority"],-r["information"],r["rank"]))
@@ -4412,6 +4422,7 @@ def checked_history_preparation(ledger, blob, contract, decision, check, event):
         while True:
             item, actual = ledger[ref]
             if (item["action"]["id"]==0 or actual["state"]!="NOT_FINISHED" or
+                    getattr(ledger,"bounded",False) and not temporal_refs(ledger,ref,1) or
                     actual["levels_completed"]!=level or ledger[item["before_ref"]][1]["levels_completed"]!=level):
                 return ref, trace[::-1]
             trace.append(ref)
@@ -4573,8 +4584,9 @@ def checked_prospective_protocol(public, ledger, blob, values, protocol, snapsho
                and r["before"] == event["before_ref"] == before and r["command"] == event["command_ref"],
                "Prospective test reused or skipped a real receipt")
         a = ":".join(map(str,action_key(event["action"])))
-        if event["action"]["id"] == 0:
-            selected, output, prediction, boundary = False, None, None, "public_reset"
+        if event["action"]["id"] == 0 or getattr(ledger,"bounded",False) and event["action"]["id"] == 7:
+            selected, output, prediction = False, None, None
+            boundary = "public_reset" if event["action"]["id"] == 0 else "isolated_action"
             feedback = load(public/"learning/history-protocol-boundaries"/(eid+".json"))
         else:
             decision, checks, _, _ = values(eid)
@@ -4626,7 +4638,7 @@ def checked_prospective_protocol(public, ledger, blob, values, protocol, snapsho
                "Prospective alignment changed its parameterized command or output")
         if observed:
             applied.append(r)
-        if boundary == "public_reset":
+        if boundary in ("public_reset","isolated_action"):
             status, reason = "terminated", boundary
         elif not observed:
             status, reason = "deviated", "not_selected" if a == trace[i][0] else "outside_action_protocol"
@@ -5513,7 +5525,7 @@ def observe(public):
         circuits[eid]=row
         trial=d.get("circuit_experiment") or {}
         if row["live"]:
-            order,secondary=verified_information_order(d,e,p,blob,cache)
+            order,secondary=verified_information_order(d,e,p,blob,cache,ledger=ledger)
             if p.get("selected_output_distinction") or d.get("output_distinction_comparison"):
                 order=verified_output_distinction_order(d,e,p,blob,cache,values,prior=ledger[e["before_ref"]][1],ledger=ledger)
             if order:

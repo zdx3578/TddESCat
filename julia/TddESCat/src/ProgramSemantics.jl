@@ -1185,7 +1185,10 @@ function program_interface_view(cursor,application,decision,item)
             break
         end
     end
-    return (;revision,domain,cell,ready=proven in cell,qualified=!isnothing(confirmation),confirmation)
+    # Recheck the same causal predecessor on confirmation, including contexts
+    # for which no wider state-history dimension has been declared.
+    return (;revision,domain,cell,ready=proven in cell,qualified=!isnothing(confirmation),confirmation,
+        previous_action=facts["previous_action"])
 end
 
 function program_interface_read(view)
@@ -1214,7 +1217,7 @@ function confirm_program_interface!(cursor,item,judgment,dispatch,note,observati
         application.stage==judgment.step==current.step && judgment.interface==interface ||
         error("Program interface confirmation changed its frozen use")
     (event in current.reads || event in current.failures || event in p.sources) && return nothing
-    decision=(;public_observation=observation)
+    decision=(;public_observation=observation,public_history=(get(view,:previous_action,nothing),))
     before=program_decision_snapshot(decision,item)
     !isnothing(before) && program_interface_cell(current,before)==view.cell &&
         program_interface_domain(observation)==view.domain ||
@@ -2177,7 +2180,7 @@ end
 
 """A failed local prediction reopens only the interface at this step."""
 function reopen_program_interface!(cursor,obs,judgment,scope;
-        programs=(),state_history=nothing,fit_guards=program_interface_guards,recovered_at=nothing)
+        programs=(),state_history=nothing,history=(),fit_guards=program_interface_guards,recovered_at=nothing)
     judgment.response == "effect_refuted" || return nothing
     any(c->c.result=="refuted" && get(c,:raw_effect,nothing)===false,judgment.checks) || return nothing
     stage_key=get(judgment,:interface,nothing)
@@ -2187,7 +2190,8 @@ function reopen_program_interface!(cursor,obs,judgment,scope;
     earlier=get(cursor.program.interfaces,stage_key,nothing)
     error_queries = [c.query for c in judgment.checks if c.result == "refuted"]
     state_history=guard_command(step["action"]["id"]) ? program_history_input(state_history) : nothing
-    failure=program_interface_snapshot(last(obs.frames);previous_action=program_previous_action(obs,state_history),state_history)
+    previous_action=program_previous_action(obs,state_history,guard_input(history,step["action"]["id"]))
+    failure=program_interface_snapshot(last(obs.frames);previous_action,state_history)
     origin=(;publication=cursor.program.publication,definition=cursor.program.definition,event=judgment.event)
     available=isnothing(recovered_at) ? String[] : [recovered_at]
     isnothing(recovered_at) || (origin=merge(origin,(;recovered_at)))
