@@ -31,9 +31,29 @@ end
 function offer_click_queries!(agenda,obs,decision,meters,view,endpoint,service,offers)
     (isnothing(view) || 6 ∉ obs.available_actions || decision.query_batch.transfer) && return
     actions=Dict{PublicActionKey,Any}()
-    for p in Iterators.flatten((offers,endpoint))
+    # A public delay proposal can cover every visible component after
+    # one unchanged action. It creates no independent producer. Only a
+    # matching role index or an endpoint question warrants another bind.
+    for p in endpoint
         key=action_key(p.action)
-        key[1]==6 && (actions[key]=p.action)
+        key[1]==6 && get(p,:endpoint_ready,false) || continue
+        o=get(p,:endpoint_observation,nothing)
+        !isnothing(o) && o.predicate==:distinguish && o.context==decision.query_batch.context || continue
+        actions[key]=p.action
+    end
+    if !isempty(agenda.by_action)
+        visited=Set{PublicActionKey}()
+        for p in offers
+            key=action_key(p.action)
+            key[1]==6 && !haskey(actions,key) && key ∉ visited || continue
+            push!(visited,key)
+            point=key[2:3]
+            click_binding_class(view,point)==:object || continue
+            x,y=point
+            shape=view.regions.groups[view.regions.owner[y+1,x+1]]
+            profile=click_profile(shape,point)
+            isempty(get(agenda.by_action,profile,())) || (actions[key]=p.action)
+        end
     end
     for row in decision.ranked
         a=row.action

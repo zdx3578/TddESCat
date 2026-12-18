@@ -25,6 +25,13 @@ using Test,TddESCat
         return (;action=a,intent=:test_endpoint_transform,obligation,transitions,reads=["a"],tests=NamedTuple[],
             separation=1,endpoint_ready=true,endpoint_observation)
     end
+    pending=make("a")
+    delayed=[(;action=click(x),intent=:test_delayed_effect) for x in 0:7 for _ in 1:3]
+    @test isempty(T.query_experiments!(agenda,obs,pending,();click_sites=view,click_offers=delayed))
+    @test length(pending.query_batch.attempts)==1
+    T.register_click_query!(agenda,obs,pending,(),click(5),view;selected=true)
+    @test length(pending.query_batch.attempts)==2
+    @test isempty(agenda.query_heads) && isempty(pending.query_batch.readers)
     first=make("a")
     @test isempty(T.query_experiments!(agenda,obs,first,();click_sites=view))
     r=only(values(first.query_batch.attempts))
