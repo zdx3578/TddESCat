@@ -5131,6 +5131,8 @@ def checked_program_numeric(contract, decision, check, prediction, event, prior,
                 not transition_condition_continuous(calibration_event, calibration_before, calibration_packet) or
                 not all(calibration_packet[k] == prior[k] for k in ("guid", "game_id", "levels_completed"))):
             raise ValueError("Program numeric port lacks independent public calibration")
+        from scripts.v21_numeric_history import check_numeric_history
+        check_numeric_history(scope, event, receipt)
         value, state = read_state(scope, before, groups, action, predecessor["action"]["id"])
         expected = port["expected"]
         query = "program-" + semantic_digest([numeric["definition"],stage,numeric["training"],"numeric_program_step"])
@@ -12772,9 +12774,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     activation = closure_session.get("meter_activation_version", 0)
     if type(activation) is not int or activation not in (0, 1, 2, 3) or activation and scalar_version != 2:
         raise ValueError("Unsupported meter activation protocol")
+    from scripts.v21_numeric_history import history_version as numeric_history_version
+    numeric_history = numeric_history_version(closure_session)
     guard_cover_version = closure_session.get("numeric_guard_cover_version", 0)
     if (type(scalar_version) is not int or scalar_version not in (0, 1, 2)
             or type(guard_cover_version) is not int or guard_cover_version not in (0, 1)
+            or numeric_history and not guard_cover_version
             or guard_cover_version and not distinctions.version):
         raise ValueError("Unsupported numerical work or guard derivation contract")
     count_sources = closure_session.get("count_expression_reads_version", 0)
@@ -13571,7 +13576,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if declared_scalars:
                 wall_times[-1]["declared_scalars"] = declared_scalars
             guard_proofs = checked_numeric_covers(decision, prediction, event, receipt, effect_check_at,
-                                                  version=guard_cover_version, dispatch=numeric_dispatch)
+                                                  version=guard_cover_version, dispatch=numeric_dispatch,
+                                                  numeric_history=numeric_history)
             guard_refs = {q for proof in guard_proofs for q in proof["queries"]}
             guard_votes = {}
             direct = set()

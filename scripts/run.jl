@@ -38,6 +38,8 @@ function resume_session(config,public_dir)
         launch = TddESCat.read_json(TddESCat.store_path(store,"supervision.json"))
         launch["launch_mode"]=="online_resume" || error("Online resume requires an exclusive native supervisor")
         session = TddESCat.read_json(TddESCat.store_path(store,"learning","session.json"))
+        get(session,"numeric_history_version",nothing)===TddESCat.NUMERIC_HISTORY_VERSION ||
+            error("Cannot resume a different numeric history protocol")
         get(session,"unified_cognition_version",nothing)===1 || error("Cannot resume a different cognition protocol")
         get(session,"prefix_history_version",nothing)===TddESCat.PREFIX_HISTORY_VERSION ||
             error("Cannot resume a different experiment history protocol")
@@ -134,6 +136,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "receipt_endpoint_reuse_version"=>1,
                 "count_dependency_version"=>2,"join_dependency_version"=>2,"query_cost_version"=>1,
                 "distinction_cover_version"=>TddESCat.DISTINCTION_COVER_VERSION,
+                "numeric_history_version"=>TddESCat.NUMERIC_HISTORY_VERSION,
                 "numeric_guard_cover_version"=>1,"count_expression_reads_version"=>1,"numeric_relevance_version"=>1,
                 "numeric_role_demand_version"=>1,"count_branch_demand_version"=>fitted_counts,"count_guard_plan_version"=>fitted_counts,"count_partition_version"=>fitted_counts,"scalar_work_version"=>2,"meter_activation_version"=>3,
                 "sequence_phase_dependency_version"=>1,"visual_preparation_version"=>2,"spatial_start_version"=>4,

@@ -273,10 +273,14 @@ def checked_consumers(queries, proof, scope, operand, state, event, frozen, read
     return dict(question=refs[0], queries=refs, method=definitions[0], definitions=list(dict.fromkeys(definitions)))
 
 
-def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, version=0, dispatch=None):
+def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, version=0, dispatch=None,
+                           numeric_history=0):
     """Return one row per proved expression and all the declarations using it."""
     from scripts.v14_public_validation import quantity_operand
+    from scripts.v21_numeric_history import check_numeric_history, history_version, numeric_predecessor, reads_predecessor
 
+    require(type(numeric_history) is int and numeric_history in (0, 1) and (not numeric_history or version),
+            "Unsupported numeric history audit")
     require(type(version) is int and version in (0, 1), "Unsupported numerical guard cover protocol")
     frozen = prediction["predicted_values"]
     scopes = {k.removeprefix("numeric-scope-"): v for k, v in frozen.items() if k.startswith("numeric-scope-")}
@@ -296,10 +300,15 @@ def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, ve
     results, calibrated, roles = [], {}, {}
     for key, scope in scopes.items():
         requires_guard = "state" in scope
+        require(history_version(scope) == (numeric_history if requires_guard else 0),
+                "Numeric port changed its session history protocol")
         require(all((set(q["expression"]) == {"code", "ports", "guard"}) == requires_guard for q in claims[key])
                 and ("guard_covers" in scope) == requires_guard,
                 "Only an ordinary scalar port must carry a numerical guard envelope")
         if not requires_guard:
+            if numeric_history and any(reads_predecessor(q["expression"]) for q in claims[key]):
+                require(numeric_predecessor(event, receipt) is not None,
+                        "Typed quantity read an unavailable command")
             continue
         record = scope["guard_covers"]
         require(isinstance(record, dict) and set(record) == {"version", "rows", "proofs"} and
@@ -317,6 +326,7 @@ def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, ve
             continue
         record = scope["guard_covers"]
         rows, proofs = record["rows"] or domains.get(key, ()), record["proofs"]
+        check_numeric_history(scope, event, receipt, rows=rows)
         if not rows:
             continue
         root = checked_rows(rows, scope, event, receipt, evidence_at, groups, calibrated)

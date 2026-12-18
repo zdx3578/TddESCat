@@ -263,9 +263,11 @@ function scene_survey(control, spatial, obs, decision)
             isempty(tile.patch) && continue
             haskey(spatial.layouts,q) || 2count(==(floor),tile.patch) >= length(tile.patch) || continue
             already_used,moved = q in used,p != q
+            # These visual meter rows are trained from the current frame
+            # and command. A raw observation carries no settlement witness.
             transfer = get!(transfers,(p,id,tile.patch,left,already_used,moved,current)) do
                 visual_meter_prediction(control,meter_model,id,tile.patch,left,already_used;moved,origin=p,
-                    frame=current ? frame : nothing,previous_action=obs.action["id"])
+                    frame=current ? frame : nothing)
             end
             isnothing(transfer) && continue
             remaining = transfer.value
@@ -793,7 +795,7 @@ function revalidate_visual_step!(control, spatial, frame, here, signal, charge, 
                     inferred.value
                 end
                 transfer = visual_meter_prediction(control,meter_model,step.action,patch,charge,
-                    step.to in control.spent;moved=step.to!=here,origin=here,frame,previous_action=facts.previous_action)
+                    step.to in control.spent;moved=step.to!=here,origin=here,frame)
                 if value == step.signal_after && !isnothing(transfer)
                     isnothing(inferred) || append!(reads,inferred.reads)
                     append!(reads,transfer.reads)
@@ -1005,7 +1007,7 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
             meter_key = (s.point,id,patch,s.charge,destination in s.spent,destination!=s.point,current)
             transfer = get!(meter_predictions,meter_key) do
                 visual_meter_prediction(control,meter_model,id,patch,s.charge,destination in s.spent;
-                    moved=destination!=s.point,origin=s.point,frame=current ? frame : nothing,previous_action=obs.action["id"])
+                    moved=destination!=s.point,origin=s.point,frame=current ? frame : nothing)
             end
             if isnothing(transfer)
                 if current && isnothing(experiment)

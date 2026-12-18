@@ -1118,6 +1118,24 @@ function meter_readings!(context,before,frames,groups,before_ref,event)
     return (;readings,unresolved,live)
 end
 
+# The command is a current input. Its predecessor is available only when
+# both are ordinary and the public receipt immediately preceding this row
+# settled in the current domain. Never jump back over a missing observation.
+const NUMERIC_HISTORY_VERSION = 1
+numeric_previous_action(id,history)=
+    guard_command(id) && settled_commands(history,1) ? last(history) : nothing
+
+function numeric_receipt_predecessor(id,prior,events)
+    guard_command(id) && guard_command(prior.observation.action["id"]) || return nothing
+    pair=get(events,prior.event["event_id"],nothing)
+    isnothing(pair) && return nothing
+    parent,current=pair
+    current.event["event_id"]==prior.event["event_id"] &&
+        prior.event["before_ref"]==parent.event["event_id"] || return nothing
+    receipt_query_boundary(parent.observation,prior.observation).history==:continuous || return nothing
+    return prior.observation.action["id"]
+end
+
 # A finite interpretation of currently readable operands. Geometry is relative
 # to the named port. Discrete membership is kept as separate components.
 function bound_numeric_state(n,family,frame,groups,members,action;meters=(),history=nothing,language=nothing,
@@ -1125,9 +1143,8 @@ function bound_numeric_state(n,family,frame,groups,members,action;meters=(),hist
     state = numeric_state(n)
     features,slots = state.features,state.slots
     features["command"] = action["id"]
-    if !isnothing(history) && !isempty(history)
-        features["previous-public-action"] = last(history)
-    end
+    previous=numeric_previous_action(action["id"],history)
+    isnothing(previous) || (features["previous-public-action"]=previous)
     has_roles=!isnothing(language) && !isempty(language)
     projection=if !isnothing(training_projection)
         training_projection

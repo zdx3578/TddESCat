@@ -1153,7 +1153,8 @@ function register_quantity_output!(knowledge,schema,model,seeds,observed,events,
             all(w->w.alignment==:aligned,out.pattern.windows)
         before_ref=prior.event["event_id"]
         common=(;event=key,before=before_ref,domain=trial_domain(obs),pattern=out.pattern,phase=:final,command=out.action,
-            previous_action=obs.action["id"],cutoff=get(result.event,"sequence",nothing),interface_rows=nothing)
+            previous_action=numeric_receipt_predecessor(out.action["id"],prior,events),
+            cutoff=get(result.event,"sequence",nothing),interface_rows=nothing)
         if isnothing(binding)
             push!(sources,merge(common,(;rows=Tuple[],expected=nothing,readable=false,
                 role=nothing,operand=nothing,observed_windows=NamedTuple[],residual_sources=(),numeric_scope=nothing)))

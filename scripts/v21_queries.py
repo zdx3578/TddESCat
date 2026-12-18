@@ -15,6 +15,7 @@ from scripts.v14_public_prefix import (
     check_event_names, expand_effect_question_lists, ordered_event_paths, public_blob, read_public_check, receipt_boundary,
 )
 from scripts.v20_target_audit import context, load, require
+from scripts.v21_numeric_history import check_numeric_history, history_version
 from tests.bench.v14_computation_process import digest as wire_hash
 from tests.bench.v14_numeric_process import components, digest, integer_program, read_state, scoped_read
 
@@ -34,6 +35,7 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
     # Missing versions are legal only for offline reading of the old protocol.
     key = "unified_cognition_version"
     current = session.get(key)
+    numeric_version = history_version(session)
     if key in session or configured is not None:
         require(type(current) is int and current == 1 and
                 (configured is None or type(configured) is int and configured == current),
@@ -58,6 +60,8 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
                     "Seventh command cannot serve an experiment comparison")
     queries = []
     for contract in decision.get("question_contracts") or ():
+        for port in (contract.get("program_numeric") or {}).get("ports", ()):
+            require(history_version(port["raw"]) == numeric_version, "Changed program numeric history protocol")
         query = contract.get("public_query") or {}
         if query.get("kind") == "prefix_contrast_response":
             prefix_protocol(session, query)
@@ -70,6 +74,13 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
             and decision.get(key) == current and ("query_batch" in decision) == expected,
             "Cognition version or required blocked-query evidence changed")
     if expected:
+        for attempt in decision["query_batch"].get("attempts", ()):
+            for binding in attempt["bindings"]:
+                for rejected in binding["rejections"]:
+                    for effect in (rejected["evidence"] or {}).get("effects", ()):
+                        if "search" in effect:
+                            require(history_version(effect["contract"]) == numeric_version,
+                                    "Changed blocked numeric history protocol")
         require(decision["query_batch"]["transfer"] is (session.get("frozen_relation_version") == 1),
                 "Changed target-local query scope")
         if "effect_query_version" in session:
@@ -573,6 +584,9 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
                         (e is None or set(e["reads"]) <= set(b["reads"])), "Incorrect dimension dependencies")
                 if groups is None and e and any("search" in effect for effect in e["effects"]):
                     groups = components(frame)
+                for effect in (e or {}).get("effects", ()):
+                    if "search" in effect:
+                        check_numeric_history(effect["contract"], event, receipt, command=b["action"])
                 verify_dimension_evidence(rejected, frame, groups, b["action"], prior["action_input"]["id"], before)
     readers = {r["id"]: r for r in batch["readers"]}
     require(len(readers) == len(batch["readers"]) and all(k == wire_hash(dict(

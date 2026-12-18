@@ -379,7 +379,7 @@ function numeric_read_contract(model,part;value_only=false)
         return (;family,input.instance,input.unit,input.capacity,source,before=part.basis,meters)
     end
     return (;family,input.instance,input.unit,input.capacity,source,before=part.basis,
-        component_palette=collect(0:15),
+        component_palette=collect(0:15),numeric_history_version=NUMERIC_HISTORY_VERSION,
         state=part.numeric_state,meters=part.live_meters,language=model.numeric.role_language)
 end
 
@@ -514,7 +514,8 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing)
             event=trial.sample.event_id
             prior=get(model.numeric.rows,event,nothing)
             if expanded || isnothing(prior) || event==rule.training_event &&
-                    !haskey(prior.state.features,"previous-public-action") && !isempty(trial.sample.previous_actions)
+                    !haskey(prior.state.features,"previous-public-action") &&
+                    !isnothing(numeric_previous_action(trial.action["id"],trial.sample.previous_actions))
                 return true
             end
             # An initial observed or competing-domain model can predate the
@@ -790,7 +791,7 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         isnothing(operand) && return nothing
         if !isnothing(model.output_relation)
             fragment=bound_quantity_fragment(model,operand,meters)
-            previous_action=isnothing(history) || isempty(history) ? nothing : last(history)
+            previous_action=numeric_previous_action(action["id"],history)
             solved=evaluate_output_image(model.output_relation,[(operand.value,)],Tuple[],previous_action,before_ref;defer)
             isnothing(solved) && return nothing
             scope=numeric_read_contract(model,fragment;value_only=true)

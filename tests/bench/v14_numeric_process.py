@@ -8,6 +8,7 @@ import re
 
 from scripts.v14_public_prefix import read_public_decision_and_prediction
 from scripts.check_v13_process import check_command_binding, public_response
+from scripts.v21_numeric_history import check_features, history_version, numeric_predecessor
 from tests.bench import measurement_audit as meter
 
 
@@ -108,7 +109,12 @@ def read_state(scope, frame, groups, action, previous_action):
     slots = {}
     if v is not None:
         features["value"] = v
-    if "previous-public-action" in scope["state"]["features"]:
+    has_previous = "previous-public-action" in scope["state"]["features"]
+    if history_version(scope):
+        # A raw preceding command alone cannot certify level continuity.
+        # Dispatch, training and program readers also check both receipts.
+        check_features(scope["state"]["features"], action, previous_action if has_previous else None)
+    if has_previous:
         features["previous-public-action"] = previous_action
     if action["id"] == 6:
         features["selected-member"] = int(any((action["x"], action["y"]) in m for m in members))
@@ -634,6 +640,8 @@ def verified_typed_source(public, proof, events, ref, *, output_proofs=None, joi
     checked = {}
     observed_classes = defaultdict(list)
     quantity = QUANTITY_OUTPUT_ATOMS.get(expression["family"])
+    session = public / "learning/session.json"
+    isolated = quantity and session.is_file() and history_version(load(session))
 
     def receipt(ref):
         packet = load(public / "events" / (ref + ".json"))
@@ -653,7 +661,9 @@ def verified_typed_source(public, proof, events, ref, *, output_proofs=None, joi
         operand=sample["operand"]
         if semantic_digest(operand)!=sample["role"]:
             raise ValueError("Typed construction changed its bound input")
-        history=prior["action_input"]["id"]
+        history=numeric_predecessor(event, receipt) if isolated else prior["action_input"]["id"]
+        if isolated and type(sample["previous_action"]) is not type(history):
+            raise ValueError("Typed quantity changed the type of its settled predecessor")
         cache={"previous_action":history}
         scope=sample.get("numeric_scope")
         value=read_open_effect_value(expression,operand,frame,cache,numeric_scope=scope)
