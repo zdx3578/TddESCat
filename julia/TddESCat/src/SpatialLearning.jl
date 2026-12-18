@@ -110,6 +110,8 @@ function bind_contact_trial(model,proposal,observation)
     return merge(scoped,(;contact_trial=trial,reads=unique([model.role_reads;proposal.reads])))
 end
 
+include("PhaseOccupation.jl")
+
 function spatial_probe_contract(model,proposal,observation,before_ref)
     isnothing(proposal) && return nothing
     survey_scope=get(proposal,:survey_scope,nothing)
@@ -118,7 +120,7 @@ function spatial_probe_contract(model,proposal,observation,before_ref)
     binding=spatial_binding(last(observation.frames),model)
     binding isa NamedTuple && binding.point==proposal.role && all(in(proposal.reads),model.role_reads) ||
         error("Spatial probe changed its declared predecessor binding")
-    query=(;before_ref,scope,action=Dict("id"=>proposal.id),binding,
+    query=(;before_ref,scope,action=Dict("id"=>proposal.id),binding,occupation_version=1,
         role=copy(model.role),orientations=deepcopy(model.orientations),reads=copy(proposal.reads))
     isnothing(proposal.destination) && return query
     orientation=get(get(proposal,:pose,(;)),:after,nothing)
@@ -150,7 +152,8 @@ function spatial_probe_answer(query,before,after)
     first_change=findfirst(p->isnothing(p.binding) || p.binding.point!=start.point,phases)
     first_landing=isnothing(first_change) ? start.point : get(something(phases[first_change].binding,(;)),:point,nothing)
     final=last(phases).binding
-    observed=(;boundary=boundary.reason,phases,first_landing,final)
+    occupation=occupation_program(query,last(before.frames),after.frames,phases,boundary.reason)
+    observed=(;boundary=boundary.reason,phases,first_landing,final,occupation)
     complete=!isnothing(first_landing) && !isnothing(final)
     forecast=get(query,:forecast,nothing)
     reason=if isnothing(forecast)
