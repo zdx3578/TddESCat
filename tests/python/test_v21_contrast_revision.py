@@ -9,6 +9,7 @@ import unittest
 from scripts.check_v13_process import public_response
 from tests.bench.v14_computation_process import action_key, canonical
 from tests.bench.v14_policy_evidence import frame_digest
+from tests.bench.v14_program_process import components
 
 
 def verify_packet(packet, before, command, prior):
@@ -23,7 +24,61 @@ def verify_packet(packet, before, command, prior):
         raise ValueError("Isolated intervention borrowed history")
 
 
-def verify_record(packet, actual, event, response):
+def visible_displacements(frame):
+    # The channel anchor uses independent minima on each axis. It need
+    # not itself be occupied. Never pick an arbitrary matching component.
+    by_anchor, by_template = {}, {}
+    for cells in components(frame)[1].values():
+        x = min(u for u, _ in cells)
+        y = min(v for _, v in cells)
+        key = f"translation-{x}-{y}"
+        shape = frozenset((u-x, v-y, frame[v][u]) for u, v in cells)
+        by_anchor.setdefault(key, []).append(((x, y), shape))
+        by_template.setdefault(shape, []).append((x, y))
+    return by_anchor, by_template
+
+
+def verify_displacements(packet, checks, prior, response):
+    claims = packet["verdict"]["partial"]
+    by_ref = {item["query_ref"]: item for item in claims}
+    if (len(by_ref) != len(claims) or len(checks) != len(claims) or
+            {row["query_ref"] for row in checks} != set(by_ref)):
+        raise ValueError("Repeated or missing displacement reading")
+    if not claims:
+        return
+    origins, _ = visible_displacements(prior["frame"][-1])
+    _, targets = visible_displacements(response["frame"][-1])
+    for row in checks:
+        q = by_ref[row["query_ref"]]
+        channel = q["channel"]
+        port = q["port"]
+        if (row["joint_status"] != "unresolved" or row["channel"] != channel
+                or type(port) is not int or not 1 <= port <= len(packet["bindings"])
+                or packet["bindings"][port-1] != channel):
+            raise ValueError("Independent readings changed their sources or established joint support")
+        value = row["raw_value"]
+        if value is not None:
+            sources = origins.get(channel, [])
+            if len(sources) != 1:
+                raise ValueError("No unique anchor for partial motion")
+            (x, y), shape = sources[0]
+            ends = targets.get(shape, [])
+            if len(ends) != 1:
+                raise ValueError("No unique destination for partial motion")
+            u, v = ends[0]
+            if not all(type(i) is int for i in value) or value != [u-x, v-y]:
+                raise ValueError("Measured displacement differs from public components")
+        if q["holds"] is None:
+            expected = "inapplicable" if q["guard"] == "disproven" else "unknown"
+        elif value is None or q["value"] is None:
+            expected = "unknown"
+        else:
+            expected = "supported" if (value == q["value"]) is q["holds"] else "refuted"
+        if row["status"] != expected:
+            raise ValueError("Wrong partial motion verdict")
+
+
+def verify_record(packet, actual, event, response, prior):
     if (actual["commitment"] != packet["commitment"] or packet["question"] != actual["question"]
             or event["event_id"] != actual["event"] or packet["before"] != event["before_ref"]
             or packet["command"] != action_key(event["action"])
@@ -31,11 +86,7 @@ def verify_record(packet, actual, event, response):
         raise ValueError("Settlement is not the committed question on the executed action")
     if not packet["verdict"]["eligible"] and actual["status"] != "abstained":
         raise ValueError("Abstention promoted to a forecast")
-    refs = {item["query_ref"] for item in packet["verdict"]["partial"]}
-    checks = actual["local_checks"]
-    if ({row["query_ref"] for row in checks} != refs or
-            any(row["joint_status"] != "unresolved" for row in checks)):
-        raise ValueError("Independent readings changed their sources or established joint support")
+    verify_displacements(packet, actual["local_checks"], prior, response)
 
 
 class ContrastChecks(unittest.TestCase):
@@ -53,6 +104,22 @@ class ContrastChecks(unittest.TestCase):
         isolated = dict(packet, command=[7, -1, -1])
         with self.assertRaisesRegex(ValueError, "Isolated"):
             verify_packet(dict(isolated, commitment=canonical(isolated)), "before", isolated["command"], prior)
+
+    def test_recompute_motion_before_crediting_independent_checks(self):
+        prior = dict(frame=[[[5, 0, 0]]])
+        response = dict(frame=[[[0, 5, 0]]])
+        claim = dict(query_ref="ref", port=1, channel="translation-0-0", holds=True, value=[1, 0])
+        packet = dict(verdict=dict(partial=[claim]), bindings=[claim["channel"]])
+        check = dict(query_ref="ref", channel=claim["channel"], raw_value=[1, 0],
+                     status="supported", joint_status="unresolved")
+        verify_displacements(packet, [check], prior, response)
+        for checks in ([check, check], [dict(check, raw_value=[0, 0], status="refuted")],
+                       [dict(check, status="refuted")], [dict(check, joint_status="established")],
+                       [dict(check, channel="translation-1-0")]):
+            with self.assertRaises(ValueError):
+                verify_displacements(packet, checks, prior, response)
+        with self.assertRaises(ValueError):
+            verify_displacements(packet, [check], prior, dict(frame=[[[5, 0, 5]]]))
 
     @unittest.skipUnless(os.environ.get("TDDE_CONTRAST_REVISION_AUDIT"), "set the ordered Julia audit stream")
     def test_original_receipt_stream(self):
@@ -109,7 +176,7 @@ class ContrastChecks(unittest.TestCase):
                 later.append(case)
             event, committed, prior = commitments[actual["commitment"]]
             self.assertEqual(committed, packet)
-            verify_record(packet, actual, event, public_response(public, event))
+            verify_record(packet, actual, event, public_response(public, event), prior)
             for arm in case["comparison"].values():
                 check = arm["packet"]
                 self.assertEqual(check["question"], packet["question"])
