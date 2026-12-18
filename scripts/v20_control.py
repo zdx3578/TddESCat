@@ -109,6 +109,11 @@ def checked_recheck(proposal, registry, reads, prior, context):
 
 
 def checked_control_front(query, successor, ranks):
+    from scripts.v21_policy_conflicts import conflict_order, conflict_reader, successor_conflicts
+
+    version = query.get("conflict_family_version")
+    if "conflict_family_version" in query and (type(version) is not int or version != 1):
+        raise ValueError("Unknown successor conflict version")
     proof = query["proof"]
     roots = proof["belief"]
     groups = query["refinement"]["groups"]
@@ -131,10 +136,11 @@ def checked_control_front(query, successor, ranks):
             queue.append(state)
             possible.add(state)
     front = []
+    read = conflict_reader(proof) if version else None
     for action in {tuple(p["action"]) for p in query["probes"]}:
         labels = {s: set(successor([s], action)[0]) for s in roots}
         branches = []
-        for label, states in sorted(successor(roots, action)[0].items()):
+        for label, states in sorted(successor(roots, action)[0].items(), key=lambda pair: repr(pair[0])):
             live = sorted(s for s in roots if label in labels[s])
             retained = [j for j, core in enumerate(cores, 1) if core.issubset(live)]
             branches.append(dict(label=label, survivors=live, successors=sorted(states),
@@ -144,6 +150,13 @@ def checked_control_front(query, successor, ranks):
                           worst=worst, conditional=len(cores)-max(len(b["retained"]) for b in branches),
                           guaranteed=0, unread=dict(survivors=sorted(roots),
                                                    retained=list(range(1, len(cores)+1)), rank=None)))
-    front.sort(key=lambda r: (not r["ordinary"], r["worst"], repr(tuple(r["action"]))))
+        if version:
+            costs = successor_conflicts(roots, action, branches, successor, read)
+            front[-1]["conflicts"] = costs
+            front[-1]["ordinary"] &= not costs["lost"]
+    if version:
+        front.sort(key=conflict_order)
+    else:
+        front.sort(key=lambda r: (not r["ordinary"], r["worst"], repr(tuple(r["action"]))))
     if digest(front) != digest(query["control_front"]):
         raise ValueError("Control conflict changed its visible survivors or credited a missing answer")

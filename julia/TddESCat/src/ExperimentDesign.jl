@@ -333,6 +333,7 @@ function control_distinction_front(model,refinement,goal,probes,graph)
         push!(possible,state)
         push!(pending,state)
     end
+    read=policy_core_reader(model,goal)
     actions=Set(p.action for p in probes)
     front=NamedTuple[]
     for edge in graph.edges[1]
@@ -353,10 +354,11 @@ function control_distinction_front(model,refinement,goal,probes,graph)
             push!(branches,(;label,survivors=sort!(collect(live)),successors=sort!(collect(next)),rank,retained,lost))
         end
         conditional=length(cores)-maximum(b->length(b.retained),branches)
-        ordinary=all(b->isempty(b.lost),branches)
+        conflicts=successor_conflicts(model,roots,action,branches,read)
+        ordinary=!conflicts.lost && all(b->isempty(b.lost),branches)
         worst=maximum(b->(Int(isnothing(b.rank)),length(b.retained),length(b.survivors)),branches)
-        push!(front,(;action,branches,ordinary,worst,conditional,guaranteed=0,
+        push!(front,(;action,branches,ordinary,worst,conditional,conflicts,guaranteed=0,
             unread=(;survivors=sort(roots),retained=collect(eachindex(cores)),rank=nothing)))
     end
-    return sort!(front;by=row->(!row.ordinary,row.worst,repr(row.action)))
+    return sort!(front;by=policy_front_order)
 end
