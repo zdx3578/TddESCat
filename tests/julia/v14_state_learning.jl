@@ -831,7 +831,7 @@ end
             T.atomic_json(decision_path,public_decision)
             T.atomic_json(check_path,(;event_ref=id,effect_query_checks=measured))
             original=T.read_json(decision_path)
-            prior=(;evaluations=Dict(),effect_evidence=Dict())
+            prior=(;evaluations=Dict(),effect_evidence=Dict(),effect_carriers=Dict{String,NamedTuple}())
             @test T.restore_effect_evidence(prior,memory.observations[id],store,row,original,feedback)
             T.atomic_json(check_path,(;event_ref=id,effect_query_checks=[measured[1],merge(measured[2],(;event=before))]))
             @test_throws ErrorException T.restore_effect_evidence(prior,memory.observations[id],store,row,original,feedback)
