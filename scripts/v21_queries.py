@@ -9,7 +9,10 @@ if __name__ == "__main__":
     root = Path(__file__).resolve().parents[1]
     sys.path[:0] = [str(root / "python/src"), str(root)]
 
-from scripts.v14_public_prefix import expand_effect_question_lists, public_blob, read_public_check, receipt_boundary
+from scripts.check_v13_process import check_command_binding
+from scripts.v14_public_prefix import (
+    check_event_names, expand_effect_question_lists, public_blob, read_public_check, receipt_boundary,
+)
 from scripts.v20_target_audit import context, load, require
 from tests.bench.v14_computation_process import digest as wire_hash
 from tests.bench.v14_numeric_process import components, digest, integer_program, read_state, scoped_read
@@ -333,13 +336,17 @@ def audit(public):
     session = load(public / "learning/session.json")
     check_protocol(session, configured=1)
     heads, local, trace = {}, set(), []
-    prior = previous = None
+    prior = previous = previous_event = None
     events = sorted((load(p) for p in (public / "events").glob("*.json")), key=lambda e: e["sequence"])
     for event in events:
+        check_event_names(event)
         ref = event["event_id"]
         require(event["before_ref"] == previous and ref not in local and event["completion"] == "confirmed",
                 "Duplicate or disconnected event")
         response = json.loads(public_blob(public, event["response_blob"]))
+        check_command_binding(public, event, response["game_id"],
+                              previous=(previous_event, prior) if previous_event else None)
+        previous_event = event
         action = event["action"]
         reply = response["action_input"]
         require(reply["id"] == action["id"] and (reply["id"] != 6 or all(
@@ -376,7 +383,7 @@ def audit(public):
                               answers=check["query_results"], levels=response["levels_completed"]))
         local.add(ref)
         previous, prior = ref, response
-    require(trace, "No confirmed decisions")
+    require(events, "No confirmed events")
     return dict(actions=len(trace), proposals=sum(r["proposals"] for r in trace),
                 selected=sum(r["selected"] for r in trace), changed=sum(r["changed"] for r in trace),
                 results=Counter(q["status"] for r in trace for q in r["answers"]), trace=trace)

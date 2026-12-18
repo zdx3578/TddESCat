@@ -1,0 +1,260 @@
+{
+  "game": "ft09-0d8bbf25",
+  "frozen": false,
+  "commit": "8527fa38a753b67adc90a82032193b415dd0f59f",
+  "build": "fb30ff1105ce33f8acee10a247dc38b027f1b726fe2d5cc2642f71f3c8487edc",
+  "config": "9d9e5eb410c2bf05c9a93e130da7994493e1fe0df1ca3f4cd594ac0b3ecd03d6",
+  "event_chain_sha256": "96674bb5446d3c6c706eb807312b4eee0aefabe419ab423638e392560b853944",
+  "events": 6,
+  "actions": 5,
+  "state": "NOT_FINISHED",
+  "peak": 0,
+  "replay": true,
+  "windows": [
+    {
+      "first": 1,
+      "last": 5,
+      "changed": 0,
+      "selected": 0,
+      "cases": {}
+    }
+  ],
+  "trace": [
+    {
+      "event": "e-cb4de7fef78bd648-c000000003",
+      "action": {
+        "id": 6,
+        "x": 12,
+        "y": 10
+      },
+      "primary": "uncovered",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": false,
+      "cases": [],
+      "points": {
+        "counts": {
+          "object": 1872,
+          "background": 0,
+          "ambiguous": 2224,
+          "unread": 0
+        },
+        "visited": {
+          "object": 0,
+          "background": 0,
+          "ambiguous": 0,
+          "unread": 0
+        },
+        "partition": "d499bd8da34cffccd98b8a05147de2e2bed7aef5937da5d6dfaeeb7cb52faf99",
+        "selected": "object",
+        "phases": 5,
+        "changed": 0
+      },
+      "without": {
+        "id": 6,
+        "x": 12,
+        "y": 10
+      },
+      "attempts": 0,
+      "proposals": 0,
+      "consumers": 0,
+      "blockers": {}
+    },
+    {
+      "event": "e-cb4de7fef78bd648-c000000004",
+      "action": {
+        "id": 6,
+        "x": 0,
+        "y": 0
+      },
+      "primary": "distinguish_uncovered_coordinate",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": false,
+      "cases": [],
+      "points": {
+        "counts": {
+          "object": 1872,
+          "background": 0,
+          "ambiguous": 2224,
+          "unread": 0
+        },
+        "visited": {
+          "object": 0,
+          "background": 0,
+          "ambiguous": 0,
+          "unread": 0
+        },
+        "partition": "d499bd8da34cffccd98b8a05147de2e2bed7aef5937da5d6dfaeeb7cb52faf99",
+        "selected": "ambiguous",
+        "phases": 5,
+        "changed": 0
+      },
+      "without": {
+        "id": 6,
+        "x": 0,
+        "y": 0
+      },
+      "attempts": 0,
+      "proposals": 0,
+      "consumers": 0,
+      "blockers": {}
+    },
+    {
+      "event": "e-cb4de7fef78bd648-c000000005",
+      "action": {
+        "id": 6,
+        "x": 6,
+        "y": 4
+      },
+      "primary": "probe_visible_object",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": false,
+      "cases": [],
+      "points": {
+        "counts": {
+          "object": 1872,
+          "background": 0,
+          "ambiguous": 2224,
+          "unread": 0
+        },
+        "visited": {
+          "object": 0,
+          "background": 0,
+          "ambiguous": 0,
+          "unread": 0
+        },
+        "partition": "d499bd8da34cffccd98b8a05147de2e2bed7aef5937da5d6dfaeeb7cb52faf99",
+        "selected": "object",
+        "phases": 5,
+        "changed": 0
+      },
+      "without": {
+        "id": 6,
+        "x": 6,
+        "y": 4
+      },
+      "attempts": 0,
+      "proposals": 0,
+      "consumers": 0,
+      "blockers": {}
+    },
+    {
+      "event": "e-cb4de7fef78bd648-c000000006",
+      "action": {
+        "id": 6,
+        "x": 6,
+        "y": 12
+      },
+      "primary": "probe_visible_object",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": false,
+      "cases": [],
+      "points": {
+        "counts": {
+          "object": 1872,
+          "background": 0,
+          "ambiguous": 2224,
+          "unread": 0
+        },
+        "visited": {
+          "object": 0,
+          "background": 0,
+          "ambiguous": 0,
+          "unread": 0
+        },
+        "partition": "d499bd8da34cffccd98b8a05147de2e2bed7aef5937da5d6dfaeeb7cb52faf99",
+        "selected": "object",
+        "phases": 5,
+        "changed": 0
+      },
+      "without": {
+        "id": 6,
+        "x": 6,
+        "y": 12
+      },
+      "attempts": 0,
+      "proposals": 0,
+      "consumers": 0,
+      "blockers": {}
+    },
+    {
+      "event": "e-cb4de7fef78bd648-c000000007",
+      "action": {
+        "id": 6,
+        "x": 12,
+        "y": 10
+      },
+      "primary": "test_history_response",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": false,
+      "cases": [],
+      "points": {
+        "counts": {
+          "object": 1872,
+          "background": 0,
+          "ambiguous": 2224,
+          "unread": 0
+        },
+        "visited": {
+          "object": 0,
+          "background": 0,
+          "ambiguous": 0,
+          "unread": 0
+        },
+        "partition": "d499bd8da34cffccd98b8a05147de2e2bed7aef5937da5d6dfaeeb7cb52faf99",
+        "selected": "object",
+        "phases": 5,
+        "changed": 0
+      },
+      "without": {
+        "id": 6,
+        "x": 12,
+        "y": 10
+      },
+      "attempts": 0,
+      "proposals": 0,
+      "consumers": 0,
+      "blockers": {}
+    }
+  ],
+  "menu_opportunities": {
+    "6": 5
+  },
+  "action_counts": {
+    "6": 5
+  },
+  "unique_clicks": 4,
+  "queried": {
+    "actions": 5,
+    "proposals": 0,
+    "selected": 0,
+    "changed": 0,
+    "results": {}
+  },
+  "control": {
+    "scopes": 0
+  },
+  "effect_on_win": null,
+  "net_time_gain": null,
+  "diagnostic": {
+    "status": "verified_bounded_launch",
+    "receipt_chain_sha256": "2a3c29f37991c8771f9e2f24b6e51a0095e09aa6c8ea549ed6c9f1ff6c373f35",
+    "budget": 5,
+    "unverified_questions": 0
+  },
+  "count_plan": {
+    "actions": 5,
+    "ports": 0,
+    "forecasts": 0,
+    "deviations": {}
+  }
+}

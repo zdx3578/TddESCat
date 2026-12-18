@@ -1,0 +1,26 @@
+# Run the V21 suites in one process. The optional five arguments name
+# original public directories and a new file for offline predictions.
+function v21_suites(paths)
+    length(paths) in (0,5) || error("Expected TRAIN HELDOUT SECOND_CONTROL REBIND OUTPUT, or no paths")
+    if !isempty(paths)
+        all(isdir,paths[1:4]) && !ispath(paths[5]) ||
+            error("Use existing public captures and a fresh output path")
+    end
+    try
+        for file in ("dimensions","count_settlement","common_policy","progress","progress_archive",
+                     "control","queries","synthesis")
+            empty!(ARGS)
+            if !isempty(paths)
+                file=="control" && append!(ARGS,paths[2:3])
+                file=="queries" && push!(ARGS,paths[4])
+                file=="synthesis" && append!(ARGS,paths[[1,5,2]])
+            end
+            include("v21_"*file*".jl")
+        end
+    finally
+        empty!(ARGS)
+        append!(ARGS,paths)
+    end
+end
+
+v21_suites(copy(ARGS))

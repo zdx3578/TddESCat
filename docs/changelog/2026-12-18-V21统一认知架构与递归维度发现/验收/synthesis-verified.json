@@ -1,0 +1,22 @@
+{
+    "definitions": 10,
+    "heldout": {
+        "changed_bindings": 14,
+        "distinct_unseen_bindings": 8,
+        "events": 11,
+        "outcomes": {
+            "established": 24
+        },
+        "tested": 10
+    },
+    "prefix": {
+        "changed_bindings": 8,
+        "distinct_unseen_bindings": 6,
+        "events": 5,
+        "outcomes": {
+            "established": 10
+        },
+        "tested": 4
+    },
+    "scope": "offline_forward_reconstruction"
+}

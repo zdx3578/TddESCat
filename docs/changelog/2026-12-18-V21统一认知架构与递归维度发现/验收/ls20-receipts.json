@@ -1,0 +1,445 @@
+{
+  "game": "ls20-9607627b",
+  "frozen": false,
+  "commit": "8527fa38a753b67adc90a82032193b415dd0f59f",
+  "build": "fb30ff1105ce33f8acee10a247dc38b027f1b726fe2d5cc2642f71f3c8487edc",
+  "config": "f08b41f70acf9d8c66834e0c09f7808ad51c9ba0bd52d0bc05c2a073babbc0b2",
+  "event_chain_sha256": "dc27b876319903d1434802b76331d796d92a74f48f9ad2fb4d406d3f7ec16d40",
+  "events": 13,
+  "actions": 12,
+  "state": "NOT_FINISHED",
+  "peak": 0,
+  "replay": true,
+  "windows": [
+    {
+      "first": 1,
+      "last": 5,
+      "changed": 0,
+      "selected": 1,
+      "cases": {
+        "separated": 1
+      }
+    },
+    {
+      "first": 6,
+      "last": 10,
+      "changed": 0,
+      "selected": 0,
+      "cases": {
+        "separated": 1
+      }
+    },
+    {
+      "first": 11,
+      "last": 12,
+      "changed": 2,
+      "selected": 2,
+      "cases": {
+        "separated": 2
+      }
+    }
+  ],
+  "trace": [
+    {
+      "event": "e-0ddb733fae075cd6-c000000003",
+      "action": {
+        "id": 1
+      },
+      "primary": "uncovered",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": false,
+      "cases": [],
+      "without": {
+        "id": 1
+      },
+      "attempts": 4,
+      "proposals": 0,
+      "consumers": 4,
+      "blockers": {
+        "missing_target_producer": 4
+      }
+    },
+    {
+      "event": "e-0ddb733fae075cd6-c000000004",
+      "action": {
+        "id": 2
+      },
+      "primary": "uncovered",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": false,
+      "cases": [],
+      "without": {
+        "id": 2
+      },
+      "attempts": 4,
+      "proposals": 1,
+      "consumers": 4,
+      "blockers": {
+        "missing_target_producer": 3,
+        "competing_measurement_successors": 1
+      }
+    },
+    {
+      "event": "e-0ddb733fae075cd6-c000000005",
+      "action": {
+        "id": 3
+      },
+      "primary": "test_unbound_spatial_action",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": false,
+      "cases": [],
+      "without": {
+        "id": 3
+      },
+      "attempts": 4,
+      "proposals": 2,
+      "consumers": 4,
+      "blockers": {
+        "competing_measurement_successors": 2,
+        "missing_target_producer": 2
+      }
+    },
+    {
+      "event": "e-0ddb733fae075cd6-c000000006",
+      "action": {
+        "id": 4
+      },
+      "primary": "test_unbound_spatial_action",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": false,
+      "cases": [],
+      "without": {
+        "id": 4
+      },
+      "attempts": 4,
+      "proposals": 3,
+      "consumers": 4,
+      "blockers": {
+        "competing_measurement_successors": 3,
+        "missing_target_producer": 1
+      }
+    },
+    {
+      "event": "e-0ddb733fae075cd6-c000000007",
+      "action": {
+        "id": 1
+      },
+      "primary": "probe_blocked_query",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": true,
+      "cases": [
+        {
+          "id": "d7a28a39fe7688ee00b744f4f415c8bfdf9317312c01f4779af9245b8b9f4345",
+          "use": "local_effect",
+          "attempt": 5,
+          "previous": "e-0ddb733fae075cd6-c000000005",
+          "missing_since": "e-0ddb733fae075cd6-c000000002",
+          "reason": "competing_measurement_successors",
+          "outcome": "separated",
+          "readers": 4,
+          "excluded": [
+            "09ee51ef6cdebbc17ba3b5b449c91cc91e2cfb6f99accca2b0354de111912131",
+            "e8e6186f3cb134b52ea4406407e7d13147b5a967ba7c3412c2786cb08ce9153a",
+            "persistence"
+          ]
+        }
+      ],
+      "without": {
+        "id": 1
+      },
+      "attempts": 4,
+      "proposals": 4,
+      "consumers": 4,
+      "blockers": {
+        "competing_measurement_successors": 4
+      }
+    },
+    {
+      "event": "e-0ddb733fae075cd6-c000000008",
+      "action": {
+        "id": 1
+      },
+      "primary": "experiment_on_unknown_visual_effect",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": false,
+      "cases": [
+        {
+          "id": "d7a28a39fe7688ee00b744f4f415c8bfdf9317312c01f4779af9245b8b9f4345",
+          "use": "local_effect",
+          "attempt": 6,
+          "previous": "e-0ddb733fae075cd6-c000000006",
+          "missing_since": null,
+          "reason": "competing_measurement_successors",
+          "outcome": "separated",
+          "readers": 7,
+          "excluded": [
+            "07bb389cd02f754a136db6c1e16939bb5f5c7dd8c0d0898018ab7419b4b7d435",
+            "2bdbae41e34851368519b752d1b2b99c7ecdc3f2307a7c16cc90e26d966b7885",
+            "4ed09584e730d9b7e04a8009fea1b154693b9fe5cd25ad936e1e0791130318ed",
+            "56edd3dd8bdbae7ab8a6c403ad95338743d0fa27f2c8dcf322465279c4a131ec",
+            "59d8fd0bd7aaf4bcab9f373567575aa2985676ba3f84700e10ef56a5a1218205",
+            "82e1155f19f595480cb40f6f42ce537e838ec3215cc10002ef1c345402b5f17c",
+            "e4854fc53c061aaeb6b8ffe2e3074c59f7459a59decb0cb9843aa92d2e9de9f1",
+            "e753b90d4f8dbb14bfb4e680e1b7badabf8346122a55d25d3c3ec9e1bebbd95f",
+            "persistence"
+          ]
+        }
+      ],
+      "without": {
+        "id": 1
+      },
+      "attempts": 4,
+      "proposals": 4,
+      "consumers": 4,
+      "blockers": {
+        "competing_measurement_successors": 4
+      }
+    },
+    {
+      "event": "e-0ddb733fae075cd6-c000000009",
+      "action": {
+        "id": 1
+      },
+      "primary": "experiment_on_unknown_visual_effect",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": false,
+      "cases": [],
+      "without": {
+        "id": 1
+      },
+      "attempts": 4,
+      "proposals": 4,
+      "consumers": 4,
+      "blockers": {
+        "competing_measurement_successors": 4
+      }
+    },
+    {
+      "event": "e-0ddb733fae075cd6-c000000010",
+      "action": {
+        "id": 1
+      },
+      "primary": "experiment_on_unknown_visual_effect",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": false,
+      "cases": [],
+      "without": {
+        "id": 1
+      },
+      "attempts": 4,
+      "proposals": 4,
+      "consumers": 4,
+      "blockers": {
+        "competing_measurement_successors": 3,
+        "competing_channels": 1
+      }
+    },
+    {
+      "event": "e-0ddb733fae075cd6-c000000011",
+      "action": {
+        "id": 1
+      },
+      "primary": "experiment_on_unknown_visual_effect",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": false,
+      "cases": [],
+      "without": {
+        "id": 1
+      },
+      "attempts": 4,
+      "proposals": 4,
+      "consumers": 4,
+      "blockers": {
+        "competing_measurement_successors": 3,
+        "measurement_interaction_unproved": 1
+      }
+    },
+    {
+      "event": "e-0ddb733fae075cd6-c000000012",
+      "action": {
+        "id": 1
+      },
+      "primary": "experiment_on_unknown_visual_effect",
+      "control": false,
+      "levels": 0,
+      "changed": false,
+      "selected": false,
+      "cases": [],
+      "without": {
+        "id": 1
+      },
+      "attempts": 4,
+      "proposals": 4,
+      "consumers": 4,
+      "blockers": {
+        "competing_measurement_successors": 4
+      }
+    },
+    {
+      "event": "e-0ddb733fae075cd6-c000000013",
+      "action": {
+        "id": 3
+      },
+      "primary": "probe_blocked_query",
+      "control": false,
+      "levels": 0,
+      "changed": true,
+      "selected": true,
+      "cases": [
+        {
+          "id": "ceddfef12677c67c9afac1ad33bf5d69b19f80056d13941cc24ee5599a42ccf9",
+          "use": "local_effect",
+          "attempt": 11,
+          "previous": "e-0ddb733fae075cd6-c000000011",
+          "missing_since": "e-0ddb733fae075cd6-c000000002",
+          "reason": "competing_measurement_successors",
+          "outcome": "separated",
+          "readers": 7,
+          "excluded": [
+            "00c47d0eadd9b5f72c5c1b2b3d6a3f498c2da80bc65a2d6eb38acb7180395f06",
+            "0b4a0fe284e511137273607d6222508ff3f9763bc09ebd82d7e86acf91e558d6",
+            "37b0bdde8ce568cd066a2e95e3105a2ce380b2fd38630f2b0df0c9020e2a8baf",
+            "45d3457a6e135b022a8a684f286089f7c725ab46daf084a2f45dbd86856722e6",
+            "530e2aedcb9e0202f04df0b25204dadf2b5537f68bdf15cb769f01108fb784f7",
+            "595285c959161395b052aa96819347829069d6e4924b042c90b3b4cc356ee9ac",
+            "6bdce4f721272d85eaafaed6342e9b8a92b0080d5d539d06018d5e78594a66fa",
+            "6e05163a642bdadb29cd7941f1ab28490bedbc8b37690bd79e09e5abc91e0441",
+            "84f5a1e832eaf5d19f86e82c868ef01e7bf7d968370fd9afd3d36faf3baf6444",
+            "8a641a1f6f36e290615d4ffe4586314ef41ebe1eaa08f8e361bc33498e798dbd",
+            "aa7f10839217ba029e37247833a4644ff09ed72df369eb1ed73249fca7e248bd",
+            "abbd32ff54ef447c85765751eef65ae8c1246a255fa6a8fdb539b40bf5172bea",
+            "d5f5538ed2d6d6f08c609f2dd23cfed91de936fb188fb3d75ad0ff384cf881ec",
+            "d9ca6dd82c1d014aede2d835f6263fd261cce83014cd7a4d01d69b08ba14ed27",
+            "displacement",
+            "eb500097ebf8fc1ec29f4ce2a6293fbbfe7ce4a958a313fce5de3e84189ffd0c",
+            "ecf22c2361c88755fd4f704c54b0b877c00fbf6f5f5a98941661c82fe4dd0c4d",
+            "f1a82c0112de5365c95e65377ccd7bc6d5cae51267b51f18f4e4bd95836ac551"
+          ]
+        }
+      ],
+      "without": {
+        "id": 1
+      },
+      "attempts": 4,
+      "proposals": 3,
+      "consumers": 4,
+      "blockers": {
+        "competing_measurement_successors": 3,
+        "entry_colors_out_of_scope": 1
+      }
+    },
+    {
+      "event": "e-0ddb733fae075cd6-c000000014",
+      "action": {
+        "id": 2
+      },
+      "primary": "probe_blocked_query",
+      "control": false,
+      "levels": 0,
+      "changed": true,
+      "selected": true,
+      "cases": [
+        {
+          "id": "04083cb64ea7862b4f2137a8ba0d128c143b76358910801ca5db72f9abc79379",
+          "use": "local_effect",
+          "attempt": 12,
+          "previous": "e-0ddb733fae075cd6-c000000012",
+          "missing_since": "e-0ddb733fae075cd6-c000000002",
+          "reason": "competing_measurement_successors",
+          "outcome": "separated",
+          "readers": 7,
+          "excluded": [
+            "00c47d0eadd9b5f72c5c1b2b3d6a3f498c2da80bc65a2d6eb38acb7180395f06",
+            "2768ed34bb9cec4b72029f9b4ba25e04b105de9d30528bc953ef249cc688f9cc",
+            "57cf877fa61637e51347f0d371e2b83cd9471725d9c64106a9eb16c8c6eae23e",
+            "6bdce4f721272d85eaafaed6342e9b8a92b0080d5d539d06018d5e78594a66fa",
+            "79843c37fc046523c6905c53fbbf7e8b00981a8d9e49fd0f889dbde1bc8898f2",
+            "7e0d96d6a668c309110839d8e12eaefad0ecf6c10ddd8226252f4effdd6af06a",
+            "83cf35de5f1c7ba4565e4f20ca17e72adab116623c37128a2ce6d91a8e521af4",
+            "99834b2b7f098db72f357efff21edd4c3a599efe522e09b344004be8bac2a2a8",
+            "a21dd33965b0c10bc8c281e7b4d7165a759d50148782dff3a12425b01da69ba6",
+            "a298044831a35c5daeb7bb59ae4ca6568aa196348d47c58f89da60fe2d1f028e",
+            "a33f2ac9f40f53abc046b8bb441a1ac3e4e8b34ccbc97b919431265bafafaf91",
+            "a6dae27cc1dff94b14dab6f07d0ed18c437e7acb48dc752cf4eeff8c843dd7aa",
+            "c3e9d8fef7fbc0bf945612a2d39dab6147092366a70d12d1ace1b2314f7dc8a3",
+            "c49b30999ed95244ffb9ffb05531af58bb036decf207dc8273b89da0431e37f3",
+            "c9a3540b23ab63e162c03a1963ea16e8bec09a6ca9f88db5ae419a0b981f93af",
+            "d53853578cf4568fdf394b223f5b39c5e12a3c22d8164f203c57f56fd09ad49d",
+            "f60da268763e6e6794ebfe6b88ec16172e80f5db227b6cde30f7053219bbd7ef",
+            "persistence"
+          ]
+        }
+      ],
+      "without": {
+        "id": 1
+      },
+      "attempts": 5,
+      "proposals": 3,
+      "consumers": 5,
+      "blockers": {
+        "competing_measurement_successors": 3,
+        "entry_colors_out_of_scope": 2
+      }
+    }
+  ],
+  "menu_opportunities": {
+    "1": 12,
+    "2": 12,
+    "3": 12,
+    "4": 12
+  },
+  "action_counts": {
+    "1": 7,
+    "2": 2,
+    "3": 2,
+    "4": 1
+  },
+  "unique_clicks": 0,
+  "queried": {
+    "actions": 12,
+    "proposals": 36,
+    "selected": 3,
+    "changed": 2,
+    "results": {
+      "separated": 4
+    }
+  },
+  "control": {
+    "settled": 5,
+    "admitted": 0,
+    "reencounter": 0,
+    "withdrawn": 0,
+    "supported_outside": 0,
+    "scopes": 5
+  },
+  "effect_on_win": null,
+  "net_time_gain": null,
+  "count_plan": {
+    "actions": 12,
+    "ports": 66,
+    "guards": 336,
+    "forms": 1079,
+    "avoided": 30212,
+    "live": 478,
+    "forecasts": 8,
+    "deviations": {}
+  }
+}

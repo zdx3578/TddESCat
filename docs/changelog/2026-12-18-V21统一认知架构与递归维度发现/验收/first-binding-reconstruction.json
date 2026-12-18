@@ -1,0 +1,169 @@
+{
+  "requests": 40,
+  "attempts": 24,
+  "refusals": {
+    "missing_target_producer": 9,
+    "competing_measurement_successors": 15
+  },
+  "variants": {
+    "0": 3,
+    "2": 8,
+    "4": 4
+  },
+  "changes": [
+    {
+      "command": [
+        1
+      ],
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-5feb60188b23440e4cad69ceea0279f402df0161fc041a1c2a156f098eb042be",
+        "translation-bbec8b9ae163d40688d9058d87ee0aa4d00ad64131994b37fde423529e728fb4"
+      ],
+      "policies": [
+        1,
+        3
+      ],
+      "missing": [
+        1
+      ],
+      "first_bound": 2,
+      "still_unresolved": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "supports": [
+        [
+          1
+        ],
+        [
+          1
+        ],
+        [
+          1
+        ],
+        [
+          1
+        ],
+        [
+          1
+        ],
+        [
+          1
+        ],
+        [
+          1
+        ]
+      ],
+      "variants": [
+        0,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "command": [
+        2
+      ],
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-a6c137a7505b5dc4bd08dafedfde3420a741468e731cc7fbd0db67a135c3df78",
+        "translation-c9d453b54afb8fa95f974ac5886815dedb953b5c7eafa410cd166ebea14800b6"
+      ],
+      "policies": [
+        4
+      ],
+      "missing": [
+        1,
+        2
+      ],
+      "first_bound": 3,
+      "still_unresolved": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "supports": [
+        [
+          2
+        ],
+        [
+          2
+        ],
+        [
+          2
+        ],
+        [
+          2
+        ],
+        [
+          2
+        ],
+        [
+          2
+        ]
+      ],
+      "variants": [
+        0,
+        2,
+        4,
+        4,
+        4,
+        4
+      ]
+    },
+    {
+      "command": [
+        4
+      ],
+      "sought": [
+        "measurement-a79bf77fc32e5da9370a5a1b1cb1e9d4933879c4e457d49d08fc352c0559f5e5",
+        "translation-67ae0fc3152738f60f2ab2613175b5e5dc47cc922c11ff106126a5d2513b1792",
+        "translation-6a87a3e5fb2cbd27c6e9d1b0befaea401ce889680bba3febdae84c820c26ec44"
+      ],
+      "policies": [
+        2,
+        5
+      ],
+      "missing": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "first_bound": 7,
+      "still_unresolved": [
+        7,
+        8
+      ],
+      "supports": [
+        [
+          6
+        ],
+        [
+          6
+        ]
+      ],
+      "variants": [
+        0,
+        2
+      ]
+    }
+  ],
+  "expression_branches": "unavailable",
+  "interventions": 0
+}

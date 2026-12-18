@@ -44,3 +44,48 @@ class BlockedQueries(unittest.TestCase):
                 check_protocol({key: 1}, {key: value}, raw=True)
         with self.assertRaises(ValueError):
             check_protocol({}, configured=1)
+
+
+def verify_recorded_probes(public):
+    """Tamper only with copies of pre-action projections. Receipts remain read-only."""
+    from copy import deepcopy
+    from scripts.v14_public_prefix import public_blob
+    from scripts.v21_queries import audit, components, load, matches_effect, verify_quantity
+
+    checked = audit(public)
+    checks = 0
+    for row in checked["trace"]:
+        event = load(public / "events" / (row["event"] + ".json"))
+        decision = load(public / "decisions" / (event["command_ref"] + ".json"), event["dispatch"]["decision_sha256"])
+        batch = decision["query_batch"]
+        previous = load(public / "events" / (event["before_ref"] + ".json"))
+        response = json.loads(public_blob(public, previous["response_blob"]))
+        frame = response["frame"][-1]
+        probes = {r["id"]: r["probe"] for r in batch["readers"]}
+        for attempt in batch["attempts"]:
+            for binding in attempt["bindings"]:
+                for rejection in binding["rejections"]:
+                    for effect in (rejection["evidence"] or {}).get("effects", []):
+                        if "value_conflict" not in effect["gaps"] or "contract" not in effect:
+                            continue
+                        for key in binding["readers"]:
+                            probe = probes[key]
+                            if not matches_effect(probe, effect):
+                                continue
+                            case = unittest.TestCase()
+                            case.assertFalse(matches_effect(dict(probe, alternatives=probe["alternatives"][:-1]), effect))
+                            for field in ("raw", "definition", "applicable"):
+                                damaged = deepcopy(effect)
+                                damaged["branches"][0][field] = "damaged"
+                                with case.assertRaisesRegex(ValueError, "expression"):
+                                    verify_quantity(damaged, frame, components(frame), binding["action"],
+                                                    response["action_input"]["id"])
+                            checks += 4
+    if not checks:
+        raise ValueError("No recorded conflicting quantity to verify")
+    return checks
+
+
+if __name__ == "__main__":
+    import sys
+    print(verify_recorded_probes(Path(sys.argv[1])))
