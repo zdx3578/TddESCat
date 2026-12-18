@@ -146,11 +146,17 @@ function evaluate_joint_trial(rule, trial;frame_components=nothing,numeric_cache
         evaluation = evaluate_joint_rule(rule,row.before,groups,enclosure,trial.action;
             meters,relative_transfer=true,measurement_transfer=true,history=row.previous_actions,
             before_ref=row.before_id,trial_consensus_only=true,numeric_cache)
-        assessable_binding(evaluation) || return nothing
+        # A unique, visible mover may meet a different colour at the
+        # prospective landing. Use an observed contradiction for discovery
+        # without ever extending the model's predictive entry scope.
+        outside=evaluation.reason=="entry_colors_out_of_scope" && length(rule.effects)==1 &&
+            only(rule.effects).family==:translation && !haskey(only(evaluation.fragments),:entry_alternatives)
+        assessable_binding(evaluation) || outside || return nothing
         after=trial_measurements(row.after,frame_components)
         assessed = measure_joint((model=rule,fragments=evaluation.fragments),row.after;
             effects=trial.effects,groups=after.groups,enclosure=after.enclosure)
         verdict = joint_query_truth(assessed.assessments)
+        outside && verdict!=disproven && return nothing
         return JointTrialAssessment(verdict,effect_role.(evaluation.fragments),measured_scope(evaluation.fragments))
     end
 end
@@ -315,7 +321,7 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
     end
     components = [frame_components(row.before) for row in rows]
     guard_keys=frame_components isa TrialFrameReader ? frame_components.keys : GuardKeys()
-    pool = effect_predicate_pool(rule,rows,chosen,support,limits;components,guard_keys)
+    pool = effect_predicate_pool(rule,rows,chosen,support,limits;components,guard_keys,actions)
     test = cached_predicate_values((atom,i)->effect_condition_value(atom,chosen[i].roles,default,rows[i].before,rows[i].previous_actions,
         components[i],rows[i].previous_transients,rows[i].before_id))
     function grounded_roles()
@@ -347,8 +353,14 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
     end
     found = search_guard_branches(ids,support,broken,pool.pool,test;frontier,query_scope,groundings=grounded_roles,max_work=get(limits,:guard_work,nothing),
         max_atoms=nothing,local_scopes=true,keep_frontier=false,certificate,input_population,guard_keys)
-    found.feasible && append!(alternatives,guard_alternatives(found.atoms))
-    if isempty(broken) && !isempty(support)
+    # A role contrast was measured on *all* indistinguishable movers in
+    # the original scene. A fit on unique movers alone did not see those
+    # rivals and cannot substitute the empty guard (or a seed-only colour)
+    # for the witnessed role selector.
+    bound_roles=!isnothing(role) && any(terms->role.predicate in terms,alternatives)
+    found.feasible && !(bound_roles && isempty(broken)) &&
+        append!(alternatives,guard_alternatives(found.atoms))
+    if isempty(broken) && !isempty(support) && !bound_roles
         # The unconditional explanation and each evidenced sufficient literal
         # agree at the source. A crossed context can distinguish them later.
         for atom in sort(pool.pool;by=guard_keys)

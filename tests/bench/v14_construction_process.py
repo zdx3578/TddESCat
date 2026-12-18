@@ -705,6 +705,9 @@ def guard_reader(public,events,*,source=None):
                 return None
             return any(c==atom["color"] and c!=base[y][x] and c!=frames[-1][y][x]
                        for f in mids for y,row in enumerate(f) for x,c in enumerate(row))
+        if atom["kind"] == "contrast_dimension":
+            from tests.bench.v21_contrast_dimensions import ground_contrast
+            return ground_contrast(atom, events, raw, before, operand, port)
         if atom["kind"]=="motion_role_boundary":
             index=port or operand["default"]
             support=operand["roles"][index-1]["support"] if index else None

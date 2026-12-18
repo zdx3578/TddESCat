@@ -95,6 +95,7 @@ end
 include("OrderRelations.jl")
 include("OrderDomains.jl")
 include("OrderPrograms.jl")
+include("LocalRefinements.jl")
 
 function dimension_order(a::OrderValue,b::OrderValue,mode=:default;mapping=nothing,use=:recall)
     use in a.definition.uses && use in b.definition.uses || return order_proof(unknown_truth,:unsupported_use)

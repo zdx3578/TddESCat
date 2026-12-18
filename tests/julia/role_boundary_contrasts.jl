@@ -93,7 +93,7 @@ end
     agenda = TC.RelationAgenda()
     function entry(id,frames,a,b="")
         obs = TC.PublicObservation("fixture","pointer",frames,"NOT_FINISHED",0,2,a,[2,6],false)
-        (;observation=obs,event=Dict("event_id"=>id,"before_ref"=>b))
+        (;observation=obs,event=Dict("event_id"=>id,"before_ref"=>b,"response_blob"=>TC.content_hash(codeunits(TC.JSON.json(obs.frames)))))
     end
     function draw!(frame,p,c)
         x,y = p

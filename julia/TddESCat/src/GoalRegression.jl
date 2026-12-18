@@ -9,7 +9,7 @@ function projection_history_width(feature)
 end
 
 function goal_history_width(knowledge)
-    width = maximum((atom isa HistorySuffix ? length(atom.actions) : atom isa RecentAction ? 1 : 0
+    width = maximum((guard_history_width(atom)
         for model in Iterators.flatten((knowledge.active,values(knowledge.observed_conditions)))
         for term in model.condition.atoms for atom in guard_leaves(term));init=1)
     return maximum((projection_history_width(row.feature) for scope in values(knowledge.projections.scopes)

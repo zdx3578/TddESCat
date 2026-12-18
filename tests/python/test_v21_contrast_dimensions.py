@@ -1,0 +1,63 @@
+import unittest
+from copy import deepcopy
+
+from scripts.v14_public_validation import semantic_digest
+from tests.bench.v21_contrast_dimensions import ground_contrast, read_contrast
+
+
+def guard(op="entry_count", shift=(1, 0), member=4, width=1, minimum=1, positive=True):
+    code = dict(op=op, shift=list(shift), width=width, minimum=minimum, positive=positive, member=member)
+    temporal = op == "command_count"
+    definition = dict(name="contrast_" + semantic_digest(code), role="history" if temporal else "support",
+                      unit="command" if temporal else "pixel", version=1, comparison="implies",
+                      program=code, clock="command", frame="episode" if temporal else "subject",
+                      phase="before", uses=["experiment", "plan", "predict", "verify"])
+    return dict(kind="contrast_dimension", definition=definition)
+
+
+class Contrast(unittest.TestCase):
+    def test_public_boundary_and_origin(self):
+        frame = [[1, 1, 4], [1, 1, 0], [0, 0, 0]]
+        cells = [[x, y, 1] for x in range(2) for y in range(2)]
+
+        def read(*args, **kwargs):
+            return read_contrast(guard(*args, **kwargs), frame, cells, [])
+
+        self.assertIs(read(), True)
+        self.assertIs(read(minimum=2), False)
+        self.assertIs(read(member=1), False)
+        self.assertIs(read(shift=(-1, 0)), None)
+        self.assertIs(read("first_contact", width=2), True)
+        self.assertIs(read("first_contact", width=2, member=2), None)
+        frame[0][0] = 3
+        with self.assertRaises(ValueError):
+            read()
+
+    def test_scope_and_semantic_identity(self):
+        for field, value in (("phase", "after"), ("frame", "other"), ("unit", "command"),
+                             ("uses", ["predict"]), ("version", True), ("name", "else")):
+            atom = deepcopy(guard())
+            atom["definition"][field] = value
+            with self.assertRaises(ValueError):
+                read_contrast(atom, None, None, [])
+        for atom in (guard("first_contact", shift=(2, 0)), guard(shift=(0, 0)),
+                     guard("command_count", shift=(0, 0), member=7), guard(width=False)):
+            with self.assertRaises(ValueError):
+                read_contrast(atom, None, None, [])
+
+    def test_history_must_end_at_the_frozen_predecessor(self):
+        atom = guard("command_count", shift=(0, 0), member=2, width=2)
+        events = {i: dict(before_ref=i - 1, action=dict(id=i)) for i in (0, 1, 2, 3)}
+        levels = [0, 0, 0, 0]
+
+        def read():
+            return ground_contrast(atom, events, lambda i: {"levels_completed": levels[i]}, 2, None, None)
+
+        self.assertIs(read(), True)
+        levels[2] = 1
+        self.assertIsNone(read())
+        levels[2] = 0
+        events[1]["action"]["id"] = 7
+        self.assertIsNone(read())
+        events[1]["action"]["id"] = 0
+        self.assertIsNone(read())

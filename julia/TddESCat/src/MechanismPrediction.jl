@@ -1651,7 +1651,7 @@ function recovery_reads(rec, model)
     for p in model.condition.atoms, atom in guard_leaves(p)
         atom isa RoleBoundary && append!(own_sources,atom.reads)
     end
-    count = maximum((atom isa HistorySuffix ? length(atom.actions) : atom isa RecentAction ? 1 : 0
+    count = maximum((guard_history_width(atom)
         for p in model.condition.atoms for atom in guard_leaves(p));init=0)
     recent = min(count,length(rec.confirmed_refs))
     tail = @view rec.confirmed_refs[end-recent+1:end]

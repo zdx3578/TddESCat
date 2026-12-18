@@ -246,7 +246,7 @@ function bound_effect_condition_truth(atoms,roles,default,frame,history;transien
     return uncertain ? unknown_truth : proven
 end
 
-function effect_predicate_pool(rule,rows,chosen,support,limits;components=nothing,guard_keys=GuardKeys())
+function effect_predicate_pool(rule,rows,chosen,support,limits;components=nothing,guard_keys=GuardKeys(),actions=nothing)
     slots = findall(e->e.family in (:translation,:selection,:pigment,:count,:measurement),rule.effects)
     # Frame and history predicates still apply if all ports are numeric.
     isempty(slots) && push!(slots,1)
@@ -262,6 +262,12 @@ function effect_predicate_pool(rule,rows,chosen,support,limits;components=nothin
         generated = predicate_pool(rows,effect.template,delta;bindings,relative_support=support,observed_deltas,components,guard_keys,
             context_radii=get(limits,:context_radii,(1,2,4)),allow_full_frame=get(limits,:allow_full_frame,true),
             history_lengths=get(limits,:history_lengths,(1,)))
+        if !isnothing(actions) && !isempty(support) && any(r->r.verdict==disproven,chosen)
+            discover_contrasts!(rule,rows,chosen,actions,slot,limits) do p,proof
+                candidate=slot==default || p.op==:command_count ? p : EffectPortPredicate(slot,p)
+                pool[guard_keys(candidate)]=candidate
+            end
+        end
         complete &= generated.complete
         for atom in generated.pool
             candidate = slot != default && atom isa Union{RelativeComponentColor,DestinationColor} ?
