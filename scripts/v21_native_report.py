@@ -12,6 +12,7 @@ from scripts.v14_public_windows import original_launch_identity
 from scripts.v19_count_demand_audit import audit as count_audit
 from scripts.v20_target_audit import audit as target_audit, load, require
 from scripts.v21_queries import audit
+from scripts.v21_effect_programs import dispatch_images
 from tests.bench.check_real_public import public_scorecard_win
 
 
@@ -80,7 +81,15 @@ class VisibleContrasts:
 
 
 def observations(rows):
-    return dict(visual=Counter(r["visual"] for r in rows), contrasts=Counter(r["contrast"]["kind"] for r in rows),
+    programs = [item for r in rows for item in r.get("set_images", ())]
+    images = dict(trials=len(programs), actions=sum(bool(r.get("set_images")) for r in rows),
+                  definitions=len({r["key"] for r in programs}),
+                  bindings=len({(r["key"], r["signature"]) for r in programs}),
+                  by_status=Counter(r["status"] for r in programs),
+                  claimed=sum(r["pixels"] for r in programs),
+                  matched=sum(r.get("matched", 0) for r in programs),
+                  residual_pixels=totals(programs, "residual_pixels"))
+    return dict(set_image_trials=images, visual=Counter(r["visual"] for r in rows), contrasts=Counter(r["contrast"]["kind"] for r in rows),
                 residuals=totals(rows, "residuals"),
                 effects=totals(rows, "effects"), producers=sum(r["producer"] for r in rows))
 
@@ -222,6 +231,7 @@ def summarize(public, *, diagnostic=None):
         details = dict(event=key, action=action, primary=primary["reason"], control=primary["control"],
                        before=event["before_ref"], boundary=receipt_boundary(event, prior, response),
                        visual=visual_response(event, prior, response), contrast=contrast,
+                       set_images=dispatch_images(public, decision, check, event, prior, response),
                        residuals=Counter(set(feedback.get("unresolved", ()))),
                        producer=feedback.get("producer") is not None,
                        effects=Counter(q["status"] for q in check.get("effect_query_checks", ())),
