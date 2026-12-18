@@ -5588,7 +5588,34 @@ def checked_legacy_contact(contract, row, decision, check, prediction, event, pr
     return "pending", "needs_observation"
 
 
-def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,receipt):
+def spatial_question_identity(identity, contract, decision, *, scoped_control_ranking):
+    """Mirror the ordering of spatial identity components in ActionAgenda."""
+    from tests.bench.v14_computation_process import digest
+
+    use = contract.get("control_use")
+    if scoped_control_ranking and use is not None:
+        definition = use["definition"]
+        scope = digest(definition)
+        probe, target = contract["spatial_probe"], definition["target"]
+        forecast = probe.get("forecast")
+        offers = [p for p in decision["task_arbitration"]["candidates"]
+                  if p["question"] == contract["question"] and p["source"] == "spatial"
+                  and p["action"] == contract["action"] and p["subject"] == contract["subject"]]
+        if (definition["owner"] != "spatial" or definition["action"] != contract["action"]
+                or any(target[k] != probe[k] for k in ("role", "orientations", "binding"))
+                or forecast is None or any(target[k] != forecast[k] for k in ("destination", "orientation"))
+                or use["scope"] != scope or use["question"] != contract["question"]
+                or len(offers) != 1 or (offers[0].get("control_use") or {}).get("scope") != scope):
+            raise ValueError("Spatial question changed its scoped control identity")
+        identity = [identity, scope]
+    continuation = contract.get("visual_continuation")
+    if continuation is not None:
+        step = continuation["next"]
+        identity = [identity, continuation["previous"]["event"], step["before"], step["landing"]]
+    return semantic_digest(["spatial", identity])
+
+
+def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,receipt,*,scoped_control_ranking=False):
     from tests.bench.v14_computation_process import action_key, frame_identity
 
     q=contract["spatial_probe"]
@@ -5618,11 +5645,11 @@ def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,
                                 [len(before),len(before[0])],q["role"]])
         if model is not None and model.get("survey_domain")!=domain:
             raise ValueError("Survey changed the scene or spatial role of its original viewpoint")
-        question=semantic_digest(["spatial",[*subject,domain]])
+        identity=[*subject,domain]
         expected_reason="inspect_unseen_neighborhood"
     else:
         subject=[reason,frontier,scope]
-        question=semantic_digest(["spatial",[*subject,action_key(action)]])
+        identity=[*subject,action_key(action)]
         expected_reason="test_unbound_spatial_action" if forecast is None else "experiment_at_learned_spatial_frontier"
         if reason in ("experiment_on_contact_relation", "learned_visual_contact"):
             if ((decision.get("task_arbitration") or {}).get("spatial_start_version") not in (3, 4) or
@@ -5631,6 +5658,7 @@ def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,
                     or frontier == q["binding"]["point"] or prediction.get("spatial_experiment") != model):
                 raise ValueError("Contact probe lost its original landing or observation contract")
             expected_reason=reason
+    question=spatial_question_identity(identity,contract,decision,scoped_control_ranking=scoped_control_ranking)
     if (contract["source"]!="spatial" or reason!=expected_reason or
             contract["question"]!=question or contract["subject"]!=subject or q["scope"]!=scope or
             q!=row.get("spatial_probe") or q["before_ref"]!=event["before_ref"] or q["action"]!=action or
@@ -5690,7 +5718,7 @@ def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,
     return ("resolved",answer)
 
 
-def checked_stationary_spatial_effects(decision,check,prediction,event,prior,response,receipt,*,enabled):
+def checked_stationary_spatial_effects(decision,check,prediction,event,prior,response,receipt,*,enabled,scoped_control_ranking=False):
     from tests.bench.v14_numeric_process import components
 
     evidence=check.get("evidence") or {}
@@ -5713,7 +5741,8 @@ def checked_stationary_spatial_effects(decision,check,prediction,event,prior,res
         row=rows.get(question)
         if row is None:
             raise ValueError("Stationary evidence lost its original spatial question")
-        checked_spatial_probe(contract,row,decision,prediction,event,prior,response,receipt)
+        checked_spatial_probe(contract,row,decision,prediction,event,prior,response,receipt,
+                              scoped_control_ranking=scoped_control_ranking)
         observed=row["observed"]
         if any(p["binding"]!=q["binding"] for p in observed["phases"]):
             continue
@@ -7535,6 +7564,7 @@ def checked_boundary_base_outputs(contract, decision, declarations, check, predi
 
 
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
+                              scoped_control_ranking=False,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
                               decision_at=None, open_waiting=None, interface_confirmation=None, program_refutation=None,
@@ -7610,7 +7640,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             if not scoped or scoped["receipt"]["question"]!=c["question"]:
                 raise ValueError("Selected control question has no original scoped receipt")
             if c.get("spatial_probe"):
-                checked_spatial_probe(c,row,decision,prediction,event,prior,response,receipt)
+                checked_spatial_probe(c,row,decision,prediction,event,prior,response,receipt,
+                                      scoped_control_ranking=scoped_control_ranking)
             independently_verified=scoped["verified"]
             if c.get("preparation_probe"):
                 from tests.bench.v14_preimage_evidence import checked_preparation
@@ -7719,7 +7750,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             else:
                 expected = ("pending", "no_competing_outcome")
         elif c.get("spatial_probe") and receipt is not None and prediction is not None:
-            expected = checked_spatial_probe(c,row,decision,prediction,event,prior,response,receipt)
+            expected = checked_spatial_probe(c,row,decision,prediction,event,prior,response,receipt,
+                                             scoped_control_ranking=scoped_control_ranking)
         elif visual_answer is not None:
             expected = visual_answer
         elif (source == "spatial" and c["reason"] == "experiment_on_contact_relation" and
@@ -13390,7 +13422,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if typed_control_validations and not check.get("question_settlement"):
                 raise ValueError("Typed effect control validation lost its question settlement")
             checked_stationary_spatial_effects(decision,check,prediction,event,prior,response,receipt,
-                enabled=stationary_spatial_version==1 and not closure_session["frozen"])
+                enabled=stationary_spatial_version==1 and not closure_session["frozen"],
+                scoped_control_ranking=scoped_control_ranking)
             effect_reads=None
             if effect_dependencies == 1 and not closure_session["frozen"]:
                 checked_effect_read_impacts(event,decision,check,effect_read_origins,
@@ -13602,6 +13635,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                             for p in candidates):
                         raise ValueError("A pending open revision disappeared before the next arbitration")
                 verified_questions = checked_question_outcomes(decision,check,event,prior,response,windows,facts,
+                    scoped_control_ranking=scoped_control_ranking,
                     query_heads=query_heads, query_local=earlier,
                     receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits,
                     prediction=prediction,question_effects=question_effects,circuit_answer=circuit_answer,

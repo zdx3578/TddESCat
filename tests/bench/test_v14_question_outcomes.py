@@ -41,10 +41,10 @@ class QuestionEvidenceTest(unittest.TestCase):
     def test_fresh_round_protects_a_legal_unvisited_command_from_scope_multiplicity(self):
         repeated = [dict(action={"id": 1}, source="endpoint", question=f"effect-{i}",
                          unit="excluded_models", separation=1, comparison_scope=f"scope-{i}",
-                         unvisited=False)
+                         unvisited=False, control=False)
                     for i in range(4)]
         unvisited = dict(action={"id": 2}, source="base", question="unvisited",
-                         unit="public_coverage", comparison_scope="coverage", unvisited=True)
+                         unit="public_coverage", comparison_scope="coverage", unvisited=True, control=False)
         offers = repeated + [unvisited]
         ready = {offer["question"] for offer in offers}
         self.assertEqual(frozen_offer_ranking(offers, ready, 1)[0], repeated[0])
