@@ -27,10 +27,16 @@ def check_manifest(manifest):
 
 
 def window_counts(rows):
+    service = [p for r in rows for p in r["service"]]
+    require(len(service) == sum(r["proposals"] for r in rows), "Incomplete proposal history")
     return dict(actions=len(rows), patterns=Counter(r["pattern"] for r in rows),
-                proposals=sum(r["proposals"] for r in rows), selected=sum(r["selected"] for r in rows),
+                proposals=len(service), selected=sum(r["selected"] for r in rows),
                 served=sum(r["served"] for r in rows),
-                offered_actions=Counter(a["id"] for r in rows for a in r["offered"]),
+                offered_actions=Counter(p["action"]["id"] for p in service),
+                candidate_ready=sum(p["ready"] for p in service),
+                in_round=sum(p["in_round"] for p in service),
+                reopened=sum(p["reopened"] for p in service),
+                reopened_in_round=sum(p["in_round"] and p["reopened"] for p in service),
                 dispatched_actions=Counter(r["action"]["id"] for r in rows),
                 primary_when_unserved=Counter(r["primary"] for r in rows if r["proposals"] and not r["served"]),
                 game_over_steps=[r["step"] for r in rows if r["state"] == "GAME_OVER"],
@@ -86,7 +92,7 @@ def intervention(row, queries, isolated):
     return dict(step=row["step"], event=row["event"], action=action, pattern=category["status"],
                 isolated_dispatch=raw is not None,
                 state=row["receipt"]["public"]["after"]["state"],
-                primary=item.get("primary"), offered=item.get("offered", []), served=item.get("served", 0),
+                primary=item.get("primary"), service=item.get("service", []), served=item.get("served", 0),
                 changes=[a["change"] for a in item.get("attempts", ())],
                 proposals=item.get("proposals", 0), selected=item.get("selected", 0),
                 changed=item.get("changed", False), without=item.get("without"),

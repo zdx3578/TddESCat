@@ -196,7 +196,7 @@ def matches_effect(probe, effect):
     return False
 
 
-def verify_batch(decision, check, event, prior, response, heads=None, local=None):
+def verify_batch(decision, check, event, prior, response, heads=None, local=None, *, service=None):
     batch = decision["query_batch"]
     before, action = event["before_ref"], event["action"]
     require(decision["unified_cognition_version"] == 1 and event["completion"] == "confirmed"
@@ -270,8 +270,11 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
     for remove in (False, True):
         eligible = [p for p in offered if not remove or p["reason"] != "probe_blocked_query"]
         questions = {p["question"] for p in eligible}
+        in_round = ranking & questions or questions
+        if not remove:
+            actual_round = in_round
         winner, _, _ = frozen_offer_ranking(
-            eligible, ranking & questions or questions, arbitration["service_index"], priority=priority & questions,
+            eligible, in_round, arbitration["service_index"], priority=priority & questions,
             compatible=arbitration.get("service_vote_version") == 1, arbitration=arbitration)
         claimed = batch["without"] if remove else arbitration["choice"]
         require(all(winner[k] == claimed[k] for k in ("question", "action")),
@@ -305,6 +308,10 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
         reopened = [key for key in p["requests"] if attempts[key]["pending_since"] and any(
             b["readers"] and b["action"] == p["action"] for b in attempts[key]["bindings"])]
         require(subject["reopened"] == reopened, "Experiment took another question's turn")
+        if service is not None:
+            service.append(dict(question=question, action=p["action"], ready=offer["ready"],
+                                in_round=offer["ready"] and question in actual_round, reopened=bool(reopened),
+                                served=p["served"], selected=p["selected"]))
         if not p["served"]:
             continue
         c = contracts[question]
@@ -385,7 +392,8 @@ def audit(public, *, prefix=None):
                 previous, prior = ref, response
                 continue
             check_protocol(session, decision)
-            statuses = verify_batch(decision, check, event, prior, response, heads, local)
+            service = [] if prefix is not None else None
+            statuses = verify_batch(decision, check, event, prior, response, heads, local, service=service)
             batch = decision["query_batch"]
             for q in check["question_settlement"]["questions"]:
                 if q["question"] in statuses:
@@ -400,8 +408,7 @@ def audit(public, *, prefix=None):
                               answers=check["query_results"], levels=response["levels_completed"]))
             if prefix is not None:
                 arbitration = decision["query_arbitration"] if batch["transfer"] else decision["task_arbitration"]
-                trace[-1].update(primary=arbitration["choice"]["reason"],
-                                 offered=[p["action"] for p in batch["proposals"]],
+                trace[-1].update(primary=arbitration["choice"]["reason"], service=service,
                                  served=sum(p["served"] for p in batch["proposals"]))
         local.add(ref)
         previous, prior = ref, response

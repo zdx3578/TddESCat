@@ -25,9 +25,10 @@ class PublicProgress(unittest.TestCase):
 
     def test_frontier_does_not_close_the_tail_or_extend_a_short_game(self):
         unit = dict(pattern="initial", blockers=[], answers=[], selected=0, changed=False, proposals=0, levels=0,
-                    served=0, offered=[], action=dict(id=1), changes=[], state="NOT_FINISHED")
+                    served=0, service=[], action=dict(id=1), changes=[], state="NOT_FINISHED")
         later = dict(unit, pattern="refined", blockers=["missing", "missing"], answers=["separated"],
-                     selected=1, changed=True, proposals=2, levels=1, served=1, offered=[dict(id=1), dict(id=2)])
+                     selected=1, changed=True, proposals=2, levels=1, served=1,
+                     service=[dict(action=dict(id=i), ready=True, in_round=i==1, reopened=i==2) for i in (1, 2)])
         short = split_windows([unit]*299)
         self.assertFalse(short["reached_300"])
         self.assertFalse(short["windows"][-1]["complete"])
@@ -44,7 +45,8 @@ class PublicProgress(unittest.TestCase):
     def test_reset_comparison_and_unserved_proposals(self):
         def click(i, x):
             return dict(step=i, pattern="new_input", blockers=[], answers=[], selected=0, changed=False,
-                        proposals=1, offered=[dict(id=2)], served=0, action=dict(id=6, x=x, y=3),
+                        proposals=1, service=[dict(action=dict(id=2), ready=True, in_round=False, reopened=True)],
+                        served=0, action=dict(id=6, x=x, y=3),
                         primary="probe_visible_object", changes=["inputs_changed"], levels=0, state="NOT_FINISHED")
 
         a = [click(1, 1), dict(click(2, 2), state="GAME_OVER")]
@@ -58,6 +60,12 @@ class PublicProgress(unittest.TestCase):
         self.assertEqual(second["primary_when_unserved"], {"probe_visible_object": 2})
         self.assertEqual(second["offered_actions"], {2: 2})
         self.assertEqual(second["dispatched_actions"], {6: 2})
+        self.assertEqual(second["candidate_ready"], 2)
+        self.assertEqual(second["in_round"], 0)
+        self.assertEqual(second["reopened"], 2)
+        self.assertEqual(second["reopened_in_round"], 0)
+        with self.assertRaisesRegex(ValueError, "proposal history"):
+            split_windows([dict(b[0], service=[])])
         self.assertEqual(empty["actions"], 0)
         self.assertIsNone(empty["first"])
         self.assertIsNone(empty["same_command_prefix"])
