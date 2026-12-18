@@ -230,7 +230,9 @@ function reuse_cover_template(templates,clauses,sources)
                                                      deletion,unresolved=eltype(sources)[]))
 end
 
-function discover_cover_method(traces)
+# Both readers owe the full fit and transport. Only the template reader
+# requests a second serialization and reified lower templates.
+function fit_cover_method(traces)
     missing=(;status=:insufficient_sources,programs=NamedTuple[])
     Set(t.family for t in traces)==Set(("numeric_guard","count_decoder")) || return missing
     seen=Set{String}()
@@ -254,6 +256,13 @@ function discover_cover_method(traces)
     transport=extend_generators(local_answers,[lowerable],paths)
     transport.status==:extended || return (;status=:no_verified_lowering,programs,sources,transport)
     method=(;version=1,programs=intersect(programs,lowerable),sources)
+    return (;status=:generated,programs,method,identities,evidence,transport)
+end
+
+function discover_cover_method(traces)
+    fit=fit_cover_method(traces)
+    fit.status==:generated || return fit
+    (;programs,method,identities,evidence,transport)=fit
     return (;status=:generated,programs,method,definition=response_digest(method),
         lower=[solver_template(t,id,e.deletion) for (t,id,e) in zip(traces,identities,evidence)],transport)
 end

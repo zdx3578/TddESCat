@@ -55,14 +55,27 @@ function verified_count_projection(rows,proof)
     proof.status in (:covered,:no_conflict) && isempty(proof.unresolved) || return false
     cols=proof.selected
     issorted(cols) && allunique(cols) && all(k->k in 1:2,cols) || return false
-    getproperty.(proof.deletion,:column)==cols || return false
+    length(proof.deletion)==length(cols) || return false
     for r in proof.requirements
         i,j=r.source
-        1<=i<j<=length(rows) && rows[i][3:4]==rows[j][3:4] &&
-            r.columns==findall(k->rows[i][k]!=rows[j][k],1:2) || return false
+        1<=i<j<=length(rows) && rows[i][3:4]==rows[j][3:4] || return false
+        # Match the ordered, exact distinction without allocating a set
+        # per source pair. Repeated and reordered clauses retain their ids.
+        n=0
+        for column in 1:2
+            rows[i][column]==rows[j][column] && continue
+            n+=1
+            n<=length(r.columns) && r.columns[n]==column || return false
+        end
+        n==length(r.columns) || return false
     end
-    all(d->any(r->d.source==r.source && intersect(cols,r.columns)==[d.column],proof.requirements),
-        proof.deletion) || return false
+    for (d,k) in zip(proof.deletion,cols)
+        d.column==k && any(r->d.source==r.source && k in r.columns &&
+            (length(cols)==1 || length(r.columns)==1),proof.requirements) || return false
+    end
+    # If both coordinates are retained, decoding is literally projection
+    # of the full key. A reduced key must still reconstruct *all* rows.
+    length(cols)==2 && rows isa Vector{NTuple{4,Int}} && return true
     seen=Dict{NTuple{4,Int},NTuple{2,Int}}()
     for (x,y,a,b) in rows
         point=(x,y)

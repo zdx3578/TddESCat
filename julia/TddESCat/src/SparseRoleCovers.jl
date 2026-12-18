@@ -84,6 +84,7 @@ function role_wire(io,v::String)
     write(io,':',v)
 end
 role_wire(io,s::Symbol)=role_wire(io,String(s))
+role_wire(io,v::Bool)=write(io,v ? 't' : 'f')
 function role_wire(io,v::Union{Tuple,AbstractVector})
     write(io,'[')
     for x in v
@@ -108,12 +109,47 @@ function role_digest(v)
     return native_content_hash(take!(io))
 end
 
-# A distinction proof is a function of the ordered clauses alone. Their
-# elements are logical port numbers. Values of different ports never need
-# to be compared. Repeated rows matter because a deletion cites one of them.
-function role_template(proof)
-    return RoleCountTemplate(proof.status,proof.selected,[r.columns for r in proof.requirements],
-        [(d.column,d.source) for d in proof.deletion])
+# The key already contains every finite clause. On a cold lookup use it
+# directly, retaining duplicates in the original order for deletion checks.
+# Numeric bit order alone would not match guard_clause_less.
+function packed_role_template(matrix::UInt128)
+    masks=UInt16[]
+    while !iszero(matrix)
+        row=UInt16(matrix & typemax(UInt16))
+        iszero(row) && error("Empty packed distinction")
+        push!(masks,row)
+        matrix>>=16
+    end
+    function earlier(a,b)
+        x,y=count_ones(a),count_ones(b)
+        x==y || return x<y
+        diff=a⊻b
+        return !iszero(a & diff & -diff)
+    end
+    keep=zero(UInt16)
+    for row in sort(masks;lt=earlier)
+        iszero(row & keep) && (keep |= row & -row)
+    end
+    # Reverse deletion in physical column order. The lowest surviving bit
+    # in any private row is sufficient only when no other chosen bit occurs.
+    bits=keep
+    while !iszero(bits)
+        bit=UInt16(1)<<(15-leading_zeros(bits))
+        bits &= ~bit
+        reduced=keep & ~bit
+        all(row->!iszero(row & reduced),masks) && (keep=reduced)
+    end
+    columns(mask)=Int[k for k in 1:16 if !iszero(mask & (UInt16(1)<<(k-1)))]
+    selected=columns(keep)
+    deletion=Tuple{Int,Int}[]
+    for k in selected
+        bit=UInt16(1)<<(k-1)
+        i=findfirst(row->(row & keep)==bit,masks)
+        isnothing(i) && error("Missing packed deletion witness")
+        push!(deletion,(k,i))
+    end
+    all(row->!iszero(row & keep),masks) || error("Incomplete packed distinction")
+    return RoleCountTemplate(isempty(masks) ? :no_conflict : :covered,selected,columns.(masks),deletion)
 end
 
 # A lookup may need several rounds of refinement. Keep the next choice
@@ -145,10 +181,10 @@ function solve_distinction_cover(memory,clauses,sources)
         matrix |= UInt128(mask)<<(16*(i-1))
     end
     if length(clauses)<=3 && iszero(matrix & ~UInt128(0x000300030003))
-        code=ntuple(i->UInt8((matrix>>(16*(i-1))) & 3),3)
+        code=(UInt8(matrix & 3),UInt8((matrix>>16) & 3),UInt8((matrix>>32) & 3))
         template=get(memory.templates,code,nothing)
         if isnothing(template)
-            template=role_template(minimal_distinction_cover(clauses))
+            template=packed_role_template(matrix)
             memory.templates[code]=template
         elseif !isempty(clauses)
             memory.rebound+=1
@@ -157,7 +193,7 @@ function solve_distinction_cover(memory,clauses,sources)
         template=get(memory.covers,matrix,nothing)
         if isnothing(template)
             length(memory.covers)<64 || return minimal_distinction_cover(clauses;sources)
-            template=role_template(minimal_distinction_cover(clauses))
+            template=packed_role_template(matrix)
             memory.covers[matrix]=template
         else
             memory.rebound+=1
@@ -181,8 +217,8 @@ end
 # Never reuse sampled values, row indexes, or the previous phase's witnesses.
 function role_count_template(memory,code)
     function create()
-        rows=[findall(k->!iszero(mask & (1<<(k-1))),1:2) for mask in code if !iszero(mask)]
-        return role_template(minimal_distinction_cover(rows))
+        matrix=UInt128(code[1]) | (UInt128(code[2])<<16) | (UInt128(code[3])<<32)
+        return packed_role_template(matrix)
     end
     isnothing(memory) && return create()
     template=get(memory.templates,code,nothing)
@@ -235,6 +271,19 @@ function sparse_count_cover(rows,rule,memory,ports=(1,2))
     end
 end
 
+# Preserve exactly the count input wire, including row order, repeats
+# and both source references. Stream it once without copying the table.
+function receipt_input_digest(rows,event,before)
+    hint=2+length(rows)*(96+ncodeunits(event)+ncodeunits(before))
+    io=IOBuffer(sizehint=hint)
+    write(io,'[')
+    for (x,y,a,b) in rows
+        role_wire(io,(;event,before,context=(a,b),inputs=(;x,y),answer=(x,y)))
+    end
+    write(io,']')
+    return native_content_hash(take!(io))
+end
+
 # Lower only the verified representative-to-current-row projection. The
 # finite proof and its digest are identical to the generic interpreter.
 function receipt_role_projection(source,rows,groups,event,before)
@@ -242,7 +291,7 @@ function receipt_role_projection(source,rows,groups,event,before)
     (;proof,work)=sparse_count_cover(rows,rule,role_memory())
     refs=sort!(unique([event,before]))
     origins=[groups[r] for r in refs]
-    input=role_digest([(;event,before,context=(a,b),inputs=(;x,y),answer=(x,y)) for (x,y,a,b) in rows])
+    input=receipt_input_digest(rows,event,before)
     material=(;method=source.definition,call,paths=[["x"],["y"]],cover=proof,reads=refs,
         groups=sort!(unique(origins)),origins,input)
     return (;proof,definition=role_digest(material),work)

@@ -66,7 +66,7 @@ function derive_role_cover(traces,groups;withdrawn=())
         append!(reads,refs)
     end
     isdisjoint(withdrawn,reads) && isdisjoint(withdrawn,used) || return (;status=:withdrawn)
-    learned=discover_cover_method(traces)
+    learned=fit_cover_method(traces)
     learned.status==:generated && length(learned.method.programs)==1 || return (;status=:unproved)
     isdisjoint(withdrawn,learned.method.sources) || return (;status=:withdrawn)
     law=only(learned.method.programs)
@@ -80,7 +80,7 @@ function derive_role_cover(traces,groups;withdrawn=())
         for (b,call) in zip(bindings,calls)) || return (;status=:unproved)
     sort!(unique!(reads))
     method=(;version=1,unified.body,unified.parameters,bindings,calls,
-        sources=getproperty.(learned.lower,:source),reads,origins=[groups[r] for r in reads],groups=sort!(collect(used)))
+        sources=learned.identities,reads,origins=[groups[r] for r in reads],groups=sort!(collect(used)))
     return (;status=:generated,method,definition=role_digest(method))
 end
 

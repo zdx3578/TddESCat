@@ -15,6 +15,19 @@ end
 policy_representative!(prior::Dict{Tuple,Int},values,chosen,j)=
     get!(prior,Tuple(values[i] for i in chosen),j)
 
+# For these ordinary observations the JSON round trip only lowers tuples,
+# field names and symbols. role_wire already performs exactly those steps.
+# Keep the existing reader for custom encodings, floats and other atom types.
+projection_wire_safe(::Union{Nothing,Bool,Int,UInt8,Symbol})=true
+projection_wire_safe(s::String)=isvalid(s)
+projection_wire_safe(v::Union{Tuple,NamedTuple,Vector,BitVector})=all(projection_wire_safe,v)
+projection_wire_safe(v::Dict{String})=all(isvalid,keys(v)) && all(projection_wire_safe,values(v))
+projection_wire_safe(v)=false
+
+function projection_digest(value)
+    return projection_wire_safe(value) ? role_digest(value) : response_digest(value)
+end
+
 # Work is counted in visited rows and feature positions. Above this local
 # allowance we keep every column and let the original solver proceed.
 function policy_projection(samples,definitions,operands;limit=length(samples)*max(2*length(definitions)+1,4))
@@ -22,7 +35,7 @@ function policy_projection(samples,definitions,operands;limit=length(samples)*ma
     full=collect(1:width)
     length(operands)==n || throw(DimensionMismatch("One source per policy row"))
     strict_integer(limit) && limit>=0 || throw(ArgumentError("Invalid projection work limit"))
-    input=response_digest((;definitions,samples,operands))
+    input=projection_digest((;definitions,samples,operands))
     cuts=Vector{Int}[]
     sources=Tuple{Int,Int}[]
     work=0
@@ -89,7 +102,7 @@ function policy_synthesis_request(solve,names,samples,definitions,operands)
             scope["operation"]=="synthesize_guard" || error("Wrong policy solver operation")
             return scope["input_digest"]
         end
-        return response_digest(matrix)
+        return projection_digest(matrix)
     end
     original=request_digest(result,request)
     retry=retry_request=nothing
