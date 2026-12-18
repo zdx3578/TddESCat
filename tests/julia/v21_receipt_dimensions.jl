@@ -22,7 +22,13 @@ using Test,TddESCat
         action=current.observation.action
         contract=T.freeze_receipt_dimensions(agenda,prior.event["event_id"],T.relation_context(prior.observation),action)
         out=T.observed_effects(prior,current)
-        result=T.settle_receipt_dimensions(contract,out.pattern,action)
+        record=Dict{String,Any}("receipt_dimensions"=>contract,"query_batch"=>(;transfer=false))
+        choice=(;action,source=:relation,question="receipt",control=false)
+        dispatch=T.receipt_dispatch_inputs(record,"frozen",contract.before,nothing,choice)
+        @test dispatch.decision_record["receipt_dimensions"]===contract
+        view=T.receipt_endpoint_view(out.pattern;track_readers=true)
+        result=T.settle_receipt_dimensions(dispatch.decision_record["receipt_dimensions"],out.pattern,action;endpoint_view=view)
+        @test result==T.settle_receipt_dimensions(contract,out.pattern,action)
         T.observe_relations!(agenda,prior,current,out,nothing,NamedTuple[],nothing)
         push!(rows,(;contract,result,current.event))
     end
