@@ -5,9 +5,69 @@ from scripts.v14_public_prefix import continuous_history
 from scripts.v14_public_validation import semantic_digest
 
 
+def gap_program(definition, code):
+    def pigment(operand):
+        if (not isinstance(operand, dict) or set(operand) != {"op", "exclude", "pigment"}
+                or operand["op"] != "minimum_l1" or operand["exclude"] != "support"
+                or type(operand["pigment"]) is not int or not 0 <= operand["pigment"] <= 15):
+            raise ValueError("Invalid public distance operand")
+        return operand["pigment"]
+
+    if (set(code) != {"op", "input", "minimum", "positive"} or type(code["minimum"]) is not int
+            or type(code["positive"]) is not bool or not isinstance(code["input"], dict)):
+        raise ValueError("Invalid support distance cut")
+    node = code["input"]
+    if node.get("op") == "subtract":
+        if set(node) != {"op", "left", "right"} or pigment(node["left"]) >= pigment(node["right"]):
+            raise ValueError("Incompatible distance roles")
+    else:
+        pigment(node)
+        if code["minimum"] <= 1:
+            raise ValueError("Trivial distance cut")
+    expected = dict(name="contrast_" + semantic_digest(code), role="support", unit="pixel",
+                    version=1, comparison="implies", program=code, clock="command", frame="subject",
+                    phase="before", uses=["experiment", "plan", "predict", "verify"])
+    if type(definition.get("version")) is not int or definition != expected:
+        raise ValueError("Distance scope or identity changed")
+    return code
+
+
+def gap_value(code, frame, cells):
+    # Expand the visible boundary breadth-first, independently of the
+    # solver's distance transform. Never read any post-intervention support.
+    node = code["input"]
+    pair = node["op"] == "subtract"
+    left = node["left"]["pigment"] if pair else node["pigment"]
+    right = node["right"]["pigment"] if pair else None
+    wanted = {left, right} if pair else {left}
+    frontier, seen = set(cells), set(cells)
+    distances = {}
+    depth = 0
+    while frontier and wanted:
+        depth += 1
+        new = set()
+        for x, y in frontier:
+            for u, v in ((x-1, y), (x+1, y), (x, y-1), (x, y+1)):
+                if (u, v) in seen or not (0 <= v < len(frame) and 0 <= u < len(frame[v])):
+                    continue
+                seen.add((u, v))
+                new.add((u, v))
+                c = frame[v][u]
+                if c in wanted:
+                    distances[c] = depth
+                    wanted.remove(c)
+        frontier = new
+    if wanted:
+        return None
+    reading = distances[left] - (distances[right] if pair else 0)
+    return (reading >= code["minimum"]) == code["positive"]
+
+
 def contrast_program(atom):
     definition = atom["definition"]
     code = definition["program"]
+    if code.get("op") == "gap_threshold":
+        return gap_program(definition, code)
     if set(code) != {"op", "shift", "width", "member", "minimum", "positive"}:
         raise ValueError("Incomplete contrast program")
     op = code["op"]
@@ -39,7 +99,7 @@ def contrast_program(atom):
 
 def read_contrast(atom, frame, support, history):
     code = contrast_program(atom)
-    member, width = code["member"], code["width"]
+    member, width = code.get("member"), code.get("width")
     if code["op"] == "command_count":
         suffix = history[-width:]
         if len(suffix) != width or any(type(a) is not int or not 1 <= a <= 6 for a in suffix):
@@ -52,6 +112,8 @@ def read_contrast(atom, frame, support, history):
                  if 0 <= y < len(frame) and 0 <= x < len(frame[y]) and frame[y][x] == c}
         if len(cells) != len(support):
             raise ValueError("Unbound or repeated public support")
+        if code["op"] == "gap_threshold":
+            return gap_value(code, frame, cells)
         dx, dy = code["shift"]
         if code["op"] in ("landing_offsets", "corridor_offsets"):
             transverse = [p[1 if dx else 0] for p in cells]

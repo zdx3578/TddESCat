@@ -12,7 +12,7 @@ const COGNITIVE_TYPES = let
     for name in split("""
         KnowledgeAccess RelationProductFrontier RelationExecution RelationConstructionFrontier RelationConstructionBank PendingBaseImage PublicObservation Window PixelSource FrameRegions ReceiptRegions ReceiptPattern ReceiptWindow MotionExample MotionBinding
         MotionParameter MotionPredicate ComponentColor RelativeComponentColor DestinationColor TransientColor
-        RecentAction HistorySuffix ContrastGuard GuardSearch GuardFrontier CompetingGuards RoleBoundary EffectPortPredicate
+        RecentAction HistorySuffix ContrastGuard GapGuard GuardSearch GuardFrontier CompetingGuards RoleBoundary EffectPortPredicate
         RelationPredicate PublicEffects LocalEffect CountDomain MeterContext MeterBinding MeterFace
         EffectModel FramePatch ClickBinding JointMechanism ActiveMechanism OnlineKnowledge PublicTrial
         JointTrialAssessment ProjectionTrial ProjectionScope ProjectionMemory EffectConfirmationGroup FrozenReceiptClaims SharedReceiptClaims

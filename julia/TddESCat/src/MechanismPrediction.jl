@@ -889,7 +889,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                     any(terms) do t
                         t isa EffectPortPredicate && return t.port!=p.slot
                         spatial=t isa Union{RelativeComponentColor,DestinationColor} ||
-                            t isa ContrastGuard && t.op!=:command_count
+                            t isa Union{ContrastGuard,GapGuard} && t.op!=:command_count
                         spatial && default!=p.slot
                     end && continue
                 end

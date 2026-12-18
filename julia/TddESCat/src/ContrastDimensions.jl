@@ -2,6 +2,7 @@
 # A hypothetical displacement is a spatial parameter, never a claim that a
 # moving object traversed an intermediate cell or that a colour blocks it.
 include("SupportOpenings.jl")
+include("GapDimensions.jl")
 
 struct ContrastGuard <: MotionPredicate
     op::Symbol
@@ -158,7 +159,7 @@ function discover_contrasts!(emit,rule,rows,chosen,actions,slot,limits)
             local_order_proof(diagram,"measure","cut").truth==proven &&
                 local_order_proof(diagram,"subject","cut").truth==disproven || return
             proof=local_order_proof(diagram,"cut","outcome")
-            if length(known)==length(samples) && p.op in (:entry_count,:first_contact)
+            if length(known)==length(samples)
                 classes=Dict{Tuple{Int,Bool},Int}()
                 for i in eachindex(partition)
                     partition[i]=get!(classes,(partition[i],answers[i]),length(classes)+1)
@@ -227,5 +228,6 @@ function discover_contrasts!(emit,rule,rows,chosen,actions,slot,limits)
                 contrast_cuts!(accept,:command_count,(0,0),width,id,counts,positive)
             end
         end
+        gap_contrasts!(accept,samples,cells,positive,partition)
     end
 end

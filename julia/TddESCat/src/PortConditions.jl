@@ -54,7 +54,7 @@ function fit_port_conditions!(pool,rule,rows,chosen,actions,limits,test,guard_ke
                 function relevant(atom)
                     atom isa EffectPortPredicate && return atom.port==slot
                     if atom isa Union{RelativeComponentColor,DestinationColor} ||
-                            atom isa ContrastGuard && atom.op!=:command_count
+                            atom isa Union{ContrastGuard,GapGuard} && atom.op!=:command_count
                         return slot==default
                     end
                     return true
