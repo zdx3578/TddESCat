@@ -26,6 +26,9 @@ def verify_partition_syntax(parts):
     if not parts or any(len(p) != 5 or len(p[2]) != 1 for p in parts):
         raise ValueError("Incomplete partition expression")
     _, output, (term,), _, _ = parts[0]
+    if term["kind"] == "group_translation":
+        from scripts.v21_group_translation import verify_translation_syntax
+        return verify_translation_syntax(parts)
     if (term["kind"] != "relative_partition" or [p[0] for p in parts] != term["palette"]
             or any(new != output or selectors != [term] or total
                    or op != ["copy", -term["dx"], -term["dy"]]

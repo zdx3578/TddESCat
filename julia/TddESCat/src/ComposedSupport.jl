@@ -77,6 +77,10 @@ function residual_image_cells(rule,expected)
     head=first(rule.parts)
     length(head.selectors)==1 || return nothing
     term=only(head.selectors)
+    if term.kind=="group_translation"
+        translation_contract(rule,term) || return nothing
+        return reduce(vcat,[c.cells for c in expected.claims])
+    end
     term.kind=="relative_partition" && Tuple(p.input_color for p in rule.parts)==term.palette || return nothing
     all(p->p.query_color==head.query_color && p.selectors==head.selectors &&
         p.operation==head.operation && !p.total,rule.parts) || return nothing

@@ -3825,7 +3825,13 @@ def support_condition_ports(rule, frame, scene):
     for term in rule["selectors"]:
         kind = term["kind"]
         dx, dy = term["dx"], term["dy"]
-        if kind in ("relative_image", "relative_partition"):
+        if kind == "group_translation":
+            from scripts.v21_group_translation import translated_partition
+            if rule["total"] or len(rule["selectors"]) != 1:
+                raise ValueError("Invalid group translation selector")
+            selected.update(translated_partition(term, frame, rule["input_color"], rule["query_color"],
+                                                 rule["operation"], forms, semantic_digest))
+        elif kind in ("relative_image", "relative_partition"):
             if (rule["total"] or list(rule["operation"]) != ["copy", -dx, -dy]
                     or len(rule["selectors"]) != 1):
                 raise ValueError("Relative support lost its inverse color read")
@@ -3869,7 +3875,7 @@ def independent_support_condition_ports(domain, frame, scene, signature=None):
     joint = domain["rule_type"] == "JointSupportTransform"
     rule = domain["rule"]
     parts = rule["parts"] if joint else [rule]
-    if any(term["kind"] == "relative_partition" for part in parts for term in part["selectors"]):
+    if any(term["kind"] in ("relative_partition", "group_translation") for part in parts for term in part["selectors"]):
         from scripts.v21_partition_image import verify_partition_syntax
         verify_partition_syntax([[part[k] for k in ("input_color", "query_color", "selectors", "operation", "total")]
                                  for part in parts])

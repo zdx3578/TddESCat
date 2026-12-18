@@ -58,7 +58,12 @@ def rows(frame,action,syntax,profile):
     selected=set()
     for term in selectors:
         kind=term["kind"]
-        if kind in ("relative_image","relative_partition"):
+        if kind=="group_translation":
+            from scripts.v21_group_translation import translated_partition
+            verify(len(selectors)==1,"Multiple group translation selectors")
+            forms=[(frame[y][x],g,None,geom(g)) for g in all_groups.values() for x,y in [next(iter(g))]]
+            selected.update(translated_partition(term,frame,old,new,list(op),forms,digest))
+        elif kind in ("relative_image","relative_partition"):
             dx,dy=term["dx"],term["dy"]
             verify(list(op)==["copy",-dx,-dy] and len(selectors)==1,
                    "Relative support lost its inverse color read")

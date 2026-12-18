@@ -367,6 +367,8 @@ function support_selection(rule,view,origin)
             atom = relative_support_image(view,rule,term)
         elseif term.kind=="relative_partition"
             atom = partition_image(view,rule,term)
+        elseif term.kind=="group_translation"
+            atom = translation_atom(view,rule,term)
         elseif term.kind=="coordinate"
             x,y = origin .+ (term.dx,term.dy)
             checkbounds(Bool,view.frame,y+1,x+1) && view.frame[y+1,x+1]==rule.input_color &&
@@ -657,6 +659,7 @@ struct JointSupportTransform <: EndpointTransform
 end
 
 include("ComposedSupport.jl")
+include("GroupTranslation.jl")
 
 function endpoint_input(rule::JointSupportTransform,view,origin)
     inputs = [endpoint_input(p,view,origin) for p in rule.parts]

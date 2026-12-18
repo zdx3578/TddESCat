@@ -80,6 +80,7 @@ function synthesize_effect_programs(before::EndpointView,after::EndpointView,
     end
     unique!(support_syntax,rules)
     compositions=synthesize_partition_images(before,after,changes,pending)
+    synthesize_group_translations!(compositions,before,after,pending)
     return (;rules,compositions,uncovered=pending,aligned=true)
 end
 
