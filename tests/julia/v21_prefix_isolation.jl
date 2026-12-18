@@ -7,6 +7,7 @@ using Test, TddESCat
     schedule=T.ExperimentSchedule()
     record(history,id,event;cell=nothing)=T.record_experiment_prefix!(schedule,0,menu,history,action(id),event;cell)
     mixed(history;cell=nothing)=T.mixed_prefix_experiments(schedule,0,menu,history;cell)
+    record([0],5,"empty-after-reset")
     record([0,6,7],5,"invalid-history")
     record([0,6],7,"invalid-baseline")
     @test isempty(schedule.prefixes)
@@ -18,6 +19,8 @@ using Test, TddESCat
     @test all(p->!hasproperty(p,:obligation) || p.obligation.baseline==action(5),offers)
     isolated=only(T.scheduled_experiments(schedule,[(;action=action(7))],menu,"before";history=[0,6],level=0))
     @test isolated.action==action(7) && !hasproperty(isolated,:obligation)
+    @test isnothing(T.experiment_prefix_key(0,menu,[0]))
+    @test T.experiment_prefix_key(0,menu,[0,4])==T.experiment_prefix_key(0,menu,[4])
     @test T.experiment_prefix_key(0,menu,[6,7,4])==T.experiment_prefix_key(0,menu,[1,7,4])
     @test T.experiment_prefix_key(0,menu,[6,7,4])!=T.experiment_prefix_key(0,menu,[6,4])
     @test T.experiment_prefix_key(0,menu,[6,7,4,5])==T.experiment_prefix_key(0,menu,[4,5])
@@ -41,9 +44,9 @@ using Test, TddESCat
         @test isnothing(result["prefix_obligation"]) && result["action"]==action(7)
         # Two independent occurrences of one new input after the barrier
         # allow the prefix [4], without reusing the earlier [7,4].
-        function emit(id,ref,previous)
+        function emit(id,ref,previous;level=0)
             response=(;game_id="game",guid="episode",frame=[[[2,0],[0,0]]],state="NOT_FINISHED",
-                levels_completed=0,win_levels=1,available_actions=menu,action_input=(;id))
+                levels_completed=level,win_levels=2,available_actions=menu,action_input=(;id))
             blob=T.write_blob(store,T.JSON.json(Vector{UInt8},response))
             event=merge(served(id,ref,previous),Dict("completion"=>"confirmed","response_blob"=>blob,
                 "version_refs"=>Dict("game"=>"game"),"intervention_group"=>"episode"))
@@ -56,6 +59,13 @@ using Test, TddESCat
         emit(7,"d","c")
         latest=emit(4,"e","d")
         reply=emit(1,"f","e")
+        emit(4,"change","f";level=1)
+        emit(5,"next","change";level=1)
+        emit(0,"reset","next")
+        emit(4,"restart","reset")
+        @test isempty(T.primitive_experiment_history(store,"change").reads)
+        @test T.primitive_experiment_history(store,"next").reads==["next"]
+        @test T.primitive_experiment_history(store,"restart").reads==["restart"]
         @test T.primitive_experiment_history(store,"d")==(;value=(),reads=String[])
         @test T.primitive_experiment_history(store,"e")==(;value=(4,),reads=["e"])
         @test_throws ErrorException T.check_prefix_sources(store,"e",["c","e"])
@@ -73,7 +83,7 @@ using Test, TddESCat
         readback(q)=T.prefix_response_readings(store,[(;public_query=q,action=offer.action,question="pair")],pattern)
         @test readback(query)["pair"].same_public_input
         @test_throws ErrorException readback(merge(query,(;current_history=["d","e"])))
-        for change in ((;prefix=(7,4)),(;baseline=action(7)),(;prefix_history_version=1))
+        for change in ((;prefix=(0,4)),(;prefix=(7,4)),(;baseline=action(7)),(;prefix_history_version=1))
             bad=merge(offer,(;obligation=merge(offer.obligation,change)))
             @test_throws ErrorException freeze(bad)
             @test_throws ErrorException T.record_experiment_service!(schedule,store,experiment(bad),reply.event)

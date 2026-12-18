@@ -1,6 +1,7 @@
 """Re-read learned preconditions from public pixels and settled predecessors."""
 from math import gcd
 
+from scripts.v14_public_prefix import continuous_history
 from scripts.v14_public_validation import semantic_digest
 
 
@@ -80,20 +81,36 @@ def read_contrast(atom, frame, support, history):
     return (reading >= code["minimum"]) == code["positive"]
 
 
-def ground_contrast(atom, events, raw, before, operand, port):
+def episode_commands(events, raw, before, width):
+    """A short, disconnected or isolated suffix is unreadable, including for a negative guard."""
+    cursor = before
+    history = []
+    seen = set()
+    while len(history) < width:
+        if cursor not in events or cursor in seen:
+            return None
+        seen.add(cursor)
+        row = events[cursor]
+        command = row.get("action", {}).get("id")
+        prev = row.get("before_ref")
+        if (type(command) is not int or not 1 <= command <= 6 or prev not in events or prev in seen
+                or row.get("completion") != "confirmed" or events[prev].get("completion") != "confirmed"
+                or row.get("event_id") != cursor or events[prev].get("event_id") != prev):
+            return None
+        if not continuous_history(row, raw(prev), raw(cursor)):
+            return None
+        history.append(command)
+        cursor = prev
+    return history[::-1] if history else None
+
+
+def ground_contrast(atom, events, raw, before, operand, port, *, current=None):
     code = contrast_program(atom)
     if code["op"] == "command_count":
-        cursor = before
-        history = []
-        while len(history) < code["width"]:
-            command = events[cursor]["action"]["id"]
-            prev = events[cursor].get("before_ref")
-            if (not 1 <= command <= 6 or prev not in events
-                    or raw(cursor)["levels_completed"] != raw(prev)["levels_completed"]):
-                return None
-            history.append(command)
-            cursor = prev
-        return read_contrast(atom, None, None, history[::-1])
+        if current is not None and (type(current) is not int or not 1 <= current <= 6):
+            return None
+        history = episode_commands(events, raw, before, code["width"])
+        return None if history is None else read_contrast(atom, None, None, history)
     if operand is None:
         return None
     slot = port or operand["default"]

@@ -5,7 +5,7 @@ using Test
 module ConfirmationCore
 using SHA
 import JSON
-import TddESCat: confirmation_response, frame_key, receipt_query_boundary, query_window
+import TddESCat: confirmation_response, frame_key, receipt_query_boundary, query_window, append_command_history!
 include(joinpath(@__DIR__, "../../julia/TddESCat/src/RunStore.jl"))
 include(joinpath(@__DIR__, "../../julia/TddESCat/src/ActionConfirmation.jl"))
 

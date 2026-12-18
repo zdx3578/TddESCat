@@ -396,7 +396,7 @@ function recover_effect_confirmations!(store,entries)
                 end
             end
         end
-        push!(history,action["id"])
+        append_command_history!(history,previous,entry)
         previous = entry
     end
     if !isnothing(state.pending)

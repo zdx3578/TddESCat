@@ -662,6 +662,8 @@ def guard_reader(public,events,*,source=None):
     from scripts.v14_public_validation import (read_open_effect_value, transition_condition_effect, transition_condition_history,
         transition_condition_scene, transition_condition_truth)
 
+    from tests.bench.v21_contrast_dimensions import episode_commands, ground_contrast
+
     source=source or public
     @lru_cache(maxsize=160)
     def raw(eid):
@@ -696,7 +698,10 @@ def guard_reader(public,events,*,source=None):
             branches=[[ground(q,eid,operand,port) for q in terms] for terms in atom["alternatives"]]
             votes=[False if False in values else True if all(x is True for x in values) else None for values in branches]
             return votes[0] if votes and all(x is votes[0] for x in votes) else None
+        current=events[eid]["action"]["id"]
         if atom["kind"]=="previous_response_transient_color":
+            if type(current) is not int or not 1 <= current <= 6 or not episode_commands(events,raw,before,1):
+                return None
             frames=raw(before)["frame"]
             predecessor=events[before].get("before_ref")
             base=raw(predecessor)["frame"][-1] if predecessor in events else frames[0]
@@ -706,8 +711,7 @@ def guard_reader(public,events,*,source=None):
             return any(c==atom["color"] and c!=base[y][x] and c!=frames[-1][y][x]
                        for f in mids for y,row in enumerate(f) for x,c in enumerate(row))
         if atom["kind"] == "contrast_dimension":
-            from tests.bench.v21_contrast_dimensions import ground_contrast
-            return ground_contrast(atom, events, raw, before, operand, port)
+            return ground_contrast(atom, events, raw, before, operand, port, current=current)
         if atom["kind"]=="motion_role_boundary":
             index=port or operand["default"]
             support=operand["roles"][index-1]["support"] if index else None
@@ -744,15 +748,11 @@ def guard_reader(public,events,*,source=None):
             return all(frame[y][x]==atom["color"] for x,y in entering)
         if atom["kind"] in ("previous_public_action","public_action_suffix"):
             expected=atom["actions"] if "actions" in atom else [atom["id"]]
-            history=[]
-            cursor=before
-            while cursor in events and len(history)<len(expected):
-                c=events[cursor]
-                if not c["action"]["id"] or c["before_ref"] not in events or raw(cursor)["levels_completed"]!=raw(c["before_ref"])["levels_completed"]:
-                    return None
-                history.append(c["action"]["id"])
-                cursor=c["before_ref"]
-            return list(reversed(history))==expected if len(history)==len(expected) else None
+            if (type(current) is not int or not 1 <= current <= 6 or
+                    any(type(i) is not int or not 1 <= i <= 6 for i in expected)):
+                return None
+            history=episode_commands(events,raw,before,len(expected))
+            return None if history is None else history==expected
         if atom["kind"]=="component_color":
             at=tuple(atom["position"])
             owner,parts,_=actual_parts(before)

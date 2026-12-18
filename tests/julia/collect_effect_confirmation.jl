@@ -6,7 +6,8 @@ import TddESCat as ProductionConfirmation
 module TddESCat
     using SHA
     import JSON
-    import Main.ProductionConfirmation: frame_key,confirmation_response,content_hash
+    import Main.ProductionConfirmation: frame_key,confirmation_response,content_hash,append_command_history!,
+        check_decision_blobs,parse_json,execution_stage!,receipt_query_boundary,query_window
     const written = Dict{String,Any}()
     json_value(value::NamedTuple) = Dict(string(key)=>json_value(item) for (key,item) in pairs(value))
     json_value(value::AbstractDict) = Dict(string(key)=>json_value(item) for (key,item) in value)
@@ -16,7 +17,7 @@ module TddESCat
     store_path(store,parts...) = joinpath(store,parts...)
     function atomic_json(path,value)
         mkpath(dirname(path))
-        touch(path)
+        write(path,JSON.json(value))
         written[path] = json_value(value)
     end
     read_json(path) = deepcopy(written[path])
@@ -28,6 +29,20 @@ module TddESCat
             term.args[1].head == :call && first(term.args[1].args) == :records
     end)
     Core.eval(@__MODULE__,records_function)
+    # Use the real recorded-dispatch checks against the fixture transport.
+    online = Meta.parseall(read(joinpath(@__DIR__,"..","..","julia","TddESCat","src","OnlineSession.jl"),String))
+    function dispatch_method(term)
+        term isa Expr || return nothing
+        if term.head==:function
+            call=term.args[1]
+            return call isa Expr && call.head==:call && first(call.args)==:dispatch_recorded_action! ? term : nothing
+        end
+        for argument in term.args
+            result=dispatch_method(argument)
+            isnothing(result) || return result
+        end
+    end
+    Core.eval(@__MODULE__,dispatch_method(online))
     command_id(sequence) = "c" * lpad(sequence,9,'0')
     include(joinpath(@__DIR__,"..","..","julia","TddESCat","src","ActionConfirmation.jl"))
 
@@ -45,7 +60,9 @@ module TddESCat
         unknown_at::Union{Nothing,Int}
     end
     public_budget_available(rec) = length(rec.calls) < rec.limit
-    function submit_action!(rec,id;x=nothing,y=nothing,prediction=nothing)
+    function submit_action!(rec,id;x=nothing,y=nothing,prediction=nothing,decision_sha256)
+        recorded=store_path(rec.store,"decisions",command_id(rec.next_sequence)*".json")
+        content_hash(read(recorded))==decision_sha256 || error("Fixture lost the frozen dispatch")
         action = id == 6 ? Dict("id"=>id,"x"=>x,"y"=>y) : Dict("id"=>id)
         push!(rec.calls,action)
         sequence = rec.next_sequence
@@ -180,4 +197,16 @@ end
     @test group(limited)["reason"] == "public_action_limit"
     TddESCat.recover_effect_confirmations!(limited.store,limited.entries)
     @test group(limited)["reason"] == "public_action_limit"
+end
+
+@testset "换关后的确认历史在采集和恢复时同样从空开始" begin
+    rec = collected(;limit=3) do step,action,before
+        public_observation(action;value=step,level=1)
+    end
+    @test group(rec)["reason"] == "level_changed"
+    report()=TddESCat.read_json(TddESCat.store_path(rec.store,"effect-confirmations","event-2.json"))
+    histories()=getindex.(report()["observations"],"history")
+    @test histories()==[Int[],[rec.calls[2]["id"]]]
+    TddESCat.recover_effect_confirmations!(rec.store,rec.entries)
+    @test histories()==[Int[],[rec.calls[2]["id"]]]
 end

@@ -248,7 +248,7 @@ function explore!(rec)
         end
         after = dispatched.resulting
         feedback = TddESCat.observe_effect_confirmation!(confirmations,entry,after,action;selected=confirmation,history)
-        push!(history,id)
+        TddESCat.append_command_history!(history,entry,after)
         TddESCat.persist_effect_confirmation!(rec.store,feedback)
         TddESCat.atomic_json(TddESCat.store_path(rec.store,"checks",command * ".json"),
             (;event_ref=rec.before_ref,action=copy(action),repeat_confirmation=feedback))

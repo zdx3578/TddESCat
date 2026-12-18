@@ -600,7 +600,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
                 origin = locate_role(sample.before,spatial)
                 key = (origin,item.action["id"])
                 if haskey(spatial.conditions,key)
-                    evidence = motion_evidence(spatial,origin,item.action["id"],sample.before,last(history);current=true)
+                    evidence = motion_evidence(spatial,origin,item.action["id"],sample.before,obs.action["id"];current=true)
                     motion_revision = (origin,action=item.action["id"],status=evidence.status,
                         reads=evidence.reads,variables=sort!(collect(keys(spatial.conditions[key]));by=repr))
                 end
@@ -1470,7 +1470,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     knowledge.receipt = after_regions
     attempts[action_key(item.action)] = get(attempts,action_key(item.action),0) + 1
-    push!(history,item.action["id"])
+    append_command_history!(history,entry,resulting)
     frozen || push!(pairs,(entry,resulting))
     entry = resulting
     count += 1
@@ -2017,7 +2017,7 @@ function recover_learning!(store, config, repo_root)
             end
             activate_trial_domain!(knowledge,item.observation,limits)
             view = current_view
-            push!(history,action["id"])
+            append_command_history!(history,previous,item)
             previous = item
         end
     else

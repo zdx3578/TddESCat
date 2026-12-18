@@ -122,15 +122,13 @@ prefix_action(id) = id isa Int && 1 <= id <= 5
 function experiment_prefix_key(level,available,history,cell=nothing)
     # ACTION7 is still a legal standalone visit. Its receipt cannot supply a
     # prefix, nor can an empty suffix immediately after that receipt.
-    isempty(history) && return nothing
-    last(history)==7 && return nothing
+    settled_commands(history,1) || return nothing
     if isnothing(cell)
-        suffix = length(history)>1 && history[end-1]!=7 ? (history[end-1],last(history)) : (last(history),)
+        suffix = settled_commands(history,2) ? (history[end-1],last(history)) : (last(history),)
     else
         known=qualified_history_read(cell)
         isnothing(known) && return nothing
-        length(known.value)<=length(history) || return nothing
-        any(==(7),@view history[end-length(known.value)+1:end]) && return nothing
+        settled_commands(history,length(known.value)) || return nothing
         suffix=(known.definition,known.value)
     end
     return (PREFIX_HISTORY_VERSION,level,Tuple(sort(available)),suffix)
@@ -144,13 +142,13 @@ function check_prefix_duty(purpose,action)
     suffix=purpose.prefix
     isempty(suffix) && error("No experiment prefix after an isolated receipt")
     if first(suffix) isa Integer
-        1<=length(suffix)<=2 && all(i->i isa Int && 0<=i<=6,suffix) ||
+        1<=length(suffix)<=2 && all(guard_command,suffix) ||
             error("Isolated action entered an experiment suffix")
     else
         # A typed cell contains either action keys or (key, receipt) pairs.
         all(last(suffix)) do entry
             key=first(entry) isa Tuple ? first(entry) : entry
-            first(key)!=7
+            guard_command(first(key))
         end || error("Isolated action entered a declared experiment history")
     end
     return nothing
@@ -243,14 +241,14 @@ function experiment_entry(store,event)
     return (;event,observation)
 end
 
-function receipt_action_history(read_event,before,width;isolate=false)
+function receipt_action_history(read_event,before,width;eligible=nothing)
     actions=Int[]
     reads=String[]
     for _ in 1:width
         isnothing(before) && break
         row=read_event(before)
         id=row["action"]["id"]
-        isolate && id==7 && break
+        !isnothing(eligible) && !eligible(row) && break
         pushfirst!(actions,id)
         pushfirst!(reads,before)
         id==0 && break
@@ -259,18 +257,25 @@ function receipt_action_history(read_event,before,width;isolate=false)
     return (;value=Tuple(actions),reads)
 end
 
-primitive_experiment_history(store,before) =
-    receipt_action_history(ref->experiment_event(store,ref),before,2;isolate=true)
+function primitive_experiment_history(store,before)
+    function eligible(row)
+        id=row["action"]["id"]
+        guard_command(id) || return false
+        prior=experiment_entry(store,experiment_event(store,row["before_ref"])).observation
+        current=experiment_entry(store,row).observation
+        return receipt_query_boundary(prior,current).history==:continuous
+    end
+    return receipt_action_history(ref->experiment_event(store,ref),before,2;eligible)
+end
 
 function check_prefix_sources(store,before,reads)
     # Even for typed histories walk the receipt chain. A list that omits
     # ACTION7 but resumes behind it is not contiguous.
-    isempty(reads) && experiment_event(store,before)["action"]["id"]==7 &&
-        error("No experiment prefix after an isolated receipt")
+    isempty(reads) && error("No settled experiment prefix")
     for ref in Iterators.reverse(reads)
         ref==before || error("Experiment history skipped a receipt")
         row=experiment_event(store,ref)
-        row["action"]["id"]!=7 || error("Isolated receipt in experiment history")
+        guard_command(row["action"]["id"]) || error("Isolated receipt in experiment history")
         before=row["before_ref"]
     end
 end

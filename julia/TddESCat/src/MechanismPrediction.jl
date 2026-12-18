@@ -57,6 +57,7 @@ end
 function candidate_evaluation(active, before, groups, enclosure, action, history; transients=nothing,meters=(),components=nothing,
                               observed_click=nothing,trained_click=nothing,role_index=nothing,relative_transfer=false,source=nothing,
                               rule=active.rule,numeric_cache=nothing)
+    history=guard_input(history,action["id"])
     binding_guard = isempty(active.condition.atoms) || !active.condition.feasible ? nothing :
         parts -> effect_condition_truth(active.condition.atoms,parts,before,history;transients,source,components,default=default_effect_port(rule.effects))
     role_condition = role_boundary_condition(active.condition)
@@ -839,7 +840,8 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         return queries
     end
     guards=guard_alternatives(active.condition.atoms)
-    probe(g)=effect_guard_predictions(g,parts,frame,history;source,transients,parts=components,default)
+    inputs=guard_input(history,isnothing(action) ? rule.action_id : action["id"])
+    probe(g)=effect_guard_predictions(g,parts,frame,inputs;source,transients,parts=components,default)
     evaluated=forecast=nothing
     started=zero(UInt64)
     if !isnothing(demand) && length(ports)==1 && !partial && only(rule.effects).family==:count
@@ -1613,7 +1615,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 priority = 0
                 reason = "tests_changed_role_selection"
             end
-        elseif isnothing(chosen) && action["id"] == 6 && last(history) == 6
+        elseif isnothing(chosen) && action["id"] == 6 && !isempty(history) && last(history) == 6
             priority += 1
         end
         separation = ranking_disagreement(forecasts;work=shared_work,action,activation,attempts=ledger)

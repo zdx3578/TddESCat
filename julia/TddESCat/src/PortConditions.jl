@@ -95,7 +95,7 @@ function port_forecasts(model,selected,action,frame,view)
         g=study.guard
         usable=!isnothing(g) && g.feasible && g.complete
         truth=if usable && !isnothing(parts[slot])
-            effect_condition_truth(g.atoms,parts,frame,view.history;transients=view.transients,
+            effect_condition_truth(g.atoms,parts,frame,guard_input(view.history,action["id"]);transients=view.transients,
                 source=get(view,:source,nothing),components=get(view,:components,nothing),
                 default=default_effect_port(model.rule.effects))
         else

@@ -91,7 +91,7 @@ evaluate_predicate(p::MotionPredicate,frame,binding,delta,history,parts,transien
 evaluate_predicate(::TransientColor,frame,binding,delta,history) = unknown_truth
 
 function evaluate_predicate(p::TransientColor,frame,binding,delta,history,parts,transients)
-    isnothing(transients) && return unknown_truth
+    (isnothing(transients) || !settled_commands(history,1)) && return unknown_truth
     return p.pigment in transients ? proven : disproven
 end
 
@@ -113,14 +113,14 @@ function evaluate_predicate(p::DestinationColor, frame, binding, delta, history)
 end
 
 function evaluate_predicate(p::RecentAction, frame, binding, delta, history)
-    isempty(history) && return unknown_truth
+    guard_command(p.id) && settled_commands(history,1) || return unknown_truth
     return last(history) == p.id ? proven : disproven
 end
 
 function evaluate_predicate(p::HistorySuffix, frame, binding, delta, history)
     n = length(p.actions)
-    length(history) >= n || return unknown_truth
-    return history[end - n + 1:end] == p.actions ? proven : disproven
+    all(guard_command,p.actions) && settled_commands(history,n) || return unknown_truth
+    return all(i->history[end-n+i]==p.actions[i],1:n) ? proven : disproven
 end
 
 function in_context(shape, binding, radius)
@@ -158,7 +158,7 @@ function predicate_pool(samples, template, delta; max_atoms=nothing, context_rad
                 return (pool=collect(values(predicates)),complete=false)
         end
         for n in history_lengths
-            0 < n <= length(sample.previous_actions) || continue
+            settled_commands(sample.previous_actions,n) || continue
             suffix = sample.previous_actions[end - n + 1:end]
             add!(n==1 ? RecentAction(only(suffix)) : get!(() -> HistorySuffix(suffix),guard_keys.histories,suffix)) ||
                 return (pool=collect(values(predicates)), complete=false)

@@ -276,7 +276,7 @@ end
 
 function program_prepares_contact(knowledge,domain,obs,history,cursor,coordinates,meters,limit,event,baseline;
                                   state_history=nothing,history_agenda=nothing,effect_evidence=(;),guard_source=nothing)
-    limit > 1 || return nothing
+    limit > 1 && !isempty(history) || return nothing
     isnothing(feasible_contact(domain,last(obs.frames),last(history),event)) || return nothing
     required = nothing
     function preserves_domain(_,_,_,frame)
@@ -286,7 +286,7 @@ function program_prepares_contact(knowledge,domain,obs,history,cursor,coordinate
             for (site_point,site) in domain.facts.remaining)
     end
     function reaches(_,after)
-        (isnothing(after.available_actions) || planning_history_open(after.state_history)) && return false
+        (isempty(after.history) || isnothing(after.available_actions) || planning_history_open(after.state_history)) && return false
         candidate = feasible_contact(domain,after.frame,last(after.history),event;after.available_actions)
         isnothing(candidate) && return false
         !isnothing(baseline) && baseline.progress.judgment == :progress && candidate.rank != 0 && return false

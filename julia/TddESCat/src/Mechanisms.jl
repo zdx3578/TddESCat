@@ -2,6 +2,25 @@
 
 const MotionShape = Vector{ColorCell}
 
+# Raw receipts keep their command identity. An ordinary intervention that
+# crosses a level cannot serve as a settled predecessor in either episode.
+function append_command_history!(history,previous,current)
+    id=current.observation.action["id"]
+    if id==0
+        empty!(history)
+    elseif isnothing(previous) || receipt_query_boundary(previous.observation,current.observation).history ∉ (:continuous,:isolated)
+        return empty!(history)
+    end
+    return push!(history,id)
+end
+
+guard_command(id)=id isa Integer && !(id isa Bool) && 1<=id<=6
+guard_input(history,id)=guard_command(id) ? history : ()
+function settled_commands(history,width)
+    width>0 && !isnothing(history) && length(history)>=width || return false
+    return all(i->guard_command(history[i]),length(history)-width+1:length(history))
+end
+
 struct MotionExample
     event_id::String
     before_id::String
@@ -10,6 +29,11 @@ struct MotionExample
     after::Matrix{UInt8}
     previous_actions::Vector{Int}
     previous_transients::Union{Nothing,Set{UInt8}}
+    function MotionExample(event,before_id,action,before,after,history,transients)
+        inputs=guard_command(action) ? history : Int[]
+        new(event,before_id,action,before,after,inputs,
+            settled_commands(inputs,1) ? transients : nothing)
+    end
 end
 
 MotionExample(id,before_id,action,before,after,history) =

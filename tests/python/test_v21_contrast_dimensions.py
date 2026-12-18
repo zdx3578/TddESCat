@@ -66,11 +66,12 @@ class Contrast(unittest.TestCase):
 
     def test_history_must_end_at_the_frozen_predecessor(self):
         atom = guard("command_count", shift=(0, 0), member=2, width=2)
-        events = {i: dict(before_ref=i - 1, action=dict(id=i)) for i in (0, 1, 2, 3)}
+        events = {i: dict(before_ref=i - 1, action=dict(id=i), completion="confirmed", event_id=i) for i in (0, 1, 2, 3)}
         levels = [0, 0, 0, 0]
 
         def read():
-            return ground_contrast(atom, events, lambda i: {"levels_completed": levels[i]}, 2, None, None)
+            return ground_contrast(atom, events, lambda i: dict(levels_completed=levels[i], game_id="g", guid="s",
+                                   state="NOT_FINISHED", frame=[[[0]]]), 2, None, None)
 
         self.assertIs(read(), True)
         levels[2] = 1

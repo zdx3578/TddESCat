@@ -64,6 +64,28 @@ class PrefixIsolation(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "original action history"):
                     checked_prefix_response(*case)
 
+    def test_reset_or_level_change_ends_both_types_of_comparison(self):
+        for typed in (False, True):
+            args = list(fixture(typed=typed))
+            receipt = args[6]
+            receipt("b")[0]["action"]["id"] = 0
+            self.assertEqual(checked_prefix_response(*args)[0], "resolved")
+            receipt("b")[0]["action"]["id"] = 2
+
+            def crossing(ref):
+                row, view = receipt(ref)
+                return row, dict(view, levels_completed=1) if ref == "a" else view
+
+            args[6] = crossing
+            self.assertEqual(checked_prefix_response(*args)[0], "resolved")
+            # With no boundary the extra ordinary input cannot be hidden.
+            args[6] = receipt
+            with self.assertRaisesRegex(ValueError, "original action history"):
+                checked_prefix_response(*args)
+            receipt("c")[0]["action"]["id"] = 0
+            with self.assertRaisesRegex(ValueError, "or reset"):
+                checked_prefix_response(*args)
+
     def test_cannot_select_or_compare_seventh_command(self):
         for kwargs in (dict(baseline=7), dict(chosen=7)):
             with self.assertRaisesRegex(ValueError, "Seventh command"):

@@ -27,7 +27,7 @@ from scripts.check_v13_process import audit_case, check_profile, check_command_b
 from scripts.v14_public_prefix import (
     checked_source_epoch, coverage_triples, expand_effect_verdicts, read_public_check, expand_public_decision, joint_composition_path, live_cognitive_progress, public_blob,
     public_decision_matches, read_public_decision_and_prediction, read_public_file, read_public_prediction, tracks_cognitive_closure,
-    tracks_source_semantics, indexed_transient_questions, receipt_boundary,
+    tracks_source_semantics, indexed_transient_questions, receipt_boundary, continuous_history,
 )
 from scripts.v14_role_binding import checked_role_bindings, checked_shared_role_control, role_outcome
 from scripts.v18_object_stability import (
@@ -6339,8 +6339,8 @@ def checked_prefix_response(contract,row,decision,event,prior,response,receipt,p
         raise ValueError("Prefix comparison changed its original scheduled action or receipt")
 
     isolated=prefix_protocol(decision,q,purpose)
-    if isolated and any(e["action"]["id"]==7 for e in (event,baseline,predecessor,before)):
-        raise ValueError("Seventh command cannot serve an experiment comparison or its immediate prefix")
+    if isolated and any(e["action"]["id"] in (0,7) for e in (event,baseline,predecessor,before)):
+        raise ValueError("Seventh command or reset cannot serve an experiment comparison or its immediate prefix")
     scope=q["history_scope"]
     declared=scope["kind"]=="declared_history"
     if declared:
@@ -6360,7 +6360,8 @@ def checked_prefix_response(contract,row,decision,event,prior,response,receipt,p
             entry,raw=receipt(ref)
             previous=entry["before_ref"]
             action=entry["action"]
-            if isolated and action["id"]==7:
+            if isolated and (action["id"] in (0,7) or previous is None or
+                    not continuous_history(entry,receipt(previous)[1],raw)):
                 break
             if declared and (not action["id"] or previous is None or
                              not transition_condition_continuous(entry,receipt(previous)[1],raw)):
@@ -6379,7 +6380,8 @@ def checked_prefix_response(contract,row,decision,event,prior,response,receipt,p
     source_prefix,source_reads=history(q["baseline_before"])
     current_prefix,current_reads=history(q["before"])
     required={q["baseline_event"],q["baseline_before"],q["before"],*source_reads,*current_reads}
-    if (not source_prefix==q["prefix"]==current_prefix or source_reads!=q["baseline_history"] or
+    if (isolated and (not source_reads or not current_reads) or
+            not source_prefix==q["prefix"]==current_prefix or source_reads!=q["baseline_history"] or
             current_reads!=q["current_history"] or set(q["reads"])!=required or
             not required<=set(prediction["event_reads"])):
         raise ValueError("Prefix comparison changed its original action history or evidence reads")
@@ -13952,8 +13954,13 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             effect_control_evidence.sessions[ref] = effect_control_evidence.session_start
         if effect_choices:
             if action["id"] == 0:
+                effect_choice_history[:] = [0]
+            elif (closure_session.get("prefix_history_version") == 2 and
+                  not continuous_history(event, previous[1], response) and
+                  not (action["id"] == 7 and receipt_boundary(event, previous[1], response) == "continuous")):
                 effect_choice_history.clear()
-            effect_choice_history.append(action["id"])
+            else:
+                effect_choice_history.append(action["id"])
         transitions.append(ref)
         if accounting is not None:
             confirmed_sequences[ref] = event["sequence"]

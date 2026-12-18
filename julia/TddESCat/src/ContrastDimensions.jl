@@ -76,10 +76,8 @@ end
 
 function contrast_measure(p,frame,binding,history)
     if p.op==:command_count
-        length(history)>=p.width || return nothing
-        suffix=@view history[end-p.width+1:end]
-        all(id->1<=id<=6,suffix) || return nothing
-        return count(==(p.member),suffix)
+        settled_commands(history,p.width) || return nothing
+        return count(i->history[i]==p.member,length(history)-p.width+1:length(history))
     end
     cells=contrast_support(frame,binding)
     isnothing(cells) && return nothing
@@ -222,8 +220,8 @@ function discover_contrasts!(emit,rule,rows,chosen,actions,slot,limits)
         # compared. The lag counts preserve multiplicity, unlike suffix sets.
         for width in get(limits,:history_lengths,(1,2,4))
             width>1 || continue
-            history=[length(s.previous_actions)>=width ? last(s.previous_actions,width) : Int[] for s in samples]
-            valid=[!isempty(v) && all(x->1<=x<=6,v) for v in history]
+            valid=[settled_commands(s.previous_actions,width) for s in samples]
+            history=[valid[i] ? last(s.previous_actions,width) : Int[] for (i,s) in enumerate(samples)]
             for id in sort!(unique([x for (i,v) in enumerate(history) if valid[i] for x in v]))
                 counts=[valid[i] ? count(==(id),v) : nothing for (i,v) in enumerate(history)]
                 contrast_cuts!(accept,:command_count,(0,0),width,id,counts,positive)

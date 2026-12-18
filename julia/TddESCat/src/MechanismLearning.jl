@@ -121,14 +121,12 @@ function prior_trials(config)
             push!(ids,ref)
             push!(events,item.event)
             action = item.observation.action
-            if action["id"] == 0
-                empty!(history)
-            else
-                !isnothing(previous) && !isempty(history) || error("Earlier action lacks the reset context")
+            if action["id"] != 0
+                !isnothing(previous) || error("Earlier action lacks the reset context")
                 push!(pairs,(previous,item))
                 push!(trials,PublicTrial(motion_example(previous,item;history),action,observations[ref]))
             end
-            push!(history,action["id"])
+            append_command_history!(history,previous,item)
             previous = item
         end
     end
