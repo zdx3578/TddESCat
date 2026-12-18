@@ -5738,6 +5738,11 @@ def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,
         if type(q["occupation_version"]) is not int or q["occupation_version"] != 1:
             raise ValueError("Invalid spatial occupation contract")
         expected["occupation"] = occupation(q, before, response["frame"], phases, boundary)
+    if "side_forecast" in q:
+        from scripts.v21_spatial_crossing import checked_crossing
+        if forecast is None or "occupation" not in expected:
+            raise ValueError("Spatial crossing lost its endpoint or phase contract")
+        expected["side_forecast"] = checked_crossing(q, before, response, expected)
     answer="spatial_transport_observed"
     if forecast is not None:
         agrees=(final is not None and final["point"]==forecast["destination"] and

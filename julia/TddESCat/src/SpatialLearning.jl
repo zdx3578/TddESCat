@@ -111,6 +111,7 @@ function bind_contact_trial(model,proposal,observation)
 end
 
 include("PhaseOccupation.jl")
+include("SpatialCrossing.jl")
 
 function spatial_probe_contract(model,proposal,observation,before_ref)
     isnothing(proposal) && return nothing
@@ -125,6 +126,8 @@ function spatial_probe_contract(model,proposal,observation,before_ref)
     isnothing(proposal.destination) && return query
     orientation=get(get(proposal,:pose,(;)),:after,nothing)
     forecast=(;proposal.destination,proposal.frontier,orientation,role_reads=copy(model.role_reads))
+    side=crossing_prediction(query,forecast,last(observation.frames))
+    isnothing(side) || (query=merge(query,(side_forecast=side,)))
     if !isnothing(survey_scope)
         survey=proposal.survey
         proposal.reason=="inspect_unseen_neighborhood" && survey.step==forecast.destination &&
@@ -154,6 +157,10 @@ function spatial_probe_answer(query,before,after)
     final=last(phases).binding
     occupation=occupation_program(query,last(before.frames),after.frames,phases,boundary.reason)
     observed=(;boundary=boundary.reason,phases,first_landing,final,occupation)
+    if hasproperty(query,:side_forecast)
+        side=crossing_feedback(query,last(before.frames),after.frames,observed,boundary.history==:continuous)
+        observed=merge(observed,(side_forecast=side,))
+    end
     complete=!isnothing(first_landing) && !isnothing(final)
     forecast=get(query,:forecast,nothing)
     reason=if isnothing(forecast)
