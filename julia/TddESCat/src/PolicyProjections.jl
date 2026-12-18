@@ -1,0 +1,93 @@
+# A projection is local to the frozen policy rows and their requested Boolean
+# answer. It cannot certify another reader, unseen inputs, or a permission.
+# The incidence and every original event remain in the policy, even on success.
+
+# Work is counted in visited rows and feature positions. Above this local
+# allowance we keep every column and let the original solver proceed.
+function policy_projection(samples,definitions,operands;limit=length(samples)*max(2*length(definitions)+1,4))
+    n,width=length(samples),length(definitions)
+    full=collect(1:width)
+    length(operands)==n || throw(DimensionMismatch("One source per policy row"))
+    strict_integer(limit) && limit>=0 || throw(ArgumentError("Invalid projection work limit"))
+    input=response_digest((;definitions,samples,operands))
+    cuts=Vector{Int}[]
+    sources=Tuple{Int,Int}[]
+    work=0
+    function finish(status,cover;pending=nothing)
+        selected=status==:projected ? cover.selected : full
+        return (;version=1,use=:synthesize_guard,domain=:observed_policy_rows,input,n,width,status,
+            selected,deferred=setdiff(full,selected),cover,pending,work,limit)
+    end
+    cover=minimal_distinction_cover(cuts;sources)
+    n>0 && decided_constraint_rows(samples,width) || return finish(:unreadable,cover)
+    # Add only a collision known to survive the current projection. Each
+    # added constraint retains all separating alternatives and both row ids.
+    while true
+        chosen=cover.selected
+        prior=Dict{Tuple,Int}()
+        pair=nothing
+        for (j,s) in pairs(samples)
+            cost=1+length(chosen)
+            work+cost<=limit || return finish(:work_limit,cover;pending=(stage=:partition,row=j))
+            work+=cost
+            key=Tuple(s.features[i] for i in chosen)
+            i=get!(prior,key,j)
+            if samples[i].expected!=s.expected
+                pair=(i,j)
+                break
+            end
+        end
+        isnothing(pair) && return finish(0<length(chosen)<width ? :projected : :unchanged,cover)
+        work+width<=limit || return finish(:work_limit,cover;pending=(stage=:distinction,source=pair))
+        work+=width
+        a,b=pair
+        push!(sources,pair)
+        push!(cuts,Int[k for k in full if samples[a].features[k]!=samples[b].features[k]])
+        cover=minimal_distinction_cover(cuts;sources)
+        cover.status==:unseparated && return finish(:unseparated,cover)
+    end
+end
+
+function projected_guard_request(names,samples,projection)
+    if projection.status!=:projected
+        return (;features=names,samples)
+    end
+    columns=projection.selected
+    return (;features=names[columns],samples=[(;features=s.features[columns],s.expected) for s in samples])
+end
+
+"""Try the proved finite projection before the original grammar.
+
+A worker giving no solution on the narrow grammar does not disprove a
+different expression using other columns. Reopen the full vocabulary before
+reading either held-out answer. Never retry on a failed held-out test.
+"""
+function policy_synthesis_request(solve,names,samples,definitions,operands)
+    projection=policy_projection(samples,definitions,operands)
+    projection.status in (:projected,:unchanged,:work_limit) ||
+        error("Policy projection disagrees with the determined public relation")
+    request=projected_guard_request(names,samples,projection)
+    result=solve(request)
+    function request_digest(reply,matrix)
+        scope=get(reply,:requested_scope,nothing)
+        if !isnothing(scope) && haskey(scope,"input_digest")
+            scope["operation"]=="synthesize_guard" || error("Wrong policy solver operation")
+            return scope["input_digest"]
+        end
+        return response_digest(matrix)
+    end
+    original=request_digest(result,request)
+    retry=retry_request=nothing
+    status=result.value isa AbstractDict ? get(result.value,"status",nothing) : nothing
+    if projection.status==:projected && result.execution_status=="completed" && status in ("unknown","no_solution")
+        retry=Symbol(status)
+        complete=(;features=names,samples)
+        result=solve(complete)
+        retry_request=request_digest(result,complete)
+    end
+    # Keep the exact request, including original feature numbers, recoverable
+    # from the existing incidence without duplicating all Boolean rows.
+    proof=(;projection...,request=original,retry,retry_request)
+    grammar=isnothing(retry) ? request.features : names
+    return (;result,proof,grammar)
+end

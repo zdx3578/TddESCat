@@ -88,9 +88,11 @@ function policy_atom_value(scene,atom)
     return haskey(policy_atom_definitions(scene),semantic_hash(parse_json(JSON.json(atom))))
 end
 
+include("PolicyProjections.jl")
+
 function policy_guard_value(layout,scene)
     proof = get(layout,"determinacy",nothing)
-    if !isnothing(proof) && proof["version"]==2 && !isnothing(proof["history"])
+    if !isnothing(proof) && proof["version"] in (2,3) && !isnothing(proof["history"])
         # Otherwise a novel command aliases the all-false class of the
         # retained one-hot columns, which may carry a definite answer.
         command = policy_command(scene)
@@ -148,7 +150,8 @@ function typed_policy_guard(worker,positives,negatives,snapshot)
     source(e) = (;event=e.event,support=[isnothing(b) ? nothing : b.support for b in e.bindings])
     incidence = grounded ? (;view=certificate,atoms,operands=source.(examples)) : nothing
     initial = constraint_determinacy!(worker,snapshot,samples)
-    proof = Dict{String,Any}("version"=>2,"domain"=>"observed_policy_rows","initial"=>initial,"history"=>nothing,
+    proof = Dict{String,Any}("version"=>3,"domain"=>"observed_policy_rows","initial"=>initial,"history"=>nothing,
+        "projection"=>nothing,
         "refined"=>nothing,"rewrite"=>nothing,"held_out"=>grounded ? source.(held) : nothing)
     function reject(reason;guard=nothing,reads=nothing)
         if grounded && !isnothing(OPERATION_RECEIPTS[])
@@ -178,7 +181,12 @@ function typed_policy_guard(worker,positives,negatives,snapshot)
         return reject(initial.status)
     end
     names = ["atom_" * string(i) for i in eachindex(definitions)]
-    solution = compute_request!(worker,snapshot,"synthesize_guard",(;features=names,samples))
+    operands = grounded ? incidence.operands : collect(eachindex(samples))
+    solved = policy_synthesis_request(names,samples,definitions,operands) do request
+        compute_request!(worker,snapshot,"synthesize_guard",request)
+    end
+    proof["projection"] = solved.proof
+    solution = solved.result
     compute_has_value(solution) || return reject("synthesis_pending")
     solution.value["status"] == "solution" || return reject("no_solution")
     guard = solution.value["guard"]
@@ -190,7 +198,7 @@ function typed_policy_guard(worker,positives,negatives,snapshot)
         foreach(collect_atoms,get(node,"args",[]))
     end
     collect_atoms(guard)
-    issubset(used,names) || error("Guard uses an undeclared observation")
+    issubset(used,solved.grammar) || error("Guard uses an undeclared observation")
     reads = Dict(name=>atom for (name,atom) in zip(names,definitions) if name in used)
     proof["rewrite"] = constraint_guard_rewrite!(worker,snapshot,samples,names,used,guard)
     proof["rewrite"].status=="verified" || return reject(proof["rewrite"].status;guard,reads)

@@ -24,7 +24,7 @@ using Test, TddESCat
         b = symbol((kind="previous_command",value=(1,3,2)))
         c = symbol((kind="previous_command",value=(1,4,5)))
         result=TC.typed_policy_guard(worker,[a,a],[b,b],"inputs")
-        @test result["determinacy"]["version"]==2
+        @test result["determinacy"]["version"]==3
         @test result["determinacy"]["initial"]["status"]=="insufficient"
         @test result["determinacy"]["refined"]["status"]=="determined"
         history=result["determinacy"]["history"]

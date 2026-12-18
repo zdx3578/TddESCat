@@ -67,7 +67,7 @@ def previous_command(observation):
 
 def policy_history_in_scope(proof,command):
     return (not proof or proof["version"]==1 or
-            proof["version"]==2 and (proof["history"] is None or command in proof["history"]["domain"]))
+            proof["version"] in (2,3) and (proof["history"] is None or command in proof["history"]["domain"]))
 
 
 def guard_value(layout,observation,memberships,*,consumed=False):

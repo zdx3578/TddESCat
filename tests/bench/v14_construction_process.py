@@ -208,8 +208,8 @@ def checked_policy_determinacy(public,sequence,cutoff,layout,*,training=None,rej
     from tests.bench.v14_policy_evidence import checked_view_conflict,logic,previous_command
     rec,proof=layout["incidence"],layout["determinacy"]
     version=proof["version"]
-    if (type(version) is not int or version not in (1,2) or proof["domain"]!="observed_policy_rows"
-            or (version==2)!=("history" in proof)):
+    if (type(version) is not int or version not in (1,2,3) or proof["domain"]!="observed_policy_rows"
+            or (version>=2)!=("history" in proof) or (version==3)!=("projection" in proof)):
         raise ValueError("Unsupported policy determination scope")
     train=[op["event"] for op in rec["operands"]]
     held=[op["event"] for op in proof["held_out"]]
@@ -223,6 +223,9 @@ def checked_policy_determinacy(public,sequence,cutoff,layout,*,training=None,rej
     rows,answers,defs=policy_training_columns(rec)
     first,refined,rewrite=proof["initial"],proof["refined"],proof["rewrite"]
     history=proof.get("history")
+    if proof.get("projection") is not None and (
+            first["status"]!="determined" and (refined or {}).get("status")!="determined"):
+        raise ValueError("Projected an unresolved policy")
     if history is not None and first["status"]!="insufficient":
         raise ValueError("Policy expanded its vocabulary without a counterexample")
     if first["status"]=="pending" and rejected=="pending" and refined is rewrite is None:
@@ -234,7 +237,7 @@ def checked_policy_determinacy(public,sequence,cutoff,layout,*,training=None,rej
             if rejected=="unreadable_command" and history is refined is rewrite is None:
                 return
             raise ValueError("A policy command is unreadable")
-        if version==2:
+        if version>=2:
             selected=checked_command_cover(rows,answers,commands,history)
         else:
             selected=None if commands[conflict[0]]==commands[conflict[1]] else sorted(set(map(tuple,commands)))
@@ -254,6 +257,9 @@ def checked_policy_determinacy(public,sequence,cutoff,layout,*,training=None,rej
             raise ValueError("A refined policy still has an observed counterexample")
     elif refined is not None:
         raise ValueError("Policy expanded its vocabulary without a counterexample")
+    if version==3:
+        from scripts.v21_policy_projection import checked_policy_projection
+        grammar=checked_policy_projection(proof["projection"],rows,answers,defs,rec["operands"])
     if rejected in ("no_solution","synthesis_pending") and rewrite is None:
         return
     def reads(node):
@@ -265,7 +271,10 @@ def checked_policy_determinacy(public,sequence,cutoff,layout,*,training=None,rej
         return set().union(*(reads(a) for a in node["args"]))
     names=[f"atom_{i}" for i in range(1,len(defs)+1)]
     vocab=dict(zip(names,defs,strict=True))
-    if layout["atoms"]!={k:vocab[k] for k in reads(layout["guard"])}:
+    used=reads(layout["guard"])
+    if version==3 and not used<=grammar:
+        raise ValueError("Guard used a deferred policy input")
+    if layout["atoms"]!={k:vocab[k] for k in used}:
         raise ValueError("Published guard reads differ from the original policy vocabulary")
     wrong={i for i,(row,y) in enumerate(zip(rows,answers,strict=True),1)
            if logic(layout["guard"],dict(zip(names,row,strict=True))) is not y}

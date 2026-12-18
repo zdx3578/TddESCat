@@ -137,7 +137,12 @@ end
             body = first(branches).body
             @test body["kind"] == "RelationSequence"
             suffix = last(body["children"])
-            atoms = first(suffix["children"])["layout"]["atoms"]
+            layout = first(suffix["children"])["layout"]
+            atoms = layout["atoms"]
+            projection = layout["determinacy"]["projection"]
+            @test projection["domain"]=="observed_policy_rows" && projection["use"]=="synthesize_guard"
+            @test projection["n"]==length(layout["incidence"]["operands"])
+            @test projection["work"]<=projection["limit"]
             @test any(atom->atom["kind"] == "relative_component_color",values(atoms))
             relative = first(atom for atom in values(atoms) if atom["kind"] == "relative_component_color")
             unbound_scene = entries[2].observation
