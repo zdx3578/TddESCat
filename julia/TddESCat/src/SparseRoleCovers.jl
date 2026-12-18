@@ -184,11 +184,19 @@ function role_count_template(memory,code)
         rows=[findall(k->!iszero(mask & (1<<(k-1))),1:2) for mask in code if !iszero(mask)]
         return role_template(minimal_distinction_cover(rows))
     end
-    return isnothing(memory) ? create() : get!(create,memory.templates,code)
+    isnothing(memory) && return create()
+    template=get(memory.templates,code,nothing)
+    if isnothing(template)
+        template=create()
+        memory.templates[code]=template
+    elseif !iszero(first(code))
+        memory.rebound+=1
+    end
+    return template
 end
 
-function sparse_count_cover(rows,rule,memory)
-    seen=Dict{NTuple{4,Int},Int}()
+function sparse_count_cover(rows,rule,memory,ports=(1,2))
+    seen=Dict{eltype(rows),Int}()
     origins=Tuple{Int,Int}[]
     masks=(0x00,0x00,0x00)
     work=0
@@ -197,11 +205,17 @@ function sparse_count_cover(rows,rule,memory)
         columns=template.selected
         collision=nothing
         empty!(seen)
+        keep1,keep2=1 in columns,2 in columns
+        a,b=ports
         for (j,r) in pairs(rows)
             work+=1
-            key=(r[3],r[4],1 in columns ? r[1] : 0,2 in columns ? r[2] : 0)
+            # A constant of the current column's own sort masks an unused
+            # port. The full fixed context stays in the key in physical order.
+            key=ntuple(length(r)) do k
+                (k==a && !keep1 || k==b && !keep2) ? rows[1][k] : r[k]
+            end
             i=get!(seen,key,j)
-            if rows[i][1:2]!=r[1:2]
+            if i!=j && (rows[i][a]!=r[a] || rows[i][b]!=r[b])
                 collision=(i,j)
                 break
             end
@@ -212,7 +226,7 @@ function sparse_count_cover(rows,rule,memory)
         i,j=collision
         mask=0x00
         for k in 1:2
-            compare_ports(rule.op,rows[i][k],rows[j][k]) && (mask |= 0x01<<(k-1))
+            compare_ports(rule.op,rows[i][ports[k]],rows[j][ports[k]]) && (mask |= 0x01<<(k-1))
         end
         !iszero(mask) && length(origins)<3 || error("Unexpected count-key collision")
         push!(origins,collision)

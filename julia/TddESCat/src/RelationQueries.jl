@@ -1165,13 +1165,34 @@ function count_key_collision(rows,key,target)
     return nothing
 end
 
+# A two-port decoder can use the same incremental key search as a
+# receipt when its complete requested answer is exactly those two ports.
+# The remaining physical columns must exactly equal its fixed context.
+function count_pair_binding(rows,ports,memory)
+    physical=(ports[1]+1,ports[2]+1)
+    proof=sparse_count_cover(rows,(;op=:different),memory,physical).proof
+    capture_cover_trace!(:count_decoder,proof) do
+        [[(rows[a][c],rows[b][c]) for c in physical]
+            for r in proof.requirements for (a,b) in (r.source,)]
+    end
+    return (;selected=Tuple(ports[i] for i in proof.selected),proof)
+end
+
 """Separate colliding rows of a concrete relation using only readable columns.
 For a decoder, pairs need separation only when the omitted values disagree.
 Each new clause is an actual failed lookup under the previous cover."""
 function count_key_cover(rows,fixed,available,target)
+    memory=role_memory()
+    if !isnothing(memory) && available isa NTuple{2,Int} && target===available &&
+            fixed isa Tuple{Vararg{Int}} && rows isa Vector && !isempty(rows) &&
+            isconcretetype(eltype(rows)) && eltype(rows)<:Tuple{Vararg{Union{Bool,Int,UInt8,String}}}
+        width=fieldcount(eltype(rows))
+        if width==length(fixed)+2 && all(k->k in available || k in fixed,0:width-1)
+            return count_pair_binding(rows,available,memory)
+        end
+    end
     clauses=BitSet[]
     sources=Tuple{Int,Int}[]
-    memory=role_memory()
     while true
         choice=solve_distinction_cover(memory,clauses,sources)
         choice.status==:unseparated && return nothing

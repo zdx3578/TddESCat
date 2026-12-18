@@ -158,3 +158,34 @@ end
         @test witness.pending===nothing
     end
 end
+
+@testset "双列稀疏读者按当前列序重算，跨类型、上下文和重复行均与通用读法一致" begin
+    T=TddESCat
+    rng=MersenneTwister(6301)
+    memory=T.RoleCoverMemory()
+    function observe(rows,fixed,ports,memo)
+        traces=Dict{Symbol,NamedTuple}()
+        local result=Base.ScopedValues.with(T.ROLE_COVER_MEMORY=>memo,T.DISCOVERY_TRACES=>traces) do
+            T.count_key_cover(rows,fixed,ports,ports)
+        end
+        return (;result,traces)
+    end
+    for n in (0,1,2,8,16,64), _ in 1:6
+        rows=[(rand(rng,Bool),UInt8(rand(rng,1:3)),rand(rng,-1:1),string(rand(rng,0:2))) for _ in 1:n]
+        for (fixed,ports) in (((),(1,0)),((2,),(3,0)),((2,3),(0,1)),
+                ((1,3),(2,0)),((0,2),(3,1)),((3,0),(1,2)),((3,2),(1,0)),
+                ((2,1,3),(1,0)),((2,),(3,3)))
+            @test observe(rows,fixed,ports,memory)==observe(rows,fixed,ports,nothing)
+        end
+    end
+    # The first clause names both alternatives. Subsequent collisions
+    # independently eliminate each singleton and force the joint key.
+    rows=[("a",false),("b",true),("a",true)]
+    result=observe(rows,(),(0,1),memory)
+    @test result==observe(rows,(),(0,1),nothing)
+    @test result.result.selected==(0,1)
+    @test getproperty.(result.result.proof.requirements,:columns)==[[1,2],[2],[1]]
+    @test result.traces[:count_decoder].pairs[2]==[("a","a"),(false,true)]
+    @test observe(rows[1:2],(),(0,1),memory).result.selected==(0,)
+    @test observe(rows,(),(0,1),memory)==result
+end
