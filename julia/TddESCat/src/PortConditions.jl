@@ -1,0 +1,124 @@
+# Joint failure does not say which effect failed. Keep a label only when a
+# measured channel identifies exactly one output on the frozen binding.
+function port_verdicts(parts,assessments)
+    length(parts)>1 || return Truth[]
+    keys=[isnothing(p) ? nothing : scope_key(p) for p in parts]
+    repeated=Set{String}()
+    seen=Set{String}()
+    for k in keys
+        isnothing(k) && continue
+        k in seen && push!(repeated,k)
+        push!(seen,k)
+    end
+    return map(keys) do k
+        answer=isnothing(k) || k in repeated ? "unknown" : get(assessments,k,"unknown")
+        answer=="supported" ? proven : answer=="refuted" ? disproven : unknown_truth
+    end
+end
+
+# Partition by actual command, including pointer coordinates. Share the
+# existing literal evaluation table. Extra cuts observed on a marginal may
+# enter the joint pool, where they still have to pass every joint example.
+function fit_port_conditions!(pool,rule,rows,chosen,actions,limits,test,guard_keys,previous)
+    result=Dict{Tuple{PublicActionKey,Int},NamedTuple}()
+    length(rule.effects)>1 && any(x->!isempty(x.ports),chosen) || return result
+    groups=Dict{PublicActionKey,Vector{Int}}()
+    for (i,key) in pairs(actions)
+        push!(get!(Vector{Int},groups,key),i)
+    end
+    ids=getproperty.(rows,:event_id)
+    default=default_effect_port(rule.effects)
+    seen=Set(guard_keys.(pool))
+    for key in sort!(collect(keys(groups)))
+        group=groups[key]
+        for slot in eachindex(rule.effects)
+            label(i)=get(chosen[i].ports,slot,unknown_truth)
+            support=filter(i->label(i)==proven,group)
+            broken=filter(i->label(i)==disproven,group)
+            unknown=filter(i->label(i)==unknown_truth,group)
+            # A single positive is an observation, not a sufficient condition.
+            guard=if !isempty(support) && !isempty(broken)
+                if any(i->label(i)!=chosen[i].verdict,group)
+                    examples=[(;verdict=label(i),chosen[i].roles) for i in group]
+                    discover_contrasts!(rule,rows[group],examples,actions[group],slot,limits) do p,_
+                        atom=slot==default || p.op==:command_count ? p : EffectPortPredicate(slot,p)
+                        signature=guard_keys(atom)
+                        if signature ∉ seen
+                            push!(seen,signature)
+                            push!(pool,atom)
+                        end
+                    end
+                end
+                # Do not depend on an unrelated effect role just because it
+                # co-occurred on the same receipts.
+                function relevant(atom)
+                    atom isa EffectPortPredicate && return atom.port==slot
+                    if atom isa Union{RelativeComponentColor,DestinationColor} ||
+                            atom isa ContrastGuard && atom.op!=:command_count
+                        return slot==default
+                    end
+                    return true
+                end
+                prior=isnothing(previous) ? nothing : get(previous.port_conditions,(key,slot),nothing)
+                frontier=isnothing(prior) || isnothing(prior.guard) ? nothing : deepcopy(prior.guard.frontier)
+                search_guard_branches(ids,support,broken,filter(relevant,pool),test;
+                    max_atoms=nothing,max_work=get(limits,:guard_work,nothing),local_scopes=true,
+                    frontier,keep_frontier=false,guard_keys,
+                    query_scope=(;rule=rule.id,slot,key))
+            end
+            result[(key,slot)]=(;guard,support=ids[support],refuted=ids[broken],unknown=ids[unknown])
+        end
+    end
+    return result
+end
+
+pending_port_search(model)=any(s->!isnothing(s.guard) && !isnothing(s.guard.frontier),values(model.port_conditions))
+
+function port_versions(model)
+    return [(;key,s.support,s.refuted,s.unknown,definition=isnothing(s.guard) ? nothing :
+        (predicate_record.(s.guard.atoms),s.guard.complete,s.guard.feasible,guard_branch_reads(s.guard)))
+        for key in sort!(collect(keys(model.port_conditions))) for s in (model.port_conditions[key],)]
+end
+
+# This is an experiment on a single role. It cannot unlock a joint control
+# proof or turn lack of support into a prediction of the opposite effect.
+function port_forecasts(model,selected,action,frame,view)
+    studies=hasproperty(model,:port_conditions) ? model.port_conditions : nothing
+    (isnothing(studies) || isempty(studies)) && return NamedTuple[]
+    parts=selected.fragments
+    length(parts)==length(model.rule.effects) || return NamedTuple[]
+    key=action_key(action)
+    records=NamedTuple[]
+    for slot in eachindex(parts)
+        study=get(studies,(key,slot),nothing)
+        isnothing(study) && continue
+        g=study.guard
+        usable=!isnothing(g) && g.feasible && g.complete
+        truth=if usable && !isnothing(parts[slot])
+            effect_condition_truth(g.atoms,parts,frame,view.history;transients=view.transients,
+                source=get(view,:source,nothing),components=get(view,:components,nothing),
+                default=default_effect_port(model.rule.effects))
+        else
+            unknown_truth
+        end
+        branches=usable ? [(;atoms=predicate_record.(terms),witnesses=guard_witnesses(g,terms))
+            for terms in guard_alternatives(g.atoms)] : NamedTuple[]
+        status=isnothing(g) ? "insufficient" : !g.complete ? "pending" : g.feasible ? "fitted" : "conflict"
+        scope=(;rule=model.rule.id,command=key,port=slot,study.support,study.refuted,study.unknown,status,branches)
+        push!(records,(;scope...,version=response_digest(scope),applicable=string(truth)))
+    end
+    return records
+end
+
+function rejected_condition(model,result,action,frame,view)
+    basic=(;version=active_id(model),reads=view.reads(model))
+    records=port_forecasts(model,result,action,frame,view)
+    isempty(records) && return basic
+    reads=copy(basic.reads)
+    for p in records
+        append!(reads,p.support)
+        append!(reads,p.refuted)
+        append!(reads,p.unknown)
+    end
+    return (;basic.version,reads=sort!(unique!(reads)),ports=records)
+end

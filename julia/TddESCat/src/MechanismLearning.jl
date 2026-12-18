@@ -2,7 +2,12 @@ struct JointTrialAssessment
     verdict::Truth
     roles::Vector{NamedTuple}
     meter_scope::Union{Nothing,Tuple}
+    ports::Vector{Truth}
 end
+
+# An intervention may have refuted only the combination. A legacy assessment
+# and a joint-only answer both carry no port labels.
+JointTrialAssessment(verdict,roles,scope)=JointTrialAssessment(verdict,roles,scope,Truth[])
 
 struct PublicTrial
     sample::MotionExample
@@ -21,9 +26,14 @@ struct ActiveMechanism
     counterexamples::Vector{String}
     unknown::Vector{String}
     meter_scopes::Set{Tuple}
+    port_conditions::Dict{Tuple{PublicActionKey,Int},NamedTuple}
 end
 
 ActiveMechanism(rule,condition,refuted,unknown) = ActiveMechanism(rule,condition,refuted,unknown,Set{Tuple}())
+ActiveMechanism(rule,condition,refuted,unknown,scopes) =
+    ActiveMechanism(rule,condition,refuted,unknown,scopes,Dict{Tuple{PublicActionKey,Int},NamedTuple}())
+
+include("PortConditions.jl")
 
 trial_domain(obs) = (obs.game_id,obs.levels_completed,size(last(obs.frames)))
 
@@ -157,7 +167,8 @@ function evaluate_joint_trial(rule, trial;frame_components=nothing,numeric_cache
             effects=trial.effects,groups=after.groups,enclosure=after.enclosure)
         verdict = joint_query_truth(assessed.assessments)
         outside && verdict!=disproven && return nothing
-        return JointTrialAssessment(verdict,effect_role.(evaluation.fragments),measured_scope(evaluation.fragments))
+        labels=port_verdicts(evaluation.fragments,assessed.assessments)
+        return JointTrialAssessment(verdict,effect_role.(evaluation.fragments),measured_scope(evaluation.fragments),labels)
     end
 end
 
@@ -324,6 +335,11 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
     pool = effect_predicate_pool(rule,rows,chosen,support,limits;components,guard_keys,actions)
     test = cached_predicate_values((atom,i)->effect_condition_value(atom,chosen[i].roles,default,rows[i].before,rows[i].previous_actions,
         components[i],rows[i].previous_transients,rows[i].before_id))
+    prior=if length(rule.effects)>1 && !isnothing(get(limits,:guard_work,nothing)) && !isnothing(knowledge)
+        index=findfirst(m->m.rule.id==rule.id,knowledge.active)
+        isnothing(index) ? nothing : knowledge.active[index]
+    end
+    port_conditions=fit_port_conditions!(pool.pool,rule,rows,chosen,actions,limits,test,guard_keys,prior)
     function grounded_roles()
         function role_record(m,role)
             grounding=(;family=String(m.family),m.values,role.delta,
@@ -373,14 +389,14 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
     updated = GuardSearch(feasible ? pack_guards(alternatives,guard_keys) : MotionPredicate[],coverage.common,
         feasible ? ids[broken] : String[],feasible ? setdiff(ids[support],coverage.common) : ids[broken],
         found.complete && pool.complete,feasible,found.visited,found.frontier,coverage.separate)
-    return ActiveMechanism(rule,updated,ids[broken],unknowns,scopes)
+    return ActiveMechanism(rule,updated,ids[broken],unknowns,scopes,port_conditions)
 end
 
 function update_joint_condition(current, rule, trial, trials, limits;knowledge=nothing,frame_components=trial_component_reader())
     if !isnothing(current) && any(e->!isnothing(e.numeric),rule.effects)
         return fit_joint_condition(current.rule,trials,limits;knowledge,frontier=current.condition.frontier,frame_components)
     end
-    if !isnothing(current) && isempty(current.counterexamples) && isempty(current.condition.atoms) &&
+    if length(rule.effects)==1 && !isnothing(current) && isempty(current.counterexamples) && isempty(current.condition.atoms) &&
             current.condition.complete && isempty(role_contrasts(rule,trial;frame_components))
         evaluated = evaluate_joint_trial(rule,trial;frame_components)
         isnothing(evaluated) && return current
@@ -469,8 +485,13 @@ function frozen_knowledge_digest(knowledge)
         for (id,scope) in knowledge.projections.scopes];by=first)
     observed = sort!([(key,active_id(model),model.condition.support,guard_branch_reads(model.condition),model.counterexamples)
         for (key,model) in knowledge.observed_conditions];by=first)
-    return content_hash(JSON.json([interpretations,[trial.sample.event_id for trial in knowledge.trials],
-        programs,policies,depths,projections,observed,construction_release(knowledge.constructions)]))
+    material=Any[interpretations,[trial.sample.event_id for trial in knowledge.trials],
+        programs,policies,depths,projections,observed,construction_release(knowledge.constructions)]
+    ports=[(m.rule.id,port_versions(m)) for m in knowledge.active if !isempty(m.port_conditions)]
+    append!(ports,[(k,port_versions(knowledge.observed_conditions[k]))
+        for k in sort!(collect(keys(knowledge.observed_conditions))) if !isempty(knowledge.observed_conditions[k].port_conditions)])
+    isempty(ports) || push!(material,ports)
+    return content_hash(JSON.json(material))
 end
 
 function archive_trial!(knowledge, trial, limits;deferred_open_rules=(),frame_components=trial_component_reader())
@@ -497,7 +518,8 @@ function archive_trial!(knowledge, trial, limits;deferred_open_rules=(),frame_co
         if !isnothing(current) && rule.id in deferred_open_rules
             push!(updated,current)
             continue
-        elseif !isnothing(current) && !isnothing(current.condition.frontier) && rule.action_id != trial.action["id"]
+        elseif !isnothing(current) && rule.action_id != trial.action["id"] &&
+                (!isnothing(current.condition.frontier) || pending_port_search(current))
             current = fit_joint_condition(rule,knowledge.trials,limits;knowledge,frontier=current.condition.frontier,frame_components)
         elseif isnothing(current) || rule.action_id == trial.action["id"]
             current = update_joint_condition(current,rule,trial,knowledge.trials,limits;knowledge,frame_components)
@@ -1500,7 +1522,7 @@ function activate_relation_publications!(knowledge)
         end
         condition = GuardSearch(atoms,g.support,g.excluded,g.unresolved,
             g.complete,g.feasible,g.visited,g.frontier,local_support)
-        return ActiveMechanism(model.rule,condition,model.counterexamples,model.unknown,model.meter_scopes)
+        return ActiveMechanism(model.rule,condition,model.counterexamples,model.unknown,model.meter_scopes,model.port_conditions)
     end
     map!(activate,knowledge.active,knowledge.active)
     for (key,model) in knowledge.observed_conditions

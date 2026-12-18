@@ -49,7 +49,14 @@ function blocked_effect_plan!(batch,r,evidence,action,obs)
         # Keep the guard, role and expression version local to this port.
         # Do not include the prefix id or the unrelated sibling's lifetime.
         correlation=get(evidence.joint,:revision,nothing)
-        scope=response_digest((;batch.context,action,r.key,r.condition,evidence.rule,
+        condition=r.condition
+        if hasproperty(condition,:ports)
+            p=condition.ports[e.port]
+            p.port==e.port && p.command==evidence.command && p.rule==evidence.rule ||
+                error("Mismatched local condition")
+            condition=(;p.version,p.applicable)
+        end
+        scope=response_digest((;batch.context,action,r.key,condition,evidence.rule,
             evidence.references,e.port,e.signature,e.binding,e.expected,e.branches,e.reads,
             program=get(e,:expression,nothing),revision=get(get(e,:search,(;)),:grammar_revision,nothing),
             correlation,probe))
@@ -169,7 +176,18 @@ function settle_effect_duties(row,b,observations)
             exact[q.port]=reading.value
         end
         verdict==:unread && push!(remaining,i)
-        push!(checks,(;duty=i,reading...,verdict))
+        check=(;duty=i,reading...,verdict)
+        rejection=b.rejections[t.rejection]
+        condition=get(rejection,:condition,nothing)
+        if q.kind==:exact && hasproperty(condition,:ports)
+            p=condition.ports[q.port]
+            # A sufficient predicate is silent when false. A support
+            # observation checks the two footprints, not mover identity.
+            forecast=p.applicable!="proven" ? :abstained :
+                verdict in (:observed,:unread) ? :unknown : verdict
+            check=merge(check,(;forecast,condition_version=p.version))
+        end
+        push!(checks,check)
     end
     information=any(c->c.verdict!=:unread,checks)
     complete=isempty(remaining)

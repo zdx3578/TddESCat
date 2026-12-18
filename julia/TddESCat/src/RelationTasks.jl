@@ -1122,7 +1122,7 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
                     meters,transients=condition_view.transients,role_index,relative_transfer=true,source=get(condition_view,:source,nothing),
                     components=get(condition_view,:components,nothing))
                 assessable_binding(known) || reject(known.reason;result=known,rule=model.rule,
-                    condition=(;version=active_id(model),reads=condition_view.reads(model))) || continue
+                    condition=rejected_condition(model,known,action,frame,condition_view)) || continue
                 # The condition may be shared with another training instance. Bind this
                 # producer's roles as well before attributing that instance's prediction.
                 bound = if model.rule === rule

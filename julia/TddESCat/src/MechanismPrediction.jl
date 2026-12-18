@@ -1653,6 +1653,12 @@ function recovery_reads(rec, model)
     end
     count = maximum((guard_history_width(atom)
         for p in model.condition.atoms for atom in guard_leaves(p));init=0)
+    for study in values(model.port_conditions)
+        isnothing(study.guard) && continue
+        for p in study.guard.atoms, atom in guard_leaves(p)
+            count=max(count,guard_history_width(atom))
+        end
+    end
     recent = min(count,length(rec.confirmed_refs))
     tail = @view rec.confirmed_refs[end-recent+1:end]
     return sort!(unique([rec.before_ref; own_sources; tail]))

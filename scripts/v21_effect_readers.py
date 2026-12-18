@@ -112,6 +112,27 @@ def history_of(prior, context):
     return dict(previous=previous, receipt=digest([context, earlier]))
 
 
+def port_condition(condition, evidence, port):
+    if not condition or "ports" not in condition:
+        return condition
+    require(len(condition["ports"]) == len(evidence["effects"]), "Missing effect condition")
+    row = condition["ports"][port - 1]
+    fields = {k: row[k] for k in ("rule", "command", "port", "support", "refuted", "unknown", "status", "branches")}
+    labels = row["support"] + row["refuted"] + row["unknown"]
+    require(row["rule"] == evidence["rule"] and row["port"] == port and row["command"] == evidence["command"]
+            and len(labels) == len(set(labels)) and set(labels) <= set(condition["reads"])
+            and row["version"] == wire_hash(fields), "Changed effect role, command, witnesses or definition")
+    require(row["status"] in ("pending", "conflict", "insufficient", "fitted")
+            and row["applicable"] in ("unknown_truth", "proven", "disproven")
+            and (row["status"] == "fitted") == bool(row["branches"])
+            and (row["branches"] or row["applicable"] == "unknown_truth"),
+            "Unwitnessed per-effect prediction")
+    for branch in row["branches"]:
+        require(branch["atoms"] and branch["witnesses"] and set(branch["witnesses"]) <= set(row["support"])
+                and row["refuted"], "Changed branch witnesses")
+    return dict(version=row["version"], applicable=row["applicable"])
+
+
 def verify_binding(b, batch, prior, readers, old):
     duties, active, action = [], set(), b["action"]
     history = None
@@ -132,7 +153,8 @@ def verify_binding(b, batch, prior, readers, old):
             if probe is not None:
                 key = wire_hash(dict(before=batch["before"], action=action, probe=probe))
                 require(key in readers and readers[key]["action"] == action, "Missing public reader")
-            scope = wire_hash(dict(context=batch["context"], action=action, key=rejection["key"], condition=condition,
+            local = port_condition(condition, e, effect["port"])
+            scope = wire_hash(dict(context=batch["context"], action=action, key=rejection["key"], condition=local,
                                    rule=e["rule"], references=e["references"], port=effect["port"],
                                    signature=effect["signature"], binding=effect["binding"], expected=effect["expected"],
                                    branches=effect["branches"], reads=effect["reads"], program=effect.get("expression"),
@@ -247,7 +269,14 @@ def settle_effects(row, b, local, status_of):
             remaining.append(i)
         elif q["kind"] == "exact" and not support:
             exact[q["port"]] = reading["value"]
-        checks.append(dict(duty=i, **reading, verdict=verdict))
+        check = dict(duty=i, **reading, verdict=verdict)
+        condition = rejected.get("condition")
+        if q["kind"] == "exact" and condition and "ports" in condition:
+            p = port_condition(condition, rejected["evidence"], port + 1)
+            check.update(condition_version=p["version"], forecast=(
+                "abstained" if p["applicable"] != "proven" else
+                "unknown" if verdict in ("observed", "unread") else verdict))
+        checks.append(check)
     information = any(c["verdict"] != "unread" for c in checks)
     status = ("partial" if information else "unresolved") if remaining else status_of(local, False)
     if not remaining and information and status == "unresolved":

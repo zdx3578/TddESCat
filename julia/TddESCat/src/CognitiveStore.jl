@@ -754,7 +754,9 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
         elseif kind == "struct"
             T = types[entry[2]]
             fields=entry[3]
-            if T===TransitionMemory && length(fields) in (fieldcount(T)-1,fieldcount(T)-2)
+            if T in (ActiveMechanism,JointTrialAssessment) && length(fields)==fieldcount(T)-1
+                T((unpack(v) for v in fields)...)
+            elseif T===TransitionMemory && length(fields) in (fieldcount(T)-1,fieldcount(T)-2)
                 values=Any[unpack(v) for v in fields]
                 length(values)==fieldcount(T)-2 && push!(values,SupportRelationSearch())
                 restore_support_dependencies!(TransitionMemory(values...,DependencyIndex()))
