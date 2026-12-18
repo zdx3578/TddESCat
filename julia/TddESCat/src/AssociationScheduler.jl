@@ -116,16 +116,51 @@ ExperimentSchedule() = ExperimentSchedule(0,1,PublicActionKey[],PublicActionKey[
 concrete_action(key::PublicActionKey) = key[1] == 6 ?
     Dict("id"=>key[1],"x"=>key[2],"y"=>key[3]) : Dict("id"=>key[1])
 
+const PREFIX_HISTORY_VERSION = 2
+prefix_action(id) = id isa Int && 1 <= id <= 5
+
 function experiment_prefix_key(level,available,history,cell=nothing)
-    isnothing(cell) || return (level,Tuple(sort(available)),(cell.definition,cell.value))
-    suffix = Tuple(last(history,min(2,length(history))))
-    return (level,Tuple(sort(available)),suffix)
+    # ACTION7 is still a legal standalone visit. Its receipt cannot supply a
+    # prefix, nor can an empty suffix immediately after that receipt.
+    isempty(history) && return nothing
+    last(history)==7 && return nothing
+    if isnothing(cell)
+        suffix = length(history)>1 && history[end-1]!=7 ? (history[end-1],last(history)) : (last(history),)
+    else
+        known=qualified_history_read(cell)
+        isnothing(known) && return nothing
+        length(known.value)<=length(history) || return nothing
+        any(==(7),@view history[end-length(known.value)+1:end]) && return nothing
+        suffix=(known.definition,known.value)
+    end
+    return (PREFIX_HISTORY_VERSION,level,Tuple(sort(available)),suffix)
+end
+
+function check_prefix_duty(purpose,action)
+    isnothing(purpose) && return
+    get(purpose,:prefix_history_version,nothing)===PREFIX_HISTORY_VERSION &&
+        prefix_action(action["id"]) && prefix_action(purpose.baseline["id"]) && purpose.baseline!=action ||
+        error("Prefix comparison requires two ordinary non-isolated actions")
+    suffix=purpose.prefix
+    isempty(suffix) && error("No experiment prefix after an isolated receipt")
+    if first(suffix) isa Integer
+        1<=length(suffix)<=2 && all(i->i isa Int && 0<=i<=6,suffix) ||
+            error("Isolated action entered an experiment suffix")
+    else
+        # A typed cell contains either action keys or (key, receipt) pairs.
+        all(last(suffix)) do entry
+            key=first(entry) isa Tuple ? first(entry) : entry
+            first(key)!=7
+        end || error("Isolated action entered a declared experiment history")
+    end
+    return nothing
 end
 
 function record_experiment_prefix!(schedule,level,available,history,action,event;cell=nothing)
     id = action["id"]
-    id == 6 && return nothing
+    prefix_action(id) || return nothing
     key = experiment_prefix_key(level,available,history,cell)
+    isnothing(key) && return nothing
     past = get!(Dict{Int,Tuple{Int,String}},schedule.prefixes,key)
     count,first_seen = get(past,id,(0,event))
     past[id] = (count+1,first_seen)
@@ -134,7 +169,7 @@ end
 
 function prefix_probe(schedule,prefix,past,baseline,preferred;independent=false)
     baseline_count, baseline_event = past[baseline]
-    obligation = (;prefix=last(prefix),baseline=concrete_action((baseline,-1,-1)),
+    obligation = (;prefix_history_version=PREFIX_HISTORY_VERSION,prefix=last(prefix),baseline=concrete_action((baseline,-1,-1)),
         previous_experiments=first(get(past,preferred,(0,""))),
         baseline_experiments=baseline_count,baseline_event)
     return (;round=schedule.round,cursor=schedule.cursor,action=concrete_action((preferred,-1,-1)),
@@ -146,9 +181,9 @@ function mixed_prefix_experiments(schedule,level,available,history;cell=nothing)
     prefix = experiment_prefix_key(level,available,history,cell)
     past = get(schedule.prefixes,prefix,nothing)
     isnothing(past) && return NamedTuple[]
-    tried = [id for id in available if id != 6 && haskey(past,id)]
+    tried = [id for id in available if prefix_action(id) && haskey(past,id)]
     isempty(tried) && return NamedTuple[]
-    untried = [id for id in available if id != 6 && !haskey(past,id)]
+    untried = [id for id in available if prefix_action(id) && !haskey(past,id)]
     isempty(untried) && return NamedTuple[]
     baseline = argmax(id->(first(past[id]),-id),tried)
     return NamedTuple[prefix_probe(schedule,prefix,past,baseline,id;independent=true) for id in sort(untried)]
@@ -179,8 +214,8 @@ function scheduled_experiments(schedule, ranked, available, before_ref;level=not
     prefix = experiment_prefix_key(level,available,history,cell)
     offers = NamedTuple[]
     past = get(schedule.prefixes,prefix,nothing)
-    if !schedule.deferred_once && first(key) != 6 && !isnothing(past)
-        alternatives = [action for action in available if action != 6]
+    if !schedule.deferred_once && prefix_action(first(key)) && !isnothing(past)
+        alternatives = [action for action in available if prefix_action(action)]
         visits(action) = first(get(past,action,(0,"")))
         preferred = argmin(action->(visits(action),action),alternatives)
         if visits(preferred) < visits(first(key))
@@ -208,13 +243,14 @@ function experiment_entry(store,event)
     return (;event,observation)
 end
 
-function receipt_action_history(read_event,before,width)
+function receipt_action_history(read_event,before,width;isolate=false)
     actions=Int[]
     reads=String[]
     for _ in 1:width
         isnothing(before) && break
         row=read_event(before)
         id=row["action"]["id"]
+        isolate && id==7 && break
         pushfirst!(actions,id)
         pushfirst!(reads,before)
         id==0 && break
@@ -224,7 +260,20 @@ function receipt_action_history(read_event,before,width)
 end
 
 primitive_experiment_history(store,before) =
-    receipt_action_history(ref->experiment_event(store,ref),before,2)
+    receipt_action_history(ref->experiment_event(store,ref),before,2;isolate=true)
+
+function check_prefix_sources(store,before,reads)
+    # Even for typed histories walk the receipt chain. A list that omits
+    # ACTION7 but resumes behind it is not contiguous.
+    isempty(reads) && experiment_event(store,before)["action"]["id"]==7 &&
+        error("No experiment prefix after an isolated receipt")
+    for ref in Iterators.reverse(reads)
+        ref==before || error("Experiment history skipped a receipt")
+        row=experiment_event(store,ref)
+        row["action"]["id"]!=7 || error("Isolated receipt in experiment history")
+        before=row["before_ref"]
+    end
+end
 
 function freeze_prefix_responses(store,agenda,experiment,item,obs,before;cell=nothing)
     queries=Dict{String,NamedTuple}()
@@ -233,6 +282,7 @@ function freeze_prefix_responses(store,agenda,experiment,item,obs,before;cell=no
     for d in experiment.duties
         purpose=get(d.proposal,:obligation,nothing)
         isnothing(purpose) && continue
+        check_prefix_duty(purpose,item.action)
         baseline=experiment_event(store,purpose.baseline_event)
         baseline_before=baseline["before_ref"]
         source=experiment_entry(store,experiment_event(store,baseline_before)).observation
@@ -252,9 +302,12 @@ function freeze_prefix_responses(store,agenda,experiment,item,obs,before;cell=no
             merge(prior,(value=(prior.definition,prior.value),)),merge(state,(value=(state.definition,state.value),)),
                 (;kind=:declared_history,state.definition,state.scope.width,state.scope.receipts)
         end
+        check_prefix_sources(store,baseline_before,left.reads)
+        check_prefix_sources(store,before,right.reads)
         left.value==purpose.prefix==right.value || error("Prefix experiment changed its frozen history")
         reads=unique([purpose.baseline_event,baseline_before,before,left.reads...,right.reads...])
         queries[d.question]=(;kind=:prefix_contrast_response,window=:ordered_receipts,question=d.question,
+            prefix_history_version=PREFIX_HISTORY_VERSION,
             before,baseline_before,purpose.baseline_event,purpose.baseline,action=item.action,purpose.prefix,
             level,available,context,baseline_context,history_scope,baseline_history=left.reads,current_history=right.reads,reads)
     end
@@ -268,6 +321,9 @@ function prefix_response_readings(store,contracts,pattern;endpoint_view=nothing)
         !isnothing(q) && q.kind==:prefix_contrast_response || continue
         pattern.before==q.before && q.question==c.question && c.action==q.action ||
             error("Prefix experiment settled a different intervention")
+        check_prefix_duty(q,c.action)
+        check_prefix_sources(store,q.baseline_before,q.baseline_history)
+        check_prefix_sources(store,q.before,q.current_history)
         source=experiment_entry(store,experiment_event(store,q.baseline_event))
         prior=experiment_entry(store,experiment_event(store,q.baseline_before))
         source.event["action"]==q.baseline && source.event["before_ref"]==q.baseline_before &&
@@ -284,10 +340,13 @@ function record_experiment_service!(schedule, store, item, event)
     if isfile(path)
         read_json(path)["action"] == item.action || error("Conflicting experiment replay")
     end
-    event["event_id"] in schedule.receipts && return nothing
     duties = get(item,:duties,[(;question=nothing,proposal=item)])
     candidates = [d.proposal for d in duties]
     all(p->p.action==item.action,candidates) || error("A shared experiment belongs to another command")
+    for p in candidates
+        check_prefix_duty(get(p,:obligation,nothing),item.action)
+    end
+    event["event_id"] in schedule.receipts && return nothing
     queued=findfirst(p->!get(p,:independent,false) && isnothing(get(p,:obligation,nothing)),candidates)
     deferred=findfirst(p->!get(p,:independent,false),candidates)
     owner=!isnothing(queued) ? candidates[queued] : isnothing(deferred) ? item : candidates[deferred]

@@ -19,6 +19,17 @@ from tests.bench.v14_computation_process import digest as wire_hash
 from tests.bench.v14_numeric_process import components, digest, integer_program, read_state, scoped_read
 
 
+def prefix_protocol(first, *others):
+    """Legacy captures have no marker. New and legacy records cannot be mixed."""
+    key = "prefix_history_version"
+    current = key in first
+    for record in (first, *others):
+        require((key in record) == current and
+                (not current or type(record[key]) is int and record[key] == 2),
+                "Unsupported or changed experiment history version")
+    return current
+
+
 def check_protocol(session, decision=None, raw=False, *, configured=None):
     # Missing versions are legal only for offline reading of the old protocol.
     key = "unified_cognition_version"
@@ -28,7 +39,27 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
                 (configured is None or type(configured) is int and configured == current),
                 "Invalid session cognition version")
     if decision is None:
+        prefix_protocol(session)
         return
+    isolated = prefix_protocol(session, decision)
+    award = decision.get("experiment_obligation") or {}
+    duties = [d for d in award.get("duties", ()) if d.get("obligation") is not None]
+    if award.get("obligation") is not None and prefix_protocol(session, award["obligation"]):
+        require(any(d["obligation"] == award["obligation"] for d in duties), "Unbound experiment comparison")
+    for duty in duties:
+        purpose = duty["obligation"]
+        if prefix_protocol(session, purpose):
+            require(award["action"]["id"] in range(1, 6) and purpose["baseline"]["id"] in range(1, 6),
+                    "Seventh command cannot serve an experiment comparison")
+    queries = []
+    for contract in decision.get("question_contracts") or ():
+        query = contract.get("public_query") or {}
+        if query.get("kind") == "prefix_contrast_response":
+            prefix_protocol(session, query)
+            queries.append(contract["question"])
+    if isolated:
+        require(len(queries) == len(set(queries)) and sorted(queries) == sorted(d["question"] for d in duties),
+                "Missing or repeated experiment comparison")
     expected = current == 1 and not raw and (not session.get("frozen") or session.get("frozen_relation_version") == 1)
     require((key in decision) == (key in session) and type(decision.get(key)) is type(current)
             and decision.get(key) == current and ("query_batch" in decision) == expected,

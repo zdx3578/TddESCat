@@ -6310,6 +6310,7 @@ def checked_phase_companion(arbitration, contracts, event, receipt, *, required)
 
 
 def checked_prefix_response(contract,row,decision,event,prior,response,receipt,prediction):
+    from scripts.v21_queries import prefix_protocol
     from tests.bench.v14_computation_process import action_key, frame_identity
 
     q=contract["public_query"]
@@ -6337,6 +6338,9 @@ def checked_prefix_response(contract,row,decision,event,prior,response,receipt,p
             prediction["predicted_values"].get("question-"+contract["question"])!=contract):
         raise ValueError("Prefix comparison changed its original scheduled action or receipt")
 
+    isolated=prefix_protocol(decision,q,purpose)
+    if isolated and any(e["action"]["id"]==7 for e in (event,baseline,predecessor,before)):
+        raise ValueError("Seventh command cannot serve an experiment comparison or its immediate prefix")
     scope=q["history_scope"]
     declared=scope["kind"]=="declared_history"
     if declared:
@@ -6356,6 +6360,8 @@ def checked_prefix_response(contract,row,decision,event,prior,response,receipt,p
             entry,raw=receipt(ref)
             previous=entry["before_ref"]
             action=entry["action"]
+            if isolated and action["id"]==7:
+                break
             if declared and (not action["id"] or previous is None or
                              not transition_condition_continuous(entry,receipt(previous)[1],raw)):
                 break

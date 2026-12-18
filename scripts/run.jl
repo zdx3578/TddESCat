@@ -37,12 +37,14 @@ function resume_session(config,public_dir)
     return TddESCat.with_knowledge_run(public_dir) do store
         launch = TddESCat.read_json(TddESCat.store_path(store,"supervision.json"))
         launch["launch_mode"]=="online_resume" || error("Online resume requires an exclusive native supervisor")
+        session = TddESCat.read_json(TddESCat.store_path(store,"learning","session.json"))
+        get(session,"unified_cognition_version",nothing)===1 || error("Cannot resume a different cognition protocol")
+        get(session,"prefix_history_version",nothing)===TddESCat.PREFIX_HISTORY_VERSION ||
+            error("Cannot resume a different experiment history protocol")
         events = recover_run(store)
         current = TddESCat.resume_recorder(store,config,events)
         rec = current.rec
         entry = last(events)
-        session = TddESCat.read_json(TddESCat.store_path(store,"learning","session.json"))
-        get(session,"unified_cognition_version",nothing)===1 || error("Cannot resume a different cognition protocol")
         frozen = session["frozen"]
         restored = TddESCat.recover_cognitive_watermarks!(store,events,config;frozen)
         isnothing(restored) && error("Missing original cognitive transaction")
@@ -101,6 +103,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
                 "slot_progress_sources"=>slot_sources,
                 "unified_cognition_version"=>config.learning["unified_cognition_version"],
+                "prefix_history_version"=>TddESCat.PREFIX_HISTORY_VERSION,
                 "frozen"=>frozen,"frozen_relation_version"=>Int(transfer),"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,"online_startup_version"=>1,
                 "prior_relation_policies_only"=>only_policies,"julia_opt_level"=>Int(Base.JLOptions().opt_level),
                 "julia_trace_compile"=>(Base.JLOptions().trace_compile != C_NULL && Base.JLOptions().trace_compile_timing==1),
