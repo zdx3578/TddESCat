@@ -192,18 +192,29 @@ def action_domains(rows):
 
 def control_opportunities(offers, grants, controls):
     """A future compatible scope is a revisit, not proof of adoption or independence."""
-    matches = []
+    matches = {}
     by_scope = {}
+    inactive = set()
     for grant in grants.values():
         by_scope[grant["scope"]] = min(by_scope.get(grant["scope"], grant["step"]), grant["step"])
     for offer in offers:
         scope, grant, step = offer["scope"], offer["grant"], offer["step"]
         if grant and (grant not in grants or grants[grant]["step"] >= step or grants[grant]["scope"] != scope):
             raise ValueError("Control permission did not precede its offered scope")
-        if by_scope.get(scope,step) < step:
-            matches.append(offer)
+        if not grant:
+            if by_scope.get(scope, step) < step:
+                inactive.add((step, scope))
+            continue
+        if grants[grant].get("retired_step", step) < step:
+            raise ValueError("An inactive qualification resurfaced after withdrawal")
+        match = matches.setdefault((step, grant), dict(grant=grant, ready=False, selected=False))
+        match["ready"] |= offer["ready"]
+        match["selected"] |= offer["selected"]
+    matches = list(matches.values())
     result = dict(offers=len(offers), scopes=len({o["scope"] for o in offers}),
-                  revisits=len(matches), ready_grants=sum(bool(m["grant"]) and m["ready"] for m in matches),
+                  revisits=len(matches), ready_grants=sum(m["ready"] for m in matches),
+                  inactive_scope_matches=len(inactive),
+                  grants_without_reencounter=len(grants)-len({m["grant"] for m in matches}),
                   selections=None, paid=None, verified_adoptions=None, outside_adoptions=None,
                   independent_support=None, refuted=None, withdrawals=None)
     if controls is not None:
@@ -357,6 +368,8 @@ def action_coverage(public, report=None):
     if controls is not None:
         if controls["grants"] != len(grants):
             raise ValueError("Grant count differs from the independent review")
+        for loss in controls["withdrawals"]:
+            grants[loss["grant"]]["retired_step"] = indexed[loss["event"]]["step"]
         for use in controls["receipts"]:
             row = indexed[use["event"]]
             if use["grant"] and use["controlled"]:

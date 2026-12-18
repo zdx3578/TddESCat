@@ -29,16 +29,25 @@ def sample():
                for i in range(1, 8)}
     unit = dict(event="e", action={"id": 2}, boundary="continuous", binding="spatial_forecast")
     coverage = dict(ordinary=1, independent_model_complete=True, observations=[unit], domains=domains,
-                    control_opportunities={}, windows=[dict(start=1, end=1, domains=domains)])
+                    control_opportunities=dict(revisits=0, ready_grants=0, grants_without_reencounter=1,
+                                               selections=0, paid=0), windows=[dict(start=1, end=1, domains=domains)])
     verified = dict(game="a", state="NOT_FINISHED", win=False, resets=1,
                     recorded_categories=1, action_coverage_v19=coverage, terminal_diagnosis=True,
-                    scoped_control=dict(grants=1, scope_receipts=1, selected_adoptions=0,
+                    scoped_control=dict(grants=1, scope_receipts=1, selected_adoptions=0, active_reencounters=0,
+                                        eligible_reencounters=0, independently_refuted=0, unread_adoptions=0,
+                                        ready_reencounters=0, grants_without_reencounter=1, confirmed_reencounters=0,
                                         independently_supported=0, withdrawals=[]))
     discovery = [dict(category=dict(target="e", phases=2, status="work_limit", conflict=["d", "e"]))]
     return row, verified, discovery
 
 
 class NativeBatch(unittest.TestCase):
+    def test_reencounters_must_match_the_distinct_grants_in_the_menu(self):
+        row, verified, discovery = sample()
+        verified["scoped_control"]["active_reencounters"] = 1
+        with self.assertRaisesRegex(ValueError, "Control opportunities"):
+            attach_windows(row, verified, discovery)
+
     def test_contrast_uses_first_reference_for_each_command_and_view(self):
         index = VisibleContrasts()
         prior = dict(frame=[[[1]]], game_id="g", guid="s", state="NOT_FINISHED",

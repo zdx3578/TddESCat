@@ -22,6 +22,7 @@ function query_relation_tests(agenda,context,obs,decision,action,meters)
 end
 
 function query_route(reason)
+    reason=="unverified_slot_route" && return ("measurement","slot_or_outcome_reading")
     reason=="ready" && return ("policy","binding_or_version_change")
     reason=="missing_target_producer" && return ("effect_discovery","local_producer")
     reason in ("competing_measurement_successors","unresolved_joint_output","competing_channels") &&
@@ -247,8 +248,9 @@ function query_requires_endpoint(batch,arbitration)
         any(k->batch.readers[k].probe.kind=="endpoint",last(p.subject).readers),arbitration.candidates)
 end
 
-function query_experiments!(agenda,obs,decision,meters;endpoint=(),service=nothing)
+function query_experiments!(agenda,obs,decision,meters;endpoint=(),service=nothing,slot_sources=())
     batch=decision.query_batch
+    register_slot_routes!(agenda,batch,obs,slot_sources)
     # Before the first policy publication, ask for an independently readable
     # local producer for each primitive. A click needs its concrete role above.
     if !batch.transfer
@@ -371,6 +373,7 @@ function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,a
     readers=Dict(r.id=>r for r in frozen.readers)
     attempts=Dict(row.id=>row for row in frozen.attempts)
     served=Dict{String,NamedTuple}()
+    slot_failures=Set{String}()
     for p in frozen.proposals
         p.served || continue
         c=only(c for c in contracts if c.question==p.question)
@@ -381,13 +384,16 @@ function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,a
             reader=readers[id]
             reader.action==p.action && response_digest((;frozen.before,p.action,reader.probe))==id ||
                 error("Stale probe binding")
-            result=if reader.probe.kind=="endpoint"
+            result=if reader.probe.kind=="slot_route"
+                read_slot_route(reader.probe,before,after,after_groups,boundary)
+            elseif reader.probe.kind=="endpoint"
                 trials=get(something(get(something(feedback,(;)),:feedback,nothing),(;)),:transition_checks,())
                 checks=Dict(q.query_ref=>q for t in trials for q in get(t,:queries,()) if hasproperty(q,:query_ref))
                 read_query_endpoint(reader.probe,checks,frozen.before,ref,boundary)
             else
                 read_query_probe(reader.probe,last(before.frames),last(after.frames),groups,after_groups,boundary)
             end
+            reader.probe.kind=="slot_route" && "route" in result.excluded && push!(slot_failures,id)
             (;id,result...)
         end
         producer=boundary.history==:continuous && !isnothing(feedback) ? feedback.producer : nothing
@@ -422,8 +428,9 @@ function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,a
             push!(tested,query_trial_key(frozen.context,binding,readers))
         end
         pending_since=answered ? nothing : row.pending_since
+        slot_refuted=!isnothing(outcome) && any(id->id in slot_failures,outcome.readers)
         agenda.query_heads[row.id]=(;row.before,row.attempt,row.version,row.reason,event=ref,
-            row.consumers,level=row.request.level,pending_since,tested)
+            row.consumers,level=row.request.level,pending_since,tested,slot_refuted)
     end
     boundary.history==:continuous || empty!(agenda.query_heads)
     return (;answers,results)

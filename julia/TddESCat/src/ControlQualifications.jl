@@ -16,6 +16,7 @@ function active_control_grant(index,scope)
     # Check the sealed proof again on every ranking and dispatch. A missing
     # dependency posting or reader after restore cannot confer permission.
     g=r.grant
+    g.id in index.invalid && return nothing
     e=get(r,:authorization,nothing)
     !isnothing(e) && g.scope==scope==e.scope && g.event==e.event && e.status==:supported &&
         e.source_outside && !isempty(e.proof_paths) && g.proof==response_digest(e) &&
@@ -47,7 +48,16 @@ end
 function proposed_control_use(index,definition,training)
     isempty(training) && return nothing
     scope=response_digest(definition)
-    return (;scope,definition,training=sort!(unique(String[training...])),grant=active_control_grant(index,scope))
+    grant=active_control_grant(index,scope)
+    # A lost proof is not an unqualified first visit. Keep the old grant
+    # quarantined until its original owner supplies a complete live path.
+    entry=get(index.owners,scope,nothing)
+    if !isnothing(entry) && isnothing(grant)
+        r=entry.origin
+        get(r,:kind,nothing)==:control_qualification && !isnothing(r.grant) &&
+            isnothing(r.withdrawal) && return nothing
+    end
+    return (;scope,definition,training=sort!(unique(String[training...])),grant)
 end
 
 function spatial_control_use(index,model,proposal,field,obs)
@@ -442,7 +452,9 @@ function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=
             proof_paths=[copy(p.reads) for p in evidence.proof_paths],
             scene=get(get(d,:context,(;)),:scene,nothing))
         isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases=copy(aliases))))
-        register_consumer!(index,use.scope,owner;watches=recheck_watches(d))
+        retained=retained_spatial_use(use)
+        isnothing(retained) || (owner=merge(owner,(spatial_use=retained,)))
+        register_consumer!(index,use.scope,owner;reads=[admitted.id],watches=spatial_control_watches(d,retained))
         record_learning_change!(changes,ref,"control_qualification",use.question,use.scope,
             :unqualified,:qualified,admitted)
     elseif learn && !haskey(index.owners,use.scope) && evidence.status==:refuted
@@ -713,3 +725,5 @@ function control_preflight(use,p,item,origin,prefix,preview)
     isnothing(bound) && return :successor_unbound
     return any(port->isnothing(port.query),bound.ports) ? :missing_required_port : nothing
 end
+
+include("SpatialControlService.jl")

@@ -140,7 +140,10 @@ def inspect(public, game, manifest):
     return dict(status="audited_prefix", launch_state=report["supervision"]["state"],
                 through=head, confirmed=report["confirmed_ordinary"], reviewed=len(rows),
                 pending=report["confirmed_ordinary"]-len(rows), resets=len(report["confirmed_resets"]),
-                control={k: control[k] for k in ("grants", "selected_adoptions", "independently_supported")},
+                control={k: control[k] for k in ("grants", "active_reencounters", "ready_reencounters",
+                         "eligible_reencounters", "independently_refuted", "unread_adoptions",
+                         "confirmed_reencounters", "grants_without_reencounter",
+                         "selected_adoptions", "independently_supported")},
                 **split_windows(rows), episodes=episodes(prefix, rows), trace=rows)
 
 

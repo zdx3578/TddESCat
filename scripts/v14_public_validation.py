@@ -7598,12 +7598,14 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               control_use=None, control_uses=None, frontier_preparations=None, projected_distinctions=None,
                               role_bindings=None, residual_omission_readings=None, typed_control_validations=None,
                               check_at=None, history_transfers=None, history_groups=None, ordered_controls=None,
-                              numeric_votes=None, effect_preparation=None, query_heads=None, query_local=None):
+                              numeric_votes=None, effect_preparation=None, query_heads=None, query_local=None,
+                              slot_sources=None):
     """Only return question results that can be recomputed from the public evidence."""
     query_answers = {}
     if "query_batch" in decision:
         from scripts.v21_queries import verify_batch
-        query_answers = verify_batch(decision, check, event, prior, response, query_heads, query_local)
+        query_answers = verify_batch(decision, check, event, prior, response, query_heads, query_local,
+                                     slot_sources=slot_sources)
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
     endpoints = {q["query"]: q for q in endpoint_windows}
@@ -12668,6 +12670,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     tracked = tracks_source_semantics(public)
     closure_tracked = tracks_cognitive_closure(public)
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
+    from scripts.v21_slot_routes import observe_outcome, prior_routes
+    slot_sources = prior_routes(public, closure_session)
     if closure_tracked and (public / "agent.toml").is_file():
         agent_config = tomllib.loads((public / "agent.toml").read_text())
         runtime_options = agent_config.get("execution", {})
@@ -13155,9 +13159,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 levels.append({"event": ref, "from": prior["levels_completed"], "to": response["levels_completed"]})
             evidence = check.get("evidence", {})
             relation = check.get("public_relation_feedback") or {}
-            if "slot_progress" in (relation.get("public_outcome") or {}):
-                from scripts.v21_slot_progress import verify_slot_progress
-                verify_slot_progress(relation["public_outcome"]["slot_progress"], event, receipt)
+            if relation.get("public_outcome"):
+                observe_outcome(slot_sources, relation["public_outcome"], event, receipt)
             raw_context = response_context(prior)
             click_trace=checked_click_binding(decision,check,event,prior,response,required=click_binding_version==1)
             if click_trace is not None:
@@ -13674,7 +13677,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                         raise ValueError("A pending open revision disappeared before the next arbitration")
                 verified_questions = checked_question_outcomes(decision,check,event,prior,response,windows,facts,
                     scoped_control_ranking=scoped_control_ranking,
-                    query_heads=query_heads, query_local=earlier,
+                    query_heads=query_heads, query_local=earlier, slot_sources=slot_sources,
                     receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits,
                     prediction=prediction,question_effects=question_effects,circuit_answer=circuit_answer,
                     history_answer=history_answer,decision_at=decision_at,open_waiting=open_waiting,
@@ -13748,16 +13751,19 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 residual_omission_history.update(residual_omission_probe(declared_by_ref[q])["scope"]
                     for q, reading in residual_omission_readings.items() if reading["actual"] is not None)
             role_control_withdrawals=checked_shared_role_control(decision,check,role_bindings,control_grants)
+            object_retirements = []
             if proof_version:
                 from scripts.v14_control_qualification import retire_object_controls
-                retire_object_controls(control_grants, check["action_object_unit"])
+                object_retirements = retire_object_controls(control_grants, check["action_object_unit"])
             if discovery_version >= 5 and discovery_step is not None and not closure_session.get("frozen"):
                 from scripts.v19_control_lineages import control_step
                 settled_scopes = scoped_controls or ({} if scoped_control is None else
                                                       {scoped_control["receipt"]["question"]: scoped_control})
-                if role_bindings or settled_scopes or role_control_withdrawals:
+                revisits = any((p.get("control_use") or {}).get("grant") for p in arbitration.get("candidates", ()))
+                if role_bindings or settled_scopes or role_control_withdrawals or object_retirements or revisits:
                     discovery_step["control_evidence"] = control_step(
-                        event, decision, role_bindings, settled_scopes, role_control_withdrawals)
+                        event, decision, role_bindings, settled_scopes, role_control_withdrawals,
+                        object_retirements=object_retirements, ranking=ranked_control)
             preceding_control=scoped_control
             if ranked_control is not None and (ranked_control["retired"] or scoped_control or scoped_controls or role_control_withdrawals or goal_recheck):
                 evidence=dict(ranked_control,confirmation=scoped_control,shared_withdrawals=role_control_withdrawals)

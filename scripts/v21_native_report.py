@@ -139,7 +139,21 @@ def attach_windows(summary, verified, discovery):
     require(control["grants"] == summary["control"].get("admitted", 0)
             and control["scope_receipts"] == summary["control"].get("settled", 0),
             "Inconsistent control receipt counts")
-    summary["control"].update(selected_adoptions=control["selected_adoptions"],
+    offers = coverage["control_opportunities"]
+    require(control["active_reencounters"] == offers["revisits"]
+            and control["ready_reencounters"] == offers["ready_grants"]
+            and control["confirmed_reencounters"] == summary["control"].get("reencounter", 0)
+            and control["grants_without_reencounter"] == offers["grants_without_reencounter"]
+            and control["selected_adoptions"] == offers["selections"] == offers["paid"],
+            "Control opportunities differ from the original dispatches")
+    summary["control"].update(active_reencounters=control["active_reencounters"],
+                              ready_reencounters=control["ready_reencounters"],
+                              eligible_reencounters=control["eligible_reencounters"],
+                              independently_refuted=control["independently_refuted"],
+                              unread_adoptions=control["unread_adoptions"],
+                              confirmed_reencounters=control["confirmed_reencounters"],
+                              grants_without_reencounter=control["grants_without_reencounter"],
+                              selected_adoptions=control["selected_adoptions"],
                               independently_supported=control["independently_supported"],
                               total_withdrawals=len(control["withdrawals"]))
 

@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
+using ..TddESCat: slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,
@@ -63,7 +63,7 @@ using ..TddESCat: query_batch, query_experiments!, query_requires_endpoint, free
     residual_omission_probe, response_artifact_refs, response_digest, restore_online_job,
     restore_response_artifacts!, resume_closed_source_fits!, resume_public_goal,
     save_learning_input, scheduled_experiments, semantic_hash, service_response_fitting!,
-    settle_cognitive_reset!, scope_contact_probe, bind_contact_trial, spatial_control_use, spatial_experiment, spatial_probe_contract,
+    settle_cognitive_reset!, scope_contact_probe, bind_contact_trial, spatial_control_use, spatial_control_services, spatial_experiment, spatial_probe_contract,
     start_effect_confirmations!, start_policy_synthesis, store_path, summarize_learning!,
     sync_support_language!, take_site_surveys!, task_arbitration, terminal_residual_omission_route,
     timed_dispatch_exception, train_program_corpus!, transition_experiments,
@@ -116,6 +116,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     transfer_version=get(session_contract,"frozen_relation_version",0)
     transfer_version===0 || (transfer_version===1 && frozen) || error("Invalid frozen relation protocol")
     transfer=transfer_version==1
+    slot_sources=slot_route_sources(rec.store,session_contract)
     if !isnothing(restored)
         get(restored.state,:unified_cognition_version,nothing)===1 ||
             error("Cannot resume without V21 blocked-query evidence")
@@ -793,7 +794,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;service,before_ref=rec.before_ref) : NamedTuple[]
         if (relation_tasks || transfer) && isnothing(relations.restart)
             isnothing(relation_offers) && (relation_offers=NamedTuple[])
-            append!(relation_offers,query_experiments!(relations,obs,decision,meters;endpoint,service))
+            append!(relation_offers,query_experiments!(relations,obs,decision,meters;endpoint,service,slot_sources))
         end
         policy_yield = !isnothing(policy_experiment_after) && !isnothing(relation_policy) &&
             isnothing(relation_policy_cursor)
@@ -831,6 +832,19 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         science_scope=(before_ref=rec.before_ref,cutoff=entry.event["sequence"],context)
         spatial_use=!relation_tasks || isnothing(spatial) || isnothing(visual) ? nothing :
             spatial_control_use(knowledge.dependencies,spatial,spatial_offer,visual.field,obs)
+        spatial_services=if control_routing && scoped_control_ranking && spatial_start_version==4
+            function read_motion(ref,seed)
+                trial=experiment_event(rec.store,ref)
+                prior=experiment_event(rec.store,seed)
+                trial["event_id"]==ref && trial["before_ref"]==prior["event_id"]==seed &&
+                    prior["completion"]==trial["completion"]=="confirmed" &&
+                    prior["sequence"]<trial["sequence"]<=entry.event["sequence"] || return nothing
+                return (experiment_entry(rec.store,prior).observation,experiment_entry(rec.store,trial).observation)
+            end
+            spatial_control_services(knowledge.dependencies,spatial,visual,obs,entry.event["sequence"],spatial_offer,read_motion)
+        else
+            ()
+        end
         construction_offers=action_comparison ? construction_observation_offers(knowledge,obs,rec.before_ref,decision.ranked) : ()
         if relation_tasks && !isempty(goal_offers)
             before_outputs=get(knowledge.access.output_events,rec.before_ref,())
@@ -875,7 +889,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             object_probes,policy=isnothing(relation_policy) ? nothing : relation_policy.proposal,
             continuing_policy=!transfer && !isnothing(relation_policy_cursor) && isnothing(policy_gap),
             policy_yield=transfer || policy_yield,frontier,confirmation,
-            comparison,endpoint,service,science_scope,qualify_control_uses=relation_tasks,spatial_use,
+            comparison,endpoint,service,science_scope,qualify_control_uses=relation_tasks,spatial_use,spatial_services,
             control_index=scoped_control_ranking ? knowledge.dependencies : nothing,
             literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing,
             receipt_goal,projected_predecessor=!frozen && projected_distinction_version>=3 ? rec.before_ref : nothing,

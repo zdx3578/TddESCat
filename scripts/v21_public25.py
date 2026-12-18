@@ -80,7 +80,9 @@ def aggregate(games, reports, missing, errors, unsealed=()):
                                                        "bindings", "blockers", "changes",
                                                        "requests", "action_counts", "menu_opportunities")})
     summary["control"] = {key: sum(r["control"].get(key, 0) for r in rows)
-                          for key in ("admitted", "reencounter", "selected_adoptions",
+                          for key in ("admitted", "reencounter", "active_reencounters", "ready_reencounters",
+                                      "eligible_reencounters", "independently_refuted", "unread_adoptions",
+                                      "confirmed_reencounters", "grants_without_reencounter", "selected_adoptions",
                                       "independently_supported", "total_withdrawals")}
     summary["queries"] = {key: sum(r["queried"][key] for r in rows)
                           for key in ("actions", "proposals", "selected", "changed")}

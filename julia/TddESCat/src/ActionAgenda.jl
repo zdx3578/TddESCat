@@ -576,7 +576,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,open_questions=(),repair_offers=(),
                           distinguish_outputs=nothing,
                           service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing,
-                          science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,control_index=nothing,
+                          science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,control_index=nothing,spatial_services=(),
                           literal_worker=nothing,literal_available=nothing,receipt_goal=nothing,
                           projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,finite_route=false,
@@ -938,6 +938,21 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         if hasproperty(spatial,:survey_scope)
             proposals[end]=merge(last(proposals),(;spatial.survey_scope))
         end
+    end
+    for row in spatial_services
+        use,origin=row.use,row.origin
+        d=use.definition
+        grant=active_control_grant(control_index,use.scope)
+        grant==use.grant && d.owner==:spatial && response_digest(d)==use.scope &&
+            !isnothing(grant)==(origin.reason==REVISIT_SPATIAL_CONTROL) ||
+            error("Spatial service lost its original permission")
+        subject=(origin.reason,origin.frontier)
+        add(:spatial,d.action,origin.reason,subject;identity=(subject,use.scope),
+            control=!isnothing(grant),contrast=isnothing(grant))
+        witness=(;version=1,row.witness,origin,definition=d)
+        proposals[end]=merge(last(proposals),(spatial_service=witness,))
+        union!(control_rank_reads,use.training,[row.witness])
+        bind_control_use(use;origin)
     end
     intervention_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
     for option in as_offers(intervention)

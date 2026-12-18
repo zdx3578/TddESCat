@@ -196,6 +196,8 @@ outcome_relation_chain(agenda,witness) =
     [(;event=relation_ref(agenda.samples[at]),producer) for (at,producer) in witness.steps]
 
 include("SlotProgress.jl")
+include("SlotPreparation.jl")
+include("SlotSources.jl")
 
 function record_public_outcome!(agenda,index,fact_flow;slot_progress=nothing)
     row = agenda.samples[index]
@@ -228,7 +230,11 @@ function record_public_outcome!(agenda,index,fact_flow;slot_progress=nothing)
             comparisons=relation_ref.(agenda.samples[witness.comparisons]),status=:hypothesis),
         local_effects_complete=row.effects.complete && isempty(row.effects.residual))
     isempty(withdrawals) || (outcome=merge(outcome,(withdrawn_preparations=withdrawals,)))
-    isnothing(slot_progress) || (outcome=merge(outcome,(;slot_progress)))
+    if !isnothing(slot_progress)
+        outcome=merge(outcome,(;slot_progress))
+        alignment=slot_preparation(slot_progress)
+        isnothing(alignment) || (outcome=merge(outcome,(slot_preparation=alignment,)))
+    end
     push!(agenda.outcomes,outcome)
     return outcome
 end

@@ -94,6 +94,9 @@ def continuous(event, prior, response):
 
 
 def read_probe(probe, event, prior, response, *, decision=None, check=None):
+    if probe["kind"] == "slot_route":
+        from scripts.v21_slot_routes import read_route
+        return read_route(probe, event, prior, response)
     if not continuous(event, prior, response):
         return dict(status="interrupted", value=None, excluded=[])
     if probe["kind"] == "endpoint":
@@ -464,7 +467,7 @@ def matches_effect(probe, effect):
     return False
 
 
-def verify_batch(decision, check, event, prior, response, heads=None, local=None, *, service=None):
+def verify_batch(decision, check, event, prior, response, heads=None, local=None, *, service=None, slot_sources=None):
     batch = decision["query_batch"]
     before, action = event["before_ref"], event["action"]
     require(decision["unified_cognition_version"] == 1 and event["completion"] == "confirmed"
@@ -482,6 +485,7 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
                 "Invalid question identity or input version")
         if heads is not None:
             old = heads.get(key)
+            require(not old or not old.get("slot_refuted"), "Repeated a refuted slot route")
             change = ("first" if not old else "blocker_changed" if old["reason"] != row["reason"] else
                       "inputs_changed" if old["version"] != row["version"] else "unchanged")
             require(row["attempt"] == (old["attempt"] + 1 if old else 1) and
@@ -517,6 +521,10 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
                        for f in r["evidence"]["effects"]]
             for key in b["readers"]:
                 reader = readers[key]
+                if reader["probe"]["kind"] == "slot_route":
+                    from scripts.v21_slot_routes import verify_route
+                    verify_route(row, b, reader, batch, prior, slot_sources, local)
+                    continue
                 if reader["probe"]["kind"] == "endpoint":
                     from scripts.v21_query_endpoints import verify_source
                     verify_source(row, b, reader, batch, decision.get("task_arbitration", {}).get("candidates", ()))
@@ -597,6 +605,9 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
         for outcome in outcomes:
             if heads is not None and outcome["status"] in ("separated", "neither"):
                 heads[outcome["id"]]["pending_since"] = None
+                if any(r["id"] in outcome["readers"] and readers[r["id"]]["probe"]["kind"] == "slot_route"
+                       and "route" in r["excluded"] for r in observations):
+                    heads[outcome["id"]]["slot_refuted"] = True
         statuses[question] = ("pending" if status == "unresolved" else "resolved", status)
     require(statuses.keys() == contracts.keys() and expected == check["query_results"],
             "Query settlement differs from original public observations")
@@ -622,6 +633,13 @@ def prefix_events(public, prefix):
 def audit(public, *, prefix=None):
     session = load(public / "learning/session.json")
     check_protocol(session, configured=1)
+    from scripts.v21_slot_routes import observe_outcome, prior_routes
+    slot_sources = prior_routes(public, session)
+
+    def receipt(ref):
+        row = load(public / "events" / (ref + ".json"))
+        return row, json.loads(public_blob(public, row["response_blob"]))
+
     heads, local, trace, isolated = {}, set(), [], {}
     prior = previous = previous_event = None
     events = (sorted((load(p) for p in (public / "events").glob("*.json")), key=lambda e: e["sequence"])
@@ -659,7 +677,11 @@ def audit(public, *, prefix=None):
                 continue
             check_protocol(session, decision)
             service = [] if prefix is not None else None
-            statuses = verify_batch(decision, check, event, prior, response, heads, local, service=service)
+            statuses = verify_batch(decision, check, event, prior, response, heads, local, service=service,
+                                    slot_sources=slot_sources)
+            outcome = (check.get("public_relation_feedback") or {}).get("public_outcome")
+            if outcome:
+                observe_outcome(slot_sources, outcome, event, receipt)
             batch = decision["query_batch"]
             for q in check["question_settlement"]["questions"]:
                 if q["question"] in statuses:

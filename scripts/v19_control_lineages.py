@@ -3,7 +3,7 @@
 from collections import Counter
 
 
-def control_step(event, decision, answers, uses, withdrawals):
+def control_step(event, decision, answers, uses, withdrawals, *, object_retirements=(), ranking=None):
     """Inputs have passed the role, qualification, scope-alias and shared withdrawal checks."""
     ref, action = event["event_id"], event["action"]
     selected = (decision.get("task_arbitration") or {}).get("choice", {})
@@ -64,7 +64,29 @@ def control_step(event, decision, answers, uses, withdrawals):
                                          parents=material["parents"], confirmations=reads,
                                          origin=probe["validation"]["origin"], columns=material["cover"]["selected"])
         controls.append(row)
-    return dict(roles=roles, controls=controls, withdrawals=withdrawals)
+    # The same event and permission may appear on several questions. Keep
+    # the complete audience, with one opportunity per live permission.
+    opportunities = {}
+    eligible = {(r["grant"], r["question"]) for r in ranking["available"]} if ranking is not None else set()
+    for p in (decision.get("task_arbitration") or {}).get("candidates", ()):
+        offer = p.get("control_use") or {}
+        grant = offer.get("grant")
+        if not grant:
+            continue
+        if offer["mode"] != "adopt" or p.get("control") is not True:
+            raise ValueError("A validation was reported as a qualified revisit")
+        row = opportunities.setdefault(grant, dict(scope=offer["scope"], action=p["action"], owner=p["source"],
+            grant=grant, questions=[], ready=False, eligible=False, eligible_questions=[], selected=False))
+        if (row["scope"], row["action"], row["owner"]) != (offer["scope"], p["action"], p["source"]):
+            raise ValueError("A control alias changed its scope")
+        row["questions"].append(p["question"])
+        row["ready"] |= bool(p["ready"])
+        if (grant, p["question"]) in eligible:
+            row["eligible"] = True
+            row["eligible_questions"].append(p["question"])
+        row["selected"] |= p["question"] == selected.get("question")
+    return dict(roles=roles, controls=controls, withdrawals=withdrawals, object_retirements=list(object_retirements),
+                opportunities=list(opportunities.values()))
 
 
 def check_role_sources(proof, seen):
@@ -83,13 +105,34 @@ def check_role_sources(proof, seen):
 def control_report(steps):
     """Count dispatches once per receipt. Validation and passive observations never earn adoption."""
     seen, grants, retired = {}, {}, set()
-    attempts, withdrawals = [], []
+    attempts, withdrawals, opportunities = [], [], []
+    seen_events = set()
     for step in steps:
         evidence = step.get("control_evidence")
         if not evidence:
             continue
         ref = step["event"]
+        if ref in seen_events:
+            raise ValueError("Duplicate control event")
+        seen_events.add(ref)
+        offered = {}
+        for row in evidence.get("opportunities", ()):
+            grant = row["grant"]
+            source = grants.get(grant)
+            if (not source or grant in retired or grant in offered or source["event"] == ref
+                    or (row["selected"] or row["eligible"]) and not row["ready"] or not row["questions"]
+                    or row["eligible"] != bool(row["eligible_questions"])
+                    or not set(row["eligible_questions"]) <= set(row["questions"])
+                    or (row["scope"], row["action"], row["owner"]) !=
+                       (source["scope"], source["action"], source["owner"])):
+                raise ValueError("A revisit has no matching live grant")
+            offered[grant] = dict(row, event=ref, confirmed=False)
+            opportunities.append(offered[grant])
+        settled = set()
         for row in evidence["controls"]:
+            if row["scope"] in settled:
+                raise ValueError("A control scope was settled twice on one receipt")
+            settled.add(row["scope"])
             proof = row.get("refinement")
             if proof:
                 check_role_sources(proof, seen)
@@ -98,7 +141,7 @@ def control_report(steps):
             attempts.append(record)
             if issued:
                 if (issued in grants or grant or row["status"] != "supported" or row["conflict"]
-                        or not row["outside"] or row["controlled"]):
+                        or not row["outside"] or not row["group"] or row["controlled"]):
                     raise ValueError("Invalid or duplicated grant in control lineage")
                 grants[issued] = record
             if not grant:
@@ -109,15 +152,32 @@ def control_report(steps):
                        (source["scope"], source["action"], source["owner"])
                     or (source.get("refinement") or {}).get("child") != (proof or {}).get("child")):
                 raise ValueError("A control use changed the issuing intervention or definition")
-            record["independent_adoption"] = (
-                row["controlled"] and row["selected"] and row["verified"] and source["verified"]
+            if "opportunities" in evidence:
+                opportunity = offered.get(grant)
+                if (not opportunity or not opportunity["ready"] or row["selected"] != opportunity["selected"]
+                        or row["question"] not in opportunity["questions"] or row["controlled"] != row["selected"]):
+                    raise ValueError("A paid use changed its live selection")
+                opportunity["confirmed"] = True
+            independent = (
+                row["controlled"] and row["selected"] and row["verified"] and source["verified"] and bool(row["group"])
                 and row["outside"] and row["group"] != source["group"] and not row["conflict"]
-                and row["status"] == "supported" and all(k == "supported" for k in row["ports"]))
+                and ("opportunities" not in evidence or row["question"] in offered[grant]["eligible_questions"]))
+            record["independent_adoption"] = (
+                independent and row["status"] == "supported" and all(k == "supported" for k in row["ports"]))
+            record["independent_refutation"] = independent and row["status"] == "refuted"
             if row["withdrawn"]:
                 if grant != row["withdrawn"] or row["status"] != "refuted":
                     raise ValueError("Wrong grant withdrawn on a control refutation")
                 retired.add(grant)
                 withdrawals.append(dict(event=ref, grant=grant, scope=row["scope"], shared=False))
+        if any(r["selected"] and not r["confirmed"] for r in offered.values()):
+            raise ValueError("A selected authorization has no settlement")
+        for w in evidence.get("object_retirements", ()):
+            grant = w["grant"]
+            if grant in retired or grant not in grants or grants[grant]["scope"] != w["scope"] or not w["lost"]:
+                raise ValueError("Invalid object dependency retirement")
+            retired.add(grant)
+            withdrawals.append(dict(event=ref, shared=True, **w))
         for w in evidence["withdrawals"]:
             grant = w["withdrawal"]["grant"]
             if (grant in retired or grant not in grants or grants[grant]["scope"] != w["scope"]
@@ -129,7 +189,14 @@ def control_report(steps):
             seen[ref, role["binding"]] = role
     adopted = [r for r in attempts if r.get("independent_adoption")]
     return dict(scope_receipts=len(attempts), grants=len(grants),
+                active_reencounters=len(opportunities),
+                ready_reencounters=sum(r["ready"] for r in opportunities),
+                eligible_reencounters=sum(r["eligible"] for r in opportunities),
+                grants_without_reencounter=len(set(grants)-{r["grant"] for r in opportunities}),
+                confirmed_reencounters=sum(r["confirmed"] for r in opportunities), opportunities=opportunities,
                 selected_adoptions=sum(bool(r["grant"]) and r["controlled"] for r in attempts),
                 independently_supported=len(adopted),
+                independently_refuted=sum(bool(r.get("independent_refutation")) for r in attempts),
+                unread_adoptions=sum(bool(r["grant"]) and r["controlled"] and r["status"] == "unread" for r in attempts),
                 refined_role_adoptions=sum("refinement" in r for r in adopted),
                 receipts=attempts, withdrawals=withdrawals)

@@ -96,7 +96,10 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         only_policies=!isnothing(config.learning) && get(config.learning,"prior_relation_policies_only",false)
         only_policies && !transfer && error("Policy-only transfer needs confirmed source actions and target evaluation")
         if !isnothing(config.learning)
+            slot_sources=(!frozen || transfer) && !only_policies && get(config.learning,"association",false) ?
+                TddESCat.seal_slot_sources!(store,config,prior) : []
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
+                "slot_progress_sources"=>slot_sources,
                 "unified_cognition_version"=>config.learning["unified_cognition_version"],
                 "frozen"=>frozen,"frozen_relation_version"=>Int(transfer),"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,"online_startup_version"=>1,
                 "prior_relation_policies_only"=>only_policies,"julia_opt_level"=>Int(Base.JLOptions().opt_level),

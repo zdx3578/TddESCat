@@ -892,7 +892,8 @@ def checked_control_ranking(decision, check, prediction, event, prior, *, receip
                 raise ValueError("Public goal candidate changed its required preparation")
             qualified = state == expected
         elif source == "spatial":
-            verb = decision.get("spatial_control_offer") or decision.get("spatial_experiment")
+            verb = ((offer.get("spatial_service") or {}).get("origin") or decision.get("spatial_control_offer")
+                    or decision.get("spatial_experiment"))
             if verb is None:
                 raise ValueError("Spatial control candidate lost its original proposal")
             site = [verb["reason"],verb.get("frontier")]
@@ -924,7 +925,16 @@ def checked_control_ranking(decision, check, prediction, event, prior, *, receip
             raise ValueError("Control candidate changed its original service question")
         return qualified
 
+    from scripts.v21_control_service import MEASURE, REVISIT, checked_spatial_service
+    services = set()
     for p in arb["candidates"]:
+        if "spatial_service" in p or p.get("reason") in (MEASURE, REVISIT):
+            service = p.get("spatial_service")
+            if not service or p["action"]["id"] in services:
+                raise ValueError("Omitted or repeated spatial service")
+            services.add(p["action"]["id"])
+            context = control_context(service["definition"], decision, event, previous, prior, receipt)
+            checked_spatial_service(p, registry, reads, prior, context, previous["sequence"], receipt)
         if "control_recheck" in p:
             from scripts.v20_control import checked_recheck
             context = control_context(p["control_recheck"]["definition"], decision, event, previous, prior, receipt)
@@ -1034,6 +1044,9 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
         verb=use["origin"] if evaluation is not None else decision["spatial_experiment"]
         if evaluation is not None and (verb["reason"]!=choice["reason"] or verb["id"]!=choice["action"]["id"]):
             raise ValueError("Spatial control changed its individual proposal")
+        service = choice.get("spatial_service")
+        if service and (service["origin"] != verb or service["definition"] != d or verb["reads"] != training):
+            raise ValueError("Spatial service changed after ranking")
         sources=sorted((receipt(r) for r in training),key=lambda pair: pair[0]["sequence"])
         checked_spatial_templates([t["role"],*t["orientations"]],
                                   {origin["event_id"]:(origin,raw) for origin,raw in sources})
@@ -1220,13 +1233,19 @@ def object_control_path(contract, check, event):
 
 def retire_object_controls(registry, unit):
     withdrawn = {w["consumer"] for r in unit["revisions"] for w in r.get("withdrawals", ())}
+    retired = []
     if not withdrawn:
-        return
-    for row in registry.values():
+        return retired
+    for scope, row in registry.items():
         if row.get("object_paths") and not row["withdrawn"]:
-            row["object_paths"] = [p for p in row["object_paths"] if withdrawn.isdisjoint(p)]
+            old = row["object_paths"]
+            row["object_paths"] = [p for p in old if withdrawn.isdisjoint(p)]
             if not row["object_paths"]:
                 row.update(withdrawn=True, invalidated_by_object=True)
+                if row.get("grant"):
+                    retired.append(dict(grant=row["grant"]["id"], scope=scope,
+                                        lost=sorted(withdrawn.intersection(set().union(*old)))))
+    return retired
 
 
 def checked_control_uses(decision, check, prediction, event, prior, response, facts, windows, *, receipt,
@@ -1299,7 +1318,8 @@ def checked_control_uses(decision, check, prediction, event, prior, response, fa
                 material=dict(scope=scope,event=ref,before=use["before_ref"],sequence=event["sequence"],
                               group=evidence["group"],response=event["response_blob"],proof=digest(evidence))
                 admitted=dict(material,id=digest(material))
-                pending[scope]=dict(grant=admitted,withdrawn=False,verified=verified,definition=use["definition"])
+                pending[scope]=dict(grant=admitted,withdrawn=False,verified=verified,definition=use["definition"],
+                                    control_training=use["training"])
                 if any(paths):
                     pending[scope]["object_paths"] = paths
             elif old is None and evidence["status"]=="refuted":
