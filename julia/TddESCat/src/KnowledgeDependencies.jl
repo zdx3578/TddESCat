@@ -19,9 +19,17 @@ end
 # Anonymous plan edges are mandatory. A late subscriber cannot use a
 # premise which was already withdrawn before its very first read.
 function track_reads!(index::DependencyIndex,consumer,reads)
+    changed=false
     for ref in reads
-        push!(get!(Set{String},index.readers,ref),consumer)
+        group=get!(Set{String},index.readers,ref)
+        if consumer ∉ group
+            push!(group,consumer)
+            changed=true
+        end
         ref in index.invalid && consumer ∉ index.invalid && invalidate_dependents!(index,(consumer,))
+    end
+    if changed && consumer ∉ index.invalid && haskey(index.readers,consumer)
+        check_proof_roots!(index,(consumer,))
     end
     return consumer
 end
@@ -177,7 +185,6 @@ end
 function restore_dependency_index(readers,invalid,owners,generation,watches=Dict{Tuple,Set{String}}())
     empty!(watches)
     index=DependencyIndex(readers,invalid,owners,watches,generation)
-    alternatives=String[]
     for (id,owner) in owners
         for key in watch_postings(owner.watches)
             push!(get!(Set{String},watches,key),id)
@@ -188,14 +195,20 @@ function restore_dependency_index(readers,invalid,owners,generation,watches=Dict
         isempty(owner.proofs) || post_reads!(index,id,owner.proofs)
         paths=get(owner.origin,:proof_paths,())
         if !isempty(paths)
-            push!(alternatives,id)
             required=mandatory_proof_reads(owner,paths)
             (any(isempty,paths) || !issubset(required,owner.reads) ||
                 !all(p->issubset(p,owner.reads),paths)) && push!(invalid,id)
         end
     end
     isempty(invalid) || revalidate_consumers!(index;withdrawn=invalid)
-    check_proof_roots!(index,alternatives)
+    # A cycle can pass through mandatory proofs and anonymous plan edges.
+    # Only a reader with subscribers can belong to such a cycle. Recheck
+    # these intermediates together to visit shared downstream edges once.
+    roots=Set{String}()
+    for group in values(readers), id in group
+        haskey(readers,id) && push!(roots,id)
+    end
+    check_proof_roots!(index,roots)
     return index
 end
 
@@ -248,9 +261,6 @@ function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=Str
     lost=isempty(paths) && (!isdisjoint(entry.reads,index.invalid) || !isdisjoint(entry.proofs,index.invalid))
     isnothing(receipt_columns) || (entry=freeze_effect_reader(entry,receipt_columns))
     detach_consumer!(index,id)
-    # A newly registered flat owner can close a loop through an earlier
-    # alternative. No revisit is necessary for a leaf with no subscribers.
-    revisit=haskey(index.readers,id) && (!isempty(paths) || any(r->haskey(index.owners,r),entry.reads))
     post_reads!(index,id,entry.reads)
     isempty(paths) && !isempty(entry.proofs) && post_reads!(index,id,entry.proofs)
     for w in entry.watches
@@ -263,7 +273,9 @@ function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=Str
         invalidate_dependents!(index,(id,))
     else
         delete!(index.invalid,id)
-        if revisit || (!isempty(paths) && id in entry.reads)
+        # Check after posting to catch a first self-read. A leaf with no
+        # subscribers cannot close a cycle through any kind of dependency.
+        if haskey(index.readers,id) && (!isempty(entry.reads) || !isempty(entry.proofs))
             check_proof_roots!(index,(id,))
         end
     end

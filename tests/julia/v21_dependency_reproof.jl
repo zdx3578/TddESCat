@@ -174,3 +174,33 @@ end
     ev.witnesses[id]=node
     @test T.same_relation(run(first.state).table,first.table)
 end
+
+@testset "必需证据和计划边闭合的无根环立即失效，旧检查点同样重核" begin
+    T=TddESCat
+    restore(g)=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(g))))
+    for mode in (:flat,:proof,:plan)
+        function bind!(g,id,source)
+            mode==:flat && return T.register_consumer!(g,id,(;kind=:flat);reads=[source])
+            mode==:proof && return T.register_consumer!(g,id,(;kind=:flat);proofs=[source])
+            return T.track_reads!(g,id,[source])
+        end
+        g=T.DependencyIndex()
+        bind!(g,"self","self")
+        @test g.invalid==Set(["self"])
+        empty!(g.invalid)
+        @test restore(g).invalid==Set(["self"])
+        g=T.DependencyIndex()
+        T.register_consumer!(g,"safe",(;kind=:permission,proof_paths=[["a"],["independent"]]))
+        T.track_reads!(g,"safe-plan",["safe"])
+        bind!(g,"a","b")
+        T.track_reads!(g,"plan",["a"])
+        @test isempty(g.invalid)
+        bind!(g,"b","a")
+        @test g.invalid==Set(["a","b","plan"])
+        empty!(g.invalid)
+        checkpoint=restore(g)
+        @test checkpoint.invalid==Set(["a","b","plan"])
+        T.invalidate_dependents!(checkpoint,["independent"])
+        @test Set(["safe","safe-plan"])<=checkpoint.invalid
+    end
+end
