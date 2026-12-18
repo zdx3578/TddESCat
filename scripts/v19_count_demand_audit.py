@@ -15,7 +15,7 @@ from pathlib import Path
 
 from scripts.v14_public_prefix import (
     committed_action_verdicts, effect_declaration_rows, expand_effect_verdicts,
-    inspect_ledger_work, public_blob, read_public_file, receipt_boundary,
+    inspect_ledger_work, ordered_event_paths, public_blob, read_public_file, receipt_boundary,
 )
 from scripts.v18_numeric_dispatch import DispatchGraph, count_image_reads
 from scripts.v18_scalar_work import action_key, checked_attempts, require
@@ -756,7 +756,7 @@ def audit(public, *, after=0, through=None):
     resumes = {p.stem for p in (public / "learning/online-resumes").glob("*.json")}
     steps = []
     ordinal = 0
-    for path in sorted((public / "events").glob("*.json")):
+    for path in ordered_event_paths(public):
         event = json.loads(read_public_file(public, Path("events") / path.name)[0])
         require(path.stem == event["event_id"] and path.stem not in earlier, "Wrong event identity")
         if event["action"]["id"]:

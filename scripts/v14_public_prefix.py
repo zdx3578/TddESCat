@@ -536,6 +536,12 @@ def check_event_names(event):
         raise ValueError("Invalid public predecessor")
 
 
+def ordered_event_paths(public):
+    """The GUID hash in an event name can change on RESET. Only commands order the ledger."""
+    paths = (public / "events").glob("*.json")
+    return sorted(paths, key=lambda path: int(path.stem.rsplit("-c", 1)[-1]))
+
+
 def tracks_source_semantics(public):
     path=Path("learning/session.json")
     return (public/path).is_file() and json.loads(read_public_file(public,path)[0]).get("source_semantics_version")==1

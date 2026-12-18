@@ -7,11 +7,79 @@ from pathlib import Path
 
 from scripts.check_v13_process import replay_matches
 from scripts.v14_click_binding import checked_click_binding
-from scripts.v14_public_prefix import public_blob, read_public_check
+from scripts.v14_public_prefix import ordered_event_paths, public_blob, read_public_check, receipt_boundary
 from scripts.v14_public_windows import original_launch_identity
 from scripts.v19_count_demand_audit import audit as count_audit
 from scripts.v20_target_audit import audit as target_audit, load, require
 from scripts.v21_queries import audit
+
+
+def totals(rows, field):
+    counts = Counter()
+    for row in rows:
+        counts.update(row.get(field, {}))
+    return counts
+
+
+def visual_response(event, prior, response):
+    """Describe public frames without attributing them to a particular object or mechanism."""
+    boundary = receipt_boundary(event, prior, response)
+    if event["action"]["id"] == 7:
+        return "isolated"
+    if boundary != "continuous":
+        return boundary
+    before = prior["frame"][-1]
+    frames = response["frame"]
+    if frames[-1] != before:
+        return "final_changed"
+    return "transient_only" if any(f != before for f in frames[:-1]) else "unchanged"
+
+
+def observations(rows):
+    return dict(visual=Counter(r["visual"] for r in rows), residuals=totals(rows, "residuals"),
+                effects=totals(rows, "effects"), producers=sum(r["producer"] for r in rows))
+
+
+def attach_windows(summary, verified, discovery):
+    """Join online categories, opportunities and query outcomes by confirmed event."""
+    coverage = verified["action_coverage_v19"]
+    trace = summary["trace"]
+    require(coverage["independent_model_complete"] and verified["terminal_diagnosis"]
+            and verified["recorded_categories"] == len(trace) == coverage["ordinary"],
+            "Incomplete diagnosis or action coverage")
+    classes = set()
+    for row, step, observed in zip(trace, discovery, coverage["observations"], strict=True):
+        category = step["category"]
+        require(row["event"] == category["target"] == observed["event"]
+                and row["action"] == observed["action"] and row["boundary"] == observed["boundary"],
+                "Category or binding detached from dispatch")
+        # Use the actual online status. A more expensive offline split cannot erase a work limit.
+        row.update(pattern=category["status"], binding=observed["binding"], phases=category["phases"])
+        if "class_id" in category:
+            classes.add(category["class_id"])
+            row["class_id"] = category["class_id"]
+        if "conflict" in category:
+            row["conflict"] = category["conflict"]
+    for window, domain in zip(summary["windows"], coverage["windows"], strict=True):
+        first, last = window["first"], window["last"]
+        require((first, last) == (domain["start"], domain["end"]), "Mismatched window boundaries")
+        part = trace[first-1:last]
+        window.update(**observations(part), patterns=Counter(r["pattern"] for r in part),
+                      bindings=Counter(r["binding"] for r in part), blockers=totals(part, "blockers"),
+                      changes=totals(part, "changes"),
+                      untried=[int(k) for k, v in domain["domains"].items() if v["menus"] and not v["paid"]],
+                      progress=[r["event"] for r in part if r["levels"] > r["previous_level"]])
+    summary.update(**observations(trace), patterns=Counter(r["pattern"] for r in trace), classes=len(classes),
+                   bindings=Counter(r["binding"] for r in trace), domains=coverage["domains"],
+                   requests=totals(trace, "requests"), blockers=totals(trace, "blockers"),
+                   changes=totals(trace, "changes"), control_offers=coverage["control_opportunities"])
+    control = verified["scoped_control"]
+    require(control["grants"] == summary["control"].get("admitted", 0)
+            and control["scope_receipts"] == summary["control"].get("settled", 0),
+            "Inconsistent control receipt counts")
+    summary["control"].update(selected_adoptions=control["selected_adoptions"],
+                              independently_supported=control["independently_supported"],
+                              total_withdrawals=len(control["withdrawals"]))
 
 
 def summarize(public, *, diagnostic=None):
@@ -33,7 +101,7 @@ def summarize(public, *, diagnostic=None):
     peak = 0
     prior = None
     chain = sha256()
-    for path in sorted((public / "events").glob("*.json")):
+    for path in ordered_event_paths(public):
         event = load(path)
         key = event["event_id"]
         require(path.stem == key, "Wrong public event file")
@@ -69,7 +137,17 @@ def summarize(public, *, diagnostic=None):
         batch = decision.get("query_batch")
         primary = (decision.get("task_arbitration") or decision.get("query_arbitration") or {})["choice"]
         participating = [p for p in batch["proposals"] if p["served"]] if batch else []
+        feedback = check.get("public_relation_feedback") or {}
+        if feedback:
+            require(feedback["event"] == key and feedback["before"] == event["before_ref"],
+                    "Relation feedback belongs to another intervention")
         details = dict(event=key, action=action, primary=primary["reason"], control=primary["control"],
+                       before=event["before_ref"], boundary=receipt_boundary(event, prior, response),
+                       visual=visual_response(event, prior, response),
+                       residuals=Counter(set(feedback.get("unresolved", ()))),
+                       producer=feedback.get("producer") is not None,
+                       effects=Counter(q["status"] for q in check.get("effect_query_checks", ())),
+                       previous_level=prior["levels_completed"], state=response["state"],
                        levels=response["levels_completed"], changed=False, selected=False, cases=[])
         if 6 in menu:
             trace = checked_click_binding(decision, check, event, prior, response, required=True)
@@ -86,7 +164,10 @@ def summarize(public, *, diagnostic=None):
             details.update(without=row["without"], changed=row["changed"], selected=bool(row["selected"]),
                            attempts=len(attempts), proposals=row["proposals"],
                            consumers=sum(len(a["consumers"]) for a in attempts.values()),
-                           blockers=Counter(a["reason"] for a in attempts.values()))
+                           blockers=Counter(a["reason"] for a in attempts.values() if a["reason"] != "ready"),
+                           ready=sum(a["reason"] == "ready" for a in attempts.values()),
+                           changes=Counter(a["change"] for a in attempts.values()),
+                           requests=Counter(a["request"]["use"] for a in attempts.values()))
             for p in participating:
                 result, = [r for r in row["answers"] if r["question"] == p["question"]]
                 observations = {r["id"]: r for r in result["observations"]}
@@ -129,10 +210,16 @@ def summarize(public, *, diagnostic=None):
         summary["diagnostic"] = dict(status=origin["status"], receipt_chain_sha256=origin["receipt_chain_sha256"],
                                      budget=live["build"]["ordinary_action_budget"],
                                      unverified_questions=len(live["unverified_questions"]))
+        if not target:
+            from scripts.v14_public_validation import audit_game
+            from scripts.v14_public_windows import verify_capture_windows
+            verified = verify_capture_windows(capture, audit_game, compact=True)
+            attach_windows(summary, verified, live["recursive_discovery"])
     if target:
         summary["target"] = target_audit(public)
     elif session.get("count_plan_version") == 1:
         counts = count_audit(public)
+        require(len(counts["steps"]) == len(ordinary), "Count audit did not cover the closed capture")
         settlements = [s["settlement"] for s in counts["steps"]]
         summary["count_plan"] = dict(counts["totals"], forecasts=sum(s["forecasts"] for s in settlements),
                                      deviations=Counter(s["first_deviation"]["reason"] for s in settlements
