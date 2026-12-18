@@ -7,9 +7,21 @@ function v21_suites(paths)
             error("Use existing public captures and a fresh output path")
     end
     try
-        for file in ("planning_mechanisms","endpoint_contact","effect_reentry","effect_replay","dependency_reproof","contrast_dimensions","local_refinements","effect_readers","role_bindings","optional_meters","sparse_role_cover","policy_projection","online_role_cover","control_service","slot_routes","role_scale","role_cover","group_translation","composed_support","contact_obligations","phase_occupation","discovery_evidence","endpoint_repetition","endpoint_outcomes","order_invalidation","order_relations","order_domains","order_programs","planning_partitions",
-                     "dimensions","count_settlement","count_recovery","common_policy","slot_progress","progress","progress_archive",
-                     "control","queries","query_endpoints","synthesis")
+        for file in (
+            "slot_continuation","separate_motion","openings",
+            "prefix_isolation","port_conditions","revision_evidence","contact_control",
+            "projected_dimensions","cover_rebinding","planning_mechanisms","endpoint_contact",
+            "effect_reentry","effect_replay","dependency_reproof","contrast_dimensions",
+            "local_refinements","effect_readers","role_bindings","optional_meters",
+            "sparse_role_cover","policy_projection","online_role_cover","control_service",
+            "slot_routes","role_scale","role_cover","group_translation",
+            "composed_support","contact_obligations","phase_occupation","discovery_evidence",
+            "endpoint_repetition","endpoint_outcomes","order_invalidation","order_relations",
+            "order_domains","order_programs","planning_partitions","dimensions",
+            "count_settlement","count_recovery","common_policy","slot_progress",
+            "progress","progress_archive","control","queries",
+            "query_endpoints","synthesis",
+        )
             empty!(ARGS)
             if !isempty(paths)
                 file=="control" && append!(ARGS,paths[2:3])
@@ -17,6 +29,7 @@ function v21_suites(paths)
                 file=="synthesis" && append!(ARGS,paths[[1,5,2]])
             end
             include("v21_"*file*".jl")
+            flush(stdout)
         end
     finally
         empty!(ARGS)
