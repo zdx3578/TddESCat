@@ -8,7 +8,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.v14_public_prefix import temporal_input_protocol
-from scripts.v14_public_validation import program_guard_truth, public_program_guards, read_public_program_input
+from scripts.v14_public_validation import program_guard_truth, public_program_guards, read_public_program_input, semantic_digest
+from tests.bench.v14_preimage_evidence import checked_preparation
 from scripts.v21_queries import check_protocol
 from tests.bench.v14_computation_process import (
     ReceiptLedger, canonical, check_circuit_history, check_temporal_episodes, circuit_history_input, digest,
@@ -78,6 +79,40 @@ class TemporalInputTests(unittest.TestCase):
             check_protocol(VERSION, decision, True)
         with self.assertRaisesRegex(ValueError, "History prediction"):
             check_protocol(VERSION, dict(VERSION, history_prediction={"action": {"id": 7}}), True)
+
+    def test_confirmed_history_preparation_uses_the_frozen_array_digest(self):
+        ledger = fixture()
+        event, raw = ledger["5"]
+        context = response_context(raw)
+        definition = semantic_digest(["public_pre_action_suffix", context, 2, True])
+        value = [[[2, -1, -1], semantic_digest([context, []])]]
+        history = dict(width=2, receipts=True, definition=definition, value=value, reads=["5"])
+        query = dict(kind="history_cell", definition=definition, value=semantic_digest(value))
+        target = dict(kind="interface_query", query=query, present=True)
+        goal = dict(definition="scope", preparation=target, goal_action={"id": 1})
+        answer = dict(hits=[1], misses=[], unresolved=[], possible="proven", guaranteed="proven",
+                      mass=None, probability="unknown_truth", threshold=None)
+        body = dict(answer=answer, contracts=[], open=[], projections=["one"], readings=["proven"])
+        witness = dict(preimage=body, query=target, quantifier="guaranteed", control=True)
+        operation = "regress_public_goal"
+        contract = dict(source="public_goal", subject=["scope", operation, [2, -1, -1]], reason=operation, question="q",
+                        preparation_probe=dict(goal=goal, operation=operation, preimage=witness))
+        reading = dict(scope="scope", event="5", action=event["action"], window="this_receipt", history=history,
+                       binding_window=dict(reason="observed", readable=True, index=0), terminal=raw["state"],
+                       observed_advance=False, query_status="preparation_observed")
+        def replay():
+            return checked_preparation(contract, {"goal_preimage_observations": {"q": reading}}, event,
+                                       ledger["4"][1], raw, {}, {}, {}, ledger.__getitem__, bounded=True)
+        self.assertEqual(replay(), ("resolved", "preparation_observed"))
+        query["value"] = semantic_digest([[1, -1, -1]])
+        reading["query_status"] = "preparation_absent"
+        self.assertEqual(replay(), ("pending", "preparation_absent"))
+        goal["goal_action"] = {"id": 7}
+        reading["query_status"] = "preparation_unknown"
+        self.assertEqual(replay(), ("pending", "awaiting_preparation_read"))
+        history["reads"] = ["4", "5"]
+        with self.assertRaisesRegex(ValueError, "ordered original receipts"):
+            replay()
 
     def test_frozen_circuit_and_live_alternatives_agree(self):
         ledger = fixture()

@@ -177,8 +177,12 @@ def checked_preparation(c, check, event, prior, response, declarations, facts, q
                         ref = prev
                     require(h["value"] == values[::-1] and h["reads"] == reads[::-1],
                             "Preparation history differs from the ordered original receipts")
-                    if not bounded or values:
+                    if not bounded:
                         history = h
+                    elif values:
+                        # Program conditions freeze a hash of the JSON array.
+                        # The public settlement retains the underlying array.
+                        history = dict(h, value=semantic_digest(values[::-1]))
                 previous=action["id"] if not bounded or continuous_history(event,prior,response) else None
                 if bounded and goal["goal_action"]["id"]==7:
                     previous=history=None
