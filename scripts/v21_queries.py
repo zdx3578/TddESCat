@@ -72,6 +72,11 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
     if expected:
         require(decision["query_batch"]["transfer"] is (session.get("frozen_relation_version") == 1),
                 "Changed target-local query scope")
+        if "effect_query_version" in session:
+            require(type(session["effect_query_version"]) is int and session["effect_query_version"] == 2
+                    and decision["query_batch"].get("effect_query_version") == 2, "Effect recheck protocol changed")
+        else:
+            require(decision["query_batch"].get("effect_query_version") != 2, "Undeclared effect recheck")
         key = "click_query_version"
         if key in session:
             require(type(session[key]) is int and session[key] == 1, "Unknown click question protocol")
@@ -519,7 +524,7 @@ def matches_effect(probe, effect):
 def verify_batch(decision, check, event, prior, response, heads=None, local=None, *, service=None, slot_sources=None, receipt=None):
     batch = decision["query_batch"]
     version = batch.get("effect_query_version", 0)
-    require(type(version) is int and version in (0, 1) and ("effect_query_version" in batch) == bool(version),
+    require(type(version) is int and version in (0, 1, 2) and ("effect_query_version" in batch) == bool(version),
             "Unsupported effect query protocol")
     prior_heads = {}
     before, action = event["before_ref"], event["action"]
@@ -554,7 +559,8 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
             require(row["pending_since"] == due, "Unverified second chance")
             prior_heads[key] = old or {}
             heads[key] = dict(row, resolved=dict((old or {}).get("resolved", {})),
-                              tried=dict((old or {}).get("tried", {})))
+                              tried=dict((old or {}).get("tried", {})),
+                              effect_answers=dict((old or {}).get("effect_answers", {})))
         for b in row["bindings"]:
             require(b["action"]["id"] in prior["available_actions"] and
                     (b["reason"] != "missing_target_producer" or not b["producers"]),
@@ -685,6 +691,10 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
                     state["tried"][duty["attempt"]] = event["event_id"]
                     if trial["verdict"] != "unread":
                         state["resolved"][duty["key"]] = event["event_id"]
+                        if version == 2:
+                            record = dict(key=duty["key"], event=event["event_id"],
+                                          value=trial["value"], verdict=trial["verdict"])
+                            state["effect_answers"][duty["key"]] = dict(record, seal=wire_hash(record))
                 state["pending_since"] = None if outcome["complete"] else state["pending_since"] or before
             elif heads is not None and outcome["status"] in ("separated", "neither"):
                 heads[outcome["id"]]["pending_since"] = None

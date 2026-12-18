@@ -105,6 +105,26 @@ class IntegratedEffectReaders(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.replay()
 
+    def test_rechecked_value_is_bound_to_original_public_read(self):
+        if self.rows[1]["decision"]["query_batch"]["effect_query_version"] == 1:
+            self.assertTrue(all("rechecked" not in d for a in self.rows[1]["decision"]["query_batch"]["attempts"]
+                                for b in a["bindings"] for d in b["duties"]))
+            return
+        for key, value in (("value", True), ("event", "foreign"), ("verdict", "supported"), ("seal", "foreign")):
+            with self.subTest(key=key):
+                self.setUp()
+                batch = self.rows[1]["decision"]["query_batch"]
+                row = batch["attempts"][0]
+                binding = row["bindings"][0]
+                saved = binding["duties"][0]["rechecked"]
+                self.assertNotEqual(saved[key], value)
+                saved[key] = value
+                if key != "seal":
+                    saved["seal"] = wire_hash({k: v for k, v in saved.items() if k != "seal"})
+                row["version"] = wire_hash(dict(context=batch["context"], bindings=row["bindings"], reason=row["reason"]))
+                with self.assertRaises(ValueError):
+                    self.replay()
+
     def test_cannot_credit_an_interrupted_or_unread_sample(self):
         for mutate in ("unknown", "erased", "phase", "interruption", "bool_integer", "status"):
             with self.subTest(mutate=mutate):

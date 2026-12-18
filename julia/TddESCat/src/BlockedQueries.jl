@@ -292,7 +292,7 @@ function freeze_query_batch(batch,arbitration)
         push!(proposals,(;p.question,p.action,o.requests,o.readers,served,selected=p.question==arbitration.choice.question))
     end
     without=arbitration.without_query
-    return (;effect_query_version=1,batch.before,batch.context,batch.transfer,attempts,proposals,
+    return (;effect_query_version=2,batch.before,batch.context,batch.transfer,attempts,proposals,
         readers=[batch.readers[k] for k in sort!(collect(keys(batch.readers)))],
         without=(;without.action,without.question),changed=arbitration.choice.action!=without.action)
 end
@@ -427,6 +427,7 @@ function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,a
         answered=!isnothing(outcome) && get(outcome,:complete,outcome.status in (:separated,:neither))
         tested=isnothing(prior) ? Set{String}() : prior.tested
         resolved=isnothing(prior) ? Dict{String,String}() : get(prior,:resolved,Dict{String,String}())
+        effect_answers=isnothing(prior) ? Dict{String,NamedTuple}() : get(prior,:effect_answers,Dict{String,NamedTuple}())
         tried=isnothing(prior) ? Dict{String,String}() : get(prior,:tried,Dict{String,String}())
         pending_since=answered ? nothing : row.pending_since
         if !isnothing(outcome) && boundary.history==:continuous
@@ -435,7 +436,10 @@ function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,a
                 for c in outcome.checks
                     t=binding.duties[c.duty]
                     tried[t.attempt]=ref
-                    c.verdict==:unread || (resolved[t.key]=ref)
+                    if c.verdict!=:unread
+                        resolved[t.key]=ref
+                        effect_answers[t.key]=confirmed_effect_answer(t.key,ref,c)
+                    end
                 end
                 answered || (pending_since=something(row.pending_since,row.before))
             else
@@ -445,7 +449,7 @@ function settle_query_batch!(agenda,frozen,contracts,before,after,event,groups,a
         slot_refuted=!isnothing(outcome) && any(id->id in slot_failures,outcome.readers)
         slot_refuted && retire_slot_route!(agenda,row.request.proof,ref)
         agenda.query_heads[row.id]=(;row.before,row.attempt,row.version,row.reason,event=ref,
-            row.consumers,level=row.request.level,pending_since,tested,slot_refuted,resolved,tried)
+            row.consumers,level=row.request.level,pending_since,tested,slot_refuted,resolved,tried,effect_answers)
     end
     boundary.history==:continuous || empty!(agenda.query_heads)
     return (;answers,results)

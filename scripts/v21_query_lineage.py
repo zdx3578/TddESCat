@@ -1,4 +1,4 @@
-"""Follow verified V21 query heads. A stored resolution is an event reference, not its measured value."""
+"""Follow verified V21 query heads. Separate recorded event references from actual repeated readings."""
 from collections import Counter
 
 from scripts.v19_action_coverage import legal_key
@@ -72,10 +72,17 @@ def reuse(binding, prior, offer, before, retired):
         withdrawn = retired.get(old["rule"])
         live = not withdrawn
         linked = bool(settled and live and residual and suppressed and before == source["event"])
+        saved = task.get("rechecked")
+        if saved is not None:
+            from tests.bench.v14_computation_process import digest
+            verified = dict(key=task["key"], event=task["previous"],
+                            value=old["check"]["value"], verdict=old["check"]["verdict"])
+            require(settled and digest(saved) == digest(dict(verified, seal=digest(verified)))
+                    and saved["event"] in binding["reads"], "Recheck changed its original measured value")
         links.append(dict(previous=task["previous"], key=task["key"], status=task["status"],
                           previous_verdict=old["check"]["verdict"], siblings_due=residual,
                           retired=None if live else withdrawn, selected=selected, suppressed=suppressed,
-                          next_choice_used_resolution=linked, measured_value_use=None))
+                          next_choice_used_resolution=linked, measured_value_use=linked if saved is not None else None))
     return links
 
 
@@ -219,7 +226,7 @@ def counts(rows):
     bindings = [b for a in attempts for b in a["bindings"]]
     links = [u for b in bindings for u in b["uses"]]
     dimensions = [r["receipt"] for r in rows if r["receipt"]]
-    typed = all(r["effect_query_version"] == 1 for r in rows)
+    typed = all(r["effect_query_version"] in (1, 2) for r in rows)
     paid = [r for r in rows if r["services"]]
     return dict(effect_protocol="per_duty" if typed else "request_only", request_ids=len({a["id"] for a in attempts}), attempts=len(attempts),
                 lineages=len({(a["id"], a["first"]) for a in attempts}),
@@ -238,7 +245,10 @@ def counts(rows):
                 prior_duty_states=Counter(u["status"] for u in links),
                 next_choice_used_resolution=sum(any(u["next_choice_used_resolution"] for a in r["attempts"]
                                                     for b in a["bindings"] for u in b["uses"]) for r in rows) if typed else None,
-                measured_value_use=None, receipt_dimensions=len(dimensions),
+                measured_value_use=sum(any(u["measured_value_use"] for a in r["attempts"]
+                                           for b in a["bindings"] for u in b["uses"]) for r in rows)
+                if rows and all(r["effect_query_version"] == 2 for r in rows) else None,
+                receipt_dimensions=len(dimensions),
                 receipt_outcomes=Counter(d["joint"] for d in dimensions),
                 receipt_sources=sum(len(d["sources"]) for d in dimensions),
                 mechanism_revisions=sum(len(r["revisions"]) for r in rows),

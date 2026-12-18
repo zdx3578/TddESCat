@@ -83,6 +83,16 @@ using Test, TddESCat
     wake=submit("e2",new_history)
     @test getproperty.(wake.binding.duties,:status)==[:resolved,:resolved,:resolved,:resolved,:due]
     @test length(wake.binding.readers)==1 && only(wake.tasks).obligation.reopened==[order.row.id]
+    @test all(t->t.rechecked.event=="e2",wake.binding.duties[1:4])
+    @test [t.rechecked.value for t in wake.binding.duties[1:4]]==getproperty.(first_try.outcome.checks[1:4],:value)
+    @test "e2" in only(wake.tasks).reads
+    saved=agenda.query_heads[order.row.id].effect_answers
+    k=first(wake.binding.duties).key
+    original=pop!(saved,k)
+    @test first(submit("e2",new_history).binding.duties).status==:due
+    saved[k]=merge(original,(value=true,))
+    @test_throws ErrorException submit("e2",new_history)
+    saved[k]=original
     paid=service(wake,new_history,scene(action,[closed,unread]),"e3")
     @test paid.resolution==(:resolved,:observed) && paid.outcome.complete
     @test getproperty.(paid.outcome.checks,:duty)==[5]

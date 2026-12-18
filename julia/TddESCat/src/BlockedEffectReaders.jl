@@ -65,6 +65,30 @@ function blocked_effect_plan!(batch,r,evidence,action,obs)
     return (;projection,ports)
 end
 
+# Reopening a sibling must not turn a previous measurement into a new
+# receipt, or reconstruct a joint row from two different interventions.
+function effect_trial_verdict(q,expected,value)
+    return isnothing(value) ? :unread : q.reason=="support_contrast" ?
+        (value ? :supported : :refuted) : isnothing(expected) ? :observed :
+        value==expected ? :supported : :refuted
+end
+
+function confirmed_effect_answer(key,event,check)
+    check.verdict==:unread && error("Cannot save an unread effect")
+    payload=(;key,event,check.value,check.verdict)
+    return (;payload...,seal=response_digest(payload))
+end
+
+function recheck_effect_answer(answers,key,event,projection)
+    saved=get(answers,key,nothing)
+    isnothing(saved) && return nothing
+    saved==confirmed_effect_answer(key,event,saved) || error("Changed effect reading or source")
+    # The same evidence can be projected under a different guarantee.
+    # Only retire a reader if it still answers this exact question.
+    effect_trial_verdict(projection.requirement,projection.value,saved.value)==saved.verdict || return nothing
+    return saved
+end
+
 # A paid but unread attempt sleeps at this specific public input. A change
 # to the prior command or ordered samples can wake it. A fulfilled use is
 # retired under the exact role/version above, independently of its siblings.
@@ -73,6 +97,8 @@ function bind_effect_duties(binding,prior,history)
     active=String[]
     resolved=isnothing(prior) ? nothing : get(prior,:resolved,nothing)
     tried=isnothing(prior) ? nothing : get(prior,:tried,nothing)
+    answers=isnothing(prior) ? nothing : get(prior,:effect_answers,nothing)
+    used=String[]
     for (rejection,r) in enumerate(binding.rejections)
         hasproperty(r,:plan) || continue
         for (use,a) in enumerate(r.plan.projection.answers)
@@ -81,13 +107,23 @@ function bind_effect_duties(binding,prior,history)
             attempt=response_digest((;key,history))
             answer=isnothing(resolved) ? nothing : get(resolved,key,nothing)
             trial=isnothing(tried) ? nothing : get(tried,attempt,nothing)
-            status=isnothing(p.reader) ? :unbound : !isnothing(answer) ? :resolved :
-                !isnothing(trial) ? :waiting : :due
+            saved=isnothing(p.reader) || isnothing(answer) || isnothing(answers) ? nothing :
+                recheck_effect_answer(answers,key,answer,a)
+            # Old snapshots lacking the measured value need a fresh check.
+            status=isnothing(p.reader) ? :unbound : !isnothing(saved) ? :resolved :
+                isnothing(answer) && !isnothing(trial) ? :waiting : :due
             status==:due && push!(active,p.reader)
-            push!(duties,(;rejection,use,key,attempt,status,previous=isnothing(answer) ? trial : answer))
+            previous=status==:resolved ? answer : status==:waiting ? trial : nothing
+            duty=(;rejection,use,key,attempt,status,previous)
+            if !isnothing(saved)
+                duty=merge(duty,(;rechecked=saved))
+                push!(used,answer)
+            end
+            push!(duties,duty)
         end
     end
-    return isempty(duties) ? binding : merge(binding,(;duties,readers=sort!(unique!(active))))
+    isempty(duties) && return binding
+    return merge(binding,(;duties,readers=sort!(unique!(active)),reads=sort!(union(binding.reads,used))))
 end
 
 function read_effect_probe(probe,before,after,groups,after_groups,boundary,cache)
@@ -169,9 +205,7 @@ function settle_effect_duties(row,b,observations)
                 read_effect_samples(q,numeric ? obs.value : (obs.value,))
             end
         end
-        verdict=isnothing(reading.value) ? :unread : q.reason=="support_contrast" ?
-            (reading.value ? :supported : :refuted) : isnothing(a.value) ? :observed :
-            reading.value==a.value ? :supported : :refuted
+        verdict=effect_trial_verdict(q,a.value,reading.value)
         if verdict!=:unread && q.kind==:exact && q.reason!="support_contrast"
             exact[q.port]=reading.value
         end

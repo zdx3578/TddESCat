@@ -145,7 +145,7 @@ class LineageTests(unittest.TestCase):
                 QueryLineage().observe(row, d, c, True)
 
     @unittest.skipUnless(os.environ.get("TDDE_EFFECT_CASES"), "Julia production reader fixture")
-    def test_julia_reentry_uses_resolution_not_a_second_copy_of_the_answer(self):
+    def test_julia_reentry_distinguishes_archived_status_and_rechecked_value(self):
         history, heads = QueryLineage(), {}
         for i, row in enumerate(json.loads(Path(os.environ["TDDE_EFFECT_CASES"]).read_bytes()), 1):
             verify_batch(**row, heads=heads)
@@ -158,7 +158,8 @@ class LineageTests(unittest.TestCase):
         self.assertEqual(summary["prior_duty_states"], {"resolved": 4})
         self.assertEqual(summary["next_choice_used_resolution"], 1)
         self.assertEqual(summary["changed"], 0)
-        self.assertIsNone(summary["measured_value_use"])
+        version = row["decision"]["query_batch"]["effect_query_version"]
+        self.assertEqual(summary["measured_value_use"], 1 if version == 2 else None)
 
     @unittest.skipUnless(os.environ.get("TDDE_RECEIPT_CASE"), "Julia response dimension fixture")
     def test_a_frozen_receipt_row_is_not_a_preselection_read(self):

@@ -171,11 +171,28 @@ def verify_binding(b, batch, prior, readers, old):
             attempt = wire_hash(dict(key=key, history=history))
             answered = old.get("resolved", {}).get(key)
             paid = old.get("tried", {}).get(attempt)
+            saved = None
+            if batch.get("effect_query_version") == 2 and answered and port["reader"]:
+                record = old["effect_answers"][key]
+                expected = True if q["reason"] == "support_contrast" else answer["value"]
+                verdict = ("observed" if expected is None else
+                           "supported" if record["value"] == expected else "refuted")
+                if record["verdict"] == verdict:
+                    require(answered in b["reads"], "Rechecked effect omitted its confirmed source")
+                    saved = record
+                else:
+                    answered = paid = None
             status = ("unbound" if not port["reader"] else "resolved" if answered else
                       "waiting" if paid else "due")
             if status == "due":
                 active.add(port["reader"])
-            duties.append(dict(rejection=idx, use=i, key=key, attempt=attempt, status=status, previous=answered or paid))
+            previous = answered or paid
+            if status == "unbound" and batch.get("effect_query_version") == 2:
+                previous = None
+            duty = dict(rejection=idx, use=i, key=key, attempt=attempt, status=status, previous=previous)
+            if saved:
+                duty["rechecked"] = saved
+            duties.append(duty)
     if duties:
         require(wire_hash(b.get("history")) == wire_hash(history) and wire_hash(b.get("duties")) == wire_hash(duties)
                 and b["readers"] == sorted(active), "Effect service lost its wake-up, role or prior response")
