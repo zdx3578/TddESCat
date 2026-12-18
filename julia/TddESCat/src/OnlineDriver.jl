@@ -70,6 +70,13 @@ using ..TddESCat: query_batch, query_experiments!, freeze_query_batch, ACTIVE_EX
     typed_prediction_training_reader, unknown_truth, visual_exhaustion_proven, wait_worker,
     write_public_decision
 
+# Before a relation, response or spatial experiment creates the first prediction,
+# no forecast has carried the selected plan's shared evidence into the payload.
+function freeze_late_plan_reads!(prediction,plan_reads)
+    isnothing(prediction) || isempty(plan_reads) || union!(prediction.payload["event_reads"],plan_reads)
+    return prediction
+end
+
 function run_online_recorded!(rec, entry, config, repo_root; session_contract, kwargs...)
     get(session_contract,"execution_trace_version",0)==1 ||
         return run_traced!(rec,entry,config,repo_root;session_contract,kwargs...)
@@ -1190,6 +1197,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             prediction.payload["query_scope"] = sort!(collect(keys(forecast_values)))
             keys_for_view
         end
+        needs_plan_reads = isnothing(prediction)
         isnothing(relation_task) || (prediction = relation_prediction(rec,item,prediction,relation_task;role_proof,resource_proof))
         conditional_response = isnothing(effect_comparisons) ? nothing :
             controlled_response(effect_comparisons,obs,item.action;state_history=effect_history)
@@ -1220,6 +1228,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
             end
         end
+        needs_plan_reads && freeze_late_plan_reads!(prediction,plan_reads)
         id = command_id(rec.next_sequence)
         plan = selected.source == :repeat_confirmation || !isnothing(comparison) || composing || required_endpoint || program_selected || goal_selected ||
             !isnothing(arbitration.control_use) || !isnothing(projected_distinction_marker(policy_note)) ||

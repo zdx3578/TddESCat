@@ -57,6 +57,27 @@ using Test, TddESCat
     contracts=T.freeze_question_contracts(arbitration,item,refined.before,(),nothing)
     contract=only(c for c in contracts if c.question==scheduled.question)
     @test contract.public_query.kind==:context_transfer && isnothing(contract.model)
+    @testset "并行受理的查询独立冻结回执依赖" begin
+        rec=(;before_ref=refined.before)
+        primary=(;intent=:test_endpoint_transform,reads=["primary"],contracts=NamedTuple[])
+        response=(;reads=["response"],expected=true)
+        plan_reads=[refined.reads;"other";refined.before]
+        seed=T.predict_public(rec,(;item...,chosen=nothing);plan_reads)
+        @test isnothing(seed)
+        freeze! = T.OnlineDriver.freeze_late_plan_reads!
+        @test isnothing(freeze!(seed,plan_reads))
+        for prediction in (T.relation_prediction(rec,item,seed,primary),
+                           T.add_response_prediction(rec,item,seed,"repeat-response",response))
+            reads=prediction.payload["event_reads"]
+            expected=unique([reads;plan_reads])
+            @test !issubset(contract.public_query.obligation.reads,reads)
+            @test freeze!(prediction,plan_reads)===prediction
+            @test reads==expected
+            @test issubset(contract.public_query.obligation.reads,reads)
+            freeze!(prediction,plan_reads)
+            @test reads==expected
+        end
+    end
     @test scheduled.question==T.semantic_hash(["relation",["context_transfer",refined.definition,refined.key]])
     @test T.context_transfer_readings(contracts,nothing,nothing,"res",action)[scheduled.question].reason==:context_unread
     @test_throws ErrorException T.context_transfer_readings(contracts,nothing,nothing,"res",Dict("id"=>1))
