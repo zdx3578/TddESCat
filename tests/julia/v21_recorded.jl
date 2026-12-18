@@ -8,6 +8,7 @@ function v21_suites(paths)
     end
     try
         for file in (
+            "driver_bindings","receipt_dimensions","guard_history","spatial_crossing","time_coverage",
             "slot_continuation","separate_motion","openings",
             "prefix_isolation","port_conditions","revision_evidence","contact_control",
             "projected_dimensions","cover_rebinding","planning_mechanisms","endpoint_contact",
