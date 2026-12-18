@@ -1,8 +1,10 @@
 """Follow verified V21 query heads. Separate recorded event references from actual repeated readings."""
 from collections import Counter
+import re
 
 from scripts.v19_action_coverage import legal_key
 from scripts.v20_target_audit import require
+from scripts.v21_effect_readers import port_condition
 
 
 def indexed(records, key):
@@ -20,7 +22,19 @@ def duties(binding):
         answer = plan["projection"]["answers"][task["use"] - 1]
         requirement = answer["requirement"]
         port = plan["ports"][requirement["port"] - 1]
+        # The sealed attempt binds condition.version to active_id(model).
+        # A rule id names the output family, never its withdrawn guard version.
+        # A separate per-port scope can survive a change in a sibling.
+        condition = rejected["condition"]
+        version = local = None
+        if condition is not None:
+            version = condition.get("version")
+            require(isinstance(version, str) and re.fullmatch(r"mechanism-[0-9a-f]{64}", version)
+                    and set(condition["reads"]) <= set(binding["reads"]), "Invalid frozen mechanism version")
+            if "ports" in condition:
+                local = port_condition(condition, rejected["evidence"], requirement["port"])["version"]
         output.append(dict(task, reader=port["reader"], rule=rejected["evidence"]["rule"],
+                           mechanism_version=version, port_version=local,
                            requirement=requirement, forecast=answer["value"], gap=answer["gap"]))
     return output
 
@@ -63,13 +77,18 @@ def reuse(binding, prior, offer, before, retired):
         settled = task["status"] == "resolved"
         require((old["check"]["verdict"] != "unread") == settled and old["rule"] == task["rule"]
                 and old["requirement"] == task["requirement"]
+                and old["port_version"] == task["port_version"]
+                and (task["port_version"] is not None or old["mechanism_version"] == task["mechanism_version"])
                 and (settled or old["attempt"] == task["attempt"]), "Wrong prior effect or unread trial")
         residual = sorted(set(source["uses"]["remaining"]) & due)
         selected = bool(offer and offer["selected"] and offer["served"])
         # If a remaining sibling shares this reader, the prior result does
         # not demonstrate a smaller set of probes for the winning command.
         suppressed = bool(selected and task["reader"] and task["reader"] not in offer["readers"])
-        withdrawn = retired.get(old["rule"])
+        source_version, current_version = old["mechanism_version"], task["mechanism_version"]
+        # Unconditioned rules have no active mechanism to retire. Rebinding
+        # can preserve a local measurement without restoring its old parent.
+        withdrawn = retired.get(source_version) or retired.get(current_version)
         live = not withdrawn
         linked = bool(settled and live and residual and suppressed and before == source["event"])
         saved = task.get("rechecked")
@@ -80,6 +99,7 @@ def reuse(binding, prior, offer, before, retired):
             require(settled and digest(saved) == digest(dict(verified, seal=digest(verified)))
                     and saved["event"] in binding["reads"], "Recheck changed its original measured value")
         links.append(dict(previous=task["previous"], key=task["key"], status=task["status"],
+                          source_version=source_version, current_version=current_version, port_version=task["port_version"],
                           previous_verdict=old["check"]["verdict"], siblings_due=residual,
                           retired=None if live else withdrawn, selected=selected, suppressed=suppressed,
                           next_choice_used_resolution=linked, measured_value_use=linked if saved is not None else None))
