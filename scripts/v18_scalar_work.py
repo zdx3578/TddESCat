@@ -197,7 +197,56 @@ def action_key(action):
     return action["id"], action.get("x", -1), action.get("y", -1)
 
 
-def checked_scalar_work(decision, prediction, event, version, *, prior=None, previous_action=None, ledger=False):
+def checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_bindings):
+    """Public goals are bound after scalar ranking. Only admit additional,
+    unselected probes after independent source, menu and branch validation."""
+    if not extra:
+        return []
+    require(prior is not None and 6 in prior["available_actions"]
+            and verified_goal_bindings and verified_goal_bindings == decision.get("public_goal_bindings"),
+            "Unverified public goal outside scalar ranking")
+    bound = {action_key(r["action"]): r for r in verified_goal_bindings}
+    require(len(bound) == len(verified_goal_bindings) and extra <= bound.keys()
+            and all(k[0] == 6 and (bound[k]["goals"] or bound[k]["continuation"]) for k in extra),
+            "Spurious late goal command")
+    # Reconstruct the complete visible shortlist before attributing any
+    # difference to a late binding. A missing ordinary vote remains an error.
+    frame = prior["frame"][-1]
+    visible = set()
+    groups = components(frame)
+    for _, cells in groups:
+        xs, ys = zip(*cells)
+        cx, cy = min(xs) + max(xs), min(ys) + max(ys)
+        x, y = min(cells, key=lambda p: ((2*p[0]-cx)**2 + (2*p[1]-cy)**2, *p))
+        visible.add((6, x, y))
+    menu = {(i, -1, -1) for i in prior["available_actions"] if i != 6}
+    count = decision["coordinate_domain"]["visible_candidates"]
+    require(natural(count) and count == len(visible) and ordinary == visible | menu,
+            "Incomplete ordinary scalar ranking before goal binding")
+    additions = []
+    for candidate in decision["candidates"]:
+        action = candidate["action"]
+        key = action_key(action)
+        if key not in extra:
+            continue
+        _, x, y = key
+        require(set(action) == {"id", "x", "y"} and all(natural(i) for i in key)
+                and x < 64 and y < 64 and y < len(frame) and x < len(frame[y])
+                and candidate["reason"] == "uncovered" and not candidate["projected_sources"]
+                and not candidate["projection_conflicts"] and not candidate["relation_reads"],
+                "Late goal command lacks a legal, unqualified current coordinate")
+        pigment, cells = next((color, cells) for color, cells in groups if (x, y) in cells)
+        # The exact public coordinate is legal here. A component identity,
+        # effect or control grant cannot be transported by position alone.
+        additions.append(dict(action=action, before=decision["before_ref"], level=prior["levels_completed"],
+                              goals=bound[key]["goals"], continuation=bound[key]["continuation"],
+                              pigment=pigment, component_size=len(cells), role="unselected_probe",
+                              object_continuity=None, authorization=None))
+    return additions
+
+
+def checked_scalar_work(decision, prediction, event, version, *, prior=None, previous_action=None, ledger=False,
+                        verified_goal_bindings=()):
     supplement = decision.get("scalar_supplement")
     require(("scalar_supplement" in decision) == ledger, "Unversioned or missing supplement outcome")
     if not ledger:
@@ -207,9 +256,11 @@ def checked_scalar_work(decision, prediction, event, version, *, prior=None, pre
     ranking = decision["scalar_work"]
     ordinary = {tuple(c["action"]) for c in ranking["competition"]}
     candidates = [action_key(c["action"]) for c in decision["candidates"]]
+    extra = set(candidates) - ordinary - {selected}
+    additions = checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_bindings)
     require(len(candidates) == len(set(candidates)) and selected in candidates
             and (supplement is not None) == (selected not in ordinary)
-            and set(candidates) == ordinary | {selected}, "Missing or spurious scalar candidate")
+            and set(candidates) == ordinary | {selected} | extra, "Missing or spurious scalar candidate")
     for stage in [ranking] + ([] if supplement is None else [supplement["work"]]):
         for vote in stage["competition"]:
             require("attempts" in vote, "Missing frozen group inventory")
@@ -219,6 +270,8 @@ def checked_scalar_work(decision, prediction, event, version, *, prior=None, pre
             require(all(("demand" in g) == (decision.get("count_branch_demand_version") == 1)
                         for g in vote["attempts"]), "Missing or unversioned generation inventory")
     result = check_stage(decision, prediction, event, version, prior=prior, previous_action=previous_action)
+    if additions:
+        result["late_goal_commands"] = additions
     result["supplement"] = None
     if supplement is not None:
         work = supplement["work"]

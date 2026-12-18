@@ -1,0 +1,74 @@
+from copy import deepcopy
+import unittest
+
+from scripts.v18_scalar_work import checked_scalar_work
+
+
+def stream(action):
+    return dict(before="new", version=2, rows=[], bypassed=0, requests=0, evaluations=0, hits=0,
+                physical=dict(calls=0, unshared=0, reused=0, aliases=0, checks=0, saved=0, evaluations=0),
+                projection=dict(requests=0, covered=0, templates=0, verified=0, rejected=0, reused=0),
+                route="no_repeated_projection",
+                competition=[dict(action=action, total=0, expanded=0, deferred=0, disputed=0, attempts=[])])
+
+
+class LateGoalCommands(unittest.TestCase):
+    def setUp(self):
+        self.prior = dict(available_actions=[6], frame=[[[3, 3, 3]]], levels_completed=1)
+        current = dict(id=6, x=1, y=0)
+        old = dict(id=6, x=0, y=0)
+        self.event = dict(before_ref="new", action=current)
+        self.bindings = [dict(action=old, goals=["a", "b"], continuation=None)]
+        extra = dict(action=old, reason="uncovered", projected_sources=[], projection_conflicts=[], relation_reads=[])
+        self.decision = dict(**self.event, scalar_work=stream([6, 1, 0]), scalar_supplement=None,
+                             candidates=[dict(action=current), extra], public_goal_bindings=deepcopy(self.bindings),
+                             coordinate_domain=dict(visible_candidates=1),
+                             timing_seconds=dict(action_ranking=0, task_arbitration=1))
+
+    def replay(self, decision, **options):
+        return checked_scalar_work(decision, {}, self.event, 2, prior=self.prior, ledger=True,
+                                   verified_goal_bindings=options.get("bindings", self.bindings))
+
+    def test_late_probe_does_not_claim_a_current_object_or_authorization(self):
+        row, = self.replay(self.decision)["late_goal_commands"]
+        self.assertEqual((row["level"], row["pigment"], row["component_size"]), (1, 3, 3))
+        self.assertEqual(row["goals"], ["a", "b"])
+        self.assertIsNone(row["object_continuity"])
+        self.assertIsNone(row["authorization"])
+
+    def test_original_checks_remain_strict(self):
+        with self.assertRaises(ValueError):
+            self.replay(self.decision, bindings=())
+        for change in (dict(projected_sources=["old"]), dict(relation_reads=["old"]),
+                       dict(projection_conflicts=["old"]), dict(reason="selected"),
+                       dict(action=dict(id=6, x=2, y=0)), dict(action=dict(id=6, x=False, y=0))):
+            d = deepcopy(self.decision)
+            d["candidates"][-1].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.replay(d)
+        for change in (dict(coordinate_domain=dict(visible_candidates=0)),
+                       dict(public_goal_bindings=[]), dict(scalar_work=stream([6, 2, 0])),
+                       dict(candidates=self.decision["candidates"]*2)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.replay(self.decision | change)
+        self.prior["frame"] = [[[3, 3, 4]]]
+        with self.assertRaisesRegex(ValueError, "Incomplete ordinary"):
+            self.replay(self.decision)
+
+    def test_no_public_binding_can_hide_missing_selected_supplement(self):
+        self.event["action"] = dict(id=6, x=0, y=0)
+        self.decision["action"] = self.event["action"]
+        with self.assertRaisesRegex(ValueError, "scalar candidate"):
+            self.replay(self.decision)
+        self.decision["scalar_supplement"] = dict(elapsed_ns=1, work=stream([6, 0, 0]))
+        result = self.replay(self.decision)
+        self.assertEqual(result["supplement"]["elapsed_ns"], 1)
+        self.assertNotIn("late_goal_commands", result)
+
+    def test_independently_reconstruct_the_complete_menu(self):
+        self.prior["available_actions"].append(3)
+        with self.assertRaisesRegex(ValueError, "Incomplete ordinary"):
+            self.replay(self.decision)
+        self.decision["scalar_work"]["competition"].extend(stream([3, -1, -1])["competition"])
+        self.decision["candidates"].append(dict(action=dict(id=3)))
+        self.assertEqual(len(self.replay(self.decision)["late_goal_commands"]), 1)

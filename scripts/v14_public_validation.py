@@ -13396,12 +13396,14 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 prior_check = (effect_check_at(event["before_ref"])
                                if (prior_decision.get("policy") or {}).get("goal_plan") else {})
                 goal_recheck=checked_goal_recheck(decision,prediction,event,prior_event,prior_decision,prior_check)
+            verified_goal_bindings = ()
             if bind_public_goals and not raw_dispatch:
                 from scripts.v14_control_qualification import checked_public_goal_bindings
 
                 selected_goal_graph = checked_public_goal_bindings(
                     decision, prediction, event, prior, prior_decision.get("policy") or {}, goal_recheck, selected_goal_graph,
                     evidence=route_evidence, coverage=frontier_coverage, scope=history_scope, outputs=joint_outputs)
+                verified_goal_bindings = decision["public_goal_bindings"]
             elif ("public_goal_bindings" in decision
                   or any(k in (goal_recheck or {}) for k in ("live", "change"))):
                 raise ValueError("Goal command binding outside the ordinary autonomous session")
@@ -13481,6 +13483,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
             scalar_work = checked_scalar_work(decision, prediction, event, 0 if raw_dispatch else scalar_version,
                                               ledger=activation == 3 and not raw_dispatch and not closure_session.get("frozen", False),
+                                              verified_goal_bindings=verified_goal_bindings,
                                               prior=prior, previous_action=previous[0]["action"]["id"])
             if scalar_work is not None:
                 if any("meter_activation" in r and (not activation or closure_session.get("frozen", False)
