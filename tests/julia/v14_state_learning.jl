@@ -163,7 +163,17 @@ end
     end
     previous=entry("reset",nothing,origin,0,[1])
     conflict=nothing
-    sequence=[(1,origin,[5]),(5,visible,[7]),(7,left,[4]),(4,origin,[5]),(5,visible,[7]),(7,right,[4])]
+    # ACTION7 terminates a prefix, so use an ordinary response for the continuous case.
+    sequence=[(1,origin,[5]),(5,visible,[3]),(3,left,[4]),(4,origin,[5]),(5,visible,[3]),(3,right,[4])]
+    isolated=T.RelationAgenda()
+    last_entry=previous
+    for (i,(action,frame,allowed)) in enumerate([(1,origin,[7]),(7,left,[4]),(4,origin,[5])])
+        next=entry("isolate-$i",last_entry.event["event_id"],frame,action,allowed)
+        T.observe_relations!(isolated,last_entry,next,T.observed_effects(last_entry,next),nothing,NamedTuple[],nothing)
+        @test last(isolated.samples).preceding==0
+        @test isolated.previous==(action==7 ? 0 : i)
+        last_entry=next
+    end
     for (i,(action,frame,allowed)) in enumerate(sequence)
         ref="known-$i"
         next=entry(ref,previous.event["event_id"],frame,action,allowed)
