@@ -15,7 +15,7 @@ function pinned_source(public)
     return game
 end
 
-function each_receipt(visit, public, limit)
+function each_receipt(visit, public, limit;before_action=nothing)
     store = T.RunStore(public)
     prior = joinpath(public, "prior-events.json")
     sequences = isfile(prior) ? T.prior_sequence_index(T.read_json(prior)) : Dict{String,Int}()
@@ -28,6 +28,11 @@ function each_receipt(visit, public, limit)
         command["completion"] == "confirmed" || break
         command["sequence"] == sequence && command["command_id"] == id &&
             T.content_hash(codeunits(command["request_body"])) == command["request_sha256"] || error("Request identity mismatch")
+        if !isnothing(before_action) && T.is_action_command(command)
+            command["before_ref"]==previous || error("Broken command predecessor")
+            # Do not expose the event, response digest or receipt to the predictor.
+            before_action((;sequence,id,before=previous,action=T.action_from_request(command)))
+        end
         observation = T.checked_receipt(store, command)
         observation isa T.PublicObservation || continue
         event = T.read_json(joinpath(public, "events", command["event_id"] * ".json"))

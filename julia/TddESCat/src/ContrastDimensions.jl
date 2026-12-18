@@ -139,6 +139,8 @@ function contrast_cuts!(accept,op,shift,width,member,counts,positive)
 end
 
 function discover_contrasts!(emit,rule,rows,chosen,actions,slot,limits)
+    omitted=contrast_ablation(limits)
+    omitted===:all && return
     for group in contrast_slices(rows,chosen,actions,slot)
         roles=[chosen[i].roles[slot] for i in group]
         samples=rows[group]
@@ -155,6 +157,8 @@ function discover_contrasts!(emit,rule,rows,chosen,actions,slot,limits)
             columns=Dict{String,Any}("subject"=>zeros(Int,length(known)),
                 "measure"=>counts[known],"cut"=>answers[known],"outcome"=>positive[known])
             signature=contrast_definition(p)
+            # An absent cut cannot shrink the residual opening search.
+            !isnothing(omitted) && String(signature.name) in omitted && return
             diagram=local_refinements(ids[known],columns;scope=(;scope...,definition=String(signature.name)),reads)
             local_order_proof(diagram,"measure","cut").truth==proven &&
                 local_order_proof(diagram,"subject","cut").truth==disproven || return

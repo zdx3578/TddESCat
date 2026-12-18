@@ -38,7 +38,7 @@ function fit_port_conditions!(pool,rule,rows,chosen,actions,limits,test,guard_ke
             unknown=filter(i->label(i)==unknown_truth,group)
             # A single positive is an observation, not a sufficient condition.
             guard=if !isempty(support) && !isempty(broken)
-                if any(i->label(i)!=chosen[i].verdict,group)
+                if contrast_ablation(limits)!==:all && any(i->label(i)!=chosen[i].verdict,group)
                     examples=[(;verdict=label(i),chosen[i].roles) for i in group]
                     discover_contrasts!(rule,rows[group],examples,actions[group],slot,limits) do p,_
                         atom=slot==default || p.op==:command_count ? p : EffectPortPredicate(slot,p)

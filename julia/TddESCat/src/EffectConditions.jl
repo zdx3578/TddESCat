@@ -274,6 +274,15 @@ function bound_effect_condition_truth(atoms,roles,default,frame,history;transien
     return uncertain ? unknown_truth : proven
 end
 
+# An audit may suppress this candidate family or a set of dimension
+# names. Other literal generators and search budgets are unchanged.
+function contrast_ablation(limits)
+    omitted=get(limits,:contrast_ablation,nothing)
+    isnothing(omitted) || omitted===:all || omitted isa AbstractSet{String} ||
+        throw(ArgumentError("Expected :all or a set of contrast definition names"))
+    return omitted
+end
+
 function effect_predicate_pool(rule,rows,chosen,support,limits;components=nothing,guard_keys=GuardKeys(),actions=nothing)
     slots = findall(e->e.family in (:translation,:selection,:pigment,:count,:measurement),rule.effects)
     # Frame and history predicates still apply if all ports are numeric.
@@ -290,7 +299,8 @@ function effect_predicate_pool(rule,rows,chosen,support,limits;components=nothin
         generated = predicate_pool(rows,effect.template,delta;bindings,relative_support=support,observed_deltas,components,guard_keys,
             context_radii=get(limits,:context_radii,(1,2,4)),allow_full_frame=get(limits,:allow_full_frame,true),
             history_lengths=get(limits,:history_lengths,(1,)))
-        if !isnothing(actions) && !isempty(support) && any(r->r.verdict==disproven,chosen)
+        if !isnothing(actions) && !isempty(support) && any(r->r.verdict==disproven,chosen) &&
+                contrast_ablation(limits)!==:all
             discover_contrasts!(rule,rows,chosen,actions,slot,limits) do p,proof
                 candidate=slot==default || p.op==:command_count ? p : EffectPortPredicate(slot,p)
                 pool[guard_keys(candidate)]=candidate
