@@ -4951,19 +4951,22 @@ def checked_sequential_repeat(contract, decision, check, event, receipt, *, deci
 
 
 def program_command_support(frame, action, window):
+    from scripts.v21_click_grid import coordinate, screen_point
     from tests.bench.v14_computation_process import clicked_component
 
-    if action["id"] != 6:
+    if (action["id"] != 6 or type(action["id"]) is not int or set(action) != {"id", "x", "y"}
+            or not coordinate(action["x"]) or not coordinate(action["y"])):
         return None
     component = clicked_component(frame, action)
     if component is None:
         return None
     cells, (left, top), unit = component
     normalized = sorted({((x-left)//unit, (y-top)//unit, color) for x, y, color in cells})
-    offset = [(action["x"]-left)*window["denominator"], (action["y"]-top)*window["denominator"]]
+    point = screen_point([left, top], unit, window["offset"], window["denominator"],
+                         window.get("direction", "screen_xy"))
     if (window["geometry"] == semantic_digest([(x,y) for x,y,_ in normalized]) and
             (window["appearance"] is None or window["appearance"] == semantic_digest(normalized)) and
-            offset == [v*unit for v in window["offset"]]):
+            point == [action["x"], action["y"]]):
         return semantic_digest(cells)
     return None
 

@@ -37,7 +37,13 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
     # Missing versions are legal only for offline reading of the old protocol.
     key = "unified_cognition_version"
     current = session.get(key)
+    from scripts.v21_click_grid import check_grid_protocol
+    check_grid_protocol(session, decision)
     numeric_version = history_version(session)
+    meter_key = "meter_goal_version"
+    if meter_key in session:
+        require(type(session[meter_key]) is int and session[meter_key] == 1
+                and session.get("effect_query_version") == 2, "Unsupported meter preparation protocol")
     if key in session or configured is not None:
         require(type(current) is int and current == 1 and
                 (configured is None or type(configured) is int and configured == current),
@@ -85,6 +91,10 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
             and decision.get(key) == current and ("query_batch" in decision) == expected,
             "Cognition version or required blocked-query evidence changed")
     if expected:
+        batch = decision["query_batch"]
+        require((meter_key in session) == (meter_key in batch) and
+                (meter_key not in batch or type(batch[meter_key]) is int and batch[meter_key] == session[meter_key]),
+                "Meter preparation protocol changed")
         for attempt in decision["query_batch"].get("attempts", ()):
             for binding in attempt["bindings"]:
                 for rejected in binding["rejections"]:
@@ -601,6 +611,8 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
                     if "search" in effect:
                         check_numeric_history(effect["contract"], event, receipt, command=b["action"])
                 verify_dimension_evidence(rejected, frame, groups, b["action"], prior["action_input"]["id"], before)
+    from scripts.v21_effect_readers import pending_meter_goals
+    meter_goals = pending_meter_goals(batch, decision, event, prior, receipt)
     readers = {r["id"]: r for r in batch["readers"]}
     require(len(readers) == len(batch["readers"]) and all(k == wire_hash(dict(
         before=before, action=r["action"], probe=r["probe"])) for k, r in readers.items()), "Reader digest changed")
@@ -610,7 +622,8 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
                                         decision.get("task_arbitration", {}).get("candidates", ()))
             if version:
                 from scripts.v21_effect_readers import verify_binding
-                verify_binding(b, batch, prior, readers, prior_heads.get(row["id"], {}))
+                goals = meter_goals if row["request"]["use"] == "local_effect" else ()
+                verify_binding(b, batch, prior, readers, prior_heads.get(row["id"], {}), goals=goals)
                 if "duties" in b:
                     continue
             else:

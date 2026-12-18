@@ -54,7 +54,7 @@ def click_site(partition, point, semantic_digest):
     return dict(point=point, kind=kinds[root], component=component, alternatives=parents[root])
 
 
-def checked_click_binding(decision, check, event, prior, response, *, required=False):
+def checked_click_binding(decision, check, event, prior, response, *, required=False, grid_report=None, expand_grid=False):
     from scripts.v14_public_validation import receipt_boundary, semantic_digest
     from tests.bench.v14_program_process import public_context
 
@@ -65,6 +65,8 @@ def checked_click_binding(decision, check, event, prior, response, *, required=F
         if frozen is not None or reported is not None:
             raise ValueError("Click binding evidence has no declared public domain")
         return None
+    if not isinstance(frozen, dict):
+        raise ValueError("Missing public click domain")
     action = event["action"]
     frame = prior["frame"][-1]
     height, width = len(frame), len(frame[0])
@@ -90,7 +92,13 @@ def checked_click_binding(decision, check, event, prior, response, *, required=F
     expected = dict(before=event["before_ref"], context=public_context(prior), extent=[height, width],
                     partition=semantic_digest(rows), counts={kind: totals[kind] for kind in CLICK_CLASSES},
                     visited=visit_counts, selected=selected)
-    if expected != frozen:
+    if "grid_to_screen" in frozen or grid_report is not None:
+        from scripts.v21_click_grid import check_grid
+        computed = check_grid(frozen, event["before_ref"], partition, decision, action, grid_report,
+                              expand=expand_grid)
+        if "grid_to_screen" in frozen:
+            expected["grid_to_screen"] = computed
+    if expected != frozen or semantic_digest(selected) != semantic_digest(frozen.get("selected")):
         raise ValueError("Click binding differs from the original public coordinate partition")
     if selected is None:
         if reported is not None:

@@ -49,12 +49,18 @@ function resume_session(config,public_dir)
             error("Cannot resume a different endpoint history protocol")
         get(session,"receipt_dimensions_version",nothing)===TddESCat.RECEIPT_DIMENSIONS_VERSION ||
             error("Cannot resume a different receipt dimension protocol")
+        if get(session,"click_binding_version",0)===1
+            get(session,"click_grid_version",nothing)===TddESCat.CLICK_GRID_VERSION ||
+                error("Cannot resume a different public click mapping protocol")
+        end
         get(session,"click_query_version",nothing)===1 ||
             error("Cannot resume a different click question protocol")
         get(session,"endpoint_evidence_version",nothing)===TddESCat.ENDPOINT_EVIDENCE_VERSION ||
             error("Cannot resume a different endpoint evidence protocol")
         get(session,"effect_query_version",nothing)===2 ||
             error("Cannot resume missing per-effect measurements")
+        get(session,"meter_goal_version",nothing)===TddESCat.METER_GOAL_VERSION ||
+            error("Cannot resume a different meter preparation protocol")
         get(session,"projected_distinction_version",nothing)===8 ||
             error("Cannot resume a different preimage successor protocol")
         events = recover_run(store)
@@ -125,6 +131,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "receipt_dimensions_version"=>TddESCat.RECEIPT_DIMENSIONS_VERSION,"click_query_version"=>1,
                 "endpoint_evidence_version"=>TddESCat.ENDPOINT_EVIDENCE_VERSION,
                 "effect_query_version"=>2,
+                "meter_goal_version"=>TddESCat.METER_GOAL_VERSION,
                 "frozen"=>frozen,"frozen_relation_version"=>Int(transfer),"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,"online_startup_version"=>1,
                 "prior_relation_policies_only"=>only_policies,"julia_opt_level"=>Int(Base.JLOptions().opt_level),
                 "julia_trace_compile"=>(Base.JLOptions().trace_compile != C_NULL && Base.JLOptions().trace_compile_timing==1),
@@ -159,6 +166,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "revision_service_version"=>4,"context_source_version"=>1,"request_order_version"=>1,
                 "joint_count_reads_version"=>1,"rebound_refinement_version"=>1,
                 "policy_conflict_refinement_version"=>3,"effect_preparation_version"=>5,
+                "click_grid_version"=>TddESCat.CLICK_GRID_VERSION,
                 "literal_distinction_version"=>1,"joint_distinction_version"=>2,"service_vote_version"=>1,"role_binding_version"=>4,"click_binding_version"=>1))
         end
         if !isempty(prior.trials) && !only_policies

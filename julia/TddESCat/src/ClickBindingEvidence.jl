@@ -1,3 +1,5 @@
+include("ClickGrid.jl")
+
 const CLICK_BINDING_CLASSES = (:object, :background, :ambiguous, :unread)
 
 function click_binding_view(regions,enclosure=enclosure_pairs(regions.groups))
@@ -47,7 +49,7 @@ function rebound_click_matches(row,obs)
         original.component.relative==current.component.relative && original.component.pigment==current.component.pigment
 end
 
-function frozen_click_domain(obs,view,before,action,previous)
+function frozen_click_domain(obs,view,before,action,previous;candidates=nothing)
     6 in obs.available_actions || return nothing
     area=prod(view.extent)
     rows=map(sortperm(view.roots)) do i
@@ -65,7 +67,9 @@ function frozen_click_domain(obs,view,before,action,previous)
         all(coord,point) || error("Click evidence requires a legal protocol coordinate")
         click_binding_site(view,point)
     end
-    return (;before,context=relation_context(obs),view.extent,partition=semantic_hash(rows),counts,visited,selected)
+    domain=(;before,context=relation_context(obs),view.extent,partition=semantic_hash(rows),counts,visited,selected)
+    isnothing(candidates) && return domain
+    return merge(domain,(grid_to_screen=frozen_click_grid(view,before,action,candidates),))
 end
 
 function settle_click_binding(domain,before,after,boundary;before_regions,after_regions)
@@ -80,6 +84,7 @@ function settle_click_binding(domain,before,after,boundary;before_regions,after_
         error("Click evidence changed its original public coordinate")
     x,y=point
     old_regions=last(before_regions.frames)
+    hasproperty(domain,:grid_to_screen) && verify_click_grid_hit(domain,old_regions)
     present=checkbounds(Bool,old_regions.owner,y+1,x+1)
     present==!isnothing(selected.component) || error("Click evidence changed the visible extent of its input")
     old=present ? old_regions.groups[old_regions.owner[y+1,x+1]] : nothing

@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: TEMPORAL_INPUT_VERSION, NUMERIC_HISTORY_VERSION
+using ..TddESCat: TEMPORAL_INPUT_VERSION, NUMERIC_HISTORY_VERSION, METER_GOAL_VERSION
 using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, slot_source_seal, slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
@@ -121,6 +121,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         error("The current solver requires isolated program and circuit histories")
     get(session_contract,"numeric_history_version",nothing)===NUMERIC_HISTORY_VERSION ||
         error("The current solver requires isolated numeric histories")
+    get(session_contract,"meter_goal_version",nothing)===METER_GOAL_VERSION ||
+        error("The current solver requires versioned meter preparation queries")
     relations = RelationAgenda()
     transfer_version=get(session_contract,"frozen_relation_version",0)
     transfer_version===0 || (transfer_version===1 && frozen) || error("Invalid frozen relation protocol")
@@ -138,6 +140,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             error("Cannot resume a different program and circuit history protocol")
         get(restored.state,:numeric_history_version,nothing)===NUMERIC_HISTORY_VERSION ||
             error("Cannot resume a different numeric history protocol")
+        get(restored.state,:meter_goal_version,nothing)===METER_GOAL_VERSION ||
+            error("Cannot resume a different meter preparation protocol")
         get(restored.state,:transfer_version,0)===transfer_version || error("Target protocol changed on resume")
     end
     target_withdrawals=isnothing(restored) ? Set{String}() : get(restored.state,:target_withdrawals,Set{String}())
@@ -273,6 +277,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     role_version=get(session_contract,"role_binding_version",0)
     scoped_role_controls=role_version>=2
     click_evidence=get(session_contract,"click_binding_version",0)==1
+    grid_version=get(session_contract,"click_grid_version",0)
+    grid_version===0 || grid_version===1 && click_evidence || error("Unsupported public click grid protocol")
     action_object_contract_version=get(session_contract,"action_object_contract_version",0)
     action_object_stability_version=get(session_contract,"action_object_stability_version",0)
     action_object_stability_version===0 || (action_object_stability_version===1 && action_object_contract_version===6 &&
@@ -314,6 +320,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     build = cognitive_build(rec.store,config)
     current_state() = (;knowledge,relations,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
         numeric_history_version=NUMERIC_HISTORY_VERSION,
+        meter_goal_version=METER_GOAL_VERSION,
         temporal_input_version=TEMPORAL_INPUT_VERSION,
         confirmations,effect_comparisons,exploration_frontier,intervention_closure,count,continuation,goal_pending,
         contact_pending,program_cursor,program_attempts,program_frontier,program_refutations,sequence_events,
@@ -345,7 +352,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             state=current_state()
             may_interleave=frozen || all(timed_dispatch_exception,values(intervention_closure.unfinished))
             probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;
-                click_evidence,compatible_service_votes,action_domain_version,action_object_contract_version,
+                click_evidence,grid_version,compatible_service_votes,action_domain_version,action_object_contract_version,
                 action_object_stability_version,control_routing,rebound_preparation,rebound_refinement_version,
                 visual_preparation_version,receipt_endpoint_reuse_version,history_input_carrier_version,history_projection_version,
                 recursive_discovery_version=frozen ? 0 : recursive_discovery_version,
@@ -795,7 +802,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     [candidate],nothing,decision,obs,rec.before_ref,remaining))
             end
         end
-        batch=query_batch(rec.before_ref,obs,context,transfer)
+        batch=query_batch(rec.before_ref,obs,context,transfer;goals=shared_goals)
         decision=merge(decision,(query_batch=batch,))
         relation_policy = if (relation_tasks || transfer) && isnothing(relations.restart)
             relation_policy_choice(knowledge.policies,relation_policy_cursor,attempted_relation_policies,
@@ -1352,7 +1359,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if !isnothing(click_sites)
             coverage=get(decision_record,"context_coverage",nothing)
             prior_actions=isnothing(coverage) ? nothing : coverage.previous
-            decision_record["click_binding_domain"]=frozen_click_domain(obs,click_sites,rec.before_ref,item.action,prior_actions)
+            # Ordinary and revalidation decisions expose their candidates.
+            # A frozen decision without arbitration exposes only the selected address.
+            grid_candidates = grid_version===1 ? (relation_tasks || transfer ? arbitration.candidates : ()) : nothing
+            decision_record["click_binding_domain"]=frozen_click_domain(obs,click_sites,rec.before_ref,item.action,
+                prior_actions;candidates=grid_candidates)
         end
         if !isempty(shared_goals)
             alternatives=NamedTuple[]

@@ -1,6 +1,67 @@
 const GOAL_REGRESSION_BODY = ("public-relationship-policy-v1","find_unsatisfied_relation",
     "bind_verified_producer","recheck_each_transition","continue_to_observed_goal")
 
+# A public row requires a pixel, not an exact length. In particular the
+# filled support of an observed meter did not assert that the next strip
+# was blank. Never apply this inversion to a rectangle, a role or an exact
+# typed effect, whose missing pixels or boundary can matter.
+function pending_meter_goals(goals,obs)
+    frame=last(obs.frames)
+    return [g for g in goals if g.condition.kind==:joint_public_rows &&
+        g.condition.phase==:final && g.condition.columns==("x","y","color") &&
+        g.level==obs.levels_completed && g.outcome_action["id"] in obs.available_actions &&
+        public_row_membership(frame,g.condition.rows)==disproven]
+end
+
+function meter_goal_bounds(pattern,rows)
+    (x,y,w,h),ink,_,blank,from_end=pattern
+    ink==blank && return nothing
+    lo,hi=0,max(w,h)
+    for (i,j,color) in rows
+        x<=i<x+w && y<=j<y+h || return nothing
+        u=w>h ? i-x : j-y
+        k=from_end ? max(w,h)-1-u : u
+        if color==ink
+            lo=max(lo,k+1)
+        elseif color==blank
+            hi=min(hi,k)
+        else
+            return nothing
+        end
+        lo<=hi || return nothing
+    end
+    return (;lower=lo,upper=hi==max(w,h) ? nothing : hi)
+end
+
+# This inverse is conditional on ONE rejected binding. It can only wake
+# an experimental reader, never a goal producer, guard or successor. Other
+# ports and the exact length retain their own independent duties.
+function append_meter_goal_uses!(requests,reads,goals,evidence)
+    isempty(goals) && return
+    evidence.reason=="competing_measurement_successors" && evidence.joint.complete &&
+        !isempty(evidence.joint.rows) && isnothing(evidence.joint.gap) || return
+    # Only an unambiguously bound, genuinely varying scalar strip. The
+    # ordinary reader still owns exact and partially bound interpretations.
+    ports=filter(e->e.family=="measurement",evidence.effects)
+    length(ports)==1 || return
+    e=only(ports)
+    hasproperty(e,:contract) && isnothing(e.expected) && e.complete &&
+        !allequal(effect_port_values(evidence,e)) || return
+    joint=nothing
+    for goal in goals
+        bounds=meter_goal_bounds(e.binding.source.pattern,goal.condition.rows)
+        isnothing(bounds) && continue
+        kind=isnothing(bounds.upper) ? :threshold : :interval
+        query=effect_requirement(e.port,kind;reason="goal_public_rows",bounds...)
+        projected=project_effect_readers(evidence,(query,))
+        projected.joint_complete && only(projected.answers).guarantee===true || continue
+        isnothing(joint) && (joint=response_digest(evidence.joint))
+        push!(requests,(;query...,goal=goal.definition,joint))
+        append!(reads,goal.reads)
+    end
+    return
+end
+
 function projection_history_width(feature)
     kind,value = feature
     kind == "history" && return value

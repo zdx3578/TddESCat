@@ -8,7 +8,67 @@ import unittest
 
 from scripts.check_v13_process import public_response
 from tests.bench.v14_computation_process import action_key
-from tests.bench.v21_scene_method import checked_method, method_feedback
+from tests.bench.v21_scene_method import anchor, checked_method, checked_method_feedback, method_feedback, run
+
+
+class SourceFit(unittest.TestCase):
+    def test_only_a_failed_calibration_may_change_axis_or_role(self):
+        first = {"a": (1, 1), "b": (2, 8), "fixed": (13, 10), "other": (14, 11)}
+        second = dict(first, a=(3, 2), b=(4, 8))
+        third = dict(second, a=(4, 3), b=(6, 8))
+        program, values, version = anchor(first, second, third)
+        self.assertEqual((version, program["subject"], program["axis"], values), (2, "a", 2, [-9, -8, -7]))
+        for alternative in (dict(third, a=(4, 5)), {k: v for k, v in third.items() if k != "a"}):
+            program, values, version = anchor(first, second, alternative)
+            self.assertEqual((version, program["subject"], program["axis"], values), (2, "b", 1, [-11, -9, -7]))
+        original, _, version = anchor(first, second, dict(third, a=(5, 3)))
+        self.assertEqual((version, original["subject"], original["axis"]), (1, "a", 1))
+        self.assertEqual(anchor(first, second)[0], original)
+        del third["fixed"]
+        with self.assertRaisesRegex(ValueError, "stationary reference"):
+            anchor(first, second, third)
+
+    def test_no_fit_does_not_open_the_heldout_receipt(self):
+        def read(index):
+            self.assertLess(index, 3)
+            frame = [[0]*9 for _ in range(5)]
+            frame[1][(1, 3, 4)[index]] = 5
+            frame[3][7] = 8
+            return (dict(event_id=index, before_ref=index-1, action=dict(id=1), sequence=index),
+                    dict(frame=[frame], game_id="fit", guid="scope", state="NOT_FINISHED",
+                         available_actions=[1], levels_completed=0))
+
+        with self.assertRaisesRegex(ValueError, "fitting moving role"):
+            run([0, 1, 2, 3], read, source=True)
+
+    @unittest.skipUnless(os.environ.get("TD_TEST_SCENE_FALLBACK"), "set TD_TEST_SCENE_FALLBACK to Julia v2 evidence")
+    def test_frozen_v2_proposal_and_wrong_version(self):
+        fixture = json.loads(Path(os.environ["TD_TEST_SCENE_FALLBACK"]).read_text())
+        note = fixture["note"]
+
+        def receipt(ref):
+            row = fixture["records"][ref]
+            return row["event"], row["response"]
+
+        packet = note["scene_method"]
+        event, current = receipt("v5")
+        self.assertEqual(checked_method_feedback(note, event, current, receipt, True),
+                         dict(value=-2, status="supported", answer=True))
+        for change in (lambda p: p["method"].update(version=1),
+                       lambda p: p["method"].update(use="control"),
+                       lambda p: p["method"].update(axis=2),
+                       lambda p: p["definition"]["program"].update(axis=2),
+                       lambda p: p.update(intercept=1)):
+            altered = deepcopy(packet)
+            change(altered)
+            with self.assertRaises(ValueError):
+                checked_method(altered, receipt)
+        # Make the first axis fit steps one and two. It fails on the third
+        # while y still works, so the method must fail before reading a target.
+        frame = receipt("v2")[1]["frame"][-1]
+        frame[3][5], frame[3][4] = frame[3][4], 0
+        with self.assertRaisesRegex(ValueError, "third receipt"):
+            checked_method(packet, receipt)
 
 
 @unittest.skipUnless(os.environ.get("TD_SCENE_METHOD_AUDIT"), "set TD_SCENE_METHOD_AUDIT to Julia audit evidence")
@@ -43,6 +103,7 @@ class Transfer(unittest.TestCase):
     def test_poisoned_method_or_target(self):
         source = self.data["discovery"]["calibration"]
         for change in (lambda p: p["method"].update(use="control"),
+                       lambda p: p["method"].update(version=2),
                        lambda p: p["method"].update(subject=source["code"]["subject"]),
                        lambda p: p["definition"]["program"].update(reference=source["code"]["reference"]),
                        lambda p: p["definition"]["program"].update(threshold=source["code"]["threshold"]),

@@ -21,46 +21,85 @@ def offset(program, response):
     return a[i]-b[i] if a is not None and b is not None else None
 
 
-def run(refs, receipt):
-    from scripts.v14_public_validation import transition_condition_continuous
-    require(len(refs) >= 2 and len(set(refs)) == len(refs), "method repeated a receipt")
-    rows = [receipt(ref) for ref in refs]
-    command = action_key(rows[1][0]["action"])
-    menu = sorted(rows[0][1]["available_actions"])
-    require(0 < command[0] < 7 and command[0] in menu, "method read an illegal command")
-    for ref, (prior, before), (e, after) in zip(refs[1:], rows[:-1], rows[1:], strict=True):
-        require(e["before_ref"] == prior["event_id"] and e["sequence"] > prior["sequence"] and e["event_id"] == ref
-                and transition_condition_continuous(e, before, after) and after["state"] == "NOT_FINISHED"
-                and action_key(e["action"]) == command and menu == sorted(before["available_actions"]),
-                "method changed command, scene or public ordering")
-    a, b = (unique_roles(row[1]) for row in rows[:2])
-    common = sorted(a.keys() & b.keys())
-    subject = next((k for k in common if a[k] != b[k]), None)
-    reference = next((k for k in common if a[k] == b[k]), None)
-    require(subject and reference, "method lacks a unique moving and stationary pair")
-    axis = next(i for i in range(2) if a[subject][i] != b[subject][i])
-    x, y = (r[subject][axis]-r[reference][axis] for r in (a, b))
+def anchor(a, b, c=None):
+    common = a.keys() & b.keys()
+    reference = min((k for k in common if a[k] == b[k]), default=None)
+    require(reference is not None, "method lacks a unique stationary reference")
+    require(c is None or reference in c, "method lost its stationary reference")
+    preferred = selected = None
+    for subject in common:
+        for axis in range(2):
+            delta = b[subject][axis] - a[subject][axis]
+            if not delta:
+                continue
+            key = subject, axis
+            if preferred is None or key < preferred:
+                preferred = key
+            if c is not None:
+                if subject not in c:
+                    continue
+                change = c[subject][axis] - c[reference][axis] - b[subject][axis] + b[reference][axis]
+                if change not in (-delta, 0, delta):
+                    continue
+            if selected is None or key < selected:
+                selected = key
+    require(selected is not None, "method lacks a fitting moving role and axis")
+    subject, axis = selected
+    values = [r[subject][axis]-r[reference][axis] for r in (a, b, c) if r is not None]
+    x, y = values[:2]
     program = dict(op="relative_anchor_threshold", subject=subject, reference=reference, axis=axis+1,
                    threshold=(x+y)//2, lower=y < x)
-    values = [x, y, *(offset(program, response) for _, response in rows[2:])]
+    return program, values, 1 if selected == preferred else 2
+
+
+def run(refs, receipt, *, source=False):
+    from scripts.v14_public_validation import transition_condition_continuous
+    require(not source or len(refs) == 4, "method needs two calibration steps and a held-out receipt")
+    require(len(refs) >= 2 and len(set(refs)) == len(refs), "method repeated a receipt")
+    first = receipt(refs[0])
+    require(first[0]["event_id"] == refs[0], "method changed its initial receipt")
+    second = receipt(refs[1])
+    command = action_key(second[0]["action"])
+    menu = sorted(first[1]["available_actions"])
+    require(0 < command[0] < 7 and command[0] in menu, "method read an illegal command")
+
+    def transitions():
+        prior, before = first
+        for i, ref in enumerate(refs[1:]):
+            e, after = second if i == 0 else receipt(ref)
+            require(e["before_ref"] == prior["event_id"] and e["sequence"] > prior["sequence"] and e["event_id"] == ref
+                    and transition_condition_continuous(e, before, after) and after["state"] == "NOT_FINISHED"
+                    and action_key(e["action"]) == command and menu == sorted(before["available_actions"])
+                    and len(before["frame"][-1]) == len(after["frame"][-1])
+                    and len(before["frame"][-1][0]) == len(after["frame"][-1][0]),
+                    "method changed command, scene or public ordering")
+            yield after
+            prior, before = e, after
+
+    rows = transitions()
+    # Freeze the source pair on two steps, and the local target on one.
+    # Only then request subsequent receipts from the independent reader.
+    program, values, version = anchor(unique_roles(first[1]), unique_roles(next(rows)),
+                                      unique_roles(next(rows)) if source else None)
+    values.extend(offset(program, response) for response in rows)
     require(None not in values, "method assumed a missing or ambiguous input")
-    return command, program, values
+    return command, program, values, version
 
 
 def checked_method(packet, receipt, *, archived=False):
     sources, targets = packet["sources"], packet["targets"]
-    require(len(sources) == 4 and set(sources[1:]).isdisjoint(targets[1:]), "method recycled source actions")
+    require(len(targets) >= 2 and set(sources[1:]).isdisjoint(targets[1:]), "method lost its target or recycled source actions")
+    _, _, (a, b, c, d), version = run(sources, receipt, source=True)
+    operators = {1: "translate", -1: "reflect", 0: "constant"}
+    slopes = [k for k in operators if c-b == k*(b-a)]
+    require(len(slopes) == 1 and d-c == slopes[0]*(c-b), "method did not hold on its third receipt")
     if not archived:
         require(receipt(sources[-1])[0]["sequence"] <= receipt(targets[0])[0]["sequence"],
                 "method uses a later source")
-    _, _, (a, b, c, d) = run(sources, receipt)
-    operators = {1: "translate", -1: "reflect", 0: "constant"}
-    slopes = [k for k in operators if c-b == k*(b-a) and d-c == k*(c-b)]
-    require(len(slopes) == 1, "method did not hold on its third receipt")
     slope = slopes[0]
-    method = dict(version=1, operator=operators[slope], unit="public_pixel", frame="scene", clock="command",
+    method = dict(version=version, operator=operators[slope], unit="public_pixel", frame="scene", clock="command",
                   quantity="role_separation", use="experiment")
-    command, program, values = run(targets, receipt)
+    command, program, values, _ = run(targets, receipt)
     intercept = values[1]-slope*values[0]
     require(all(y == slope*x+intercept for x, y in zip(values, values[1:])),
             "method ignored a target counterexample")

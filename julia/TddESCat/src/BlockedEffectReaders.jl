@@ -35,8 +35,9 @@ function blocked_effect_probe(rule,e,part,frame)
     return nothing
 end
 
-function blocked_effect_plan!(batch,r,evidence,action,obs)
+function blocked_effect_plan!(batch,r,evidence,action,obs;goals=(),reads=nothing)
     requests=blocked_effect_requirements(evidence)
+    isempty(goals) || append_meter_goal_uses!(requests,reads,goals,evidence)
     projection=project_effect_readers(evidence,requests)
     ports=NamedTuple[]
     for (e,part) in zip(evidence.effects,r.result.fragments)

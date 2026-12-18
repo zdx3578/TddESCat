@@ -40,19 +40,51 @@ function scene_method_offset(code,roles)
     return only(a)[i]-only(b)[i]
 end
 
-function scene_method_anchor(sample)
+function scene_method_anchor(sample;calibration=nothing)
     a,b=projected_roles(sample.first).roles,projected_roles(sample.last).roles
-    keys_ab=sort!([r for r in keys(a) if length(a[r])==length(get(b,r,()))==1])
-    # Require one stationary reference. No product of possible identities.
-    moving=findfirst(r->a[r]!=b[r],keys_ab)
-    fixed=findfirst(r->a[r]==b[r],keys_ab)
-    (isnothing(moving) || isnothing(fixed)) && return nothing
-    subject,reference=keys_ab[moving],keys_ab[fixed]
-    axis=findfirst(i->only(a[subject])[i]!=only(b[subject])[i],1:2)
-    offset(rows)=only(rows[subject])[axis]-only(rows[reference])[axis]
-    x,y=offset(a),offset(b)
+    # Keep the v1 stationary reference fixed, even when it later disappears.
+    reference=nothing
+    moving=false
+    for (role,points) in a
+        length(points)==length(get(b,role,()))==1 || continue
+        if points==b[role]
+            (isnothing(reference) || role<reference) && (reference=role)
+        else
+            moving=true
+        end
+    end
+    moving && !isnothing(reference) || return nothing
+    c=isnothing(calibration) ? nothing : projected_roles(calibration.last).roles
+    isnothing(c) || length(get(c,reference,()))==1 || return nothing
+    preferred=chosen=nothing
+    for (subject,points) in a
+        length(points)==length(get(b,subject,()))==1 || continue
+        for axis in 1:2
+            x=only(points)[axis]-only(a[reference])[axis]
+            y=only(b[subject])[axis]-only(b[reference])[axis]
+            x==y && continue
+            key=(subject,axis)
+            (isnothing(preferred) || key<preferred) && (preferred=key)
+            !isnothing(chosen) && key>=chosen.key && continue
+            if isnothing(c)
+                # Target binding only has its own first transition.
+                chosen=(;key,x,y)
+            else
+                length(get(c,subject,()))==1 || continue
+                z=only(c[subject])[axis]-only(c[reference])[axis]
+                slope,remainder=divrem(z-y,y-x)
+                iszero(remainder) && slope in -1:1 || continue
+                chosen=(;key,x,y,z,slope)
+            end
+        end
+    end
+    isnothing(chosen) && return nothing
+    subject,axis=chosen.key
+    x,y=chosen.x,chosen.y
     code=(;op="relative_anchor_threshold",subject,reference,axis,threshold=fld(x+y,2),lower=y<x)
-    return (;code=parse_json(canonical_bytes(code)),x,y)
+    anchor=(;code=parse_json(canonical_bytes(code)),x,y)
+    isnothing(c) && return anchor
+    return (;anchor,chosen.z,chosen.slope,version=chosen.key==preferred ? 1 : 2)
 end
 
 scene_method_refs(rows)=[first(rows).before;getproperty.(rows,:event)]
@@ -62,16 +94,14 @@ function discover_scene_method(samples;invalid=())
     # Two distinct measured inputs fit the map. A third independent receipt
     # in the same command run has to verify it before any operator is reused.
     length(samples)==3 && scene_method_run(samples,invalid) || return nothing
-    anchor=scene_method_anchor(first(samples))
-    isnothing(anchor) && return nothing
-    x,y=anchor.x,anchor.y
-    z,w=map(r->scene_method_offset(anchor.code,projected_roles(r.last).roles),samples[2:3])
-    (isnothing(z) || isnothing(w)) && return nothing
-    slope,remainder=divrem(z-y,y-x)
-    iszero(remainder) && slope in -1:1 || return nothing
-    intercept=y-slope*x
+    fit=scene_method_anchor(first(samples);calibration=samples[2])
+    isnothing(fit) && return nothing
+    (;anchor,z,slope,version)=fit
+    intercept=anchor.y-slope*anchor.x
+    # Freeze one fit before reading the held-out outcome. Never retune on it.
+    w=scene_method_offset(anchor.code,projected_roles(samples[3].last).roles)
     slope*z+intercept==w || return nothing
-    method=(;version=1,operator=scene_operator(slope),unit=:public_pixel,frame=:scene,clock=:command,
+    method=(;version,operator=scene_operator(slope),unit=:public_pixel,frame=:scene,clock=:command,
         quantity=:role_separation,use=:experiment)
     return (;method,sources=scene_method_refs(samples),calibration=(;anchor...,intercept),heldout=(;input=z,answer=w))
 end
@@ -88,8 +118,12 @@ end
 
 function rebind_scene_method(method,samples;invalid=())
     scene_method_run(samples,invalid) || return nothing
-    slope=method.operator==:translate ? 1 : method.operator==:reflect ? -1 : 0
-    method==(;version=1,operator=scene_operator(slope),unit=:public_pixel,frame=:scene,clock=:command,
+    method isa NamedTuple || return nothing
+    version=get(method,:version,nothing)
+    version isa Int && version in (1,2) || return nothing
+    operator=get(method,:operator,nothing)
+    slope=operator==:translate ? 1 : operator==:reflect ? -1 : 0
+    method==(;version,operator=scene_operator(slope),unit=:public_pixel,frame=:scene,clock=:command,
         quantity=:role_separation,use=:experiment) || return nothing
     anchor=scene_method_anchor(first(samples))
     isnothing(anchor) && return nothing

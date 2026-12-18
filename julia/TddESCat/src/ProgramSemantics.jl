@@ -587,11 +587,10 @@ function program_click_point(contract,shape)
     grid = support_grid(shape)
     semantic_hash([(x,y) for (x,y,_) in grid.canonical]) == contract["geometry"] || return nothing
     isnothing(contract["appearance"]) || semantic_hash(grid.canonical) == contract["appearance"] || return nothing
-    divisor = contract["denominator"]
-    scaled = Tuple(contract["offset"]) .* grid.unit
-    all(d->rem(d,divisor)==0,scaled) || return nothing
-    point = anchor(shape) .+ div.(scaled,divisor)
-    return any(c->(c[1],c[2]) == point,shape) ? point : nothing
+    proof = grid_to_screen(anchor(shape),grid.unit,contract["offset"],contract["denominator"];
+        direction=get(contract,"direction","screen_xy"))
+    isnothing(proof) && return nothing
+    return any(c->(c[1],c[2]) == proof.point,shape) ? proof.point : nothing
 end
 
 function program_click_bindings(step,groups;cursor=nothing,source=recorded_program_click(step))

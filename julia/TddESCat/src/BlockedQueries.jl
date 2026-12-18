@@ -1,8 +1,11 @@
+const METER_GOAL_VERSION=1
+
 # First-instruction questions share one binding pass per concrete command.
 # The batch is private to one proposed dispatch. Only confirmed decisions
 # advance the agenda, so a withdrawn choice cannot consume a wake-up.
-function query_batch(before,obs,context,transfer)
-    return (;before,level=obs.levels_completed,context,transfer,
+function query_batch(before,obs,context,transfer;goals=())
+    meter_goals=transfer || isempty(goals) ? () : pending_meter_goals(goals,obs)
+    return (;before,level=obs.levels_completed,context,transfer,meter_goals,
         cache=Dict{PublicActionKey,NamedTuple}(),attempts=Dict{String,NamedTuple}(),
         readers=Dict{String,NamedTuple}())
 end
@@ -73,7 +76,11 @@ function query_binding!(agenda,obs,decision,meters,action,sought)
             if !isnothing(evidence) && r.reason in ("competing_measurement_successors","unresolved_joint_output",
                     "incomplete_effect_binding","competing_joint_outputs","unresolved_joint_role_equality",
                     "unresolved_condition","learned_condition_unknown","measurement_interaction_unproved")
-                plan=blocked_effect_plan!(batch,r,evidence,action,obs)
+                # Only local effects (primitive or concrete click) ask the
+                # goal question. First-instruction layouts share the cached
+                # evaluation but must retain their original, exact demands.
+                goals=isempty(sought) ? batch.meter_goals : ()
+                plan=blocked_effect_plan!(batch,r,evidence,action,obs;goals,reads)
                 rejected=merge(rejected,(;plan))
             end
             push!(rejections,rejected)
@@ -301,7 +308,8 @@ function freeze_query_batch(batch,arbitration)
         push!(proposals,(;p.question,p.action,o.requests,o.readers,served,selected=p.question==arbitration.choice.question))
     end
     without=arbitration.without_query
-    return (;effect_query_version=2,endpoint_evidence_version=ENDPOINT_EVIDENCE_VERSION,batch.before,batch.context,batch.transfer,attempts,proposals,
+    return (;effect_query_version=2,meter_goal_version=METER_GOAL_VERSION,
+        endpoint_evidence_version=ENDPOINT_EVIDENCE_VERSION,batch.before,batch.context,batch.transfer,attempts,proposals,
         readers=[batch.readers[k] for k in sort!(collect(keys(batch.readers)))],
         without=(;without.action,without.question),changed=arbitration.choice.action!=without.action)
 end

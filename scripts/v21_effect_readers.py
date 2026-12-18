@@ -46,16 +46,106 @@ def predicate(q, v):
     return v >= q["lower"] and (q["upper"] is None or v <= q["upper"])
 
 
-def projection(evidence):
+def pending_meter_goals(batch, decision, event, prior, receipt):
+    """Rebuild eligible pixel goals from the actual pre-advancement and producer receipts."""
+    if "meter_goal_version" not in batch:
+        return ()
+    from scripts.v14_control_qualification import (PROVEN, REFUTED, checked_public_goal_sources,
+                                                   preparation_value)
+    require(type(batch["meter_goal_version"]) is int and batch["meter_goal_version"] == 1
+            and batch.get("effect_query_version") == 2,
+            "Unsupported meter preparation protocol")
+    producers = decision.get("goal_producers") or {}
+    candidates = [g for g in producers.get("goals", ()) if g["preparation"]["kind"] == "joint_public_rows"
+                  and preparation_value(g["preparation"], prior, g["goal_action"]) == REFUTED]
+    if batch["transfer"] or not candidates:
+        return ()
+    present = [port for a in batch["attempts"] if a["request"]["use"] == "local_effect"
+               for b in a["bindings"] for r in b["rejections"] if r["evidence"]
+               if (port := meter_goal_port(r["evidence"])) is not None]
+    if not present:
+        return ()
+    require(receipt is not None, "Meter preparation requires confirmed source receipts")
+    from tests.bench.v14_numeric_process import checked_quantity_calibration
+    checked = {}
+    for port in present:
+        checked_quantity_calibration(None, port["contract"], event, prior, checked, receipt=receipt)
+    scoped = dict(goal_producers=dict(producers, goals=candidates))
+    goals = []
+    for goal in checked_public_goal_sources(scoped, event, prior, receipt).values():
+        c, action = goal["preparation"], goal["goal_action"]
+        first, second, *_ = goal["reads"]
+        source, produced = receipt(first)
+        outcome, _ = receipt(second)
+        _, prepared = receipt(outcome["before_ref"])
+        require(c["phase"] == "final" and c["columns"] == ["x", "y", "color"]
+                and source["completion"] == "confirmed" and source["sequence"] < outcome["sequence"]
+                and produced["game_id"] == prepared["game_id"] and produced["levels_completed"] == goal["source_level"]
+                and preparation_value(c, produced, action) == preparation_value(c, prepared, action) == PROVEN,
+                "Unwitnessed meter preparation rows")
+        goals.append(goal)
+    return goals
+
+
+def meter_goal_port(evidence):
+    joint = evidence["joint"]
+    if (evidence["reason"] != "competing_measurement_successors" or not joint["complete"]
+            or not joint["rows"] or joint["gap"] is not None):
+        return None
+    meters = [e for e in evidence["effects"] if e["family"] == "measurement"]
+    if len(meters) != 1:
+        return None
+    e, = meters
+    if "contract" not in e or e["expected"] is not None or not e["complete"]:
+        return None
+    return e
+
+
+def meter_goal_requirements(evidence, goals):
+    """Use complete rows, never interval endpoints or a Cartesian product of readings."""
+    e = meter_goal_port(evidence) if goals else None
+    if e is None:
+        return
+    values = set(_values(evidence, e))
+    if len(values) < 2:
+        return
+    binding = e["contract"]["source"]["binding"]
+    face = binding["face"]
+    box = face["box"]
+    width, height = box["width"], box["height"]
+    length = max(width, height)
+    for goal in goals:
+        lower, upper = 0, length
+        for x, y, color in goal["preparation"]["rows"]:
+            i, j = x - box["x"], y - box["y"]
+            if not (0 <= i < width and 0 <= j < height) or face["fill"] == binding["blank"]:
+                break
+            axis = i if width > height else j
+            rank = length - axis if binding["from_end"] else axis + 1
+            if color == face["fill"]:
+                lower = max(lower, rank)
+            elif color == binding["blank"]:
+                upper = min(upper, rank - 1)
+            else:
+                break
+        else:
+            if lower <= min(values) and max(values) <= upper:
+                yield dict(port=e["port"], kind="threshold" if upper == length else "interval",
+                           lower=lower, upper=None if upper == length else upper, window="final", phases=[],
+                           reason="goal_public_rows", goal=goal["definition"], joint=wire_hash(evidence["joint"]))
+
+
+def projection(evidence, goals=()):
     """The underlying dimensions and their joint source rows are checked by verify_dimension_evidence."""
     joint = evidence["joint"]
     compatible = (evidence["truth"] != "disproven" and joint["gap"] not in
                   {"duplicate_channel", "inconsistent_joint_binding", "unresolved_joint_output",
                    "unresolved_joint_role_equality"})
-    records = []
+    records, deferred = [], []
     for e in evidence["effects"]:
         projected = _values(evidence, e) if compatible and e["binding"] is not None else []
-        for q in requirements(e):
+        extra = meter_goal_requirements(evidence, goals) if goals and e["family"] == "measurement" else ()
+        for q in (*requirements(e), *extra):
             values = projected if q["window"] == "final" else []
             answers = [predicate(q, x) for x in values]
             exact = q["kind"] == "exact"
@@ -65,9 +155,11 @@ def projection(evidence):
             gap = ("missing_binding" if e["binding"] is None else "incompatible_binding" if not compatible else
                    "requires_phases" if q["window"] != "final" else "open_branch" if not complete else
                    "different_answers" if value is None else None)
-            records.append(dict(requirement=q, complete=complete, value=value,
+            output = deferred if "goal" in q else records
+            output.append(dict(requirement=q, complete=complete, value=value,
                                 guarantee=None if exact or not complete else not failing,
                                 failing=failing, gap=gap))
+    records.extend(deferred)
     return dict(answers=records, joint_complete=bool(joint["complete"] and records and
                 all(a["complete"] for a in records)))
 
@@ -133,7 +225,7 @@ def port_condition(condition, evidence, port):
     return dict(version=row["version"], applicable=row["applicable"])
 
 
-def verify_binding(b, batch, prior, readers, old):
+def verify_binding(b, batch, prior, readers, old, *, goals=()):
     duties, active, action = [], set(), b["action"]
     history = None
     for idx, rejection in enumerate(b["rejections"], 1):
@@ -161,7 +253,10 @@ def verify_binding(b, batch, prior, readers, old):
                                    revision=effect.get("search", {}).get("grammar_revision"),
                                    correlation=e["joint"].get("revision"), probe=probe))
             ports.append(dict(scope=scope, reader=key))
-        plan = dict(ports=ports, projection=projection(e))
+        plan = dict(ports=ports, projection=projection(e, goals))
+        used = {a["requirement"]["goal"] for a in plan["projection"]["answers"] if "goal" in a["requirement"]}
+        require(all(set(g["reads"]) <= set(b["reads"]) for g in goals if g["definition"] in used),
+                "Missing meter preparation reads")
         require("plan" in rejection and wire_hash(rejection["plan"]) == wire_hash(plan),
                 "Conditional effect projection changed")
         for i, answer in enumerate(plan["projection"]["answers"], 1):

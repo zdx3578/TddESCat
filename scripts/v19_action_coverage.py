@@ -53,14 +53,28 @@ def check_domain(decision, check, menu, command):
             raise ValueError("Reported confirmed action coverage is incomplete")
 
 
-def click_evidence(trace, event):
+def click_evidence(trace, event, grid=None):
     point = trace["selected"]["point"]
     component = trace["selected"]["component"]
-    if [event["action"][axis] for axis in ("x","y")] != point:
+    if list(legal_key(event["action"], [6])[1:]) != point or not all(type(v) is int for v in point):
         raise ValueError("Grid point changed the public screen command")
     if component and [x+y for x,y in zip(component["origin"],component["relative"],strict=True)] != point:
         raise ValueError("Component offsets do not reconstruct the dispatched point")
+    address = None
+    if grid is not None:
+        hit = grid["address"]
+        if (grid["before"] != event["before_ref"] or not hit or hit["point"] != point
+                or hit["inverse"] != hit["kind"] or hit["kind"] != trace["selected"]["kind"]
+                or hit["root"] != (component and component["root"])):
+            raise ValueError("Grid hit lost its original screen role")
+        basis = hit["basis"]
+        if (component is None) != (basis is None) or (basis is not None and any(
+                component[k] != basis[k] for k in ("origin", "template", "pigment", "cells"))):
+            raise ValueError("Grid hit changed its visible support")
+        address = dict(before=grid["before"], direction=grid["direction"], evidence=grid["evidence"],
+                       **hit)
     return dict(screen=point, component=component, kind=trace["selected"]["kind"], partition=trace["partition"],
+                grid_to_screen=address,
                 coordinate_space="public_screen", component_to_screen_checked=component is not None,
                 private_grid_mapping=None, before_frame=event["dispatch"]["before_frame_sha256"],
                 phases=dict(Counter(row["component"] for row in trace["phases"])))
@@ -339,9 +353,15 @@ def action_coverage(public, report=None):
                    alternatives=unit["initial"]["alternatives"], phases=len(unit["phases"]),
                    readable=any(phase["from_before"] is not None for phase in unit["phases"]),
                    unreadable_unknowns=checked_boundary_answers(check,ref,boundary))
+        if 6 in row["menu"] and (key[0] == 6 or session.get("click_binding_version") or
+                                  decision.get("click_binding_domain") is not None):
+            from scripts.v21_click_grid import check_grid_protocol
+            check_grid_protocol(session, decision)
+            grid = {}
+            trace = checked_click_binding(decision,check,event,prior,response,required=True,grid_report=grid)
+            row["grid_to_screen"] = {k: v for k, v in grid.items() if k != "address"}
         if key[0] == 6:
-            trace = checked_click_binding(decision,check,event,prior,response,required=True)
-            row.update(click=click_evidence(trace,event), binding="click_"+trace["selected"]["kind"])
+            row.update(click=click_evidence(trace,event,grid), binding="click_"+trace["selected"]["kind"])
         elif key[0] == 7:
             row["binding"] = "isolated_command"
         if (decision.get("task_arbitration") or {}).get("spatial_start_version") == 4:

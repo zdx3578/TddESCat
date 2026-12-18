@@ -1774,7 +1774,7 @@ function interleaving_blocked(state,before,obs,remaining;rebound_preparation=fal
     return !isnothing(trial) && get(trial,"phase",nothing)=="preparation" && trial["status"]=="confirmed"
 end
 
-function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false,compatible_service_votes=false,
+function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false,grid_version=0,compatible_service_votes=false,
                                   action_domain_version=0,action_object_contract_version=0,visual_preparation_version=0,
                                   action_object_stability_version=0,control_routing=false,rebound_preparation=false,rebound_refinement_version=0,
                                   receipt_endpoint_reuse_version=0,history_input_carrier_version=0,history_projection_version=0,
@@ -1830,7 +1830,8 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
     end
     if click_evidence && 6 in obs.available_actions
         sites=click_binding_view(last(state.knowledge.receipt.frames),view.enclosure)
-        record["click_binding_domain"]=frozen_click_domain(obs,sites,before,action,nothing)
+        record["click_binding_domain"]=frozen_click_domain(obs,sites,before,action,nothing;
+            candidates=grid_version===1 ? ar.candidates : nothing)
     end
     if control_routing
         record["action_opportunities"]=freeze_action_opportunities(obs,before,action,ar,contracts,

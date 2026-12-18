@@ -146,7 +146,8 @@ def click_record(row, d, check, event, prior, response, trace, verified, endpoin
     evidence = check["evidence"]
     require(evidence["action"] == event["action"] and evidence["event_ref"] == event["event_id"]
             and evidence["before_ref"] == event["before_ref"], "Reported effects use a different input")
-    binding = click_evidence(trace, event)
+    binding = click_evidence(trace, event, row["grid_to_screen"])
+    address = binding["grid_to_screen"]
     raw = bound_commands(d, check, event)
     questions = []
     for c in d["question_contracts"]:
@@ -168,7 +169,8 @@ def click_record(row, d, check, event, prior, response, trace, verified, endpoin
     # A query, a confirmed output, and a residual for future synthesis can
     # coexist on the same command. They must keep separate denominators.
     row["click"] = dict(
-        input=binding, phases=trace["phases"], mapping="public_screen_only",
+        input=binding, phases=trace["phases"],
+        mapping="public_component" if address["mappings"] else "unread",
         command="ACTION6:{}:{}".format(*binding["screen"]),
         input_lineage=(feedback.get("binding") or {}).get("lineage"),
         interpretation_uses=len(check["action_object_unit"].get("interpretation_uses", ())),
@@ -202,8 +204,17 @@ def window_counts(rows):
                       reported_control_choices=sum(r["control"] for r in paid),
                       reported_control_revisits=sum(r["revisits"].get(action, 0) for r in rows),
                       interpretation_withdrawals=sum(r["interpretation_withdrawals"] for r in paid))
+    grid_counts = {}
+    grids = [r["grid_to_screen"] for r in rows if "grid_to_screen" in r]
+    if grids:
+        grid_counts = dict(
+            grid_evidence=Counter(g["evidence"] for g in grids), grid_points=sum(g["point_count"] for g in grids),
+            grid_multi_unit_points=sum(g["multi_unit"] for g in grids),
+            grid_kinds=sum((Counter(g["counts"]) for g in grids), Counter()),
+            grid_mapped=sum(bool(c["input"]["grid_to_screen"]["mappings"]) for c in clicks),
+            grid_multi_unit=sum(len(c["input"]["grid_to_screen"]["mappings"]) > 1 for c in clicks))
     return dict(
-        domains=domains, first=rows[0]["step"], last=rows[-1]["step"], ordinary=len(rows),
+        **grid_counts, domains=domains, first=rows[0]["step"], last=rows[-1]["step"], ordinary=len(rows),
         verdicts=Counter(r["verdict"] for r in rows),
         local_effect=sum(r["local_effect"] for r in rows), proposals=sum(r["proposals"] for r in rows),
         any_unresolved=sum(bool(r["unresolved"]) for r in rows),
@@ -244,7 +255,7 @@ def split_windows(rows):
     return [window_counts(rows[i:i+5]) for i in range(0, len(rows), 5)]
 
 
-def audit_capture(public, game):
+def audit_capture(public, game, *, expand_grid=False):
     public = Path(public)
     state = load(public / "supervision.json")
     require(original_launch_identity(public, state) == "verified", "Unverified native launch")
@@ -311,7 +322,9 @@ def audit_capture(public, game):
                   if q.get("representative", q["question"]) == q["question"] and q.get("admitted")]
         revisits = {(str(c["action"]["id"]), grant) for c in candidates
                     if (grant := (c.get("control_use") or c.get("control_refutation") or {}).get("grant"))}
-        trace = checked_click_binding(decision, check, event, before, response, required=True)
+        grid = {}
+        trace = checked_click_binding(decision, check, event, before, response, required=True,
+                                      grid_report=grid, expand_grid=expand_grid)
         row = dict(step=len(steps)+1, event=ref, command=event["command_ref"], before=event["before_ref"],
                    action=action, menu=before["available_actions"], primary=choice["reason"], source=choice["source"],
                    key=list(key), group=groups[ref], question=choice["question"], control=bool(choice.get("control")),
@@ -325,6 +338,10 @@ def audit_capture(public, game):
                    proposals=query_index[ref]["proposals"],
                    unresolved=(check.get("public_relation_feedback") or {}).get("unresolved", []),
                    response=event["response_blob"], dispatch=event["dispatch"]["decision_sha256"])
+        if grid:
+            require(grid["point_count"] == len(row["offered6"]),
+                    "Click mapping lost a concrete candidate")
+            row["grid_to_screen"] = grid
         row["prefix_comparisons"] = prefix_comparisons(decision, check, event, before, response, receipt, prediction)
         origin = response_context(before)
         visit = (origin, action["id"], action.get("x"), action.get("y"))
@@ -350,6 +367,7 @@ def audit_capture(public, game):
                     prediction=prediction, comparisons=comparisons, first_binding=visit not in visits,
                     binding_visits=visits, history_groups=groups, history_answer=history_answer)
                 click_record(row, decision, check, event, before, response, trace, verified, windows)
+                del grid["address"]
                 inputs[ref] = row["click"]
                 row["binding"] = "click_" + row["click"]["input"]["kind"]
         # Count direct, explicit uses, not the mere appearance of an event as
@@ -377,6 +395,7 @@ def main():
     parser.add_argument("root", type=Path, help="Campaign root containing GAME/[GAME/]public")
     parser.add_argument("--games", nargs="+", help="Only these full game IDs, otherwise all 25")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--expand-click-grid", action="store_true", help="Include the address table for all candidates")
     args = parser.parse_args()
     suite = tomllib.loads(SUITE.read_text())["game_ids"]
     games = args.games or suite
@@ -387,7 +406,7 @@ def main():
         root = args.root / game
         options = [p for p in (root/"public", root/game/"public") if p.is_dir()]
         require(len(options) == 1, "Missing or ambiguous native input for " + game)
-        rows.append(audit_capture(options[0], game))
+        rows.append(audit_capture(options[0], game, expand_grid=args.expand_click_grid))
         print(game, rows[-1]["commit"][:10], rows[-1]["totals"]["ordinary"],
               rows[-1]["totals"]["clicks"], rows[-1]["totals"]["isolated"], flush=True)
     require(not any(args.output.resolve().is_relative_to(Path(row["source"])) for row in rows),
