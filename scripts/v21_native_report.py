@@ -12,6 +12,7 @@ from scripts.v14_public_windows import original_launch_identity
 from scripts.v19_count_demand_audit import audit as count_audit
 from scripts.v20_target_audit import audit as target_audit, load, require
 from scripts.v21_queries import audit
+from tests.bench.check_real_public import public_scorecard_win
 
 
 def totals(rows, field):
@@ -40,10 +41,27 @@ def observations(rows):
                 effects=totals(rows, "effects"), producers=sum(r["producer"] for r in rows))
 
 
+def checked_terminal(public, run, final):
+    """Use the last confirmed response, including any trailing RESET."""
+    learned = run["learned"]
+    require(final and run["requested_game_id"] == final["game_id"]
+            and all(type(learned[k]) is type(final[k]) and learned[k] == final[k]
+                    for k in ("state", "levels_completed", "win_levels")),
+            "Learned terminal result differs from the last public receipt")
+    win, digest = public_scorecard_win(public, final["game_id"], final)
+    require(win is (final["state"] == "WIN") and (not win or final["levels_completed"] == final["win_levels"]),
+            "Unconfirmed victory in the final public receipt")
+    return dict(state=final["state"], levels=final["levels_completed"], target_levels=final["win_levels"],
+                win=win, scorecard_sha256=digest)
+
+
 def attach_windows(summary, verified, discovery):
     """Join online categories, opportunities and query outcomes by confirmed event."""
     coverage = verified["action_coverage_v19"]
     trace = summary["trace"]
+    require(verified["game"] == summary["game"] and verified["state"] == summary["state"]
+            and verified["win"] is summary["win"] and verified["resets"] == summary["resets"],
+            "Window verdict differs from the original public receipts")
     require(coverage["independent_model_complete"] and verified["terminal_diagnosis"]
             and verified["recorded_categories"] == len(trace) == coverage["ordinary"],
             "Incomplete diagnosis or action coverage")
@@ -181,8 +199,10 @@ def summarize(public, *, diagnostic=None):
                         excluded=sorted(set(rejected))))
         ordinary.append(details)
         prior = response
-    require(len(ordinary) == learned["actions"] and len(receipts) == run["recorded"] and not run["quarantined"],
+    require(type(learned["actions"]) is int and len(ordinary) == learned["actions"]
+            and len(receipts) == run["recorded"] and run["quarantined"] is False,
             "Unsettled or quarantined prefix")
+    terminal = checked_terminal(public, run, prior)
     windows = []
     for start in range(0, len(ordinary), 5):
         part = ordinary[start:start+5]
@@ -194,7 +214,7 @@ def summarize(public, *, diagnostic=None):
     summary = dict(game=run["requested_game_id"], frozen=target, commit=state["implementation_commit"],
                    build=state["solver_source_sha256"], config=state["config_sha256"],
                    event_chain_sha256=chain.hexdigest(), events=len(receipts), actions=len(ordinary),
-                   state=learned["state"], peak=peak, replay=replay, windows=windows, trace=ordinary,
+                   **terminal, resets=len(receipts) - len(ordinary), peak=peak, replay=replay, windows=windows, trace=ordinary,
                    menu_opportunities=opportunities, action_counts=actions, unique_clicks=len(parameters),
                    queried={k: v for k, v in queries.items() if k != "trace"},
                    control=dict(controls, scopes=len(scopes)), effect_on_win=None, net_time_gain=None)
@@ -205,10 +225,13 @@ def summarize(public, *, diagnostic=None):
         origin = live["origin"]
         require(capture["public"].resolve() == public.resolve() and
                 origin["status"] == "verified_bounded_launch" and origin["attempt_completed_or_won"] and
-                live["actual_actions"] == len(ordinary) and origin["commit"] == state["implementation_commit"],
+                live["actual_actions"] == len(ordinary) and origin["commit"] == state["implementation_commit"]
+                and live["WIN"] is terminal["win"],
                 "The bounded diagnostic did not close this original capture")
         summary["diagnostic"] = dict(status=origin["status"], receipt_chain_sha256=origin["receipt_chain_sha256"],
                                      budget=live["build"]["ordinary_action_budget"],
+                                     attempt=origin["attempt"], earlier_charges=origin["earlier_charges"],
+                                     remaining_budget=origin["remaining_budget"],
                                      unverified_questions=len(live["unverified_questions"]))
         if not target:
             from scripts.v14_public_validation import audit_game

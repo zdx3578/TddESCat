@@ -4,13 +4,30 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import tomllib
+import zlib
 
 from scripts.v14_public_validation import diagnostic_report_path, read_diagnostic_report
-from scripts.v18_public_pair import selected_public
+from scripts.v18_public_pair import remaining_budget, selected_public
 from scripts.v20_target_audit import load, require
 from scripts.v21_native_report import summarize, totals
 
 SUITE = Path(__file__).resolve().parents[1] / "config/acceptance/arc_public25.toml"
+
+
+def check_census(row):
+    """The discarded attempt consumes budget but contributes no paired observations."""
+    diag = row["diagnostic"]
+    earlier, actions = diag["earlier_charges"], row["actions"]
+    remaining = remaining_budget(diag["budget"], earlier, actions)
+    require(diag["attempt"] in ("initial", "transport-retry")
+            and (diag["attempt"] == "transport-retry" or earlier == 0)
+            and type(diag["remaining_budget"]) is int and diag["remaining_budget"] == remaining,
+            "Inconsistent retry budget")
+    require(row["win"] is (row["state"] == "WIN")
+            and (not row["win"] or row["scorecard_sha256"] and row["levels"] == row["target_levels"]),
+            "Inconsistent victory evidence")
+    require(actions == sum(row["patterns"].values()) == sum(row["action_counts"].values())
+            and (actions == remaining or row["win"]), "Incomplete action census")
 
 
 def inspect_case(directory, game):
@@ -22,6 +39,12 @@ def inspect_case(directory, game):
     report = summarize(public, diagnostic=directory)
     require(report["game"] == game and not report["frozen"] and report["replay"] is True
             and report["diagnostic"]["unverified_questions"] == 0, "Incomplete ordinary learning evidence")
+    require(environment["state"] == report["state"] and environment["scorecard_win"] is report["win"]
+            and environment["scorecard_sha256"] == report["scorecard_sha256"]
+            and environment["levels"] == report["levels"] and environment["target"] == report["target_levels"]
+            and environment["peak_levels"] == report["peak"] and environment["resets"] == report["resets"],
+            "Environment result differs from the original public receipts")
+    check_census(report)
     report["template"] = identity["agent_template"]
     report["launch_build"] = sha256(json.dumps(identity["launch_build"], sort_keys=True).encode()).hexdigest()
     report["overrides"] = identity.get("diagnostic_overrides", {})
@@ -35,6 +58,7 @@ def aggregate(games, reports, missing, errors, unsealed=()):
     builds = set()
     for game, row in reports.items():
         require(game == row["game"], "Wrong game identity")
+        check_census(row)
         builds.add((row["commit"], row["build"], row["launch_build"], row["template"], json.dumps(row["overrides"], sort_keys=True),
                     row["diagnostic"]["budget"]))
     require(len(builds) <= 1, "Cannot pool builds, templates, overrides or budgets")
@@ -45,12 +69,12 @@ def aggregate(games, reports, missing, errors, unsealed=()):
     rows = list(reports.values())
     commit, build, launch_build, template, overrides, budget = builds.pop()
     actions = sum(r["actions"] for r in rows)
-    require(all(r["actions"] == sum(r["patterns"].values()) == sum(r["action_counts"].values())
-                and (r["actions"] == budget or r["actions"] < budget and r["state"] == "WIN")
-                for r in rows), "Incomplete action census")
+    earlier = sum(r["diagnostic"]["earlier_charges"] for r in rows)
     summary.update(commit=commit, build=build, launch_build=launch_build, template=template, overrides=json.loads(overrides),
                    budget=budget, actions=actions, windows=sum(len(r["windows"]) for r in rows),
-                   peak_levels=sum(r["peak"] for r in rows), wins=sum(r["state"] == "WIN" for r in rows),
+                   retry_games=sum(r["diagnostic"]["attempt"] == "transport-retry" for r in rows),
+                   earlier_charges=earlier, charged_actions=actions + earlier, resets=sum(r["resets"] for r in rows),
+                   peak_levels=sum(r["peak"] for r in rows), wins=sum(r["win"] for r in rows),
                    producers=sum(r["producers"] for r in rows),
                    **{key: totals(rows, key) for key in ("patterns", "visual", "residuals", "effects",
                                                        "bindings", "blockers", "changes",
@@ -66,7 +90,8 @@ def aggregate(games, reports, missing, errors, unsealed=()):
                            "distinct_commands", "isolation_violations")}
         for key in map(str, range(1, 8))}
     summary["games"] = {
-        game: {k: r[k] for k in ("actions", "state", "peak", "diagnostic", "config", "patterns", "classes",
+        game: {k: r[k] for k in ("actions", "resets", "state", "levels", "target_levels", "peak", "win",
+                                "scorecard_sha256", "diagnostic", "config", "patterns", "classes",
                                 "visual", "residuals", "effects", "producers",
                                 "bindings", "action_counts", "unique_clicks", "blockers", "requests",
                                 "changes", "queried", "control", "control_offers", "windows")}
@@ -90,7 +115,8 @@ def batch(directory, output):
             continue
         try:
             report = inspect_case(case, game)
-        except (AssertionError, KeyError, IndexError, TypeError, ValueError, RuntimeError, OSError) as exc:
+        except (AssertionError, KeyError, IndexError, TypeError, ValueError, RuntimeError, OSError,
+                EOFError, zlib.error) as exc:
             errors[game] = f"{type(exc).__name__}: {exc}"
             print(game, errors[game], flush=True)
             continue

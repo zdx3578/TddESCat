@@ -1,16 +1,22 @@
 from copy import deepcopy
+import gzip
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from scripts.v14_public_prefix import ordered_event_paths
-from scripts.v21_native_report import attach_windows, visual_response
-from scripts.v21_public25 import aggregate
+from scripts.v21_native_report import attach_windows, checked_terminal, visual_response
+from scripts.v21_public25 import aggregate, batch, inspect_case
 
 
 def sample():
     row = dict(game="a", commit="rev", build="solver", launch_build="hash", template="policy",
-               config="config", overrides={}, diagnostic={"budget": 1}, state="NOT_FINISHED",
+               config="config", overrides={}, state="NOT_FINISHED", win=False, scorecard_sha256="card",
+               resets=1, levels=0, target_levels=2,
+               diagnostic=dict(budget=1, remaining_budget=1, earlier_charges=0, attempt="initial",
+                               unverified_questions=0),
                actions=1, peak=0, unique_clicks=0, menu_opportunities={2: 1, 6: 1},
                action_counts={2: 1}, control={"admitted": 1, "settled": 1},
                queried=dict(actions=1, proposals=1, selected=1, changed=0), windows=[dict(first=1, last=1)],
@@ -24,7 +30,8 @@ def sample():
     unit = dict(event="e", action={"id": 2}, boundary="continuous", binding="spatial_forecast")
     coverage = dict(ordinary=1, independent_model_complete=True, observations=[unit], domains=domains,
                     control_opportunities={}, windows=[dict(start=1, end=1, domains=domains)])
-    verified = dict(recorded_categories=1, action_coverage_v19=coverage, terminal_diagnosis=True,
+    verified = dict(game="a", state="NOT_FINISHED", win=False, resets=1,
+                    recorded_categories=1, action_coverage_v19=coverage, terminal_diagnosis=True,
                     scoped_control=dict(grants=1, scope_receipts=1, selected_adoptions=0,
                                         independently_supported=0, withdrawals=[]))
     discovery = [dict(category=dict(target="e", phases=2, status="work_limit", conflict=["d", "e"]))]
@@ -32,6 +39,77 @@ def sample():
 
 
 class NativeBatch(unittest.TestCase):
+    @patch("scripts.v21_native_report.public_scorecard_win")
+    def test_terminal_claims_need_receipt_and_scorecard(self, score):
+        final = dict(game_id="a", state="NOT_FINISHED", levels_completed=0, win_levels=2)
+        run = dict(requested_game_id="a", learned=dict(final))
+        score.return_value = False, "card"
+        self.assertFalse(checked_terminal(None, run, final)["win"])
+        for key, value in (("state", "WIN"), ("levels_completed", 2), ("win_levels", 3)):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "last public"):
+                checked_terminal(None, dict(run, learned=dict(final, **{key: value})), final)
+        end = dict(final, state="WIN", levels_completed=2)
+        run["learned"] = end
+        with self.assertRaisesRegex(ValueError, "Unconfirmed victory"):
+            checked_terminal(None, run, end)
+        score.return_value = True, "card"
+        self.assertTrue(checked_terminal(None, run, end)["win"])
+        score.assert_called_with(None, "a", end)
+
+    def test_window_and_environment_must_match_terminal(self):
+        row, verified, discovery = sample()
+        for field, value in (("state", "WIN"), ("win", True), ("resets", 2), ("game", "b")):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "Window verdict"):
+                attach_windows(row, dict(verified, **{field: value}), discovery)
+        attach_windows(row, verified, discovery)
+        row.update(frozen=False, replay=True)
+        identity = dict(game="a", agent_template="policy", launch_build={})
+        environment = dict(state="NOT_FINISHED", scorecard_win=True, scorecard_sha256="card",
+                           levels=0, target=2, peak_levels=0, resets=1)
+        with (
+            patch("scripts.v21_public25.load", return_value=identity),
+            patch("scripts.v21_public25.read_diagnostic_report", return_value=dict(environment_run=environment)),
+            patch("scripts.v21_public25.selected_public"),
+            patch("scripts.v21_public25.summarize", return_value=row),
+        ):
+            with self.assertRaisesRegex(ValueError, "Environment result"):
+                inspect_case(Path("."), "a")
+
+    def test_retry_debits_do_not_become_observations(self):
+        row, verified, discovery = sample()
+        attach_windows(row, verified, discovery)
+        row["diagnostic"].update(attempt="transport-retry", budget=5, earlier_charges=4)
+        summary = aggregate(["a"], {"a": row}, [], {})
+        self.assertTrue(summary["complete"])
+        self.assertEqual((summary["actions"], summary["earlier_charges"], summary["charged_actions"]), (1, 4, 5))
+        self.assertEqual(summary["retry_games"], 1)
+        self.assertEqual(summary["patterns"], {"work_limit": 1})
+        self.assertEqual(summary["wins"], 0)
+        for changed in (dict(attempt="initial"), dict(earlier_charges=5), dict(remaining_budget=2),
+                        dict(earlier_charges=3, remaining_budget=2)):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                aggregate(["a"], {"a": dict(row, diagnostic=dict(row["diagnostic"], **changed))}, [], {})
+        row["diagnostic"].update(earlier_charges=3, remaining_budget=2)
+        with self.assertRaisesRegex(ValueError, "victory"):
+            aggregate(["a"], {"a": dict(row, state="WIN")}, [], {})
+        row.update(state="WIN", win=True, levels=2, peak=2)
+        summary = aggregate(["a"], {"a": row}, [], {})
+        self.assertEqual((summary["wins"], summary["charged_actions"]), (1, 4))
+
+    def test_truncated_diagnostic_only_fails_its_game(self):
+        with TemporaryDirectory() as temp:
+            capture, output = Path(temp) / "cases", Path(temp) / "audit"
+            game = "ls20-9607627b"
+            directory = capture / game
+            directory.mkdir(parents=True)
+            (directory / "identity.json").write_text(json.dumps(dict(game=game)))
+            (directory / "diagnostic.json.gz").write_bytes(gzip.compress(b"{}")[:-4])
+            with patch("scripts.v21_public25.print"):
+                self.assertFalse(batch(capture, output))
+            summary = json.loads((output / "summary.json").read_bytes())
+            self.assertIn(game, summary["errors"])
+            self.assertEqual(len(summary["missing"]), 24)
+
     def test_transient_changes_and_isolation(self):
         event = dict(action=dict(id=6))
         prior = dict(frame=[[[1]]], game_id="g", guid="s", state="NOT_FINISHED", levels_completed=0)
