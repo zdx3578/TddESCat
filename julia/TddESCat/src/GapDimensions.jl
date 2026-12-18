@@ -69,10 +69,42 @@ function evaluate_predicate(p::GapGuard,frame,binding,delta,history)
     return (value>=p.minimum)==p.positive ? proven : disproven
 end
 
-# Only expand classes where cheaper readers left a positive and a negative
-# together. A raw gap may vary without separating the classes by a single
-# cut. Adjacent varying operands nominate same-unit differences, avoiding
-# a product of roles. Their two inputs must coexist on the same receipt.
+# A separating margin A-B requires the positive-to-negative change of
+# A to be strictly larger than that of B (or vice versa) on every pair.
+# Intersect those orders on two anchored fans first. This filters ties and
+# sign reversals without a positive x negative x colour-pair expansion.
+function distance_candidates(profiles,candidates,yes,no)
+    lower=Dict{Int,BitSet}()
+    function refine(i,j,initial=false)
+        change(c)=profiles[i][c]-profiles[j][c]
+        ordered=sort(candidates;by=change)
+        smaller=BitSet()
+        start=1
+        for pos in eachindex(ordered)
+            c=ordered[pos]
+            if pos>1 && change(ordered[pos-1])<change(c)
+                union!(smaller,@view ordered[start:pos-1])
+                start=pos
+            end
+            if initial
+                lower[c]=copy(smaller)
+            else
+                intersect!(lower[c],smaller)
+            end
+        end
+    end
+    refine(first(yes),first(no),true)
+    for i in Iterators.drop(yes,1)
+        refine(i,first(no))
+    end
+    for j in Iterators.drop(no,1)
+        refine(first(yes),j)
+    end
+    return sort!([minmax(c,k) for c in candidates for k in lower[c]])
+end
+
+# Only expand classes where cheaper readers left opposite outcomes
+# together. Each operand must exist on the same pre-intervention receipt.
 function gap_contrasts!(accept,samples,cells,positive,partition)
     unresolved=intersect(Set(partition[positive]),Set(partition[.!positive]))
     isempty(unresolved) && return
@@ -91,14 +123,14 @@ function gap_contrasts!(accept,samples,cells,positive,partition)
         (isempty(yes) || isempty(no)) && continue
         candidates=sort!(collect(reduce(intersect,(Set(keys(profiles[i])) for i in ids))))
         filter!(c->!allequal(profiles[i][c] for i in ids),candidates)
-        function propose(a,b=nothing)
+        isempty(candidates) && continue
+        # A local alternative for a different positive must not revive
+        # this guard when even the full distance tuple was contradicted.
+        signature(i)=Tuple(profiles[i][c] for c in candidates)
+        negatives=Set(signature(i) for i in no)
+        any(i->signature(i) in negatives,yes) && continue
+        function deliver(a,b,threshold,sign)
             value(i)=profiles[i][a]-(isnothing(b) ? 0 : profiles[i][b])
-            pmin,pmax=extrema(value,yes)
-            nmin,nmax=extrema(value,no)
-            sign=pmin>nmax
-            (sign || pmax<nmin) || return false
-            lo,hi=sign ? (nmax,pmin) : (pmax,nmin)
-            threshold=lo<0<=hi ? 0 : fld(lo+hi,2)+1
             p=GapGuard(isnothing(b) ? :nearest : :margin,a,b,threshold,sign)
             if p ∉ emitted
                 counts=[isnothing(d) || !haskey(d,a) || (!isnothing(b) && !haskey(d,b)) ?
@@ -109,21 +141,38 @@ function gap_contrasts!(accept,samples,cells,positive,partition)
             end
             return true
         end
+        function propose(a,b=nothing)
+            value(i)=profiles[i][a]-(isnothing(b) ? 0 : profiles[i][b])
+            pmin,pmax=extrema(value,yes)
+            nmin,nmax=extrema(value,no)
+            sign=pmin>nmax
+            (sign || pmax<nmin) || return false
+            lo,hi=sign ? (nmax,pmin) : (pmax,nmin)
+            threshold=lo<0<=hi ? 0 : fld(lo+hi,2)+1
+            return deliver(a,b,threshold,sign)
+        end
         solved=false
         for c in candidates
             solved |= propose(c)
         end
-        (solved || length(candidates)<2) && continue
-        edges=Set{Tuple{Int,Int}}()
-        for i in ids
-            order=sort(candidates;by=c->(profiles[i][c],c))
-            for j in 2:length(order)
-                push!(edges,minmax(order[j-1],order[j]))
+        solved && continue
+        if length(candidates)>1
+            edges=distance_candidates(profiles,candidates,yes,no)
+            count_work!("contrast_distance_pairs",length(edges))
+            for (a,b) in edges
+                solved |= propose(a,b)
             end
         end
-        count_work!("contrast_distance_pairs",length(edges))
-        for (a,b) in sort!(collect(edges))
-            propose(a,b)
+        solved && continue
+        # No single threshold works. Offer bounds around positive
+        # observations only where they exclude an actual negative.
+        # The existing guard search proves conjunctions and local branches.
+        for c in candidates
+            lo,hi=extrema(i->profiles[i][c],no)
+            for v in sort!(unique([profiles[i][c] for i in yes]))
+                lo<v && deliver(c,nothing,v,true)
+                hi>v && deliver(c,nothing,v+1,false)
+            end
         end
     end
 end

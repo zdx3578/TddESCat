@@ -47,6 +47,11 @@ using Test,TddESCat
     @test only(derived(without)).op==:margin
     without_all=T.fit_joint_condition(rule,rows,merge(limits,(contrast_ablation=:all,)))
     @test isempty(derived(without_all))
+    tied=[trial("i",6,3,3,true),trial("j",6,3,8,false),
+          trial("k",6,8,3,false),trial("l",6,8,8,true)]
+    combined=fit(tied)
+    @test combined.condition.complete && combined.condition.feasible
+    @test Set(p.left for p in derived(combined))==Set((7,8))
     @test_throws ArgumentError T.GapGuard(:margin,2,2,0,true)
     @test_throws ArgumentError T.GapGuard(:nearest,2,3,0,true)
     if haskey(ENV,"TDDE_GAP_CASE")
@@ -66,5 +71,42 @@ end
             expected[c]=min(d,get(expected,c,100))
         end
         @test T.support_distances(frame,cells)==expected
+    end
+end
+
+@testset "反例筛选可跨越无关参照色，无法单独区分时保留局部合取" begin
+    T=TddESCat
+    function collect_cuts(profiles,positive)
+        observations=map(profiles) do values
+            frame=zeros(UInt8,18,18)
+            frame[2,2]=4
+            for (k,d) in pairs(values)
+                frame[2,2+d]=6+k
+            end
+            (;before=frame)
+        end
+        cuts=T.GapGuard[]
+        T.gap_contrasts!(observations,fill(Set([(1,1)]),length(profiles)),positive,ones(Int,length(profiles))) do p,v,b
+            push!(cuts,p)
+            return true
+        end
+        return cuts
+    end
+    rows=[(2,5,8),(2,4,9),(5,8,11),(5,9,12)]
+    @test only(collect_cuts(rows,[true,false,true,false]))==T.GapGuard(:margin,7,9,-6,true)
+    pieces=collect_cuts([(3,),(5,),(7,)], [false,true,false])
+    @test Set(pieces)==Set([T.GapGuard(:nearest,7,nothing,5,true),T.GapGuard(:nearest,7,nothing,6,false)])
+    # A tie against either anchored counterexample rules out a strict cut.
+    for seed in 1:25
+        profiles=[Dict(c=>mod(3*c*i+seed*c*c+i*i,11) for c in 0:9) for i in 1:7]
+        yes,no=[1,3,5],[2,4,6,7]
+        got=T.distance_candidates(profiles,collect(0:9),yes,no)
+        @test allunique(got)
+        for a in 0:8,b in a+1:9
+            diff(i)=profiles[i][a]-profiles[i][b]
+            lo,hi=extrema(diff,yes)
+            neglo,neghi=extrema(diff,no)
+            (hi<neglo || neghi<lo) && @test (a,b) in got
+        end
     end
 end
