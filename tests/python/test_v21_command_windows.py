@@ -4,11 +4,13 @@ import json
 import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from scripts.v19_control_lineages import control_report
 from scripts.v21_command_windows import (
     batch, candidate_index, comparison, effect_counts, layers, link_controls, projected_verdict, split_windows,
 )
+from scripts.v21_public_progress import dimension_ranges, dimension_windows
 from tests.bench.check_effect_confirmation import projected_response
 
 
@@ -24,6 +26,41 @@ def step(i, action_id=1):
 
 
 class CommandWindows(unittest.TestCase):
+    def test_no_recredit_when_a_scope_crosses_the_observation_limit(self):
+        rows = [step(n) for n in range(1, 302)]
+        for r in rows:
+            r.update(scopes=[], opportunities=[], revoked=[])
+        rows[299]["reported_grants"] = 1
+        rows[299]["scopes"].append(dict(action=dict(id=1), controlled=False, issued="grant", status="supported",
+                                         outside=False))
+        rows[300]["opportunities"].append(dict(action=dict(id=1), grant_event="e300", confirmed=True,
+                                               ready=True, eligible=True))
+        result = dimension_ranges(rows)
+        first, later = result["first_300"], result["later"]
+        self.assertEqual((first["actions"], later["actions"]), (300, 1))
+        self.assertEqual((first["domains"]["1"]["grants"], later["domains"]["1"]["grants"]), (1, 0))
+        self.assertEqual((first["domains"]["1"]["confirmed_reencounters"],
+                          later["domains"]["1"]["confirmed_reencounters"]), (0, 1))
+        self.assertEqual(len(first["domains"]), 7)
+        self.assertIsNone(dimension_ranges(rows[:300])["later"])
+
+    def test_unsettled_commands_and_mixed_manifests_cannot_close_dimension_layers(self):
+        report = dict(audited_head=dict(manifest="m"), independent_audit=dict(ordinary=1),
+                      supervision=dict(implementation_commit="src", solver_source_sha256="hash"),
+                      confirmed_resets=[{}], confirmed_ordinary=2)
+        audit = dict(isolated_dispatches={})
+        self.assertEqual(dimension_windows(None, "g", report, audit, {})["status"], "pending_review")
+        report["confirmed_ordinary"] = 1
+        self.assertEqual(dimension_windows(None, "g", report, dict(isolated_dispatches={"r": {}}),
+                                           {})["status"], "incomplete_dispatch_contracts")
+        coverage = dict(game="g", build="src", independent_model_complete=True,
+                        resets=1, origin=dict(manifest="m"), ordinary=1)
+        recorded = dict(commit="src", build="hash", resets=1, cognitive_manifest="swapped", trace=[{}])
+        with patch("scripts.v19_action_coverage.action_coverage", return_value=coverage), \
+                patch("scripts.v21_click_readers.audit_capture", return_value=recorded), \
+                self.assertRaisesRegex(ValueError, "single verified snapshot"):
+            dimension_windows(None, "g", report, audit, {})
+
     def test_menu_and_exact_proposals_do_not_multiply_by_question_count(self):
         click = dict(id=6, x=0, y=1)
         other = dict(id=6, x=1, y=0)

@@ -101,7 +101,44 @@ def intervention(row, queries, isolated):
                 levels=row["receipt"]["public"]["after"]["levels_completed"])
 
 
-def inspect(public, game, manifest):
+def dimension_windows(public, game, report, checked, control):
+    """Only a fully settled snapshot can supply the exact action and reader layers."""
+    from scripts.v19_action_coverage import action_coverage
+    from scripts.v21_click_readers import audit_capture
+    from scripts.v21_command_windows import command_evidence
+
+    head = report["audited_head"]
+    if report["independent_audit"]["ordinary"] != report["confirmed_ordinary"]:
+        return dict(status="pending_review", through=head)
+    if not report["confirmed_ordinary"]:
+        return dict(status="no_ordinary_action", through=head)
+    if checked["isolated_dispatches"]:
+        return dict(status="incomplete_dispatch_contracts", through=head,
+                    isolated_dispatches=sorted(checked["isolated_dispatches"]))
+    coverage = action_coverage(public, report)
+    recorded = audit_capture(public, game)
+    require(coverage["independent_model_complete"] and coverage["game"] == game
+            and recorded["build"] == report["supervision"]["solver_source_sha256"]
+            and recorded["commit"] == coverage["build"] == report["supervision"]["implementation_commit"]
+            and recorded["resets"] == coverage["resets"] == len(report["confirmed_resets"])
+            and recorded["cognitive_manifest"] == coverage["origin"]["manifest"] == head["manifest"]
+            and len(recorded["trace"]) == coverage["ordinary"] == report["confirmed_ordinary"],
+            "Dimension layers do not refer to a single verified snapshot")
+    result = command_evidence(public, recorded, coverage, control, coverage["windows"], lineage=True)
+    return dict(status="audited_layers", through=head, chain=recorded["event_chain"],
+                **dimension_ranges(result["trace"]), **result)
+
+
+def dimension_ranges(trace):
+    from scripts.v21_command_windows import layers
+
+    def section(rows):
+        return dict(actions=len(rows), domains=layers(rows)) if rows else None
+
+    return dict(first_300=section(trace[:OBSERVATION]), later=section(trace[OBSERVATION:]))
+
+
+def inspect(public, game, manifest, *, dimensions=False):
     if not (public / "learning/cognitive-current.json").exists():
         return dict(status="no_committed_snapshot")
     report = public_action_window_report(public, audit_game)
@@ -125,7 +162,7 @@ def inspect(public, game, manifest):
             and all(a.get("audit") for a in settled), "Unreviewed commands in settled prefix")
     checked = audit(public, prefix=prefix)
     queries = {r["event"]: r for r in checked["trace"]}
-    isolated = checked["isolated_dispatches"]
+    isolated = dict(checked["isolated_dispatches"])
     rows = [intervention(a, queries, isolated) for a in settled]
     require(not queries and not isolated, "Extra V21 query outside ordinary actions")
     steps = [a["audit"]["recursive_discovery"] for a in settled]
@@ -137,7 +174,10 @@ def inspect(public, game, manifest):
         checked_observation(step["category"], observed, details=details)
     recursive_report(steps)
     control = control_report(steps)
-    return dict(status="audited_prefix", launch_state=report["supervision"]["state"],
+    extra = {}
+    if dimensions:
+        extra["dimensions"] = dimension_windows(public, game, report, checked, control)
+    return dict(**extra, status="audited_prefix", launch_state=report["supervision"]["state"],
                 through=head, confirmed=report["confirmed_ordinary"], reviewed=len(rows),
                 pending=report["confirmed_ordinary"]-len(rows), resets=len(report["confirmed_resets"]),
                 control={k: control[k] for k in ("grants", "active_reencounters", "ready_reencounters",
@@ -147,13 +187,13 @@ def inspect(public, game, manifest):
                 **split_windows(rows), episodes=episodes(prefix, rows), trace=rows)
 
 
-def progress(root):
+def progress(root, *, dimensions=False):
     manifest = load(root / "manifest.json")
     games = check_manifest(manifest)
     results = {}
     for game in games:
         try:
-            results[game] = inspect(root / game / "public", game, manifest)
+            results[game] = inspect(root / game / "public", game, manifest, dimensions=dimensions)
         except (AssertionError, KeyError, IndexError, TypeError, ValueError, RuntimeError, OSError) as exc:
             results[game] = dict(status="error", error=f"{type(exc).__name__}: {exc}")
     return dict(scope="public25_prefix_only", commit=manifest["commit"], build=manifest["solver_source_sha256"],
@@ -166,7 +206,9 @@ def progress(root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("campaign", type=Path)
+    parser.add_argument("--dimensions", action="store_true",
+                        help="Audit all action layers and query lineages on fully reviewed prefixes")
     args = parser.parse_args()
-    result = progress(args.campaign)
+    result = progress(args.campaign, dimensions=args.dimensions)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     raise SystemExit(int(bool(result["errors"])))

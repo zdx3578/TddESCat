@@ -274,6 +274,20 @@ def audit_session(directory, *, lineage=False):
             and recorded["cognitive_manifest"] == coverage["origin"]["manifest"]
             and summary["actual_actions"] == len(recorded["trace"]), "Mismatched capture identity or coverage")
 
+    control = verified["scoped_control"]
+    joined = command_evidence(public, recorded, coverage, control, verified["windows"], lineage=lineage)
+    resets = [r for r, (command, _) in zip(capture["receipts"], capture["trace"], strict=True) if not command["id"]]
+    require(len(resets) == recorded["resets"], "Reset inventory mismatch")
+    return dict(**joined, game=game, source=recorded["source"], origin=origin, through=recorded["through"],
+                chain=recorded["event_chain"], manifest=recorded["cognitive_manifest"],
+                state=verified["state"], win=verified["win"], resets=resets, ordinary=len(joined["trace"]),
+                budget=summary["build"]["ordinary_action_budget"],
+                launch_build=sha256(json.dumps(summary["build"]["launch_build"], sort_keys=True).encode()).hexdigest(),
+                control={k: v for k, v in control.items() if not isinstance(v, list)})
+
+
+def command_evidence(public, recorded, coverage, control, audited_windows, *, lineage):
+    """Bind one already audited prefix to the same ordered receipts and exact candidate commands."""
     @lru_cache(maxsize=16)
     def receipt(ref):
         event = load(public / "events" / (ref + ".json"))
@@ -307,26 +321,17 @@ def audit_session(directory, *, lineage=False):
         if history is not None:
             history.observe(row, decision, check, continuous_history(row, receipt(row["before"]), receipt(row["event"])))
         earlier[row["event"]] = row
-    control = verified["scoped_control"]
     link_controls(rows, control)
-    domains, windows = split_windows(rows, verified["windows"], control)
+    domains, windows = split_windows(rows, audited_windows, control)
     for action, result in domains.items():
         base = coverage["domains"][action]
         require(all(result[k] == v for k, v in base.items()), "Domain counts differ from independent coverage")
-    resets = [r for r, (command, _) in zip(capture["receipts"], capture["trace"], strict=True) if not command["id"]]
-    require(len(resets) == recorded["resets"], "Reset inventory mismatch")
     extra = {}
     if history is not None:
         extra["query_lineage"] = history.report()
         for w in windows:
             w["lineage_counts"] = lineage_counts([history.events[ref] for ref in w["events"]])
-    return dict(**extra, game=game, source=recorded["source"], origin=origin, through=recorded["through"],
-                chain=recorded["event_chain"], manifest=recorded["cognitive_manifest"],
-                state=verified["state"], win=verified["win"], resets=resets, ordinary=len(rows),
-                budget=summary["build"]["ordinary_action_budget"],
-                launch_build=sha256(json.dumps(summary["build"]["launch_build"], sort_keys=True).encode()).hexdigest(),
-                control={k: v for k, v in control.items() if not isinstance(v, list)},
-                domains=domains, windows=windows, trace=rows)
+    return dict(**extra, domains=domains, windows=windows, trace=rows)
 
 
 def batch(sessions, requested):
