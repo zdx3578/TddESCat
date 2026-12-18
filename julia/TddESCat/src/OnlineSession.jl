@@ -474,6 +474,11 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
     return revisions
 end
 
+# Ordinary learning can run without autonomous spatial control. Numeric
+# mechanisms still get their normal share of work in that configuration.
+continue_numeric_construction!(knowledge,work,visual::Union{Nothing,VisualControl}) =
+    continue_numeric_construction!(knowledge,work;visual_meters=isnothing(visual) ? () : visual.meters)
+
 """Record the confirmed intervention and score the original frozen decision once."""
 Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,resulting,
                                         @nospecialize(state),@nospecialize(ticket),config,responses,backends;
@@ -1131,7 +1136,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     window_construction_feedback=nothing
     path_changes=!frozen && get(decision_record,"recursive_discovery_version",0)>=5 ? NamedTuple[] : nothing
     if !frozen
-        continue_numeric_construction!(knowledge,synthesis_work;visual_meters=visual.meters)
+        continue_numeric_construction!(knowledge,synthesis_work,visual)
         diagnosis=get(decision_record,"window_construction_request",nothing)
         feedback=isnothing(diagnosis) ? nothing : Ref{Any}(nothing)
         recognized=advance_output_constructions!(knowledge,synthesis_work,store_path(store,"publication"),limits;
